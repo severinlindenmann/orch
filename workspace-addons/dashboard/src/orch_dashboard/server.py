@@ -1975,7 +1975,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     def _device_link(self):
         """Mint the existing single-use launch link from a signed-in dashboard, never on a GET. Only the
         sign-in link's own session may: the new link opens that same session, so any other sign-in (password and
-        code, the relay, a retired token's last session) must never get one."""
+        code, an outside account, a retired token's last session) must never get one."""
         why = self._fence()
         if why or getattr(self, "_frame", None) or not self._launch_session():
             # a token login IS signed in: "Sign in" would send it in a circle (ORCH-2571)
@@ -2136,9 +2136,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # the people list is the owner's at this computer: the sign-in link's session only (ORCH-1486)
             return self._send(403, actions.PEOPLE_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
-        if (
-            tok is not None
-        ):  # a password, relay or (retired) token sign-in acts as its own person, never as another
+        if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
             if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
                 return self._token_person(body)
             if not session:
