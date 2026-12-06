@@ -588,6 +588,36 @@ def _file_id(ident: str) -> str:
     return ident
 
 
+def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
+    """Prepare and scan the same bytes for checking and sharing."""
+    if path.is_dir():
+        content, mime = bundle(path, shown, root), BUNDLE_TYPE
+        if len(content) > MAX_FILE:
+            raise Refused("The folder is bigger than 100 MB.")
+    elif not path.is_file():
+        raise Refused("No file or folder found. Give an existing path to check or share.")
+    elif path.stat().st_size > MAX_FILE:
+        raise Refused("The file is bigger than 100 MB.")
+    else:
+        content = path.read_bytes()
+        scan_files(root, [(path.name, content)], path.name)
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return content, mime
+
+
+def check(root: Path, path: Path) -> dict:
+    """Check locally with the upload preparation path; no connection or upload is needed."""
+    shown: dict = {}
+    if path.is_dir() and (path / "app.toml").is_file():
+        manifest = read_manifest(path)
+        pack(path, root=root, name=manifest["name"])
+        kind = "app"
+    else:
+        _file_content(root, path, shown)
+        kind = "folder" if path.is_dir() else "file"
+    return {"ok": True, "kind": kind, **shown}
+
+
 def share_file(
     root: Path,
     path: Path,
@@ -613,19 +643,8 @@ def share_file(
                 "Share the file again instead: orch publish file <path>"
             )
         key = b64u_decode(k)
-    if path.is_dir():
-        shown: dict = {}
-        content, mime = bundle(path, shown, root), BUNDLE_TYPE
-        if len(content) > MAX_FILE:
-            raise Refused("The folder is bigger than 100 MB.")
-    elif not path.is_file():
-        raise Refused(f"{path} is not a file or folder.")
-    elif path.stat().st_size > MAX_FILE:
-        raise Refused("The file is bigger than 100 MB.")
-    else:
-        content = path.read_bytes()
-        scan_files(root, [(path.name, content)], path.name)
-        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    shown: dict = {}
+    content, mime = _file_content(root, path, shown)
     name = path.resolve().name if path.is_dir() else path.name
     if replace:
         # same key, so the link keeps working; a fresh random IV for the new content
