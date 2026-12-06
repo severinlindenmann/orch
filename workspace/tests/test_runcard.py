@@ -535,6 +535,16 @@ def test_a_key_after_a_carriage_return_is_hidden(tk):
     assert "AKIA" not in out and "next line" in out
 
 
+def test_output_not_compared_with_the_saved_keys_is_hidden_whole(tk, monkeypatch):
+    """Fail closed (ORCH-3279): when the saved keys cannot be read, no line shows, not only line 1."""
+    from orch import phone_results
+
+    root, _tid = tk
+    monkeypatch.setattr(phone_results, "value_hider", lambda r: None)
+    out = runcard.masked(Path(root), "first\nsecond holds a stored value\n")
+    assert "first" not in out and "second" not in out and "could not check it" in out
+
+
 def test_no_other_answer_while_it_runs(tk, run):
     root, tid = tk
     q = _card(run, tid, "orch config set workflow.reviewer_look on", "--option", "Leave it off for now")

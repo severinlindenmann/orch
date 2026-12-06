@@ -468,6 +468,7 @@ HINTS = {
     "run screen": lambda d, a: f'send it a message if it needs one: orch run send {_one(a)} "<text>"',
     "run send": lambda d, a: f"it reads the message at its next step: orch run status {_one(a)}",
     "run take-back": lambda d, a: f"orch run status {_one(a)}",
+    "run continue": lambda d, a: f"it goes on with the earlier conversation: orch run status {_one(a)}",
     "run stop": _on_ticket,
     "run history": lambda d, a: f"continue one: orch run start {_one(a)} --session <id>",
     "run tend": "orch run list",
