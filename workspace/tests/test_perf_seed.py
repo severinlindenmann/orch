@@ -275,14 +275,14 @@ def test_a_page_time_is_the_middle_of_three_fresh_loads(tmp_path, monkeypatch):
     assert [(r["page"], r.get("ms")) for r in got["rows"]] == [
         ("First load", 1100),
         ("Home", 900),
-        ("Review", 1200),  # of the two that loaded, the lower one
-        ("Focus", 2400),
+        ("Review", 1400),  # the failed load counts as slower than both successful loads
+        ("Focus", 2500),
         ("Idle Home 60 s", None),
     ]
     assert got["errors"] == []
     lim = json.loads((SEED.parent / "limits.json").read_text(encoding="utf-8"))
     fast = {"ticket list": 0.4, "needs": 0.5}
-    assert mod.check(lim, fast, got)[1] == ["Focus was usable after 2.4 s (limit 2.0 s)"]
+    assert mod.check(lim, fast, got)[1] == ["Focus was usable after 2.5 s (limit 2.0 s)"]
     never = [{"rows": [{"page": "Home", "ms": None, "err": "Timeout"}]}] * 3
     assert mod.middle(never)["rows"] == [{"page": "Home", "ms": None, "err": "Timeout"}]
 
@@ -410,3 +410,12 @@ def test_against_develop_without_develop_numbers_passes(tmp_path, capsys):
     assert "No develop numbers" in capsys.readouterr().out
     (tmp_path / "d.json").write_text(json.dumps({"commands": {"needs": 1.0}, "dash": None}))
     assert mod.against_develop(tmp_path / "d.json", {"needs": 1.5}, None, "table\n", []) == 1
+
+
+def test_two_failed_loads_are_not_hidden_by_one_fast_load():
+    mod = _limits_module()
+    failed = {"rows": [{"page": "Home", "ms": None, "err": "Timeout"}]}
+    fast = {"rows": [{"page": "Home", "ms": 100}]}
+    for runs in ([fast, failed, failed], [failed, fast, failed], [failed, failed, fast]):
+        assert mod.middle(runs)["rows"][0]["err"] == "Timeout"
+    assert mod.middle([fast, {"rows": []}, failed])["rows"][0].get("err")

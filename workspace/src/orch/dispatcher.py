@@ -45,6 +45,7 @@ from datetime import datetime
 from pathlib import Path
 
 from orch import brake, config, runs, runs_live, tickets
+from orch.errors import Refused
 
 BY = "agent:dispatcher"
 WEEK_HOURS = 168.0
@@ -235,13 +236,27 @@ def target(root: Path, now: float | None = None, load=None) -> dict:
 # ---------------------------------------------------------------- the line
 
 
-def _factory_work(t: dict) -> bool:
-    """Work of a started Factory run: a crew ticket, or an order whose run is going (its ext role/stage)."""
-    for v in (t.get("ext") or {}).values():
-        if isinstance(v, dict) and (
-            v.get("role") == "crew" or (v.get("role") == "order" and v.get("stage") == "running")
-        ):
-            return True
+def _factory_work(t: dict, root: Path) -> bool:
+    """Work of a running order. A crew's cached role alone never restarts an order kept for later."""
+    for namespace, v in (t.get("ext") or {}).items():
+        if not isinstance(v, dict):
+            continue
+        if v.get("role") == "order":
+            if t.get("status") in ("ready", "active") and v.get("stage") == "running":
+                return True
+        elif v.get("role") == "crew":
+            try:
+                order = tickets.load(root, v.get("order"))
+            except (Refused, OSError, ValueError, TypeError):
+                continue
+            state = (order.get("ext") or {}).get(namespace) or {}
+            if (
+                order.get("status") in ("ready", "active")
+                and isinstance(state, dict)
+                and state.get("role") == "order"
+                and state.get("stage") == "running"
+            ):
+                return True
     return False
 
 
@@ -290,7 +305,10 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "a person stopped its helper"
     if runs.read(root, tid):
         return "a helper is on it"
-    if t["status"] == "open" and not _factory_work(t):
+    if any(isinstance(v, dict) and v.get("role") == "crew" for v in (t.get("ext") or {}).values()):
+        if not _factory_work(t, root):
+            return "its run is not active"
+    if t["status"] == "open" and not _factory_work(t, root):
         return "it is in Backlog"  # ORCH-2502: Backlog is kept for later on purpose; nothing starts by itself
     return None
 
@@ -303,7 +321,7 @@ def candidates(root: Path) -> list[dict]:
         tid = t.get("id")
         if why_not(root, t, queued) is not None:
             continue
-        factory = _factory_work(t)
+        factory = _factory_work(t, root)
         prio = runs_live.PRIORITIES.index(tickets.priority(t))
         rank = 0 if factory else 1
         due = t.get("due") if isinstance(t.get("due"), str) else "9999-99-99"
