@@ -47,6 +47,7 @@ async fn bind(addr: &str) -> Result<tokio::net::TcpListener, String> {
 
 async fn serve(allow_root: bool) -> Result<(), String> {
     cli::check_root(allow_root, cli::is_root())?;
+    let stop_signal = shutdown_signal();
     let env = |a: &str, b: &str, d: &str| {
         std::env::var(a)
             .or_else(|_| std::env::var(b))
@@ -102,6 +103,7 @@ async fn serve(allow_root: bool) -> Result<(), String> {
     orch_publish::sweep_containers_at_start(&st).await;
     tracing::info!("orch-publish: public {listen}, admin {admin_listen}");
     start_background(st.clone());
+    let st_stop = st.clone();
     let a = axum::serve(public, public_router(st.clone()));
     let b = axum::serve(admin, admin_router(st.clone()));
     let c = async {
@@ -112,6 +114,43 @@ async fn serve(allow_root: bool) -> Result<(), String> {
             None => std::future::pending::<()>().await,
         }
     };
-    let _ = tokio::join!(a, b, c);
+    // ORCH-3189: on SIGTERM (systemctl stop/restart) or Ctrl-C stop taking requests, stop every app
+    // container/unit ourselves (5 s grace, then kill) and exit; without this systemd waited 90 s for the
+    // apps' engine clients in our cgroup and then killed them, a gap of 90 s for readers on every rollout.
+    tokio::select! {
+        _ = async { tokio::join!(a, b, c) } => {}
+        sig = stop_signal => {
+            tracing::info!("orch-publish: {sig}, stopping the apps");
+            match tokio::time::timeout(
+                orch_publish::runner::SHUTDOWN_LIMIT,
+                st_stop.runner.stop_all(),
+            )
+            .await
+            {
+                Ok(n) => tracing::info!("orch-publish: stopped {n} apps, exiting"),
+                Err(_) => tracing::warn!("orch-publish: the apps did not all stop in time, exiting"),
+            }
+        }
+    }
     Ok(())
+}
+
+/// Listens for SIGTERM and SIGINT from now on (set up before the ports bind, so an early stop is caught too);
+/// the returned future ends with the name of the one that came.
+fn shutdown_signal() -> impl std::future::Future<Output = &'static str> {
+    use tokio::signal::unix::{signal, SignalKind};
+    let streams = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    );
+    async move {
+        let (Ok(mut term), Ok(mut int)) = streams else {
+            tracing::warn!("cannot listen for stop signals; a stop kills the apps the hard way");
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            _ = term.recv() => "SIGTERM",
+            _ = int.recv() => "SIGINT",
+        }
+    }
 }

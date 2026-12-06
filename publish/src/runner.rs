@@ -1125,6 +1125,26 @@ impl Runner {
         }
     }
 
+    /// Server shutdown (ORCH-3189): stops every app at once, each with the usual grace and kill fallback,
+    /// so a restart of the server is not held for systemd's 90 s by app containers that ignore SIGTERM.
+    /// Returns the number of apps it stopped. Leftovers are removed again at the next start anyway.
+    pub async fn stop_all(&self) -> usize {
+        let taken: Vec<Taken> = self
+            .procs
+            .lock()
+            .unwrap()
+            .drain()
+            .map(|(_, p)| Taken(p))
+            .collect();
+        let n = taken.len();
+        let mut set = tokio::task::JoinSet::new();
+        for t in taken {
+            set.spawn(stop_taken_proc(t));
+        }
+        while set.join_next().await.is_some() {}
+        n
+    }
+
     /// Kill the process (if any). Returns when it is gone.
     pub async fn stop(&self, name: &str) {
         if !self.procs.lock().unwrap().contains_key(name) {
@@ -1143,19 +1163,9 @@ impl Runner {
     }
 
     /// Stops a process taken with `take` (its own container/unit name), returns when it is gone.
-    pub async fn stop_taken(&self, Taken(mut p): Taken) {
+    pub async fn stop_taken(&self, t: Taken) {
         self.stop_wait().await;
-        if sandboxed() {
-            stop_unit(&p.unit).await;
-        }
-        if container_mode() {
-            let mut stop = Command::from(docker_std());
-            stop.args(["stop", "-t", &STOP_GRACE_SECS.to_string(), &p.unit]);
-            let mut kill = Command::from(docker_std());
-            kill.args(["kill", &p.unit]);
-            stop_or_kill(stop, kill, STOP_LIMIT).await;
-        }
-        let _ = p.child.kill().await;
+        stop_taken_proc(t).await;
     }
 
     /// Moves a process to another key (used when a new version replaces the old one).
@@ -1205,11 +1215,28 @@ impl Runner {
     }
 }
 
+/// Stops one taken process: its unit or container (grace, then kill), then the child itself.
+async fn stop_taken_proc(Taken(mut p): Taken) {
+    if sandboxed() {
+        stop_unit(&p.unit).await;
+    }
+    if container_mode() {
+        let mut stop = Command::from(docker_std());
+        stop.args(["stop", "-t", &STOP_GRACE_SECS.to_string(), &p.unit]);
+        let mut kill = Command::from(docker_std());
+        kill.args(["kill", &p.unit]);
+        stop_or_kill(stop, kill, STOP_LIMIT).await;
+    }
+    let _ = p.child.kill().await;
+}
+
 /// Seconds an app gets to end on SIGTERM before it is killed (systemd unit and container alike).
 const STOP_GRACE_SECS: u64 = 5;
 /// Hard limit for one stop command (ORCH-3189): a stop that hangs longer (an engine or systemd that does
 /// not answer) is followed by a kill, so `orch publish stop` answers well within its time limit.
 const STOP_LIMIT: Duration = Duration::from_secs(STOP_GRACE_SECS + 10);
+/// Upper bound for the whole server shutdown (all apps stop at once): under the unit's TimeoutStopSec.
+pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(STOP_GRACE_SECS + 15);
 
 /// Runs `stop`; when it has not finished within `limit`, it is dropped (its process killed) and `kill` runs.
 /// Returns true when `stop` finished in time.
@@ -1320,6 +1347,41 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stop_all_ends_every_app_at_once_even_when_they_ignore_sigterm() {
+        // ORCH-3189: a server stop must not wait for apps that ignore SIGTERM (PID 1 in a container)
+        let d = std::env::temp_dir().join(format!("orch-stopall-{}", crate::util::rand_id(6)));
+        std::fs::create_dir_all(&d).unwrap();
+        let r = Runner::default();
+        for (i, name) in ["one", "two"].iter().enumerate() {
+            let spec = Spec {
+                dir: d.clone(),
+                start: r#"sh -c "trap '' TERM; while :; do sleep 1; done""#.into(),
+                port: 39000 + i as u16,
+                base_path: "/".into(),
+                data_dir: d.join(format!("data-{name}")),
+                store: "".into(),
+                log: d.join(format!("{name}.log")),
+                stack: "static".into(),
+                image: None,
+                env: vec![],
+                env_file: None,
+            };
+            r.spawn(name, &spec).await.unwrap();
+            assert!(r.is_alive(name));
+        }
+        let t = std::time::Instant::now();
+        assert_eq!(r.stop_all().await, 2);
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            t.elapsed()
+        );
+        assert!(!r.is_alive("one") && !r.is_alive("two"));
+        assert_eq!(r.stop_all().await, 0, "nothing left");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[tokio::test]
     async fn a_hanging_stop_is_cut_off_and_followed_by_a_kill() {
