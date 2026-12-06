@@ -1,0 +1,154 @@
+"""Sign in through the relay (ORCH-3033, Login 3): the dashboard's routes for orch.signin_relay.
+
+When the owner turned the relay door on (`orch relay signin on`), the login screen shows one button, "Sign in with
+<relay>". The person signs in on the relay's own page (name, password, authenticator code) and comes back here
+signed in: a session record of orch.dashlogin (door "relay", 30 days from its last use, at most 180, checked with
+the relay on use). They act as themselves (`--by human:<name>`), like a person with a password.
+
+Routes:
+  POST /signin/relay/start -> {url}: the fence ran (Origin = this Host). Sets the browser's flow cookie
+      (HttpOnly, SameSite=Lax: the way back is a top-level navigation from the relay's site; Path=/signin/relay,
+      10 minutes) and answers the relay page the browser goes to. Only over https, or on this computer's own
+      address (Login 2's rule).
+  GET /signin/relay/back?code=&state=: needs the flow cookie (cleared here). Signs in, sets the session cookie
+      like the password door (HttpOnly, SameSite=Strict, Secure over https, 30 days) plus the page key for the
+      page's script (a short cookie the page moves into its own storage at once), and goes to `/`: always `/`,
+      never an address from the request. A problem: a small page with one line and "Try again".
+"""
+
+from __future__ import annotations
+
+import html
+import time
+from http.cookies import SimpleCookie
+from urllib.parse import parse_qs
+
+from . import pwlogin, tokenlogin
+
+START = "/signin/relay/start"
+BACK = "/signin/relay/back"
+FLOW_COOKIE = "orch_relay_flow"
+PAGE_COOKIE = (
+    "orch_relay_page"  # the page key, read once by login.js (not HttpOnly: the page script keeps it)
+)
+PAGE_COOKIE_LIFE = 120
+
+
+def _mods():
+    try:
+        from orch import dashlogin, signin_relay
+    except ImportError:  # a stand-alone dashboard without orch next to it: no relay door
+        return None, None
+    return signin_relay, dashlogin
+
+
+def door(h) -> dict | None:
+    """`{name}` of the relay door when the owner turned it on, else None (for GET /signin/door)."""
+    sr, _ = _mods()
+    if sr is None or not sr.door_on(h.root):
+        return None
+    return {"name": sr.relay_name(h.root)}
+
+
+def _origin(h) -> str:
+    return (h.headers.get("Origin") or "").strip().lower()
+
+
+def start_post(h):
+    """POST /signin/relay/start: the relay page to send this browser to."""
+    sr, _ = _mods()
+    if sr is None:
+        return pwlogin._text(h, 404, "Sign-in through the relay is not available in this install.")
+    why = h._fence(at_login=True)
+    if why:
+        return pwlogin._text(h, 403, why)
+    if getattr(h, "_frame", None):
+        return pwlogin._text(h, 403, "This request was refused.")
+    if not pwlogin.secure(h):
+        return pwlogin._text(
+            h, 403, "Sign-in only works over https. Open the https address of this dashboard."
+        )
+    try:
+        url, binding = sr.start(h.root, _origin(h))
+    except sr.Refused as e:
+        return pwlogin._text(h, 503 if isinstance(e, sr.Unreachable) else 403, str(e))
+    secure = "; Secure" if _origin(h).startswith("https://") else ""
+    cookie = (
+        f"{FLOW_COOKIE}={binding}; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age={sr.FLOW_LIFE}{secure}"
+    )
+    return pwlogin._json(h, 200, {"url": url}, {"Set-Cookie": cookie})
+
+
+def _problem(h, line: str, clear: list[str]):
+    body = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · orch</title>'
+        '<link rel="stylesheet" href="/kit/tokens.css"><link rel="stylesheet" href="/kit/components.css">'
+        '<link rel="stylesheet" href="/kit/widgets.css"></head><body>'
+        '<div class="door" role="main"><div class="door-inner"><img class="door-mark" src="/logo.svg" alt="">'
+        '<h1 class="door-title">Sign in</h1><div class="door-card">'
+        f'<p class="door-error" role="alert">{html.escape(line)}</p>'
+        '<a class="btn primary" href="/">Try again</a></div></div></div></body></html>'
+    )
+    return h._send(
+        403,
+        body.encode(),
+        "text/html; charset=utf-8",
+        {"Set-Cookie": clear, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )
+
+
+def back_get(h, query: str):
+    """GET /signin/relay/back?code=&state=: the browser comes back from the relay."""
+    sr, dl = _mods()
+    clear = [f"{FLOW_COOKIE}=; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age=0"]
+    if sr is None:
+        return _problem(h, "Sign-in through the relay is not available in this install.", clear)
+    q = parse_qs(query, keep_blank_values=True)
+    code, state = (q.get("code") or [None])[0], (q.get("state") or [None])[0]
+    try:
+        c = SimpleCookie(h.headers.get("Cookie") or "").get(FLOW_COOKIE)
+    except Exception:  # noqa: BLE001 - a broken cookie header is no cookie
+        c = None
+    if c is None or not c.value:
+        return _problem(h, sr.BAD_BROWSER, clear)
+    if len(q) > 3 or "error" in q:  # the person stopped at the relay, or something else came back
+        return _problem(h, sr.ENDED, clear)
+    try:
+        person = sr.finish(h.root, code, state, c.value, host=h.headers.get("Host") or "")
+    except sr.Refused as e:
+        return _problem(h, str(e), clear)
+    https = person["origin"].startswith("https://")
+    if not https and (
+        not sr._loopback(person["origin"]) or h._remote()
+    ):  # Login 2's rule: off this computer only over https
+        return _problem(h, "Sign-in only works over https. Open the https address of this dashboard.", clear)
+    s = dl.open_relay_session(h.root, person, tokenlogin.device(h))
+    if not s:
+        return _problem(h, "The sign-in could not be saved. Try again.", clear)
+    secure = "; Secure" if https else ""
+    max_age = max(0, int(s["expires"] - time.time()))
+    cookies = [
+        *(x + secure for x in clear),
+        f"{dl.cookie_name(h.root)}={s['cookie']}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}",
+        f"{PAGE_COOKIE}={s['page']}; SameSite=Strict; Path=/; Max-Age={PAGE_COOKIE_LIFE}{secure}",
+    ]
+    return h._send(
+        303,
+        b"",
+        "text/plain",
+        {
+            "Location": "/",
+            "Set-Cookie": cookies,
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+def name_of(tok: dict | None) -> str | None:
+    """The name a relay session acts under (`human:<name>`), from its record (checked with the relay on use)."""
+    if not tok or tok.get("door") != "relay":
+        return None
+    n = tok.get("name")
+    return n if isinstance(n, str) and n else None

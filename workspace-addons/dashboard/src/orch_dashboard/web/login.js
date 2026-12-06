@@ -10,6 +10,10 @@
 // sees the password door instead (name + password, then the authenticator code or a recovery code; the token login
 // stays one click away). A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup). After a sign-in
 // with a recovery code the page asks for a new authenticator at once.
+// ORCH-3033 (Login 3): when the owner pinned the door through the relay (GET /signin/door: relay {name}), the screen
+// shows only "Sign in with <relay>" (UI.doorRelay); a relay that cannot be reached is said in one line, never a silent
+// fallback to the password door. Back from the relay the server leaves this page's key in a short cookie
+// (orch_relay_page): it moves into this page's storage at once and the cookie is dropped.
 (() => {
   const KEY = 'orch_page_secret';
   let me = null, door = null, kind = null;
@@ -67,6 +71,26 @@
     return true;
   }
 
+  // the door through the relay (ORCH-3033): one button; the browser goes to the relay and comes back signed in
+  function showRelay(relay, notice) {
+    if (!window.UI?.doorRelay) return false;
+    mount(UI.doorRelay({
+      name: relay.name || '',
+      notice: typeof notice === 'string' ? notice : null,
+      onStart: async () => { const a = await answer('/signin/relay/start', {}); if (a.why) return a.why; location.assign(a.data.url); return null; },
+      onToken: () => showLogin(notice, true),
+    }), 'account');
+    return true;
+  }
+
+  // back from the relay: the page key the server left in a short cookie moves into this page's storage
+  function relayKey() {
+    const m = /(?:^|;\s*)orch_relay_page=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || '');
+    if (!m) return;
+    keep(m[1]);
+    document.cookie = 'orch_relay_page=; Path=/; Max-Age=0; SameSite=Strict' + (location.protocol === 'https:' ? '; Secure' : '');
+  }
+
   // right after a sign-in with a recovery code: a new authenticator (the old one is lost), new recovery codes
   async function showNewAuthenticator() {
     const a = await answer('/signin/authenticator', {});
@@ -103,11 +127,12 @@
   // notice: a line above the login (a sign-in link that no longer works, from session.js); tokenDoor: skip the
   // password door ("Log in with a token instead")
   async function showLogin(notice, tokenDoor) {
-    if (!tokenDoor && (kind === 'password' || kind === 'setup')) return;  // already asking
+    if (!tokenDoor && (kind === 'password' || kind === 'setup' || kind === 'account')) return;  // already asking
     if (!tokenDoor) {
-      let on = false;
-      try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok && (await r.json()).password === true; } catch (_) { /* the token door */ }
-      if (on && showPassword(notice)) return;
+      let on = null;
+      try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok ? await r.json() : null; } catch (_) { /* the token door */ }
+      if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
+      if (on?.password === true && showPassword(notice)) return;
     }
     if (kind === 'login' || !window.UI?.doorLogin) return;
     close();
@@ -162,7 +187,7 @@
     if (!r.ok) return;
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();
-    if (me.login === 'password') { setPerson(me.person); return; }  // ORCH-3035: signed in as themselves
+    if (me.own_name) { setPerson(me.person); return; }  // ORCH-3035, ORCH-3033: signed in as themselves (password or relay)
     if (me.login !== 'token') return;  // a sign-in link, or this computer's own page: as before
     if (me.needs_profile) showPicker();
     else setPerson(me.person);
@@ -173,6 +198,7 @@
     available: () => me?.token_login !== false,
     token: () => me?.login === 'token',
     password: () => me?.login === 'password',  // ORCH-3035: signed in with password and code
+    ownName: () => !!me?.own_name,  // ORCH-3035, ORCH-3033: signed in as themselves (password and code, or the relay)
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,
     showLogin, showPicker, logout,
@@ -185,5 +211,6 @@
     showSetup(setup[1]);
     return;
   }
+  relayKey();
   load();
 })();

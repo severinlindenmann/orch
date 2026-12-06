@@ -114,6 +114,8 @@ pub struct App {
     pub subs: crate::subs::Live,
     /// device id -> open `/v1/feed/live` streams (feed.rs)
     pub feed_streams: Mutex<HashMap<String, u32>>,
+    /// Sign in with the relay (signin.rs): the outside providers' discovery cache.
+    pub signin: crate::signin::Live,
 }
 
 /// Text pushes per (workspace, phone): at most 1 per 10 s and 30 per hour. Extra texts are stored, not pushed.
@@ -195,6 +197,7 @@ impl App {
             webhook_bytes_per_day: WEBHOOK_BYTES_PER_DAY.into(),
             subs: Default::default(),
             feed_streams: Mutex::new(HashMap::new()),
+            signin: Default::default(),
         }))
     }
 

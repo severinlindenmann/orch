@@ -463,7 +463,14 @@ def login_lines(root: Path) -> list[str]:
     word (skill orch-dashboard, "Log me in")."""
     lines = [f"This computer: {LOGIN_LINE[0].lower()}{LOGIN_LINE[1:]}"]
     base = pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0])  # the page server people sign in to
-    if base:
+    relay_door = _relay_door(root)
+    if relay_door:  # ORCH-3033: the owner pinned the door through the relay (only said while the relay is on)
+        lines.append(
+            f"Other devices: open the dashboard's https address and click Sign in with {relay_door}."
+            " Your relay admin adds people on the relay admin page (People)."
+            " To turn it off: orch relay signin off"
+        )
+    elif base:
         from orch import signin
 
         if signin.has_people(root):  # ORCH-3035: the password door is set up
@@ -478,6 +485,19 @@ def login_lines(root: Path) -> list[str]:
                 " To sign in there with a password and an authenticator app instead: orch login --setup"
             )
     return lines
+
+
+def _relay_door(root: Path) -> str | None:
+    """The relay's name when people sign in through it here, else None (and nothing about it while the relay
+    add-on is off, R1.1)."""
+    from orch import addons, signin_relay
+
+    try:
+        if "relay" not in addons.active(root) or not signin_relay.door_on(root):
+            return None
+    except Exception:  # noqa: BLE001 - a broken add-on list or key folder: no relay line
+        return None
+    return signin_relay.relay_name(root)
 
 
 def _setup(args, root: Path) -> None:

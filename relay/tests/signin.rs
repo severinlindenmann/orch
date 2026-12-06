@@ -1,0 +1,1448 @@
+//! Sign in with the relay (Login 3, ORCH-3033, contracts/relay-signin.md): flows, the relay's pages, the
+//! exchange and its ticket, limits, the admin API, and outside accounts against a tiny OIDC provider
+//! started inside the test (its RSA key is made at test time; no key file is committed).
+mod common;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
+use base64::Engine;
+use common::*;
+use ed25519_dalek::{Verifier, VerifyingKey};
+use orch_relay::signin::totp;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::future::IntoFuture;
+
+const ORIGIN: &str = "https://relay.test";
+const BACK: &str = "http://127.0.0.1:7777/signin/relay/back";
+
+fn http() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
+fn b32dec(s: &str) -> Vec<u8> {
+    const A: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let (mut buf, mut bits, mut out) = (0u32, 0u32, vec![]);
+    for ch in s.chars().filter(|c| *c != ' ') {
+        buf = (buf << 5) | A.find(ch).unwrap() as u32;
+        bits += 5;
+        if bits >= 8 {
+            out.push((buf >> (bits - 8)) as u8);
+            bits -= 8;
+        }
+    }
+    out
+}
+
+fn now() -> i64 {
+    orch_relay::util::now()
+}
+
+fn set_cookie(r: &reqwest::Response) -> Option<String> {
+    r.headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("orch_signin="))
+        .map(|v| v.split(';').next().unwrap().to_string())
+}
+
+fn location(r: &reqwest::Response) -> String {
+    r.headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+fn query(url: &str, k: &str) -> Option<String> {
+    url::Url::parse(url)
+        .ok()?
+        .query_pairs()
+        .find(|(a, _)| a == k)
+        .map(|(_, v)| v.into_owned())
+}
+
+/// A person the admin added and who finished setup: (id, name, authenticator secret, recovery codes).
+struct Person {
+    id: String,
+    name: String,
+    secret: Vec<u8>,
+    recovery: Vec<String>,
+    link_cookie: String,
+}
+
+const PW: &str = "correct horse battery";
+
+async fn post_json(t: &T, path: &str, body: Value, origin: Option<&str>) -> reqwest::Response {
+    let mut r = http().post(format!("{}{path}", t.base)).json(&body);
+    if let Some(o) = origin {
+        r = r.header("Origin", o);
+    }
+    r.send().await.unwrap()
+}
+
+async fn add_person(t: &T, name: &str, rights: Value) -> (String, String) {
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/people",
+            Some(json!({"name": name, "email": "a@example.com", "workspaces": rights})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let url = v["setup_url"].as_str().unwrap();
+    assert!(
+        url.starts_with("https://relay.test/signin/setup#ss_"),
+        "{url}"
+    );
+    (
+        v["id"].as_str().unwrap().into(),
+        url.split('#').nth(1).unwrap().into(),
+    )
+}
+
+async fn setup(t: &T, id: &str, name: &str, token: &str) -> Person {
+    let r = post_json(
+        t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["name"], name);
+    assert!(v["uri"]
+        .as_str()
+        .unwrap()
+        .starts_with("otpauth://totp/relay.test:"));
+    assert!(v["qr"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/svg+xml;base64,"));
+    let secret = b32dec(v["key"].as_str().unwrap());
+    assert_eq!(secret.len(), 20);
+    // the first code of the setup uses the step before now, so later codes can use the current step
+    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let short = post_json(
+        t,
+        "/signin/setup/finish",
+        json!({"token": token, "password": "too short", "code": code}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(short.status(), 422);
+    let r = post_json(
+        t,
+        "/signin/setup/finish",
+        json!({"token": token, "password": PW, "code": code}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200);
+    let link_cookie = set_cookie(&r).unwrap();
+    let v: Value = r.json().await.unwrap();
+    let recovery: Vec<String> = v["recovery_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(recovery.len(), 10);
+    Person {
+        id: id.into(),
+        name: name.into(),
+        secret,
+        recovery,
+        link_cookie,
+    }
+}
+
+async fn person(t: &T, name: &str, rights: Value) -> Person {
+    let (id, token) = add_person(t, name, rights).await;
+    setup(t, &id, name, &token).await
+}
+
+/// The authenticator code of now, with the used-step memory cleared (each test sign-in needs a fresh code).
+fn fresh_code(t: &T, p: &Person) -> String {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE people SET totp_step=0 WHERE id=?1", [&p.id])
+        .unwrap();
+    totp(&p.secret, (now() / 30) as u64, 6)
+}
+
+struct Started {
+    flow: String,
+    state: String,
+    verifier: String,
+}
+
+fn pkce() -> (String, String) {
+    let verifier = orch_relay::util::rand_token("", 32);
+    let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
+    (verifier, challenge)
+}
+
+fn flow_body(return_to: &str, challenge: &str) -> Value {
+    json!({"state": orch_relay::util::rand_token("", 16), "nonce": orch_relay::util::rand_token("", 16),
+        "code_challenge": challenge, "code_challenge_method": "S256", "return_to": return_to})
+}
+
+async fn start_flow(t: &T, w: &Ws) -> Started {
+    let (verifier, challenge) = pkce();
+    let body = flow_body(BACK, &challenge);
+    let (s, v) = t
+        .call(w, "POST", "/v1/signin/flows", Some(body.clone()))
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let flow = v["flow"].as_str().unwrap().to_string();
+    assert_eq!(v["url"], format!("{ORIGIN}/signin/{flow}"));
+    Started {
+        flow,
+        state: body["state"].as_str().unwrap().into(),
+        verifier,
+    }
+}
+
+async fn page_post(
+    t: &T,
+    path: &str,
+    form: &[(&str, &str)],
+    cookie: Option<&str>,
+    origin: Option<&str>,
+) -> reqwest::Response {
+    let mut r = http().post(format!("{}{path}", t.base)).form(form);
+    if let Some(o) = origin {
+        r = r.header("Origin", o);
+    }
+    if let Some(c) = cookie {
+        r = r.header("Cookie", c);
+    }
+    r.send().await.unwrap()
+}
+
+async fn page_get(t: &T, path: &str, cookie: Option<&str>) -> reqwest::Response {
+    let mut r = http().get(format!("{}{path}", t.base));
+    if let Some(c) = cookie {
+        r = r.header("Cookie", c);
+    }
+    r.send().await.unwrap()
+}
+
+/// Password step: returns the browser cookie.
+async fn password(t: &T, f: &Started, name: &str, pw: &str) -> String {
+    let r = page_post(
+        t,
+        &format!("/signin/{}/password", f.flow),
+        &[("name", name), ("password", pw)],
+        None,
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303);
+    assert_eq!(location(&r), format!("/signin/{}", f.flow));
+    set_cookie(&r).unwrap()
+}
+
+/// Code step: returns the one-time code from the address the browser is sent back to.
+async fn code(t: &T, f: &Started, cookie: &str, code: &str) -> String {
+    let r = page_post(
+        t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", code)],
+        Some(cookie),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303, "{}", r.text().await.unwrap());
+    let to = location(&r);
+    assert!(to.starts_with(&format!("{BACK}?code=sc_")), "{to}");
+    assert_eq!(query(&to, "state").unwrap(), f.state);
+    query(&to, "code").unwrap()
+}
+
+async fn sign_in(t: &T, w: &Ws, p: &Person) -> (Started, String) {
+    let f = start_flow(t, w).await;
+    let ck = password(t, &f, &p.name, PW).await;
+    let c = code(t, &f, &ck, &fresh_code(t, p)).await;
+    (f, c)
+}
+
+async fn exchange(t: &T, w: &Ws, code: &str, verifier: &str) -> (u16, Value) {
+    t.call(
+        w,
+        "POST",
+        "/v1/signin/exchange",
+        Some(json!({"code": code, "code_verifier": verifier})),
+    )
+    .await
+}
+
+// ---------- flows ----------
+
+#[tokio::test]
+async fn flow_creation_rules() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let (_, ch) = pkce();
+    let ok = |s: u16, v: &Value| assert_eq!(s, 201, "{v}");
+    for back in [
+        BACK,
+        "http://localhost:7777/signin/relay/back",
+        "http://[::1]:7777/signin/relay/back",
+        "https://127.0.0.1:8443/signin/relay/back",
+    ] {
+        let (s, v) = t
+            .call(&w, "POST", "/v1/signin/flows", Some(flow_body(back, &ch)))
+            .await;
+        ok(s, &v);
+        assert!(v["flow"].as_str().unwrap().starts_with("sf_"));
+        assert!(v["expires"].is_string());
+    }
+    for back in [
+        "https://evil.example/signin/relay/back",
+        "http://127.0.0.1:7777/signin/relay/back?x=1",
+        "http://127.0.0.1:7777/signin/relay/back#x",
+        "http://127.0.0.1:7777/signin/relay/other",
+        "http://u@127.0.0.1:7777/signin/relay/back",
+        "http://127.0.0.2:7777/signin/relay/back",
+        "http://work.example.com/signin/relay/back",
+        "https://work.example.com/signin/relay/back",
+    ] {
+        let (s, v) = t
+            .call(&w, "POST", "/v1/signin/flows", Some(flow_body(back, &ch)))
+            .await;
+        assert_eq!(s, 409, "{back}: {v}");
+        assert_eq!(v["error"], "no_address");
+        assert!(v["message"].as_str().unwrap().contains("Dashboard address"));
+    }
+    // the admin sets the dashboard address: https only, origin only
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", w.id),
+            Some(json!({"url": "http://work.example.com"})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", w.id),
+            Some(json!({"url": "https://work.example.com/x"})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/dashboard", w.id),
+            Some(json!({"url": "https://Work.Example.com/"})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["dashboard_url"], "https://work.example.com");
+    let (s, v) = t.admin_json("GET", "/admin/api/workspaces", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v["items"][0]["dashboard_url"], "https://work.example.com");
+    let (s, v) = t
+        .call(
+            &w,
+            "POST",
+            "/v1/signin/flows",
+            Some(flow_body("https://work.example.com/signin/relay/back", &ch)),
+        )
+        .await;
+    ok(s, &v);
+    for back in [
+        "http://work.example.com/signin/relay/back",
+        "https://other.example.com/signin/relay/back",
+        "https://work.example.com:444/signin/relay/back",
+    ] {
+        let (s, _) = t
+            .call(&w, "POST", "/v1/signin/flows", Some(flow_body(back, &ch)))
+            .await;
+        assert_eq!(s, 409, "{back}");
+    }
+    // another workspace does not get this one's address
+    let w2 = t.add_ws("Other").await;
+    let (s, _) = t
+        .call(
+            &w2,
+            "POST",
+            "/v1/signin/flows",
+            Some(flow_body("https://work.example.com/signin/relay/back", &ch)),
+        )
+        .await;
+    assert_eq!(s, 409);
+    // bad fields
+    for (k, bad) in [
+        ("state", json!("short")),
+        ("nonce", json!("has spaces in it and is long")),
+        ("code_challenge", json!("abc")),
+        ("code_challenge_method", json!("plain")),
+        ("return_to", json!(5)),
+        ("return_to", json!("not an address")),
+    ] {
+        let mut b = flow_body(BACK, &ch);
+        b[k] = bad;
+        let (s, v) = t.call(&w, "POST", "/v1/signin/flows", Some(b)).await;
+        assert_eq!(s, 422, "{k}: {v}");
+        assert_eq!(v["error"], "invalid");
+    }
+    // only for the workspace itself
+    let r = http()
+        .post(format!("{}/v1/signin/flows", t.base))
+        .json(&flow_body(BACK, &ch))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+}
+
+#[tokio::test]
+async fn flow_limits_per_workspace() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let (_, ch) = pkce();
+    for _ in 0..20 {
+        let (s, _) = t
+            .call(&w, "POST", "/v1/signin/flows", Some(flow_body(BACK, &ch)))
+            .await;
+        assert_eq!(s, 201);
+    }
+    let (s, v) = t
+        .call(&w, "POST", "/v1/signin/flows", Some(flow_body(BACK, &ch)))
+        .await;
+    assert_eq!(s, 429, "20 open at once: {v}");
+    assert_eq!(v["error"], "rate_limited");
+    // finished flows still count for the hour: 60 per hour
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_flows SET step='done'", [])
+        .unwrap();
+    for _ in 0..40 {
+        let (s, _) = t
+            .call(&w, "POST", "/v1/signin/flows", Some(flow_body(BACK, &ch)))
+            .await;
+        assert_eq!(s, 201);
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute("UPDATE signin_flows SET step='done'", [])
+            .unwrap();
+    }
+    let (s, _) = t
+        .call(&w, "POST", "/v1/signin/flows", Some(flow_body(BACK, &ch)))
+        .await;
+    assert_eq!(s, 429, "61st in the hour");
+    // another workspace is not touched
+    let w2 = t.add_ws("Other").await;
+    let (s, _) = t
+        .call(&w2, "POST", "/v1/signin/flows", Some(flow_body(BACK, &ch)))
+        .await;
+    assert_eq!(s, 201);
+}
+
+// ---------- pages, exchange, ticket ----------
+
+#[tokio::test]
+async fn full_sign_in_with_password_and_code() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let f = start_flow(&t, &w).await;
+
+    // the page names the workspace and where the browser goes after, and is locked down
+    let r = page_get(&t, &format!("/signin/{}", f.flow), None).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    assert_eq!(r.headers()["referrer-policy"], "no-referrer");
+    assert_eq!(r.headers()["x-frame-options"], "DENY");
+    assert!(r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("frame-ancestors 'none'"));
+    let html = r.text().await.unwrap();
+    assert!(
+        html.contains("Studio") && html.contains("127.0.0.1:7777"),
+        "{html}"
+    );
+    assert!(html.contains("Sign in with relay.test"));
+    assert!(!html.contains("<style") && !html.contains("<script>"));
+
+    // POSTs only from the relay's own origin
+    let path = format!("/signin/{}/password", f.flow);
+    let form = [("name", "Anna"), ("password", PW)];
+    assert_eq!(page_post(&t, &path, &form, None, None).await.status(), 403);
+    assert_eq!(
+        page_post(&t, &path, &form, None, Some("https://evil.example"))
+            .await
+            .status(),
+        403
+    );
+
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "anna"), ("password", PW)],
+        None,
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303, "names are matched in any case");
+    let raw = r
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for part in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/signin"] {
+        assert!(raw.contains(part), "{raw}");
+    }
+    let ck = set_cookie(&r).unwrap();
+
+    // the code step is bound to this browser
+    let page = page_get(&t, &format!("/signin/{}", f.flow), Some(&ck))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        page.contains("authenticator") && page.contains("Anna"),
+        "{page}"
+    );
+    let other = page_get(&t, &format!("/signin/{}", f.flow), None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(other.contains("Password"), "another browser sees the start");
+    let cpath = format!("/signin/{}/code", f.flow);
+    let good = fresh_code(&t, &anna);
+    assert_eq!(
+        page_post(&t, &cpath, &[("code", &good)], None, Some(ORIGIN))
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        page_post(
+            &t,
+            &cpath,
+            &[("code", &good)],
+            Some("orch_signin=forged"),
+            Some(ORIGIN)
+        )
+        .await
+        .status(),
+        403
+    );
+    assert_eq!(
+        page_post(
+            &t,
+            &cpath,
+            &[("code", &good)],
+            Some(&ck),
+            Some("https://evil.example")
+        )
+        .await
+        .status(),
+        403
+    );
+    let wrong = if good == "000000" { "111111" } else { "000000" };
+    let r = page_post(&t, &cpath, &[("code", wrong)], Some(&ck), Some(ORIGIN)).await;
+    assert_eq!(r.status(), 401);
+    assert!(r.text().await.unwrap().contains("That code is not right"));
+    let r = page_post(&t, &cpath, &[("code", &good)], Some(&ck), Some(ORIGIN)).await;
+    assert_eq!(r.status(), 303);
+    assert!(r.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("form-action 'self' http://127.0.0.1:7777"));
+    let to = location(&r);
+    assert_eq!(query(&to, "state").unwrap(), f.state);
+    let c = query(&to, "code").unwrap();
+
+    // the flow is used up
+    assert_eq!(
+        page_get(&t, &format!("/signin/{}", f.flow), Some(&ck))
+            .await
+            .status(),
+        410
+    );
+
+    // exchange: the ticket checks with the published key
+    let (s, v) = exchange(&t, &w, &c, &f.verifier).await;
+    assert_eq!(s, 200, "{v}");
+    let ticket = v["ticket"].as_str().unwrap();
+    let (s, k) = t.call(&w, "GET", "/v1/signin/key", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(k["alg"], "ed25519");
+    assert_eq!(k["public_key"], v["key"]);
+    let key = VerifyingKey::from_bytes(
+        &B64URL
+            .decode(k["public_key"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    )
+    .unwrap();
+    let sig_bytes = B64URL.decode(v["sig"].as_str().unwrap()).unwrap();
+    let sig = sig_bytes.as_slice().try_into().unwrap();
+    key.verify(ticket.as_bytes(), &sig).unwrap();
+    let mut forged = ticket.replace("\"owner\"", "\"member\"");
+    forged.push(' ');
+    assert!(key.verify(forged.as_bytes(), &sig).is_err());
+    let tv: Value = serde_json::from_str(ticket).unwrap();
+    let nonce: String = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT nonce FROM signin_flows WHERE id=?1",
+            [&f.flow],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let iat = tv["iat"].as_i64().unwrap();
+    assert!((iat - now()).abs() < 5);
+    assert_eq!(
+        ticket,
+        format!(
+            r#"{{"v":1,"iss":"https://relay.test","aud":"{}","sub":"{}","name":"Anna","right":"owner","nonce":"{nonce}","iat":{iat},"exp":{},"amr":["pwd","otp"]}}"#,
+            w.id,
+            anna.id,
+            iat + 60
+        )
+    );
+    // single use
+    let (s, v) = exchange(&t, &w, &c, &f.verifier).await;
+    assert_eq!(s, 400);
+    assert_eq!(v["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn exchange_burns_the_code_on_any_problem() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let w2 = t.add_ws("Other").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "member", &w2.id: "member" })).await;
+
+    // a wrong verifier burns it
+    let (f, c) = sign_in(&t, &w, &anna).await;
+    let (s, v) = exchange(&t, &w, &c, &pkce().0).await;
+    assert_eq!((s, v["error"].as_str()), (400, Some("invalid_grant")));
+    assert_eq!(exchange(&t, &w, &c, &f.verifier).await.0, 400);
+
+    // another workspace's token cannot use it, and burns it
+    let (f, c) = sign_in(&t, &w, &anna).await;
+    assert_eq!(exchange(&t, &w2, &c, &f.verifier).await.0, 400);
+    assert_eq!(exchange(&t, &w, &c, &f.verifier).await.0, 400);
+
+    // 60 s, then it has ended
+    let (f, c) = sign_in(&t, &w, &anna).await;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_codes SET expires_at=?1", [now() - 1])
+        .unwrap();
+    assert_eq!(exchange(&t, &w, &c, &f.verifier).await.0, 400);
+
+    // unknown, missing, and the right one
+    assert_eq!(exchange(&t, &w, "sc_nothing", &f.verifier).await.0, 400);
+    let (s, _) = t
+        .call(&w, "POST", "/v1/signin/exchange", Some(json!({})))
+        .await;
+    assert_eq!(s, 400);
+    let (f, c) = sign_in(&t, &w, &anna).await;
+    let (s, v) = exchange(&t, &w, &c, &f.verifier).await;
+    assert_eq!(s, 200, "{v}");
+    let tv: Value = serde_json::from_str(v["ticket"].as_str().unwrap()).unwrap();
+    assert_eq!(tv["right"], "member");
+    assert_eq!(tv["aud"], w.id.as_str());
+}
+
+#[tokio::test]
+async fn a_used_authenticator_code_never_works_again_and_recovery_codes_work_once() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, "Anna", PW).await;
+    let c = fresh_code(&t, &anna);
+    code(&t, &f, &ck, &c).await;
+    // the same code again, on a new flow
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, "Anna", PW).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &c)],
+        Some(&ck),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 401, "replayed code");
+
+    // a recovery code (any case, without the dash) works once
+    let rc = anna.recovery[3].to_lowercase().replace('-', "");
+    let to = code(&t, &f, &ck, &rc).await;
+    let (s, v) = exchange(&t, &w, &to, &f.verifier).await;
+    assert_eq!(s, 200);
+    assert!(v["ticket"]
+        .as_str()
+        .unwrap()
+        .contains(r#""amr":["pwd","otp"]"#));
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, "Anna", PW).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &anna.recovery[3])],
+        Some(&ck),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 401, "used recovery code");
+    code(&t, &f, &ck, &anna.recovery[4]).await;
+}
+
+#[tokio::test]
+async fn five_wrong_tries_then_a_wait_even_for_the_right_password_and_unknown_names_look_the_same()
+{
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let f = start_flow(&t, &w).await;
+    let path = format!("/signin/{}/password", f.flow);
+    let try_ = |name: &'static str, pw: &'static str| {
+        let (t, path) = (&t, path.clone());
+        async move {
+            let r = page_post(
+                t,
+                &path,
+                &[("name", name), ("password", pw)],
+                None,
+                Some(ORIGIN),
+            )
+            .await;
+            let s = r.status().as_u16();
+            let body = r.text().await.unwrap();
+            let line = body
+                .split("role=\"alert\">")
+                .nth(1)
+                .map(|x| x.split('<').next().unwrap().to_string());
+            (s, line)
+        }
+    };
+    let known = try_("Anna", "wrong password 1").await;
+    let unknown = try_("Nobody", "wrong password 1").await;
+    assert_eq!(known.0, 401);
+    assert_eq!(known, unknown, "same answer for a name nobody has");
+    for _ in 0..4 {
+        assert_eq!(try_("Anna", "wrong password 2").await.0, 401);
+        assert_eq!(try_("Nobody", "wrong password 2").await.0, 401);
+    }
+    let (s, line) = try_("Anna", PW).await;
+    assert_eq!(s, 429, "the right password waits too");
+    assert!(line.unwrap().contains("Wait 15 minutes"));
+    let k = try_("Nobody", "anything at all").await;
+    assert_eq!(
+        k,
+        (429, try_("Anna", PW).await.1),
+        "unknown name waits the same way"
+    );
+    // after the window it works again
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_failures SET at=at-901", [])
+        .unwrap();
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        None,
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303);
+}
+
+#[tokio::test]
+async fn thirty_failures_from_one_address_block_it_for_an_hour() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let f = start_flow(&t, &w).await;
+    let path = format!("/signin/{}/password", f.flow);
+    let post = |xff: &'static str, name: String, pw: &'static str| {
+        let (base, path) = (t.base.clone(), path.clone());
+        async move {
+            http()
+                .post(format!("{base}{path}"))
+                .header("Origin", ORIGIN)
+                .header("X-Forwarded-For", xff)
+                .form(&[("name", name.as_str()), ("password", pw)])
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }
+    };
+    for i in 0..30 {
+        // a different name each time: only the address counter fills up
+        assert_eq!(post("198.51.100.7", format!("user{i}"), "wrong").await, 401);
+    }
+    assert_eq!(post("198.51.100.7", "Anna".into(), PW).await, 429);
+    // the proxy's right-most entry is the address: a forged left part does not help
+    assert_eq!(post("1.2.3.4, 198.51.100.7", "Anna".into(), PW).await, 429);
+    assert_eq!(post("198.51.100.8", "Anna".into(), PW).await, 303);
+}
+
+#[tokio::test]
+async fn a_person_without_a_right_on_the_workspace_is_told_so() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let w2 = t.add_ws("Other").await;
+    let anna = person(&t, "Anna", json!({ &w2.id: "owner" })).await;
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, "Anna", PW).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&ck),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 403);
+    assert!(r
+        .text()
+        .await
+        .unwrap()
+        .contains("You have no access to Studio"));
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signin_codes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn check_says_null_after_a_removed_right_or_person() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let w2 = t.add_ws("Other").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner", &w2.id: "member" })).await;
+    let (bid, _) = add_person(&t, "Ben", json!({ &w.id: "member" })).await;
+    let (s, v) = t
+        .call(
+            &w,
+            "POST",
+            "/v1/signin/check",
+            Some(json!({"people": [anna.id, bid, "rp_0000000000000000"]})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        v["people"][&anna.id],
+        json!({"name": "Anna", "right": "owner"})
+    );
+    assert_eq!(v["people"][&bid], json!({"name": "Ben", "right": "member"}));
+    assert_eq!(v["people"]["rp_0000000000000000"], Value::Null);
+    // the right on this workspace goes
+    let (s, _) = t
+        .admin_json(
+            "PATCH",
+            &format!("/admin/api/people/{}", anna.id),
+            Some(json!({"workspaces": { &w2.id: "member" }})),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (_, v) = t
+        .call(
+            &w,
+            "POST",
+            "/v1/signin/check",
+            Some(json!({"people": [anna.id]})),
+        )
+        .await;
+    assert_eq!(v["people"][&anna.id], Value::Null);
+    let (_, v) = t
+        .call(
+            &w2,
+            "POST",
+            "/v1/signin/check",
+            Some(json!({"people": [anna.id]})),
+        )
+        .await;
+    assert_eq!(v["people"][&anna.id]["right"], "member");
+    // the person goes
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/people/{bid}"), None)
+        .await;
+    assert_eq!(s, 204);
+    let (_, v) = t
+        .call(
+            &w,
+            "POST",
+            "/v1/signin/check",
+            Some(json!({"people": [bid]})),
+        )
+        .await;
+    assert_eq!(v["people"][&bid], Value::Null);
+    // shape
+    for bad in [
+        json!([]),
+        json!(["x"]),
+        json!((0..51).map(|_| "rp_0000000000000000").collect::<Vec<_>>()),
+    ] {
+        let (s, _) = t
+            .call(&w, "POST", "/v1/signin/check", Some(json!({"people": bad})))
+            .await;
+        assert_eq!(s, 422);
+    }
+}
+
+// ---------- admin ----------
+
+#[tokio::test]
+async fn admin_people_setup_reset_and_remove() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let (id, token) = add_person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/people",
+            Some(json!({"name": "ANNA", "workspaces": {}})),
+        )
+        .await;
+    assert_eq!(s, 409, "names are unique in any case: {v}");
+    let (s, _) = t
+        .admin_json(
+            "POST",
+            "/admin/api/people",
+            Some(json!({"name": "Ben", "workspaces": {"ws_nope": "owner"}})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    let (s, _) = t
+        .admin_json(
+            "POST",
+            "/admin/api/people",
+            Some(json!({"name": "Ben", "workspaces": { &w.id: "read" }})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    let (s, v) = t.admin_json("GET", "/admin/api/people", None).await;
+    assert_eq!(s, 200);
+    assert_eq!(v[0]["id"], id.as_str());
+    assert_eq!(v[0]["set_up"], false);
+    assert_eq!(v[0]["workspaces"], json!({ &w.id: "owner" }));
+    assert!(v[0].get("setup_url").is_none(), "the link is shown once");
+    let raw = serde_json::to_string(&v).unwrap();
+    assert!(!raw.contains(&token));
+    // setup only from the relay's own page
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some("https://evil.example"),
+    )
+    .await;
+    assert_eq!(r.status(), 403);
+    let anna = setup(&t, &id, "Anna", &token).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 410, "a setup link works once");
+    let (_, v) = t.admin_json("GET", "/admin/api/people", None).await;
+    assert_eq!(v[0]["set_up"], true);
+    sign_in(&t, &w, &anna).await;
+
+    // reset: a new link; the old password no longer works
+    let (s, v) = t
+        .admin_json("POST", &format!("/admin/api/people/{id}/reset"), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["set_up"], false);
+    let token2 = v["setup_url"]
+        .as_str()
+        .unwrap()
+        .split('#')
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let f = start_flow(&t, &w).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/password", f.flow),
+        &[("name", "Anna"), ("password", PW)],
+        None,
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 401);
+    let anna = setup(&t, &id, "Anna", &token2).await;
+    assert_eq!(anna.recovery.len(), 10);
+    sign_in(&t, &w, &anna).await;
+
+    // phones belong to a person; removing the person logs their phones out
+    let phone = t.pair_phone(&[&w]).await;
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/phones/{}/person", phone.0),
+            Some(json!({"person": id})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["person"], id.as_str());
+    assert_eq!(v["paired"], true);
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/phones/{}/person", phone.0),
+            Some(json!({"person": "rp_nobody"})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    let (s, _) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/phones/ph_nothing/person",
+            Some(json!({"person": null})),
+        )
+        .await;
+    assert_eq!(s, 404);
+    let (_, v) = t.admin_json("GET", "/admin/api/phones", None).await;
+    assert_eq!(v["items"][0]["person"], id.as_str());
+    let (_, v) = t.admin_json("GET", "/admin/api/people", None).await;
+    assert_eq!(v[0]["phones"], json!([phone.0]));
+    assert_eq!(
+        t.phone(&phone, "GET", "/v1/phone/workspaces", None).await.0,
+        200
+    );
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/people/{id}"), None)
+        .await;
+    assert_eq!(s, 204);
+    assert_eq!(
+        t.phone(&phone, "GET", "/v1/phone/workspaces", None).await.0,
+        401,
+        "signed out"
+    );
+    let (_, v) = t.admin_json("GET", "/admin/api/phones", None).await;
+    assert_eq!(v["items"][0]["paired"], false);
+    assert_eq!(v["items"][0]["person"], Value::Null);
+    let (_, v) = t.admin_json("GET", "/admin/api/people", None).await;
+    assert_eq!(v, json!([]));
+    assert_eq!(
+        t.admin_json("DELETE", &format!("/admin/api/people/{id}"), None)
+            .await
+            .0,
+        404
+    );
+    // admin token required
+    let r = reqwest::Client::new()
+        .get(format!("{}/admin/api/people", t.admin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+}
+
+#[tokio::test]
+async fn setup_page_keeps_the_token_out_of_the_address() {
+    let t = start().await;
+    let r = page_get(&t, "/signin/setup", None).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let html = r.text().await.unwrap();
+    assert!(html.contains("/signin/setup.js") && !html.contains("<style"));
+    let js = page_get(&t, "/signin/setup.js", None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(js.contains("location.hash") && js.contains("history.replaceState"));
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": "ss_wrong"}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 410);
+}
+
+// ---------- outside accounts (a tiny OIDC provider) ----------
+
+mod idp {
+    use super::*;
+    use axum::extract::{Form, Query, State};
+    use axum::response::{IntoResponse, Redirect};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use rsa::pkcs1::EncodeRsaPrivateKey;
+    use rsa::traits::PublicKeyParts;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    pub struct Mode {
+        pub sub: String,
+        pub wrong_nonce: bool,
+        pub aud: Option<String>,
+    }
+
+    pub struct Idp {
+        pub issuer: String,
+        der: Vec<u8>,
+        n: String,
+        e: String,
+        codes: Mutex<HashMap<String, (String, String)>>,
+        pub mode: Mutex<Mode>,
+    }
+
+    /// One RSA key per test run, made now (never a committed private key).
+    fn key() -> &'static rsa::RsaPrivateKey {
+        static K: OnceLock<rsa::RsaPrivateKey> = OnceLock::new();
+        K.get_or_init(|| rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap())
+    }
+
+    pub async fn start() -> Arc<Idp> {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", l.local_addr().unwrap());
+        let k = key();
+        let idp = Arc::new(Idp {
+            issuer,
+            der: k.to_pkcs1_der().unwrap().as_bytes().to_vec(),
+            n: B64URL.encode(k.n().to_bytes_be()),
+            e: B64URL.encode(k.e().to_bytes_be()),
+            codes: Mutex::new(HashMap::new()),
+            mode: Mutex::new(Mode {
+                sub: "user-123".into(),
+                wrong_nonce: false,
+                aud: None,
+            }),
+        });
+        let app = Router::new()
+            .route("/.well-known/openid-configuration", get(discovery))
+            .route("/jwks", get(jwks))
+            .route("/authorize", get(authorize))
+            .route("/token", post(token))
+            .with_state(idp.clone());
+        tokio::spawn(axum::serve(l, app).into_future());
+        idp
+    }
+
+    async fn discovery(State(i): State<Arc<Idp>>) -> Json<Value> {
+        Json(
+            json!({"issuer": i.issuer, "authorization_endpoint": format!("{}/authorize", i.issuer),
+            "token_endpoint": format!("{}/token", i.issuer), "jwks_uri": format!("{}/jwks", i.issuer),
+            "response_types_supported": ["code"], "subject_types_supported": ["public"],
+            "id_token_signing_alg_values_supported": ["RS256"]}),
+        )
+    }
+
+    async fn jwks(State(i): State<Arc<Idp>>) -> Json<Value> {
+        Json(
+            json!({"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "k1", "n": i.n, "e": i.e}]}),
+        )
+    }
+
+    async fn authorize(
+        State(i): State<Arc<Idp>>,
+        Query(q): Query<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        assert_eq!(q["response_type"], "code");
+        assert_eq!(q["client_id"], "relay-client");
+        assert_eq!(q["redirect_uri"], "https://relay.test/signin/oidc/back");
+        assert_eq!(q["code_challenge_method"], "S256");
+        let code = orch_relay::util::rand_token("c_", 16);
+        i.codes.lock().unwrap().insert(
+            code.clone(),
+            (q["nonce"].clone(), q["code_challenge"].clone()),
+        );
+        Redirect::to(&format!(
+            "{}?code={code}&state={}",
+            q["redirect_uri"], q["state"]
+        ))
+    }
+
+    async fn token(
+        State(i): State<Arc<Idp>>,
+        Form(f): Form<HashMap<String, String>>,
+    ) -> impl IntoResponse {
+        let Some((nonce, challenge)) = i.codes.lock().unwrap().remove(&f["code"]) else {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                Json(json!({"error": "invalid_grant"})),
+            );
+        };
+        assert_eq!(
+            B64URL.encode(Sha256::digest(f["code_verifier"].as_bytes())),
+            challenge,
+            "PKCE"
+        );
+        assert_eq!(f["redirect_uri"], "https://relay.test/signin/oidc/back");
+        let m = i.mode.lock().unwrap();
+        let now = orch_relay::util::now();
+        let claims = json!({"iss": i.issuer, "sub": m.sub, "aud": m.aud.clone().unwrap_or("relay-client".into()),
+            "exp": now + 300, "iat": now, "nonce": if m.wrong_nonce { "not-the-nonce".to_string() } else { nonce }});
+        let mut h = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+        h.kid = Some("k1".into());
+        let jwt = jsonwebtoken::encode(
+            &h,
+            &claims,
+            &jsonwebtoken::EncodingKey::from_rsa_der(&i.der),
+        )
+        .unwrap();
+        (
+            axum::http::StatusCode::OK,
+            Json(
+                json!({"access_token": "at", "token_type": "Bearer", "expires_in": 300, "id_token": jwt}),
+            ),
+        )
+    }
+}
+
+fn providers_file(t: &T, issuer: &str, second_factor: bool) {
+    let secret = t.dir.path().join("test.secret");
+    std::fs::write(&secret, "s3cret-value\n").unwrap();
+    std::fs::write(
+        t.dir.path().join("signin-providers.json"),
+        serde_json::to_vec(&json!([{"id": "test", "name": "Test Login", "issuer": issuer, "client_id": "relay-client",
+            "client_secret_file": secret, "second_factor": second_factor}]))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+/// Follow the relay → provider → relay round: returns the relay's answer to `/signin/oidc/back`.
+async fn via_provider(
+    t: &T,
+    relay_redirect: &reqwest::Response,
+    cookie: &str,
+) -> reqwest::Response {
+    assert_eq!(relay_redirect.status(), 303);
+    let to_idp = location(relay_redirect);
+    let r = http().get(&to_idp).send().await.unwrap();
+    assert!(r.status().is_redirection());
+    let back = location(&r).replacen(ORIGIN, &t.base, 1);
+    page_get(t, &back.replacen(&t.base, "", 1), Some(cookie)).await
+}
+
+#[tokio::test]
+async fn outside_account_link_during_setup_then_sign_in() {
+    let t = start().await;
+    let idp = idp::start().await;
+    providers_file(&t, &idp.issuer, false);
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+
+    // the provider list for the admin has no secret
+    let (s, v) = t
+        .admin_json("GET", "/admin/api/signin/providers", None)
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        v,
+        json!([{"id": "test", "name": "Test Login", "issuer": idp.issuer, "second_factor": false}])
+    );
+
+    // linking needs the setup browser
+    assert_eq!(
+        page_get(&t, "/signin/setup/with/test", None).await.status(),
+        403
+    );
+    let r = page_get(&t, "/signin/setup/with/test", Some(&anna.link_cookie)).await;
+    let done = via_provider(&t, &r, &anna.link_cookie).await;
+    assert_eq!(done.status(), 200);
+    assert!(done
+        .text()
+        .await
+        .unwrap()
+        .contains("also sign in with Test Login"));
+    let (_, v) = t.admin_json("GET", "/admin/api/people", None).await;
+    assert_eq!(
+        v[0]["links"],
+        json!([{"provider": "test", "issuer": idp.issuer}])
+    );
+
+    // the page offers the provider
+    let f = start_flow(&t, &w).await;
+    let html = page_get(&t, &format!("/signin/{}", f.flow), None)
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        html.contains(&format!("/signin/{}/with/test", f.flow))
+            && html.contains("Sign in with Test Login")
+    );
+    // sign in with it: then the relay's own code (second_factor: false)
+    let r = page_get(&t, &format!("/signin/{}/with/test", f.flow), None).await;
+    let ck = set_cookie(&r).unwrap();
+    let back = via_provider(&t, &r, &ck).await;
+    assert_eq!(back.status(), 303);
+    assert_eq!(location(&back), format!("/signin/{}", f.flow));
+    let page = page_get(&t, &format!("/signin/{}", f.flow), Some(&ck))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("authenticator"));
+    let c = code(&t, &f, &ck, &fresh_code(&t, &anna)).await;
+    let (s, v) = exchange(&t, &w, &c, &f.verifier).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["ticket"]
+        .as_str()
+        .unwrap()
+        .contains(r#""amr":["oidc:test","otp"]"#));
+
+    // the provider's state works once, and only in the browser that started it
+    let f = start_flow(&t, &w).await;
+    let r = page_get(&t, &format!("/signin/{}/with/test", f.flow), None).await;
+    let ck = set_cookie(&r).unwrap();
+    let to_idp = location(&r);
+    let r2 = http().get(&to_idp).send().await.unwrap();
+    let back = location(&r2).replacen(ORIGIN, "", 1);
+    assert_eq!(
+        page_get(&t, &back, Some("orch_signin=other"))
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        page_get(&t, &back, Some(&ck)).await.status(),
+        410,
+        "the state was used by the try before"
+    );
+
+    // second_factor: true goes straight back
+    providers_file(&t, &idp.issuer, true);
+    let f = start_flow(&t, &w).await;
+    let r = page_get(&t, &format!("/signin/{}/with/test", f.flow), None).await;
+    let ck = set_cookie(&r).unwrap();
+    let back = via_provider(&t, &r, &ck).await;
+    assert_eq!(back.status(), 303);
+    let to = location(&back);
+    assert!(to.starts_with(BACK), "{to}");
+    let (s, v) = exchange(&t, &w, &query(&to, "code").unwrap(), &f.verifier).await;
+    assert_eq!(s, 200);
+    assert!(v["ticket"]
+        .as_str()
+        .unwrap()
+        .contains(r#""amr":["oidc:test"]"#));
+}
+
+#[tokio::test]
+async fn outside_account_refusals() {
+    let t = start().await;
+    let idp = idp::start().await;
+    providers_file(&t, &idp.issuer, true);
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let r = page_get(&t, "/signin/setup/with/test", Some(&anna.link_cookie)).await;
+    assert_eq!(via_provider(&t, &r, &anna.link_cookie).await.status(), 200);
+
+    let attempt = |sub: &'static str, wrong_nonce: bool, aud: Option<&'static str>| {
+        let (t, idp, w) = (&t, idp.clone(), &w);
+        async move {
+            *idp.mode.lock().unwrap() = idp::Mode {
+                sub: sub.into(),
+                wrong_nonce,
+                aud: aud.map(str::to_string),
+            };
+            let f = start_flow(t, w).await;
+            let r = page_get(t, &format!("/signin/{}/with/test", f.flow), None).await;
+            let ck = set_cookie(&r).unwrap();
+            let back = via_provider(t, &r, &ck).await;
+            (back.status().as_u16(), back.text().await.unwrap())
+        }
+    };
+    // an account nobody linked (never matched by e-mail or anything else)
+    let (s, body) = attempt("someone-else", false, None).await;
+    assert_eq!(s, 403);
+    assert!(body.contains("This account is not linked to anyone here. Ask your relay admin."));
+    // the crate's checks: nonce and audience
+    let (s, body) = attempt("user-123", true, None).await;
+    assert_eq!(s, 502, "{body}");
+    let (s, _) = attempt("user-123", false, Some("another-client")).await;
+    assert_eq!(s, 502);
+    // and the linked one goes through
+    let (s, _) = attempt("user-123", false, None).await;
+    assert_eq!(s, 303);
+    // a removed person's link is gone
+    t.admin_json("DELETE", &format!("/admin/api/people/{}", anna.id), None)
+        .await;
+    let (s, _) = attempt("user-123", false, None).await;
+    assert_eq!(s, 403);
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM person_links", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn deleting_a_workspace_removes_its_rights_flows_and_codes() {
+    let t = start().await;
+    let w = t.add_ws("Gone").await;
+    let w2 = t.add_ws("Stays").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner", &w2.id: "member" })).await;
+    sign_in(&t, &w, &anna).await;
+    start_flow(&t, &w).await;
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/workspaces/{}", w.id), None)
+        .await;
+    assert_eq!(s, 204);
+    let c = t.app.db.lock().unwrap();
+    for table in ["person_rights", "signin_flows", "signin_codes"] {
+        let n: i64 = c
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE workspace=?1"),
+                [&w.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+    let n: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM person_rights WHERE workspace=?1",
+            [&w2.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+}

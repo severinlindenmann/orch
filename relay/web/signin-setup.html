@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="referrer" content="no-referrer">
+<title>Set up your sign-in · orch</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/app/app.css">
+</head>
+<body class="device-app">
+<main class="door"><div class="door-inner">
+<svg class="door-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="12" r="3" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="var(--brand)"/></svg>
+<h1 class="door-title" id="su-title">Set up your sign-in</h1>
+<p class="door-text" data-step="load">Opening your setup link…</p>
+<p class="door-text" data-step="bad" hidden id="su-bad">This setup link no longer works. Ask your relay admin for a new one.</p>
+<form class="door-card" data-step="password" hidden novalidate>
+<div class="progress-steps door-bar" role="img" aria-label="Step 1 of 3"><span class="done"></span><span></span><span></span></div>
+<div class="door-who"><strong class="grow truncate" data-name></strong></div>
+<div class="field"><label for="su-pw">Choose a password</label><input class="input" id="su-pw" name="password" type="password" autocomplete="new-password" minlength="12" required aria-describedby="su-pw-hint"><span class="meta" id="su-pw-hint">At least 12 characters.</span></div>
+<p class="door-error" role="alert" hidden data-error></p>
+<button class="btn primary" type="submit">Continue</button>
+</form>
+<form class="door-card" data-step="app" hidden novalidate>
+<div class="progress-steps door-bar" role="img" aria-label="Step 2 of 3"><span class="done"></span><span class="done"></span><span></span></div>
+<p>Scan this with your authenticator app. Then type the code the app shows.</p>
+<div class="door-auth"><img data-qr alt="Code to scan with your authenticator app" width="200" height="200"></div>
+<p class="meta door-center">Cannot scan it? Type this key into the app:<br><span class="door-key" data-key></span></p>
+<div class="field"><label for="su-code">6-digit code</label><input class="input door-code" id="su-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>
+<p class="door-error" role="alert" hidden data-error></p>
+<button class="btn primary" type="submit">Continue</button>
+</form>
+<div class="door-card" data-step="codes" hidden>
+<div class="progress-steps door-bar" role="img" aria-label="Step 3 of 3"><span class="done"></span><span class="done"></span><span class="done"></span></div>
+<p><strong>Save these recovery codes.</strong> Each one works once if you lose your phone.</p>
+<ol class="door-codes" aria-label="Recovery codes" data-codes></ol>
+<div class="row door-center-row"><button type="button" class="btn outline sm" data-copy>Copy</button></div>
+<button class="btn primary" type="button" data-saved>I saved them</button>
+</div>
+<div class="door-card" data-step="done" hidden>
+<p>You are set up. Go back to your workspace and choose <strong data-signin-with></strong>.</p>
+<div class="stack" data-providers hidden><p class="meta">You can also sign in with an account you already have:</p></div>
+</div>
+</div></main>
+<script src="/signin/setup.js"></script>
+</body></html>

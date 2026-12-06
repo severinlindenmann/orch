@@ -27,6 +27,7 @@ from . import (
     framepass,
     pwlogin,
     reffiles,
+    relaylogin,
     rolefiles,
     selfupdate,
     sessionlist,
@@ -550,6 +551,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             path == "/signin/door"
         ):  # ORCH-3035: only whether the password door is on (no data), for the login screen
             return True
+        if path == relaylogin.BACK:  # ORCH-3033: the way back from the relay's sign-in (its own checks)
+            return True
         if local and path == "/api/session-state":
             return (
                 True  # the sign-in chip's own state (signed in, view only, helper): no data, so it can say so
@@ -1012,6 +1015,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.people_get(self)
         if path == "/signin/door":  # the login screen: is the password door on (ORCH-3035)
             return pwlogin.door_get(self)
+        if path == relaylogin.BACK:  # back from the relay's sign-in page (ORCH-3033)
+            return relaylogin.back_get(self, query)
         px = PROXY.fullmatch(path)
         if (
             px
@@ -2048,6 +2053,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._session_post()
         if path in pwlogin.ROUTES:  # name, password and authenticator code (ORCH-3035)
             return pwlogin.post(self, path)
+        if path == relaylogin.START:  # sign in through the relay (ORCH-3033)
+            return relaylogin.start_post(self)
         if path in ("/session/profile", "/session/logout", "/session/end"):
             why = self._fence()
             if why:

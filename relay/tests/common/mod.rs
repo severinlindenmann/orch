@@ -51,7 +51,14 @@ pub async fn start() -> T {
     let push = Arc::new(FakePusher::default());
     let dg = Arc::new(orch_relay::transcribe::FakeTranscriber::default());
     let app = App::with_transcriber(cfg, [7u8; 32], push.clone(), dg.clone()).unwrap();
-    tokio::spawn(axum::serve(pl, orch_relay::api::router(app.clone())).into_future());
+    tokio::spawn(
+        axum::serve(
+            pl,
+            orch_relay::api::router(app.clone())
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .into_future(),
+    );
     tokio::spawn(axum::serve(al, orch_relay::admin::router(app.clone())).into_future());
     T {
         base,

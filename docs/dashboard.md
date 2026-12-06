@@ -62,6 +62,28 @@ the 6-digit code of an authenticator app. Then the device stays signed in like a
 
 Once someone is set up, a browser that is not signed in sees this door; "Log in with a token instead" stays under it.
 
+**Sign in through the relay** (ORCH-3033, Login 3): when this workspace is connected to a relay, the people can be
+kept on the relay instead. Each person signs in on the relay's own page (name, password, authenticator code) and
+comes back to the dashboard signed in as themselves.
+
+- **Turn it on:** `orch relay signin on` in your own terminal (`off` turns it off and those people are signed out,
+  `status` says how it is). Off by default. While it is on, the login screen shows only "Sign in with <relay>": no
+  password door, and when the relay cannot be reached the screen says so in one line instead of offering another
+  door.
+- **What your relay admin sets** on the relay admin page: the **People** (name, which workspaces, owner or member)
+  and this workspace's **Dashboard address** (the https address people open; this computer's own address always
+  works). Without the address the relay does not send people back.
+- Like the password door, it works only over https, or on this computer's own address. A sign-in lasts 30 days from
+  its last use (at most 180) and shows in Settings > Sign-in as "Signed in with <relay>".
+- On use, the dashboard asks the relay about the person at most every 10 minutes: a person removed on the relay, or
+  their right taken away, is signed out. While the relay cannot be reached, a sign-in keeps working for at most 24
+  hours after its last good check.
+- A relay name that is already a password person here, or one of the owner's names at this computer, can sign in
+  only with the relay right owner.
+- The relay's sign-in key is pinned on the first sign-in (in the key folder, `relay-signin.json`); another key is
+  refused until you connect the relay again (`orch relay connect`). Started sign-in attempts (10 minutes, at most 100) are in
+  `relay-signin-flows.json`; nothing secret of them is logged.
+
 **Log in with a login token** (the login screen, until people get their own password in Login 2): a browser that is
 not signed in shows "Welcome, log in with your token". The person who runs the workspace makes one in their own
 terminal (`orch dashboard token new`, 30 days, shown once; `list` and `revoke <id>` too). A token login is a session

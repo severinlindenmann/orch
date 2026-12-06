@@ -603,6 +603,7 @@ HINTS = {
     "relay status": _relay_status,
     "relay whoami": "orch relay status",
     "relay key": "orch relay status",
+    "relay signin": "orch login --status",
     "relay view": "orch relay inbox",
     "relay needs": "orch relay inbox",
     "relay profile": "orch relay status",

@@ -113,6 +113,9 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
     finally:
         if connected or net.read_json(secrets / "relay.json", None) != before:
             (secrets / "policy.json").unlink(missing_ok=True)
+            from orch import signin_relay  # the next sign-in pins the key of this relay (ORCH-3033)
+
+            signin_relay.forget_pin(root)
     from orch import phone_view
 
     with contextlib.suppress(

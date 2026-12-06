@@ -22,6 +22,9 @@ pub mod push;
 pub mod rules;
 pub mod shared;
 pub mod signgate;
+pub mod signin;
+pub mod signin_oidc;
+pub mod signin_pages;
 pub mod signkeys;
 pub mod speech;
 pub mod state;
@@ -50,6 +53,7 @@ pub fn spawn_purge(app: state::AppState) {
                 }
                 let _ = subs::purge(&c, util::now());
                 let _ = feed::purge(&c);
+                signin::purge(&c, util::now());
             }
             speech::purge(&app.cfg.data_dir, util::now(), store::RETENTION_SECS);
             tokio::time::sleep(Duration::from_secs(3600)).await;

@@ -1,0 +1,302 @@
+"""ORCH-3033 (Login 3): sign in through the relay, over HTTP against the real dashboard server. A browser on the https
+address of a proxy in front of the dashboard (no same-computer limit, R4.1a) starts the sign-in, goes to the relay
+(an in-process fake: net.call_json replaced), comes back with code and state, and is signed in as the relay person."""
+
+import base64
+import hashlib
+import http.client
+import json
+import threading
+import time
+from urllib.parse import urlencode
+
+import pytest
+
+pytest.importorskip("orch")
+
+from orch import addons, dashlogin, net, signin, signin_relay, tickets
+from orch.errors import Refused
+
+from orch_dashboard import actions, data
+from orch_dashboard.server import make_server
+
+HOST = "ws-orch.office.example"
+RELAY = "https://relay.example.org"
+WS = "ws_pilatus"
+pytestmark = pytest.mark.real_signin  # the real sign-in rule for reads (conftest)
+
+
+def b64u(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+class FakeRelay:
+    """The relay side of contracts/relay-signin.md. This add-on's test env has the core on its path but not the
+    core's `cryptography`: the hand-over is sealed with a stand-in here (signin_relay._verify replaced); the real
+    Ed25519 check is tested in workspace/tests/test_signin_relay.py."""
+
+    KEY = b"k" * 32
+
+    def __init__(self):
+        self.flows, self.codes = {}, {}
+        self.people = {"rp_anna1": {"name": "Anna", "right": "member"}}
+        self.down = False
+
+    def call_json(self, method, url, headers=None, body=None, timeout=120, redirects=True, retry=True):
+        assert headers["X-Orch-Workspace"] == WS
+        if self.down:
+            err = Refused(f"Can't reach {RELAY} right now.")
+            err.status = None
+            raise err
+        path = url[len(RELAY) :]
+        if path == "/v1/signin/key":
+            return 200, {"alg": "ed25519", "public_key": b64u(self.KEY)}
+        if path == "/v1/signin/flows":
+            fid = "sf_" + str(len(self.flows))
+            self.flows[fid] = dict(body)
+            return 201, {"flow": fid, "url": f"{RELAY}/signin/{fid}", "expires": int(time.time()) + 600}
+        if path == "/v1/signin/exchange":
+            flow, pid = self.codes.pop(body["code"])
+            assert b64u(hashlib.sha256(body["code_verifier"].encode()).digest()) == flow["code_challenge"]
+            now = int(time.time())
+            p = self.people[pid]
+            t = {"v": 1, "iss": RELAY, "aud": WS, "sub": pid, "name": p["name"], "right": p["right"]}
+            t.update(nonce=flow["nonce"], iat=now, exp=now + 60, amr=["pwd", "otp"])
+            text = json.dumps(t, separators=(",", ":"))
+            return 200, {"ticket": text, "sig": b64u(seal(self.KEY, text.encode())), "key": b64u(self.KEY)}
+        if path == "/v1/signin/check":
+            return 200, {"people": {pid: self.people.get(pid) for pid in body["people"]}}
+        raise AssertionError(path)
+
+    def sign_in(self, url, pid="rp_anna1"):
+        fid = url.rsplit("/", 1)[1]
+        code = "code" + fid.replace("_", "x") + "z" * 16
+        self.codes[code] = (self.flows[fid], pid)
+        return code, self.flows[fid]["state"]
+
+
+def seal(key: bytes, data: bytes) -> bytes:
+    return hashlib.sha512(key + data).digest()
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    acct = tmp_path / "acct"
+    (acct / ".orch-test" / "home").mkdir(parents=True)
+    monkeypatch.setattr(addons, "real_home", lambda: acct)
+    monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    monkeypatch.setattr(signin, "_owner_names", lambda root: {"severin"})
+    monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})  # the relay add-on is on here
+    root = acct / ".orch-test" / "ws"
+    (root / ".orch" / "tickets").mkdir(parents=True)
+    (root / ".orch" / "secrets").mkdir(parents=True)
+    (root / ".orch" / "secrets" / "relay.json").write_text(
+        json.dumps({"url": RELAY, "workspace": WS, "token": "orn_x"})
+    )
+    relay = FakeRelay()
+    monkeypatch.setattr(net, "call_json", relay.call_json)
+    monkeypatch.setattr(signin_relay, "_verify", lambda key, text, got: got == seal(key, text))
+    import subprocess
+
+    def no_child(argv, *a, **k):
+        return subprocess.CompletedProcess(argv, 1, "", "")
+
+    monkeypatch.setattr(actions, "_run", no_child)
+    monkeypatch.setattr(data, "_run", no_child)
+    srv = make_server(root, 0, orch_bin=None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield root, srv.server_address[1], relay
+    srv.shutdown()
+    srv.server_close()
+
+
+class Browser:
+    """One browser on the https address of a proxy in front of the dashboard (another computer)."""
+
+    def __init__(self, port, host=HOST, scheme="https"):
+        self.port, self.host, self.scheme = port, host, scheme
+        self.jar: dict[str, str] = {}
+        self.page = None
+
+    def req(self, method, path, body=None, origin=True):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"Host": self.host, "User-Agent": "Mozilla/5.0 (iPhone) Version/17.0 Mobile Safari/604.1"}
+        if origin:
+            h["Origin"] = f"{self.scheme}://{self.host}"
+        if body is not None:
+            h["Content-Type"] = "application/json"
+        if self.jar:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.jar.items())
+        if self.page:
+            h["X-Orch-Page"] = self.page
+        c.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        out = r.read()
+        self.set_cookies = r.headers.get_all("Set-Cookie") or []
+        for raw in self.set_cookies:
+            name, value = raw.split(";")[0].split("=", 1)
+            if "Max-Age=0" in raw:
+                self.jar.pop(name, None)
+            else:
+                self.jar[name] = value
+        return r, out
+
+
+def _on(root):
+    signin_relay.turn_on(root)
+
+
+def _start(b):
+    r, out = b.req("POST", "/signin/relay/start", {})
+    assert r.status == 200, out
+    return json.loads(out)["url"]
+
+
+def test_door_endpoint_reports_the_relay_only_when_on(live):
+    root, port, _ = live
+    b = Browser(port)
+    r, out = b.req("GET", "/signin/door", origin=False)
+    assert r.status == 200 and json.loads(out)["relay"] is None
+    _on(root)
+    r, out = b.req("GET", "/signin/door", origin=False)
+    got = json.loads(out)
+    assert got["relay"] == {"name": "relay.example.org"} and got["password"] is False
+
+
+def test_start_is_refused_while_the_door_is_off(live):
+    _, port, _ = live
+    r, out = Browser(port).req("POST", "/signin/relay/start", {})
+    assert r.status == 403 and b"does not sign in through the relay" in out
+
+
+def test_start_sets_the_flow_cookie_and_answers_the_relay_page(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    url = _start(b)
+    assert url.startswith(RELAY + "/signin/sf_")
+    raw = next(c for c in b.set_cookies if c.startswith("orch_relay_flow="))
+    assert "HttpOnly" in raw and "SameSite=Lax" in raw and "Path=/signin/relay" in raw and "Secure" in raw
+    assert "Max-Age=600" in raw
+    flow = relay.flows[url.rsplit("/", 1)[1]]
+    assert flow["return_to"] == f"https://{HOST}/signin/relay/back"
+
+
+def test_start_needs_https_off_this_computer(live):
+    root, port, _ = live
+    _on(root)
+    r, out = Browser(port, scheme="http").req("POST", "/signin/relay/start", {})
+    assert r.status == 403 and b"https" in out
+
+
+def test_start_from_another_site_is_refused(live):
+    root, port, _ = live
+    _on(root)
+    b = Browser(port)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request(
+        "POST",
+        "/signin/relay/start",
+        "{}",
+        {"Host": HOST, "Origin": "https://evil.example", "Content-Type": "application/json"},
+    )
+    assert c.getresponse().status == 403
+    assert b.jar == {}
+
+
+def test_back_without_the_flow_cookie_is_refused(live):
+    root, port, relay = live
+    _on(root)
+    starter = Browser(port)
+    code, state = relay.sign_in(_start(starter))
+    other = Browser(port)  # the code and state reach another browser (login CSRF, a stolen link)
+    r, out = other.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    assert r.status == 403 and b"another browser" in out and b'href="/"' in out
+    assert not any(k.startswith("orch_dash") for k in other.jar)
+
+
+def test_back_with_the_cookie_signs_in_and_always_goes_to_the_start_page(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code, state = relay.sign_in(_start(b))
+    query = urlencode({"code": code, "state": state, "next": "https://evil.example/"})
+    r, _ = b.req("GET", "/signin/relay/back?" + query, origin=False)
+    assert r.status == 303 and r.getheader("Location") == "/"
+    session = next(c for c in b.set_cookies if c.startswith(dashlogin.cookie_name(root) + "="))
+    assert (
+        "HttpOnly" in session and "SameSite=Strict" in session and "Secure" in session and "Path=/" in session
+    )
+    assert int(session.split("Max-Age=")[1].split(";")[0]) > 29 * 86400
+    assert "orch_relay_flow" not in b.jar  # the flow cookie is gone
+    page = next(c for c in b.set_cookies if c.startswith("orch_relay_page="))
+    assert "HttpOnly" not in page and "SameSite=Strict" in page and "Max-Age=120" in page
+    # the page moves its key into its own storage (login.js); then the browser acts as the relay person
+    b.page = b.jar.pop("orch_relay_page")
+    r, out = b.req("GET", "/session/me", origin=False)
+    me = json.loads(out)
+    assert me["login"] == "relay" and me["person"] == "Anna" and me["own_name"] is True
+    r, out = b.req("GET", "/session/list", origin=False)
+    rows = json.loads(out)
+    got = [(s["door"], s["person"], s["via"], s["this"]) for s in rows["sessions"]]
+    assert got == [
+        ("relay", "Anna", "relay.example.org", True)
+    ]  # Settings: "Signed in with relay.example.org"
+    # the same code and state again: spent
+    b2 = Browser(port)
+    b2.jar["orch_relay_flow"] = "x" * 43
+    r, out = b2.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    assert r.status == 403
+
+
+def test_relay_person_acts_as_themselves(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code, state = relay.sign_in(_start(b))
+    b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    b.page = b.jar.pop("orch_relay_page")
+    from types import SimpleNamespace
+
+    from orch_dashboard import tokenlogin
+
+    # the request's acting person: the same path as a password person's (`--by human:<name>`)
+    h = SimpleNamespace(
+        root=root, headers={"Cookie": "; ".join(f"{k}={v}" for k, v in b.jar.items()), "X-Orch-Page": b.page}
+    )
+    assert tokenlogin.person_of(h, tokenlogin.current(h, need_page=True)) == "Anna"
+    h.headers = {**h.headers, "X-Orch-Page": "wrong"}
+    h.__dict__.pop("_tok_cache", None)
+    assert tokenlogin.current(h, need_page=True) is None  # the cookie alone does not act
+
+
+def test_password_sign_in_is_closed_while_the_relay_door_is_on(live):
+    root, port, _ = live
+    _on(root)
+    r, out = Browser(port).req("POST", "/signin/password", {"name": "Anna", "password": "x" * 12})
+    assert r.status == 403 and b"Sign in with relay.example.org" in out
+
+
+def test_unreachable_relay_is_said_in_one_line(live):
+    root, port, relay = live
+    _on(root)
+    relay.down = True
+    r, out = Browser(port).req("POST", "/signin/relay/start", {})
+    assert r.status == 503 and b"cannot be reached" in out and b"\n" not in out.strip()
+
+
+def test_removed_on_the_relay_signs_out_on_next_check(live):
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code, state = relay.sign_in(_start(b))
+    b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    b.page = b.jar.pop("orch_relay_page")
+    d = dashlogin._dir(root, create=False)
+    rows = dashlogin._load(d, dashlogin._SESSIONS, "sessions")
+    rows[0]["relay_checked"] -= signin_relay.CHECK_EVERY + 1
+    dashlogin._save(d, dashlogin._SESSIONS, "sessions", rows)
+    relay.people["rp_anna1"] = None
+    r, out = b.req("GET", "/session/me", origin=False)
+    assert r.status == 401 or json.loads(out)["login"] is None

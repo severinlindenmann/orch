@@ -1,0 +1,56 @@
+'use strict';
+// Setup of a person's sign-in on the relay (contracts/relay-signin.md). The setup token stays after `#` in the
+// link: a browser never sends that part to a server, so it stays out of logs. It leaves only in the POST bodies.
+(() => {
+  const token = location.hash.slice(1);
+  if (token) history.replaceState(null, '', location.pathname);
+  const $ = s => document.querySelector(s);
+  const steps = [...document.querySelectorAll('[data-step]')];
+  const show = name => { for (const s of steps) s.hidden = s.dataset.step !== name; const f = $('[data-step="' + name + '"] input'); if (f) f.focus() };
+  const say = (form, text) => { const e = form.querySelector('[data-error]'); e.textContent = text || ''; e.hidden = !text; const i = form.querySelector('input'); if (text) { i.setAttribute('aria-invalid', 'true'); i.focus() } else i.removeAttribute('aria-invalid') };
+  async function call(path, body) {
+    let r;
+    try { r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' }) }
+    catch { throw Object.assign(Error('The relay could not be reached. Check your connection and try again.'), { status: 0 }) }
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(Error(v.message || 'Something went wrong. Try again.'), { status: r.status });
+    return v;
+  }
+  const gone = () => show('bad');
+  let password = '', codes = [];
+  if (!token) { gone(); return }
+  call('/signin/setup/start', { token }).then(v => {
+    document.querySelectorAll('[data-name]').forEach(n => { n.textContent = v.name });
+    $('[data-qr]').src = v.qr;
+    $('[data-key]').textContent = v.key.replace(/(.{4})/g, '$1 ').trim();
+    $('[data-signin-with]').textContent = 'Sign in with ' + v.relay;
+    show('password');
+  }).catch(e => { if (e.status === 0) { $('#su-bad').textContent = e.message } gone() });
+  $('[data-step="password"]').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = e.currentTarget, pw = f.elements.password.value;
+    if ([...pw].length < 12) { say(f, 'Use at least 12 characters for your password.'); return }
+    say(f, ''); password = pw; show('app');
+  });
+  $('[data-step="app"]').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.currentTarget, b = f.querySelector('button');
+    const code = f.elements.code.value.replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) { say(f, 'Type the 6 digits your app shows.'); return }
+    b.disabled = true;
+    try {
+      const v = await call('/signin/setup/finish', { token, password, code });
+      password = ''; codes = v.recovery_codes || [];
+      $('[data-codes]').replaceChildren(...codes.map(c => { const li = document.createElement('li'); li.textContent = c; return li }));
+      const box = $('[data-providers]');
+      for (const p of v.providers || []) { const a = document.createElement('a'); a.className = 'btn outline'; a.href = '/signin/setup/with/' + encodeURIComponent(p.id); a.textContent = 'Also sign in with ' + p.name; box.append(a) }
+      box.hidden = !(v.providers || []).length;
+      show('codes');
+    } catch (err) { if (err.status === 410) gone(); else say(f, err.message) }
+    finally { b.disabled = false }
+  });
+  $('[data-copy]').addEventListener('click', async e => {
+    try { await navigator.clipboard.writeText(codes.join('\n')); e.currentTarget.textContent = 'Copied' } catch { e.currentTarget.textContent = 'Select the codes and copy them' }
+  });
+  $('[data-saved]').addEventListener('click', () => show('done'));
+})();
