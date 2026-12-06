@@ -1,19 +1,17 @@
 'use strict';
-// The login screen with a token and the profile picker (ORCH-1035). A browser that is not signed in (behind the
-// gateway, on another computer) sees "Welcome, log in with your token" instead of an empty page. Someone without a
-// token is told whom to ask (the person who sent the address) and what for (a private sign-in link or a token); the
-// commands that make them (`orch login --status`, `orch dashboard token new`) come last, for that person
-// (ORCH-1851). A sign-in link that no longer works opens this screen too, with a notice. After the login it picks a profile ("Who is using orch?"):
-// that profile is who this browser acts as (kept on the server for this browser's session), and can be switched
-// from the "You:" menu. A sign-in link (`#launch=`) keeps working as before. Builders: UI.doorLogin, UI.profilePicker.
-// ORCH-3035 (Login 2): once someone here signs in with a password (GET /signin/door), a browser that is not signed in
-// sees the password door instead (name + password, then the authenticator code or a recovery code; the token login
-// stays one click away). A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup). After a sign-in
-// with a recovery code the page asks for a new authenticator at once.
-// ORCH-3033 (Login 3): when the owner pinned the door through the relay (GET /signin/door: relay {name}), the screen
-// shows only "Sign in with <relay>" (UI.doorRelay); a relay that cannot be reached is said in one line, never a silent
-// fallback to the password door. Back from the relay the server leaves this page's key in a short cookie
-// (orch_relay_page): session.js (the first script) moves it into this page's storage and drops the cookie.
+// The sign-in screen of a browser that is not signed in (behind a gateway, on another device): it never shows an
+// empty page. Which screen comes from GET /signin/door:
+// - the relay door (ORCH-3033), when the owner pinned it: only "Sign in with <relay>" (UI.doorRelay); a relay that
+//   cannot be reached is said in one line, never a silent fallback to another door. Back from the relay the server
+//   leaves this page's key in a short cookie (orch_relay_page): session.js (the first script) moves it into this
+//   page's storage and drops the cookie.
+// - the password door (ORCH-3035), once someone here signs in with a password: name + password, then the
+//   authenticator code or a recovery code (UI.doorPassword). After a sign-in with a recovery code the page asks for a
+//   new authenticator at once. A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup).
+// - otherwise the sign-in card (UI.doorLogin): open the sign-in link you were sent in this browser, and whom to ask
+//   for one; the command that says how people sign in here (`orch login --status`) comes last, for that person.
+// A sign-in link (`#launch=`) keeps working as before. Login tokens, the profile choice after a token and the
+// /go/ bookmark are retired (ORCH-3034, Login 4): an old bookmark lands here with a note (`#signin=bookmark`).
 (() => {
   const KEY = 'orch_page_secret';
   let me = null, door = null, kind = null;
@@ -31,8 +29,8 @@
 
   const COMMANDS = [
     {command: 'orch login --status', text: 'says how people sign in here (a sign-in link comes from Settings > Sign-in).'},
-    {command: 'orch dashboard token new', text: 'makes a token (works for 30 days).'},
   ];
+  const BOOKMARK = 'This sign-in bookmark no longer works. Ask the person who runs this workspace for a sign-in link, then bookmark the dashboard itself.';
 
   const keep = secret => { try { localStorage.setItem(KEY, secret || ''); sessionStorage.removeItem(KEY); return true; } catch (_) { return false; } };
   const NO_STORE = 'This browser keeps no data for this page, so it cannot stay signed in.';
@@ -67,7 +65,6 @@
       onPassword: async (name, password) => { const a = await answer('/signin/password', {name, password}); if (a.why) return a.why; half = a.data.half; return null; },
       onCode: code => second({code}),
       onRecovery: recovery => second({recovery}),
-      onToken: () => showLogin(notice, true),
     }), 'password');
     return true;
   }
@@ -79,7 +76,6 @@
       name: relay.name || '',
       notice: typeof notice === 'string' ? notice : null,
       onStart: async () => { const a = await answer('/signin/relay/start', {}); if (a.why) return a.why; location.assign(a.data.url); return null; },
-      onToken: () => showLogin(notice, true),
     }), 'account');
     return true;
   }
@@ -119,58 +115,19 @@
     }), 'setup');
   }
 
-  // notice: a line above the login (a sign-in link that no longer works, from session.js); tokenDoor: skip the
-  // password door ("Log in with a token instead")
+  // notice: a line above the sign-in (a sign-in link that no longer works, from session.js; a retired bookmark)
   // ORCH-3307: asked again after the wait for /signin/door, because the setup steps (or another door) can open in that
-  // wait; the token door then opened over the setup steps of a fresh setup link
+  // wait; the sign-in card then opened over the setup steps of a fresh setup link
   const asking = () => settingUp || kind === 'password' || kind === 'setup' || kind === 'account';
-  async function showLogin(notice, tokenDoor) {
-    if (!tokenDoor && asking()) return;  // already asking
-    if (!tokenDoor) {
-      let on = null;
-      try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok ? await r.json() : null; } catch (_) { /* the token door */ }
-      if (asking()) return;  // a door opened while this waited
-      if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
-      if (on?.password === true && showPassword(notice)) return;
-    }
-    if (kind === 'login' || !window.UI?.doorLogin) return;
-    close();
-    Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), d => { try { d.close(); } catch (_) { /* gone */ } });
-    document.getElementById('orch-signin')?.remove();
-    door = UI.doorLogin({
-      commands: COMMANDS, notice: typeof notice === 'string' ? notice : null,
-      onLogin: async token => {
-        const r = await post('/session', {login: token});
-        if (!r.ok) return (await textOf(r)) || 'That did not work. Try again.';
-        const j = await r.json();
-        try { localStorage.setItem(KEY, j.secret || ''); sessionStorage.removeItem(KEY); } catch (_) { return 'This browser keeps no data for this page, so it cannot stay logged in.'; }
-        location.reload();
-        return null;
-      },
-    });
-    door.dataset.testid = 'login-door';
-    kind = 'login';
-    document.body.append(door);
-  }
-
-  async function pick(name, add) {
-    const r = await post('/session/profile', {name, add: !!add});
-    if (!r.ok) return (await textOf(r)) || 'That did not work. Try again.';
-    const j = await r.json();
-    me = {...(me || {}), person: j.person, people: j.people, needs_profile: false};
-    setPerson(j.person);
-    close();
-    return null;
-  }
-
-  function showPicker() {
-    if (kind === 'picker' || !window.UI?.profilePicker || me?.login !== 'token') return;
-    close();
-    door = UI.profilePicker({people: me.people || [], current: me.person, onPick: n => pick(n, false), onAdd: n => pick(n, true), onLogout: logout});
-    door.dataset.testid = 'profile-picker';
-    if (me.person) door.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });  // switching: Esc keeps the profile
-    kind = 'picker';
-    document.body.append(door);
+  async function showLogin(notice) {
+    if (asking()) return;  // already asking
+    let on = null;
+    try { const r = await fetch('/signin/door', {cache: 'no-store'}); on = r.ok ? await r.json() : null; } catch (_) { /* the sign-in card */ }
+    if (asking()) return;  // a door opened while this waited
+    if (on?.relay && showRelay(on.relay, notice)) return;  // pinned by the owner: no other door is offered
+    if (on?.password === true && showPassword(notice)) return;
+    if ((kind === 'login' && !notice) || !window.UI?.doorLogin) return;  // a note (an old bookmark) is never lost
+    mount(UI.doorLogin({commands: COMMANDS, notice: typeof notice === 'string' ? notice : null}), 'login');
   }
 
   async function logout() {
@@ -179,29 +136,27 @@
     location.reload();
   }
 
-  async function load() {
+  async function load(notice) {
     let r;
     try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { return; }  // offline: the page says so
-    if (r.status === 401) { await showLogin(); return; }
+    if (r.status === 401) { await showLogin(notice); return; }
     if (!r.ok) return;
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();
     if (me.own_name) { setPerson(me.person); return; }  // ORCH-3035, ORCH-3033: signed in as themselves (password or relay)
-    if (me.login !== 'token') return;  // a sign-in link, or this computer's own page: as before
-    if (me.needs_profile) showPicker();
-    else setPerson(me.person);
+    if (me.login === 'token') setPerson(me.person);  // a retired token's last session: the profile it picked (ORCH-3034)
+    else if (notice && !me.login) showLogin(notice);  // an old bookmark in a browser that is not signed in
   }
 
   window.orchLogin = {
-    // the token login is there (orch installed next to the dashboard) unless the server said otherwise
-    available: () => me?.token_login !== false,
-    token: () => me?.login === 'token',
+    // the sign-in screen is there (orch installed next to the dashboard) unless the server said otherwise
+    available: () => me?.sign_in_page !== false,
+    token: () => me?.login === 'token',  // a retired token's last session (ORCH-3034), until it runs out
     password: () => me?.login === 'password',  // ORCH-3035: signed in with password and code
     ownName: () => !!me?.own_name,  // ORCH-3035, ORCH-3033: signed in as themselves (password and code, or the relay)
     // signed in for reading only (the cookie without this page's own part); false until the answer is here
     viewOnly: () => !!me && !me.login,
-    showLogin, showPicker, logout,
-    pick: (name, add) => pick(name, add),
+    showLogin, logout,
   };
   if (/[#&]launch=/.test(location.hash || '')) return;  // session.js hands the sign-in link over and reloads
   const setup = /[#&]setup=([A-Za-z0-9_-]{32,64})/.exec(location.hash || '');
@@ -210,5 +165,9 @@
     showSetup(setup[1]);
     return;
   }
-  load();
+  const bookmark = /[#&]signin=bookmark\b/.test(location.hash || '');
+  if (bookmark) {  // a retired bookmark (ORCH-3034): say so once, and keep the address clean
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { /* old browser */ }
+  }
+  load(bookmark ? BOOKMARK : undefined);
 })();

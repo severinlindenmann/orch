@@ -2694,7 +2694,7 @@ function passwordCard() {
 }
 // Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
 function deviceLinkCard() {
-  // a token login has its own way onto another device (its token): the link is only for the sign-in link's session
+  // only the sign-in link's own session makes this link (an old token, password or relay sign-in signs in again its own way)
   // (ORCH-2571) and a browser that may only read cannot make one either
   if (snapshot || window.orchLogin?.token() || window.orchLogin?.ownName?.() || window.orchLogin?.viewOnly?.()) return null;
   const button = h('button', {type:'button', className:'btn outline sm'}, 'Create sign-in link');

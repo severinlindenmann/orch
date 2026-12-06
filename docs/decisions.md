@@ -274,6 +274,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   source; anyone may take one away. The daily card (`orch chat daily`, one Chat line a day while guessing is on)
   shows what came in, where it went or was suggested and why, and the right/wrong count per source, and names the
   next step; it never flips the switch itself.
+- 2026-12-06 (ORCH-3034, Login 4 of the ORCH-3027 plan): **the old ways in are gone.** Login tokens (`orch dashboard
+  token`), the "Who is using orch?" profile picker, the printed link (`orch dashboard open --print`, `orch start
+  --print-launch-url` on a normal install) and the `/go/` bookmark (`orch dashboard remote link`) are removed; the old
+  commands and routes say how to sign in now. Migration: a token browser keeps its picked profile until its token
+  ends (at most 30 days), an old bookmark opens the sign-in page with a note, the bookmark secret and (once unused)
+  the tokens file are removed when the dashboard starts. The Settings > Sign-in link for another device stays (a
+  one-time link made by a signed-in person, the same door as `orch login`); `--print-launch-url` stays only as the
+  test harnesses' hook on dev and test installs.
 - 2026-12-06 (ORCH-3062, inbox phase 1): **a call transcript becomes points, each sorted like an item.** The
   full transcript stays with its source (Meetings), which hands each call taken in to `inbox_points.take` (or any
   tool: `orch chat points <file.json>`) while `workflow.sort` is suggest. One small-model call (per part of at most
