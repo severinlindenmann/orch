@@ -158,3 +158,5 @@ document.addEventListener('click', e => {
 if(document.getElementById('safe-prose-sample')) document.getElementById('safe-prose-sample').append(FileViewer.renderMd('## Preview ready\n\n- **Open** https://example.org/preview\n- [Read the notes](https://example.org/notes)\n\n`orch services list`\n\n<script> is text, never code.'));
 
 if(document.getElementById('device-qr-sample')) document.getElementById('device-qr-sample').append(OrchQR.svg('https://example.org/'));
+// the password door's authenticator QR (ORCH-3035)
+if(document.getElementById('g-pw-qr')) document.getElementById('g-pw-qr').append(OrchQR.svg('otpauth://totp/orch%3AAnna?secret=JBSWY3DPEHPK3PXP&issuer=orch', {label:'QR code for your authenticator app'}));

@@ -980,6 +980,76 @@ UI.doorLogin=o=>{o=o||{};const [g,inner]=shell('Welcome','Log in with your token
   go.disabled=false;go.removeAttribute('aria-busy');go.textContent='Log in';
   if(why){err.textContent=why;err.hidden=false;inp.setAttribute('aria-invalid','true');inp.setAttribute('aria-describedby',err.id);again();inp.select()}});
  setTimeout(()=>inp.focus(),0);return g};
+/* Password door (ORCH-3035, look A of ORCH-3027). UI.doorPassword({title, onPassword, onCode, onRecovery, onToken,
+   notice}) is the full-page sign-in on a network address: name + password, then the 6-digit code of the authenticator
+   app, or one recovery code ("Lost your authenticator?"). onPassword(name, password) / onCode(code) /
+   onRecovery(code) return a promise of an error line or null; onToken (optional) shows "Log in with a token
+   instead". UI.doorSetup({title, text, name, nameFixed, onAccount, onCode, onDone, app}) sets up sign-in in steps: name +
+   password, then the authenticator QR (OrchQR) with the key to type and the first code, then the ten recovery
+   codes (Copy, Download, "I saved them"). onAccount(name, password) returns a promise of {otpauth, key} or an error
+   line; onCode(code) of {recovery: [...]} or an error line; app: {otpauth, key} starts at the authenticator step
+   (a new authenticator from Settings); nameFixed: the name cannot be changed (invite and reset links). Both
+   return the .door element. Text only through textContent. */
+const field=(label,inp,hint)=>{const f=el('div','field'),l=el('label','',label);inp.id=inp.id||'door-'+Math.random().toString(36).slice(2,8);l.htmlFor=inp.id;f.append(l,inp);if(hint)f.append(el('span','meta',hint));return f};
+const input=(type,auto,name)=>{const i=el('input','input');i.type=type;i.autocomplete=auto;if(name)i.name=name;i.spellcheck=false;return i};
+const codeInput=()=>{const i=input('text','one-time-code','code');i.classList.add('door-code');i.inputMode='numeric';i.maxLength=6;i.pattern='[0-9 ]*';return i};
+const failLine=()=>{const e=el('p','door-error');e.setAttribute('role','alert');e.hidden=true;return e};
+const busyForm=(form,btn,label,run)=>form.addEventListener('submit',async e=>{e.preventDefault();if(btn.disabled)return;
+ btn.disabled=true;btn.setAttribute('aria-busy','true');let why=null;try{why=await run()}catch(_){why='That did not work. Try again.'}
+ btn.disabled=false;btn.removeAttribute('aria-busy');btn.textContent=label;return why});
+const quiet=(text,fn)=>{const b=el('button','btn ghost sm door-quiet',text);b.type='button';b.onclick=fn;return b};
+const say=(err,why,inp)=>{err.textContent=why||'';err.hidden=!why;if(inp){if(why){inp.setAttribute('aria-invalid','true');inp.setAttribute('aria-describedby',err.id||(err.id='door-e-'+Math.random().toString(36).slice(2,8)));inp.select&&inp.select()}else inp.removeAttribute('aria-invalid')}};
+UI.doorPassword=o=>{o=o||{};const [g,inner]=shell(o.title||'Sign in',null);
+ if(o.notice){const n=el('div','banner error door-notice',o.notice);n.setAttribute('role','alert');inner.append(n)}
+ const cards=el('div','door-steps-box');inner.append(cards);
+ const who=el('form','door-card'),nm=input('text','username','name'),pw=input('password','current-password','password'),e1=failLine(),go1=el('button','btn primary','Continue');go1.type='submit';
+ who.append(field('Name',nm),field('Password',pw),e1,go1);
+ const two=el('form','door-card'),cd=codeInput(),e2=failLine(),go2=el('button','btn primary','Sign in');go2.type='submit';
+ const whoRow=el('div','door-who'),whoName=el('strong','grow truncate');whoRow.append(whoName,quiet('Not you?',()=>show(who,nm)));
+ two.append(whoRow,el('p','eyebrow','Step 2 of 2'),field('Code from your authenticator app',cd),e2,go2,el('p','meta door-center','This device then stays signed in for 30 days.'),quiet('Lost your authenticator?',()=>show(rec,rc)));
+ const rec=el('form','door-card'),rc=input('text','off','recovery'),e3=failLine(),go3=el('button','btn primary','Sign in');go3.type='submit';
+ const whoRow2=whoRow.cloneNode(false),whoName2=el('strong','grow truncate');whoRow2.append(whoName2,quiet('Not you?',()=>show(who,nm)));
+ rec.append(whoRow2,el('p','eyebrow','Step 2 of 2'),field('Recovery code',rc,'One of the codes you saved when you set up sign-in. Each works once.'),e3,go3,quiet('Use the authenticator app',()=>show(two,cd)),el('p','meta door-center','No codes left? Ask the person who manages people here to reset your sign-in.'));
+ const show=(f,focus)=>{[who,two,rec].forEach(x=>{x.hidden=x!==f});say(e1);say(e2);say(e3);setTimeout(()=>focus&&focus.focus(),0)};
+ cards.append(who,two,rec);
+ busyForm(who,go1,'Continue',async()=>{const n=nm.value.trim();if(!n||!pw.value){(n?pw:nm).focus();return null}
+  const why=o.onPassword?await o.onPassword(n,pw.value):null;if(why){say(e1,why,pw);return why}
+  whoName.textContent=n;whoName2.textContent=n;pw.value='';show(two,cd);return null});
+ busyForm(two,go2,'Sign in',async()=>{const v=cd.value.replace(/\s/g,'');if(!v){cd.focus();return null}
+  const why=o.onCode?await o.onCode(v):null;if(why){say(e2,why,cd);if(/name and password|too long/i.test(why))show(who,nm),say(e1,why)}return why});
+ busyForm(rec,go3,'Sign in',async()=>{const v=rc.value.trim();if(!v){rc.focus();return null}
+  const why=o.onRecovery?await o.onRecovery(v):null;if(why){say(e3,why,rc);if(/name and password|too long/i.test(why))show(who,nm),say(e1,why)}return why});
+ if(o.onToken){const t=quiet('Log in with a token instead',()=>o.onToken());inner.append(t)}
+ show(who,nm);return g};
+UI.doorSetup=o=>{o=o||{};const [g,inner]=shell(o.title||'Set up your sign-in',o.text||'It takes two minutes. You need your phone with an authenticator app.');
+ const bar=n=>{const b=el('div','progress-steps door-bar');b.setAttribute('role','img');b.setAttribute('aria-label','Step '+n+' of 3');for(let i=1;i<=3;i++){const s=el('span',i<=n?'done':'');b.append(s)}return b};
+ const acct=el('form','door-card'),nm=input('text','name','name'),pw=input('password','new-password','password'),e1=failLine(),go1=el('button','btn primary','Continue');go1.type='submit';
+ nm.value=o.name||'';nm.maxLength=40;if(o.nameFixed)nm.readOnly=true;
+ acct.append(bar(1),field('Your name',nm),field('Choose a password',pw,'At least 12 characters. A few words that belong together only for you work well.'),e1,go1);
+ const app=el('form','door-card'),qr=el('div','door-auth'),key=el('span','door-key'),cd=codeInput(),e2=failLine(),go2=el('button','btn primary','Continue');go2.type='submit';
+ const keyLine=el('p','meta door-center');keyLine.append('Cannot scan it? Type this key into the app:',el('br'),key);
+ app.append(bar(2),el('p','','Scan this with your authenticator app. Then type the code the app shows.'),qr,keyLine,field('6-digit code',cd),e2,go2);
+ const done=el('form','door-card'),list=el('ol','door-codes'),row=el('div','row door-center-row'),copy=el('button','btn outline sm','Copy'),dl=el('a','btn outline sm','Download'),ok=el('button','btn primary','I saved them');
+ copy.type='button';ok.type='submit';list.setAttribute('aria-label','Recovery codes');dl.download='recovery-codes.txt';row.append(copy,dl);
+ const saved=el('p','',''),strong=el('strong','','Save these recovery codes.');saved.append(strong,' Each one works once if you lose your phone.');
+ done.append(bar(3),saved,list,row,ok);
+ const show=(f,focus)=>{[acct,app,done].forEach(x=>{x.hidden=x!==f});setTimeout(()=>focus&&focus.focus(),0)};
+ const toApp=a=>{qr.textContent='';const svg=window.OrchQR&&window.OrchQR.svg(a.otpauth,{label:'QR code for your authenticator app'});if(svg)qr.append(svg);key.textContent=String(a.key||'').replace(/(.{4})/g,'$1 ').trim();show(app,cd)};
+ inner.append(acct,app,done);
+ busyForm(acct,go1,'Continue',async()=>{const n=nm.value.trim();if(!n){nm.focus();return null}if(!pw.value){pw.focus();return null}
+  let r=null;try{r=o.onAccount?await o.onAccount(n,pw.value):null}catch(_){r='That did not work. Try again.'}
+  if(!r||typeof r==='string'){say(e1,r||'That did not work. Try again.',pw);return r}pw.value='';toApp(r);return null});
+ busyForm(app,go2,'Continue',async()=>{const v=cd.value.replace(/\s/g,'');if(!v){cd.focus();return null}
+  let r=null;try{r=o.onCode?await o.onCode(v):null}catch(_){r='That did not work. Try again.'}
+  if(!r||typeof r==='string'){say(e2,r||'That did not work. Try again.',cd);return r}
+  const codes=r.recovery||[];list.textContent='';codes.forEach(c=>list.append(el('li','',c)));
+  const text='Recovery codes for '+(o.workspace||'orch')+'\n'+codes.join('\n')+'\n';
+  dl.href='data:text/plain;charset=utf-8,'+encodeURIComponent(text);
+  copy.onclick=async()=>{try{await navigator.clipboard.writeText(text);copy.textContent='Copied'}catch(_){copy.textContent='Select and copy them'}};
+  show(done,ok);return null});
+ done.addEventListener('submit',e=>{e.preventDefault();if(o.onDone)o.onDone()});
+ if(o.app)toApp(o.app);else show(acct,nm.value?pw:nm);
+ return g};
 UI.profilePicker=o=>{o=o||{};const [g,inner]=shell('Who is using orch?',null);
  const list=el('ul','profiles'),err=el('p','door-error');err.setAttribute('role','alert');err.hidden=true;
  const fail=why=>{err.textContent=why||'';err.hidden=!why};
