@@ -363,6 +363,17 @@ function liveTalkProved(tid) {
   }
   return got;
 }
+// ORCH-3342: an evidence copy saved as codeword-2.md is named after the file in the folder (the step's source)
+function liveTalkShownName(tid, where, name) {
+  if (where !== 'evidence') return '';
+  const t = typeof ticketOf === 'function' ? ticketOf(tid) : null, ref = '.orch/tickets/' + tid + '/evidence/' + name;
+  for (const c of Array.isArray(t?.checklist) ? t.checklist : []) {
+    for (const v of Array.isArray(c?.evidence) ? c.evidence : []) {
+      if (v && v.ref === ref && typeof v.source === 'string' && v.source.trim()) return v.source.trim().split('/').pop();
+    }
+  }
+  return '';
+}
 function liveTalkOut(tid, out) {
   const UI = typeof window === 'object' ? window.UI : null;
   if (!UI?.result || !UI.resultRow || !out?.length) return null;
@@ -372,7 +383,8 @@ function liveTalkOut(tid, out) {
   const pics = [], pages = [], cards = [], rows = [];
   for (const o of out) {
     if (o.kind === 'file' && typeof resultsFileItem === 'function' && (o.where === 'artifacts' || o.where === 'evidence') && typeof o.name === 'string') {
-      const it = resultsFileItem(tid, o.where, {name:o.name}, {at:o.at || ''});
+      const it = resultsFileItem(tid, o.where, {name:o.name}, {at:o.at || ''}), shown = liveTalkShownName(tid, o.where, o.name);
+      if (shown) it.name = shown;
       (it.type === 'picture' ? pics : it.type === 'page' ? pages : cards).push(it);
     } else if (o.kind === 'pr' && typeof resultsLinkItem === 'function' && /^https:\/\//.test(String(o.url))) cards.push(resultsLinkItem(String(o.url), liveTalkRef(tid, o.url)));
     else if (/^https?:\/\//.test(String(o.url || ''))) rows.push({kind:o.kind === 'preview' ? 'preview' : o.kind === 'pr' ? 'pr' : 'link', href:String(o.url)});
