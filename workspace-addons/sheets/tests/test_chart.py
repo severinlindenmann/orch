@@ -1,0 +1,433 @@
+"""Charts of the sheets add-on (ORCH-3171): bars by category, a line over time, the side file and the proof picture."""
+
+from __future__ import annotations
+
+import json
+import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
+
+import pytest
+
+from orch_sheets import chart as c
+
+WHEN = datetime(2026, 12, 7, 20, 15, tzinfo=UTC)
+
+# The travel budget of the approved draft: categories in A/B, 13 weeks in D/E, the budget in B20.
+CELLS = {
+    (1, 1): "Category",
+    (1, 2): "CHF",
+    (2, 1): "Lodging",
+    (2, 2): 2950.0,
+    (3, 1): "Food",
+    (3, 2): 2050.0,
+    (4, 1): "Transport",
+    (4, 2): 1190.0,
+    (5, 1): "Activities",
+    (5, 2): 1416.0,
+    (20, 1): "Budget",
+    (20, 2): 8000.0,
+    (1, 4): "Week",
+    (1, 5): "Spend",
+}
+WEEKS = [480, 480, 480, 480, 610, 610, 610, 610, 720, 720, 580, 580, 560]
+for _i, _v in enumerate(WEEKS, 2):
+    CELLS[(_i, 4)] = f"W{_i - 1}"
+    CELLS[(_i, 5)] = float(_v)
+
+BAR = {"kind": "bar", "title": "Spend per category", "labels": "A2:A5", "values": "B2:B5", "unit": "CHF"}
+LINE = {
+    "kind": "line",
+    "title": "Spend over time",
+    "labels": "D2:D14",
+    "values": "E2:E14",
+    "cumulative": True,
+    "line_at": "B20",
+    "line_label": "Budget",
+    "unit": "CHF",
+}
+
+
+def reader(cells=CELLS):
+    def read(tab, row, col):
+        return cells.get((row, col))
+
+    return read
+
+
+def svg_root(text: str) -> ET.Element:
+    return ET.fromstring(text)
+
+
+def ns(tag: str) -> str:
+    return "{http://www.w3.org/2000/svg}" + tag
+
+
+# ---------------------------------------------------------------- ranges
+
+
+def test_parse_range_column_row_and_tab():
+    r = c.parse_range("A2:A6")
+    assert (r.row1, r.col1, r.row2, r.col2, r.tab) == (2, 1, 6, 1, None)
+    assert str(c.parse_range("Budget!I6:I2")) == "Budget!I2:I6"
+    assert c.parse_range("'My tab'!B3").tab == "My tab"
+    assert str(c.parse_range("$AA$1:$AC$1")) == "AA1:AC1"
+
+
+@pytest.mark.parametrize("bad", ["", "A0", "2A", "A1:B2", "A1:B2:C3", "!A1", "A1:A999"])
+def test_parse_range_refuses_in_plain_words(bad):
+    with pytest.raises(c.ChartError):
+        c.parse_range(bad)
+
+
+# ---------------------------------------------------------------- side file
+
+
+def test_side_file_add_replace_remove(tmp_path):
+    bar = c.save_chart(tmp_path, "travel-budget", BAR)
+    assert bar["id"] == "spend-per-category"
+    c.save_chart(tmp_path, "travel-budget", LINE)
+    path = tmp_path / "sheets" / "travel-budget.charts.json"
+    data = json.loads(path.read_text())
+    assert data["version"] == 1 and data["sheet"] == "travel-budget"
+    assert [ch["id"] for ch in data["charts"]] == ["spend-per-category", "spend-over-time"]
+    # the same id replaces, keeps the order
+    c.save_chart(tmp_path, "travel-budget", {**BAR, "values": "B2:B4"})
+    assert [ch["values"] for ch in c.list_charts(tmp_path, "travel-budget")] == ["B2:B4", "E2:E14"]
+    assert c.remove_chart(tmp_path, "travel-budget", "spend-per-category") is True
+    assert c.remove_chart(tmp_path, "travel-budget", "spend-per-category") is False
+    assert [ch["id"] for ch in c.list_charts(tmp_path, "travel-budget")] == ["spend-over-time"]
+    assert not list(path.parent.glob(".*")), "no temp file left behind"
+
+
+def test_side_file_missing_and_broken(tmp_path):
+    assert c.list_charts(tmp_path, "none") == []
+    (tmp_path / "sheets").mkdir()
+    (tmp_path / "sheets" / "x.charts.json").write_text("{not json")
+    with pytest.raises(c.ChartError, match="cannot be read"):
+        c.list_charts(tmp_path, "x")
+    c.save_chart(tmp_path, "y", BAR)
+    with pytest.raises(c.ChartError, match="no chart 'nope'. Charts: spend-per-category"):
+        c.get_chart(tmp_path, "y", "nope")
+
+
+@pytest.mark.parametrize(
+    "spec, words",
+    [
+        ({**BAR, "kind": "pie"}, "bar .* or line"),
+        ({**BAR, "labels": ""}, "needs the labels"),
+        ({**BAR, "cumulative": True}, "only for a line"),
+        ({**BAR, "id": "Not OK"}, "a-z, 0-9"),
+        ({**BAR, "title": "x" * 81}, "80 characters"),
+        ({**BAR, "unit": "dollars!!!"}, "8 characters"),
+    ],
+)
+def test_normalize_refuses(spec, words):
+    with pytest.raises(c.ChartError, match=words):
+        c.normalize(spec)
+
+
+def test_normalize_line_at_number_or_cell():
+    assert c.normalize({**LINE, "line_at": "8000"})["line_at"] == 8000.0
+    assert c.normalize({**LINE, "line_at": "b20"})["line_at"] == "B20"
+
+
+# ---------------------------------------------------------------- reading the sheet
+
+
+def test_read_series_skips_empty_rows_and_reads_line():
+    labels, values, ref = c.read_series({**BAR, "labels": "A2:A9", "values": "B2:B9"}, reader())
+    assert labels == ["Lodging", "Food", "Transport", "Activities"]
+    assert values == [2950, 2050, 1190, 1416]
+    assert ref is None
+    _, _, ref = c.read_series(c.normalize(LINE), reader())
+    assert ref == 8000
+
+
+def test_read_series_refuses_text_in_a_number_cell():
+    cells = dict(CELLS)
+    cells[(3, 2)] = "lots"
+    with pytest.raises(c.ChartError, match="B3 .*'lots'.* not a number"):
+        c.read_series(BAR, reader(cells))
+
+
+def test_read_series_refuses_different_lengths_and_empty():
+    with pytest.raises(c.ChartError, match="same length"):
+        c.read_series({**BAR, "values": "B2:B4"}, reader())
+    with pytest.raises(c.ChartError, match="nothing to draw"):
+        c.read_series({**BAR, "labels": "K2:K5", "values": "L2:L5"}, reader())
+
+
+# ---------------------------------------------------------------- bars by category
+
+
+def test_bar_chart_one_bar_per_category_scaled_to_the_largest():
+    lay = c.layout_for(c.normalize(BAR), reader())
+    bars = [s for s in lay.shapes if s.kind == "rect" and s.color in c.BAR_COLORS]
+    assert [s.tip for s in bars] == [
+        "Lodging: 2,950 CHF",
+        "Food: 2,050 CHF",
+        "Transport: 1,190 CHF",
+        "Activities: 1,416 CHF",
+    ]
+    widths = [s.w for s in bars]
+    assert widths[0] == max(widths)
+    assert widths[1] / widths[0] == pytest.approx(2050 / 2950, rel=1e-3)
+    assert "Spend per category: Lodging 2,950 CHF" in lay.label
+    svg = svg_root(c.to_svg(lay))
+    assert svg.get("role") == "img" and svg.get("aria-label") == lay.label
+    assert len([r for r in svg.iter(ns("rect")) if r.find(ns("title")) is not None]) == 4
+    assert [t.text for t in svg.iter(ns("text"))][:1] == ["Spend per category"]
+
+
+def test_bar_chart_negative_values_start_at_zero():
+    cells = {(1, 1): "In", (1, 2): 300.0, (2, 1): "Out", (2, 2): -100.0}
+    lay = c.layout_for(c.normalize({"kind": "bar", "labels": "A1:A2", "values": "B1:B2"}), reader(cells))
+    pos, neg = [s for s in lay.shapes if s.kind == "rect" and s.color in c.BAR_COLORS]
+    assert neg.x + neg.w == pytest.approx(pos.x)  # the negative bar ends where the positive one starts
+
+
+# ---------------------------------------------------------------- line over time
+
+
+def test_line_chart_running_total_and_budget_line():
+    lay = c.layout_for(c.normalize(LINE), reader())
+    dots = [s for s in lay.shapes if s.kind == "circle"]
+    assert len(dots) == 13
+    assert dots[-1].tip == f"W13: {sum(WEEKS):,} CHF"
+    ys = [d.y for d in dots]
+    assert ys == sorted(ys, reverse=True), "a running total only goes up"
+    xs = [d.x for d in dots]
+    assert xs == sorted(xs)
+    budget = [s for s in lay.shapes if s.kind == "line" and s.dash]
+    assert len(budget) == 1 and budget[0].y < ys[-1], "the budget line sits above the last total"
+    assert any(s.kind == "text" and s.text == "Budget 8k" for s in lay.shapes)
+    assert f"running total {sum(WEEKS):,} CHF, Budget at 8,000 CHF" in lay.label
+    svg = svg_root(c.to_svg(lay))
+    assert len(list(svg.iter(ns("polyline")))) == 1
+    assert len(list(svg.iter(ns("circle")))) == 13
+    assert "stroke-dasharray" in ET.tostring(svg, encoding="unicode")
+
+
+def test_line_chart_plain_values_and_one_point():
+    lay = c.layout_for(c.normalize({**LINE, "cumulative": False, "line_at": None}), reader())
+    dots = [s for s in lay.shapes if s.kind == "circle"]
+    assert [d.tip.split(": ")[1] for d in dots][:2] == ["480 CHF", "480 CHF"]
+    one = c.layout_line("One", ["W1"], [5.0])
+    assert [s.kind for s in one.shapes].count("circle") == 1
+    assert not [s for s in one.shapes if s.kind == "polyline"]
+
+
+def test_line_chart_thins_x_labels_but_keeps_first_and_last():
+    labels = [f"D{i}" for i in range(1, 41)]
+    lay = c.layout_line("", labels, [float(i) for i in range(40)])
+    xlab = [s.text for s in lay.shapes if s.kind == "text" and s.text.startswith("D")]
+    assert xlab[0] == "D1" and xlab[-1] == "D40" and len(xlab) <= 8
+
+
+def test_svg_escapes_sheet_text():
+    cells = {(1, 1): '<b>&"x"', (1, 2): 1.0}
+    lay = c.layout_for(
+        c.normalize({"kind": "bar", "title": "A & B", "labels": "A1", "values": "B1"}), reader(cells)
+    )
+    text = c.to_svg(lay)
+    svg_root(text)  # parses
+    assert "<b>" not in text
+
+
+# ---------------------------------------------------------------- the proof picture
+
+
+def test_proof_footer_names_sheet_revision_and_time():
+    assert (
+        c.proof_footer("travel-budget", 7, WHEN) == "Sheet travel-budget · revision 7 · 2026-12-07 20:15 UTC"
+    )
+    assert "revision unknown" in c.proof_footer("x", None, WHEN)
+
+
+@pytest.mark.parametrize("spec", [BAR, LINE], ids=["bar", "line"])
+def test_png_proof_picture(tmp_path, spec):
+    Image = pytest.importorskip("PIL.Image")
+    c.save_chart(tmp_path, "travel-budget", spec)
+    chart_id = c.normalize(spec)["id"]
+    out = c.render_png(
+        tmp_path, "travel-budget", chart_id, reader(), tmp_path / "out" / "proof.png", revision=7, when=WHEN
+    )
+    assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    lay = c.layout_for(c.get_chart(tmp_path, "travel-budget", chart_id), reader())
+    with Image.open(out) as img:
+        assert img.size == (lay.width * 2, (lay.height + 30) * 2)  # chart + the proof line, twice as sharp
+        colors = {rgb for _, rgb in img.convert("RGB").getcolors(1 << 20)}
+        assert c._hex("brand") in colors  # the chart is drawn, not only the background
+        # the proof line under the chart holds text
+        foot = img.convert("RGB").crop((0, lay.height * 2 + 4, img.size[0], img.size[1]))
+        assert len(foot.getcolors(1 << 20)) > 2
+    assert not list(out.parent.glob(".*")), "no temp file left behind"
+
+
+def test_png_differs_by_revision(tmp_path):
+    pytest.importorskip("PIL")
+    c.save_chart(tmp_path, "b", BAR)
+    a = c.render_png(tmp_path, "b", "spend-per-category", reader(), tmp_path / "a.png", revision=7, when=WHEN)
+    b = c.render_png(tmp_path, "b", "spend-per-category", reader(), tmp_path / "b.png", revision=8, when=WHEN)
+    assert a.read_bytes() != b.read_bytes()
+
+
+# ---------------------------------------------------------------- a real .xlsx through the engine
+
+
+def test_charts_from_a_real_xlsx(tmp_path):
+    ic = pytest.importorskip("ironcalc")
+    pytest.importorskip("PIL")
+    model = ic.create("travel-budget", "en", "UTC")
+    model.rename_sheet(0, "Budget")
+    for (row, col), value in CELLS.items():
+        model.set_user_input(0, row, col, str(value) if not isinstance(value, float) else repr(value))
+    model.set_user_input(0, 20, 2, "=SUM(B2:B5)+394")  # the budget as a formula: 8,000
+    model.evaluate()
+    xlsx = tmp_path / "travel-budget.xlsx"
+    model.save_to_xlsx(str(xlsx))
+    read = c.model_reader(ic.load_from_xlsx(str(xlsx), "en", "UTC"))
+    c.save_chart(tmp_path, "travel-budget", BAR)
+    c.save_chart(tmp_path, "travel-budget", {**LINE, "tab": "Budget"})
+    svg = c.render_svg(tmp_path, "travel-budget", "spend-over-time", read)
+    assert "Budget at 8,000 CHF" in svg_root(svg).get("aria-label")
+    for chart_id in ("spend-per-category", "spend-over-time"):
+        png = c.render_png(
+            tmp_path, "travel-budget", chart_id, read, tmp_path / f"{chart_id}.png", revision=3
+        )
+        assert png.stat().st_size > 2000
+    with pytest.raises(c.ChartError, match="no tab 'Rates'"):
+        c.render_svg(
+            tmp_path, "travel-budget", "spend-per-category", lambda tab, r, col: read("Rates", r, col)
+        )
+
+
+# ---------------------------------------------------------------- orch sheets chart (the command)
+
+
+def _cmd(root, *argv):
+    import argparse
+
+    from orch_sheets import chart_cmd
+
+    parser = argparse.ArgumentParser(prog="orch sheets")
+    sub = parser.add_subparsers(dest="cmd")
+    chart_cmd.add_parser(sub)
+    return chart_cmd.run(parser.parse_args(["chart", *argv]), root)
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    ic = pytest.importorskip("ironcalc")
+    pytest.importorskip("PIL")
+    model = ic.create("travel-budget", "en", "UTC")
+    for (row, col), value in CELLS.items():
+        model.set_user_input(0, row, col, str(value))
+    model.evaluate()
+    (tmp_path / "sheets").mkdir()
+    model.save_to_xlsx(str(tmp_path / "sheets" / "travel-budget.xlsx"))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_command_adds_both_kinds_and_draws_the_proof(workspace):
+    code, out = _cmd(
+        workspace,
+        "travel-budget",
+        "--kind",
+        "bar",
+        "--title",
+        "Spend per category",
+        "--labels",
+        "A2:A5",
+        "--values",
+        "B2:B5",
+        "--unit",
+        "CHF",
+        "--json",
+    )
+    assert code == 0 and out["chart"] == "spend-per-category" and out["kind"] == "bar"
+    code, out = _cmd(
+        workspace,
+        "travel-budget",
+        "spend-over-time",
+        "--kind",
+        "line",
+        "--title",
+        "Spend over time",
+        "--labels",
+        "D2:D14",
+        "--values",
+        "E2:E14",
+        "--cumulative",
+        "--line-at",
+        "B20",
+        "--line-label",
+        "Budget",
+        "--png",
+        "out/proof.png",
+        "--svg",
+        "out/chart.svg",
+        "--json",
+    )
+    assert out["chart"] == "spend-over-time"
+    assert (workspace / "out" / "proof.png").read_bytes()[:4] == b"\x89PNG"
+    assert out["png"] == str(workspace / "out" / "proof.png")
+    assert out["revision"].startswith("file ")  # no store revision yet: the file's fingerprint
+    assert "--file out/proof.png" in out["next"]
+    assert "running total" in (workspace / "out" / "chart.svg").read_text()
+    _, listing = _cmd(workspace, "travel-budget", "--json")
+    assert [(ch["id"], ch["kind"]) for ch in listing["charts"]] == [
+        ("spend-per-category", "bar"),
+        ("spend-over-time", "line"),
+    ]
+    # change one setting, keep the rest
+    _cmd(workspace, "travel-budget", "spend-over-time", "--kind", "line", "--title", "Spent so far")
+    kept = c.get_chart(workspace, "travel-budget", "spend-over-time")
+    assert kept["title"] == "Spent so far" and kept["cumulative"] is True and kept["line_at"] == "B20"
+    _, out = _cmd(workspace, "travel-budget", "spend-per-category", "--remove", "--json")
+    assert out == {"sheet": "travel-budget", "removed": "spend-per-category"}
+
+
+def test_command_uses_the_store_revision(workspace, monkeypatch):
+    import types
+
+    fake = types.ModuleType("orch_sheets.store")
+    fake.revision = lambda root, name: 12
+    monkeypatch.setitem(__import__("sys").modules, "orch_sheets.store", fake)
+    import orch_sheets
+
+    monkeypatch.setattr(orch_sheets, "store", fake, raising=False)
+    _cmd(
+        workspace,
+        "travel-budget",
+        "--kind",
+        "bar",
+        "--labels",
+        "A2:A5",
+        "--values",
+        "B2:B5",
+        "--title",
+        "Bars",
+    )
+    _, out = _cmd(workspace, "travel-budget", "bars", "--png", "p.png")
+    assert out["revision"] == "12"
+
+
+@pytest.mark.parametrize(
+    "argv, words",
+    [
+        (["nope", "--json"], "no sheet 'nope'"),
+        (["travel-budget", "--title", "x"], "say its kind"),
+        (["travel-budget", "--png", "x.png"], "which chart to draw"),
+        (["travel-budget", "--remove"], "which chart to remove"),
+        (["travel-budget", "ghost", "--remove"], "no chart 'ghost'"),
+        (["travel-budget", "--kind", "bar", "--labels", "A2:A5", "--values", "A2:A5"], "A2 .* not a number"),
+    ],
+)
+def test_command_refuses_in_plain_words(workspace, argv, words):
+    with pytest.raises(c.ChartError, match=words):
+        _cmd(workspace, *argv)
+    assert not (workspace / "sheets" / "travel-budget.charts.json").exists(), (
+        "a refused chart is never stored"
+    )
