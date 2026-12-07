@@ -600,7 +600,8 @@
         "answer": { "type": "string", "minLength": 1 },
         "answered_by": { "type": "string", "pattern": "^(agent|human):.{1,64}$" },
         "client_id": { "$ref": "#/$defs/client_id", "description": "Set by the relay on phone answers (POST /v1/phone/answer)." },
-        "verdict": { "$ref": "#/$defs/verdict", "description": "Set by the relay only: answer_request.verdict copied as is (POST /v1/phone/answer), on an answer to a question with digest. The workspace ignores it on any other answer." }
+        "verdict": { "$ref": "#/$defs/verdict", "description": "Set by the relay only: answer_request.verdict copied as is (POST /v1/phone/answer), on an answer to a question with digest. The workspace ignores it on any other answer." },
+        "discard": { "const": true, "description": "Set by the relay only (ORCH-3336): answer_request.discard copied as is, on a phone answer to a q<n> question. The workspace discards the question (the same path as orch answer <ticket> q3 --discard); an older workspace ignores the field and keeps answer (Discarded) as the answer text." }
       }
     },
     "delegate": {

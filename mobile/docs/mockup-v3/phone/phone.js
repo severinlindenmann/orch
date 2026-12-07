@@ -335,13 +335,14 @@ function qButtons(qid) {
 function qHTML(c, m) {
   const q = QS[m.q], a = state.ans[m.q];
   let body;
-  if (a) body = `<div class="w-qdone">${ic('check')}<span>You answered: <b>${esc(a.text)}</b></span><button data-act="undo" data-q="${m.q}">${ic('undo')}Undo</button></div>`;
-  else body = qButtons(m.q);
+  if (a) body = `<div class="w-qdone">${ic('check')}<span>${a.discard ? 'You discarded this question' : `You answered: <b>${esc(a.text)}</b>`}</span><button data-act="undo" data-q="${m.q}">${ic('undo')}Undo</button></div>`;
+  // ORCH-3336: Discard closes a question that no longer matters (the dashboard's word); never on a Finished card
+  else body = qButtons(m.q) + (q.type === 'done' ? '' : `<div class="w-qopts"><button class="w-qb w-qno" data-act="discard" data-q="${m.q}">Discard</button></div>`);
 
 
   const label = q.type === 'done' ? `<span class="w-qtag w-qfin">${ic('check')}Finished</span>` : `<span class="w-qtag">Question</span>`;
   let html = `<div class="w-m in tail" ${m.at ? `data-at="${m.at}"` : ''}>${grpAv(c, m)}<div class="w-bb w-q">${nameLine(c, m)}${label}${q.long ? `<p><b>${esc(q.title)}</b></p><span class="w-mt">${m.time}</span><a class="w-morerow w-qdetails" href="#/read/${c.id}/${m.id}"><span>Details<small>${readLabel(q.text)}</small></span>${ic('next', 'w-chev')}</a>${DESK && state.open[m.id] ? `<div class="w-md w-qfull">${mdBlocks(q.text).map(b => blockHTML(b, 'reader')).join('')}</div>` : ''}` : `<p>${esc(q.text)}</p><span class="w-mt">${m.time}</span>`}${body}</div></div>`;
-  if (a) html += `<div class="w-m out tail"><div class="w-bb"><div class="w-quote"><b>${esc(who(m.from).name)}</b><span>${esc(q.title || q.text)}</span></div><p>${esc(a.text)}</p><span class="w-mt">${a.time}${tick('read')}</span></div></div>`;
+  if (a && !a.discard) html += `<div class="w-m out tail"><div class="w-bb"><div class="w-quote"><b>${esc(who(m.from).name)}</b><span>${esc(q.title || q.text)}</span></div><p>${esc(a.text)}</p><span class="w-mt">${a.time}${tick('read')}</span></div></div>`;
   return html;
 }
 const nameLine = (c, m, first = true) => who(m.from).ext ? `<div class="w-nm w-hue-${who(m.from).hue}">From ${esc(who(m.from).name)}</div>` : first && multi(c) && m.from !== 'me' ? `<div class="w-nm w-hue-${who(m.from).hue}">${esc(who(m.from).name)}${who(m.from).person ? '' : '<small>workspace</small>'}</div>` : '';
@@ -1144,6 +1145,7 @@ document.addEventListener('click', e => {
   const act = b.dataset.act, r = parse(), c = DESK ? chat(state.lastChat) : ['chat', 'read', 'info'].includes(r.seg[0]) ? chat(r.seg[1]) : null, inRead = r.seg[0] === 'read';
   switch (act) {
     case 'ans': { const q = QS[b.dataset.q], i = +b.dataset.i; state.ans[b.dataset.q] = { opt: i, text: q.opts[i].l, time: now() }; if (c && c.status === 'ask') c.status = q.type === 'done' ? 'done' : 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); break; }
+    case 'discard': state.ans[b.dataset.q] = { text: 'Discarded', discard: true, time: now() }; if (c && c.status === 'ask') c.status = 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); toast('Discarded · the helper is told'); break;
     case 'undo': delete state.ans[b.dataset.q]; if (c) c.status = 'ask'; render(true); toast('Answer taken back'); break;
     case 'reply': { const m = c.msgs.find(x => x.q === b.dataset.q); if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id + '?reply=' + m.q; break; } state.reply = { chat: c.id, q: m.q, from: m.from }; render(true); break; }
     case 'noreply': state.reply = null; render(true); break;

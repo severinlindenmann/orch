@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -1758,6 +1758,30 @@ def kind_review_card():
                 fails.append(f"review-question verdict_cases {c['name']}: result not valid: {e}")
 
 
+def kind_phone_discard():
+    """Discard on the phone (ORCH-3336): answer_request shapes, the answer bodies the relay builds, the workspace cases."""
+    vm, vreq = _w("message"), _w("phone-api", "answer_request")
+    vec = _vec("phone-discard-v1.json")
+    for s in vec["answer_requests"]:
+        _expect(f"phone-discard answer_request {s['name']}", not _msgs(vreq, s["request"]), s["schema"])
+    qs = {q["id"]: q for q in vec["questions"]}
+    for c in vec["relay"]:
+        q = qs[c["question"]]
+        ok = not _msgs(vreq, c["request"])
+        if ok and c["request"].get("discard") is True and not re.fullmatch(r"q[0-9]+", q["question_id"]):
+            ok = False  # the relay rule beyond the schema: only a ticket question
+        _expect(f"phone-discard relay {c['name']}", [201 if ok else 422, None if ok else "invalid"], [c["status"], c.get("error")])
+        if ok:
+            body = {"question_id": q["question_id"], "answer": c["request"]["answer"]}
+            if c["request"].get("discard") is True:
+                body["discard"] = True
+            _expect(f"phone-discard relay {c['name']} body", body, c["body"])
+    for c in vec["workspace"] + [{"name": "old-workspace", "from": vec["phone_id"], "body": vec["old_workspace"]["body"]}]:
+        m = {"schema": "orch.msg/1", "id": "m_dans000000000001", "from": c["from"], "to": vec["workspace_id"], "type": "answer",
+             "created_at": "2026-11-15T09:02:00Z", "ticket": vec["ticket"], "reply_to": "m_dq00000000000001", "body": c["body"]}
+        _expect(f"phone-discard workspace {c['name']} valid", _msgs(vm, m), [])
+
+
 def kind_tool_alert():
     """Tool warning on the phone (tool-alert.md, vectors/tool-alert-v1.json): every valid / invalid message, and every
     body the workspace sends, against message.schema.json."""
@@ -2701,6 +2725,7 @@ KINDS = {
     "proposal": kind_proposal,
     "diag": kind_diag,
     "tool-alert": kind_tool_alert,
+    "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
 }
 
