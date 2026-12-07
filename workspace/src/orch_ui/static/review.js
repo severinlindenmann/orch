@@ -109,7 +109,9 @@ const refOf=p=>p&&(p.src||p.ref||p.file);
 const mapPreview=(p,c,api)=>{if(!p||typeof p!=='object')return {type:'doc'};const q=Object.assign({},p);
  if(q.type==='page'||q.type==='img'){const r=refOf(p);q.src=r?api.fileUrl(c,r):'';delete q.ref;delete q.file}
  if(q.type==='compare'){q.before=mapPreview(p.before,c,api);q.after=mapPreview(p.after,c,api)}
- if(q.type==='options'){q.options=(p.options||[]).map(op=>Object.assign({},op,{preview:op.preview?mapPreview(op.preview,c,api):undefined,suggested:!!(op.suggested||(c&&c.recommended&&c.recommended===op.id))}));if(p.before)q.before=mapPreview(p.before,c,api)
+ if(q.type==='options'){q.options=(p.options||[]).map(op=>Object.assign({},op,{preview:op.preview?mapPreview(op.preview,c,api):undefined,suggested:!!(op.suggested||(c&&c.recommended&&c.recommended===op.id))}));
+  /* ORCH-3400: the helper's reason (`because` of a stack row) is the suggested option's line, unless it has its own */
+  {const why=c&&typeof c.because==='string'?c.because.trim().slice(0,300):'';if(why)q.options.forEach(op=>{if(op.suggested&&!op.text)op.text=why})}if(p.before)q.before=mapPreview(p.before,c,api)
   /* ORCH-3005: plain choices (no pictures, no Today) list the suggested one first, as Home and the ticket page do
      (QuestionCard); lettered options with pictures keep A, B, C in order */
   if(!p.before&&!q.options.some(op=>op.preview))q.options.sort((a,b)=>Number(!!b.suggested)-Number(!!a.suggested))}

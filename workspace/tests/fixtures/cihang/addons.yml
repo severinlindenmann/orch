@@ -1,0 +1,63 @@
+# Recorded: the jobs block of .github/workflows/addons.yml at commit 727e846e (develop ci run 47788783405, 7 Dec), only
+# the job, name, timeout-minutes, uses, steps and step name lines (ORCH-3395).
+jobs:
+  dashboard:
+    timeout-minutes: 10
+    steps:
+  small-addons:
+    timeout-minutes: 12
+    steps:
+      - name: "tool-name-scan"
+      - name: "automation: install"
+      - name: "automation: ruff"
+      - name: "automation: tests"
+      - name: "focus: install"
+      - name: "focus: ruff"
+      - name: "focus: tests"
+      - name: "insights: install"
+      - name: "insights: ruff"
+      - name: "insights: tests"
+      - name: "lessons: install"
+      - name: "lessons: ruff"
+      - name: "lessons: tests"
+      - name: "files: install"
+      - name: "files: ruff"
+      - name: "files: tests"
+      - name: "pull-requests: install"
+      - name: "pull-requests: ruff"
+      - name: "pull-requests: tests"
+      - name: "usage: install"
+      - name: "usage: ruff"
+      - name: "usage: tests"
+      - name: "skills: install"
+      - name: "skills: ruff"
+      - name: "skills: page script"
+      - name: "skills: tests"
+  factory:
+    timeout-minutes: 8
+    steps:
+  sync:
+    timeout-minutes: 10
+    steps:
+  services:
+    name: services${{ matrix.machine != 'ubuntu-latest' && ' (orch edge)' || '' }}
+    timeout-minutes: 15
+    steps:
+      - name: Real Linux run (a throwaway service of this CI machine's own user)
+      - name: Real Linux click-through of the Services tab (e2e SVC-1, ORCH-272)
+  browse:
+    timeout-minutes: 10
+    steps:
+  browse-wall:
+    timeout-minutes: 15
+    steps:
+      - name: Leak run and hard run in the test world
+  py311:
+    timeout-minutes: 10
+    steps:
+  page-smoke:
+    timeout-minutes: 15
+    steps:
+  dashboard-clickthroughs:
+    timeout-minutes: 15
+    steps:

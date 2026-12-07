@@ -1,0 +1,21 @@
+# Recorded: the jobs block of .github/workflows/workspace.yml at commit 727e846e (develop ci run 47788783405, 7 Dec), only
+# the job, name, timeout-minutes, uses, steps and step name lines (ORCH-3395).
+jobs:
+  plan:
+    timeout-minutes: 5
+    steps:
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.part }}/${{ matrix.parts }})
+    timeout-minutes: ${{ matrix.limit }}
+    steps:
+      - name: Start time
+      - name: Virtual environment outside the project (Windows)
+      - name: Installed wheel smoke (orch init, junction on Windows)
+      - name: Junction check (Windows)
+      - name: Test times (Windows)
+      - name: Time used
+      - name: Known red (the check stays green, the failure is only a warning)
+  windows-standard-user:
+    timeout-minutes: 15  # ~6 min
+    steps:
+      - name: Install and first steps as a standard user

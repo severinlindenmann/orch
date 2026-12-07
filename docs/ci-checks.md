@@ -248,6 +248,11 @@ a warning once a part passes 70 percent of it. Windows parts are split by measur
 `python tests/ci_parts.py merge tests/ci_times_windows.json <downloaded ci-times.json files>`. The release keeper runs
 a develop job that hit its time limit with no failed test once more before it blocks a release; a red release check
 already gets one more try (ORCH-1023).
+A job that GitHub keeps in progress past its own `timeout-minutes` + 15 minutes (a lost runner, 7 Dec) is not
+waited on: the release keeper cancels the run (force-cancels it when GitHub has not stopped it 10 minutes later),
+runs its failed jobs once more and writes both on its role ticket; a second hang of that run is cancelled and goes
+the normal red way (ORCH-3395). The limit is read from the workflow files at the run's commit, through reusable
+workflows; a limit it cannot read counts as GitHub's default of 360 minutes.
 
 ## Known red
 

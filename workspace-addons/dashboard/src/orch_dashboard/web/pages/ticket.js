@@ -3379,7 +3379,7 @@ async function openNeed(row, trigger) {
     const {d, actions} = dialog(row.title, 'dialog', 'needs-you');
     const host = el('div');
     d.append(host, actions);
-    mountQuestion(host, {ticket:row.ticket, id:row.answer.question, digest:row.answer.digest, title:row.title, text:row.text, options:array(row.answer.options).map(o => ({text:o, suggested:o === row.answer.recommended}))}, {dialog:d, row:trigger.closest('[data-need-row]'), lock:'needs-you'});
+    mountQuestion(host, {ticket:row.ticket, id:row.answer.question, digest:row.answer.digest, title:row.title, text:row.text, because:row.answer.because, options:array(row.answer.options).map(o => ({text:o, suggested:o === row.answer.recommended}))}, {dialog:d, row:trigger.closest('[data-need-row]'), lock:'needs-you'});
     window.orch.open(d);
     // "Write your own…" opens the answer box with its Send button at once, not a second page of choices
     if (trigger.dataset?.write === 'own') d.querySelector('.qoptions .quiet')?.click();
@@ -3444,7 +3444,7 @@ async function openEmbedQuestion(req) {
   const host = el('div');
   d.append(host, actions);
   const done = () => { try { req.frame.contentWindow?.postMessage({type:'orch.question.done', ticket:req.ticket, question:req.question}, '*'); } catch (_) { /* The page was left. */ } };
-  mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', kind:q.kind, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))}, {dialog:d, lock:'needs-you', onAnswered:done});
+  mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))}, {dialog:d, lock:'needs-you', onAnswered:done});
   window.orch.open(d);
 }
 addEventListener('message', e => { const req = embedQuestionRequest(e); if (req) openEmbedQuestion(req); });

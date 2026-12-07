@@ -3009,3 +3009,98 @@ def test_a_gh_timeout_reading_jobs_becomes_a_timeout_message(tmp_path, monkeypat
     assert w.jobs(5) is None  # the tolerant readers keep their old answer
     with pytest.raises(Refused, match="GitHub did not answer in 120 s for the jobs of run 5"):
         w.jobs(5, strict=True)
+
+
+# ---- orch Companion release offer (ORCH-3397)
+
+COMP = dict(
+    state={"release": None},
+    open_release=None,
+    companion_tag="companion-v0.3.0",
+    changed=["companion/mac/menu.swift", "relay/src/main.rs"],
+    merged_between=[
+        {"pr": 3996, "sha": "a" * 40, "files": ["companion/mac/menu.swift"]},
+        {"pr": 4001, "sha": "b" * 40, "files": ["workspace/src/orch/cli.py"]},
+    ],
+    pr_titles={"3996": "orch Companion: slimmer menu"},
+)
+
+
+def merged_release(tmp_path, **sim):
+    return go(
+        tmp_path, None, **{**COMP, "state": {"release": gate(phase="card")}, "prs": pr("MERGED"), **sim}
+    )
+
+
+def test_companion_changes_open_one_release_ticket_with_the_change_list(tmp_path, monkeypatch):
+    seen = {}
+    real = rk.World.new_ticket
+
+    def spy(self, parent, title, note, done_when, **kw):
+        seen.update(parent=parent, title=title, note=note, done_when=done_when, **kw)
+        return real(self, parent, title, note, done_when, **kw)
+
+    monkeypatch.setattr(rk.World, "new_ticket", spy)
+    out = merged_release(tmp_path)
+    assert "ticket:Companion 0.3.1 release" in out["did"]
+    assert seen["title"] == "Companion 0.3.1 release" and seen["parent"] == "ORCH-79"
+    assert "#3996 orch Companion: slimmer menu" in seen["note"] and "#4001" not in seen["note"]
+    assert "COMPANION_VERSION=0.3.1" in seen["note"] and "companion-v0.3.0" in seen["note"]
+    assert seen["start"] is False  # signing is the owner's step: no helper starts by itself
+    assert "companion-v0.3.1" in seen["done_when"]
+    note = next(d for d in out["did"] if d.startswith("note:"))
+    assert note.startswith("note:Release 31 is on main")
+    assert "companion changes since companion-v0.3.0: ticket" in out["lines"][0]
+
+
+def test_no_companion_change_opens_no_companion_ticket(tmp_path):
+    out = merged_release(tmp_path, changed=["relay/src/main.rs"])
+    assert not [d for d in out["did"] if "Companion" in d]
+    assert "companion" not in out["lines"][0].lower()
+
+
+def test_no_companion_tag_yet_opens_nothing(tmp_path):
+    out = merged_release(tmp_path, companion_tag=None)
+    assert not [d for d in out["did"] if "Companion" in d]
+
+
+def test_an_open_companion_release_ticket_gets_a_note_not_a_second_ticket(tmp_path):
+    open_one = {"id": "t_c1", "key": "ORCH-900", "title": "Companion 0.3.1 release", "status": "ready"}
+    out = merged_release(tmp_path, tickets=[open_one])
+    assert not [d for d in out["did"] if d.startswith("ticket:")]
+    assert any(
+        d.startswith("note:Release 31 brought Companion changes since companion-v0.3.0:\n- #3996")
+        for d in out["did"]
+    )
+    assert "added to the open ORCH-900" in out["lines"][0]
+
+
+def test_a_finished_companion_release_ticket_does_not_stop_the_next_one(tmp_path):
+    old = {"id": "t_c0", "key": "ORCH-800", "title": "Companion 0.3.0 release", "status": "done"}
+    out = merged_release(tmp_path, tickets=[old])
+    assert "ticket:Companion 0.3.1 release" in out["did"]
+
+
+def test_a_tag_off_develop_lists_the_commit_subjects(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        rk.World, "new_ticket", lambda self, p, t, note, d, **kw: seen.setdefault("note", note)
+    )
+    merged_release(tmp_path, merged_between=None, companion_log=["Companion: fix the record button"])
+    assert "- Companion: fix the record button" in seen["note"]
+
+
+def test_the_newest_companion_tag_is_picked_by_version_not_by_name():
+    tags = ["companion-v0.9.0", "companion-v0.10.0", "companion-v0.2.1", "companion-vx"]
+    assert (
+        max([t for t in tags if rk.COMPANION_TAG.match(t)], key=rk.companion_version) == "companion-v0.10.0"
+    )
+
+
+def test_no_named_pull_request_falls_back_to_the_commit_subjects(tmp_path, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        rk.World, "new_ticket", lambda self, p, t, note, d, **kw: seen.setdefault("note", note)
+    )
+    merged_release(tmp_path, merged_between=[], companion_log=["Companion: menu text"])
+    assert "- Companion: menu text" in seen["note"]
