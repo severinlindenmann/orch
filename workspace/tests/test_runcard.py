@@ -1074,3 +1074,77 @@ def test_an_addon_card_is_refused_once_the_addon_is_off(tk, run, demo_on, person
     person_grant(root)
     code, out, err = _run_card(run, root, tid, q["id"])
     assert code != 0 and _q(root, tid, q["id"])["answer"] is None
+
+
+# ---- ORCH-2984: on Windows a card's program is found in Windows' own folders and below Program Files
+
+WIN_ENV = {
+    "SystemRoot": "C:\\Windows",
+    "ProgramFiles": "C:\\Program Files",
+    "ProgramFiles(x86)": "C:\\Program Files (x86)",
+    "LOCALAPPDATA": "C:\\Users\\Zoë Müller\\AppData\\Local",
+    "APPDATA": "C:\\Users\\Zoë Müller\\AppData\\Roaming",
+    "USERPROFILE": "C:\\Users\\Zoë Müller",
+    "PATH": ";".join(
+        [
+            "C:\\Windows\\system32",
+            '"C:\\Program Files\\Git\\cmd"',
+            "c:\\program files (x86)\\GitHub CLI\\",
+            "C:\\Users\\Zoë Müller\\AppData\\Local\\Programs\\Microsoft VS Code\\bin",
+            "C:\\Users\\Zoë Müller\\Downloads\\tools",
+            "C:\\Program Files Evil\\bin",
+            "",
+        ]
+    ),
+}
+
+
+def test_windows_system_folders_are_windows_and_program_files():
+    dirs = runcard.win_dirs(WIN_ENV)
+    assert dirs[:3] == (
+        "C:\\Windows\\System32",
+        "C:\\Windows",
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+    )
+    assert "C:\\Program Files\\Git\\cmd" in dirs
+    assert "c:\\program files (x86)\\GitHub CLI\\" in dirs
+    # a user's own folder, a lookalike name and the user's Programs folder are no system folder
+    assert not any("Downloads" in d or "Evil" in d or "AppData" in d for d in dirs)
+
+
+def test_windows_sign_in_programs_may_live_in_the_users_install_folders():
+    dirs = runcard.win_dirs(WIN_ENV, login=True)
+    assert "C:\\Users\\Zoë Müller\\AppData\\Local\\Programs\\Microsoft VS Code\\bin" in dirs
+    assert "C:\\Users\\Zoë Müller\\AppData\\Roaming\\npm" in dirs
+    assert "C:\\Users\\Zoë Müller\\.local\\bin" in dirs
+    assert not any("Downloads" in d for d in dirs)
+    assert set(runcard.win_dirs(WIN_ENV)) <= set(dirs)
+
+
+def test_windows_folders_without_settings_fall_back_to_c_windows():
+    assert runcard.win_dirs({}) == (
+        "C:\\Windows\\System32",
+        "C:\\Windows",
+        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+    )
+    assert (
+        runcard.win_dirs({"Path": "C:\\Program Files\\x", "ProgramFiles": "C:\\Program Files"})[-1]
+        == "C:\\Program Files\\x"
+    )
+
+
+def test_on_windows_the_resolver_and_env_use_the_windows_folders(monkeypatch, tmp_path):
+    monkeypatch.setattr(runcard.os, "name", "nt")
+    monkeypatch.setattr(runcard.os, "environ", dict(WIN_ENV))
+    seen = {}
+
+    def which(prog, path=None):
+        seen["path"] = path
+        return None
+
+    monkeypatch.setattr(runcard.shutil, "which", which)
+    with pytest.raises(Refused, match="not installed"):
+        runcard._resolve(tmp_path, "git")
+    assert "C:\\Program Files\\Git\\cmd" in seen["path"]  # joined with this computer's separator
+    assert "/usr/bin" not in seen["path"]
+    assert runcard.safe_dirs(login=True) == runcard.win_dirs(WIN_ENV, login=True)

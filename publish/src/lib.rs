@@ -65,6 +65,8 @@ pub struct Inner {
     pub app_lock: tokio::sync::Mutex<()>,
     /// workspaces with an app deploy queued or running: one at a time each (a second one answers 429)
     pub deploys: Mutex<std::collections::HashSet<String>>,
+    /// per workspace: when it stored its last new own-domain names (`domains::set`, at most a few an hour)
+    pub domain_names: Mutex<std::collections::HashMap<String, Vec<i64>>>,
     pub http: Http,
     /// key for private-app capability paths (`/a/<name>/~<cap>/`)
     pub app_key: [u8; 32],
@@ -94,6 +96,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         runner: runner::Runner::default(),
         app_lock: tokio::sync::Mutex::new(()),
         deploys: Mutex::new(Default::default()),
+        domain_names: Mutex::new(Default::default()),
         http,
         app_key,
         sleep: SleepState::new(),

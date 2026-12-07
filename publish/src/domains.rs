@@ -22,6 +22,28 @@ const RECHECK_SECS: i64 = 5;
 /// The proxy's question looks a name up at most this often; in between the last answer stands.
 const ASK_SECS: i64 = 60;
 const LOOKUP_SECS: u64 = 5;
+/// A workspace stores at most this many new names an hour: each new name costs the server a DNS lookup.
+pub const NEW_NAMES_PER_HOUR: usize = 20;
+
+/// Counts one new name for the workspace, or says to wait when it stored too many in the last hour.
+fn count_new_name(st: &State, workspace: &str) -> ApiResult<()> {
+    let now = chrono::Utc::now().timestamp();
+    let mut all = st.domain_names.lock().unwrap();
+    all.retain(|_, v| {
+        v.retain(|t| now - t < 3600);
+        !v.is_empty()
+    });
+    let seen = all.entry(workspace.to_string()).or_default();
+    if seen.len() >= NEW_NAMES_PER_HOUR {
+        return Err(ApiError::new(
+            429,
+            "rate_limited",
+            "This workspace added many new domain names in the last hour. Try again in an hour.",
+        ));
+    }
+    seen.push(now);
+    Ok(())
+}
 
 pub fn enabled(st: &State) -> bool {
     !st.cfg.domain_ips.is_empty()
@@ -309,6 +331,7 @@ pub async fn set(st: &State, w: &Workspace, app: &str, raw: &str) -> ApiResult<V
             // the same name again: a look at its DNS, no more often than "check again"
             Some(d) if d.host == host && d.workspace == w.id => (d, RECHECK_SECS),
             _ => {
+                count_new_name(st, &w.id)?;
                 db::put_domain(&c, &host, &a.name, &w.id, &util::now())?;
                 tracing::info!(app = %a.name, workspace = %w.id, host = %host, "own domain set");
                 let d = db::domain_of(&c, &a.name)?
