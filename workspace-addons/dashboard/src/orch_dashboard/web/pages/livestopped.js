@@ -10,6 +10,8 @@
 // --- the model (plain data, tested in tests/live_stopped.test.js) ---
 const LIVE_STOP_HINT = 'A message that starts with ! runs on this computer and does not start the helper.';
 const LIVE_BANG_OK_KEY = 'orch.live.bang.ok';
+// The server's own line (actions.LOCAL_RUN_OWNER_ONLY): only the sign-in link's session runs "!" lines (ORCH-3279).
+const LIVE_BANG_OWNER_ONLY = 'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.';
 const LIVE_MODEL_WORDS = {sonnet:'Sonnet', opus:'Opus', haiku:'Haiku', fable:'Fable'};
 // The stopped pane, not the Start choice: a ticket's session with no helper running whose ticket kept a conversation
 // (or that this page saw working). A ticket that never had a helper keeps the Start choice.
@@ -24,6 +26,12 @@ function liveBang(text) {
   if (!s.startsWith('!') || /[\r\n]/.test(s)) return null;
   const cmd = s.slice(1).trim();
   return cmd ? cmd : null;
+}
+// ORCH-3410: a browser signed in another way (password, relay, an old token) may not run a "!" line: its first Send says
+// why, never "Press Send again" first. `login` is window.orchLogin; before its answer is here the server decides.
+function liveBangRefused(login) {
+  const kind = typeof login?.kind === 'function' ? login.kind() : undefined;
+  return typeof kind === 'string' && kind !== 'link' ? LIVE_BANG_OWNER_ONLY : '';
 }
 // What a normal message sends: "\!" at the start becomes "!" (the way to write to the helper about a "!" line).
 function liveStoppedText(text) {
@@ -64,7 +72,7 @@ function liveJobText(lines) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_STOP_HINT, liveStoppedShows, liveBang, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
+  module.exports = {LIVE_STOP_HINT, LIVE_BANG_OWNER_ONLY, liveStoppedShows, liveBang, liveBangRefused, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
 } else {
   // --- the page ---
   const liveJobs = new Map();  // ticket id -> {at, jobs, busy}
@@ -130,6 +138,8 @@ if (typeof module === 'object' && module.exports) {
     const files = Array.isArray(message.files) ? message.files : [];
     const cmd = files.length ? null : liveBang(message.text);
     if (cmd !== null) {
+      const refused = liveBangRefused(window.orchLogin);
+      if (refused) return {ok:false, text:refused};
       if (!bangOk()) {  // once per browser: say where it runs; the second Send runs it (no typed words)
         bangSeen();
         return {ok:false, text:'This runs on this computer in the workspace folder, with your account. Press Send again to run it.'};
