@@ -12,7 +12,7 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
 const within = (promise, ms) => Promise.race([promise, wait(ms)]);
 
 module.exports = {
-  name: 'A setup link opens the setup steps, not the token login',
+  name: 'A setup link opens the setup steps, not the sign-in card',
   covers: ['session:me'],
   async run({ page, base, open, reload, python, workspace, must }) {
     // what `orch login --setup` runs: a one-use link for the first person (nobody is set up in the demo); it stays
@@ -57,7 +57,7 @@ module.exports = {
         await p.waitForTimeout(1500);  // every refused first call came back and the page answered it
         must(reads.includes(401), `${order}: the page's first data calls were not refused, so the race was not tried`);
         if (order !== 'as it comes') must(refusedAt && refusedAt < linkAt, `${order}: the setup link was answered before the page's first calls were refused, so the race was not tried`);
-        must(!(await p.locator('[data-testid="login-door"]').count()), `${order}: the token login opened over the setup steps`);
+        must(!(await p.locator('[data-testid="login-door"]').count()), `${order}: the sign-in card opened over the setup steps`);
         const door = p.locator('[data-testid="setup-door"]');
         must(await door.count() === 1, `${order}: the setup steps are not shown`);
         must(await door.locator('input[name=name]').count() === 1 && await door.locator('input[name=password]').count() === 1,

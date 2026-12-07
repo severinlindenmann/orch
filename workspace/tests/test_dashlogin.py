@@ -1,15 +1,16 @@
-"""ORCH-1035: dashboard login tokens (made on the command line, 30 days) and the browser sessions made
-from them. Only hashes are on disk; a revoked or expired token ends its sessions; agents cannot make one."""
+"""ORCH-3034 (Login 4): login tokens (ORCH-1035) and the profile picker are retired. No token makes a session
+any more and no browser picks a profile; a token session made before the update keeps acting as the profile it
+picked until its token ends, then the tokens file is removed (the migration). Only hashes are on disk."""
 
+import hashlib
 import json
-import sys
+import secrets
 import time
 
 import pytest
 
-from orch import addons, dashlogin, pagelaunch
+from orch import addons, dashlogin
 from orch import home as home_mod
-from orch.errors import Refused
 
 
 @pytest.fixture
@@ -34,119 +35,131 @@ def _files(ws):
     return d / "dashboard-tokens.json", d / "dashboard-sessions.json"
 
 
-def test_new_token_is_shown_once_and_only_its_hash_is_kept(tws):
-    token, entry = dashlogin.new_token(tws, "Anna's laptop")
-    assert token.startswith(f"odt_{entry['id']}_") and len(token) == 4 + 8 + 1 + 43
-    assert entry["state"] == "active" and entry["label"] == "Annas laptop"
-    assert entry["expires"] - entry["created"] == 30 * 86400
-    tokens_file, _ = _files(tws)
-    raw = tokens_file.read_text()
-    assert token not in raw and token.split("_", 2)[2] not in raw
-    if sys.platform != "win32":
-        assert tokens_file.stat().st_mode & 0o777 == 0o600
-    assert [t["id"] for t in dashlogin.list_tokens(tws)] == [entry["id"]]
-    assert "sha256" not in dashlogin.list_tokens(tws)[0]
+def _sha(v: str) -> str:
+    return hashlib.sha256(v.encode()).hexdigest()
 
 
-def test_login_makes_a_browser_session_with_only_hashes_on_disk(tws):
-    token, _ = dashlogin.new_token(tws)
-    s = dashlogin.login(tws, token)
-    assert s and s["cookie"].startswith(s["sid"] + ".")
-    _, sessions_file = _files(tws)
-    raw = sessions_file.read_text()
-    assert s["cookie"] not in raw and s["page"] not in raw and token not in raw
+def legacy_token_session(ws, person="Anna", days_left=10, revoked=False) -> dict:
+    """What an install before Login 4 left in the key folder after `orch dashboard token new`, a token login
+    and a picked profile (person None: no profile picked yet). Returns {sid, cookie, page, tid}."""
+    tokens_file, sessions_file = _files(ws)
+    now = int(time.time())
+    tid = secrets.token_hex(4)
+    token = f"odt_{tid}_{secrets.token_urlsafe(32)}"
+    tokens = json.loads(tokens_file.read_text())["tokens"] if tokens_file.exists() else []
+    tokens.append(
+        {
+            "id": tid,
+            "label": "",
+            "sha256": _sha(token),
+            "created": now - 86400,
+            "expires": now + days_left * 86400,
+            "revoked": revoked,
+        }
+    )
+    home_mod._write_private(tokens_file, json.dumps({"tokens": tokens}))
+    sid = secrets.token_hex(8)
+    cookie, page = f"{sid}.{secrets.token_urlsafe(32)}", secrets.token_urlsafe(32)
+    sessions = json.loads(sessions_file.read_text())["sessions"] if sessions_file.exists() else []
+    sessions.append(
+        {
+            "sid": sid,
+            "door": "token",
+            "cookie_sha256": _sha(cookie),
+            "page_sha256": _sha(page),
+            "token": tid,
+            "created": now - 86400,
+            "last_used": now - 86400,
+            "expires": now + days_left * 86400,
+            "device": "Edge on Windows",
+            "person": person,
+        }
+    )
+    home_mod._write_private(sessions_file, json.dumps({"sessions": sessions}))
+    return {"sid": sid, "cookie": cookie, "page": page, "tid": tid, "token": token}
+
+
+def test_no_token_can_be_made_or_spent_and_no_profile_picked():
+    for gone in ("new_token", "list_tokens", "revoke_token", "login", "set_person", "TOKEN_DAYS"):
+        assert not hasattr(dashlogin, gone), gone
+
+
+def test_a_token_session_with_a_picked_profile_keeps_working_until_its_token_ends(tws, monkeypatch):
+    s = legacy_token_session(tws, "Anna", days_left=5)
     got = dashlogin.session(tws, s["cookie"], s["page"])
-    assert got and got["sid"] == s["sid"] and got["person"] is None
-    # the cookie alone reads, but never acts; a wrong page key or cookie is no session
+    assert got and got["door"] == "token" and got["person"] == "Anna"
+    assert [r["door"] for r in dashlogin.list_sessions(tws)] == ["token"]  # Settings > Sign-in shows it
+    # the cookie alone reads, never acts; a wrong page key or cookie is no session
     assert dashlogin.session(tws, s["cookie"], need_page=False)
     assert dashlogin.session(tws, s["cookie"]) is None
     assert dashlogin.session(tws, s["cookie"], s["page"] + "x") is None
-    assert dashlogin.session(tws, s["cookie"] + "x", s["page"]) is None
-    # two browsers: two sessions
-    s2 = dashlogin.login(tws, token)
-    assert s2["sid"] != s["sid"] and dashlogin.session(tws, s2["cookie"], s2["page"])
-
-
-@pytest.mark.parametrize("bad", ["", "odt_", "odt_abcdefgh_" + "A" * 43, "x" * 300, None, 5])
-def test_a_wrong_token_logs_nobody_in(tws, bad):
-    dashlogin.new_token(tws)
-    assert dashlogin.login(tws, bad) is None
-
-
-def test_revoke_ends_every_session_of_that_token_only(tws):
-    t1, e1 = dashlogin.new_token(tws)
-    t2, _ = dashlogin.new_token(tws)
-    a, b = dashlogin.login(tws, t1), dashlogin.login(tws, t2)
-    assert dashlogin.revoke_token(tws, e1["id"])
-    assert dashlogin.session(tws, a["cookie"], a["page"]) is None
-    assert dashlogin.session(tws, b["cookie"], b["page"])
-    assert dashlogin.login(tws, t1) is None
-    assert {t["id"]: t["state"] for t in dashlogin.list_tokens(tws)}[e1["id"]] == "revoked"
-    assert not dashlogin.revoke_token(tws, "nothere1")
-    assert not dashlogin.revoke_token(tws, "../x")
-
-
-def test_an_expired_token_is_no_session(tws, monkeypatch):
-    token, _ = dashlogin.new_token(tws)
-    s = dashlogin.login(tws, token)
-    later = time.time() + 31 * 86400
+    later = time.time() + 6 * 86400
     monkeypatch.setattr(dashlogin.time, "time", lambda: later)
     assert dashlogin.session(tws, s["cookie"], s["page"]) is None
-    assert dashlogin.login(tws, token) is None
-    assert dashlogin.list_tokens(tws)[0]["state"] == "expired"
+    assert dashlogin.list_sessions(tws) == []
 
 
-def test_a_session_never_outlives_its_token(tws):
-    token, entry = dashlogin.new_token(tws)
-    assert dashlogin.login(tws, token)["expires"] == entry["expires"]
+def test_a_token_session_without_a_profile_is_no_session(tws):
+    s = legacy_token_session(tws, person=None)
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    assert dashlogin.session(tws, s["cookie"], need_page=False) is None
+    assert dashlogin.alive(tws, s["sid"]) is None
 
 
-def test_person_and_logout(tws):
-    token, _ = dashlogin.new_token(tws)
-    s = dashlogin.login(tws, token)
-    assert dashlogin.set_person(tws, s["sid"], "Anna")
-    assert dashlogin.session(tws, s["cookie"], s["page"])["person"] == "Anna"
+def test_a_revoked_token_ends_its_session(tws):
+    s = legacy_token_session(tws, revoked=True)
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+
+
+def test_sign_out_ends_a_token_session(tws):
+    s = legacy_token_session(tws)
     assert dashlogin.logout(tws, s["sid"])
     assert dashlogin.session(tws, s["cookie"], s["page"]) is None
-    assert not dashlogin.set_person(tws, s["sid"], "Anna")
+
+
+def test_the_tokens_file_stays_while_a_token_session_is_left_then_goes(tws, monkeypatch):
+    s = legacy_token_session(tws, days_left=3)
+    link = dashlogin.open_link_session(tws, "Safari on Mac")
+    tokens_file, sessions_file = _files(tws)
+    assert not dashlogin.retire_tokens(tws) and tokens_file.exists()  # Anna is still signed in
+    later = time.time() + 4 * 86400
+    monkeypatch.setattr(dashlogin.time, "time", lambda: later)
+    assert dashlogin.retire_tokens(tws)
+    assert not tokens_file.exists()
+    left = json.loads(sessions_file.read_text())["sessions"]
+    assert [r["door"] for r in left] == ["link"] and left[0]["sid"] == link["sid"]  # other sessions untouched
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    assert not dashlogin.retire_tokens(tws)  # nothing to do twice
+
+
+def test_retiring_with_no_tokens_file_changes_nothing(tws):
+    link = dashlogin.open_link_session(tws)
+    assert not dashlogin.retire_tokens(tws)
+    assert dashlogin.alive(tws, link["sid"])
 
 
 def test_a_broken_sessions_file_logs_nobody_in(tws):
-    token, _ = dashlogin.new_token(tws)
-    s = dashlogin.login(tws, token)
+    s = dashlogin.open_link_session(tws)
     _, sessions_file = _files(tws)
     sessions_file.write_text("{not json")
-    assert dashlogin.session(tws, s["cookie"], s["page"]) is None
+    assert dashlogin.session(tws, s["cookie"], s["page"], door="link") is None
 
 
 def test_sessions_are_pruned(tws):
-    token, _ = dashlogin.new_token(tws)
     for _ in range(dashlogin.MAX_SESSIONS + 5):
-        dashlogin.login(tws, token)
+        dashlogin.open_link_session(tws)
     _, sessions_file = _files(tws)
     assert len(json.loads(sessions_file.read_text())["sessions"]) == dashlogin.MAX_SESSIONS
 
 
-def test_an_agent_cannot_make_a_token(tws, monkeypatch):
-    from orch import tickets
-
-    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
-    monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
-    with pytest.raises(Refused):
-        dashlogin.new_token(tws)
-    # listing and revoking stay open (no secret in a list; revoking only takes access away)
-    assert dashlogin.list_tokens(tws) == []
-
-
 def test_cookie_name_is_per_workspace_not_per_port(tws):
-    name = dashlogin.cookie_name(tws)
     home_mod.key_dir(tws)
     name = dashlogin.cookie_name(tws)
     assert name.startswith("orch_dash_") and name.replace("_", "").isalnum()
 
 
-def test_the_secret_scan_finds_a_login_token(tws):
+def test_the_secret_scan_still_finds_an_old_login_token(tws):
     from orch import secretscan
 
-    token, _ = dashlogin.new_token(tws)
+    token = legacy_token_session(tws)["token"]
     assert secretscan.find(f"here is the token {token} for you", strict=False)
