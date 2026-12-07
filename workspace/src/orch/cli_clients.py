@@ -173,6 +173,16 @@ def add_parsers(sub, common) -> None:
     g.add_argument("--auth", action="store_true", help="needs the app's private link")
     g.add_argument("--no-auth", action="store_true", help="opens without a private link")
     x.add_argument("--new-token", action="store_true", help="a new private link (the old one stops working)")
+    x = pub.add_parser(
+        "domain",
+        parents=[common],
+        help="an app's own domain next to its default link: set it, check its DNS, or remove it",
+    )
+    x.add_argument("name")
+    x.add_argument("domain", nargs="?", help="e.g. travel.example.com (left out: show the state)")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--check", action="store_true", help="look the DNS entries up again")
+    g.add_argument("--remove", action="store_true", help="take the domain away (the default link stays)")
     for n in ("restart", "stop"):
         x = pub.add_parser(n, parents=[common], help=f"{n} a deployed app")
         x.add_argument("name")
@@ -746,6 +756,24 @@ def _run_publish(args, root: Path, out) -> None:
             r,
             f"{r['name']}: {publish.describe(r)}, {_exp(r.get('expires_at'))}. Open this link:\n{r['link']}",
         )
+    elif sub == "domain":
+        if args.domain and (args.check or args.remove):
+            raise Refused("Give a domain to set it, or --check / --remove without one.")
+        if args.remove:
+            publish.domain_remove(root, args.name)
+            out(
+                args,
+                {"ok": True, "name": args.name, "domain": None},
+                f"Removed the own domain of {args.name}. Its default link stays.",
+            )
+            return
+        if args.domain:
+            r = publish.domain_set(root, args.name, args.domain)
+        elif args.check:
+            r = publish.domain_check(root, args.name)
+        else:
+            r = publish.domain_of(root, args.name)
+        out(args, r, publish.domain_text(r))
     elif sub in ("restart", "stop"):
         r = publish.app_action(root, args.name, sub)
         out(args, r, f"{r['name']} is now {r['status']}.")

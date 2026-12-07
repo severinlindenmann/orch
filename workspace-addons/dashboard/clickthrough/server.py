@@ -277,7 +277,24 @@ def standin_publish() -> fakes.Fake:
 
     first_post = next(fn for meth, rx, fn in f.routes if (meth, rx) == ("POST", "/v1/files"))
     first_list = next(fn for meth, rx, fn in f.routes if (meth, rx) == ("GET", "/v1/files"))
+    # an app's own domain (ORCH-3269): the DNS entries are "made" by the time the person presses Check now; a removed
+    # domain starts over (the stand-in has no DNS of its own)
+    first_check = next(fn for meth, rx, fn in f.routes if rx == r"/v1/apps/([a-z0-9-]+)/domain/check")
+    first_drop = next(
+        fn for meth, rx, fn in f.routes if (meth, rx) == ("DELETE", r"/v1/apps/([a-z0-9-]+)/domain")
+    )
+
+    def check_domain(m, q, b):
+        f.dns_ok = True
+        return first_check(m, q, b)
+
+    def drop_domain(m, q, b):
+        f.dns_ok = False
+        return first_drop(m, q, b)
+
     f.routes[:0] = [
+        ("POST", r"/v1/apps/([a-z0-9-]+)/domain/check", check_domain),
+        ("DELETE", r"/v1/apps/([a-z0-9-]+)/domain", drop_domain),
         ("POST", "/v1/files", post_file),
         ("GET", "/v1/files", list_files),
         ("PATCH", r"/v1/files/(f_[a-z0-9]+)", extend),

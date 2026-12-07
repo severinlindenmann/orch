@@ -246,6 +246,10 @@ Off until the operator turns it on with the server's public addresses (in `/etc/
 it. Always kept: the server's own name and everything below it, its private-network name, and the names in
 `ORCH_PUBLISH_APP_HOSTS`. A bad entry in either setting stops the server at start.
 
+The workspace sets it in the dashboard (Publish, the app's Settings, Addresses: Add your own domain; the DNS entries
+to make and the state are shown there) or with `orch publish domain <app> <domain>`; `--check` looks the DNS up
+again, `--remove` takes the domain away, and with neither it shows the state.
+
 How a domain becomes the app's (`PUT /v1/apps/<name>/domain`, contracts/publish-api.md):
 1. The workspace that owns the app stores the name. One domain per app; only apps with `reach = "public"`.
 2. The server answers with the DNS entries to make: a TXT entry `_orch-publish.<domain>` with a code, and A/AAAA
