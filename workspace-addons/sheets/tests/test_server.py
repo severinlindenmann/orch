@@ -139,3 +139,35 @@ def test_other_methods_refused(srv):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=5)
     assert e.value.code in (403, 405)
+
+
+def test_sheet_view_lists_charts_and_serves_them_as_svg(srv, ws):
+    import xml.etree.ElementTree as ET
+
+    from orch_sheets import chart
+
+    sheet = ws / "sheets" / "travel-budget.xlsx"
+    chart.save_chart(sheet, {"kind": "bar", "title": "Per country", "labels": "A2:A6", "values": "I2:I6"})
+    chart.save_chart(
+        sheet, {"kind": "bar", "id": "broken", "labels": "A2:A6", "values": "C2:C6"}
+    )  # text cells
+    code, _, body = get(srv, f"/api/sheet?s={SID}")
+    charts = json.loads(body)["charts"]
+    assert code == 200 and [c["id"] for c in charts] == [
+        "per-country"
+    ]  # one that cannot be drawn is left out
+    assert charts[0]["title"] == "Per country" and charts[0]["alt"].startswith("Per country: Colombia")
+    code, headers, svg = get(srv, charts[0]["src"])
+    assert code == 200 and headers["Content-Type"].startswith("image/svg+xml")
+    assert headers["X-Content-Type-Options"] == "nosniff" and "Content-Security-Policy" in headers
+    assert ET.fromstring(svg).get("role") == "img"
+    code, _, body = get(srv, f"/api/chart?s={SID}&c=broken")
+    assert code == 400 and b"not a number" in body
+    assert get(srv, f"/api/chart?s={SID}&c=nope")[0] == 400
+    assert get(srv, "/api/chart?s=../../etc&c=x")[0] == 400
+
+
+def test_sheet_view_opens_with_a_broken_chart_file(srv, ws):
+    (ws / "sheets" / "travel-budget.charts.json").write_text("{broken")
+    code, _, body = get(srv, f"/api/sheet?s={SID}")
+    assert code == 200 and json.loads(body)["charts"] == []

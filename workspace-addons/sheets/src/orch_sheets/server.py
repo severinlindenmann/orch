@@ -17,7 +17,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 
-from . import store
+from . import chart_cmd, store
 
 DEFAULT_PORT = 8438
 MAX_BODY = 8192
@@ -37,6 +37,7 @@ KIT_FILES = (
 )
 WEB_FILES = ("index.html", "sheets.js")
 PLAIN = "text/plain; charset=utf-8"
+SVG = "image/svg+xml; charset=utf-8"
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 SHEET_PAGE = re.compile(r"/sheet/([a-z0-9][a-z0-9-]{0,63})")
@@ -146,7 +147,11 @@ class Handler(BaseHTTPRequestHandler):
             tab = int(q["tab"]) if (q.get("tab") or "").isdigit() else 0
             data = store.read_sheet(root, q.get("s", ""), tab)
             data["changes"] = store.changes(root, data["id"], 20)
+            data["charts"] = chart_cmd.page_charts(root, data["id"])
             return self._json(data)
+        if path == "/api/chart":  # one chart as a picture (ORCH-3171); a chart that cannot be drawn is a 400
+            svg = chart_cmd.svg_of(root, q.get("s", ""), q.get("c", ""))
+            return self._send(200, svg.encode(), SVG)
         if path == "/api/changes":
             return self._json({"items": store.changes(root, q.get("s") or None, 20)})
         if path == "/api/download":

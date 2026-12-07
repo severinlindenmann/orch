@@ -18,6 +18,7 @@ import os
 import shlex
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from . import book, safety, store
 from . import chart as c
@@ -88,6 +89,32 @@ def _record(root: Path, meta: dict, by: str | None, text: str, ref: str) -> None
 def charts_of(root: Path, sid: str) -> list[dict]:
     path, _ = find_sheet(Path(root), sid)
     return c.describe(c.list_charts(path))
+
+
+def page_charts(root: Path, sid: str) -> list[dict]:
+    """The sheet view's charts: {id, title, src, alt}; the page loads src as a picture (GET /api/chart).
+
+    A chart that cannot be drawn right now (a cell became text, a broken chart file) is left out, so the sheet
+    itself always opens; `orch sheets chart <sheet> <chart> --svg` says why in plain words."""
+    try:
+        path, _ = find_sheet(Path(root), sid)
+        charts = c.list_charts(path)
+        if not charts:
+            return []
+        read = reader(path)
+    except c.ChartError:
+        return []
+    out = []
+    for chart in charts:
+        try:
+            lay = c.layout_for(chart, read)
+        except c.ChartError:
+            continue
+        src = f"/api/chart?s={quote(sid, safe='')}&c={quote(chart['id'], safe='')}"
+        out.append(
+            {"id": chart["id"], "title": chart.get("title") or chart["id"], "src": src, "alt": lay.label}
+        )
+    return out
 
 
 def svg_of(root: Path, sid: str, chart_id: str) -> str:
