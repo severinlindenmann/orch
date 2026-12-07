@@ -69,7 +69,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import brake, config, ghmerge, mergequeue, runs, secdelta, secreview, tickets
+from orch import brake, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
 from orch.errors import Refused
 
 BY = "agent:release-keeper"
@@ -159,6 +159,10 @@ SETTINGS = {
     "A helper runs only when the call finds High or Medium or fails (default: none, a helper every time)",
     "github.release_walks": "walks every release needs before its Merge card, each a name or name=skill, "
     "e.g. install=release-walk,services,clickthrough",
+    "github.release_walk_call": "one command that runs a walk as a script first, a full path and its words; "
+    "{commit} is the release commit, {walk} the walk's name, {out} the folder it writes findings.json and "
+    "steps.md to. A walk with no findings is recorded as passed with no helper; a helper starts only when it "
+    "found something or could not run (default: none, a helper for every walk)",
     "github.release_after_merge": "the workflows every develop commit must pass after the merge, e.g. "
     "ci.yml,after-merge.yml (default: the first release workflow)",
     "github.release_revert_hours": f"hours a red develop waits for a fix in the merge queue before the "
@@ -235,6 +239,12 @@ def set_setting(root: Path, key: str, value: str) -> str | None:
         if worktrees._agent_ticket(root) is not None:  # a helper must not pick who reviews (ORCH-1591)
             raise Refused("Only a person sets who gives security reviews their first look.")
         v = seccall.check_commands(v)
+    elif name == "release_walk_call":
+        from orch import walkcall, worktrees
+
+        if worktrees._agent_ticket(root) is not None:  # a helper must not decide how its own walks run
+            raise Refused("Only a person sets the walk script.")
+        v = walkcall.check_command(v)
     elif name == "release_after_merge":
         parts = [x.strip() for x in v.split(",") if x.strip()]
         if not parts or any(not WORKFLOW_RE.match(x) or ":" in x for x in parts):
@@ -306,6 +316,7 @@ class Cfg:
         self.security_limit = over.get("security_limit", _raw(root, "security_reviews_per_day"))
         self.security_call = over.get("security_call", _raw(root, "security_review_call"))
         self.walks = walks(g("walks"))
+        self.walk_call = g("walk_call")
         am = [x.strip() for x in str(g("after_merge") or "").split(",") if x.strip()]
         self.after_merge = am or [self.workflows[0][0] if self.workflows else "ci.yml"]
         rh = str(g("revert_hours") or REVERT_AFTER_H).strip().lower()
@@ -876,6 +887,39 @@ class World:
         from orch import seccall
 
         return seccall.spawn(root, tid, n, sha, since)
+
+    def walk_call_state(self, n, walk: str) -> dict:
+        """The walk script's own record for release n's walk (walkcall.py): {sha, pid, state, alive}."""
+        if self.sim is not None:
+            return dict((self.sim.get("walk_calls") or {}).get(f"{n}:{walk}") or {})
+        from orch import walkcall
+
+        return walkcall.state(self.root, int(n), walk) if self.root is not None else {}
+
+    def start_walk_call(self, tid: str, n, walk: str, sha: str) -> str:
+        """Starts the walk script on its own (ORCH-3321); when it cannot start, the helper walks."""
+
+        def go():
+            from orch import walkcall
+
+            try:
+                return walkcall.spawn(self.root, tid, int(n), walk, sha)
+            except Exception as ex:  # noqa: BLE001 - the script could not start: the helper walks as before
+                with contextlib.suppress(Refused, OSError, ValueError):
+                    tickets.log(self.root, tid, f"The walk script did not start: {ex}"[:300], BY)
+                return "helper: " + self._walk_helper(tid)
+
+        got = self.act(f"walk-call:{walk} {tid}", go)
+        return got or ("the walk script started" if self.sim is not None else "would start the walk script")
+
+    def start_walk_helper(self, tid: str) -> str:
+        got = self.act(f"walk-helper:{tid}", lambda: self._walk_helper(tid))
+        return got or ("helper started" if self.sim is not None else "would start the helper")
+
+    def _walk_helper(self, tid: str) -> str:
+        from orch import walkcall
+
+        return walkcall.start_helper(self.root, tid)
 
     def start_review_helper(self, tid: str) -> str:
         self.did.append(f"security-helper:{tid}")
@@ -1499,17 +1543,18 @@ class World:
         priority: str = "high",
         over_limit: bool = False,
         start: bool = True,
+        small: bool = False,
     ) -> str | None:
+        """`small`: orch's own routine ticket (modelpick.HINT): its helper starts on Sonnet and moves up when
+        the work turns hard (ORCH-3320)."""
+
         def go():
+            fields = {"note": note[:4000], "done_when": done_when}
+            if small:
+                fields[modelpick.HINT] = "small"
             try:
                 pid = tickets.resolve(self.root, parent)
-                t = tickets.create(
-                    self.root,
-                    title[:200],
-                    BY,
-                    parent=pid,
-                    fields={"note": note[:4000], "done_when": done_when},
-                )
+                t = tickets.create(self.root, title[:200], BY, parent=pid, fields=fields)
             except Refused as e:
                 return f"not opened ({e})"
             if start:
@@ -2381,11 +2426,15 @@ def drop_walks(w: World, rel: dict, why: str) -> list[str]:
 
 
 def start_walks(w: World, rel: dict) -> list[str]:
-    """One helper ticket per walk in github.release_walks that this release has not started yet. A fix release
-    has none: it is one change on top of a release that was walked, and must ship within 30 minutes."""
+    """One ticket per walk in github.release_walks that this release has not started yet. A fix release has
+    none: it is one change on top of a release that was walked, and must ship within 30 minutes.
+    Walk tickets are orch's own routine tickets: their helper starts on Sonnet and moves up when the work
+    turns hard (ORCH-3320). With github.release_walk_call the walk runs as a script first and no helper
+    starts with the ticket (ORCH-3321, walk_calls)."""
     if rel.get("fix"):
         return []
     started = rel.setdefault("walks", {})
+    call = bool(w.cfg.walk_call)
     out = []
     for name, skill in w.cfg.walks:
         if name in started:
@@ -2395,20 +2444,71 @@ def start_walks(w: World, rel: dict) -> list[str]:
             if skill
             else f"Run this workspace's {name} walk as its skill or brief says."
         )
+        first = (
+            "The release keeper ran the walk script first and started you because it found something or "
+            "could not run (see the last lines of this ticket and its files walk-steps.md, "
+            "walk-findings.json, walk.log). Look at each finding; walk again where needed. "
+            if call
+            else ""
+        )
         tid = w.new_ticket(
             w.cfg.role or "",
             f"Release {rel['n']}: {name} walk",
             f"Release {rel['n']} waits for this walk before its Merge card: pull request "
             f"{rel.get('url') or ''} "
-            f"(commit {rel['sha'][:12]}). {how} Walk exactly this commit in a test home or on a throwaway "
-            "server, never on production or the real home. Open one ticket per bug you find. Then record the "
-            f'result: orch github release-walk {rel["n"]} {name} pass "<what was walked, one line>" '
+            f"(commit {rel['sha'][:12]}). {first}{how} Walk exactly this commit in a test home or on a "
+            "throwaway server, never on production or the real home. Open one ticket per bug you find. "
+            f"Then record the result: orch github release-walk {rel['n']} {name} pass "
+            '"<what was walked, one line>" '
             f'--commit {rel["sha"][:12]} (or fail "<the worst problem>"), and finish this ticket.',
             f"The {name} walk of release {rel['n']} is recorded as passed or failed",
             priority="normal",
+            start=not call,
+            small=True,
         )
         started[name] = {"ticket": tid, "at": now().isoformat()}
-        out.append(f"release {rel['n']}: started the {name} walk ({tid})")
+        if call:
+            started[name]["call"] = "waiting"
+        out.append(f"release {rel['n']}: opened the {name} walk ({tid})" if call else
+                   f"release {rel['n']}: started the {name} walk ({tid})")  # fmt: skip
+    return out + walk_calls(w, rel)
+
+
+def walk_calls(w: World, rel: dict) -> list[str]:
+    """ORCH-3321: the walk scripts of this release, one at a time (one walk at a time on a machine). A script
+    that ended without an answer (it died) hands its walk to the helper; the next waiting walk starts only
+    when no script of this release is still running. Each walk's script starts once, never again."""
+    started = rel.get("walks") or {}
+    out: list[str] = []
+    busy = False
+    for name, s in started.items():
+        if not isinstance(s, dict) or s.get("call") != "started":
+            continue
+        cs = w.walk_call_state(rel["n"], name)
+        if cs.get("alive") and cs.get("sha") == rel["sha"]:
+            busy = True
+            continue
+        if cs.get("sha") == rel["sha"] and cs.get("state") in ("pass", "helper", "dropped"):
+            s["call"] = cs["state"]
+            continue
+        s["call"] = "helper"
+        tk = str(s.get("ticket") or "")
+        out.append(
+            f"release {rel['n']}: the {name} walk script ended without an answer; {w.start_walk_helper(tk)}"
+        )
+    if busy:
+        return out
+    for name, s in started.items():
+        if not isinstance(s, dict) or s.get("call") != "waiting":
+            continue
+        tk = str(s.get("ticket") or "")
+        if not tk or tk.startswith("not opened"):
+            s["call"] = "none"
+            continue
+        s["call"] = "started"
+        out.append(f"release {rel['n']}: the {name} walk runs as a script ({tk}); "
+                   f"{w.start_walk_call(tk, rel['n'], name, rel['sha'])}")  # fmt: skip
+        break
     return out
 
 
