@@ -12,6 +12,11 @@ ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/ad
 background = true                          # orch sheets start|stop|status --json (orch start / orch stop): the page
 gitignore = [".orch/addons/sheets/"]
 
+[[selfcheck]]
+label = "Sheets answer"
+fails = "Sheets does not answer. Turn the Sheets add-on off and on again."
+args = ["list", "--json"]
+
 [dashboard]
 label = "Sheets"
 icon = "list"

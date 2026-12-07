@@ -10,6 +10,7 @@ The page (ORCH-3172) uses list_sheets, overview, read_sheet, set_cell and change
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -17,12 +18,19 @@ import threading
 import time
 from pathlib import Path
 
-from . import book, runfiles
+from . import book, runfiles, safety
 
 FOLDER = "sheets"
 STATE = Path(".orch") / "addons" / "sheets"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _lock = threading.Lock()  # one writer in this process; the commands take the same lock (ORCH-3170)
+
+
+@contextlib.contextmanager
+def writing(root: Path):
+    """The one way in for every write: this process's lock, then the lock across processes."""
+    with _lock, safety.write_lock(_state(Path(root))):
+        yield
 
 
 class Conflict(Exception):
@@ -206,64 +214,166 @@ def read_sheet(root: Path, sid: str, tab: int = 0) -> dict:
 
 def set_cell(root: Path, sid: str, tab: int, ref: str, text: str, by: str, rev: int | None = None) -> dict:
     """Type into one cell and save. `rev` is the revision the writer saw: a newer one refuses (Conflict)."""
+    out = set_cells(root, sid, tab, {ref: text}, by, rev)
+    return {
+        "rev": out["rev"],
+        "changed": bool(out["changed"]),
+        **({"note": out["note"]} if out.get("note") else {}),
+    }
+
+
+def set_cells(
+    root: Path, sid: str, tab: int | str | None, cells: dict[str, str], by: str, rev: int | None = None
+) -> dict:
+    """Type into several cells of one tab as a person would, recalculate, save once: one new revision.
+
+    `tab`: the position among visible tabs (the page), a tab name, or None (the first visible tab); resolved on
+    the very file that is written.
+    The file is read once; that snapshot is checked, fingerprinted, backed up and edited. Before the write: the file
+    must have no part the engine would drop (safety.Unsafe); a file changed outside orch since orch's last write
+    counts as a new revision of its own and is backed up first; orch's first write to a file it did not make backs
+    it up. The new file replaces the old only when the old is still the snapshot (else Conflict, nothing written).
+    `rev` is the revision the writer saw: another one refuses (Conflict).
+    Returns {rev, tab, changed: [refs], old, new: {ref: typed}, values: {ref: computed}, backup?, note?}."""
     root = Path(root)
-    with _lock:
+    with writing(root):
         meta = get(root, sid)
         if meta is None:
             raise FileNotFoundError(sid)
-        if rev is not None and rev != meta["rev"]:
-            raise Conflict("This sheet changed since you opened it.")
         path = _inside(root, meta["path"])
-        model = book.load(path)
-        old, new = book.set_cell(model, tab, ref, text)
-        if old == new:
-            return {"rev": meta["rev"], "changed": False}
-        book.save(model, path)
+        if path is None:
+            raise FileNotFoundError(sid)
+        data = path.read_bytes()
+        safety.check_writable(path, data)
+        before = safety.fingerprint(data)
         reg = _registry(root)
         cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
-        cur["rev"] = meta["rev"] + 1
+        revision = int(cur.get("rev") or 0)
+        note, saved = None, None
+        if cur.get("fingerprint") != before:
+            saved = safety.backup(root, sid, data, _state(root))
+            if cur.get("fingerprint"):
+                revision += 1
+                note = f"This file was changed outside orch; that change is kept as revision {revision}."
+                record(
+                    root,
+                    {
+                        "sheet": sid,
+                        "by": "outside",
+                        "what": "file",
+                        "rev": revision,
+                        "ticket": meta.get("ticket_key") or meta.get("ticket"),
+                    },
+                )
+            cur.update(fingerprint=before, rev=revision, backup=saved)
+            reg[sid] = cur
+            _write_registry(root, reg)
+        if rev is not None and rev != revision:
+            raise Conflict(f"This sheet is at revision {revision} now, not {rev}. Read it again and retry.")
+        model = book.load_bytes(data, _state(root))
+        try:
+            index = book.resolve_tab(model, tab)
+        except LookupError as e:
+            raise ValueError(str(e).strip("'\"")) from None
+        old: dict[str, str] = {}
+        for ref, text in cells.items():
+            old[ref.upper()] = book.type_into(model, index, ref, text)
+        model.evaluate()
+        new = {ref: model.get_cell_content(index, *book.parse_ref(ref)) for ref in old}
+        values = {ref: book.value(model, index, *book.parse_ref(ref)) for ref in old}
+        changed = [ref for ref in old if old[ref] != new[ref]]
+        out: dict = {
+            "rev": revision,
+            "tab": book.all_tabs(model)[index],
+            "changed": changed,
+            "old": old,
+            "new": new,
+            "values": values,
+        }
+        if saved:
+            out["backup"] = saved
+        if note:
+            out["note"] = note
+        if not changed:
+            return out
+        result = bytes(model.to_xlsx())
+        if safety.fingerprint(path) != before:  # changed outside orch while we worked: write nothing
+            raise Conflict("This file was changed outside orch just now. Nothing was written; try again.")
+        book.write_bytes(result, path)
+        revision += 1
+        cur.update(rev=revision, fingerprint=safety.fingerprint(result))
         reg[sid] = cur
         _write_registry(root, reg)
-        record(
-            root,
-            {
-                "sheet": sid,
-                "by": by,
-                "ticket": meta.get("ticket_key") or meta.get("ticket"),
-                "what": "cell",
-                "tab": tab,
-                "ref": ref.upper(),
-                "old": old,
-                "new": new,
-                "rev": cur["rev"],
-            },
-        )
-        return {"rev": cur["rev"], "changed": True}
+        for ref in changed:
+            record(
+                root,
+                {
+                    "sheet": sid,
+                    "by": by,
+                    "ticket": meta.get("ticket_key") or meta.get("ticket"),
+                    "what": "cell",
+                    "tab": index,
+                    "ref": ref,
+                    "old": old[ref],
+                    "new": new[ref],
+                    "rev": revision,
+                },
+            )
+        out["rev"] = revision
+        return out
 
 
-def new_sheet(root: Path, title: str | None = None, by: str = "human:dashboard") -> dict:
-    """An empty sheet in <workspace>/sheets/: "Sheet 1", "Sheet 2", ... unless a title is given."""
+def new_sheet(
+    root: Path,
+    title: str | None = None,
+    by: str = "human:dashboard",
+    sid: str | None = None,
+    tab: str | None = None,
+    ticket: tuple[str, str | None] | None = None,
+) -> dict:
+    """An empty sheet in <workspace>/sheets/: "Sheet 1", "Sheet 2", ... unless a title (or an id) is given.
+    `tab` names its first tab; `ticket` = (id, key) is kept with it. orch made the file, so its fingerprint is kept
+    from the start (an edit in Excel later counts as an outside change)."""
     root = Path(root)
-    with _lock:
+    with writing(root):
         folder = root / FOLDER
         if folder.is_symlink():
             raise RuntimeError("The sheets folder is a link; orch does not write there.")
         folder.mkdir(exist_ok=True)
         taken = {s["id"] for s in list_sheets(root)}
         n = 1
-        while not title and slug(f"Sheet {n}") in taken:
+        while not title and not sid and slug(f"Sheet {n}") in taken:
             n += 1
-        title = title or f"Sheet {n}"
-        sid = slug(title)
-        if sid in taken or (folder / f"{sid}.xlsx").exists():
-            raise ValueError(f'A sheet named "{title}" is here already.')
+        title = title or (None if sid else f"Sheet {n}")
+        sid = sid or slug(title)
+        path = folder / f"{sid}.xlsx"
+        if sid in taken or path.exists() or path.is_symlink():
+            raise ValueError(f'A sheet named "{title or sid}" is here already.')
         model = book.create()
-        book.save(model, folder / f"{sid}.xlsx")
+        if tab:
+            model.rename_sheet(0, tab[:31])
+        data = bytes(model.to_xlsx())
+        book.write_bytes(data, path)
         reg = _registry(root)
-        reg[sid] = {"path": f"{FOLDER}/{sid}.xlsx", "title": title, "rev": 0}
+        entry = {"path": f"{FOLDER}/{sid}.xlsx", "rev": 0, "fingerprint": safety.fingerprint(data)}
+        if title:
+            entry["title"] = title[:120]
+        if ticket:
+            entry["ticket"], entry["ticket_key"] = ticket[0], ticket[1] or ticket[0]
+        reg[sid] = entry
         _write_registry(root, reg)
-        record(root, {"sheet": sid, "by": by, "what": "new", "text": "made this sheet", "rev": 0})
-        return {"id": sid, "title": title}
+        record(
+            root,
+            {
+                "sheet": sid,
+                "by": by,
+                "what": "new",
+                "text": "made this sheet",
+                "rev": 0,
+                **({"ticket": entry["ticket_key"]} if ticket else {}),
+            },
+        )
+        return {"id": sid, "title": title or _title_from(sid)}
 
 
 def link_ticket(root: Path, sid: str, ticket: str, call=None) -> dict:

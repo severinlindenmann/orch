@@ -13,6 +13,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
+from . import commands as sheet_commands
 from . import service
 from .server import DEFAULT_PORT, make_server
 
@@ -125,6 +126,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]
         c.add_argument("--json", action="store_true")
         if name == "open":
             c.add_argument("--no-open", action="store_true")
+    sheet_commands.add_parsers(commands)  # list, new, get, set, range, history: what helpers use (ORCH-3170)
     return parser, commands
 
 
@@ -140,6 +142,8 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "link":
         return _link(args, root)
+    if args.cmd in sheet_commands.COMMANDS:
+        return sheet_commands.run(root, args)
     if args.cmd == "chart":
         return _chart(args, root)
     try:

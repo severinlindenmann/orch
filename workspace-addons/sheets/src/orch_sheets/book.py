@@ -55,7 +55,36 @@ def create():
 
 
 def load(path: Path):
-    return _engine().load_from_xlsx(str(path), LOCALE, TZ)
+    """Load and recalculate: some writers (xlsxwriter, scripts) store 0 as the cached value of every formula."""
+    model = _engine().load_from_xlsx(str(path), LOCALE, TZ)
+    model.evaluate()
+    return model
+
+
+def load_bytes(data: bytes, folder: Path):
+    """Load one snapshot of a file (the bytes already read and checked), through a private temp copy: the engine
+    loads .xlsx only from a path, and the live file may change meanwhile."""
+    fd, tmp = tempfile.mkstemp(prefix=".sheets-snap-", suffix=".xlsx", dir=str(folder))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        return load(Path(tmp))
+    finally:
+        os.unlink(tmp)
+
+
+def write_bytes(data: bytes, path: Path) -> None:
+    """Write a whole file in one step (temp file next to it, then replace)."""
+    fd, tmp = tempfile.mkstemp(prefix=".sheets-", suffix=".xlsx", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def save(model, path: Path) -> None:
@@ -76,6 +105,50 @@ def _visible(model) -> list[tuple[int, str]]:
     position is mapped through this list."""
     props = model.get_worksheets_properties()
     return [(i, p["name"]) for i, p in enumerate(props) if p.get("state", "visible") == "visible"]
+
+
+def all_tabs(model) -> list[str]:
+    """Every tab by its engine index (hidden ones too)."""
+    return [p["name"] for p in model.get_worksheets_properties()]
+
+
+def resolve_tab(model, wanted: int | str | None) -> int:
+    """-> the engine index of a tab. `wanted`: an int = the position among visible tabs (the page's tab), a name
+    (any case), a 1-based number as text (all tabs), or None = the first visible tab. LookupError when none."""
+    names = all_tabs(model)
+    vis = _visible(model)
+    if isinstance(wanted, int):
+        if 0 <= wanted < len(vis):
+            return vis[wanted][0]
+    elif wanted is None or wanted == "":
+        return vis[0][0] if vis else 0
+    else:
+        for i, n in enumerate(names):
+            if n.lower() == wanted.lower():
+                return i
+        if wanted.isdigit() and 1 <= int(wanted) <= len(names):
+            return int(wanted) - 1
+    raise LookupError(f"This file has no tab {wanted}. Its tabs: {', '.join(names)}.")
+
+
+def value(model, sheet: int, row: int, col: int):
+    """The computed value of a cell (engine index) as JSON: a whole float becomes an int."""
+    v = model.get_cell_value(sheet, row, col)
+    if isinstance(v, float) and v.is_integer() and abs(v) < 2**53:
+        return int(v)
+    return v
+
+
+def type_into(model, sheet: int, ref: str, text: str) -> str:
+    """Type into one cell of a tab by engine index, without recalculating; returns what was typed there before.
+    Empty text clears the cell."""
+    row, col = parse_ref(ref)
+    old = model.get_cell_content(sheet, row, col)
+    if text == "":
+        model.clear_cell_contents(sheet, row, col)
+    else:
+        model.set_user_input(sheet, row, col, text)
+    return old
 
 
 def tab_names(model) -> list[str]:
