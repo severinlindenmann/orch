@@ -66,7 +66,8 @@ function liveWallWithNeeds(sessions, needs) {
 function liveWallCounts(sessions) {
   const c = {'needs-you':0, working:0, 'in-line':0, idle:0, closed:0, total:0};
   // ORCH-1358: one that asks (`needs`, ORCH-790) counts as needs you, as its tile sits in that band and the bar shows it
-  for (const s of Array.isArray(sessions) ? sessions : []) if (s && typeof s.id === 'string' && LIVE_WALL_WORD[s.status]) {
+  // ORCH-3406: a ticket no helper session was ever on is no session: never counted as one
+  for (const s of Array.isArray(sessions) ? sessions : []) if (s && typeof s.id === 'string' && LIVE_WALL_WORD[s.status] && s.started !== false) {
     c[liveWallAsks(s) ? 'needs-you' : s.status]++; c.total++;
   }
   return c;
@@ -147,7 +148,7 @@ function liveWallWrite(store, ws, ui) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {liveWallBands, liveWallAsks, liveWallWords, liveWallEmpty, liveWallFolded, liveWallWithNeeds, liveWallCounts, liveWallSummary, liveWallSessions, liveWallView, liveWallMark, liveWallTotal, liveWallPlaces, liveWallPeek, liveWallBandTitle, liveWallRead, liveWallWrite, liveWallCut, LIVE_WALL_MANY, LIVE_WALL_FIRST};
+  module.exports = {liveWallNotStarted, liveWallBands, liveWallAsks, liveWallWords, liveWallEmpty, liveWallFolded, liveWallWithNeeds, liveWallCounts, liveWallSummary, liveWallSessions, liveWallView, liveWallMark, liveWallTotal, liveWallPlaces, liveWallPeek, liveWallBandTitle, liveWallRead, liveWallWrite, liveWallCut, LIVE_WALL_MANY, LIVE_WALL_FIRST};
 }
 
 // --- the page ---
@@ -175,6 +176,13 @@ function liveWallOpen(s, cls, ...children) {
 function liveWallTicketLink(s) {
   const t = typeof ticketOf === 'function' ? ticketOf(s.id) : null;
   return t ? h('a', {className:'wall-tk', href:'#ticket/' + encodeURIComponent(t.id), 'data-key':'wall-ticket-' + s.id, 'aria-label':'Open ticket ' + liveWallLabel(s)}, 'Open ticket') : null;
+}
+// ORCH-3406: a ticket no helper session was ever on offers Start (`run.start` = `orch run start`), never "continue it later"
+function liveWallNotStarted(s) {
+  return !!s && s.status === 'closed' && s.started === false && !s.kind && !liveWallAsks(s);
+}
+function liveWallStart(s) {
+  return liveWallNotStarted(s) ? h('button', {type:'button', className:'btn sm', 'data-wall-start':s.id, 'data-key':'wall-start-' + s.id, 'aria-label':'Start ' + liveWallLabel(s)}, 'Start') : null;
 }
 function liveWallSteps(s) {
   const t = typeof ticketOf === 'function' ? ticketOf(s.id) : null, tasks = Array.isArray(t?.checklist) ? t.checklist : [];
@@ -222,7 +230,7 @@ function liveWallTile(s, pinned) {
     meta.length ? h('span', {className:'wall-meta meta'}, meta.map(x => h('span', {}, x))) : null,
     liveWallResults(s),
     // the buttons stay together: a tile with a task bar never leaves ⋯ alone on a row of its own (ORCH-1663)
-    h('span', {className:'wall-foot'}, liveWallSteps(s), h('span', {className:'grow'}), h('span', {className:'wall-acts'}, liveWallTicketLink(s), liveWallPin(s, pinned), liveWallBeside(s), ...liveWallEnd(s))));
+    h('span', {className:'wall-foot'}, liveWallSteps(s), h('span', {className:'grow'}), h('span', {className:'wall-acts'}, liveWallStart(s), liveWallTicketLink(s), liveWallPin(s, pinned), liveWallBeside(s), ...liveWallEnd(s))));
 }
 // The ticket's newest result, small, and "+N more" (ORCH-697); a click opens it big. None without a ticket.
 function liveWallResults(s) {
@@ -236,7 +244,7 @@ function liveWallLine(s, pinned) {
     liveWallOpen(s, 'wall-lopen', liveWallStat(s), h('span', {className:'wall-key'}, s.key || ''), h('span', {className:'wall-tt'}, liveName(s)),
       h('span', {className:'wall-lnow', 'data-wall-now':s.id, 'aria-hidden':said ? null : 'true'}, said || '\u00a0')),
     meta.length ? h('span', {className:'wall-lmeta meta'}, meta.map(x => h('span', {}, x))) : null,
-    liveWallTicketLink(s), liveWallPin(s, pinned), ...liveWallEnd(s));
+    liveWallStart(s), liveWallTicketLink(s), liveWallPin(s, pinned), ...liveWallEnd(s));
 }
 const LIVE_WALL_BANDS = [
   ['pin', 'Pinned', 'Nothing is pinned. Pin a session to keep it here.'],
@@ -402,6 +410,14 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
       }
       liveWallRepaint();
       document.querySelector('main [data-wall-fold="' + id + '"]')?.focus({preventScroll:true});
+      return;
+    }
+    const start = e.target.closest?.('[data-wall-start]');
+    if (start) {
+      if (start.getAttribute('aria-busy') === 'true' || typeof act !== 'function') return;
+      start.setAttribute('aria-busy', 'true');
+      Promise.resolve(act('run.start', {ticket:start.dataset.wallStart})).then(r => r?.ok ? window.LiveSessions?.refresh?.() : null)
+        .finally(() => start.removeAttribute('aria-busy'));
       return;
     }
     const pin = e.target.closest?.('[data-wall-pin]');
