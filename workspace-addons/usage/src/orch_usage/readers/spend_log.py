@@ -3,6 +3,7 @@
 orch's own helper runs on an API key write the same lines with an `"id"` (one per helper step, keystart.py): the
 last line of an id counts, so a step is counted once, and `"usd": null` means its spend is unknown (written before
 the step, replaced by the reported dollars after it). Unknown steps are never counted as 0: the note says how many.
+A step whose run still holds its ticket is not unknown yet: it is still working (ALTY-59).
 
 Source: `{"reader": "spend-log", "path": "<file>", "name": "<account name in the log>", "unnamed": true}`. `unnamed`:
 lines without an account name count for this account too (the credit script's own default). A time without a zone is
@@ -30,6 +31,29 @@ def _when(text) -> datetime | None:
     except ValueError:
         return None
     return t if t.tzinfo else t.astimezone()  # no zone: this computer's time, as the scripts write it
+
+
+def _still_working(path: Path, row: dict) -> bool:
+    """Is the step's run still at work? Its id is `<run>:<n>` and its run holds the ticket now (orch.runs).
+    Only for orch's own log (`<workspace>/.orch/run/helper-spend.jsonl`); anything unclear: no."""
+    rid, tid = row.get("id"), row.get("ticket")
+    if not (isinstance(rid, str) and ":" in rid and isinstance(tid, str) and tid):
+        return False
+    if path.parent.name != "run" or path.parent.parent.name != ".orch":
+        return False
+    from orch import runs
+    from orch.errors import Refused
+
+    try:
+        rec = runs.read(path.parents[2], tid)
+        return bool(rec) and rec.get("run") == rid.rsplit(":", 1)[0] and runs.state(rec) != "dead"
+    except (
+        Refused,
+        OSError,
+        ValueError,
+        TypeError,
+    ):  # a bad ticket id, a record that cannot be read: counted as before
+        return False
 
 
 def read(source: dict, since: str | None) -> CreditUse:
@@ -67,7 +91,7 @@ def read(source: dict, since: str | None) -> CreditUse:
         if t is None or (start and t < start):
             continue
         if usd is None and isinstance(row.get("id"), str):
-            unknown += 1
+            unknown += 0 if _still_working(path, row) else 1
             continue
         if not isinstance(usd, (int, float)) or isinstance(usd, bool):
             continue
