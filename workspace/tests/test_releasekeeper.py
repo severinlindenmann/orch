@@ -2776,3 +2776,140 @@ def test_failed_deploy_card_retries_are_bounded(tmp_path):
     for _ in range(5):
         rk.deploy_answered(w, {}, "ORCH-79", dep)
     assert dep["ask_attempts"] == 3 and len(w.did) == 3
+
+
+# ORCH-3322: at most one walk set a day; a later cut that day relies on the day's set
+OLDCUT = "a" * 40
+
+
+def day_set(day=None, n=31, sha=OLDCUT):
+    return {"day": day or rk.today(), "n": n, "sha": sha, "walks": started(at=rk.now().isoformat())}
+
+
+def test_the_first_cut_of_the_day_starts_its_walks_and_is_the_days_set(tmp_path):
+    out = go_walks(tmp_path, state={"release": gate()}, open_release={"number": 9031}, prs=pr())
+    assert len([d for d in out["did"] if d.startswith("ticket:")]) == 3
+    wd = out["state"]["walk_day"]
+    assert (wd["day"], wd["n"], wd["sha"]) == (rk.today(), 31, DEV) and set(wd["walks"]) == {
+        "install",
+        "services",
+        "clickthrough",
+    }
+
+
+def test_a_second_cut_the_same_day_gets_no_walks_and_waits_for_the_days_set(tmp_path):
+    st = {"release": gate(n=32), "walk_day": day_set()}
+    out = go_walks(tmp_path, state=st, open_release={"number": 9031}, prs=pr())
+    assert not [d for d in out["did"] if d.startswith("ticket:")]
+    rel = out["state"]["release"]
+    assert rel.get("walks") is None and rel["walks_from"]["n"] == 31
+    assert any("relies on today's walk set, the walks of release 31" in ln for ln in out["lines"])
+    assert "waits for the walks" in out["lines"][-1] and "of release 31" in out["lines"][-1]
+
+
+def test_the_merge_card_names_the_walked_release_it_relies_on(tmp_path):
+    res = {"31": {k: result(commit=OLDCUT[:12]) for k in ("install", "services", "clickthrough")}}
+    st = {"release": gate(n=32), "walk_day": day_set()}
+    w = rk.World(
+        None,
+        cfg(tmp_path, walks=WALKS),
+        {
+            "heads": {"develop": DEV, "main": MAIN, "unreleased": UN3},
+            "last_release": 31,
+            "open_release": {"number": 9031},
+            "prs": pr(),
+            "walk_results": res,
+        },
+        known=KNOWN,
+    )
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert "card:release 32" in w.did and not [d for d in w.did if d.startswith("ticket:")]
+    q = w.asked[0][1]
+    assert q.startswith("Merge release 32 into main? No walks of its own")
+    assert f"release 31 (commit {OLDCUT[:12]})" in q and "install (ORCH-1)" in q
+
+
+def test_a_recut_of_the_days_walked_release_relies_on_its_first_cut(tmp_path):
+    """The same number cut again from a newer develop: the walks of the first cut count, by their commit."""
+    res = {"31": {k: result(commit=OLDCUT[:12]) for k in ("install", "services", "clickthrough")}}
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(), "walk_day": day_set()},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == ["card:release 31", "tend-releases"]
+
+
+def test_a_failed_day_set_holds_the_second_cut_without_a_red_ticket(tmp_path):
+    res = {"31": {"install": result("fail", commit=OLDCUT[:12], line="Factory refuses every order")}}
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(n=32), "walk_day": day_set()},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == []
+    assert "walks itself on the next day" in out["lines"][-1] and "Factory refuses" in out["lines"][-1]
+
+
+def test_on_the_next_day_a_release_whose_set_did_not_pass_walks_itself(tmp_path):
+    res = {"31": {"install": result("fail", commit=OLDCUT[:12])}}
+    old = day_set(day="2020-01-01")
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(n=32, walks_from=old), "walk_day": old},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == [f"ticket:Release 32: {k} walk" for k in ("install", "services", "clickthrough")]
+    rel = out["state"]["release"]
+    assert "walks_from" not in rel and out["state"]["walk_day"]["n"] == 32
+    assert any("did not pass on 2020-01-01" in ln for ln in out["lines"])
+
+
+def test_a_set_that_passed_is_relied_on_after_its_day_too(tmp_path):
+    res = {"31": {k: result(commit=OLDCUT[:12]) for k in ("install", "services", "clickthrough")}}
+    old = day_set(day="2020-01-01")
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(n=32, walks_from=old), "walk_day": old},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == ["card:release 32", "tend-releases"]
+
+
+def test_dropping_the_days_walked_release_keeps_its_walks_going(tmp_path):
+    bad = [{"name": "macos", "status": "COMPLETED", "conclusion": "FAILURE"}, ROLLUP_DONE]
+    walks = started(at=rk.now().isoformat())
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(walks=walks)},
+        open_release={"number": 9031},
+        prs=pr(checks=bad),
+        heads={"develop": "e" * 40, "main": MAIN, "unreleased": UN3},
+    )
+    assert out["did"][0] == "close:release 31 PR 9031" and not [d for d in out["did"] if "drop-walk" in d]
+    assert len([d for d in out["did"] if d.startswith("note:")]) == 3
+    assert out["state"]["release"] is None and out["state"]["walk_day"]["sha"] == DEV
+    assert all("release 31 is dropped" in d for d in out["did"] if d.startswith("note:"))
+
+
+def test_a_fix_release_never_touches_the_days_set(tmp_path):
+    st = {"walk_day": day_set()}
+    w = rk.World(None, cfg(tmp_path, walks=WALKS), {}, known=KNOWN)
+    assert rk.start_walks(w, {"n": "31.1", "fix": 7, "sha": DEV}, st) == []
+    assert set(st) == {"walk_day"} and st["walk_day"]["n"] == 31
+
+
+def test_a_release_closed_before_the_day_set_was_kept_still_keeps_todays_walks(tmp_path):
+    """State from before ORCH-3322 (walks, no walk_day) closed by someone: today's walks go on."""
+    walks = started(at=rk.now().isoformat())
+    out = go_walks(tmp_path, state={"release": gate(walks=walks)}, open_release=None, prs=pr("CLOSED"))
+    assert not [d for d in out["did"] if d.startswith("drop-walk")]
+    assert out["state"]["walk_day"]["n"] == 31 and out["state"]["release"] is None
