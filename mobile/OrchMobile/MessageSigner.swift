@@ -142,6 +142,7 @@ enum MessageSigner {
               let all = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var body: [String: Any] = ["question_id": questionId, "answer": r.answer, "answered_by": "human:\(phoneId)",
                                    "client_id": r.clientId]
+        if r.discard == true { body["discard"] = true }      // the relay copies it to the body it builds (ORCH-3336)
         var blobs: [String] = []
         if let v = all["verdict"] as? [String: Any] {
             body["verdict"] = v

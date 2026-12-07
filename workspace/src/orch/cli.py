@@ -2124,11 +2124,8 @@ def run(args: argparse.Namespace) -> None:
         if args.answer is not None:
             raise Refused("--discard goes without an answer: orch answer <ticket> q3 --discard.")
         who = tickets.acting_by(args)
-        t, q, changed = tickets.discard(root, args.id, args.question, who)
-        if changed:
-            relay.send_taken_back(root, t["id"], q)  # the phones drop the card (only when it was sent there)
-            with contextlib.suppress(Refused):  # saved; a busy run only delays the helper hearing of it
-                runs_live.pass_answer(root, t["id"], q, who, wait=False)
+        # the one Discard path (the phone's too): the phones drop the card, the helper is told
+        t, q, changed = relay.discard_question(root, args.id, args.question, who)
         _out(
             args,
             history.shown_item(root, t, "questions", q),

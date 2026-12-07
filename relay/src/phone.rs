@@ -810,6 +810,16 @@ async fn answer(
                 }
             }
         }
+        // Discard (relay-api.md "Discard on the phone", ORCH-3336): only on a ticket question (q<n>); the schema
+        // already refuses it together with a verdict.
+        let discard = v["discard"] == json!(true);
+        if discard
+            && !qb["question_id"].as_str().is_some_and(|s| {
+                s.len() > 1 && s.starts_with('q') && s[1..].bytes().all(|b| b.is_ascii_digit())
+            })
+        {
+            return Err(invalid("Only a ticket question can be discarded."));
+        }
         // A signed answer names the phone by its id: the one name it can sign without trusting a label it picked.
         let by = if envelope.is_some() {
             format!("human:{pid}")
@@ -820,6 +830,9 @@ async fn answer(
             json!({"question_id": qb["question_id"], "answer": text, "answered_by": by});
         if !verdict.is_null() {
             abody["verdict"] = verdict.clone();
+        }
+        if discard {
+            abody["discard"] = json!(true);
         }
         if let Some(cid) = &cid {
             abody["client_id"] = cid.clone().into();
