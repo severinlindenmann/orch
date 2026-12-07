@@ -330,12 +330,20 @@ def normalize(spec: dict) -> dict:
 
 
 @contextlib.contextmanager
-def _locked(sheet: Path | str):
-    """One writer of a side file at a time, also across processes (the page and the commands)."""
-    # kept in the user's temp folder, so the sheets folder (often in git) gets no extra file
-    key = hashlib.sha256(str(side_path(sheet).resolve()).encode()).hexdigest()[:16]
-    lock = Path(tempfile.gettempdir()) / f"orch-sheets-charts-{key}.lock"
-    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+def _locked(sheet: Path | str, lock_dir: Path | None = None):
+    """One writer of a side file at a time, also across processes (the page and the commands).
+
+    The lock file lives in ``lock_dir`` (the add-on's private state folder in the workspace, so the sheets folder
+    gets no extra file), else next to the side file. Never in a shared temp folder: another user could hold it.
+    """
+    side = side_path(sheet)
+    if lock_dir is not None:
+        key = hashlib.sha256(str(side.resolve()).encode()).hexdigest()[:16]
+        lock = Path(lock_dir) / f"charts-{key}.lock"
+    else:
+        lock = side.with_name(f".{Path(sheet).stem}.charts.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         if os.name == "nt":  # pragma: no cover - Windows
             import msvcrt
@@ -351,10 +359,10 @@ def _locked(sheet: Path | str):
         os.close(fd)  # closing lets the lock go
 
 
-def save_chart(sheet: Path | str, spec: dict) -> dict:
+def save_chart(sheet: Path | str, spec: dict, *, lock_dir: Path | None = None) -> dict:
     """Add a chart, or replace the one with the same id. Returns the stored chart."""
     chart = normalize(spec)
-    with _locked(sheet):
+    with _locked(sheet, lock_dir):
         return _save_one(sheet, chart)
 
 
@@ -372,8 +380,8 @@ def _save_one(sheet: Path | str, chart: dict) -> dict:
     return chart
 
 
-def remove_chart(sheet: Path | str, chart_id: str) -> bool:
-    with _locked(sheet):
+def remove_chart(sheet: Path | str, chart_id: str, *, lock_dir: Path | None = None) -> bool:
+    with _locked(sheet, lock_dir):
         return _remove_one(sheet, chart_id)
 
 
