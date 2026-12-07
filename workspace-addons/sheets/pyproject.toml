@@ -10,7 +10,7 @@ dependencies = ["ironcalc>=0.9.1,<0.10"]
 sheets = "orch_sheets"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "xlsxwriter>=3.2"]
 
 [build-system]
 requires = ["hatchling"]

@@ -183,6 +183,18 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/skills
         run: uv run pytest -q -n 2
+      - name: "sheets: install"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/sheets
+        run: uv sync
+      - name: "sheets: ruff"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/sheets
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: "sheets: tests"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/sheets
+        run: uv run pytest -q -n 2
   factory:
     if: inputs.suites
     runs-on: ${{ fromJSON(inputs.checks) }}
