@@ -783,3 +783,14 @@ test('phone_missing: mapCard passes a positive whole count, capped, and 0 for an
   assert.equal(m({phone_missing: -1}), 0);
   assert.equal(m({phone_missing: 1.5}), 0);
 });
+// ORCH-3400: the helper's reason for its suggested answer is that option's line on the Review card
+test('the helper\'s reason (because) is the line under the suggested option, never under another', () => {
+  const {UI} = load();
+  const opts = c => UI.review.mapCard(c, fakeApi([[]]), NOW).preview.options;
+  const with_ = opts(plainQ({recommended: 'Thursday', because: '  The supplier has a van free then. '}));
+  assert.deepEqual(with_.map(o => [o.id, o.text]), [['Thursday', 'The supplier has a van free then.'], ['Tuesday', undefined]]);
+  assert.deepEqual(opts(plainQ({recommended: 'Thursday'})).map(o => o.text), [undefined, undefined], 'no reason: no line');
+  assert.deepEqual(opts(plainQ({recommended: '', because: 'No suggestion to stand under'})).map(o => o.text), [undefined, undefined], 'no suggestion: no line');
+  const own = card('core:q:t_1:q3', {recommended: 'B', because: 'Fits the top.', card: {kind: 'choice', title: 'Which?', preview: {type: 'options', options: [{id: 'A', title: 'One'}, {id: 'B', title: 'Two', text: 'Its own words.'}]}}});
+  assert.equal(opts(own).find(o => o.id === 'B').text, 'Its own words.', 'an option with its own words keeps them');
+});
