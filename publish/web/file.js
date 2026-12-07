@@ -334,6 +334,7 @@ if (typeof document !== "undefined") {
   (function () {
     const $ = (id) => document.getElementById(id);
     const I = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
+    const REPO_URL = "https://github.com/severinlindenmann/orch"; // same as ORCH_REPO_URL in src/web.rs
     const ICONS = {
       link: I('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
       clock: I('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'),
@@ -438,14 +439,16 @@ if (typeof document !== "undefined") {
       });
       return f;
     }
-    // Full screen of the viewer: the browser's own full screen where there is one (not on iPhone), else a fixed layer.
-    function fullControl(pane) {
+    // Full screen of the whole page, top bar included (name, Download, Copy link, orch): the browser's own full screen
+    // where there is one (not on iPhone), else a fixed layer. The pane keeps the "full" mark for the click-throughs.
+    function fullControl(page, pane) {
       const b = button("full", "Full screen", "pf-btn icon");
       b.id = "fullscreen";
       b.title = "Full screen (F)";
       b.setAttribute("aria-pressed", "false");
       b.setAttribute("aria-label", "Full screen");
       const mark = function (on) {
+        page.classList.toggle("full", on);
         pane.classList.toggle("full", on);
         document.body.classList.toggle("no-scroll", on);
         b.setAttribute("aria-pressed", String(on));
@@ -453,7 +456,7 @@ if (typeof document !== "undefined") {
       };
       const set = async function (on) {
         if (on) {
-          try { await pane.requestFullscreen(); } catch (e) { /* no element full screen here: the fixed layer is enough */ }
+          try { await page.requestFullscreen(); } catch (e) { /* no element full screen here: the fixed layer is enough */ }
           mark(true);
         } else {
           if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (e) { /* already out */ } }
@@ -624,10 +627,14 @@ if (typeof document !== "undefined") {
 
       const page = el("div", "pf");
       const head = el("header", "pf-head");
+      // orch's mark and name lead to the project, so whoever gets a shared link sees where it comes from.
       const logo = el("a", "pf-logo");
-      logo.href = "/";
-      logo.setAttribute("aria-label", "orch");
+      logo.href = REPO_URL;
+      logo.target = "_blank";
+      logo.rel = "noopener noreferrer";
+      logo.title = "orch on GitHub";
       logo.appendChild(document.querySelector(".public-brand .brand svg").cloneNode(true));
+      logo.append(el("span", "pf-word", "orch"), el("span", "pf-tag", "Orchestrator"));
       const title = el("div", "pf-title");
       title.append(el("h1", "", name), el("span", "pf-meta", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
       const actions = el("div", "pf-actions");
@@ -644,7 +651,7 @@ if (typeof document !== "undefined") {
 
       const pane = preview(r, k, name, function (t) { infoEl.textContent = t; });
       if (pane) {
-        actions.appendChild(fullControl(pane));
+        actions.appendChild(fullControl(page, pane));
         page.appendChild(pane);
       } else {
         const ext = (name.split(".").pop() || "").toLowerCase();
@@ -659,7 +666,14 @@ if (typeof document !== "undefined") {
         box.appendChild(card);
         page.appendChild(box);
       }
-      page.appendChild(el("footer", "pf-foot")).append(status, infoEl);
+      const made = el("a", "pf-made");
+      made.href = REPO_URL;
+      made.target = "_blank";
+      made.rel = "noopener noreferrer";
+      made.append("Shared with orch · ", el("span", "pf-url", REPO_URL.replace(/^https:\/\//, "")));
+      const right = el("span", "pf-right");
+      right.append(infoEl, made);
+      page.appendChild(el("footer", "pf-foot")).append(status, right);
       document.title = name + " · orch";
       document.body.className = "pf-body";
       document.querySelector(".shell").replaceWith(page);
