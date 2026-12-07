@@ -15,6 +15,11 @@ agents_block = "skills/orch-pull-requests/AGENTS-block.md"
 gitignore = [".orch/addons/pull-requests/"]
 ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/addons/pull-requests/ext.schema.json
 background = true                          # orch pull-requests start|stop|status: the reader and Merge when green watcher
+# The Chat's note when a helper ran one of these (exit 0): its pull request card in or out of the queue
+chat_notes = [
+  { args = ["queue", "add"], kind = "queued", take = "url" },
+  { args = ["queue", "remove"], kind = "unqueued", take = "url" },
+]
 
 [merge_queue]
 read = ["queue", "snapshot"]
