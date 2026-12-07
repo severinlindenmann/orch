@@ -1,0 +1,68 @@
+{
+ "schema": "orch.docs/1",
+ "pages": [
+  {
+   "id": "sheets",
+   "icon": "box",
+   "title": "Sheets",
+   "one": "Excel files you and the helpers work on together: see every sheet, type into cells, see who changed what.",
+   "steps": [
+    {
+     "who": "helper",
+     "text": "A helper makes or fills a sheet for a ticket",
+     "detail": "The sheet is an .xlsx file in the sheets folder of the workspace. The ticket gets an Open sheet button."
+    },
+    {
+     "who": "you",
+     "text": "You open it on the Sheets page and type into a cell"
+    },
+    {
+     "who": "orch",
+     "text": "Saves the file, works out the formulas again and notes who changed what",
+     "detail": "A change made from an older look at the sheet is refused, so nobody writes over a newer change; the page then shows the newest."
+    },
+    {
+     "who": "you",
+     "text": "You see the helper's changes marked in the grid and listed beside it",
+     "end": true
+    }
+   ],
+   "good": [
+    "The file stays a normal .xlsx: open it in Excel or download it from the page any time.",
+    "No AI call: the page and the formulas run on this computer."
+   ],
+   "related": [
+    "files"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch sheets open",
+      "start the page and open it"
+     ],
+     [
+      "orch sheets link <ticket> <sheet>",
+      "put a sheet on a ticket"
+     ],
+     [
+      "orch sheets status --json",
+      "is the page running"
+     ]
+    ],
+    "files": [
+     [
+      "sheets/",
+      "the sheets of this workspace"
+     ],
+     [
+      ".orch/addons/sheets/changes.jsonl",
+      "who changed what"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   }
+  }
+ ]
+}

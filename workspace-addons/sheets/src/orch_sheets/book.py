@@ -1,0 +1,145 @@
+"""One .xlsx workbook through IronCalc: read the cells of one sheet, set one cell, save atomically.
+
+Kept small on purpose: the page (ORCH-3172) reads and writes through these functions only. The engine rules
+(revisions, fingerprint, backups, refusing files with parts IronCalc would drop) live with the orch sheets
+commands (ORCH-3170) and may grow this module."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+MAX_ROWS = 500  # the page shows at most this many rows and columns of one sheet
+MAX_COLS = 52
+LOCALE, TZ = "en", "UTC"
+
+
+def _engine():
+    try:
+        import ironcalc
+    except ImportError as e:  # pragma: no cover - the add-on depends on it
+        raise RuntimeError(
+            "The spreadsheet engine (ironcalc) is not installed; reinstall the Sheets add-on."
+        ) from e
+    return ironcalc
+
+
+def col_name(n: int) -> str:
+    """1 -> A, 27 -> AA."""
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def parse_ref(ref: str) -> tuple[int, int]:
+    """'I2' -> (row 2, column 9). ValueError for anything else."""
+    ref = ref.strip().upper()
+    letters = "".join(ch for ch in ref if ch.isalpha())
+    digits = ref[len(letters) :]
+    if not letters or not digits.isdigit() or ref != letters + digits or len(letters) > 3:
+        raise ValueError(f"{ref!r} is not a cell like B3")
+    col = 0
+    for ch in letters:
+        col = col * 26 + ord(ch) - 64
+    row = int(digits)
+    if not (1 <= row <= 1_048_576 and 1 <= col <= 16_384):
+        raise ValueError(f"{ref!r} is outside the sheet")
+    return row, col
+
+
+def create():
+    return _engine().create("Sheet1", LOCALE, TZ)
+
+
+def load(path: Path):
+    return _engine().load_from_xlsx(str(path), LOCALE, TZ)
+
+
+def save(model, path: Path) -> None:
+    """IronCalc refuses to overwrite: write a temp file next to it, then replace (one step on every system)."""
+    fd, tmp = tempfile.mkstemp(prefix=".sheets-", suffix=".xlsx", dir=str(path.parent))
+    os.close(fd)
+    os.unlink(tmp)
+    try:
+        model.save_to_xlsx(tmp)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def tab_names(model) -> list[str]:
+    return [p["name"] for p in model.get_worksheets_properties() if p.get("state", "visible") == "visible"]
+
+
+def _is_number(model, sheet: int, row: int, col: int) -> bool:
+    try:
+        return str(model.get_cell_type(sheet, row, col)).endswith("Number")
+    except Exception:  # noqa: BLE001 - an odd cell is shown as text
+        return False
+
+
+def _bold(model, sheet: int, row: int, col: int) -> bool:
+    try:
+        font = (model.get_cell_style(sheet, row, col) or {}).get("font") or {}
+    except Exception:  # noqa: BLE001 - a cell without a readable style is plain
+        return False
+    return bool(font.get("b"))
+
+
+def read(model, sheet: int = 0) -> dict:
+    """The cells of one sheet as rows of {v: shown value, f: what was typed (a formula or the value), n: number}.
+
+    Empty cells are None. Rows and columns are cut at MAX_ROWS / MAX_COLS (`cut` says so)."""
+    names = tab_names(model)
+    if not 0 <= sheet < len(names):
+        raise ValueError("That sheet is not in this file.")
+    filled = [(r, c) for s, r, c in model.get_all_cells() if s == sheet]
+    rows = min(max((r for r, _ in filled), default=0), MAX_ROWS)
+    cols = min(max((c for _, c in filled), default=0), MAX_COLS)
+    grid: list[list[dict | None]] = [[None] * cols for _ in range(rows)]
+    for r, c in filled:
+        if r > rows or c > cols:
+            continue
+        typed = model.get_cell_content(sheet, r, c)
+        shown = model.get_formatted_cell_value(sheet, r, c)
+        if typed == "" and shown == "":
+            continue
+        cell = {"v": shown, "n": _is_number(model, sheet, r, c)}
+        if typed != shown:
+            cell["f"] = typed
+        if _bold(model, sheet, r, c):
+            cell["b"] = True
+        grid[r - 1][c - 1] = cell
+    all_rows = max((r for r, _ in filled), default=0)
+    all_cols = max((c for _, c in filled), default=0)
+    return {
+        "tabs": names,
+        "tab": sheet,
+        "cols": [col_name(c) for c in range(1, cols + 1)],
+        "rows": grid,
+        "cut": all_rows > rows or all_cols > cols,
+    }
+
+
+def cell_text(model, sheet: int, ref: str) -> str:
+    row, col = parse_ref(ref)
+    return model.get_cell_content(sheet, row, col)
+
+
+def set_cell(model, sheet: int, ref: str, text: str) -> tuple[str, str]:
+    """Type `text` into one cell as a person would (a leading = is a formula), recalculate. Returns (old, new)
+    as typed. Empty text clears the cell."""
+    row, col = parse_ref(ref)
+    if not 0 <= sheet < len(tab_names(model)):
+        raise ValueError("That sheet is not in this file.")
+    old = model.get_cell_content(sheet, row, col)
+    if text == "":
+        model.clear_cell_contents(sheet, row, col)
+    else:
+        model.set_user_input(sheet, row, col, text)
+    model.evaluate()
+    return old, model.get_cell_content(sheet, row, col)
