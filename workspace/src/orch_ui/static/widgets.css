@@ -1317,7 +1317,9 @@ button.live-pt:hover{color:var(--brand)}
 .live-cmd.is-old{opacity:.6}
 /* ORCH-3274: what waits for you, pinned above the message box: one card per ask, newest on top, at most three ("and 2 more");
    an answered one leaves one quiet line in the chat. A tall stack scrolls inside itself so the message box stays. */
-.live-pb>.live-ask{flex:none;max-height:min(60%,32rem);overflow:auto;margin:var(--s2) 0 0}
+.live-pb>.live-ask{flex:none;margin:var(--s2) 0 0}
+/* only a stack of two or more scrolls: one card stays whole with its answer buttons, also in a short split pane (ORCH-1568) */
+.live-pb>.live-ask:has(>.live-pin~.live-pin){max-height:min(60%,32rem);overflow:auto}
 .live-pb>.live-ask:has(>.live-pin){padding:0;border:0;background:none}  /* each ask is its own card: no frame around the stack */
 .live-pin{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--needs-you);border-radius:var(--r1);background:var(--warning-soft)}
 .live-pin .run-card{margin:0}

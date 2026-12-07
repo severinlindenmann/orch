@@ -113,7 +113,9 @@ async function askCardsInPanes(page) {
     const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; };
     for (const p of document.querySelectorAll('#live-dock .live-pane')) {
       const name = p.dataset.session, card = p.querySelector('[data-live-ask]:not([hidden])');
-      if (ids.includes(name) && card && getComputedStyle(card).borderTopColor !== orange) out.push(name + ': the question card is not orange');
+      // ORCH-3274: open asks are a stack of cards without a frame around it; each card has the orange edge
+      const edge = card && (card.querySelector(':scope > .live-pin') || card);
+      if (ids.includes(name) && card && getComputedStyle(edge).borderTopColor !== orange) out.push(name + ': the question card is not orange');
       // ORCH-1568: the answer buttons show inside the pane, not scrolled away in a short split pane (fd-12 at 1280)
       if (ids.includes(name) && card) {
         const pb = p.querySelector('.live-pb[data-live-body]'), box = (pb || p).getBoundingClientRect();
