@@ -2257,11 +2257,15 @@ def _check_chat_notes(m: dict) -> None:
 
 
 def chat_notes() -> list[dict]:
-    """Every installed add-on's chat_notes, each with `argv` = [<name>, *args] (the words after orch)."""
+    """The chat_notes of every installed add-on and of every add-on this orch ships (its catalog, so a line of
+    a shipped add-on reads the same before it is installed here), each with `argv` = [<name>, *args] (the
+    words after orch). An installed add-on's own manifest wins over the catalog."""
+    found = {**bundled_manifests(), **discover()}
     return [
         {**row, "argv": [name, *row["args"]]}
-        for name, m in sorted(discover().items())
-        for row in m.get("chat_notes", [])
+        for name, m in sorted(found.items())
+        for row in m.get("chat_notes", []) or []
+        if isinstance(row, dict) and isinstance(row.get("args"), list)
     ]
 
 

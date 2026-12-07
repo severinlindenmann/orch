@@ -558,8 +558,14 @@ def test_addon_notes_come_from_the_manifest_not_the_core(tmp_path, monkeypatch):
         ({"command": "orch usage ask Reviews"}, "No room for Reviews today.", True),
     ]
     monkeypatch.setattr(addons, "discover", dict)
+    monkeypatch.setattr(addons, "bundled_manifests", dict)  # neither installed nor shipped
     monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
     assert _notes(tmp_path, [(dict(i), o, e) for i, o, e in cmds]) == [None, None, None]
+    monkeypatch.setattr(addons, "bundled_manifests", _shipped)  # shipped, not installed here: same notes
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+    n = _notes(tmp_path, [(dict(i), o, e) for i, o, e in cmds])
+    assert [x and x["kind"] for x in n] == ["queued", "lesson", "usage"]
+    monkeypatch.setattr(addons, "bundled_manifests", dict)
     m = _shipped()
     shop = {"name": "shop", "chat_notes": [{"args": ["order"], "kind": "ordered", "take": "text"}]}
     monkeypatch.setattr(addons, "discover", lambda: {**m, "shop": shop})
