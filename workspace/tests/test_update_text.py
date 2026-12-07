@@ -244,6 +244,7 @@ def test_service_filter_preserves_other_records(proj, monkeypatch):
         services, "_services", lambda root: {n: {} for n in ("dashboard", "focus", "automation")}
     )
     monkeypatch.setattr(services, "workspace_rows", lambda root: [])
+    monkeypatch.setattr(services, "_lives_on", lambda e: False)  # pid 123 is made up: may be a real one
     calls, saved = [], []
     monkeypatch.setattr(services, "_save", lambda rows: saved.append(rows))
     monkeypatch.setattr(

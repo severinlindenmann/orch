@@ -484,6 +484,8 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     orphans: list[str] = []
     _retire(root, orphans)
     rows = [{"addon": n, "stopped": True} for n in orphans if only is None or n in only]
+    recorded = {e["addon"]: e for e in running() if e["workspace"] == str(root)}
+    kept: set[int] = set()
     for name, m in _services(root).items():
         if only is not None and name not in only:
             continue
@@ -493,11 +495,50 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
             row["error"] = _printable(res["error"])
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
+        e = recorded.get(name)
+        if not row["stopped"] and e is not None and _lives_on(e):
+            # ORCH-3361: the add-on could not end it (Windows over ssh: taskkill "Access denied"). Its process
+            # still runs, so it stays listed: orch status keeps showing it and the next orch stop tries again.
+            kept.add(e["pid"])
+            why = _printable(res.get("error") or res.get("note") or "it still runs")
+            row["running"], row["pid"] = True, e["pid"]
+            row["error"] = f"{name} could not be stopped ({why.rstrip('.')}). " + _end_by_hand(e["pid"])
         rows.append(row)
     _save(
-        [e for e in running() if e["workspace"] != str(root) or (only is not None and e["addon"] not in only)]
+        [
+            e
+            for e in running()
+            if e["workspace"] != str(root)
+            or (only is not None and e["addon"] not in only)
+            or e["pid"] in kept
+        ]
     )
     return rows
+
+
+def _lives_on(e: dict, wait: float = 1.0) -> bool:
+    """The recorded process of a running.json entry still runs after its add-on's stop: alive after `wait`
+    seconds, and not a newer process that got the same pid (its start is not after the entry was written)."""
+    end = time.monotonic() + wait
+    while pid_alive(e["pid"]):
+        if time.monotonic() >= end:
+            began, at = procs.pid_started(e["pid"]), e.get("started_at")
+            if not began or not isinstance(at, str):
+                return True
+            try:
+                b, a = (datetime.strptime(x, "%Y-%m-%dT%H:%M:%SZ") for x in (began, at))
+            except ValueError:
+                return True
+            return (b - a).total_seconds() <= procs.APPROX_SECONDS
+        time.sleep(0.1)
+    return False
+
+
+def _end_by_hand(pid: int) -> str:
+    """The one next step when orch could not end a process (R8.4)."""
+    if os.name == "nt":
+        return f"End process {pid} in Task Manager (Details tab), then run: orch stop"
+    return f"End it with: kill {pid}, then run: orch stop"
 
 
 def status() -> list[dict]:

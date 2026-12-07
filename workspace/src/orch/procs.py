@@ -639,7 +639,7 @@ def _win_taskkill(pid: int) -> None:
 
 
 def _win_terminate(pid: int) -> None:
-    """End one process of this user with OpenProcess(PROCESS_TERMINATE) + TerminateProcess. Needs no WMI, so it
+    """End one process of this user: OpenProcess(PROCESS_TERMINATE) + TerminateProcess. Needs no WMI, so it
     also works where taskkill answers "Access denied": a standard user signed in over the network, e.g. ssh
     (ORCH-3361). Raises OSError when the process can't be opened or ended."""
     import ctypes
