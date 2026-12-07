@@ -46,6 +46,8 @@ secrets or what leaves this computer get a security review helper by themselves,
 nothing until each of them in the release has an OK.
 A run or release check that is red only because jobs hit their time limit with no failed test in their log is
 run once more (per run and release) before the release is blocked or closed (ORCH-1050).
+A run with a job still in progress past its timeout-minutes + 15 minutes (a lost runner) is cancelled and
+its failed jobs run once more, once per run, with a line on the role ticket (cihang.py, ORCH-3395).
 A release pull request the keeper did not cut is only watched. `orch github release-hold "<why>"` stops
 cutting (a running release goes on); `orch github release-hold off` lifts it.
 
@@ -70,7 +72,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import brake, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
+from orch import brake, cihang, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
 from orch.errors import Refused
 
 BY = "agent:release-keeper"
@@ -1278,6 +1280,68 @@ class World:
                 raise Refused(f"rerun {run_id}: {(r.stderr or r.stdout).strip()[:200]}")
 
         self.act(f"rerun:{run_id}", go)
+
+    # ---- a job hung past its time limit (ORCH-3395, cihang.py)
+    def cancel_run(self, run_id, force: bool = False) -> bool:
+        """Cancels one run; `force` uses GitHub's force-cancel, for a run a plain cancel did not stop (a lost
+        runner). False when GitHub refused it (the refusal stays in the log; the next pass tries again)."""
+
+        def go():
+            self.bot_ok()
+            if force:
+                argv = [
+                    self.gh,
+                    "api",
+                    "-X",
+                    "POST",
+                    f"repos/{self.cfg.repo}/actions/runs/{int(run_id)}/force-cancel",
+                ]
+            else:
+                argv = [self.gh, "run", "cancel", str(int(run_id)), "--repo", self.cfg.repo]
+            r = self._run(argv)
+            if r.returncode != 0:
+                raise Refused(f"cancel {run_id}: {(r.stderr or r.stdout).strip()[:200]}")
+
+        try:
+            self.act(f"{'force-cancel' if force else 'cancel'}:{run_id}", go)
+        except Refused:
+            self.did[-1] += " failed"
+            return False
+        return True
+
+    def run_info(self, run_id) -> dict | None:
+        """One run as the run list gives it; None when GitHub gave nothing."""
+        if self.sim is not None:
+            for rows in (self.sim.get("runs") or {}).values():
+                for r in rows:
+                    if str(r.get("databaseId")) == str(run_id):
+                        return r
+            return None
+        try:
+            d = self._gh_json(
+                [
+                    "run",
+                    "view",
+                    str(int(run_id)),
+                    "--repo",
+                    self.cfg.repo,
+                    "--json",
+                    "databaseId,headSha,event,status,conclusion,createdAt,url,attempt",
+                ]
+            )
+        except (Refused, ValueError, TypeError, subprocess.TimeoutExpired):
+            return None
+        return d if isinstance(d, dict) else None
+
+    def workflow_file(self, sha: str, path: str) -> str | None:
+        """A file's text at commit `sha` in the clone; None when the clone lacks it (never another commit's
+        file: a limit lowered since would cancel early; None means GitHub's default limit)."""
+        if self.sim is not None:
+            return (self.sim.get("workflow_files") or {}).get(path)
+        if self.cfg.clone is None or not re.fullmatch(r"[0-9a-f]{7,40}", sha or ""):
+            return None
+        r = self._git("show", f"{sha}:{path}")
+        return r.stdout if r.returncode == 0 else None
 
     def tickets(self) -> list[dict]:
         if self.sim is not None:
@@ -2759,6 +2823,9 @@ def develop_red(w: World, st: dict, role: str) -> list[str]:
             state, run_, _ = run_state(w, wf, sha, None, ("push", "schedule"), known)
             if state in ("pending", "none"):
                 continue
+            if state == "red" and run_ and cihang.holds(st, run_.get("databaseId")):
+                out.append(f"{_wf_name(wf)} on develop {sha[:8]}: cancelled for a hang; waits for its re-run")
+                break
             if state == "green":
                 mem.pop(wf, None)
             else:
@@ -2986,6 +3053,10 @@ def pass_once(w: World, st: dict, role: str, hold: str | None) -> list[str]:
 def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     out: list[str] = []
     h = w.heads()
+    try:  # before the red checks: a run it cancelled for a hang is not a red to act on (ORCH-3395)
+        out += cihang.tend(w, st, role)
+    except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
+        out.append(f"the hung-job check could not run: {e}")
     try:
         out += develop_red(w, st, role)
     except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
@@ -3195,6 +3266,8 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     f"release {rel['n']}: could not read the {_wf_name(wf)} test run on {rel['sha'][:8]}: "
                     f"{why}; again next pass"
                 ]
+            if s_ == "red" and r_ and cihang.holds(st, r_.get("databaseId")):
+                s_ = "pending"  # cancelled for a hang, about to run again (ORCH-3395)
             states.append((_wf_name(wf), s_, r_))
             noted += n_
         rel["known_red"] = noted
