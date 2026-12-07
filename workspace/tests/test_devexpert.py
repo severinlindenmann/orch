@@ -490,16 +490,141 @@ def test_a_missed_nightly_opens_one_top_ticket_and_each_new_night_is_a_line(proj
     gh.runs_ = [_night("2026-11-16T01:05:00Z", 1), _night("2026-11-15T01:05:00Z", 0)]
     _pass(proj, gh, "2026-11-17T09:00:00Z")
     made = _made(proj)
-    assert len(made) == 1 and made[0]["title"] == "Nightly ci run did not run on develop"
-    assert "no nightly run since 16 Nov 01:05 UTC" in made[0]["note"] and "?" not in made[0]["note"][:60]
-    assert made[0]["done_when"] == "The ci nightly ran to the end on time"
+    assert len(made) == 1 and made[0]["title"] == "Nightly runs did not run on develop"
+    assert "nightly ci: no nightly run since 16 Nov 01:05 UTC" in made[0]["note"]
+    assert "?" not in made[0]["note"][:60]
+    assert made[0]["done_when"] == "Every nightly runs again"
     assert starts == [(made[0]["id"], "high")]
     _pass(proj, gh, "2026-11-17T12:00:00Z")  # the same night 3 h later: nothing new
     assert len(_made(proj)) == 1 and len(starts) == 1
-    _pass(proj, gh, "2026-11-18T09:00:00Z")  # the next night missing too: a line on the open ticket
-    assert len(_made(proj)) == 1 and any(
-        x.startswith("Again: no nightly run") for x in _notes(proj, made[0]["id"])
+    _pass(proj, gh, "2026-11-18T09:00:00Z")  # the next night missing too: a dated line on the open ticket
+    assert len(_made(proj)) == 1 and len(starts) == 1
+    assert any(x.startswith("18 Nov: nightly ci: no nightly run") for x in _notes(proj, made[0]["id"]))
+
+
+def _late_nights(wf, rid, day="2026-12-0{}"):
+    """Three on-time nights at 03:13 UTC, then {day} late at 06:13 UTC (3 h)."""
+    return [_night(f"{day.format(d)}T03:13:00Z", rid + d, wf=wf) for d in (1, 2, 3)]
+
+
+def test_missed_nightly_names_its_cause():
+    now = datetime(2026, 11, 18, 9, 30, tzinfo=UTC)
+    past = [_night("2026-11-17T01:04:00Z", 1), _night("2026-11-16T01:06:00Z", 2)]
+    cause = lambda runs_: [m["cause"] for m in de.missed_nightlies(runs_, B, now)]  # noqa: E731
+    assert cause([_night("2026-11-18T08:10:00Z", 9), *past]) == ["late"]
+    assert cause([_night("2026-11-18T08:10:00Z", 9, concl="cancelled"), *past]) == ["cancelled"]
+    assert cause([_night("2026-11-18T01:05:00Z", 9, concl=None, status="in_progress"), *past]) == ["stuck"]
+    assert cause([_night("2026-11-16T01:05:00Z", 9)]) == ["missing"]
+
+
+def test_late_nightlies_of_one_night_and_the_next_nights_go_on_one_cause_ticket(proj, role, starts):
+    # ORCH-3323: quarantine and w2w-phone ran late on the same nights and each got its own ticket
+    # (ORCH-3138, ORCH-3139), and every night after a ticket closed opened a new one
+    gh = FakeGH()
+    on_time = [*_late_nights("quarantine", 10), *_late_nights("w2w-phone", 20)]
+    gh.runs_ = [
+        _night("2026-12-04T06:18:00Z", 31, wf="quarantine"),
+        _night("2026-12-04T06:13:00Z", 32, wf="w2w-phone"),
+        *on_time,
+    ]
+    res = _pass(proj, gh, "2026-12-04T09:00:00Z")
+    made = _made(proj)
+    assert [t["title"] for t in made] == ["Nightly runs start hours late on develop"]
+    assert starts == [(made[0]["id"], "high")]  # one helper, for the new cause
+    assert any("added a dated line for nightly w2w-phone" in x for x in res["changed"])
+    lines = _notes(proj, made[0]["id"])
+    assert any(
+        x.startswith("04 Dec: nightly w2w-phone: the nightly run started 3 h 00 min after") for x in lines
     )
+    # the next night both late again: two dated lines on the open ticket, no ticket, no helper
+    gh.runs_ = [
+        _night("2026-12-05T06:30:00Z", 41, wf="quarantine"),
+        _night("2026-12-05T06:30:00Z", 42, wf="w2w-phone"),
+        *gh.runs_,
+    ]
+    _pass(proj, gh, "2026-12-05T09:00:00Z")
+    assert len(_made(proj)) == 1 and len(starts) == 1
+    fifth = [x for x in _notes(proj, made[0]["id"]) if x.startswith("05 Dec: nightly ")]
+    assert len(fifth) == 2
+    # a nightly that did not run at all is another cause: its own ticket and helper
+    gh.runs_ = [*gh.runs_, _night("2026-12-01T02:41:00Z", 50, wf="perf")]
+    _pass(proj, gh, "2026-12-05T12:00:00Z")
+    assert sorted(t["title"] for t in _made(proj)) == [
+        "Nightly runs did not run on develop",
+        "Nightly runs start hours late on develop",
+    ]
+    assert len(starts) == 2
+
+
+def test_a_cause_whose_ticket_closed_comes_back_as_a_new_ticket(proj, role, starts):
+    gh = FakeGH()
+    gh.runs_ = [_night("2026-12-04T06:18:00Z", 31, wf="quarantine"), *_late_nights("quarantine", 10)]
+    _pass(proj, gh, "2026-12-04T09:00:00Z")
+    first = _made(proj)[0]["id"]
+    tickets.set_status(proj, first, "dropped", "human:t")
+    _pass(proj, gh, "2026-12-04T12:00:00Z")  # closed for this very run: stays closed
+    assert len(_made(proj)) == 1 and len(starts) == 1
+    gh.runs_.insert(0, _night("2026-12-05T06:30:00Z", 41, wf="quarantine"))
+    _pass(proj, gh, "2026-12-05T09:00:00Z")  # late again after the fix was closed: a new ticket
+    assert len(_made(proj)) == 2 and len(starts) == 2
+    assert de.read_state(proj)["red"]["cause-late"]["runs"] == {"quarantine": 41}
+
+
+def test_a_new_cause_ticket_keeps_the_runs_its_closed_one_knew(proj, role, starts):
+    gh = FakeGH()
+    late = [*_late_nights("quarantine", 10), *_late_nights("w2w-phone", 20)]
+    gh.runs_ = [
+        _night("2026-12-04T06:18:00Z", 31, wf="quarantine"),
+        _night("2026-12-04T06:13:00Z", 32, wf="w2w-phone"),
+        *late,
+    ]
+    _pass(proj, gh, "2026-12-04T09:00:00Z")
+    tickets.set_status(proj, _made(proj)[0]["id"], "done", "human:t")
+    gh.runs_.insert(0, _night("2026-12-05T06:30:00Z", 41, wf="quarantine"))
+    _pass(proj, gh, "2026-12-05T06:40:00Z")
+    new = [t for t in _made(proj) if t["status"] not in ("done", "dropped")]
+    assert len(new) == 1 and not any("w2w-phone" in x for x in _notes(proj, new[0]["id"]))
+    tickets.set_status(proj, new[0]["id"], "done", "human:t")
+    _pass(proj, gh, "2026-12-05T06:50:00Z")  # w2w-phone run 32 was known: no third ticket
+    assert len(_made(proj)) == 2
+
+
+def test_another_workflows_old_ticket_is_not_taken_over(proj, role, starts, new_ticket):
+    old = new_ticket("Nightly perf run did not run")
+    key = tickets.load(proj, old)["key"]
+    gh = FakeGH()
+    gh.runs_ = [_night("2026-12-04T06:18:00Z", 31, wf="quarantine"), *_late_nights("quarantine", 10)]
+    _pass(proj, gh, "2026-12-04T09:00:00Z", known={"missed-perf": key})
+    assert len(_made(proj)) == 1 and _notes(proj, old) == []
+
+
+def test_an_open_ticket_of_one_workflow_is_taken_over_for_its_cause(proj, role, starts, new_ticket):
+    old = new_ticket("The quarantine nightly starts hours late")
+    key = tickets.load(proj, old)["key"]
+    gh = FakeGH()
+    gh.runs_ = [
+        _night("2026-12-04T06:18:00Z", 31, wf="quarantine"),
+        _night("2026-12-04T06:13:00Z", 32, wf="w2w-phone"),
+        *_late_nights("quarantine", 10),
+        *_late_nights("w2w-phone", 20),
+    ]
+    _pass(proj, gh, "2026-12-04T09:00:00Z", known={"missed-quarantine": key})
+    assert _made(proj) == [] and starts == []
+    assert any(x.startswith("04 Dec: nightly w2w-phone") for x in _notes(proj, old))
+    assert de.read_state(proj)["red"]["cause-late"]["ticket"] == key
+
+
+def test_dry_run_names_one_ticket_per_cause(proj, role, starts):
+    gh = FakeGH()
+    gh.runs_ = [
+        _night("2026-12-04T06:18:00Z", 31, wf="quarantine"),
+        _night("2026-12-04T06:13:00Z", 32, wf="w2w-phone"),
+        *_late_nights("quarantine", 10),
+        *_late_nights("w2w-phone", 20),
+    ]
+    res = _pass(proj, gh, "2026-12-04T09:00:00Z", dry_run=True)
+    assert sum(x.startswith("would open") for x in res["changed"]) == 1
+    assert _made(proj) == [] and starts == []
 
 
 def test_twenty_jobs_waiting_is_a_finding_and_the_count_is_in_the_note(proj, role, starts):

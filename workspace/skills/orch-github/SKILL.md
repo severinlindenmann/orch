@@ -97,7 +97,7 @@ Says how many jobs wait for a machine on GitHub now and the day's peak. orch sta
 
     orch github expert [--dry-run] [--known nightly-ci=<ticket>]
 
-One read-only pass over the repository's CI, pull requests and this workspace's tickets. A red nightly or red run on the default branch, or a nightly that did not run (none in 26 hours, cancelled, stuck, or 2 hours or more late), opens one top ticket and starts it at high priority; 20 or more jobs waiting for a machine in the last day is a finding; other findings go into at most one review ticket a day; a dated note goes on the role ticket. Off until a person sets `orch config set github.dev_expert <role ticket>` and `orch config set github.dev_expert_repo <owner/name>`. `--dry-run` only says what it would do.
+One read-only pass over the repository's CI, pull requests and this workspace's tickets. A red nightly or red run on the default branch opens one top ticket and starts it at high priority. A nightly that did not run (none in 26 hours, cancelled, stuck, or 2 hours or more late) has one ticket per cause for every workflow: while it is open, each nightly with that cause adds a dated line to it and no helper starts; a helper starts only for a new cause (`--known cause-late=<ticket>` points a cause at an existing ticket); 20 or more jobs waiting for a machine in the last day is a finding; other findings go into at most one review ticket a day; a dated note goes on the role ticket. Off until a person sets `orch config set github.dev_expert <role ticket>` and `orch config set github.dev_expert_repo <owner/name>`. `--dry-run` only says what it would do.
 
 **The Merge unblocker (a repeating automation, no AI call)**
 
