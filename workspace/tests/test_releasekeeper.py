@@ -4,6 +4,7 @@ read and write of a pass simulated. The pass-level tests are the script's 52 tes
 import json
 import subprocess
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -2913,3 +2914,98 @@ def test_a_release_closed_before_the_day_set_was_kept_still_keeps_todays_walks(t
     out = go_walks(tmp_path, state={"release": gate(walks=walks)}, open_release=None, prs=pr("CLOSED"))
     assert not [d for d in out["did"] if d.startswith("drop-walk")]
     assert out["state"]["walk_day"]["n"] == 31 and out["state"]["release"] is None
+
+
+# ---- ORCH-3381: release 70 (7 Dec) waited 4 h on "ci pending" although both test runs were green
+
+REL70 = Path(__file__).parent / "fixtures" / "releasekeeper" / "release-70-2026-12-07.json"
+SHA70 = "54e57592e62335b7bfac3525f41e0678d7e78b2e"
+
+
+def release_70():
+    """The run and job lists GitHub gave for release-test/70-54e57592 (recorded): ci's 'route' job still says
+    in_progress, with conclusion success, in a run that completed success."""
+    rec = json.loads(REL70.read_text(encoding="utf-8"))
+    rel = {
+        "n": 70,
+        "sha": SHA70,
+        "phase": "testing",
+        "dispatched_at": "2026-12-07T11:01:00+00:00",
+        "test_branch": "release-test/70-54e57592",
+        "unreleased": UN3,
+    }
+    return rec, rel
+
+
+def test_release_70_recorded_runs_still_show_the_stale_job():
+    rec, _ = release_70()
+    stale = [j for j in rec["jobs"]["47805917327"] if j["status"] != "completed"]
+    assert stale == [{"name": "route", "status": "in_progress", "conclusion": "success"}]
+
+
+def test_release_70_green_test_runs_are_cut_at_once(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-12-07T11:20:00+00:00")  # the first pass after both runs ended
+    rec, rel = release_70()
+    out = go(
+        tmp_path,
+        capsys,
+        heads={"develop": SHA70, "main": MAIN, "unreleased": UN3},
+        state={"release": rel},
+        runs=rec["runs"],
+        jobs=rec["jobs"],
+    )
+    assert "pending" not in " ".join(out["lines"])
+    assert [d.split(":")[0] for d in out["did"]] == ["drop-test-branch", "cut"], out
+    assert out["state"]["release"]["phase"] == "gate"
+
+
+def test_a_job_still_running_without_a_conclusion_keeps_the_run_pending(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-12-07T11:20:00+00:00")
+    rec, rel = release_70()
+    for j in rec["jobs"]["47805917327"]:
+        if j["name"] == "route":
+            j["conclusion"] = ""
+    out = go(tmp_path, capsys, state={"release": rel}, runs=rec["runs"], jobs=rec["jobs"])
+    assert out["did"] == [] and "ci pending, e2e green on 54e57592" in out["lines"][0]
+
+
+def test_a_stale_failed_job_still_makes_the_run_red():
+    w = rk.World(
+        None,
+        cfg(Path("/nonexistent")),
+        {
+            "runs": {"ci.yml": [run(DEV, "workflow_dispatch", rid=7)]},
+            "jobs": {"7": [job("mobile / test", "failure", "in_progress")]},
+        },
+        known=KNOWN,
+    )
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), KNOWN)[0] == "red"
+
+
+def test_a_github_timeout_on_the_test_runs_is_said_never_pending(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-12-07T11:20:00+00:00")
+    rec, rel = release_70()
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": rel},
+        runs=rec["runs"],
+        jobs=rec["jobs"],
+        jobs_fail={"47805917327": "GitHub did not answer in 120 s for the jobs of run 47805917327"},
+    )
+    line = out["lines"][0]
+    assert "did not answer in 120 s" in line and "pending" not in line, line
+    assert out["did"] == [] and out["state"]["release"]["phase"] == "testing"
+    assert out["state"]["release"]["test_branch"] == "release-test/70-54e57592"  # kept, not dropped
+
+
+def test_a_gh_timeout_reading_jobs_becomes_a_timeout_message(tmp_path, monkeypatch):
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+
+    def slow(args):
+        raise subprocess.TimeoutExpired(args, 120)
+
+    monkeypatch.setattr(w, "_gh_json", slow)
+    assert w.jobs(5) is None  # the tolerant readers keep their old answer
+    with pytest.raises(Refused, match="GitHub did not answer in 120 s for the jobs of run 5"):
+        w.jobs(5, strict=True)

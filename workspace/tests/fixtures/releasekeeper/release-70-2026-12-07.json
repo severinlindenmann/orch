@@ -1,0 +1,397 @@
+{
+  "_note": "Recorded 7 Dec 2026 from GitHub (gh run list / gh run view --json jobs) for release 70, test branch release-test/70-54e57592 (ORCH-3381). The ci job route says in_progress with conclusion success in a completed run. The CI roll-up job is left out: the keeper never judges it (ROLLUP_JOBS).",
+  "runs": {
+    "ci.yml": [
+      {
+        "attempt": 1,
+        "conclusion": "success",
+        "createdAt": "2026-12-07T11:01:34Z",
+        "databaseId": 47805917327,
+        "displayTitle": "ci",
+        "event": "workflow_dispatch",
+        "headSha": "54e57592e62335b7bfac3525f41e0678d7e78b2e",
+        "status": "completed",
+        "url": "https://github.com/severinlindenmann/orch/actions/runs/47805917327"
+      }
+    ],
+    "e2e.yml": [
+      {
+        "attempt": 1,
+        "conclusion": "success",
+        "createdAt": "2026-12-07T11:01:35Z",
+        "databaseId": 47805922639,
+        "displayTitle": "e2e",
+        "event": "workflow_dispatch",
+        "headSha": "54e57592e62335b7bfac3525f41e0678d7e78b2e",
+        "status": "completed",
+        "url": "https://github.com/severinlindenmann/orch/actions/runs/47805922639"
+      }
+    ]
+  },
+  "jobs": {
+    "47805917327": [
+      {
+        "conclusion": "success",
+        "name": "changes",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "route",
+        "status": "in_progress"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "catch-up",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "runner-watch",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "check-runner / pick",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "brand",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / windows-standard-user",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / plan",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "e2e-w2w / MSG-A to MSG-G",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "transcription / test",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "relay / test",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "publish / test",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / factory",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / browse",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "mobile / test",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / sync",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "contracts / validate",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / browse-wall",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 23:59:40 UTC (sync)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / small-addons",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / dashboard-clickthroughs (2/2)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / dashboard-clickthroughs (1/2)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / services",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / dashboard",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / py311",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 22:30:00 UTC (workspace)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 23:59:40 UTC (rest)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 23:59:40 UTC (factory-dashboard)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 22:30:00 UTC (sync)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / page-smoke (pages)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 23:59:40 UTC (workspace)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 22:30:00 UTC (factory-dashboard)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / page-smoke (focus-2)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "clock / at 22:30:00 UTC (rest)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "addons / page-smoke (focus-1)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "e2e-smoke",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "perf",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "light",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "cli-smoke",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "dash-shots",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 10/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (macos-latest, 3/5)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (macos-latest, 5/5)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 7/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (ubuntu-latest, 2/3)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 1/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 20/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 17/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 12/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (ubuntu-latest, 1/3)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (macos-latest, 2/5)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 3/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 13/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 2/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 6/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (macos-latest, 4/5)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (ubuntu-latest, 3/3)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 18/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (macos-latest, 1/5)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 14/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 15/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 4/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 5/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 19/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 16/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 11/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 9/20)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "workspace / test (windows-latest, 8/20)",
+        "status": "completed"
+      }
+    ],
+    "47805922639": [
+      {
+        "conclusion": "success",
+        "name": "route",
+        "status": "completed"
+      },
+      {
+        "conclusion": "skipped",
+        "name": "phone",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "e2e (2/2)",
+        "status": "completed"
+      },
+      {
+        "conclusion": "success",
+        "name": "e2e (1/2)",
+        "status": "completed"
+      }
+    ]
+  }
+}
