@@ -378,6 +378,9 @@ OWN_RULE = {
     ("pagesession.py", "start_detached"): "a page session a person opened",
     ("readworker.py", "__init__"): "a worker this process owns, reads and stops (not detached)",
     ("seccall.py", "spawn"): "a worker this process owns and waits for (not detached)",
+    ("walkcall.py", "spawn"): "one release walk script per walk of a release, started once by the release "
+    "keeper (its call goes waiting -> started, never back), one at a time, stopped after WALK_TIMEOUT; it "
+    "never starts the keeper or another walk",
     ("winfinish.py", "start"): "Windows: one finishing step after a person's install or update",
     ("localrun.py", "_spawn_watcher"): 'one watcher per "!" command a signed-in person sends, at most '
     "JOBS_AT_ONCE per ticket; the watcher runs the shell line and never starts orch",
