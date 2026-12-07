@@ -120,7 +120,10 @@ function resultsItems(t, files, withOwn = false) {
       const kind = ev.type || ev.kind, file = resultsEvidenceFile(tid, ev);
       if (file) {
         const known = file.kind === 'artifacts' ? resultsArr(files?.files).find(f => f && f.name === file.name) : null;
-        if (!own.has(file.name)) add(resultsFileItem(tid, file.kind, known || {name:file.name}, {title:resultsStr(ev.title), at:ev.at || ''}), task.id);
+        // ORCH-3342: a second copy of the same file is saved as name-2.md; the card names the file in the folder
+        const shown = resultsBase(resultsStr(ev.source)), extra = {title:resultsStr(ev.title), at:ev.at || ''};
+        if (shown) extra.name = shown;
+        if (!own.has(file.name)) add(resultsFileItem(tid, file.kind, known || {name:file.name}, extra), task.id);
       } else if (kind === 'command' && (typeof ev.exit === 'number' || ev.output_tail)) runs.push(resultsRunItem(tid, task, ev, i));
       else if ((kind === 'pr' || kind === 'url') && /^https:\/\//.test(String(ev.ref || ''))) {
         // ORCH-2347: the reference of the same pull request gives the live state, also when the two addresses differ

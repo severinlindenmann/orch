@@ -247,3 +247,26 @@ test('ORCH-2271: the overlay of a tile opens once per click, also while a hidden
     assert.equal(opened.length, 2, 'everything read: it opens at once');
   } finally { global.fetch = before; win.UI.resultOverlay = beforeOverlay; }
 });
+
+test('ORCH-3342: a second evidence copy (codeword-2.md) is named after the file in the folder', () => {
+  const t = {id: 't_abcdef', checklist: [
+    {id: 'c1', text: 'Write it', evidence: [{type: 'file', ref: '.orch/tickets/t_abcdef/evidence/codeword.md', source: 'codeword.md', at: '2026-12-06T21:09:00Z'}]},
+    {id: 'c2', text: 'Add a line', evidence: [{type: 'file', ref: '.orch/tickets/t_abcdef/evidence/codeword-2.md', source: 'notes/codeword.md', at: '2026-12-06T21:17:00Z'}]},
+    {id: 'c3', text: 'Old', evidence: [{type: 'file', ref: '.orch/tickets/t_abcdef/evidence/old-3.md', at: '2026-12-06T21:18:00Z'}]}]};
+  const items = F.resultsItems(t, {available: true, files: []});
+  const copy = items.find(it => it.src0 && it.src0.name === 'codeword-2.md');
+  assert.equal(copy.name, 'codeword.md');
+  assert.equal(copy.src0.name, 'codeword-2.md', 'it still opens the saved copy');
+  assert.equal(items.find(it => it.src0 && it.src0.name === 'old-3.md').name, 'old-3.md', 'no source: the copy name');
+});
+
+test("ORCH-3342: the chat answer's card names the evidence copy after the file in the folder", () => {
+  const src = fs.readFileSync(path.join(WEB, 'pages', 'livechat.js'), 'utf8');
+  const from = src.indexOf('function liveTalkShownName'), to = src.indexOf('function liveTalkOut');
+  const t = {id: 't_abcdef', checklist: [{evidence: [{type: 'file', ref: '.orch/tickets/t_abcdef/evidence/codeword-2.md', source: 'codeword.md'}]}]};
+  const ctx = {ticketOf: () => t};
+  vm.runInNewContext(src.slice(from, to) + ';this.f = liveTalkShownName;', ctx);
+  assert.equal(ctx.f('t_abcdef', 'evidence', 'codeword-2.md'), 'codeword.md');
+  assert.equal(ctx.f('t_abcdef', 'evidence', 'other.md'), '');
+  assert.equal(ctx.f('t_abcdef', 'artifacts', 'codeword-2.md'), '');
+});
