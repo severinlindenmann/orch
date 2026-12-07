@@ -2,13 +2,30 @@
 
 import json
 import os
+from pathlib import Path
 
-from orch import session_steps
+import pytest
+
+from orch import adapters, addons, session_steps
+
+ADDONS = Path(__file__).resolve().parents[2] / "workspace-addons"
 
 SID = "0364ced3-ceac-463a-a68d-53a565d7e9df"
 CODEX = "01a177e2-18c5-7bd0-91c0-2ac95c9f348e"
 PR = "https://github.com/acme/app/pull/33"
 TF = ".orch/tickets/t_abc123/artifacts"
+
+
+@pytest.fixture(autouse=True)
+def _shipped_addons_installed(monkeypatch):
+    """The Chat's add-on notes come from the installed add-ons' manifests (ORCH-3365): the shipped ones."""
+    monkeypatch.setattr(addons, "discover", _shipped)
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+
+
+def _shipped():
+    """The manifests in this repo's workspace-addons/ (read with orch's own parser)."""
+    return {n: addons.folder_manifest(ADDONS / n) for n in ("lessons", "pull-requests", "usage")}
 
 
 def _claude_file(tmp_path, rows, raw_tail=""):
@@ -278,7 +295,7 @@ def test_command_words_say_what_ran(tmp_path):
         ("cd /x && git push -u origin feat/a", "Ran git push"),
         ("FOO=1 env -i HOME=/t uv run python -m pytest -q", "Ran pytest"),
         ("# look first\nls -la", "Ran ls"),
-        ('orch ask t_x "Plan ready && go" --option A', "Ran orch ask t_x"),
+        ('orch ask t_x "Plan ready && go" --option A', "Asked you a question on the ticket"),  # ORCH-3275
         ("for f in a b; do echo $f; done", "Ran a small script"),
         ("node --test tests/a.test.js", "Ran node --test"),
         ("cat > a.txt <<'EOF'\ngh pr create\nEOF", "Ran cat"),
@@ -359,3 +376,228 @@ def test_codex_plain_exit_code_and_a_command_still_running(tmp_path):
     lint, dev = _steps(h)
     assert lint["state"] == "failed" and lint["exit"] == 1 and "lint failed" in lint["out"]
     assert dev["state"] == "running"
+
+
+# ---- ORCH-3275: what kind of step it was, for the Chat's own widgets ----
+
+
+def _notes(tmp_path, pairs):
+    rows = []
+    for i, (inp, out, err) in enumerate(pairs):
+        cid = f"toolu_{i:04d}"
+        name = inp.pop("_tool", "Bash")
+        rows += [_use(cid, name, inp), _res(cid, out, err)]
+    rows.append(_say("done"))
+    notes = [dict(s["note"]) if s.get("note") else None for s in _steps(_read(tmp_path, rows))]
+    for n in notes:
+        assert n is None or isinstance(n.pop("src", ""), str)  # the whole text the dashboard scrubs first
+    return notes
+
+
+def test_orch_said_no_is_picked_with_its_reason(tmp_path):
+    n = _notes(
+        tmp_path,
+        [
+            (
+                {"command": 'orch ticket summary t_abc123 "x" 2>&1 | tail -1'},
+                "Refused: A summary is at most 200 characters.",
+                False,
+            ),
+            (
+                {"command": "ssh root@prod uptime"},
+                "prod is a protected machine (production). A helper does not connect.",
+                True,
+            ),
+            ({"command": "grep Refused: notes.md"}, "Refused: words in a file", False),
+        ],
+    )
+    assert n[0] == {"kind": "refused", "why": "A summary is at most 200 characters."}
+    assert n[1]["kind"] == "refused" and n[1]["why"].startswith("prod is a protected machine")
+    assert n[2] is None  # not an orch command: a file that holds the word is no refusal
+
+
+def test_ticket_handover_and_changes(tmp_path):
+    n = _notes(
+        tmp_path,
+        [
+            ({"command": 'orch ticket summary t_abc123 "All done, two left."'}, "Next: ...", False),
+            (
+                {"command": 'orch ticket new "Map of the picks" --parent t_abc123'},
+                "Made ORCH-71 [t_zzzzzz1]",
+                False,
+            ),
+            ({"command": "orch ticket status ORCH-60 done"}, "ORCH-60 is in Review now.", False),
+            ({"command": 'orch answer ORCH-61 q2 "Start work"'}, "Answered q2.", False),
+            ({"command": 'orch relay send Management "Are the records right?"'}, "Sent.", False),
+            (
+                {"command": 'orch lessons add "Run the deploy from the run card" --ticket t_abc123'},
+                "Saved.",
+                False,
+            ),
+            ({"command": "orch secret scan --file r.md"}, "", False),
+            ({"command": "orch secret scan --file r.md"}, "Exit code 2\nlooks like a key", True),
+        ],
+    )
+    assert n[0] == {"kind": "handover", "ticket": "t_abc123"}
+    assert n[1] == {"kind": "ticket", "what": "made", "title": "Map of the picks", "ticket": "ORCH-71"}
+    assert n[2] == {"kind": "ticket", "what": "moved", "ticket": "ORCH-60", "to": "done"}
+    assert n[3] == {"kind": "ticket", "what": "answered", "ticket": "ORCH-61"}
+    assert n[4] == {"kind": "sent", "to": "Management"}
+    assert n[5] == {"kind": "lesson", "text": "Run the deploy from the run card"}
+    assert n[6] == {"kind": "secret", "ok": True}
+    assert n[7] == {"kind": "secret", "ok": False}
+
+
+def test_usage_block_and_push(tmp_path):
+    n = _notes(
+        tmp_path,
+        [
+            ({"command": "orch usage ask Reviews"}, "Room: yes, Claude API credit", False),
+            ({"command": "orch usage ask Reviews"}, "No room for Reviews today (limit 5 reached).", False),
+            (
+                {"command": "git push -u origin feat/picks"},
+                "To github.com:a/b.git\n * [new branch]      feat/picks -> feat/picks",
+                False,
+            ),
+            (
+                {"command": "git push"},
+                "To github.com:a/b.git\n   1e18e4f..9a8b7c6  feat/picks -> feat/picks",
+                False,
+            ),
+            ({"command": "git push"}, "Everything up-to-date", False),
+            ({"command": f"orch pull-requests queue add {PR} --ticket t_abc123"}, "In line.", False),
+            ({"command": f"orch pull-requests queue add {PR}"}, "Exit code 2\nnot queued: draft", True),
+            ({"command": f"orch pull-requests queue remove {PR}"}, "Out of line.", False),
+        ],
+    )
+    assert n[7] == {"kind": "unqueued", "url": PR}
+    assert n[5] == {"kind": "queued", "url": PR}
+    assert n[6] is None  # exit 2: not in line
+    assert n[0] is None
+    assert n[1] == {"kind": "usage", "why": "No room for Reviews today (limit 5 reached)."}
+    assert n[2] == {"kind": "push", "branch": "feat/picks", "new": True}
+    assert n[3] == {"kind": "push", "branch": "feat/picks"}
+    assert n[4] is None
+
+
+def test_second_opinion_findings_and_fixed_by_a_later_edit(tmp_path):
+    review = "\n".join(
+        [
+            "Findings:",
+            "1. **High** - deploy.py:12 runs the deploy even when the build failed",
+            "2. [Medium] The nightly run has no lock, two could overlap",
+            "- Low: a comment names the wrong folder",
+            "Overall fine.",
+        ]
+    )
+    n = _notes(
+        tmp_path,
+        [
+            (
+                {"command": "git diff origin/develop... | codex exec --skip-git-repo-check 'Review it'"},
+                review,
+                False,
+            ),
+            (
+                {"_tool": "Edit", "file_path": "/w/src/deploy.py", "old_string": "a", "new_string": "b"},
+                "ok",
+                False,
+            ),
+        ],
+    )
+    r = n[0]
+    assert r["kind"] == "review" and r["by"] == "Codex"
+    assert [f["sev"] for f in r["findings"]] == ["high", "medium", "low"]
+    assert r["findings"][0]["file"] == "deploy.py" and r["findings"][0]["fixed"] is True
+    assert "fixed" not in r["findings"][1]
+
+
+def test_who_gave_the_second_opinion_comes_from_the_adapters():
+    r = session_steps._reviewer
+    assert r("python3 scripts/openai-api-run.py --prompt x") == "OpenAI API credit"
+    assert r("orch review --base develop") == "orch review"
+    assert r("git diff | grep exec") is None
+    for name in adapters.builtin_names():
+        if name != "generic":
+            assert r(f"git diff | {name} exec 'Review it'") == adapters.load(name)["label"]
+
+
+def test_an_answer_carries_what_it_cost_at_list_price(tmp_path):
+    def msg(mid, blocks, out=1000):
+        return {
+            "type": "assistant",
+            "timestamp": "2026-12-06T10:00:00Z",
+            "uuid": "u-" + mid + str(len(blocks)),
+            "message": {
+                "id": mid,
+                "model": "claude-opus-5-5",
+                "usage": {"input_tokens": 1000, "cache_read_input_tokens": 10000, "output_tokens": out},
+                "content": blocks,
+            },
+        }
+
+    tool = [{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}]
+    rows = [
+        msg("m1", tool),
+        msg("m1", tool),  # the same message again (one event per block): counted once
+        _res("toolu_1", "a"),
+        msg("m2", [{"type": "text", "text": "Done."}]),
+        msg("m3", [{"type": "text", "text": "And more."}], out=0),
+    ]
+    turns = [i for i in _read(tmp_path, rows)["items"] if i["t"] == "turn"]
+    # each message: 1000 in x $4 + 10000 cache read x $0.20 + 1000 out x $20 per million = $0.026
+    assert turns[0]["cost"] == 0.052 and turns[0]["model"] == "opus"
+    assert turns[1]["cost"] == 0.006
+
+
+def test_addon_notes_come_from_the_manifest_not_the_core(tmp_path, monkeypatch):
+    """ORCH-3365: without the add-on installed its commands get no note; a manifest's chat_notes give one."""
+    cmds = [
+        ({"command": f"orch pull-requests queue add {PR}"}, "In line.", False),
+        ({"command": 'orch lessons add "Deploy from the run card"'}, "Saved.", False),
+        ({"command": "orch usage ask Reviews"}, "No room for Reviews today.", True),
+    ]
+    monkeypatch.setattr(addons, "discover", dict)
+    monkeypatch.setattr(addons, "bundled_manifests", dict)  # neither installed nor shipped
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+    assert _notes(tmp_path, [(dict(i), o, e) for i, o, e in cmds]) == [None, None, None]
+    monkeypatch.setattr(addons, "bundled_manifests", _shipped)  # shipped, not installed here: same notes
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+    n = _notes(tmp_path, [(dict(i), o, e) for i, o, e in cmds])
+    assert [x and x["kind"] for x in n] == ["queued", "lesson", "usage"]
+    monkeypatch.setattr(addons, "bundled_manifests", dict)
+    m = _shipped()
+    shop = {"name": "shop", "chat_notes": [{"args": ["order"], "kind": "ordered", "take": "text"}]}
+    monkeypatch.setattr(addons, "discover", lambda: {**m, "shop": shop})
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+    cmds.append(({"command": "orch shop order --qty 2 lamp"}, "Ordered.", False))
+    n = _notes(tmp_path, [(dict(i), o, e) for i, o, e in cmds])
+    assert n == [
+        {"kind": "queued", "url": PR},
+        {"kind": "lesson", "text": "Deploy from the run card"},
+        {"kind": "usage", "why": "No room for Reviews today."},
+        {"kind": "ordered", "text": "lamp"},
+    ]
+
+
+def test_a_queued_pull_request_counts_as_named(tmp_path):
+    rows = [_use("c1", "Bash", {"command": f"orch pull-requests queue add {PR}"}), _res("c1", "In line.")]
+    (s,) = _steps(_read(tmp_path, rows + [_say("done")]))
+    assert {"kind": "pr", "url": PR} in s["found"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"args": ["ask"], "kind": "push", "take": "text"},  # a core kind
+        {"args": ["ask"], "kind": "x", "take": "text"},
+        {"args": ["ask"], "kind": "room", "take": "line"},  # line without its words
+        {"args": ["ask"], "kind": "room", "take": "url", "line": "No room"},
+        {"args": [], "kind": "room", "take": "text"},
+        {"args": ["ask"], "kind": "room", "take": "all"},
+        {"args": ["ask"], "kind": "room", "take": "text", "run": "rm"},
+    ],
+)
+def test_a_bad_chat_notes_entry_refuses_the_addon(row):
+    with pytest.raises(addons.Refused):
+        addons._check_chat_notes({"chat_notes": [row]})

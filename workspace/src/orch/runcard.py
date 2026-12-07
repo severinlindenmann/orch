@@ -41,6 +41,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import ntpath
 import os
 import re
 import secrets
@@ -289,6 +290,49 @@ def _current(root: Path, key: str) -> str | None:
     return None
 
 
+def _win_under(entry: str, bases: list[str]) -> bool:
+    """True when the Windows folder `entry` is one of `bases` or below one (case and slashes do not count)."""
+    e = ntpath.normcase(ntpath.normpath(entry))
+    for b in bases:
+        b = ntpath.normcase(ntpath.normpath(b))
+        if e == b or e.startswith(b.rstrip("\\") + "\\"):
+            return True
+    return False
+
+
+def win_dirs(env, login: bool = False) -> tuple[str, ...]:
+    """Windows' system folders for a card's program (ORCH-2984): Windows' own folders, and the folders on PATH
+    below Program Files (an installer put them there; a normal user cannot change them). A sign-in program may
+    also live where a tool installs itself for one user: PATH folders below AppData\\Local\\Programs, npm's
+    folder and ~\\.local\\bin."""
+    sysroot = env.get("SystemRoot") or env.get("SYSTEMROOT") or "C:\\Windows"
+    out = [
+        ntpath.join(sysroot, "System32"),
+        sysroot,
+        ntpath.join(sysroot, "System32", "WindowsPowerShell", "v1.0"),
+    ]
+    path = [
+        p.strip().strip('"') for p in str(env.get("PATH") or env.get("Path") or "").split(";") if p.strip()
+    ]
+    keys = ("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432")
+    programs = [env[k] for k in keys if env.get(k)]
+    out += [p for p in path if _win_under(p, programs)]
+    if login:
+        local, roaming, home = env.get("LOCALAPPDATA"), env.get("APPDATA"), env.get("USERPROFILE")
+        mine = [ntpath.join(local, "Programs")] if local else []
+        out += [p for p in path if _win_under(p, mine)]
+        out += [ntpath.join(roaming, "npm")] if roaming else []
+        out += [ntpath.join(home, ".local", "bin")] if home else []
+    return tuple(dict.fromkeys(out))
+
+
+def safe_dirs(login: bool = False) -> tuple[str, ...]:
+    """The folders a card's program is found in on this computer."""
+    if os.name == "nt":
+        return win_dirs(os.environ, login)
+    return LOGIN_DIRS if login else SAFE_DIRS
+
+
 def _inside(path: Path, parent: Path) -> bool:
     try:
         path.relative_to(parent)
@@ -297,9 +341,10 @@ def _inside(path: Path, parent: Path) -> bool:
         return False
 
 
-def _resolve(root: Path, prog: str, dirs: tuple[str, ...] = SAFE_DIRS) -> str:
+def _resolve(root: Path, prog: str, dirs: tuple[str, ...] | None = None) -> str:
     """The absolute program a non-orch command runs, from the system folders only; Refused otherwise."""
-    if "/" in prog:
+    dirs = safe_dirs() if dirs is None else dirs
+    if "/" in prog or (os.name == "nt" and "\\" in prog):
         cand = Path(prog)
         if not cand.is_absolute():
             _refuse("Give the program by name or by its full path, not a path inside a folder.")
@@ -445,7 +490,7 @@ def _env(root: Path) -> dict:
     """A small fixed environment: no helper marks, no loader or config overrides from the dashboard's env."""
     home = str(Path.home())
     env = {
-        "PATH": os.pathsep.join(SAFE_DIRS),
+        "PATH": os.pathsep.join(safe_dirs()),
         "HOME": home,
         "USER": os.environ.get("USER") or Path(home).name,
         "LOGNAME": os.environ.get("LOGNAME") or os.environ.get("USER") or Path(home).name,
@@ -670,7 +715,12 @@ def running(root: Path, tid: str, qid: str) -> bool:
     """A Run it now of this card is under way (review.decide refuses another answer meanwhile)."""
     p = _Lock(root, tid, qid).path
     with contextlib.suppress(OSError):
-        return time.time() - p.stat().st_mtime <= TIMEOUT + 60
+        if time.time() - p.stat().st_mtime <= TIMEOUT + 60:
+            return True
+    from orch import runonce
+
+    with contextlib.suppress(Exception):  # a Run once of this card (ORCH-3274) answers it when it ends
+        return runonce.card_running(root, tid, qid)
     return False
 
 
@@ -738,8 +788,8 @@ def login_check(root: Path, argv: list[str]) -> dict | None:
 
 
 def _tmux_here() -> bool:
-    """A sign-in card can open its window in the Focus terminal. Not on Windows: a card's command is found
-    only in the Mac and Linux system folders (SAFE_DIRS), so Windows keeps Copy (ORCH-2503)."""
+    """A sign-in card can open its window in the Focus terminal. Not on Windows yet: the program is found
+    there (ORCH-2984), but orch's terminal host has no second window for a sign-in, so Windows keeps Copy."""
     from orch import runs_live
 
     return os.name != "nt" and runs_live.tmux_bin() is not None
@@ -898,8 +948,8 @@ def _start_signin(root: Path, tid: str, qid: str, digest: str, spec: dict, attem
 def _login_exe(root: Path, prog: str) -> str:
     """The sign-in program by absolute path. Outside the system folders (a tool's own installer folder) it
     must belong to this user or root and neither it nor its folder may be writable by others."""
-    exe = _resolve(root, prog, LOGIN_DIRS)
-    if any(_inside(Path(exe), Path(d)) for d in SAFE_DIRS) or os.name == "nt":
+    exe = _resolve(root, prog, safe_dirs(login=True))
+    if os.name == "nt" or any(_inside(Path(exe), Path(d)) for d in SAFE_DIRS):
         return exe
     for path in (Path(exe), Path(exe).parent):
         st = path.stat()
@@ -912,7 +962,7 @@ def _login_env(root: Path) -> dict:
     """The sign-in's environment: the small fixed one, a real terminal, the sign-in program's own folders."""
     env = _env(root)
     env.pop("NO_COLOR", None)
-    env["PATH"] = os.pathsep.join(os.path.expanduser(d) for d in LOGIN_DIRS)
+    env["PATH"] = os.pathsep.join(os.path.expanduser(d) for d in safe_dirs(login=True))
     env["TERM"] = os.environ.get("TERM") if os.environ.get("TERM", "dumb") != "dumb" else "xterm-256color"
     return env
 

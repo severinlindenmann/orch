@@ -87,3 +87,27 @@ def test_spend_log_with_only_unknown_steps_is_unknown_not_zero(tmp_path):
     )
     use = spend_log.read({"path": str(log), "name": "A"}, None)
     assert use.spent is None and use.note.startswith("1 helper step")
+
+
+def test_a_step_still_at_work_is_not_counted_as_unreported(tmp_path, monkeypatch):
+    """ALTY-59: the start line (usd null) of a step whose run still holds the ticket is no unknown spend yet."""
+    from orch import runs
+
+    log = tmp_path / ".orch" / "run" / "helper-spend.jsonl"
+    log.parent.mkdir(parents=True)
+    rows = [
+        {"t": "2026-11-03T10:00:00Z", "id": "r_live:1", "ticket": "t_aaaaaa", "account": "gw", "usd": None},
+        {"t": "2026-11-03T09:00:00Z", "id": "r_old:1", "ticket": "t_bbbbbb", "account": "gw", "usd": None},
+        {"t": "2026-11-03T08:00:00Z", "id": "r_old:2", "ticket": "t_bbbbbb", "account": "gw", "usd": 1.5},
+    ]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    recs = {
+        "t_aaaaaa": {"run": "r_live", "ticket": "t_aaaaaa"},
+        "t_bbbbbb": {"run": "r_newer", "ticket": "t_bbbbbb"},
+    }
+    monkeypatch.setattr(runs, "read", lambda root, tid: recs.get(tid))
+    monkeypatch.setattr(runs, "state", lambda rec, at=None: "alive")
+    use = spend_log.read({"path": str(log), "name": "gw"}, None)
+    assert use.spent == 1.5 and "1 helper step did not report its spend" in use.note  # r_old's run is over
+    monkeypatch.setattr(runs, "state", lambda rec, at=None: "dead")
+    assert "2 helper steps did not report" in spend_log.read({"path": str(log), "name": "gw"}, None).note

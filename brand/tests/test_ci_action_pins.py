@@ -194,3 +194,20 @@ def test_release_builds_and_write_jobs_reach_no_outside_action_by_tag_through_th
             if found:
                 bad.setdefault(f.name, []).extend(found)
     assert bad == {}, "fix these to a full commit with the version in a comment"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "relay.yml",
+        "publish.yml",
+        "e2e.yml",
+        "e2e-w2w.yml",
+        "mobile.yml",
+        "transcription.yml",
+        "testflight.yml",
+    ],
+)
+def test_rust_and_testflight_workflows_reach_only_pinned_third_party_actions(name):
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    assert not_fixed(reached(text, WORKFLOWS.parents[1]), also_github=False) == [], name

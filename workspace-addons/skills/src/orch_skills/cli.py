@@ -282,8 +282,9 @@ def _loop(args, root: Path) -> int:
     if cmd == "stop":
         try:
             res = service.stop(root)
-        except RuntimeError as e:
-            res = str(e)
+        except RuntimeError as e:  # it is ours and still runs: orch stop keeps its record (ORCH-3361)
+            _emit(args, {"stopped": False, "error": str(e)}, str(e))
+            return 1
         if res in ("stopped", "not running"):
             return _emit(
                 args,

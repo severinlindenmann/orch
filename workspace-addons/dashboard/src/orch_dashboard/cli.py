@@ -347,8 +347,9 @@ def _service(args, root: Path) -> int:
     elif args.cmd == "stop":
         try:
             res = service.stop(root)
-        except RuntimeError as e:
-            res = "not verified: " + str(e)
+        except RuntimeError as e:  # it is ours and still runs: orch stop keeps its record (ORCH-3361)
+            out({"stopped": False, "error": str(e)}, str(e))
+            return 1
         if res == "stopped":
             out({"stopped": True, **({"warning": warn} if warn else {})}, "Dashboard stopped.")
         elif res == "not running":

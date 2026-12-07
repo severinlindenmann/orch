@@ -366,12 +366,8 @@ def build(data: dict, root: Path) -> dict:
         )
         if row.get(
             "gateway"
-        ):  # a model gateway (ORCH-2795): set up here or not, its last check, its Save item
-            accounts[-1]["gateway"] = {
-                "here": gateway.has_key(root, row),
-                "check": checks.get(row["id"]),
-                "item": gateway.item(row["id"]),
-            }
+        ):  # a model gateway (ORCH-2795): set up here or not, its last check, its models, its Save item
+            accounts[-1]["gateway"] = gateway.page_view(root, row, checks)
         elif row["type"] == "api-key":  # ORCH-2747: an API credit's own key in this workspace (never the key)
             accounts[-1]["key"] = {
                 "set": bool(row.get("keyname")),

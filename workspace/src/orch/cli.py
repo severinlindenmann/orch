@@ -2124,11 +2124,8 @@ def run(args: argparse.Namespace) -> None:
         if args.answer is not None:
             raise Refused("--discard goes without an answer: orch answer <ticket> q3 --discard.")
         who = tickets.acting_by(args)
-        t, q, changed = tickets.discard(root, args.id, args.question, who)
-        if changed:
-            relay.send_taken_back(root, t["id"], q)  # the phones drop the card (only when it was sent there)
-            with contextlib.suppress(Refused):  # saved; a busy run only delays the helper hearing of it
-                runs_live.pass_answer(root, t["id"], q, who, wait=False)
+        # the one Discard path (the phone's too): the phones drop the card, the helper is told
+        t, q, changed = relay.discard_question(root, args.id, args.question, who)
         _out(
             args,
             history.shown_item(root, t, "questions", q),
@@ -2567,7 +2564,30 @@ def _after_command(args, root: Path) -> None:
         print(line, file=sys.stderr)
 
 
+def _quiet_stdout() -> None:
+    """The reader of orch's output left (`orch ticket list | head -1`): point stdout at devnull, so neither a
+    later print nor Python's flush at exit prints 'Exception ignored ... BrokenPipeError' (ORCH-3343)."""
+    with contextlib.suppress(OSError, ValueError):
+        fd = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(fd, sys.stdout.fileno())
+        os.close(fd)
+
+
 def main(argv: list[str] | None = None, watchdog=None) -> int:
+    try:
+        return _main(argv, watchdog)
+    except BrokenPipeError:
+        _quiet_stdout()
+        return 0  # the command ran; only its output was not wanted past the first lines
+    finally:  # also after SystemExit (--help): flush here, while a reader that left can still be met quietly
+        try:
+            if sys.stdout is not None:
+                sys.stdout.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            _quiet_stdout()
+
+
+def _main(argv: list[str] | None, watchdog) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if is_record_hook(argv):  # a tool's hook: exit 0 whatever happens (only --strict refuses), no parser
         from orch import cli_record
@@ -2645,6 +2665,8 @@ def main(argv: list[str] | None = None, watchdog=None) -> int:
         _after_command(args, root)
     except Refused as e:
         return refuse(e)
+    except BrokenPipeError:  # the reader left (`| head`): not a crash, main ends quietly
+        raise
     except Exception as e:  # an unexpected crash: freeze what is there before the traceback ends the program
         diag_incident.on_crash(diag._state.get("root"), e, argv)
         raise

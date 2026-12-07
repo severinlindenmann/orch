@@ -452,3 +452,219 @@ def test_doctor_shows_whether_each_gateway_answers(gw_ws, standin):
     rows = [r for r in cli_leave.doctor(root)["checks"] if r["name"].startswith("gateway ")]
     assert rows[0]["ok"] is False and "could not be reached" in rows[0]["fact"] and rows[0]["next"]
     assert TOKEN not in json.dumps(rows)
+
+
+# ---- ALTY-59: the model list, the gateway's own reason, allowed models (fake opener, no network) ----------
+
+UC = [
+    "system.ai.claude-haiku-4-5",
+    "system.ai.claude-haiku-5-5",
+    "system.ai.claude-opus-4-8",
+    "system.ai.claude-opus-5",
+    "system.ai.claude-opus-5-5",
+    "system.ai.claude-sonnet-4-6",
+    "system.ai.claude-sonnet-5-5",
+]
+
+
+class _Answer:
+    def __init__(self, obj, status=200):
+        self.body, self.status = json.dumps(obj).encode(), status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n=-1):
+        return self.body
+
+
+def _opener(routes: dict, seen: list):
+    """A fake urlopen: path -> json answer, or (code, json) for a refusal; remembers each request."""
+    import io
+    import urllib.error
+    import urllib.parse
+
+    def open_(req, timeout=None):
+        path = urllib.parse.urlsplit(req.full_url).path
+        seen.append({"path": path, "headers": {k.lower(): v for k, v in req.header_items()}})
+        got = routes.get(path)
+        if got is None:
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "x", {}, io.BytesIO(b'{"error_code":"NOT_FOUND"}')
+            )
+        if isinstance(got, tuple):
+            raise urllib.error.HTTPError(
+                req.full_url, got[0], "x", {}, io.BytesIO(json.dumps(got[1]).encode())
+            )
+        return _Answer(got)
+
+    return open_
+
+
+BASE = "https://adb-1.2.azuredatabricks.net/ai-gateway/anthropic"
+
+
+def test_the_models_come_from_the_gateways_anthropic_list_first():
+    seen: list = []
+    listed = {"data": [{"type": "model", "id": n, "display_name": n} for n in UC] + [{"id": "bad name"}]}
+    op = _opener({"/ai-gateway/anthropic/v1/models": listed}, seen)
+    assert gateway.list_models(BASE, TOKEN, HEADERS, opener=op) == UC
+    assert seen[0]["headers"]["authorization"] == "Bearer " + TOKEN
+    assert seen[0]["headers"]["anthropic-version"] == "2023-06-01"
+    assert seen[0]["headers"]["x-databricks-use-coding-agent-mode"] == "true"
+    assert len(seen) == 1  # the endpoint list is not asked when this one answers
+    assert gateway.models(BASE, TOKEN, opener=op) == {
+        "opus": "system.ai.claude-opus-5-5",
+        "sonnet": "system.ai.claude-sonnet-5-5",
+        "haiku": "system.ai.claude-haiku-5-5",
+    }
+
+
+def test_without_the_anthropic_list_the_serving_endpoints_are_read():
+    seen: list = []
+    op = _opener(
+        {"/api/2.0/serving-endpoints": {"endpoints": [{"name": "databricks-claude-opus-4-5"}]}}, seen
+    )
+    assert gateway.list_models(BASE, TOKEN, opener=op) == ["databricks-claude-opus-4-5"]
+    assert [s["path"] for s in seen] == ["/ai-gateway/anthropic/v1/models", "/api/2.0/serving-endpoints"]
+    assert gateway.list_models(BASE, TOKEN, opener=_opener({}, [])) == []
+
+
+def _refused(code, body):
+    return _opener({"/ai-gateway/anthropic/v1/messages": (code, body)}, [])
+
+
+def test_the_check_shows_the_gateways_own_reason_for_a_refused_model():
+    cfg = _cfg(BASE, models={"haiku": "databricks-claude-haiku-4-5"})
+    msg = "'databricks-claude-haiku-4-5' is no longer available. Use Unity Catalog model services."
+    r = gateway.check(cfg, opener=_refused(403, {"error_code": "PERMISSION_DENIED", "message": msg}))
+    assert r["ok"] is False and r["status"] == 403
+    assert "refused the model databricks-claude-haiku-4-5 (403)" in r["fact"]
+    assert "no longer available. Use Unity Catalog model services" in r["fact"]
+    assert "token" not in r["next"].lower()  # not a token problem: no new token asked for
+    r = gateway.check(
+        cfg, opener=_refused(404, {"error_code": "NOT_FOUND", "message": "'x' does not exist."})
+    )
+    assert "does not know the address or the model" in r["fact"] and "'x' does not exist" in r["fact"]
+
+
+def test_a_refused_token_still_asks_for_a_new_one_and_never_shows_a_token():
+    cfg = _cfg(BASE)
+    body = {
+        "error": {
+            "type": "authentication_error",
+            "message": f"Invalid access token {TOKEN} for dapi{'a' * 20}",
+        }
+    }
+    for code in (401, 403):
+        r = gateway.check(cfg, opener=_refused(code, body))
+        assert f"refused the token ({code})" in r["fact"] and "new token" in r["next"]
+        assert TOKEN not in json.dumps(r) and "dapi" not in json.dumps(r)
+    r = gateway.check(cfg, opener=_refused(403, {}))  # no reason given: as before
+    assert "refused the token (403)." in r["fact"]
+    r = gateway.check(cfg, opener=_refused(400, {"message": "too long " * 80}))
+    why = r["fact"].split(": ", 1)[1]
+    assert len(why) <= gateway.REASON_MAX + 10 and "..." in why
+
+
+def test_allowed_models_are_kept_and_a_pick_outside_them_is_refused():
+    allowed = ["system.ai.claude-opus-5-5", "system.ai.claude-haiku-5-5"]
+    picks = {"opus": "system.ai.claude-opus-5-5", "haiku": "system.ai.claude-haiku-5-5"}
+    cfg = gateway.parse(gateway.value(BASE, TOKEN, picks, HEADERS, allowed))
+    assert cfg["allowed"] == allowed and cfg["models"] == picks
+    with pytest.raises(Refused, match="not one of its allowed models"):
+        gateway.value(BASE, TOKEN, {**picks, "sonnet": "system.ai.claude-sonnet-5-5"}, HEADERS, allowed)
+    assert gateway.parse(gateway.value(BASE, TOKEN, picks))["allowed"] == []  # none kept: every model
+
+
+# ---- a service principal signs in with OAuth (ALTY-59) ---------------------------------------------------
+
+CLIENT = ("4f1c0e2a-1111-2222-3333-444455556666", "dose" + "a1b2c3d4" * 4)  # made up
+FRESH = "eyJ" + "fresh0token" * 4  # made up
+
+
+def _sp_opener(routes: dict, seen: list):
+    """_opener that also remembers each request's method and body (the OAuth sign-in is a form POST)."""
+    inner = _opener(routes, seen)
+
+    def open_(req, timeout=None):
+        try:
+            return inner(req, timeout)
+        finally:
+            seen[-1].update(method=req.get_method(), body=(req.data or b"").decode())
+
+    return open_
+
+
+def _sp_cfg(models=MODELS):
+    return gateway.parse(gateway.value(BASE, None, models, HEADERS, client=CLIENT))
+
+
+def test_the_key_can_hold_a_service_principal_instead_of_a_token():
+    cfg = _sp_cfg()
+    assert cfg["token"] is None and (cfg["client_id"], cfg["client_secret"]) == CLIENT
+    assert "token" not in json.loads(gateway.value(BASE, None, MODELS, client=CLIENT))
+    assert gateway.is_gateway(gateway.value(BASE, None, MODELS, client=CLIENT))
+    with pytest.raises(Refused, match="no usable token"):  # a client id alone is not enough
+        gateway.parse(json.dumps({"url": BASE, "client_id": CLIENT[0], "models": MODELS}))
+    assert "client_id" not in _cfg(BASE)  # a token key stays as it was
+
+
+def test_a_service_principal_signs_in_with_client_credentials_before_each_use():
+    import base64
+    import urllib.parse
+
+    seen: list = []
+    op = _sp_opener(
+        {
+            "/oidc/v1/token": {"access_token": FRESH, "token_type": "Bearer", "expires_in": 3600},
+            "/ai-gateway/anthropic/v1/messages": {"type": "message"},
+        },
+        seen,
+    )
+    cfg = gateway.signed_in(_sp_cfg(), opener=op)
+    assert cfg["token"] == FRESH
+    sign_in = seen[0]
+    assert sign_in["path"] == "/oidc/v1/token" and sign_in["method"] == "POST"
+    assert urllib.parse.parse_qs(sign_in["body"]) == {
+        "grant_type": ["client_credentials"],
+        "scope": ["all-apis"],
+    }
+    basic = base64.b64encode(f"{CLIENT[0]}:{CLIENT[1]}".encode()).decode()
+    assert sign_in["headers"]["authorization"] == "Basic " + basic
+    assert gateway.signed_in(_cfg(BASE), opener=op)["token"] == TOKEN  # a token key: no sign-in
+    assert len(seen) == 1
+
+    seen.clear()
+    r = gateway.check(_sp_cfg(), opener=op)  # the check signs in, then sends the message with the fresh token
+    assert r["ok"] is True
+    assert [s["path"] for s in seen] == ["/oidc/v1/token", "/ai-gateway/anthropic/v1/messages"]
+    assert seen[1]["headers"]["authorization"] == "Bearer " + FRESH
+
+
+def test_the_helper_gets_the_fresh_token_never_the_client_secret():
+    from orch import adapters
+
+    s = gateway.spec(adapters.load("claude"))
+    op = _sp_opener({"/oidc/v1/token": {"access_token": FRESH}}, [])
+    env = gateway.helper_env(s, gateway.signed_in(_sp_cfg(), opener=op), {"PATH": "/bin"})
+    assert env["ANTHROPIC_AUTH_TOKEN"] == FRESH
+    assert not [k for k, v in env.items() if CLIENT[1] in v or CLIENT[0] in v]
+
+
+def test_a_refused_sign_in_says_what_to_do_and_never_shows_the_secret():
+    body = {"error": "invalid_client", "error_description": f"Client authentication failed for {CLIENT[1]}"}
+    op = _sp_opener({"/oidc/v1/token": (401, body)}, [])
+    r = gateway.check(_sp_cfg(), opener=op)
+    assert r["ok"] is False and r["status"] is None
+    assert "refused the service principal's sign-in (401): Client authentication failed" in r["fact"]
+    assert "client id and secret" in r["next"]
+    assert CLIENT[1] not in json.dumps(r)
+    with pytest.raises(Refused, match="refused the service principal's sign-in") as e:
+        gateway.signed_in(_sp_cfg(), opener=op)
+    assert CLIENT[1] not in str(e.value)
+    r = gateway.check(_sp_cfg(), opener=_sp_opener({"/oidc/v1/token": {"token_type": "Bearer"}}, []))
+    assert "answered the sign-in without a token" in r["fact"]

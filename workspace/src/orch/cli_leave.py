@@ -516,7 +516,71 @@ def _home_keys(root: Path) -> list[str]:
         pass
     if any([adapters._drop_json_key(ports, [], k) for k in keys]):
         done.append("ports.json")
+    if _drop_running_rows(root):
+        done.append("running.json")
+    done += _drop_sign_in_files(root)
     return done
+
+
+def _drop_running_rows(root: Path) -> bool:
+    """This folder's rows in running.json (ORCH-3364): its add-ons are off now, so a process that is still
+    up ends by itself and no restart may bring it back."""
+    try:
+        with services.locked():
+            rows = services._load()
+            keep = [e for e in rows if e["workspace"] != str(root.resolve())]
+            if len(keep) == len(rows):
+                return False
+            services._save(keep)
+            return True
+    except (Refused, OSError):
+        return False
+
+
+# The dashboard's sign-in files in this folder's key folder (ORCH-3364): the kept page sessions
+# (pagesession: session-<server>-<port>.key) and the signed-in browsers (dashlogin). The key folder itself
+# stays: it also holds the workspace's secrets, which uninstall keeps like the tickets.
+_SIGN_IN_FILE = re.compile(r"session-[a-z][a-z0-9-]{0,31}-\d{1,5}\.key|dashboard-(?:sessions|tokens)\.json")
+
+
+def _drop_sign_in_files(root: Path) -> list[str]:
+    from orch import home as orch_home
+
+    try:
+        d = orch_home.key_dir(root, create=False)
+    except (Refused, OSError, ValueError):
+        return []
+    gone = []
+    try:
+        with orch_home._key_lock(d):
+            for f in sorted(d.iterdir()):
+                if _SIGN_IN_FILE.fullmatch(f.name) and f.is_file() and not f.is_symlink():
+                    f.unlink()
+                    gone.append(f"keys/{d.name}/{f.name}")
+    except (Refused, OSError):
+        pass
+    return gone
+
+
+def remove_home_command(home: Path | str, windows: bool) -> str:
+    """The one command that deletes the orch home: PowerShell on Windows, a POSIX shell elsewhere. The path is
+    quoted literally (spaces, umlauts, $ and quotes stay part of it)."""
+    if windows:
+        return "Remove-Item -LiteralPath '" + str(home).replace("'", "''") + "' -Recurse -Force"
+    import shlex
+
+    return f"rm -rf {shlex.quote(str(home))}"
+
+
+def leave_home_line() -> str:
+    """The last line of uninstall (ORCH-3364, R8.5): the orch home this computer keeps for every workspace,
+    and the one command that removes it. orch never deletes it on its own."""
+    try:
+        home = addons.home()
+    except Refused:
+        return ""
+    cmd = remove_home_command(home, os.name == "nt")
+    return f"Left: your orch home {home} (every workspace here shares it). When no workspace uses orch: {cmd}"
 
 
 def _rmdir_if_empty(p: Path) -> None:
@@ -622,7 +686,13 @@ def uninstall(root: Path) -> dict:
         if (root / place).parent != root:
             _rmdir_if_empty((root / place).parent)
     kept = [k for k in KEPT if (root / k).exists()]
-    return {"removed": removed, "kept": kept, "stopped": stopped, "left": copies["kept"]}
+    return {
+        "removed": removed,
+        "kept": kept,
+        "stopped": stopped,
+        "left": copies["kept"],
+        "orch_home": leave_home_line(),
+    }
 
 
 def _uninstall_text(root: Path, res: dict) -> str:
@@ -640,6 +710,8 @@ def _uninstall_text(root: Path, res: dict) -> str:
         f"Kept your tickets and settings in {root / '.orch'}. "
         f"To uninstall orch itself: uv tool uninstall {TOOL}"
     )
+    if res.get("orch_home"):
+        out.append(res["orch_home"])
     return "\n".join(out)
 
 

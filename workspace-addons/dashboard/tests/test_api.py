@@ -761,11 +761,17 @@ def test_shared_watcher_cap_changes_and_stops(ws):
     assert not revisions.join()
     old = revisions.rev
     (ws / ".orch/tickets/new.json").write_text("{}")
+
+    def seen():  # wake the watcher from its rest (8x one look, over a second on a busy CI machine: ORCH-3284)
+        revisions.condition.notify_all()
+        return revisions.rev != old
+
+    # the limit is a ceiling for a stuck watcher, not a speed check (R8.3: that is the perf check's job)
     with revisions.condition:
-        assert revisions.condition.wait_for(lambda: revisions.rev != old, timeout=1)
+        assert revisions.condition.wait_for(seen, timeout=15)
     for _ in range(20):
         revisions.leave()
-    watcher.join(timeout=1)
+    watcher.join(timeout=15)
     assert not watcher.is_alive() and revisions.thread is None
 
 

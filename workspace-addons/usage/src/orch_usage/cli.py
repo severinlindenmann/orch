@@ -1000,8 +1000,9 @@ def _key_cmd(args, root: Path, who: str) -> int:
 
 
 def _token(args) -> str | None:
-    """The gateway token: from stdin with `--token -`, or typed (hidden) in a terminal. Never a word on the command
-    line: it would stay in the shell's history and the process list."""
+    """The gateway token (with --client-id: the service principal's client secret): from stdin with `--token -`,
+    or typed (hidden) in a terminal. Never a word on the command line: it would stay in the shell's history and
+    the process list."""
     if args.token is not None and args.token != "-":
         raise Refused(
             "Never put the token on the command line. Pipe it in with --token - or leave --token out to type it."
@@ -1011,13 +1012,16 @@ def _token(args) -> str | None:
     if sys.stdin.isatty():
         import getpass
 
-        return getpass.getpass("Gateway token (not shown): ").strip() or None
+        what = "Client secret" if getattr(args, "client_id", None) else "Gateway token"
+        return getpass.getpass(f"{what} (not shown): ").strip() or None
     return None
 
 
 def _gateway_cmd(args, root: Path, who: str) -> int:
     """`orch usage gateway <label> --url <workspace address>`: add a model gateway account, or set a new address,
-    token or model names on one (gateway.py)."""
+    token, model names or allowed models on one (gateway.py). `--models`: list the gateway's models."""
+    if args.list_models:
+        return _gateway_models(args, root)
     if who.startswith("agent:") or _helper_run():
         raise Refused("A person sets up a gateway (its token goes into the key store). Ask them to run this.")
     value, unit = parse_value(args.limit) if args.limit else (None, None)
@@ -1034,6 +1038,8 @@ def _gateway_cmd(args, root: Path, who: str) -> int:
         kinds=store.parse_kinds(args.kinds) if args.kinds else None,
         limit=value,
         first=args.first,
+        allowed=_allow(args.allow),
+        client_id=args.client_id,
     )
     r = gateway.check(root, a)
     result = {k: v for k, v in a.items() if k != "source"}
@@ -1044,6 +1050,32 @@ def _gateway_cmd(args, root: Path, who: str) -> int:
     )
     nxt = SAVED + " Helpers start on it by its place in the order; check it again with: orch usage check"
     return _emit(args, {"account": result, "added": added, "check": r, "next": nxt}, f"{text}\n{nxt}")
+
+
+def _allow(words: list[str] | None) -> list[str] | None:
+    """--allow <model> ...: the only models the gateway may pick; `--allow all`: every model again."""
+    if words is None:
+        return None
+    names = [w.strip() for word in words for w in word.split(",") if w.strip()]
+    return [] if [n.lower() for n in names] == ["all"] else names
+
+
+def _gateway_models(args, root: Path) -> int:
+    """`orch usage gateway <label> --models`: the names the gateway lists, the picked and allowed ones marked."""
+    token = _token(args) if args.token is not None or args.url or args.client_id else None
+    r = gateway.listing(root, args.label, args.url, token, args.client_id)
+    by_name = {}
+    for fam, name in r["picked"].items():
+        by_name.setdefault(name, []).append(fam)
+    lines = []
+    for name in r["models"]:
+        marks = list(by_name.get(name, []))
+        if r["allowed"] and name not in r["allowed"]:
+            marks.append("not allowed")
+        lines.append(f"  {name}" + (f"  ({', '.join(marks)})" if marks else ""))
+    nxt = f'Pick: orch usage gateway "{args.label}" --opus <name> --sonnet <name> --haiku <name> --allow <name> ...'
+    text = f"The models {args.label} lists:\n" + "\n".join(lines) + f"\n{nxt}"
+    return _emit(args, {**r, "next": nxt}, text)
 
 
 def _check_cmd(args, root: Path) -> int:
@@ -1116,8 +1148,9 @@ def _loop_cmd(args, root: Path) -> int:
     if cmd == "stop":
         try:
             res = service.stop(root)
-        except RuntimeError as e:
-            res = str(e)
+        except RuntimeError as e:  # it is ours and still runs: orch stop keeps its record (ORCH-3361)
+            _emit(args, {"stopped": False, "error": str(e)}, str(e))
+            return 1
         if res in ("stopped", "not running"):
             return _emit(
                 args,
@@ -1382,9 +1415,19 @@ def main(argv=None) -> int:
     s.add_argument(
         "--token", help="- to read the token from stdin (leave it out to type it; never the token here)"
     )
+    s.add_argument(
+        "--client-id",
+        help="sign in as this service principal (OAuth); its secret comes like the token: --token - or typed",
+    )
     s.add_argument("--opus", help="the gateway's name for Opus (default: the newest the workspace lists)")
     s.add_argument("--sonnet", help="the gateway's name for Sonnet (default: the newest the workspace lists)")
     s.add_argument("--haiku", help="the gateway's name for Haiku (default: the newest the workspace lists)")
+    s.add_argument(
+        "--allow", nargs="+", help="the only models it may pick (all: every model the gateway lists)"
+    )
+    s.add_argument(
+        "--models", dest="list_models", action="store_true", help="list the gateway's models and stop"
+    )
     s.add_argument(
         "--for", dest="kinds", nargs="+", help="the kinds of work it is used for (default: every kind)"
     )

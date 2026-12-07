@@ -391,7 +391,45 @@
       h('div', {className: 'row'}, h('label', {className: 'field meta'}, a ? 'New token (empty: keep the one saved)' : 'Token', token),
         a ? null : h('label', {className: 'field meta'}, 'Limit in $ per month', limit)),
       a ? null : h('div', {className: 'row'}, h('span', {className: 'meta', text: 'For'}), chips),
-      h('p', {className: 'meta', text: 'The token goes into this workspace\'s key store. It is never shown here again.'}),
+      h('p', {className: 'meta', text: 'The token goes into this workspace\'s key store. It is never shown here again.' + (a ? '' : ' Then pick its models on its card.')}),
+      h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: onCancel}, 'Cancel'), save)].filter(Boolean);  // no empty part: spread, null would be written as text
+  }
+  // ALTY-59: which models the gateway may pick (chips, all on until the person turns some off) and one model each for
+  // Opus, Sonnet and Haiku, from the names it listed at its last setup or check. Saved through the same Save as the form.
+  const FAMILIES = [['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
+  function modelsLine(g) {
+    const picked = FAMILIES.filter(([f]) => g.models && g.models[f]).map(([f, word]) => word + ' ' + g.models[f]);
+    return picked.length ? h('p', {className: 'meta', 'data-gateway-models': '', text: 'Models: ' + picked.join(' · ')}) : null;
+  }
+  function modelsForm(m, a, onCancel) {
+    const g = a.gateway, listed = g.listed || [];
+    const allowed = new Set((g.allowed || []).length ? g.allowed.filter(n => listed.includes(n)) : listed);
+    const selects = {};
+    function fill() {
+      for (const [f] of FAMILIES) {
+        const cur = selects[f].value || (g.models || {})[f] || '';
+        const on = listed.filter(n => allowed.has(n)), mine = on.filter(n => n.toLowerCase().includes(f));
+        const names = mine.length ? mine : on;
+        selects[f].replaceChildren(...names.map(n => h('option', {value: n, text: n, selected: n === cur || null})));
+        selects[f].disabled = !names.length;
+      }
+    }
+    for (const [f, word] of FAMILIES) selects[f] = h('select', {'aria-label': word + ' model'});
+    const chips = listed.map(n => h('button', {type: 'button', className: 'chip-btn' + (allowed.has(n) ? ' sel' : ''), 'aria-pressed': String(allowed.has(n)), 'data-model': n,
+      onclick: e => { const on = !allowed.has(n); if (on) allowed.add(n); else allowed.delete(n); e.currentTarget.classList.toggle('sel', on); e.currentTarget.setAttribute('aria-pressed', String(on)); fill(); }}, n));
+    fill();
+    const save = h('button', {type: 'button', className: 'btn primary sm', onclick: e => {
+      if (!allowed.size) return say('Allow at least one model.', 'error');
+      const models = {};
+      for (const [f] of FAMILIES) if (selects[f].value) models[f] = selects[f].value;
+      if (!Object.keys(models).length) return say('Pick at least one model.', 'error');
+      saveGateway(g.item, m.gateway_new.revision, {models, allowed: listed.filter(n => allowed.has(n))}, e.currentTarget, a.label + ' models saved. The check below says whether they work.');
+    }}, 'Save');
+    return [
+      h('h3', {text: 'Models of ' + a.label}),
+      h('p', {className: 'meta', text: 'Helpers get only the three models picked here. Turn off the models they must never use.'}),
+      h('div', {className: 'row'}, h('span', {className: 'meta', text: 'Allowed'}), chips),
+      h('div', {className: 'row'}, FAMILIES.map(([f, word]) => h('label', {className: 'field meta'}, word, selects[f]))),
       h('div', {className: 'row'}, h('button', {type: 'button', className: 'btn ghost sm', onclick: onCancel}, 'Cancel'), save)];
   }
   function gatewayAdd(m) {
@@ -425,17 +463,19 @@
           list.length > 1 ? h('div', {className: 'row'}, move('up', list[i - 1]), move('down', list[i + 1])) : null),
         h('div', {className: 'row'}, h('span', {className: 'meta', text: a.provider_label + ' AI Gateway'}), h('span', {className: stateClass, text: stateText})),
         checkLine,
+        g.here ? modelsLine(g) : null,
         h('p', {className: 'meta', text: 'Spent today ' + usd(cr.spent_today || 0) + ' · this month ' + usd(cr.spent_month || 0)}),
         a.limits.length ? h('div', {className: 'row'}, h('span', {className: 'meta', text: 'Stops at'}), a.limits.map(l => limitRow(a, l, false))) : null,
         h('div', {className: 'row between'},
           h('div', {className: 'row'},
             g.here ? h('button', {type: 'button', className: 'btn outline sm', onclick: e => act('check', a.id, e.currentTarget)}, 'Check') : null,
+            g.here && (g.listed || []).length ? h('button', {type: 'button', className: 'btn ghost sm', onclick: () => { box.replaceChildren(...modelsForm(m, a, () => box.replaceChildren(...body()))); box.querySelector('button.chip-btn')?.focus(); }}, 'Models') : null,
             h('button', {type: 'button', className: 'btn ghost sm', onclick: () => { box.replaceChildren(...gatewayForm(m, a, () => box.replaceChildren(...body()))); box.querySelector('input:not([disabled])')?.focus(); }}, g.here ? 'New token' : 'Set up here')),
           h('label', {className: 'row'}, onWord, on)),
         kindsRow(a),
         h('div', {className: 'row between'}, h('span'),
           h('button', {type: 'button', className: 'btn ghost sm', 'aria-label': 'Remove ' + a.label,
-            onclick: e => act('remove', a.id, e.currentTarget)}, 'Remove'))];
+            onclick: e => act('remove', a.id, e.currentTarget)}, 'Remove'))].filter(Boolean);  // no "null" on a card without a limit
       box.append(...body());
       return box;
     };

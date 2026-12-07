@@ -103,10 +103,14 @@ if (LAUNCH) {
   });
 }
 
+// Home's heading words follow the state ("Things to look at", "Nothing needs you"; "Today" until Nov), so wait for its
+// data hooks instead: the page heading and Home's own numbers row, or its first-ticket card in an empty workspace.
+const homeShown = () => page.locator('main [data-key="heading"] h1, #content [data-key="heading"] h1').first().waitFor()
+  .then(() => page.locator('[data-key="tiles"], [data-key="empty"]').first().waitFor());
 await step('home', async () => {
   await page.goto(`${base}/#home`);
   await page.waitForTimeout(1500); // a plain wait: the page keeps a stream open, so it never reaches networkidle
-  await page.getByRole('heading', { name: 'Today', exact: true }).first().waitFor();
+  await homeShown();
 });
 await step('tickets', async () => {
   await page.goto(`${base}/#tickets`);
@@ -126,10 +130,10 @@ if (await page.locator('a[href="#general"]').count()) {
 await step('settings', async () => { await page.goto(`${base}/#settings`); await heading('Settings'); });
 for (const width of [720, 390]) {
   await page.setViewportSize({ width, height: 800 });
-  for (const [name, hash, title] of [['home', '#home', 'Today'], ['tickets', '#tickets', 'Tickets']]) {
+  for (const [name, hash, shown] of [['home', '#home', homeShown], ['tickets', '#tickets', () => heading('Tickets')]]) {
     await step(`${name}-narrow`, async () => {
       await page.goto(`${base}/${hash}`);
-      await heading(title);
+      await shown();
       await fitsWidth();
     });
   }

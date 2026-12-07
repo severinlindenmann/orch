@@ -113,7 +113,9 @@ async function askCardsInPanes(page) {
     const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; };
     for (const p of document.querySelectorAll('#live-dock .live-pane')) {
       const name = p.dataset.session, card = p.querySelector('[data-live-ask]:not([hidden])');
-      if (ids.includes(name) && card && getComputedStyle(card).borderTopColor !== orange) out.push(name + ': the question card is not orange');
+      // ORCH-3274: open asks are a stack of cards without a frame around it; each card has the orange edge
+      const edge = card && (card.querySelector(':scope > .live-pin') || card);
+      if (ids.includes(name) && card && getComputedStyle(edge).borderTopColor !== orange) out.push(name + ': the question card is not orange');
       // ORCH-1568: the answer buttons show inside the pane, not scrolled away in a short split pane (fd-12 at 1280)
       if (ids.includes(name) && card) {
         const pb = p.querySelector('.live-pb[data-live-body]'), box = (pb || p).getBoundingClientRect();
@@ -439,6 +441,11 @@ async function chatScrollsByKeyboard(page, chat) {
     await page.keyboard.press('End');
     await page.keyboard.press('PageDown');
     await page.waitForTimeout(500);  // keyboard scrolling is animated
+    // ORCH-3379: headless Chromium sometimes drops the scroll of the first keys after focus() (the keydown reaches the
+    // chat, not prevented, and no scroll follows; locally 1 run in 3 at 390). A second End then scrolls: press it once
+    // more before the check fails.
+    const moved = await page.evaluate(([c, b]) => { let n = 0; for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) n += el.scrollTop; return n > b; }, [chat, before]);
+    if (!moved) { await page.keyboard.press('End'); await page.waitForTimeout(500); }
     const [after, same] = await page.evaluate(c => {
       let n = 0, same = false;
       for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) { n += el.scrollTop; same = same || el.dataset.kbCheck === '1'; }
@@ -456,28 +463,35 @@ async function chatScrollsByKeyboard(page, chat) {
 // must not take its click: the card's own cover button was drawn over the label, so the click opened the result (and
 // axe saw a target too small, only at the scroll positions where a card was there). Checked in a short window, where
 // the chat scrolls, at the position where the card lies under the button.
+// ORCH-3379: the page draws its panes again one frame after the resize: wait for it first. At 390 x 600 the pane body
+// then scrolls to the waiting question and the message box, so the chat lies outside the body's view and the point of
+// Open terminal shows the results shelf above it (develop CI 47839027542 failed on that shelf card). So the chat is
+// scrolled into view first, and only a card of the chat itself on top of the button is the fault.
+const nextPaint = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50)))));
 async function openTerminalStaysOnTop(page, chat) {
   const size = page.viewportSize();
   await page.setViewportSize({ width: size.width, height: 600 });
   try {
+    await nextPaint(page);
     const hit = await page.evaluate(c => {
       const box = document.querySelector(c), btn = box.querySelector('[data-key="live-chat-open-term"]'), card = box.querySelector('.result .result-open');
       if (!btn || !card) return 'no Open terminal or no result card in the chat';
+      box.scrollIntoView({ block: 'nearest' });  // the pane body scrolls too: bring the chat itself into view first
       const at = () => { const r = btn.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
       const under = () => { const [x, y] = at(), r = card.getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
       for (box.scrollTop = 0; !under() && box.scrollTop < box.scrollHeight - box.clientHeight; box.scrollTop += 4);
       if (!under()) return '';  // the card never reaches the button here (it sits beside it): nothing to cover
       const top = document.elementFromPoint(...at());
-      box.scrollTop = box.scrollHeight;
       // (on a phone sheet the message box may lie over this part of the chat: only a card on top is the fault)
-      return top && top.closest('.result') ? 'a result card scrolled under Open terminal takes its click' : '';
+      box.scrollTop = box.scrollHeight;
+      return top && top.closest('.result') && box.contains(top) ? 'a result card scrolled under Open terminal takes its click' : '';
     }, chat);
     if (hit) throw new Error(hit);
   } finally {
     await page.setViewportSize(size);
     // the page draws its panes again on the resize (one frame later): wait for it, so the next check does not race
     // the new chat box (ORCH-2661: with the label in at once, the keyboard check ran into that redraw)
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50)))));
+    await nextPaint(page);
   }
 }
 
@@ -522,7 +536,8 @@ async function chatView(page, dash) {
   const readRows = () => page.$$eval(`${chat} > *`, els => els.map(el => (el.dataset.w || 'e') + ' ' + el.textContent.replace(/\s+/g, ' ').trim())).catch(() => []);
   // ORCH-2204: the stand-in has no conversation orch can read, so the chat is the ticket's summary and says so on top
   const want = [/^e Summary from the ticket\s*Open terminal$/, /^e ✓ The helper started/, /^e ✓ Step 1 done: Files can be dropped on a ticket/, /^h Helper · .*Uploading works/,
-    /^h Helper · .*above or below the files\?$/, /^y Demo · .*Below$|^y You · .*Below$/];
+    // ORCH-3274: an answered question shrinks to one line in the chat (who answered, the answer, the time, the question)
+    /^e ✓ (Demo|You) answered: Below · .*above or below the files\?$/];
   // ORCH-2396: the chat draws itself again when the state arrives; read once right then it was empty (CI 46079433360,
   // "the chat reads:" with nothing after it). So read until the rows are the wanted ones, at most 10 s.
   const asWanted = rows => rows.length === want.length && want.every((re, i) => re.test(rows[i]));
@@ -541,7 +556,9 @@ async function chatView(page, dash) {
   const [edge, goal] = await page.evaluate(a => {
     const t = document.createElement('span'); t.style.color = 'var(--needs-you)'; document.body.append(t);
     const g = getComputedStyle(t).color; t.remove();
-    return [getComputedStyle(document.querySelector(a)).borderTopColor, g];
+    // ORCH-3274: open asks are a stack of cards without a frame around it; each card has the orange edge
+    const card = document.querySelector(a + ' > .live-pin') || document.querySelector(a);
+    return [getComputedStyle(card).borderTopColor, g];
   }, ask);
   if (edge !== goal) throw new Error(`the question card is not orange (${edge}, want ${goal})`);
   await noSideways(page);

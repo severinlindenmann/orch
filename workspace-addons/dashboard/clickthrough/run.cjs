@@ -510,8 +510,8 @@ const UNSTEADY = {
  *  on release branches, where a red run opens or refreshes one "later" ticket (release keeper). Each entry names the
  *  ticket that fixes it; remove the entry when it is fixed and green there again. */
 const QUARANTINED = {
-  // empty since ORCH-2427: a-board-families, f-sync-page and q-automation-repeats were green in every quarantine run
-  // from 29 Nov to 3 Dec and run in the default set again
+  // Intermittent scroll assertion on the self-hosted Mac (also ORCH-3251); keep running nightly.
+  'a-review-walk-28nov.cjs': 'ORCH-3194',
 };
 /** No second try starts after this long, and every second try must end by RUN_END_MS (the CI job stops at 15
  *  minutes, its setup takes about one): a second try gets only the time that is left, so a slow first round (run

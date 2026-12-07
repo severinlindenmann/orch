@@ -1023,3 +1023,39 @@ async fn setting_the_same_name_again_does_not_look_it_up_again_at_once() {
     assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
     assert_eq!(checked(&t), stamp);
 }
+
+#[tokio::test]
+async fn a_workspace_stores_only_a_few_new_names_an_hour() {
+    let t = on();
+    let a = t.workspace("A", all_rights()).await;
+    let b = t.workspace("B", all_rights()).await;
+    deploy(&t, &a, "site", OPEN_TOML, "").await;
+    deploy(&t, &b, "other", OPEN_TOML, "").await;
+    let n = orch_publish::domains::NEW_NAMES_PER_HOUR;
+    for i in 0..n {
+        let r = set(&t, &a, "site", &format!("n{i}.example.test")).await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    // the same name again is no new name
+    let last = format!("n{}.example.test", n - 1);
+    assert_eq!(set(&t, &a, "site", &last).await.status, 200);
+    let r = set(&t, &a, "site", "one-more.example.test").await;
+    assert_eq!(r.status, 429, "{}", r.text());
+    assert!(r.text().contains("Try again in an hour"), "{}", r.text());
+    // nothing was stored for the refused name
+    assert_eq!(
+        t.st.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM app_domains WHERE host='one-more.example.test'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    // another workspace has its own count
+    let r = set(&t, &b, "other", "b.example.test").await;
+    assert_eq!(r.status, 200, "{}", r.text());
+}

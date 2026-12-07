@@ -778,8 +778,10 @@ def _popen(argv: list[str], **kw) -> int:
 
 
 @contextlib.contextmanager
-def replacing(home: Path):
-    """POSIX in-place reinstall: same PID marker and RESULT-before-release as Windows."""
+def replacing(home: Path, why: str = ""):
+    """POSIX in-place reinstall: same PID marker and RESULT-before-release as Windows. `why`: what asked for
+    it and in which workspace, on the RESULT line (a walk's install guard tells the person's own update from
+    a test that reached the real install by it: ORCH-3177)."""
     home.mkdir(parents=True, exist_ok=True)
     mark = marker_path(home)
     if updating(home):
@@ -801,6 +803,8 @@ def replacing(home: Path):
             with log_path(home).open("a", encoding="utf-8") as log:
                 if detail:
                     log.write(f"{stamp} uv failed: {detail}\n")
-                log.write(f"{stamp} RESULT {result}\n")  # dated: a report counts updates per hour
+                cause = " ".join(why.split())[:300]
+                # dated: a report counts updates per hour
+                log.write(f"{stamp} RESULT {result}" + (f" ({cause})" if cause else "") + "\n")
         finally:
             mark.unlink(missing_ok=True)

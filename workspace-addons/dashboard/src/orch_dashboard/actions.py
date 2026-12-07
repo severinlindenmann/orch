@@ -1154,6 +1154,40 @@ def _run_local_stop(a):
     return ["run", "local-stop", _tid(a.get("ticket")), job], [], []
 
 
+def _card_once(a):
+    """Run once on a run card with a command orch did not check (ORCH-3274): `orch run once <ticket> <q>
+    --digest D --confirmed --via dashboard`, only with the signed-in person's grant; it starts a job the chat
+    shows, and the card is answered when it ends with exit 0."""
+    _only(a, ("ticket", "key", "digest", "confirmed"))
+    key = a.get("key")
+    if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)) or key == "review":
+        raise BadRequest("That is not a card.")
+    if a.get("confirmed") is not True:
+        raise BadRequest("Confirm the command first: it runs exactly as shown.")
+    flags = ["--digest", _question_digest(a), "--via", "dashboard", "--confirmed"]
+    return ["run", "once", _tid(a.get("ticket")), key], flags, []
+
+
+def _run_allow(a):
+    """Allow without asking next time (ORCH-3274), from a Run once command that ended with exit 0."""
+    _only(a, ("ticket", "job", "shown"))
+    job, shown = a.get("job"), a.get("shown")
+    if not isinstance(job, str) or not re.fullmatch(r"j_[a-z0-9]{10}", job):
+        raise BadRequest("That is not a command of this ticket.")
+    if not isinstance(shown, str) or not shown.strip() or len(shown) > 4000:
+        raise BadRequest("The command you allow is missing. Open it again.")
+    return ["run", "allow", _tid(a.get("ticket")), job], ["--shown", shown], []
+
+
+def _run_allow_remove(a):
+    """Remove in Settings, Allowed without asking (ORCH-3274)."""
+    _only(a, ("entry",))
+    entry = a.get("entry")
+    if not isinstance(entry, str) or not re.fullmatch(r"a_[a-f0-9]{10}", entry):
+        raise BadRequest("That is not a command on the list.")
+    return ["run", "allow-remove", entry], [], []
+
+
 def _run_take_back(a):
     _only(a, ("ticket", "id"))
     pid = a.get("id")
@@ -1735,6 +1769,9 @@ OPS = {
     "run.continue": _run_continue,
     "run.local": _run_local,
     "run.local.stop": _run_local_stop,
+    "card.once": _card_once,
+    "run.allow": _run_allow,
+    "run.allow.remove": _run_allow_remove,
     "pull.merge": _pull_merge,
     "addon.start": _addon_start,
     "addon.act": _addon_act,
@@ -1809,7 +1846,8 @@ TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on
 # A "!" line in a stopped helper's chat (ORCH-3272) is a free shell line with the owner's logins and keys, like the
 # plain terminal: only the sign-in link's session (orch login) runs these ops, never a token-login browser or an
 # add-on page's pass (security review ORCH-3279).
-LOCAL_RUN_OPS = frozenset({"run.local", "run.local.stop"})
+# ORCH-3274: Run once and the list of commands allowed without asking are the same kind of power
+LOCAL_RUN_OPS = frozenset({"run.local", "run.local.stop", "card.once", "run.allow", "run.allow.remove"})
 LOCAL_RUN_OWNER_ONLY = (
     'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
 )
@@ -1832,6 +1870,11 @@ def actor(root: Path | None = None) -> str:
     return f"human:{computer_user() or 'dashboard'}"
 
 
+# Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids
+# (ORCH-3378): these put their flags before the ids, see build_argv.
+OPTIONAL_TAIL = {"answer": 1, "check.edit": 2}
+
+
 def build_argv(op, args, root: Path | None = None) -> list[str]:
     """The argv after the orch command, for one op. Raises BadRequest for anything outside the table."""
     fn = OPS.get(op) if isinstance(op, str) else None
@@ -1846,6 +1889,16 @@ def build_argv(op, args, root: Path | None = None) -> list[str]:
         "logins.check",
     ):  # read-only answers: nothing changes, so no --by
         return [*words, "--json"]
+    if op in OPTIONAL_TAIL and tail:
+        # The flags go first and the ids and the text come last, side by side (ORCH-3378): Python 3.11's argparse
+        # fills an optional last argument (`orch answer <t> <q> [answer]`, `orch check edit <t> <c> [text]`) with
+        # nothing as soon as a flag follows the ids, so a text after the flags was "unrecognized arguments", with or
+        # without "--" (3.12+ accept both). The "--" marker sits between the ids and the text, only for a text that
+        # starts with "-" (a plain answer goes without it, ORCH-3375).
+        n = OPTIONAL_TAIL[op]
+        cmd, ids = words[:n], words[n:]
+        marker = ["--"] if tail[0].startswith("-") else []
+        return [*cmd, *flags, "--by", actor(root), "--json", *ids, *marker, *tail]
     return [*words, *flags, "--by", actor(root), "--json", *(["--", *tail] if tail else [])]
 
 
@@ -2436,6 +2489,9 @@ PERSON_GRANT_OPS = frozenset(
         "logins.status",
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
         "run.local.stop",
+        "card.once",  # ORCH-3274: Run once, and Allow without asking / Remove (the person's clicks only)
+        "run.allow",
+        "run.allow.remove",
         "logins.cancel",
         "logins.code",
         "logins.replace",

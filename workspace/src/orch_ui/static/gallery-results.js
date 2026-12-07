@@ -81,6 +81,29 @@
       UI.resultRow({kind: 'preview', href: 'http://127.0.0.1:8789/picks.html', name: 'Preview of picks.html'}));
     host.append(UI.resultStrip(pics), grid, rows);
   }
+  // ORCH-3275: the Chat's own widgets, one sample each
+  function chatWidgets() {
+    const host = q('#rw-chatw');
+    if (!host || !UI.plan) return;
+    const PR = 'https://github.com/example/travel/pull/33', IMG = (ITEMS.find(x => x.type === 'picture') || {}).src;
+    host.append(
+      UI.saidNo({kind: 'refused', why: 'Merges go through the merge queue here.'}, {what: 'gh pr merge 33', next: 'Put pull request 33 in the merge queue'}),
+      UI.plan([{text: 'Build the picks page', done: true, chips: [{label: 'Pull request 33', icon: 'pull', href: PR}, {label: '3 pictures', icon: 'image'}]},
+        {text: 'First deploy', doing: true}, {text: 'An old idea', wont: true}, {text: 'Look at the live page'}], {meta: 'ticks as steps finish'}),
+      UI.prCard({url: PR, title: 'Picks page', checks: 'Failed', failed: ['Phone layout'], queued: false, merge: 'Blocked'}),
+      UI.prCard({url: PR, title: 'Picks page', checks: 'Running', queued: true, waiting: true}),
+      UI.prCard({url: PR, title: 'Picks page', merged: true, mergedAt: '10:04'}),
+      UI.ticketChange({what: 'moved', ticket: 'PER-66', to: 'review'}, UI.ticketChip({key: 'PER-66', title: 'Lisbon trip: book the flights', href: '#'})),
+      UI.handover({chip: UI.ticketChip({key: 'PER-29', href: '#'}), open: 2, href: '#'}),
+      UI.secondOpinion({by: 'Codex', findings: [{sev: 'high', text: 'The deploy runs even when the build failed', fixed: true}, {sev: 'medium', text: 'The nightly run has no lock, two could overlap'},
+        {sev: 'low', text: 'A comment names the wrong folder'}]}),
+      UI.compare([{label: 'Computer 1280', before: IMG, after: IMG}, {label: 'Phone 390', before: IMG, after: IMG}], {name: 'Home: before and after'}),
+      UI.forYou({title: 'Usage stopped a step', text: 'No room for Reviews: over today’s limit of 5. The helper did not spend it.', actions: [{label: 'Open Usage', href: '#'}]}),
+      UI.service({id: 'web', name: 'Preview of the map draft', state: 'failing', question: {text: 'It stopped 10 times in 10 minutes: another program uses its address.'}}, {onStart: () => UI.toast?.('Starting (demo).'), href: '#'}),
+      UI.activity([{id: 'q1', words: 'Ran git push', state: 'ok', note: {kind: 'push', branch: 'feat/picks', new: true}}, {id: 'q2', words: 'Ran orch secret scan', state: 'ok', note: {kind: 'secret', ok: true}},
+        {id: 'q3', words: 'Ran orch lessons add', state: 'ok', note: {kind: 'lesson', text: 'The travel deploy needs the sync key'}}, {id: 'q4', words: 'Ran orch relay send', state: 'ok', note: {kind: 'sent', to: 'Management'}},
+        {id: 'q5', words: 'Ran orch ticket new', state: 'ok', note: {kind: 'ticket', what: 'made', ticket: 'PER-71', title: 'Map of the picks'}}], {open: true, cost: 0.42, model: 'opus'}));
+  }
   function start() {
     if (!q('#rw-grid')) return;
     const p = (new URLSearchParams(location.search).get('rw') || '').split(',');
@@ -93,6 +116,7 @@
     q('#rw-open-error')?.addEventListener('click', () => UI.resultOverlay([Object.assign({}, ITEMS[6], {state: 'error'})], 0, {onRetry: () => UI.toast?.('Trying again (demo).')}));
     q('#rw-open-large')?.addEventListener('click', () => UI.resultOverlay([bigItem(ITEMS[1]), bigItem(ITEMS[8])], 0));
     chat();
+    chatWidgets();
     const ov = new URLSearchParams(location.search).get('rwov');
     if (ov !== null) UI.resultOverlay(ITEMS, Number(ov) || 0);
   }

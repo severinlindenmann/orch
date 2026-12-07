@@ -10,6 +10,8 @@ run = "orch_lessons"
 skill = "skills/orch-lessons"
 agents_block = "skills/orch-lessons/AGENTS-block.md"
 gitignore = [".orch/addons/lessons/"]
+# The Chat shows a lesson a helper saved as a quiet line (its text)
+chat_notes = [{ args = ["add"], kind = "lesson", take = "text" }]
 
 [dashboard]
 label = "Lessons"

@@ -24,7 +24,18 @@
       { id: 'd3', words: 'Ran pytest', state: 'failed', exit: 1, cmd: 'uv run pytest -q tests/test_phone_width.py', out: '..F\nFAILED tests/test_phone_width.py::test_home_390 - 412 != 390\n1 failed, 2 passed in 0.81s', test: { passed: 2, failed: 1, names: ['tests/test_phone_width.py::test_home_390'] } },
       { id: 'd4', words: 'Edited shell.css', state: 'ok', plus: 2, minus: 2 },
       { id: 'd5', words: 'Ran pytest', state: 'ok', cmd: 'uv run pytest -q tests/test_phone_width.py', out: '...\n3 passed in 0.79s', test: { passed: 3, failed: 0, names: [] } },
-      { id: 'd6', words: 'Ran gh pr create', state: 'ok', cmd: 'gh pr create --base develop --draft', out: 'https://github.com/example/orch/pull/1318' }],
+      { id: 'd6', words: 'Ran gh pr create', state: 'ok', cmd: 'gh pr create --base develop --draft', out: 'https://github.com/example/orch/pull/1318' },
+      /* ORCH-3275: steps of a known kind (orch.session_steps notes) */
+      { id: 'd7', words: 'Ran gh pr merge', state: 'ok', cmd: 'orch pull-requests queue add https://github.com/example/orch/pull/1318', note: { kind: 'queued', url: 'https://github.com/example/orch/pull/1318' } },
+      { id: 'd8', words: 'Ran git push', state: 'ok', note: { kind: 'push', branch: 'fix/phone-width', new: true } },
+      { id: 'd9', words: 'Ran orch secret scan', state: 'ok', note: { kind: 'secret', ok: true } },
+      { id: 'd10', words: 'Ran orch lessons add', state: 'ok', note: { kind: 'lesson', text: 'Phone pictures need the 390 window, not a zoomed 1280 one' } }],
+    no: [{ kind: 'refused', why: 'Merges go through the merge queue here.' }, 'gh pr merge 1318', 'Put pull request 1318 in the merge queue'],
+    review: { kind: 'review', by: 'Codex', findings: [{ sev: 'high', text: 'shell.css:40 keeps a fixed width on the side bar', fixed: true }, { sev: 'medium', text: 'The 390 test does not cover the landscape phone' }] },
+    prFacts: { url: 'https://github.com/example/orch/pull/1318', title: 'Phone pages no longer scroll sideways', checks: 'Running', queued: true, waiting: true },
+    handover: { ticket: 'ORCH-228', open: 1 },
+    plan: [{ text: 'Find what scrolls sideways', done: true, chips: [{ label: 'phone-widths.html', icon: 'file' }] }, { text: 'Fix the widths', done: true, chips: [{ label: 'Check passed', icon: 'test' }] },
+      { text: 'Pictures at three widths', done: true, chips: [{ label: '3 pictures', icon: 'image' }] }, { text: 'Open the pull request and put it in the merge queue', doing: true }, { text: 'Look at it on a real phone' }],
     pics: [1280, 1920, 390].map(function (w) { return { type: 'picture', name: 'home-' + w + '.png', meta: w === 390 ? 'Phone, 390 wide' : 'Computer, ' + w + ' wide', src: IMG, href: IMG }; }),
     pr: { type: 'pr', name: 'Pull request 1318', meta: 'Pull request · draft', status: 'draft', title: 'Phone pages no longer scroll sideways', href: 'https://github.com/example/orch/pull/1318', checks: [{ name: 'Tests on Linux', state: 'pass' }, { name: 'Page check', state: 'run' }] },
     rows: [{ kind: 'link', href: 'https://publish.example.org/f/f_8k2pq#k=demo', name: 'phone-widths.html' }, { kind: 'preview', href: 'http://127.0.0.1:8789/phone-widths.html' }]
@@ -32,6 +43,8 @@
   var S = [
     { k: 'ORCH-238', t: 'Add files and notes to a ticket', kind: 'ticket', s: 'wait', tool: 't1', up: 64, step: [3, 5], now: 'Waits for your answer.', qn: 4,
       q: { t: 'Keep the old file name when the same file is added twice?', why: 'The helper suggests keeping it: links people already shared keep working.', a: ['Keep the old name', 'Use the new name'] },
+      /* ORCH-3274: a second open ask, pinned under the newest one: a run card with a script orch did not check (Run once) */
+      more: [{ t: 'Run the check of the upload page?', run: 'sh tools/check-upload.sh' }],
       lines: ['⏺ Bash(node --test tests/attach.test.js)', '  ⎿ ✔ adds a picture to a ticket (38 ms)', '  ⎿ ✔ adds a note below the files (12 ms)', '⏺ The upload works. One thing only you can decide:', '  Keep the old file name when the same file is added twice?', '  1. Keep the old name (suggested)', '  2. Use the new name', '  Waiting for your answer…'],
       chat: [['e', 'Step 2 done: files can be dropped on a ticket', '14:21'], ['h', '## Preview ready\n\n- **Open** https://example.org/preview\n- Check the upload.\n\n`orch services list`', '14:38', 0, 0], ['h', 'To run the upload checks yourself:', '14:40', 0, 0, [], 'node --test tests/attach.test.js'], ['h', 'One thing I need from you before I go on: when the same file is added twice, should the old name stay?', '14:52', 1]],
       files: [['img', 'ticket-files.png', 'Picture · 14:36'], ['table', 'upload-sizes.csv', 'Table · 3 rows', [['Picture', '2.1 MB'], ['Page', '48 KB'], ['Table', '12 KB']]]] },
@@ -297,7 +310,11 @@
   function qHTML(s, quiet) {
     /* ORCH-2197 (owner pick C a): a helper that waits for an OK on its screen: the OK card, the command shown, in Chat and Terminal view */
     if (s.q.ok) return '<div class="mw-q" role="group" aria-label="Your OK for the helper"><p class="mw-qt live-ok-t">' + esc(s.q.t) + '</p><p class="meta">' + esc(s.q.why) + '</p><pre class="code-block live-ok-cmd" tabindex="0" aria-label="The command">' + esc(s.q.cmd) + '</pre><div class="mw-ans">' + btn('btn primary', 'answer', esc(s.q.a[0]), { 'data-k': s.k, 'data-a': 0 }) + btn('btn outline', 'answer', esc(s.q.a[1]), { 'data-k': s.k, 'data-a': 1 }) + (st.term ? '' : btn('btn ghost', 'view', 'Open terminal', { 'data-v': 'term' })) + '</div></div>';
-    return '<div class="mw-q" role="group" aria-label="Question from the helper"><p class="mw-qt">' + esc(s.q.t) + '</p><p class="meta">' + esc(s.q.why) + '</p><div class="mw-ans">' + btn('btn ' + (quiet ? 'outline' : 'primary'), 'answer', esc(s.q.a[0]), { 'data-k': s.k, 'data-a': 0 }) + btn('btn outline', 'answer', esc(s.q.a[1]), { 'data-k': s.k, 'data-a': 1 }) + '</div></div>';
+    var one = '<div class="mw-q live-pin" role="group" aria-label="Question from the helper"><p class="mw-qt">' + esc(s.q.t) + '</p><p class="meta">' + esc(s.q.why) + '</p><div class="mw-ans">' + btn('btn ' + (quiet ? 'outline' : 'primary'), 'answer', esc(s.q.a[0]), { 'data-k': s.k, 'data-a': 0 }) + btn('btn outline', 'answer', esc(s.q.a[1]), { 'data-k': s.k, 'data-a': 1 }) + '</div></div>';
+    /* ORCH-3274 (owner's mix of ORCH-3254 q3): every open ask pinned above the message box, newest on top; a run card for a
+       command orch did not check gets Run once (its output then shows in the chat; the card shrinks to one line) */
+    var more = (s.more || []).map(function (m) { return '<div class="mw-q live-pin" role="group" aria-label="Run card"><p class="mw-qt">' + esc(m.t) + '</p><div class="cmd-copy-row"><code class="cmd-copy-text">' + esc(m.run) + '</code>' + btn('btn outline sm', 'copy', 'Copy') + btn('btn outline sm', 'once', 'Run once', { 'data-k': s.k }) + '</div><p class="meta">orch did not check this command. Read it first: Run once runs it here, with your account’s rights.</p></div>'; }).join('');
+    return '<div class="live-ask mw-pins">' + one + more + '</div>';
   }
   /* a command the helper suggests: Run in terminal types it (never Enter) into the helper or a plain terminal (ORCH-2203) */
   function cmdHTML(s, i, cmd) {
@@ -315,9 +332,16 @@
       if (el.dataset.filled) return; el.dataset.filled = '1';
       var p = el.dataset.talk.split('|'), m = by(p[0]).chat[+p[1]], x = m && m[7];
       if (!x) return;
-      if (el.dataset.part === 'act') { el.append(UI.activity(x.did, { pictures: x.pics.length })); return; }
-      el.append(UI.resultStrip(x.pics));
-      var g = document.createElement('div'); g.className = 'result-grid'; g.append(UI.result(x.pr, { size: 'sm', copy: true })); el.append(g);
+      if (el.dataset.part === 'act') {
+        el.append(UI.activity(x.did, { pictures: x.pics.length, cost: 0.42, model: 'opus' }));
+        /* ORCH-3275: the plan that ticks, orch said no and a second opinion, each in its own small widget */
+        if (UI.plan) el.append(UI.plan(x.plan, { meta: 'ticks as steps finish' }), UI.saidNo(x.no[0], { what: x.no[1], next: x.no[2] }), UI.secondOpinion(x.review));
+        return;
+      }
+      if (UI.compare) el.append(UI.compare(x.pics.map(function (p) { return { label: p.meta, src: p.src }; }), { name: 'Home at 3 widths' }));
+      else el.append(UI.resultStrip(x.pics));
+      if (UI.prCard) el.append(UI.prCard(x.prFacts), UI.handover(x.handover));
+      else { var g = document.createElement('div'); g.className = 'result-grid'; g.append(UI.result(x.pr, { size: 'sm', copy: true })); el.append(g); }
       var r = document.createElement('div'); r.className = 'result-rows'; x.rows.forEach(function (o) { r.append(UI.resultRow(o)); }); el.append(r);
     });
   }
@@ -412,6 +436,8 @@
     else if (asking) h += (st.fresh && st.fresh[s.k] ? '<div class="row">' + btn('btn ghost sm', 'stback', 'Back to the chat', { 'data-k': s.k }) + '</div>' : '') + startHTML(s, o.mk);
     else if (s.s === 'none') h += stoppedHTML(s);
     else if (s.s === 'queue') h += '<div class="mw-start"><h2>In line</h2><p class="meta">All ' + max() + ' helper places are in use. This one starts by itself when a place is free. Idle helpers close after about an hour.</p></div>';
+    /* ORCH-3274: in Chat view the asks sit right above the message box; in Terminal view they stay above the screen */
+    else if (!term && s.q && !qOut && !qSide) h += idleHTML(s) + chatHTML(s, false, o.mk).replace('</div><form class="mw-comp"', '</div>' + qHTML(s, o.quiet) + '<form class="mw-comp"');
     else h += (s.q && !qOut && !qSide ? qHTML(s, o.quiet) : '') + idleHTML(s) + (term ? termHTML(s) : chatHTML(s, o.prim && !s.q, o.mk));
     if (s.settle) { h = h.replace('<div class="mw-pmain">', '<div class="mw-pmain pane-settle">'); }
     h += '</div>' + (size === 'sm' || o.noshelf ? '' : shelf(s, o.mk, qSide ? qHTML(s, o.quiet) : '')) + '</div></section>';

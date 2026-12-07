@@ -454,14 +454,14 @@ final class AppModel {
     // MARK: Answer with undo
 
     /// Tap = start the undo window; the answer is sent when it ends.
-    func chooseAnswer(_ q: Question, _ option: String) {
+    func chooseAnswer(_ q: Question, _ option: String, discard: Bool = false) {
         guard answers[q.id] == nil, pendingAnswers[q.id] == nil else { return }
         pendingAnswers[q.id] = option; pendingAnswerAt[q.id] = Date()
         undoTimers[q.id] = Task { [undoDelay] in
             try? await Task.sleep(for: undoDelay)
             guard !Task.isCancelled else { return }
             sendingAnswers.insert(q.id)
-            await answer(q, with: option)
+            await answer(q, with: option, discard: discard)
             sendingAnswers.remove(q.id); pendingAnswers[q.id] = nil; pendingAnswerAt[q.id] = nil; undoTimers[q.id] = nil
         }
     }
@@ -825,7 +825,14 @@ final class AppModel {
     }
     var hasOlderMessages: Bool { messagesNext != nil }
 
-    func answer(_ q: Question, with option: String) async {
+    /// Discard (ORCH-3336): close a question that no longer matters, with the same undo as an answer.
+    func chooseDiscard(_ q: Question) {
+        guard QuestionCardRules.showsDiscard(q) else { return }
+        chooseAnswer(q, QuestionCardRules.discarded, discard: true)
+    }
+
+    func answer(_ q: Question, with option: String, discard: Bool = false) async {
+        if discard && !QuestionCardRules.showsDiscard(q) { return }
         if q.isAllow && !q.message.body.options.contains(option) { return }
         if q.isAllow {
             guard await personCheck.run(PersonCheck.reason) else {
@@ -834,7 +841,7 @@ final class AppModel {
             }
         }
         let me = credentials?.phoneId
-        outbox.enqueueAnswer(question: q, answer: option)
+        outbox.enqueueAnswer(question: q, answer: option, discard: discard)
         markAnswered(q)
         let events = await outbox.flush(using: client)
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result

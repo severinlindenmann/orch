@@ -4,6 +4,7 @@ read and write of a pass simulated. The pass-level tests are the script's 52 tes
 import json
 import subprocess
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -2776,3 +2777,235 @@ def test_failed_deploy_card_retries_are_bounded(tmp_path):
     for _ in range(5):
         rk.deploy_answered(w, {}, "ORCH-79", dep)
     assert dep["ask_attempts"] == 3 and len(w.did) == 3
+
+
+# ORCH-3322: at most one walk set a day; a later cut that day relies on the day's set
+OLDCUT = "a" * 40
+
+
+def day_set(day=None, n=31, sha=OLDCUT):
+    return {"day": day or rk.today(), "n": n, "sha": sha, "walks": started(at=rk.now().isoformat())}
+
+
+def test_the_first_cut_of_the_day_starts_its_walks_and_is_the_days_set(tmp_path):
+    out = go_walks(tmp_path, state={"release": gate()}, open_release={"number": 9031}, prs=pr())
+    assert len([d for d in out["did"] if d.startswith("ticket:")]) == 3
+    wd = out["state"]["walk_day"]
+    assert (wd["day"], wd["n"], wd["sha"]) == (rk.today(), 31, DEV) and set(wd["walks"]) == {
+        "install",
+        "services",
+        "clickthrough",
+    }
+
+
+def test_a_second_cut_the_same_day_gets_no_walks_and_waits_for_the_days_set(tmp_path):
+    st = {"release": gate(n=32), "walk_day": day_set()}
+    out = go_walks(tmp_path, state=st, open_release={"number": 9031}, prs=pr())
+    assert not [d for d in out["did"] if d.startswith("ticket:")]
+    rel = out["state"]["release"]
+    assert rel.get("walks") is None and rel["walks_from"]["n"] == 31
+    assert any("relies on today's walk set, the walks of release 31" in ln for ln in out["lines"])
+    assert "waits for the walks" in out["lines"][-1] and "of release 31" in out["lines"][-1]
+
+
+def test_the_merge_card_names_the_walked_release_it_relies_on(tmp_path):
+    res = {"31": {k: result(commit=OLDCUT[:12]) for k in ("install", "services", "clickthrough")}}
+    st = {"release": gate(n=32), "walk_day": day_set()}
+    w = rk.World(
+        None,
+        cfg(tmp_path, walks=WALKS),
+        {
+            "heads": {"develop": DEV, "main": MAIN, "unreleased": UN3},
+            "last_release": 31,
+            "open_release": {"number": 9031},
+            "prs": pr(),
+            "walk_results": res,
+        },
+        known=KNOWN,
+    )
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert "card:release 32" in w.did and not [d for d in w.did if d.startswith("ticket:")]
+    q = w.asked[0][1]
+    assert q.startswith("Merge release 32 into main? No walks of its own")
+    assert f"release 31 (commit {OLDCUT[:12]})" in q and "install (ORCH-1)" in q
+
+
+def test_a_recut_of_the_days_walked_release_relies_on_its_first_cut(tmp_path):
+    """The same number cut again from a newer develop: the walks of the first cut count, by their commit."""
+    res = {"31": {k: result(commit=OLDCUT[:12]) for k in ("install", "services", "clickthrough")}}
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(), "walk_day": day_set()},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == ["card:release 31", "tend-releases"]
+
+
+def test_a_failed_day_set_holds_the_second_cut_without_a_red_ticket(tmp_path):
+    res = {"31": {"install": result("fail", commit=OLDCUT[:12], line="Factory refuses every order")}}
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(n=32), "walk_day": day_set()},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == []
+    assert "walks itself on the next day" in out["lines"][-1] and "Factory refuses" in out["lines"][-1]
+
+
+def test_on_the_next_day_a_release_whose_set_did_not_pass_walks_itself(tmp_path):
+    res = {"31": {"install": result("fail", commit=OLDCUT[:12])}}
+    old = day_set(day="2020-01-01")
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(n=32, walks_from=old), "walk_day": old},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == [f"ticket:Release 32: {k} walk" for k in ("install", "services", "clickthrough")]
+    rel = out["state"]["release"]
+    assert "walks_from" not in rel and out["state"]["walk_day"]["n"] == 32
+    assert any("did not pass on 2020-01-01" in ln for ln in out["lines"])
+
+
+def test_a_set_that_passed_is_relied_on_after_its_day_too(tmp_path):
+    res = {"31": {k: result(commit=OLDCUT[:12]) for k in ("install", "services", "clickthrough")}}
+    old = day_set(day="2020-01-01")
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(n=32, walks_from=old), "walk_day": old},
+        open_release={"number": 9031},
+        prs=pr(),
+        walk_results=res,
+    )
+    assert out["did"] == ["card:release 32", "tend-releases"]
+
+
+def test_dropping_the_days_walked_release_keeps_its_walks_going(tmp_path):
+    bad = [{"name": "macos", "status": "COMPLETED", "conclusion": "FAILURE"}, ROLLUP_DONE]
+    walks = started(at=rk.now().isoformat())
+    out = go_walks(
+        tmp_path,
+        state={"release": gate(walks=walks)},
+        open_release={"number": 9031},
+        prs=pr(checks=bad),
+        heads={"develop": "e" * 40, "main": MAIN, "unreleased": UN3},
+    )
+    assert out["did"][0] == "close:release 31 PR 9031" and not [d for d in out["did"] if "drop-walk" in d]
+    assert len([d for d in out["did"] if d.startswith("note:")]) == 3
+    assert out["state"]["release"] is None and out["state"]["walk_day"]["sha"] == DEV
+    assert all("release 31 is dropped" in d for d in out["did"] if d.startswith("note:"))
+
+
+def test_a_fix_release_never_touches_the_days_set(tmp_path):
+    st = {"walk_day": day_set()}
+    w = rk.World(None, cfg(tmp_path, walks=WALKS), {}, known=KNOWN)
+    assert rk.start_walks(w, {"n": "31.1", "fix": 7, "sha": DEV}, st) == []
+    assert set(st) == {"walk_day"} and st["walk_day"]["n"] == 31
+
+
+def test_a_release_closed_before_the_day_set_was_kept_still_keeps_todays_walks(tmp_path):
+    """State from before ORCH-3322 (walks, no walk_day) closed by someone: today's walks go on."""
+    walks = started(at=rk.now().isoformat())
+    out = go_walks(tmp_path, state={"release": gate(walks=walks)}, open_release=None, prs=pr("CLOSED"))
+    assert not [d for d in out["did"] if d.startswith("drop-walk")]
+    assert out["state"]["walk_day"]["n"] == 31 and out["state"]["release"] is None
+
+
+# ---- ORCH-3381: release 70 (7 Dec) waited 4 h on "ci pending" although both test runs were green
+
+REL70 = Path(__file__).parent / "fixtures" / "releasekeeper" / "release-70-2026-12-07.json"
+SHA70 = "54e57592e62335b7bfac3525f41e0678d7e78b2e"
+
+
+def release_70():
+    """The run and job lists GitHub gave for release-test/70-54e57592 (recorded): ci's 'route' job still says
+    in_progress, with conclusion success, in a run that completed success."""
+    rec = json.loads(REL70.read_text(encoding="utf-8"))
+    rel = {
+        "n": 70,
+        "sha": SHA70,
+        "phase": "testing",
+        "dispatched_at": "2026-12-07T11:01:00+00:00",
+        "test_branch": "release-test/70-54e57592",
+        "unreleased": UN3,
+    }
+    return rec, rel
+
+
+def test_release_70_recorded_runs_still_show_the_stale_job():
+    rec, _ = release_70()
+    stale = [j for j in rec["jobs"]["47805917327"] if j["status"] != "completed"]
+    assert stale == [{"name": "route", "status": "in_progress", "conclusion": "success"}]
+
+
+def test_release_70_green_test_runs_are_cut_at_once(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-12-07T11:20:00+00:00")  # the first pass after both runs ended
+    rec, rel = release_70()
+    out = go(
+        tmp_path,
+        capsys,
+        heads={"develop": SHA70, "main": MAIN, "unreleased": UN3},
+        state={"release": rel},
+        runs=rec["runs"],
+        jobs=rec["jobs"],
+    )
+    assert "pending" not in " ".join(out["lines"])
+    assert [d.split(":")[0] for d in out["did"]] == ["drop-test-branch", "cut"], out
+    assert out["state"]["release"]["phase"] == "gate"
+
+
+def test_a_job_still_running_without_a_conclusion_keeps_the_run_pending(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-12-07T11:20:00+00:00")
+    rec, rel = release_70()
+    for j in rec["jobs"]["47805917327"]:
+        if j["name"] == "route":
+            j["conclusion"] = ""
+    out = go(tmp_path, capsys, state={"release": rel}, runs=rec["runs"], jobs=rec["jobs"])
+    assert out["did"] == [] and "ci pending, e2e green on 54e57592" in out["lines"][0]
+
+
+def test_a_stale_failed_job_still_makes_the_run_red():
+    w = rk.World(
+        None,
+        cfg(Path("/nonexistent")),
+        {
+            "runs": {"ci.yml": [run(DEV, "workflow_dispatch", rid=7)]},
+            "jobs": {"7": [job("mobile / test", "failure", "in_progress")]},
+        },
+        known=KNOWN,
+    )
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), KNOWN)[0] == "red"
+
+
+def test_a_github_timeout_on_the_test_runs_is_said_never_pending(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-12-07T11:20:00+00:00")
+    rec, rel = release_70()
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": rel},
+        runs=rec["runs"],
+        jobs=rec["jobs"],
+        jobs_fail={"47805917327": "GitHub did not answer in 120 s for the jobs of run 47805917327"},
+    )
+    line = out["lines"][0]
+    assert "did not answer in 120 s" in line and "pending" not in line, line
+    assert out["did"] == [] and out["state"]["release"]["phase"] == "testing"
+    assert out["state"]["release"]["test_branch"] == "release-test/70-54e57592"  # kept, not dropped
+
+
+def test_a_gh_timeout_reading_jobs_becomes_a_timeout_message(tmp_path, monkeypatch):
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+
+    def slow(args):
+        raise subprocess.TimeoutExpired(args, 120)
+
+    monkeypatch.setattr(w, "_gh_json", slow)
+    assert w.jobs(5) is None  # the tolerant readers keep their old answer
+    with pytest.raises(Refused, match="GitHub did not answer in 120 s for the jobs of run 5"):
+        w.jobs(5, strict=True)

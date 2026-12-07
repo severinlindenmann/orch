@@ -42,6 +42,10 @@ module.exports = {
     must(kept.same && kept.connected, 'the edit field was redrawn when the helper added a task: ' + JSON.stringify(kept));
     must(kept.value === 'Order the big tents', 'the typed text was lost in the refresh: ' + JSON.stringify(kept));
     must(kept.focused, 'the edit field lost the keyboard in the refresh');
+    // ORCH-2989: fill() can leave the value selected on the Mac runner. Append deliberately;
+    // keep keyboard.type() so a lost focus still fails instead of a locator restoring it.
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('End');
     await page.keyboard.type(' and chairs');
     // a second change while typing: the helper marks another task done
     orch('check', 'done', tid, 'c1', '--note', 'Square booked.');

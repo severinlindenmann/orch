@@ -49,9 +49,9 @@ jobs:
         if: inputs.w2w
         with:
           enable-cache: true
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
         if: inputs.w2w
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
         if: inputs.w2w
         with:
           workspaces: |
@@ -133,6 +133,13 @@ jobs:
           elif [ -n "$SMOKE" ]; then
             ONLY="-only-testing:OrchMobileTests"
             for c in OnboardingFlowUITests ConversationUITests M1ShellUITests AccessibilityIdUITests; do ONLY="$ONLY -only-testing:OrchMobileUITests/$c"; done
+          elif [ -z "${TEST_RUNNER_ORCH_E2E_CTL:-}" ] && [ -z "${TEST_RUNNER_ORCH_REAL:-}" ]; then
+            # ORCH-3330: the harness-only classes skip every test without their harness, but each still starts the
+            # runner; a runner crash on a busy Mac (load 21) was then blamed on a skipped test (test07, run
+            # 47662716599). Leave them out; they run where their harness is set (W2W above, the real-relay lane).
+            for c in RealRelayE2ETests RealRelayUITests SignedTwoWorkspacesE2ETests W2WPhoneE2ETests; do
+              ONLY="$ONLY -skip-testing:OrchMobileUITests/$c"
+            done
           fi
           echo "UI tests: ${ONLY:-all (full suite)}"
           # ORCH-2599: the full suite also writes the draft A pictures (DraftAUITests.testShots) for the pull request

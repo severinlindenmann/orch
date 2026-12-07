@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 import pytest
 
@@ -23,6 +24,18 @@ def _no_stored_keys(monkeypatch):
     from orch import phone_results
 
     monkeypatch.setattr(phone_results, "value_hider", lambda root: _NoKeys())
+
+
+@pytest.fixture(autouse=True)
+def _lessons_installed(monkeypatch):
+    """ORCH-3365: the Chat's lesson note comes from the Lessons add-on's manifest (chat_notes)."""
+    from pathlib import Path
+
+    from orch import addons, session_steps
+
+    lessons = Path(__file__).resolve().parents[2] / "lessons"
+    monkeypatch.setattr(addons, "discover", lambda: {"lessons": addons.folder_manifest(lessons)})
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
 
 
 def _ticket(sessions):
@@ -344,3 +357,65 @@ def test_show_all_of_a_very_long_answer_is_cut_and_says_so(tmp_path, monkeypatch
     assert got["found"] and token not in got["text"] and "line 0 " in got["text"]
     assert "line 899" not in got["text"] and got["text"].endswith(sessiontalk.TOO_LONG)
     assert sessiontalk.SHOW_MAX == __import__("orch.phone_view").phone_view.TEXT_CUT
+
+
+def test_a_step_note_reaches_the_chat_with_secrets_hidden(tmp_path, monkeypatch):
+    """ORCH-3275: the Chat's own widgets read the step's note; its texts are scrubbed like the rest."""
+    token = "ghp_" + "a1B2c3D4e5" * 4
+    d = _steps_session(
+        tmp_path,
+        monkeypatch,
+        [
+            _use("c1", f'orch lessons add "use {token} for the shop"'),
+            _res("c1", "Saved."),
+            _use("c2", "orch ticket summary t_abcdef x"),
+            _res("c2", "Refused: A summary is at most 200 characters."),
+            _say("Done."),
+        ],
+    )
+    assert token not in json.dumps(d)
+    (a,) = d["turns"]
+    assert a["steps"][0]["note"] == {
+        "kind": "lesson",
+        "text": "[hidden]",
+    }  # hidden in its source: left out whole
+    assert a["steps"][1]["note"] == {"kind": "refused", "why": "A summary is at most 200 characters."}
+
+
+def test_a_note_text_is_left_out_when_its_whole_source_held_a_secret(tmp_path, monkeypatch):
+    """A scrub that needs the words around a key (a label before it) runs on the whole command or line the
+    note was taken from; when it hid anything there, the note's texts go as [hidden], never cut out raw."""
+
+    class Hide:  # hides the word only next to its label, as a context-dependent scrub does
+        def hide_text(self, s):
+            return re.sub(r'add "plumtree9', 'add "[hidden]', s)
+
+    from orch import phone_results
+
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: Hide())
+    d = _steps_session(
+        tmp_path,
+        monkeypatch,
+        [_use("c1", 'orch lessons add "plumtree9 opens the shop"'), _res("c1", "Saved."), _say("Done.")],
+    )
+    assert "plumtree9" not in json.dumps(d)
+    (a,) = d["turns"]
+    assert a["steps"][0]["note"] == {"kind": "lesson", "text": "[hidden]"}
+
+
+def test_a_pushed_branch_is_hidden_when_the_push_output_held_a_secret(tmp_path, monkeypatch):
+    """The branch of a push note is cut from git's output: a scrub that needs the words around it reads the output."""
+
+    class Hide:
+        def hide_text(self, s):
+            return re.sub(r"token-for plumtree9", "token-for [hidden]", s)
+
+    from orch import phone_results
+
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: Hide())
+    out = "remote: token-for plumtree9\nTo github.com:a/b.git\n * [new branch]      plumtree9 -> plumtree9"
+    d = _steps_session(
+        tmp_path, monkeypatch, [_use("c1", "git push -u origin HEAD"), _res("c1", out), _say("Done.")]
+    )
+    (a,) = d["turns"]
+    assert a["steps"][0]["note"] == {"kind": "push", "branch": "[hidden]", "new": True}

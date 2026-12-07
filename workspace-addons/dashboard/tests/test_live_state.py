@@ -241,6 +241,31 @@ def test_index_rows_are_kept_until_a_ticket_file_changes(tmp_path, monkeypatch):
     assert data._index_rows(tmp_path)[0]["status"] == "done" and len(reads) == 3
 
 
+def test_index_rows_are_not_kept_while_a_ticket_file_could_not_be_opened(tmp_path, monkeypatch):
+    """ORCH-3362: the first build after init on Windows could not open the new ticket file (held for a moment).
+    Its look does not change once it can be read, so rows kept then listed "No tickets yet" until a page write."""
+    import sys
+    import types
+
+    held = {"t_aaaaaa"}
+
+    def rows(root, include_hidden=False):
+        return [{"id": f.stem, "status": "open"} for f in (root / ".orch" / "tickets").glob("t_*.json")
+                if f.stem not in held]  # fmt: skip
+
+    mod = types.ModuleType("orch.ticketindex")
+    mod.rows, mod.unread = rows, lambda root: sorted(held)
+    monkeypatch.setitem(sys.modules, "orch.ticketindex", mod)
+    import orch
+
+    monkeypatch.setattr(orch, "ticketindex", mod, raising=False)
+    monkeypatch.setattr(data, "_ROWS", {})
+    _write(tmp_path, "t_aaaaaa", "open", 0)
+    assert data._index_rows(tmp_path) == []
+    held.clear()  # free again; the file did not change
+    assert [r["id"] for r in data._index_rows(tmp_path)] == ["t_aaaaaa"]
+
+
 def test_read_ticket_takes_the_parts_from_its_live_row(tmp_path, monkeypatch):
     """A ticket in the live state: its row there already counts every part, so no ticket file scan per page."""
     _write(tmp_path, "t_epic01", "active", 1)
@@ -291,3 +316,14 @@ def test_the_ticket_list_warms_after_the_first_state(monkeypatch):
     server.warm(Srv())
     assert done.wait(5)
     assert order == ["state", "tickets"]
+
+
+def test_an_answered_run_card_keeps_only_how_it_ran():
+    """ORCH-3274: the chat's one line ("You ran it once · exit 0") needs the exit code, never the command or output."""
+    q = {"id": "q1", "text": "Run it?", "answer": "I ran it", "answered_by": "human:pat", "answered_at": "2026-12-06T09:36:00+00:00",
+         "card": {"kind": "run", "run": {"command": "sh tools/hello.sh", "class": "copy"}},
+         "decision": {"ran": {"exit": 0, "once": True, "output": "hello", "digest": "d"}}}  # fmt: skip
+    row = data.slim_row({"id": "t_abcdef", "questions": [q], "history": [], "checklist": []})
+    kept = row["questions"][0]
+    assert kept["card"] == {"kind": "run"} and kept["decision"] == {"ran": {"exit": 0, "once": True}}
+    assert "sh tools/hello.sh" not in json.dumps(kept) and "hello" not in json.dumps(kept["decision"])

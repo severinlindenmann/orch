@@ -194,3 +194,68 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .activity-failname{font-family:var(--font-mono);font-size:var(--fs-meta)}
 .activity-more-count{padding:var(--s2) 0 0}
 @media (max-width:600px){.result-row{flex-wrap:wrap}.result-row-acts{width:100%;justify-content:flex-end}.result-thumb{width:152px}.result-thumb img{height:96px}.activity-more{padding-left:var(--s2)}}
+
+/* ORCH-3275: the Chat's own widgets (UI.saidNo, UI.plan, UI.prCard, UI.ticketChip, UI.handover, UI.review,
+   UI.compare, UI.forYou, UI.service). One object, one card; answered or quiet things stay one line. */
+.chat-note{display:flex;gap:var(--s2);align-items:start;padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface);font-size:var(--fs-meta)}
+.chat-note>.ic{flex:none;margin-top:2px;color:var(--text-muted)}
+.chat-note-body{display:grid;flex:1;gap:var(--space-0);min-width:0}
+.chat-note-line{margin:0;overflow-wrap:anywhere}
+.chat-note-line code{font-family:var(--font-mono);font-size:var(--fs-meta);padding:0 var(--s1);border-radius:var(--r1);background:var(--surface-2)}
+.chat-note p.meta{margin:0}
+.chat-note[data-kind=refused]{border-color:var(--warning-soft)}
+.chat-note[data-kind=refused]>.ic{color:var(--warning)}
+.chat-note .chip{vertical-align:baseline}
+.activity-cost{display:flex;gap:var(--s2);align-items:center;margin:var(--s2) 0 0;padding-left:var(--s1)}
+.chat-plan{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
+.chat-plan-head{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.chat-plan-head>.ic{color:var(--text-muted)}
+.chat-plan-when{margin-left:auto}
+.chat-plan-list{display:grid;gap:var(--s1);margin:0;padding:0;list-style:none}
+.chat-plan-step{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;min-height:28px;font-size:var(--fs-meta)}
+.chat-plan-mark{display:inline-grid;place-items:center;flex:none;width:16px;height:16px;border:1px solid var(--border-strong);border-radius:var(--r1);font-size:11px;line-height:1}
+.chat-plan-step[data-state=done] .chat-plan-mark{border-color:var(--done);color:var(--done)}
+.chat-plan-step[data-state=wont] .chat-plan-text{color:var(--text-muted);text-decoration:line-through}
+.chat-plan-step .spinner{width:16px;height:16px;flex:none}
+.chat-plan-text{flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}
+.chat-plan-chips{display:flex;flex-wrap:wrap;gap:var(--s1)}
+.chat-pr{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
+.chat-pr[data-state=failed]{border-color:var(--danger-soft)}
+.chat-pr-head{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;min-width:0}
+.chat-pr-head>.ic{color:var(--text-muted)}
+.chat-pr-name{font-weight:600}
+.chat-pr-title{flex:1 1 10rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-pr-acts{display:flex;gap:var(--s1);margin-left:auto}
+.chat-pr-rows{display:grid;gap:var(--s1)}
+.chat-pr-row{display:grid;grid-template-columns:6rem 1fr;gap:var(--s2);align-items:start;font-size:var(--fs-meta)}
+.chat-pr-value{display:inline-flex;gap:var(--s1);align-items:center}
+.chat-pr-value .spinner{width:12px;height:12px}
+.chat-pr-failed{grid-column:2;display:grid;gap:var(--space-0);margin:0;padding:0;list-style:none;font-family:var(--font-mono)}
+.chat-review{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
+.chat-review-head{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.chat-review-head>.ic{color:var(--text-muted)}
+.chat-review-list{display:grid;gap:var(--s2);margin:0;padding:0;list-style:none}
+.chat-review-item{display:flex;gap:var(--s2);align-items:baseline;font-size:var(--fs-meta);overflow-wrap:anywhere}
+.chat-review-item .badge{flex:none;min-width:4.5rem;justify-content:center}
+.chat-review-fixed>summary{cursor:pointer;min-height:var(--touch);display:flex;align-items:center}
+.chat-compare{display:grid;gap:var(--s2);margin:0;padding:var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
+.chat-compare-head{display:flex;gap:var(--s2);align-items:center}
+.chat-compare-head>.ic{color:var(--text-muted)}
+.chat-compare-stage{display:grid;gap:var(--s2)}
+.chat-compare-pair{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2)}
+.chat-compare-pair img,.chat-compare-one{display:block;width:100%;height:auto}
+.chat-compare-one{border:1px solid var(--border);border-radius:var(--r1)}
+.chat-compare-before{position:absolute;inset:0;height:100%;object-fit:cover;object-position:left top;clip-path:inset(0 calc(100% - var(--cut,50%)) 0 0)}
+.chat-compare-pair:after{content:'';position:absolute;top:0;bottom:0;left:var(--cut,50%);width:2px;background:var(--brand);pointer-events:none}
+.chat-compare-labels{position:absolute;inset:var(--s2) var(--s2) auto;display:flex;justify-content:space-between;pointer-events:none}
+.chat-compare-range{width:100%;min-height:var(--touch);accent-color:var(--brand)}
+.chat-foryou{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--warning-soft);border-radius:var(--r1);background:var(--surface)}
+.chat-foryou-head{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center}
+.chat-foryou p.chat-foryou-text{font-size:var(--fs-meta)}
+.chat-foryou-acts,.chat-service-acts{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.chat-service{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--danger-soft);border-radius:var(--r1);background:var(--surface)}
+.chat-service-head{display:flex;gap:var(--s2);align-items:center}
+.chat-service-head>.ic{color:var(--danger)}
+@media (prefers-reduced-motion:reduce){.chat-compare-pair:after{transition:none}}
+/* a widget's own lines are no chat bubbles (the chat draws a bubble for every p of a message) */
+.chat-note p.chat-note-line,.chat-note p.meta,.chat-foryou p.chat-foryou-text,.chat-service p.chat-service-why,.activity p.activity-cost{margin:0;padding:0;border-radius:0;background:none;white-space:normal}
