@@ -139,7 +139,7 @@
     const ms = opts.startingMs || STARTING_MS;
     const on = new Map(); /* ticket -> {timer, sent} */
     const subs = [];
-    const tell = (ticket, state, text, rest) => subs.forEach(f => f(Object.assign({ticket, state, text: text || ''}, rest ? {rest} : {})));
+    const tell = (ticket, state, text, rest, more) => subs.forEach(f => f(Object.assign({ticket, state, text: text || ''}, rest ? {rest} : {}, more || {})));
     function end(ticket) {
       const s = on.get(ticket);
       if (!s) return false;
@@ -173,7 +173,8 @@
       end(ticket);
       if (queued(r.text)) tell(ticket, 'queued', r.text);
       else if (busy(r.text)) tell(ticket, 'quiet', r.text);
-      else tell(ticket, 'failed', r.text || 'Could not start the helper.', ops.slice(done)); /* rest: what Try again sends (ORCH-1362) */
+      /* rest: what Try again sends (ORCH-1362); held: another session holds the ticket, the page offers Take over (ORCH-3412) */
+      else tell(ticket, 'failed', r.text || 'Could not start the helper.', ops.slice(done), r.held ? {held: r.held} : null);
       return r;
     }
     /* The page saw the ticket's helper (state.runs): it runs, so Starting ends. */
@@ -187,6 +188,17 @@
     };
   }
 
-  return {MODELS, KEEP, STARTING_MS, places, placesText, placesShort, inLine, tools, model, freshOps, sessionRow, sessions, last, main, why,
+  /* ORCH-3412: the words of a start refused because another session holds the ticket, without the command line the
+     server adds for the terminal; quiet (holders.QUIET_MINUTES) says it may be a session left open. */
+  function heldText(text, held) {
+    const t = String(text || '').split(/\.\s+Tell that session/)[0].trim().replace(/([^.!?])$/, '$1.');
+    const mins = Math.max(0, Number(held && held.quiet_minutes) || 0);
+    return t + (held && held.quiet ? ' Nothing new from it for ' + mins + ' min: it may be closed or left open. Take over to start a helper here.'
+      : ' Take over to start a helper here instead.');
+  }
+  /* The same steps with the start taking the ticket over (orch run start --take-over). */
+  const takeOverOps = ops => (ops || []).map(([op, a]) => op === 'run.start' ? [op, Object.assign({}, a, {take_over: true})] : [op, a]);
+
+  return {heldText, takeOverOps, MODELS, KEEP, STARTING_MS, places, placesText, placesShort, inLine, tools, model, freshOps, sessionRow, sessions, last, main, why,
     queued, busy, starter};
 });

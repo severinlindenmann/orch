@@ -2004,23 +2004,32 @@ def _ask_addons(
     return name, out.get("model"), out.get("model_by")
 
 
-def refuse_if_held(root: Path, tid: str, take_over: bool = False) -> None:
+def refuse_if_held(root: Path, tid: str, take_over: bool = False) -> str | None:
     """ORCH-2510: an agent session outside orch's runs works this ticket (holders.py): no helper starts next
     to it (Start on the dashboard, automation, an answer that wakes the helper), unless the start says to take
-    it over. orch's own run on the ticket is not this: a start then gives that run the message."""
+    it over. orch's own run on the ticket is not this: a start then gives that run the message.
+    ORCH-3412: the refusal carries `extra["held"]` (holders.held: who, last write, quiet) so a page can offer
+    Take over; a session whose process is gone no longer holds the ticket, and the start gets one line saying
+    it ended (returned, for the start's notes) and its note is dropped."""
+    gone = holders.ended(root, tid)
+    if gone is not None:
+        holders.forget(root, tid)
+        return holders.ended_line(gone) + "; the helper starts."
     if take_over:
-        return
+        return None
     cur = read(root, tid)
     if cur and state(cur) == "alive":
-        return
+        return None
     h = holders.holder(root, tid)
     if h is None:
-        return
+        return None
     ref = _ref(tickets.load(root, tid), tid)
-    raise Refused(
+    e = Refused(
         f"No helper started: {holders.line(h)}. Tell that session, or start a helper anyway: "
         f"orch run start {ref} --take-over"
     )
+    e.extra = {"held": holders.held(h)}
+    raise e
 
 
 def _helper_at_work(root: Path, tid: str, take_over: bool) -> bool:
@@ -2110,7 +2119,7 @@ def start(
         raise Refused(f"No helper started: {why}. Someone who may start work can start it.")
     # R8.6: paused, or over the daily cap, for an automatic start; counted below once it really began (#1293)
     brake.check_start(root, tid, by, count=False)
-    refuse_if_held(root, tid, take_over)  # ORCH-2510: never a second helper next to a live outside session
+    gone = refuse_if_held(root, tid, take_over)  # ORCH-2510: no second helper next to a live outside session
     if by != runs_live.AUTOMATION_BY:  # an explicit start (any caller) ends a person's stop hold
         runs_live.clear_held(root, tid)
     worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run; never waits, never raises
@@ -2119,7 +2128,7 @@ def start(
     health.soon(root)  # ORCH-44: tool logins checked again in the background when the result is stale
     name = agent or adapters.chosen(root)
     adapters.load(name, root)  # refuses a name nobody knows
-    notes = []
+    notes = [gone] if gone else []  # ORCH-3412: the earlier outside session has ended
     model_hint = hint_by = None
     # only a real new start is asked about: a helper already at work gets the message, nothing is re-routed;
     # an API key start (keystart) or a prepare run is not re-routed either
@@ -2210,6 +2219,8 @@ def start(
             start=runs_live.again("live", agent, fresh, allow),
         )
         r["notes"] = notes + r.get("notes", []) + ([notice] if notice else [])
+        if gone:
+            r["holder_ended"] = gone  # ORCH-3412: the page says it next to "The helper starts"
         if not r.get("pending"):
             note_model()
         brake.count_start(root, tid, by)
@@ -2329,6 +2340,7 @@ def start(
         "run": rec["run"],
         "log": log_rel,
         "notes": notes,
+        **({"holder_ended": gone} if gone else {}),
     }
 
 

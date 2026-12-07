@@ -2399,7 +2399,26 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if not msg:
         msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
     conflict = isinstance(out, dict) and "revision" in out and "changed_by" in out
+    if op == "run.start" and isinstance(out, dict) and (held := held_answer(out.get("held"))):
+        return 422, str(msg)[:500], {"held": held}  # ORCH-3412: the page offers Take over
     return (409 if conflict else 422), str(msg)[:500], out if conflict else None
+
+
+def held_answer(h) -> dict | None:
+    """ORCH-3412: the few plain facts of a start refused because another session holds the ticket (core
+    holders.held), cleaned for the page: who, last write (unix seconds), minutes quiet, quiet or not."""
+    if not isinstance(h, dict):
+        return None
+    try:
+        at, mins = float(h.get("at") or 0), int(h.get("quiet_minutes") or 0)
+    except (TypeError, ValueError):
+        return None
+    return {
+        "by": str(h.get("by") or "")[:60],
+        "at": at,
+        "quiet_minutes": max(0, mins),
+        "quiet": h.get("quiet") is True,
+    }
 
 
 # Add-on verbs that only read (ORCH-413). The page reads them with GET /api/addon-read under the same rights as

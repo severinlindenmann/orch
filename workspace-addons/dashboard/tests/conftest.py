@@ -146,7 +146,7 @@ sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
 @pytest.fixture
 def act_orch(tmp_path):
     """A fake `orch` that records its argv (one JSON line per call in calls.jsonl) and answers per mode.txt:
-    ok | conflict | refuse."""
+    ok | conflict | refuse | held | ended."""
     d = tmp_path / "actorch"
     d.mkdir()
     (d / "mode.txt").write_text("ok")
@@ -165,6 +165,14 @@ if mode == "conflict":
                        "current": "x"}}))
     sys.stderr.write("Refused: Title was changed by agent:claude at 10:00.\\n")
     sys.exit(2)
+if mode == "held":  # ORCH-3412: another session holds the ticket (core runs.refuse_if_held)
+    print(json.dumps({{"error": "No helper started: agent:claude works on this ticket in its own session (last write 19:46, 85 min ago).",
+                       "held": {{"by": "agent:claude", "at": 1765136760.0, "quiet_minutes": 85, "quiet": True}}}}))
+    sys.stderr.write("No helper started: agent:claude works on this ticket.\\n")
+    sys.exit(2)
+if mode == "ended" and a[:2] == ["run", "start"]:
+    print(json.dumps({{"ok": True, "run": "r_abc12345", "holder_ended": "The earlier session of agent:claude on this ticket has ended (last write 19:46, 85 min ago); the helper starts."}}))
+    sys.exit(0)
 if mode == "refuse":
     print(json.dumps({{"error": "Nope, not allowed."}}))
     sys.stderr.write("Refused: Nope, not allowed.\\n")

@@ -210,10 +210,58 @@ def forget(root: Path, tid: str) -> None:
         _write(root, data)
 
 
-def line(h: dict) -> str:
-    """One plain line: who holds the ticket and since when."""
-    at = time.strftime("%H:%M", time.localtime(float(h.get("at") or 0)))
-    return f"{h.get('by')} works on this ticket in its own session (last write {at})"
+QUIET_MINUTES = 30  # a holder quiet this long may be a session left open: the page offers Take over first
+
+
+def _ago(at: float, now: float) -> str:
+    m = max(0, int((now - at) // 60))
+    if m < 1:
+        return "just now"
+    if m < 120:
+        return f"{m} min ago"
+    return f"{m // 60} h {m % 60} min ago" if m % 60 else f"{m // 60} h ago"
+
+
+def line(h: dict, now: float | None = None) -> str:
+    """One plain line: who holds the ticket and how old its last write is."""
+    at = float(h.get("at") or 0)
+    now = time.time() if now is None else now
+    hm = time.strftime("%H:%M", time.localtime(at))
+    return f"{h.get('by')} works on this ticket in its own session (last write {hm}, {_ago(at, now)})"
+
+
+def held(h: dict, now: float | None = None) -> dict:
+    """ORCH-3412: what a page needs to offer Take over on a refused start: who, the last write (unix
+    seconds), how many minutes ago, and whether that is long enough to call the session quiet."""
+    at = float(h.get("at") or 0)
+    now = time.time() if now is None else now
+    quiet = max(0, int((now - at) // 60))
+    return {"by": str(h.get("by") or ""), "at": at, "quiet_minutes": quiet, "quiet": quiet >= QUIET_MINUTES}
+
+
+def ended(root: Path, tid: str, now: float | None = None) -> dict | None:
+    """ORCH-3412: the note of a session that wrote on tid in the last HOLD_SECONDS but whose process is gone
+    (closed, crashed, the computer slept it away): {"by", "tool", "at"}, else None. holder() already lets a
+    start go on then; this is so the start can say so."""
+    note = _read(root).get(tid)
+    if not note:
+        return None
+    now = time.time() if now is None else now
+    try:
+        if now - float(note.get("at") or 0) > HOLD_SECONDS:
+            return None
+    except (TypeError, ValueError):
+        return None
+    if _alive(note):
+        return None
+    return {k: note.get(k) for k in ("by", "tool", "at")}
+
+
+def ended_line(h: dict, now: float | None = None) -> str:
+    at = float(h.get("at") or 0)
+    now = time.time() if now is None else now
+    hm = time.strftime("%H:%M", time.localtime(at))
+    return f"The earlier session of {h.get('by')} on this ticket has ended (last write {hm}, {_ago(at, now)})"
 
 
 # ---------------------------------------------------------------- the same step on a parent or sub-ticket
