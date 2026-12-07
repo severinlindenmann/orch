@@ -1,5 +1,5 @@
-"""ORCH-3405 (R1.3): a folder with no git hears nothing about git from `orch init`, and Settings learns that no
-working copies can be made there (helpers then work in the folder itself)."""
+"""ORCH-3405 (R1.3): a folder with no git hears nothing about git from `orch init`, and Settings learns
+that no working copies can be made there (helpers then work in the folder itself)."""
 
 import os
 import subprocess
