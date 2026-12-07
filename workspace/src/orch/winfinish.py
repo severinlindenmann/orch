@@ -779,9 +779,9 @@ def _popen(argv: list[str], **kw) -> int:
 
 @contextlib.contextmanager
 def replacing(home: Path, why: str = ""):
-    """POSIX in-place reinstall: same PID marker and RESULT-before-release as Windows. `why`: what asked for it
-    and in which workspace, on the RESULT line (a walk's install guard tells the person's own update from a
-    test that reached the real install by it: ORCH-3177)."""
+    """POSIX in-place reinstall: same PID marker and RESULT-before-release as Windows. `why`: what asked for
+    it and in which workspace, on the RESULT line (a walk's install guard tells the person's own update from
+    a test that reached the real install by it: ORCH-3177)."""
     home.mkdir(parents=True, exist_ok=True)
     mark = marker_path(home)
     if updating(home):
