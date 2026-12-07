@@ -591,9 +591,19 @@ def _index_rows(root: Path) -> list[dict] | None:
     if not isinstance(rows, list):
         return None
     rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)]
-    if look is not None:
+    if look is not None and not _unread(ticketindex, root):
         _ROWS[str(root)] = (look, [dict(r) for r in rows])
     return rows
+
+
+def _unread(ticketindex, root: Path) -> bool:
+    """A ticket file could not be opened just now (Windows holds a new file for a moment): its row is missing
+    and the file's look does not change when it can be read again, so these rows are not kept (ORCH-3362: the
+    first page listed "No tickets yet" until a page write). An older core without unread(): never."""
+    try:
+        return bool(getattr(ticketindex, "unread", lambda r: [])(root))
+    except Exception:  # noqa: BLE001 - when unsure, keep nothing: the next call reads the index again
+        return True
 
 
 def _when(value) -> float:
@@ -774,6 +784,22 @@ PAGE_ONLY = ("refs", "art")
 ANSWER_KEEP = {"id", "text", "answer", "answered_by", "via", "at", "asked_at", "answered_at", "kind", "check"}
 
 
+def _answered_row(q: dict) -> dict:
+    """An answered question in the live state: ANSWER_KEEP, and for a run card only how it ran (ORCH-3274: the chat's
+    one line says "You ran it once · exit 0"), never its command, output or card."""
+    row = {k: v for k, v in q.items() if k in ANSWER_KEEP}
+    card = q.get("card") if isinstance(q.get("card"), dict) else None
+    if card and card.get("kind") == "run":
+        row["card"] = {"kind": "run"}
+        ran = (q.get("decision") or {}).get("ran") if isinstance(q.get("decision"), dict) else None
+        if isinstance(ran, dict):
+            exit_ = ran.get("exit")
+            row["decision"] = {
+                "ran": {"exit": exit_ if type(exit_) is int else None, "once": ran.get("once") is True}
+            }
+    return row
+
+
 def slim_row(t: dict) -> dict:
     """A ticket as a live-state row: the last HISTORY_TAIL history lines (and the line that marked it done, and
     the lines shown in Chat), the last EVIDENCE_TAIL proofs per task, answered questions without their card,
@@ -804,10 +830,7 @@ def slim_row(t: dict) -> dict:
         cut_answers
     ):  # an answered question: what was answered, by whom (the card and its digest are the page's)
         out["questions"] = [
-            {k: v for k, v in q.items() if k in ANSWER_KEEP}
-            if isinstance(q, dict) and q.get("answer") is not None
-            else q
-            for q in questions
+            _answered_row(q) if isinstance(q, dict) and q.get("answer") is not None else q for q in questions
         ]
     out["history"] = [e for i, e in enumerate(history) if i in keep]
     out["history_more"] = len(history) - len(out["history"])

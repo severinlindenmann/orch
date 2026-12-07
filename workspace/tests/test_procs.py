@@ -1,10 +1,18 @@
 import signal
 import subprocess
+import sys
 from unittest.mock import Mock
 
 import pytest
 
 from orch import procs
+
+
+@pytest.fixture(autouse=True)
+def _no_real_terminate(monkeypatch):
+    """The tests below fake Windows: TerminateProcess is refused unless a test says otherwise, so a pid of a
+    test (4242, 10) is never really ended on a Windows CI runner."""
+    monkeypatch.setattr(procs, "_win_terminate", lambda pid: False)
 
 
 @pytest.mark.parametrize("platform", ["win32", "linux"])
@@ -216,3 +224,57 @@ def test_launcher_children_are_none_off_windows_and_when_the_process_list_fails(
         lambda: [(1234, 1, "python.exe"), (99, 1234, "python.exe"), (7, 1234, "git.exe")],
     )
     assert procs._launcher_children(1234) == [99]
+
+
+def test_windows_stop_uses_terminateprocess_and_never_needs_taskkill(monkeypatch):
+    """ORCH-3361: over SSH a standard user gets "Access denied" from taskkill (it needs WMI);
+    TerminateProcess on the verified pid works there, so taskkill is not run at all."""
+    ended = []
+    monkeypatch.setattr(procs.sys, "platform", "win32")
+    monkeypatch.setattr(procs, "_win_terminate", lambda pid: ended.append(pid) or True)
+    run = Mock(side_effect=subprocess.CalledProcessError(1, "taskkill", stderr=b"ERROR: Access denied"))
+    monkeypatch.setattr(procs, "_run", run)
+    monkeypatch.setattr(procs, "_win_processes", lambda: [(10, 1, "python.exe"), (11, 10, "python.exe")])
+    assert procs.stop_tree(10, verified=lambda: True)
+    assert ended == [11, 10]
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("refused", [False, AttributeError("no WinDLL")])
+def test_windows_stop_falls_back_to_taskkill_when_terminate_is_refused(monkeypatch, refused):
+    killed = []
+    monkeypatch.setattr(procs.sys, "platform", "win32")
+
+    def terminate(pid):
+        if isinstance(refused, Exception):
+            raise refused
+        return refused
+
+    monkeypatch.setattr(procs, "_win_terminate", terminate)
+    monkeypatch.setattr(procs, "_run", lambda argv, **kw: killed.append(argv[2]))
+    monkeypatch.setattr(procs, "_win_processes", lambda: [(10, 1, "python.exe")])
+    assert procs.stop_tree(10, verified=lambda: True)
+    assert killed == ["10"]
+
+
+def test_windows_stop_fails_when_terminate_and_taskkill_are_both_refused(monkeypatch):
+    monkeypatch.setattr(procs.sys, "platform", "win32")
+    monkeypatch.setattr(
+        procs, "_run", Mock(side_effect=subprocess.CalledProcessError(1, "taskkill", stderr=b"Access denied"))
+    )
+    monkeypatch.setattr(procs, "_win_processes", lambda: [(10, 1, "python.exe")])
+    with pytest.raises(RuntimeError, match="could not be stopped"):
+        procs.stop_tree(10, verified=lambda: True)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="TerminateProcess is Windows only")
+def test_win_terminate_ends_a_real_process_and_a_gone_pid_counts_as_ended(monkeypatch):
+    monkeypatch.undo()  # the real TerminateProcess
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        assert procs._win_terminate(p.pid) is True
+        assert p.wait(timeout=10) == 1
+        assert procs._win_terminate(p.pid) is True  # gone now
+    finally:
+        if p.poll() is None:
+            p.kill()

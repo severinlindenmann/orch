@@ -417,8 +417,9 @@ def _run(args, root: Path) -> int:
     elif args.cmd == "stop":
         try:
             res = service.stop(root)
-        except RuntimeError as e:
-            res = str(e)
+        except RuntimeError as e:  # it is ours and still runs: orch stop keeps its record (ORCH-3361)
+            out({"stopped": False, "error": str(e)}, str(e))
+            return 1
         if res in ("stopped", "not running"):
             out(
                 {"stopped": res == "stopped"},

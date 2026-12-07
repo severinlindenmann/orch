@@ -43,6 +43,8 @@
   var S = [
     { k: 'ORCH-238', t: 'Add files and notes to a ticket', kind: 'ticket', s: 'wait', tool: 't1', up: 64, step: [3, 5], now: 'Waits for your answer.', qn: 4,
       q: { t: 'Keep the old file name when the same file is added twice?', why: 'The helper suggests keeping it: links people already shared keep working.', a: ['Keep the old name', 'Use the new name'] },
+      /* ORCH-3274: a second open ask, pinned under the newest one: a run card with a script orch did not check (Run once) */
+      more: [{ t: 'Run the check of the upload page?', run: 'sh tools/check-upload.sh' }],
       lines: ['⏺ Bash(node --test tests/attach.test.js)', '  ⎿ ✔ adds a picture to a ticket (38 ms)', '  ⎿ ✔ adds a note below the files (12 ms)', '⏺ The upload works. One thing only you can decide:', '  Keep the old file name when the same file is added twice?', '  1. Keep the old name (suggested)', '  2. Use the new name', '  Waiting for your answer…'],
       chat: [['e', 'Step 2 done: files can be dropped on a ticket', '14:21'], ['h', '## Preview ready\n\n- **Open** https://example.org/preview\n- Check the upload.\n\n`orch services list`', '14:38', 0, 0], ['h', 'To run the upload checks yourself:', '14:40', 0, 0, [], 'node --test tests/attach.test.js'], ['h', 'One thing I need from you before I go on: when the same file is added twice, should the old name stay?', '14:52', 1]],
       files: [['img', 'ticket-files.png', 'Picture · 14:36'], ['table', 'upload-sizes.csv', 'Table · 3 rows', [['Picture', '2.1 MB'], ['Page', '48 KB'], ['Table', '12 KB']]]] },
@@ -308,7 +310,11 @@
   function qHTML(s, quiet) {
     /* ORCH-2197 (owner pick C a): a helper that waits for an OK on its screen: the OK card, the command shown, in Chat and Terminal view */
     if (s.q.ok) return '<div class="mw-q" role="group" aria-label="Your OK for the helper"><p class="mw-qt live-ok-t">' + esc(s.q.t) + '</p><p class="meta">' + esc(s.q.why) + '</p><pre class="code-block live-ok-cmd" tabindex="0" aria-label="The command">' + esc(s.q.cmd) + '</pre><div class="mw-ans">' + btn('btn primary', 'answer', esc(s.q.a[0]), { 'data-k': s.k, 'data-a': 0 }) + btn('btn outline', 'answer', esc(s.q.a[1]), { 'data-k': s.k, 'data-a': 1 }) + (st.term ? '' : btn('btn ghost', 'view', 'Open terminal', { 'data-v': 'term' })) + '</div></div>';
-    return '<div class="mw-q" role="group" aria-label="Question from the helper"><p class="mw-qt">' + esc(s.q.t) + '</p><p class="meta">' + esc(s.q.why) + '</p><div class="mw-ans">' + btn('btn ' + (quiet ? 'outline' : 'primary'), 'answer', esc(s.q.a[0]), { 'data-k': s.k, 'data-a': 0 }) + btn('btn outline', 'answer', esc(s.q.a[1]), { 'data-k': s.k, 'data-a': 1 }) + '</div></div>';
+    var one = '<div class="mw-q live-pin" role="group" aria-label="Question from the helper"><p class="mw-qt">' + esc(s.q.t) + '</p><p class="meta">' + esc(s.q.why) + '</p><div class="mw-ans">' + btn('btn ' + (quiet ? 'outline' : 'primary'), 'answer', esc(s.q.a[0]), { 'data-k': s.k, 'data-a': 0 }) + btn('btn outline', 'answer', esc(s.q.a[1]), { 'data-k': s.k, 'data-a': 1 }) + '</div></div>';
+    /* ORCH-3274 (owner's mix of ORCH-3254 q3): every open ask pinned above the message box, newest on top; a run card for a
+       command orch did not check gets Run once (its output then shows in the chat; the card shrinks to one line) */
+    var more = (s.more || []).map(function (m) { return '<div class="mw-q live-pin" role="group" aria-label="Run card"><p class="mw-qt">' + esc(m.t) + '</p><div class="cmd-copy-row"><code class="cmd-copy-text">' + esc(m.run) + '</code>' + btn('btn outline sm', 'copy', 'Copy') + btn('btn outline sm', 'once', 'Run once', { 'data-k': s.k }) + '</div><p class="meta">orch did not check this command. Read it first: Run once runs it here, with your account’s rights.</p></div>'; }).join('');
+    return '<div class="live-ask mw-pins">' + one + more + '</div>';
   }
   /* a command the helper suggests: Run in terminal types it (never Enter) into the helper or a plain terminal (ORCH-2203) */
   function cmdHTML(s, i, cmd) {
@@ -430,6 +436,8 @@
     else if (asking) h += (st.fresh && st.fresh[s.k] ? '<div class="row">' + btn('btn ghost sm', 'stback', 'Back to the chat', { 'data-k': s.k }) + '</div>' : '') + startHTML(s, o.mk);
     else if (s.s === 'none') h += stoppedHTML(s);
     else if (s.s === 'queue') h += '<div class="mw-start"><h2>In line</h2><p class="meta">All ' + max() + ' helper places are in use. This one starts by itself when a place is free. Idle helpers close after about an hour.</p></div>';
+    /* ORCH-3274: in Chat view the asks sit right above the message box; in Terminal view they stay above the screen */
+    else if (!term && s.q && !qOut && !qSide) h += idleHTML(s) + chatHTML(s, false, o.mk).replace('</div><form class="mw-comp"', '</div>' + qHTML(s, o.quiet) + '<form class="mw-comp"');
     else h += (s.q && !qOut && !qSide ? qHTML(s, o.quiet) : '') + idleHTML(s) + (term ? termHTML(s) : chatHTML(s, o.prim && !s.q, o.mk));
     if (s.settle) { h = h.replace('<div class="mw-pmain">', '<div class="mw-pmain pane-settle">'); }
     h += '</div>' + (size === 'sm' || o.noshelf ? '' : shelf(s, o.mk, qSide ? qHTML(s, o.quiet) : '')) + '</div></section>';

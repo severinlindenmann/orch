@@ -2215,6 +2215,47 @@ def test_a_bang_command_needs_the_page_session(ws, monkeypatch):
         actions.build_argv("run.continue", {"ticket": "t_abcdef", "text": "go", "id": "x"})
 
 
+def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
+    """ORCH-3274: Run once, Allow without asking and Remove run only for the signed-in person."""
+    from orch.pagesession import SELF
+
+    seen = {}
+
+    class R:
+        returncode, stdout, stderr = 0, "{}", ""
+
+    monkeypatch.setattr(actions, "_run", lambda argv, **k: seen.update(argv=argv) or R())
+    monkeypatch.setattr(actions, "_run_with_fds", lambda argv, fds, **k: seen.update(argv=argv) or R())
+    for op, args in (("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True}),
+                     ("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}),
+                     ("run.allow.remove", {"entry": "a_0123456789"})):  # fmt: skip
+        with pytest.raises(actions.NeedsPerson):
+            actions.run_op(ws, SELF, op, args)
+    assert seen == {}
+    argv = actions.build_argv(
+        "card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True}
+    )
+    assert argv[:4] == ["run", "once", "t_abcdef", "q1"] and "--confirmed" in argv and "dashboard" in argv
+    with pytest.raises(actions.BadRequest):  # never without the person's confirm
+        actions.build_argv("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64})
+    assert actions.build_argv("run.allow.remove", {"entry": "a_0123456789"})[:3] == [
+        "run",
+        "allow-remove",
+        "a_0123456789",
+    ]
+    allow = actions.build_argv(
+        "run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}
+    )
+    assert (
+        allow[:4] == ["run", "allow", "t_abcdef", "j_abcdefghij"]
+        and allow[allow.index("--shown") + 1] == "sh tools/hello.sh"
+    )
+    with pytest.raises(actions.BadRequest):  # bound to the command the person saw in the confirm
+        actions.build_argv("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij"})
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("run.allow.remove", {"entry": "../x"})
+
+
 def test_discard_is_the_persons_answer_discard():
     """ORCH-3069: Discard on a question card is `orch answer <t> <q> --discard`, by the person; nothing else."""
     from orch_dashboard.actions import BadRequest, build_argv

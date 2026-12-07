@@ -26,8 +26,8 @@ def _watcher_here(monkeypatch):
     test_the_watcher_is_a_detached_isolated_process checks the real spawn."""
     import threading
 
-    def here(root, tid, job, line):
-        threading.Thread(target=localrun._watch, args=(root, tid, job, line), daemon=True).start()
+    def here(root, tid, job, line, seal):
+        threading.Thread(target=localrun._watch, args=(root, tid, job, line, seal), daemon=True).start()
         return os.getpid()
 
     monkeypatch.setattr(localrun, "_spawn_watcher", here)
@@ -319,10 +319,10 @@ def test_the_watcher_is_a_detached_isolated_process(proj, monkeypatch):
         stdin.close = lambda: None
 
     monkeypatch.setattr(localrun.subprocess, "Popen", lambda argv, **kw: seen.update(argv=argv, kw=kw) or P())
-    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij", "echo hi") == 4242
+    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij", "echo hi", "s" * 64) == 4242
     assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.localrun"]
     assert seen["argv"][5:] == [str(proj), "t_abcdef", "j_abcdefghij"]  # the line is not on the command line
-    assert P.stdin.getvalue() == b"echo hi"  # on stdin, not read back from the job file
+    assert P.stdin.getvalue() == b"s" * 64 + b"\necho hi"  # seal, line: stdin, not the file
     assert seen["kw"]["stdin"] is sp.PIPE and seen["kw"]["close_fds"] is True
     if os.name != "nt":
         assert seen["kw"]["start_new_session"] is True
@@ -351,15 +351,17 @@ def test_the_watcher_runs_the_handed_line_not_the_job_file(proj, new_ticket):
     tid = new_ticket()
     d = localrun.jobs_dir(proj, tid) / "j_abcdefghij"
     d.mkdir(parents=True)
-    localrun._write(d, {"id": "j_abcdefghij", "ticket": tid, "command": "echo swapped", "by": ME,
-                        "state": "running", "t0": time.time()})  # fmt: skip
-    localrun._watch(proj, tid, "j_abcdefghij", "echo handed")
+    rec = {"id": "j_abcdefghij", "ticket": tid, "command": "echo swapped", "by": ME, "state": "running",
+           "t0": time.time()}  # fmt: skip
+    localrun._write(d, rec)
+    localrun._watch(proj, tid, "j_abcdefghij", "echo handed", localrun._seal(rec))
     assert "handed" in (d / "out.log").read_text(encoding="utf-8")
     bad = localrun.jobs_dir(proj, tid) / "j_bbbbbbbbbb"
     bad.mkdir()
-    localrun._write(bad, {"id": "j_bbbbbbbbbb", "ticket": tid, "command": "x", "by": ME, "state": "running",
-                          "t0": time.time()})  # fmt: skip
-    localrun._watch(proj, tid, "j_bbbbbbbbbb", "echo a\necho b")
+    brec = {"id": "j_bbbbbbbbbb", "ticket": tid, "command": "x", "by": ME, "state": "running",
+            "t0": time.time()}  # fmt: skip
+    localrun._write(bad, brec)
+    localrun._watch(proj, tid, "j_bbbbbbbbbb", "echo a\necho b", localrun._seal(brec))
     assert localrun._read(bad)["state"] == "failed" and not (bad / "out.log").exists()
 
 

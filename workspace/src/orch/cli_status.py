@@ -156,7 +156,13 @@ def _services_cmd(args, root: Path) -> None:
         runs_live.stop_hidden(root.resolve())
         if not args.json:
             names = [r["addon"] for r in stopped if r.get("stopped")]
-            print(f"Stopped in {root.name}: " + (", ".join(names) or "nothing was running"))
+            failed = _failed_rows(stopped)
+            if names or not failed:
+                print(f"Stopped in {root.name}: " + (", ".join(names) or "nothing was running"))
+            for r in failed:
+                print(f"Could not stop {r['addon']} in {root.name}: {r['error']}")
+        if _failed_rows(stopped):
+            args._exit = 1  # the old one may still run: the restart did not really happen
         args.cmd, args.no_open = "start", True
     if args.cmd == "start":
         if args.print_launch_url:  # refuse before anything starts: a person only, never an agent
@@ -263,11 +269,20 @@ def _services_cmd(args, root: Path) -> None:
             _warn_rows(d["addons"])
         lines = []
         for d in done:
+            name = Path(d["workspace"]).name
             names = [r["addon"] for r in d["addons"] if r["stopped"]]
-            lines.append(
-                f"Stopped in {Path(d['workspace']).name}: " + (", ".join(names) or "nothing was running")
-            )
+            failed = _failed_rows(d["addons"])
+            if names or not failed:
+                lines.append(f"Stopped in {name}: " + (", ".join(names) or "nothing was running"))
+            lines += [f"Could not stop {r['addon']} in {name}: {r['error']}" for r in failed]
         _out(args, done, "\n".join(lines) or "Nothing was stopped.")
+        if any(_failed_rows(d["addons"]) for d in done):
+            args._exit = 1  # something may still run: not a clean stop
+
+
+def _failed_rows(rows: list) -> list:
+    """Add-ons whose stop failed (ORCH-3361): they may still run, so orch stop says so and keeps them."""
+    return [r for r in rows if not r.get("stopped") and r.get("error")]
 
 
 def _warn_rows(rows: list) -> None:

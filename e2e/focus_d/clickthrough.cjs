@@ -156,9 +156,20 @@ function axeSource(want) {
 // Serious and critical axe-core findings on the page as it is now, one line each.
 async function axeProblems(page, src) {
   await page.evaluate(src);  // evaluate, not a script tag: the dashboard's content policy refuses inline scripts
-  const found = await page.evaluate(async () => (await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'] }))
-    .violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
-    .map(v => `axe ${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`));
+  const found = await page.evaluate(async () => {
+    // A button partly under an open popover or menu is not a size problem: the person uses the menu then, and axe
+    // already skips a button the menu hides whole (ORCH-3274: the status pill's popover over a pinned question card).
+    const pops = [...document.querySelectorAll('.live-pop, .menu-pop')].map(p => [p, p.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
+    const underPop = sel => {
+      const el = document.querySelector(sel), r = el?.getBoundingClientRect();
+      return !!r && pops.some(([p, q]) => !p.contains(el) && r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top);
+    };
+    return (await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'] }))
+      .violations.filter(v => v.impact === 'serious' || v.impact === 'critical')
+      .map(v => v.id === 'target-size' ? { ...v, nodes: v.nodes.filter(n => !(n.target.length === 1 && underPop(n.target[0]))) } : v)
+      .filter(v => v.nodes.length)
+      .map(v => `axe ${v.id} (${v.impact}): ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`);
+  });
   return found;
 }
 
