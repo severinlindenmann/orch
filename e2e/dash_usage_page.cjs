@@ -125,9 +125,12 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
 
       out.noOverflow = await wide();
       await shot('1440');
-      await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(600);
-      out.noOverflow = out.noOverflow && await wide();
-      await shot('390');
+      // the UX checklist widths (R7.6): 1280, 1920 and 390, each without sideways scroll
+      for (const [w, hh] of [[1280, 800], [1920, 1080], [390, 844]]) {
+        await p.setViewportSize({ width: w, height: hh }); await p.waitForTimeout(600);
+        out.noOverflow = out.noOverflow && await wide();
+        await shot(String(w));
+      }
     }
   } catch (err) {
     await shot('failed').catch(() => {});

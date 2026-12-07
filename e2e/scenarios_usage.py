@@ -68,7 +68,7 @@ def usg1(e):
     """Usage page: in Change rules a refused limit is shown before Save; a limit, order, off, an end date and back, a
     credit's end date and a ready-made spread wait for one Save and then land in the history; Switch by itself is one
     click; Usage switches by itself to the next account and back, and
-    its warning shows once on Home until Got it; pictures at 1440 and 390."""
+    its warning shows once on Home until Got it; pictures at 1440, 1280, 1920 and 390."""
     pw, node = find_pw_dir(), find_node(e.path)
     if not pw or not (Path(pw) / "playwright").is_dir() or not node:
         raise Skip("playwright or node not installed (set PW_DIR to a node_modules folder)")
