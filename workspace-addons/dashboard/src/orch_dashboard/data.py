@@ -960,7 +960,12 @@ def add_stuck(tickets: list[dict]) -> None:
 
 
 def load_counts(
-    tickets: list[dict], runs: dict, root: Path | None = None, needs: list | None = None
+    tickets: list[dict],
+    runs: dict,
+    root: Path | None = None,
+    needs: list | None = None,
+    logins: dict | None = None,
+    services: list | None = None,
 ) -> dict | None:
     """ORCH-476: the core's one count of everything a page shows (needs you, working, stuck, step x of y,
     won't do), over the same tickets and runs the page draws. None with an older core: the page counts as before.
@@ -980,6 +985,8 @@ def load_counts(
     kw: dict = {"hidden": hidden} if hidden else {}
     if isinstance(needs, list) and hasattr(core, "stopped_rows"):
         kw["stopped"] = needs
+    if hasattr(core, "blocked"):  # ORCH-3401: what Home draws as blocked rows (a snapshot has no logins)
+        kw["logins"], kw["services"] = logins, services
     try:
         return core.summary(tickets, runs, **kw)
     except (KeyError, TypeError, ValueError, AttributeError):
@@ -2136,8 +2143,13 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     add_warmth(root, [t], out["runs"])
     out["review"] = review
     out["counts"] = load_counts(
-        tickets, out["runs"], root, out["needs"]
-    )  # the clicked ticket changes the numbers at once too
+        tickets,
+        out["runs"],
+        root,
+        out["needs"],
+        logins=state.get("logins"),
+        services=state.get("services"),
+    )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -2214,6 +2226,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     groups = f_groups.result() if f_groups else None
     look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
+    logins = load_logins(root) if with_settings else None
     state = {
         "workspace": root.name,
         "who": actor(root).removeprefix("human:"),
@@ -2241,9 +2254,16 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "review": f_review.result() if f_review else {"cards": [], "answered": [], "accepted": []},
         "services": services,  # snapshots name no add-on
         "runs": runs,
+        # ORCH-476: the one source of every number the pages show; ORCH-3401: with the stopped logins and add-ons
+        # Home draws, so its Blocked now card and "N blocked" are the core's one Blocked count
         "counts": load_counts(
-            tickets, runs, root, needs if isinstance(needs, list) else None
-        ),  # ORCH-476: the one source of every number the pages show
+            tickets,
+            runs,
+            root,
+            needs if isinstance(needs, list) else None,
+            logins=logins,
+            services=services,
+        ),
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
         # ORCH-818: the permission row of the Start choice and the pane header's mode; live page only
@@ -2257,7 +2277,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # Where this orch came from ('release' / 'development'): the top bar marks a development build; live page only
         "build": _build() if with_settings else None,
         # Home and Settings > Helper: what helpers need (tool logins, connections, keys); live page only
-        "logins": load_logins(root) if with_settings else None,
+        "logins": logins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
         "start_line": start_line(root) if with_settings else None,
     }
