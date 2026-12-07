@@ -151,7 +151,8 @@ def test_port_in_use(proj, run, monkeypatch):
         monkeypatch.setattr(services, "last_port", lambda root, name: port)
         r = _only(proj, "port of fake")
         assert f"port {port}" in r["next"]
-    assert not _problems(proj)  # the other program is gone: the port is free again
+    # the other program is gone: the port is free again; only "not running" is left (ORCH-3403)
+    assert [r["name"] for r in _problems(proj)] == ["background of fake"]
 
 
 def test_addon_import_error(proj, run, monkeypatch):
@@ -196,3 +197,70 @@ def test_clock_skew(proj, run):
     p.write_text(json.dumps(t), encoding="utf-8")
     r = _only(proj, "clock_skew")
     assert "in the future" in r["fact"] and "date and time" in r["next"]
+
+
+def test_a_stopped_background_part_is_one_problem_with_orch_start(proj, run, monkeypatch):
+    """ORCH-3403: the dashboard process was stopped; plain doctor said "Nothing wrong" (twice)."""
+    assert run("init")[0] == 0
+    rows = [{"addon": "dashboard", "name": "dashboard", "running": False, "last_seen": None}]
+    monkeypatch.setattr(services, "workspace_rows", lambda root: rows)
+    r = _only(proj, "background of dashboard")
+    assert "dashboard" in r["fact"] and "not running" in r["fact"] and r["next"] == "Run: orch start"
+    code, out, _ = run("doctor")
+    assert "1 thing to fix." in out and "Nothing wrong." not in out, out
+    assert [ln for ln in out.splitlines() if "dashboard" in ln and "orch start" in ln], out
+    rows[0]["idle"] = True  # the person turned it off: nothing to fix
+    assert not _problems(proj)
+    rows[0].pop("idle")
+    rows[0]["running"] = True
+    assert not _problems(proj)
+
+
+def test_a_background_part_with_a_load_problem_has_one_row(proj, run, monkeypatch):
+    assert run("init")[0] == 0
+    monkeypatch.setattr(addons, "active", lambda root: {"fake": {}})
+    monkeypatch.setattr(addons, "discover", lambda: {})
+    monkeypatch.setattr(
+        services, "workspace_rows", lambda root: [{"addon": "fake", "name": "fake", "running": False}]
+    )
+    assert [r["name"] for r in _problems(proj)] == ["add-on fake"]
+
+
+def _saved_logins(monkeypatch, items):
+    from orch import health
+
+    monkeypatch.setattr(health, "last", lambda root: {"schema": "orch.health/1", "items": items})
+
+
+def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, monkeypatch):
+    """ORCH-3403: with the helper login failing, Home said "Blocked now 1"; plain doctor said "Nothing
+    wrong". Doctor reads the same saved result Home shows and names the command that signs in again."""
+    assert run("init")[0] == 0
+    item = {"name": "claude", "state": "renew", "helper": "claude", "chosen": True, "stops": []}
+    _saved_logins(monkeypatch, [item])
+    (r,) = _problems(proj)
+    assert r["name"] == "login claude"
+    assert "no longer works" in r["fact"] and "No new work starts" in r["fact"], r
+    assert r["next"].endswith("run: claude auth login"), r
+    code, out, _ = run("doctor")
+    assert "1 thing to fix." in out and "claude auth login" in out, out
+    _saved_logins(monkeypatch, [{"name": "codex", "state": "renew", "helper": "codex", "stops": []}])
+    (r,) = _problems(proj)
+    assert r["next"] == "Open a terminal and run: codex login" and "No new work" not in r["fact"], r
+    for state in ("works", "soon", "unchecked"):
+        _saved_logins(monkeypatch, [{**item, "state": state}])
+        assert not _problems(proj), state
+    _saved_logins(monkeypatch, [])
+    assert not _problems(proj)
+
+
+def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run, monkeypatch):
+    """The same list orch status reads (services.workspace_rows): on here, nothing in the running list."""
+    assert run("init")[0] == 0
+    monkeypatch.setattr(addons, "active_manifests", lambda root: {"dashboard": {"background": True}})
+    monkeypatch.setattr(services, "running", lambda: [])
+    r = _only(proj, "background of dashboard")
+    assert r["next"] == "Run: orch start"
+    here = str(proj.resolve())
+    monkeypatch.setattr(services, "running", lambda: [{"addon": "dashboard", "workspace": here, "pid": 1}])
+    assert not _problems(proj)
