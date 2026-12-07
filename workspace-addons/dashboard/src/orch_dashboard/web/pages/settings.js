@@ -1186,7 +1186,7 @@ function aboutPanel() {
     line(phase === 'idle' || phase === 'failed' ? 'Newest' : 'Update', h('div', {className:'stack'}, body))),
     autoUpdateCard(info),
     toolsCard(),
-    snapshot ? null : companionCard(),
+    snapshot || !meetingsOn() ? null : companionCard(),
     // About sits with the version (ORCH-89: it was under General)
     snapshot ? null : h('div', {className:'stack', 'data-key':'settings-about-orch'}, h('h2', {className:'set-sub'}, 'About'), h('div', {className:'card'},
       h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Style guide'), h('div', {className:'grow set-ctl'}, h('a', {className:'btn outline sm', href:'/styleguide', target:'_blank', rel:'noopener', 'data-key':'settings-style-guide'}, 'Open the style guide'))))));
@@ -1256,6 +1256,8 @@ function toolsCard() {
 }
 // orch Companion (ORCH-1721): the Mac app that records calls for Meetings. Newest release and its download from
 // GET /api/companion (orch asks GitHub at most every 6 hours); without an answer the button opens the release list.
+// Shown only while the Personal add-on (it holds Meetings, which receives the recordings) is on (R1.1, ORCH-3408).
+const meetingsOn = () => array(state.settings?.addons).some(a => a && a.name === 'personal' && a.active === true);
 const compUi = {data:null, loading:false, at:0};
 function companionLoad() {
   if (compUi.loading || (compUi.data && Date.now() - compUi.at < 600000)) return;  // asks again after 10 minutes
