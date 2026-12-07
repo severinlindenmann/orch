@@ -328,6 +328,68 @@ def addon_checks(root: Path) -> list[dict]:
     return rows
 
 
+def background_checks(root: Path) -> list[dict]:
+    """ORCH-3403: an add-on turned on here whose background part is not running (the dashboard after its
+    process was stopped): its work does not happen and its page is gone. One the person turned off is fine."""
+    try:
+        rows = services.workspace_rows(root)
+    except Exception:  # noqa: BLE001  a list that cannot be read says nothing about the add-ons
+        return []
+    return [
+        _row(
+            f"background of {r['addon']}",
+            False,
+            f"The add-on {r['addon']} is on here, but its background part is not running, so its work does"
+            " not happen.",
+            "Run: orch start",
+        )
+        for r in rows
+        if not r.get("running") and not r.get("idle")
+    ]
+
+
+def login_checks(root: Path) -> list[dict]:
+    """ORCH-3403: a helper login (or another check of `orch logins`) that stopped working, from the same saved
+    result dashboard Home shows. Doctor runs no tool here; `orch logins` checks again."""
+    from orch import health, phone_alerts
+
+    try:
+        items = phone_alerts.known(root, (health.last(root) or {}).get("items") or [])
+    except Exception:  # noqa: BLE001  no guarded home or no saved result: nothing to say
+        return []
+    rows = []
+    for it in items:
+        st, kind = it.get("state"), it.get("kind") or "login"
+        if st not in ("renew", "unreachable") or (st == "unreachable" and kind == "connection"):
+            continue
+        label = it.get("label") or it.get("name")
+        if st == "renew":
+            fact = f"The {label} {kind} no longer works, so helpers on it stop."
+            if it.get("chosen"):
+                fact += " No new work starts until it is renewed."
+        else:
+            fact = f"The {label} {kind} did not answer, so orch cannot tell whether it works."
+        rows.append(_row(f"login {it.get('name')}", False, fact, _login_fix(root, it)))
+    return rows
+
+
+def _login_fix(root: Path, it: dict) -> str:
+    """The one next step for a failing login: the check's own words, its sign-in command, the tool's own
+    sign-in (renew.spec), else check again."""
+    from orch import health, renew
+
+    if it.get("how"):
+        return it["how"]
+    if health.sign_in_ok(it.get("sign_in")):
+        return f"Open a terminal and run: {it['sign_in']}"
+    sp = renew.spec(root, it["name"]) if it.get("helper") else None
+    if sp:
+        return f"Press Renew on dashboard Home, or open a terminal and run: {' '.join(sp['argv'])}"
+    if it.get("key"):
+        return f"Replace the key {it['key']} on dashboard Home."
+    return "Renew it, then run: orch logins"
+
+
 def gateway_checks(root: Path) -> list[dict]:
     """ORCH-2795: each model gateway in this workspace's key store answers (one tiny message, gateway.py)."""
     from orch import gateway
@@ -399,7 +461,10 @@ def doctor(root: Path) -> dict:
         rows.append(home_row)
     if (root / ".orch").is_dir():
         rows += ticket_file_checks(root)
-        rows += addon_checks(root)
+        load = addon_checks(root)
+        said = {r["name"].split(" ")[-1] for r in load}  # one row per add-on: a load or port row says more
+        rows += load + [r for r in background_checks(root) if r["name"].split(" ")[-1] not in said]
+        rows += login_checks(root)
         rows += gateway_checks(root)
     run_checks = []
     if (root / ".orch").is_dir():
