@@ -30,7 +30,9 @@ def test_every_ticket_question_mount_passes_the_helpers_reason():
     the ticket page and Chat (app.js), the Home needs-row dialog and an add-on page's question (ticket.js)."""
     app = (WEB / "app.js").read_text()
     ticket = (WEB / "pages" / "ticket.js").read_text()
-    calls = re.findall(r"mountQuestion\(host, \{[^\n]*\}", app) + re.findall(r"mountQuestion\(host, \{[^\n]*\}", ticket)
+    calls = re.findall(r"mountQuestion\(host, \{[^\n]*\}", app) + re.findall(
+        r"mountQuestion\(host, \{[^\n]*\}", ticket
+    )
     assert len(calls) == 3
     assert all("because:" in c for c in calls), calls
     assert "because:row.answer.because" in ticket
