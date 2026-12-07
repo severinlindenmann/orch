@@ -441,6 +441,11 @@ async function chatScrollsByKeyboard(page, chat) {
     await page.keyboard.press('End');
     await page.keyboard.press('PageDown');
     await page.waitForTimeout(500);  // keyboard scrolling is animated
+    // ORCH-3379: headless Chromium sometimes drops the scroll of the first keys after focus() (the keydown reaches the
+    // chat, not prevented, and no scroll follows; locally 1 run in 3 at 390). A second End then scrolls: press it once
+    // more before the check fails.
+    const moved = await page.evaluate(([c, b]) => { let n = 0; for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) n += el.scrollTop; return n > b; }, [chat, before]);
+    if (!moved) { await page.keyboard.press('End'); await page.waitForTimeout(500); }
     const [after, same] = await page.evaluate(c => {
       let n = 0, same = false;
       for (let el = document.querySelector(c); el && !el.matches('.live-pane'); el = el.parentElement) { n += el.scrollTop; same = same || el.dataset.kbCheck === '1'; }
@@ -458,28 +463,35 @@ async function chatScrollsByKeyboard(page, chat) {
 // must not take its click: the card's own cover button was drawn over the label, so the click opened the result (and
 // axe saw a target too small, only at the scroll positions where a card was there). Checked in a short window, where
 // the chat scrolls, at the position where the card lies under the button.
+// ORCH-3379: the page draws its panes again one frame after the resize: wait for it first. At 390 x 600 the pane body
+// then scrolls to the waiting question and the message box, so the chat lies outside the body's view and the point of
+// Open terminal shows the results shelf above it (develop CI 47839027542 failed on that shelf card). So the chat is
+// scrolled into view first, and only a card of the chat itself on top of the button is the fault.
+const nextPaint = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50)))));
 async function openTerminalStaysOnTop(page, chat) {
   const size = page.viewportSize();
   await page.setViewportSize({ width: size.width, height: 600 });
   try {
+    await nextPaint(page);
     const hit = await page.evaluate(c => {
       const box = document.querySelector(c), btn = box.querySelector('[data-key="live-chat-open-term"]'), card = box.querySelector('.result .result-open');
       if (!btn || !card) return 'no Open terminal or no result card in the chat';
+      box.scrollIntoView({ block: 'nearest' });  // the pane body scrolls too: bring the chat itself into view first
       const at = () => { const r = btn.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
       const under = () => { const [x, y] = at(), r = card.getBoundingClientRect(); return x > r.left && x < r.right && y > r.top && y < r.bottom; };
       for (box.scrollTop = 0; !under() && box.scrollTop < box.scrollHeight - box.clientHeight; box.scrollTop += 4);
       if (!under()) return '';  // the card never reaches the button here (it sits beside it): nothing to cover
       const top = document.elementFromPoint(...at());
-      box.scrollTop = box.scrollHeight;
       // (on a phone sheet the message box may lie over this part of the chat: only a card on top is the fault)
-      return top && top.closest('.result') ? 'a result card scrolled under Open terminal takes its click' : '';
+      box.scrollTop = box.scrollHeight;
+      return top && top.closest('.result') && box.contains(top) ? 'a result card scrolled under Open terminal takes its click' : '';
     }, chat);
     if (hit) throw new Error(hit);
   } finally {
     await page.setViewportSize(size);
     // the page draws its panes again on the resize (one frame later): wait for it, so the next check does not race
     // the new chat box (ORCH-2661: with the label in at once, the keyboard check ran into that redraw)
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 50)))));
+    await nextPaint(page);
   }
 }
 
