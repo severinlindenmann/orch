@@ -197,13 +197,13 @@ def test_argv_snapshot_per_op(act_server, act_orch):
             },
             [
                 "answer",
-                "t_abcdef",
-                "q1",
                 "--via",
                 "dashboard",
                 "--question-digest",
                 "a" * 64,
                 *common,
+                "t_abcdef",
+                "q1",
                 "Yes",
             ],
         ),
@@ -2281,5 +2281,22 @@ def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
             "answer", {"ticket": "t_abcdef", "question": "q1", "digest": digest, "answer": text}
         )
         assert ("--" in argv) is marker
+        # ORCH-3378: Python 3.11's argparse refuses an answer that follows a flag (3.12+ accept it), so the ticket,
+        # question and answer come last, side by side, with nothing but the "--" marker between them
+        tail = argv[argv.index("t_abcdef") :]
+        assert tail == ["t_abcdef", "q1", *(["--"] if marker else []), text]
         ns = cli.build_parser().parse_args(argv)
-        assert ns.answer == text and ns.via == "dashboard"
+        assert ns.answer == text and ns.via == "dashboard" and ns.id == "t_abcdef" and ns.question == "q1"
+
+
+def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
+    """ORCH-3378: `orch check edit <t> <c> [text]` ends in an optional text, which Python 3.11 refuses after a flag."""
+    pytest.importorskip("cryptography")  # the real CLI imports it
+    from orch import cli
+
+    for text, marker in (("Rename the step", False), ("-x then y", True)):
+        argv = actions.build_argv("check.edit", {"ticket": "t_abcdef", "check": "c1", "text": text})
+        assert argv[:2] == ["check", "edit"]
+        assert argv[argv.index("t_abcdef") :] == ["t_abcdef", "c1", *(["--"] if marker else []), text]
+        ns = cli.build_parser().parse_args(argv)
+        assert (ns.id, ns.check, ns.text) == ("t_abcdef", "c1", text)

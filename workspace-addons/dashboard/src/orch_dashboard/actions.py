@@ -1870,6 +1870,11 @@ def actor(root: Path | None = None) -> str:
     return f"human:{computer_user() or 'dashboard'}"
 
 
+# Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids
+# (ORCH-3378): these put their flags before the ids, see build_argv.
+OPTIONAL_TAIL = {"answer": 1, "check.edit": 2}
+
+
 def build_argv(op, args, root: Path | None = None) -> list[str]:
     """The argv after the orch command, for one op. Raises BadRequest for anything outside the table."""
     fn = OPS.get(op) if isinstance(op, str) else None
@@ -1884,9 +1889,16 @@ def build_argv(op, args, root: Path | None = None) -> list[str]:
         "logins.check",
     ):  # read-only answers: nothing changes, so no --by
         return [*words, "--json"]
-    if op == "answer" and tail and not tail[0].startswith("-"):
-        # an answer is plain words: no "--" marker, so no parser can read it as an unknown argument
-        return [*words, *flags, "--by", actor(root), "--json", *tail]
+    if op in OPTIONAL_TAIL and tail:
+        # The flags go first and the ids and the text come last, side by side (ORCH-3378): Python 3.11's argparse
+        # fills an optional last argument (`orch answer <t> <q> [answer]`, `orch check edit <t> <c> [text]`) with
+        # nothing as soon as a flag follows the ids, so a text after the flags was "unrecognized arguments", with or
+        # without "--" (3.12+ accept both). The "--" marker sits between the ids and the text, only for a text that
+        # starts with "-" (a plain answer goes without it, ORCH-3375).
+        n = OPTIONAL_TAIL[op]
+        cmd, ids = words[:n], words[n:]
+        marker = ["--"] if tail[0].startswith("-") else []
+        return [*cmd, *flags, "--by", actor(root), "--json", *ids, *marker, *tail]
     return [*words, *flags, "--by", actor(root), "--json", *(["--", *tail] if tail else [])]
 
 
