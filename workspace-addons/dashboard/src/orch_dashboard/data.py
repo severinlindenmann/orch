@@ -591,9 +591,19 @@ def _index_rows(root: Path) -> list[dict] | None:
     if not isinstance(rows, list):
         return None
     rows = [r for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)]
-    if look is not None:
+    if look is not None and not _unread(ticketindex, root):
         _ROWS[str(root)] = (look, [dict(r) for r in rows])
     return rows
+
+
+def _unread(ticketindex, root: Path) -> bool:
+    """A ticket file could not be opened just now (Windows holds a new file for a moment): its row is missing
+    and the file's look does not change when it can be read again, so these rows are not kept (ORCH-3362: the
+    first page listed "No tickets yet" until a page write). An older core without unread(): never."""
+    try:
+        return bool(getattr(ticketindex, "unread", lambda r: [])(root))
+    except Exception:  # noqa: BLE001 - when unsure, keep nothing: the next call reads the index again
+        return True
 
 
 def _when(value) -> float:

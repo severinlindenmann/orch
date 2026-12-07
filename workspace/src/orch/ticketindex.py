@@ -158,12 +158,13 @@ def _row(t: dict) -> dict:
     }
 
 
-def _parse(p: Path, tid: str, size: int) -> tuple[dict | None, bool, bool]:
+def _parse(p: Path, tid: str, size: int) -> tuple[dict | None, bool, bool | None]:
     """(row, shows sync, broken) of one ticket file. The row is None when the file is not a ticket this orch
     lists (unreadable, broken JSON, id not matching the name, a newer format): the same files list_all leaves
     out. "Shows sync" is history.doc_shows_sync of whatever JSON the file holds, as history.tickets_show_sync
     reads it (a file over 64 MB counts as not showing it there, so here too). "Broken": the file holds no
-    valid JSON (a hand typo, an empty file), which the person has to fix (ORCH-2019)."""
+    valid JSON (a hand typo, an empty file), which the person has to fix (ORCH-2019); None when the file could
+    not be opened (on Windows a new file is often held for a moment, by a virus scan or another orch)."""
     from orch import history, tickets
 
     try:
@@ -171,7 +172,7 @@ def _parse(p: Path, tid: str, size: int) -> tuple[dict | None, bool, bool]:
     except UnicodeDecodeError:
         return None, False, True
     except OSError:
-        return None, False, False
+        return None, False, None  # unknown yet (ORCH-3362): a file held for a moment is read again
     try:
         t = json.loads(text)
     except (ValueError, RecursionError):
@@ -266,7 +267,7 @@ def _look(root: Path) -> dict:
         changed = True
         row, sync, broken = _parse(Path(e.path), tid, sig[1])
         files[tid] = {"sig": sig, "row": row, "traced": sync}
-        if row is None:
+        if row is None and broken is not None:  # no "broken": never kept, read again next look
             files[tid]["broken"] = broken
     if (changed or set(files) != set(old)) and not _NO_WRITE.get():
         _write_index(root, files)
@@ -286,6 +287,12 @@ def broken(root: Path) -> list[str]:
     """The file names (t_x.json) of the ticket files that hold no valid JSON, sorted: from the same look as
     rows(), so inside reuse() it costs no second pass over the files."""
     return sorted(f"{tid}.json" for tid, f in _fresh(root).items() if f.get("broken"))
+
+
+def unread(root: Path) -> list[str]:
+    """Ids of the ticket files that could not be opened in this look (ORCH-3362): the next look reads them
+    again, so a caller that keeps rows while no file changes must not keep these."""
+    return sorted(tid for tid, f in _fresh(root).items() if f.get("row") is None and "broken" not in f)
 
 
 def load_where(root: Path, keep, include_hidden: bool = False) -> list[dict]:
