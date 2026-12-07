@@ -1315,6 +1315,8 @@ def _saved(path: Path) -> dict:
 
 def _with_key(url: str, origin: tuple[str, str], files: dict) -> str:
     """`url` with its key when it is a file this workspace shared on its publish server, else as is."""
+    if not url.isprintable():  # ORCH-3346: urlsplit drops control characters a browser may keep: fail closed
+        return url
     try:
         p = urllib.parse.urlsplit(url)
     except ValueError:
@@ -1354,22 +1356,46 @@ def with_link_keys(root: Path, view: dict) -> dict:
     return fit(out) if full else out  # the keys make it longer: still under the snapshot budget
 
 
-def with_own_link_keys(root: Path, obj):
+def with_own_link_keys(root: Path, obj, in_text: bool = False):
     """A copy of `obj` in which every string that is a whole link (no space in it) to a file this workspace
     shared carries its key again (`#k=<key>`, also where the ticket kept `#k=…`). ORCH-2765: a review card's
     Open and its Link line on this workspace's own signed-in dashboard (the live page, never a snapshot or a
     send) keep the whole link, so the shared page opens and a copy of it works. The ticket file keeps the link
-    without the key (R5.1). Links of other workspaces and text around a link stay as they are."""
+    without the key (R5.1). Links of other workspaces stay as they are.
+    `in_text` (ORCH-3339, owner q1): also a kept link inside text (a history line, a question, a note:
+    "page: https://…/f/<id>#k=…") gets its key back, so the person never reads a cut link that does not open.
+    Only a link that carries the kept marker changes; the text around it stays."""
     origin = _publish_origin(root)
     if origin is None:
         return obj
     files = _saved(net.secrets_dir(root) / "files" / "keys.json")
     if not files:
         return obj
+    kept = None
+    if in_text:
+        # only a link that starts the text or follows a space or an opening mark: never one inside another
+        # address (`https://other/?u=https://pub/f/x#k=…` would hand the key to the other site).
+        # ORCH-3346: "a space" is only an ASCII space, tab or line break. Python's \s also counts control
+        # characters (\x1c-\x1f, \x85), NBSP, bidi and line separators; a browser linkifier may not split
+        # on them and would see one link to the other site with our key in its fragment. Anything else
+        # before the link (control, format, zero-width, any non-ASCII mark) leaves it cut, which is safe.
+        sp = "[ \t\n\r\f\v]"
+        start = rf"(?:^|(?<={sp})|(?<=^[(<\[\"'])|(?<={sp}[(<\[\"']))"  # opening mark only at a word start
+        host = start + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
+        # re.ASCII: no Unicode case folding (the Kelvin letter K is not a "k") in the host either
+        kept = re.compile(host + r"/f/[A-Za-z0-9_-]{1,64}/?#k=(?:\u2026|%E2%80%A6|\.\.\.)", re.ASCII)
 
     def walk(o):
         if isinstance(o, str):
-            return _with_key(o, origin, files) if "/f/" in o and not any(c.isspace() for c in o) else o
+            if "/f/" not in o:
+                return o
+            if not any(c.isspace() for c in o):
+                whole = _with_key(o, origin, files)
+                if whole != o or kept is None:
+                    return whole
+            if kept is not None and "#k=" in o:
+                return kept.sub(lambda m: _with_key(m.group(0), origin, files), o)
+            return o
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):

@@ -1895,15 +1895,18 @@ def load_paused(root: Path) -> dict | None:
     return {"reason": why or ""}
 
 
-def _own_link_keys(root: Path, obj):
+def _own_link_keys(root: Path, obj, in_text: bool = False):
     """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
     so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
-    carries none). An older core without the helper: the cards as they are."""
+    carries none). `in_text` (ORCH-3339): also a kept link inside a history line, a question or a note, so the
+    person never reads a cut link that does not open. An older core without the helper: as they are."""
     try:
         from orch.phone_view import with_own_link_keys
     except ImportError:
         return obj
     try:
+        if in_text:
+            return with_own_link_keys(root, obj, in_text=True)
         return with_own_link_keys(root, obj)
     except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
         return obj
@@ -2009,13 +2012,13 @@ def read_ticket(root: Path, orch_bin: str | None, tid: str, live: dict | None = 
         # its row in the live state already counts every part (from all rows at the last build): no scan of every
         # ticket file per page (with other requests running, that scan alone took half a second at 10,000)
         _add_parts([t], {t["id"]: live})
-        return t
+        return _own_link_keys(root, t, in_text=True)  # ORCH-3339: the live ticket page reads whole links
     rows = _index_rows(root) if orch_bin == SELF else None
     if rows is not None:
         _add_parts([t], _parts(rows))
     elif orch_bin:  # without the index: every ticket's row from the full list (slow, as before ORCH-521)
         _add_parts([t], _parts(_rows_of(_raw_list(root, orch_bin))))
-    return t
+    return _own_link_keys(root, t, in_text=True)
 
 
 def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
@@ -2236,6 +2239,11 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "start_line": start_line(root) if with_settings else None,
     }
     add_warmth(root, tickets, state["runs"])
+    if (
+        with_settings
+    ):  # ORCH-3339: the live page only (never a snapshot): whole links in what the person reads
+        for k in ("tickets", "general", "chat", "ticket_chats", "needs"):
+            state[k] = _own_link_keys(root, state[k], in_text=True)
     state["rev"] = state_rev(state)
     return state
 
@@ -2367,6 +2375,39 @@ def load_app_env(root: Path, orch_bin: str | None, name) -> dict:
     return {"vars": out}
 
 
+_HOST = re.compile(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
+_RECORD_TYPES = ("TXT", "A", "AAAA", "CNAME")
+
+
+def _app_domain(d) -> dict | None:
+    """An app's own domain as the page shows it (ORCH-3269): only a plain host name, its https address, the state,
+    one sentence of what to do and the DNS entries to make; anything else from the server is dropped."""
+    if not isinstance(d, dict) or not isinstance(d.get("host"), str) or not _HOST.fullmatch(d["host"]):
+        return None
+    host = d["host"]
+    records = []
+    for r in d.get("records") if isinstance(d.get("records"), list) else []:
+        if not isinstance(r, dict) or r.get("type") not in _RECORD_TYPES:
+            continue
+        name, value = r.get("name"), r.get("value")
+        if (
+            isinstance(name, str)
+            and isinstance(value, str)
+            and 0 < len(name) <= 260
+            and 0 < len(value) <= 260
+        ):
+            records.append({"type": r["type"], "name": name, "value": value})
+    problem = d.get("problem")
+    return {
+        "host": host,
+        "url": "https://" + host,
+        "status": "ready" if d.get("status") == "ready" else "waiting",
+        "problem": problem[:500] if isinstance(problem, str) and problem.strip() else None,
+        "records": records[:8],
+        "checked_at": d.get("checked_at") if isinstance(d.get("checked_at"), str) else None,
+    }
+
+
 def load_links(root: Path, orch_bin: str | None) -> dict:
     if not publish_connected(root, orch_bin):
         return {"links": [], "apps": []}
@@ -2459,6 +2500,10 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
                 "expires_at": a.get("expires_at") if isinstance(a.get("expires_at"), str) else None,
                 "link": link if ok else None,
                 "copy": bool(ok),
+                # ORCH-3269: the app's default address (no key) and its own domain, both shown under Addresses
+                "url": link.split("?", 1)[0] if ok and public else None,
+                "domain": _app_domain(a.get("domain")),
+                "domains": "domain" in a,  # the server knows own domains (an older one leaves the key out)
             }
         )
     # publish gave no answer: these rows are this computer's own record (the page greys out share and stop)

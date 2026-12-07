@@ -51,7 +51,7 @@ The profile change waits for the owner's approval. Then this skill is rewritten 
     orch publish extend <f_id> --days 30               # keep the same link longer
     orch publish file report-v2.pdf --replace <f_id>   # new content behind the same link (only on the computer that shared it)
 
-It prints the full link on its own line (it ends in `#k=...`). Give the user that whole line.
+It prints the full link on its own line (it ends in `#k=` and a long key). Give the user that whole line.
 {{/files}}
 {{#apps}}
 
@@ -67,6 +67,8 @@ It prints the full link on its own line (it ends in `#k=...`). Give the user tha
     orch publish app tracker --new-token             # a new view link; the old one stops working
     orch publish settings tracker --private --days 30  # change a deployed app without a new upload (also
                                                      # --public, --auth, --no-auth, --permanent, --new-token)
+    orch publish domain tracker travel.example.com   # the app's own domain next to its default link (public apps);
+                                                     # prints the DNS entries the person makes, then: --check, --remove
 
 **Give an app its keys and settings** (an API key, a token): never in the folder or the code
 
@@ -96,8 +98,10 @@ for apps without auth. In apps with auth use relative links (`style.css`, not `/
     orch publish restart <app>
     orch publish delete <f_id or app> # gone for everyone
 
-Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it is>"`. The ticket keeps a file link
-without its key (`#k=…`): only the people you gave the whole link can open the file.
+Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it is>"`. Always write the whole
+link as printed, also in a question, a note and your reply to the person: never shorten it and never write
+`#k=…` yourself (a cut link does not open). orch keeps the key out of the ticket file by itself and puts it back
+where the person reads the ticket on this computer. Never send the key to another workspace.
 
 **Describe this workspace (once, after connecting)**
 

@@ -182,7 +182,10 @@ def make_publish() -> Fake:
                         "url": f"{f.url}/a/{n}",
                         "expires_at": None,
                         "updated_at": "2026-11-04T09:00:00Z",
-                        **a.get("extra", {}),  # reach/auth/public of a newer server
+                        **{k: v for k, v in a.get("extra", {}).items() if k != "domain_host"},
+                        "domain": domain_row(a["extra"]["domain_host"])
+                        if a.get("extra", {}).get("domain_host")
+                        else None,
                     }
                     for n, a in f.apps.items()
                 ],
@@ -246,6 +249,56 @@ def make_publish() -> Fake:
 
     f.route("GET", r"/v1/apps/([a-z0-9-]+)/env", env_get)
     f.route("PATCH", r"/v1/apps/([a-z0-9-]+)/env", env_patch)
+    # an app's own domain (ORCH-3268): f.domains_off = own domains off (403); f.dns_ok = the entries are made
+    f.domains_off, f.dns_ok = False, False
+
+    def domain_row(host):
+        recs = [{"type": "A", "name": host, "value": "203.0.113.10"}]
+        if not f.dns_ok:
+            recs.insert(
+                0, {"type": "TXT", "name": "_orch-publish." + host, "value": "orch-publish=" + "a1" * 16}
+            )
+        return {
+            "host": host,
+            "url": "https://" + host,
+            "status": "ready" if f.dns_ok else "waiting",
+            "problem": None
+            if f.dns_ok
+            else f"{host} has no DNS entry yet. Add one that points to 203.0.113.10.",
+            "records": recs,
+            "added_at": "2026-12-06T09:00:00Z",
+            "checked_at": "2026-12-06T09:00:00Z",
+        }
+
+    def app_with_domain(name):
+        a = f.apps[name]
+        host = a.get("extra", {}).get("domain_host")
+        row = {"name": name, "status": a["status"], "url": f"{f.url}/a/{name}", "expires_at": None}
+        return {**row, "domain": domain_row(host) if host else None}
+
+    def domain_put(m, q, body):
+        if f.domains_off:
+            return 403, {"error": "forbidden", "message": "This publish server has own domains turned off."}
+        if m.group(1) not in f.apps:
+            return 404, {"error": "not_found", "message": "No such app."}
+        f.apps[m.group(1)].setdefault("extra", {})["domain_host"] = json.loads(body)["domain"]
+        return 200, app_with_domain(m.group(1))
+
+    def domain_check(m, q, b):
+        a = f.apps.get(m.group(1))
+        if not a or not a.get("extra", {}).get("domain_host"):
+            return 404, {"error": "not_found", "message": "This app has no own domain. Add one first."}
+        return 200, app_with_domain(m.group(1))
+
+    def domain_delete(m, q, b):
+        a = f.apps.get(m.group(1))
+        if not a or not a.get("extra", {}).pop("domain_host", None):
+            return 404, {"error": "not_found", "message": "This app has no own domain. Add one first."}
+        return 204, None
+
+    f.route("PUT", r"/v1/apps/([a-z0-9-]+)/domain", domain_put)
+    f.route("POST", r"/v1/apps/([a-z0-9-]+)/domain/check", domain_check)
+    f.route("DELETE", r"/v1/apps/([a-z0-9-]+)/domain", domain_delete)
     f.route("DELETE", r"/v1/apps/([a-z0-9-]+)", lambda m, q, b: (f.apps.pop(m.group(1)) and 204, None))
     return f.start()
 

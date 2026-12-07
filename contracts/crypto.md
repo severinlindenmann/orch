@@ -41,6 +41,9 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   and no quiet copies are sent; the relay keeps its `ticket_view` as the ticket's `state` snapshot (each rev,
   encrypted at rest, its admin could read it). The owner kept this on 5 Dec (ORCH-3187 q1). App links
   stay without their view token (the outgoing secret scan refuses it).
+- This workspace's own signed-in dashboard (the live page and its ticket page, never a snapshot or a send) puts
+  the key back on every link to a file this workspace shared, also inside text (a history line, a question, a
+  note), so the person never reads a cut link (ORCH-2765, ORCH-3339). The ticket file still keeps `#k=…`.
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
 - Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.
 - Test vectors: `vectors/publish-blob-v1.json` (one good blob, one good blob with a `note`, plus `wrong key` and `truncated` cases that must fail). Python, Rust (tests only) and the browser JS must all pass them.
