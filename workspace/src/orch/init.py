@@ -76,8 +76,9 @@ def init(root: Path, code: str | None = None, new: bool | None = None) -> list[s
     for name, rel, warn in reminders:
         label = adapters.load(name)["label"]
         lines.append(warn or f"Reminder    {rel} (local; {label} is reminded of work with no ticket)")
+    if harness._git_exclude(root) is not None:  # R1.3: a folder with no git hears nothing about git (ORCH-3405)
+        lines.append("Local only  orch files stay out of git (.git/info/exclude)")
     lines += [
-        "Local only  orch files stay out of git (.git/info/exclude)",
         "Tickets     .orch/tickets/ (stay on this computer, never committed)",
         f"Ticket keys {code}-1, {code}-2, ... (change the code: orch config set workspace.code <code>)",
         adapters.permission_line(root),
