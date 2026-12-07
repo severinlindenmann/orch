@@ -1,0 +1,201 @@
+"""Keep it as a key on New ticket (ORCH-3022, the owner picked draft A).
+
+The secret check refuses a new ticket whose text holds a password or token (tickets.no_secret). When that hit is
+one value the scrub can cut out of the text, the person may keep it with one click: the value is stored as a
+workspace key for the new ticket only (cli_secret.keep_new_key, the path of `orch secret add --ticket`), and the
+text says [key <name>] where the value was. The web address or label around the value stays readable.
+
+The value is never written to the ticket, its history, a record, a log or an answer: only the key's name is.
+Anything the cut cannot explain (two different values, a stored key's value, a hit the scrub does not hide)
+is not offered: the person removes it themselves, as before.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from orch.errors import Refused
+
+MIN_LEN = 8  # keystore.MIN_LEN: a shorter value cannot be kept as a key
+MAX_SPOTS = 5  # one value at most this often in the text; more is not offered
+NAME_MAX = 24  # a picked name stays short (keystore.PROFILE_RE allows 32)
+_HOST_SKIP = frozenset({"www", "api", "app", "hooks", "hook", "webhooks"})
+_WORD = re.compile(r"[a-z][a-z0-9-]{1,15}")
+_LABEL = re.compile(r"[A-Za-z][\w.-]{1,30}")
+_NOT_LABEL = frozenset({"bearer", "basic", "the", "is", "a", "an", "to", "with", "use", "key"})
+# the part of a hidden span that stays readable: `Bearer `, and the scheme and user of `scheme://user:pw@`
+_KEEP_FRONT = (re.compile(r"(?i)(?:bearer|basic)\s+"), re.compile(r"(?i)[a-z][a-z0-9+.-]*://[^\s/?#@:]*:"))
+
+
+def _spots(text: str) -> list[tuple[int, int]] | None:
+    """(start, end) of each value the phone view's scrub hides in `text` (the one scanner's rules), narrowed to
+    the value itself. [] when it hides nothing; None when the spots cannot be told apart."""
+    from orch import phone_view
+
+    hidden = phone_view.HIDDEN
+    if hidden in text:  # the text holds the scrub's own mark: a cut would be a guess
+        return None
+    parts = phone_view._scrub_text(text).split(hidden)
+    if len(parts) == 1:
+        return []
+    if len(parts) - 1 > MAX_SPOTS:
+        return None
+    m = re.fullmatch("(.+?)".join(re.escape(p) for p in parts), text, re.S)
+    if m is None:
+        return None
+    out = []
+    for i in range(1, len(parts)):
+        start, end = m.span(i)
+        for rx in _KEEP_FRONT:
+            front = rx.match(text, start, end)
+            if front:
+                start = front.end()
+        if text[start:end].endswith("@") and "://" in text[m.start(i) : start]:
+            end -= 1  # the `@` before the host stays
+        if end <= start:
+            return None
+        out.append((start, end))
+    return out
+
+
+def cut(body: dict[str, str]) -> tuple[str, dict[str, list[tuple[int, int]]]] | None:
+    """(the value, {field: its spots}) when every value the scrub hides in the body's texts is one and the
+    same value; None otherwise."""
+    value, where = None, {}
+    for field, text in body.items():
+        if not isinstance(text, str) or not text:
+            continue
+        spots = _spots(text)
+        if spots is None:
+            return None
+        for start, end in spots:
+            v = text[start:end]
+            if value is not None and v != value:
+                return None  # two different values: not one key
+            value = v
+        if spots:
+            where[field] = spots
+    if value is None or len(value) < MIN_LEN or len(value) > 4096 or any(c in value for c in "\r\n\x00"):
+        return None  # a key is one line of 8 characters or more (keystore); a private key block is not offered
+    return value, where
+
+
+def put_name(body: dict[str, str], where: dict[str, list[tuple[int, int]]], name: str) -> dict[str, str]:
+    """The body with [key <name>] in each spot."""
+    out = dict(body)
+    for field, spots in where.items():
+        text = body[field]
+        for start, end in reversed(spots):
+            text = text[:start] + f"[key {name}]" + text[end:]
+        out[field] = text
+    return out
+
+
+def _slug(word: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", word.lower()).strip("-")
+
+
+def _picked(text: str, start: int, end: int) -> str:
+    """A short name from what is around the value: the web address (shop.example.com/hook -> shop-hook,
+    postgres://bob:pw@db.example.com/app -> db-app), else the label before it (api_key= -> api-key), else `key`."""
+    line_start = text.rfind("\n", 0, start) + 1
+    before = text[line_start:start]
+    word_start = start - len(re.split(r"\s", before)[-1])
+    after = re.split(r"\s", text[end:], maxsplit=1)[0]
+    word = text[word_start:start] + "\x00" + after  # the value as one mark: no name part ever comes from it
+    if "://" in word:
+        rest = word.split("://", 1)[1]
+        netloc = re.split(r"[/?#]", rest.split("@", 1)[1] if "\x00" in rest.split("@", 1)[0] and "@" in rest else rest, maxsplit=1)[0]
+        host = netloc.rsplit("@", 1)[-1].split(":")[0].lower()
+        labels = [x for x in host.split(".") if x and x not in _HOST_SKIP and "\x00" not in x]
+        if len(labels) > 1:
+            labels = labels[:-1]  # the ending (.com, .ch) says nothing
+        name = _slug(labels[0]) if labels else ""
+        tail = rest[rest.index(netloc) + len(netloc) :] if netloc and netloc in rest else ""
+        path = re.split(r"[?#]", tail, maxsplit=1)[0]
+        segs = [x.lower() for x in path.split("/") if x and "\x00" not in x]
+        if segs and _WORD.fullmatch(segs[-1]) and segs[-1] != name:
+            name = f"{name}-{segs[-1]}" if name else segs[-1]
+        if name:
+            return name
+    for label in reversed(_LABEL.findall(before)[-2:]):  # `api_key=`, `Authorization: Bearer `
+        if label.lower() not in _NOT_LABEL and _slug(label):
+            return _slug(label)
+    return "key"
+
+
+def pick_name(root: Path, body: dict[str, str]) -> str | None:
+    """The name Keep it as a key offers for this body, free among the keys and profiles; None when the body's
+    secret cannot be kept as one key (cut)."""
+    from orch import keystore
+
+    found = cut(body)
+    if found is None:
+        return None
+    value, where = found
+    field, spots = next(iter(where.items()))
+    name = _picked(body[field], *spots[0])
+    if not name[:1].isalpha():
+        name = "key-" + name
+    name = name[:NAME_MAX].strip("-") or "key"
+    if keystore.env_denied(name.replace("-", "_").upper(), "env"):
+        name = f"{name}-key"
+    try:
+        taken = set(keystore.read_profiles(root)) | {k["name"] for k in keystore.list_keys(root)}
+    except Refused:
+        taken = set()
+    base, n = name, 2
+    while name in taken:
+        name, n = f"{base}-{n}", n + 1
+    return name
+
+
+def take(root: Path, name: str, body: dict[str, str]) -> tuple[dict[str, str], str]:
+    """For `orch ticket new --keep-key <name>`: (the body with [key <name>] where the value was, the value), or
+    Refused. Every check of the keep runs here, before anything is written (but the ticket id)."""
+    from orch import cli_secret, keystore, tickets
+
+    if not keystore.PROFILE_RE.match(name or ""):
+        raise Refused(
+            "Refused: a key needs a name of lower-case letters, digits and dashes (at most 32), such as shop-hook."
+        )
+    if keystore.env_denied(cli_secret.env_name(name), "env"):
+        raise Refused(f"Refused: {name} is a name orch does not hand keys in. Choose another name.")
+    if name in {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}:
+        raise Refused(f"Refused: there is already a key named {name}. Choose another name.")
+    if name in keystore.read_profiles(root):
+        raise Refused(f"Refused: there is already a profile named {name}. Choose another name.")
+    found = cut(body)
+    if found is None:
+        raise Refused(
+            "Refused: orch could not find one password or token to keep in the text. Take it out of the "
+            "text yourself and save again."
+        )
+    value, where = found
+    out = put_name(body, where, name)
+    try:
+        tickets.no_secret(root, out, "ticket")
+    except Refused:
+        raise Refused(
+            "Refused: the text holds more than one password or token. Take them out of the text yourself "
+            "and save again."
+        ) from None
+    return out, value
+
+
+def store(root: Path, name: str, value: str, ticket: dict, who: str) -> dict:
+    """Keep `value` as the key `name` for the new `ticket` (one lock, rolled back on failure) and say so in its
+    history (names only). A failure after the ticket was made says the ticket is there but the key is not."""
+    from orch import cli_secret
+
+    try:
+        extra = cli_secret.keep_new_key(root, name, "token", value, ticket["id"], who, fresh=True)
+    except Refused as e:
+        why = str(e).removeprefix("Refused: ")
+        raise Refused(
+            f"{ticket['key']} was saved with [key {name}] in its text, but the key was not kept: {why} "
+            f"Keep it with: orch secret add {name} --type token --ticket {ticket['key']}"
+        ) from None
+    cli_secret.ticket_line(root, ticket["id"], name, True, who)
+    return extra

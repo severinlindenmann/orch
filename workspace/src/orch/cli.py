@@ -724,6 +724,11 @@ def _ticket_parsers(sub, common):
     x.add_argument("--note", help="a free note")
     x.add_argument("--done-when", help="what should be true when it is done")
     x.add_argument(
+        "--keep-key",
+        metavar="NAME",
+        help="a person: keep the password or token in the text as the key NAME for this ticket",
+    )
+    x.add_argument(
         "--title-auto", action="store_true", help="the title is a placeholder; the helper writes it"
     )
     x.add_argument(
@@ -1571,24 +1576,40 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "new":
         if args.human_review == "no":
             _person_only_review_off(args)
+        title = args.title
+        fields = {k: getattr(args, k) for k in ("owner", "due", "note", "done_when") if getattr(args, k)}
+        kept = None
+        if args.keep_key is not None:  # ORCH-3022: keep the text's password or token as a key for this ticket
+            from orch import keepkey, renew
+
+            renew.not_helper(by())  # a person's action, like orch secret add
+            texts = {"title": title, **{k: fields[k] for k in ("note", "done_when") if k in fields}}
+            texts, kept = keepkey.take(root, args.keep_key, texts)
+            title = texts.pop("title")
+            fields.update(texts)
         t = tickets.create(
             root,
-            args.title,
+            title,
             by(),
             args.parent,
             tickets.parse_ext_args(args.ext, lambda a: addons.active_ext_schema(root, a)),
-            {k: getattr(args, k) for k in ("owner", "due", "note", "done_when") if getattr(args, k)},
+            fields,
             title_auto=args.title_auto,
             plan_first=args.plan_first,
             epic=args.epic,
             release=args.release,
             human_review=None if args.human_review is None else args.human_review == "yes",
         )
+        if kept is not None:
+            keepkey.store(root, args.keep_key, kept, t, by())
+            kept = None  # the value is in the key store now; nothing here holds it any more
+            t = {**t, "kept_key": args.keep_key}
         part = f" (sub-ticket of: {_lookup(root, args.parent)['title']})" if args.parent else ""
         _out(
             args,
             t,
-            f'Created {t["key"]} "{t["title"]}" [{t["id"]}]{part}',
+            f'Created {t["key"]} "{t["title"]}" [{t["id"]}]{part}'
+            + (f". Kept the key {args.keep_key}; the text says [key {args.keep_key}]." if args.keep_key else ""),
         )
     elif cmd == "ticket" and sub == "tree":
         top = visible(root, tickets.load(root, args.id))

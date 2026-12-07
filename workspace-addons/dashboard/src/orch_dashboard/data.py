@@ -909,6 +909,28 @@ def _mark_tickets(root: Path, tickets: list[dict]) -> None:
     add_artifact_marks(tickets)
     add_quiet(tickets)
     add_stuck(tickets)
+    add_keys(root, tickets)
+
+
+def add_keys(root: Path, tickets: list[dict]) -> None:
+    """`keys` on a ticket that has keys kept for it (ORCH-3022, the ticket's Keys row): their names only, from the
+    key profiles (one small file, read once). No field when none; a profiles file that cannot be read adds none."""
+    try:
+        from orch import keystore
+
+        profiles = keystore.read_profiles(root)
+    except Exception:  # noqa: BLE001 - the Keys row is extra: the ticket shows without it
+        return
+    kept: dict[str, list[str]] = {}
+    for name, p in profiles.items():
+        for tid in p.get("tickets") or [] if isinstance(p, dict) else []:
+            kept.setdefault(tid, []).append(name)
+    for t in tickets:
+        names = kept.get(t.get("id"))
+        if names:
+            t["keys"] = sorted(names)
+        else:
+            t.pop("keys", None)
 
 
 def add_proof_state(tickets: list[dict], root: Path | None = None) -> None:

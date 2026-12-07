@@ -2302,7 +2302,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except actions.Unavailable as e:
             return self._send(503, str(e).encode(), "text/plain; charset=utf-8")
         if code != 200:
-            hdr = {"X-Revision": str(extra["revision"])} if extra else None
+            hdr = None
+            if extra and "revision" in extra:
+                hdr = {"X-Revision": str(extra["revision"])}
+            elif extra and extra.get("keep_key"):  # Keep it as a key (ORCH-3022): the name offered, never a value
+                hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):

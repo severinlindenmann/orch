@@ -40,11 +40,11 @@ def add_parsers(sub, common) -> None:
             actions = p.add_subparsers(dest="profile_action", required=True)
             for action in (
                 "set", "get-enable", "get-disable", "agents-enable", "agents-disable",
-                "remove", "ticket-remove",
+                "remove", "ticket-remove", "ticket-add",
             ):  # fmt: skip
                 q = parser(actions, action)
                 q.add_argument("name")
-                if action == "ticket-remove":
+                if action in ("ticket-remove", "ticket-add"):
                     q.add_argument("ticket")
                 if action == "set":
                     for option in ("env", "files", "set", "run", "skill", "extra", "ticket"):
@@ -162,6 +162,24 @@ def keep_for_ticket(root, name: str, ticket: str, who: str) -> dict:
     return {"profile": name, "variable": var, "ticket": tid}
 
 
+def keep_new_key(root, name: str, type_: str, value, ticket: str, who: str, *, fresh: bool = False) -> dict:
+    """Store `value` as the key `name` and keep it for `ticket`'s helper (keep_for_ticket). One lock over check,
+    store, profile and rollback: no other writer slips in between. fresh=True (Keep it as a key on New ticket,
+    ORCH-3022) refuses a name a key already has instead of replacing that key. A person's action only."""
+    with orch_home._key_lock(orch_home.key_dir(root)):
+        _keep_check(root, name, ticket)  # every check before the key is stored
+        names = {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}
+        if fresh and name in names:
+            raise Refused(f"Refused: there is already a key named {name}. Choose another name.")
+        keystore.add(root, name, type_, value)
+        try:
+            return keep_for_ticket(root, name, ticket, who)
+        except BaseException:
+            if name not in names:  # only a key this call made; one that was there stays
+                keystore.remove(root, name)
+            raise
+
+
 def _change_profile(root, args, who):
     """Returns the extra fields for the answer (the resolved command, warnings)."""
     name, action = args.name, args.profile_action
@@ -203,13 +221,30 @@ def _change_profile(root, args, who):
                 if kept is None or tid not in kept:
                     raise Refused(f"Refused: the profile {name} is not kept for {args.ticket}.")
                 kept.remove(tid)  # an empty list: no helper may use it (never back to every helper)
+                extra = {"ticket": tid}
+            elif action == "ticket-add":  # a person keeps a kept key for one more ticket (Undo of Remove, ORCH-3022)
+                tid = _ticket_id(root, args.ticket)
+                profiles[name] = _kept_profile(profiles, name, env_name(name), tid)
+                extra = {"ticket": tid}
             else:
                 flag = "allow_get" if action.startswith("get") else "agents_may_env"
                 enabled = action.endswith("enable")
                 profiles[name][flag] = enabled
         keystore.write_profiles(root, profiles)
     secretrun.record_change(root, "profile." + action.replace("-", "_"), name, who)
+    if action in ("ticket-remove", "ticket-add"):
+        ticket_line(root, extra.pop("ticket"), name, action == "ticket-add", who)
     return extra
+
+
+def ticket_line(root, tid: str, name: str, kept: bool, who: str) -> None:
+    """The ticket's own history says a key was kept for it or taken away (names only, ORCH-3022): the Keys row
+    and the history agree, and the ticket changes, so every page reads its new Keys row. Best effort."""
+    text = f"Kept {name} as a key for this ticket." if kept else f"Took the key {name} away from this ticket."
+    try:
+        tickets.log(root, tid, text, who)
+    except (Refused, OSError):
+        pass
 
 
 def _scan(args, root: Path) -> None:
@@ -289,7 +324,7 @@ def dispatch(args, root: Path) -> bool:
         who = tickets.acting_by(args)
         lowering = action == "profile" and args.profile_action in (
             "get-disable", "agents-disable", "ticket-remove"
-        )  # fmt: skip
+        )  # fmt: skip  (ticket-add widens: a person only)
         if not lowering:  # a helper may switch access off, never overwrite or remove a key or widen a profile
             renew.not_helper(who)
         extra: dict = {}
@@ -305,17 +340,8 @@ def dispatch(args, root: Path) -> bool:
                 value = sys.stdin.read().removesuffix("\n").removesuffix("\r")
             if args.ticket is None:
                 keystore.add(root, args.name, args.type, value)
-            else:  # one lock over check, store, profile and rollback: no other writer slips in between
-                with orch_home._key_lock(orch_home.key_dir(root)):
-                    _keep_check(root, args.name, args.ticket)  # every check before the key is stored
-                    names = {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}
-                    keystore.add(root, args.name, args.type, value)
-                    try:
-                        extra = keep_for_ticket(root, args.name, args.ticket, who)
-                    except BaseException:
-                        if args.name not in names:  # only a key this call made; one that was there stays
-                            keystore.remove(root, args.name)
-                        raise
+            else:
+                extra = keep_new_key(root, args.name, args.type, value, args.ticket, who)
         elif action == "remove":
             keystore.remove(root, args.name)
         else:
