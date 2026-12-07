@@ -242,12 +242,12 @@ def started(ticket: dict, helper_state: str | None = None) -> bool:
     return bool(helper_state) or progress(ticket)["finished"] > 0 or core.changes_asked(ticket)
 
 
-LOGIN_STOPPED = ("renew", "unreachable")  # a sign-in or tool that stopped (Home: needWarnings().stopped)
+LOGIN_STOPPED = ("renew", "unreachable")  # a login or tool that stopped (Home: needWarnings().stopped)
 _LOGIN_KINDS = ("login", "connection", "key", "tool")
 
 
 def _login_name(item: dict) -> str:
-    """"GitHub login", "Company wiki connection": as Home names it (DashHelpers.needName)."""
+    """ "GitHub login", "Company wiki connection": as Home names it (DashHelpers.needName)."""
     kind = item.get("kind") if item.get("kind") in _LOGIN_KINDS else "login"
     label = str(item.get("label") or item.get("name") or "").strip()
     low = label.lower()
@@ -255,7 +255,8 @@ def _login_name(item: dict) -> str:
 
 
 def _login_words(item: dict) -> str:
-    """The Blocked now row of a stopped login: "The Codex login stopped working." (DashHelpers.needStoppedWord)."""
+    """The Blocked now row of a stopped login: "The Codex login stopped working."
+    (DashHelpers.needStoppedWord)."""
     if item.get("approve") in ("new", "changed"):
         tail = " waits for you to approve it"
     elif item.get("approve") == "broken":
@@ -268,8 +269,9 @@ def _login_words(item: dict) -> str:
 
 
 def stopped_logins(doc) -> list[dict]:
-    """The sign-ins and tools that stopped, from the last login check (health.last): a helper tool's own only
-    when it is the chosen one (Home: blockedLogins), so a workspace never hears about a tool it does not run."""
+    """The logins and tools that stopped, from the last login check (health.last): a helper tool's own
+    only when it is the chosen one (Home: blockedLogins), so a workspace never hears about a tool it does not
+    run."""
     items = doc.get("items") if isinstance(doc, dict) else doc
     out = []
     for i in items if isinstance(items, list) else []:
@@ -286,7 +288,10 @@ def stopped_services(rows) -> list[str]:
     return [
         r["addon"]
         for r in rows or []
-        if isinstance(r, dict) and isinstance(r.get("addon"), str) and r.get("running") is False and not r.get("idle")
+        if isinstance(r, dict)
+        and isinstance(r.get("addon"), str)
+        and r.get("running") is False
+        and not r.get("idle")
     ]
 
 
@@ -310,10 +315,11 @@ def _broken_addon_rows(rows) -> list[dict]:
 def blocked(
     need: dict, stuck_ids: list[str], logins=None, services=None, rows=None, why: dict | None = None
 ) -> dict:
-    """ORCH-3401, the ONE Blocked count: Home's Blocked now card and its "N blocked", Insights' "Blocked now" and
-    `orch counts` "Blocked:" all read it. One item per thing that stops work, in Home's order: a sign-in or tool
-    that stopped (logins: the last login check), the background add-ons that stopped (one item, as Home's one
-    row), an add-on's broken row, a helper that could not start, work that stopped (need: needs_you), then each
+    """ORCH-3401, the ONE Blocked count: Home's Blocked now card and its "N blocked", Insights' "Blocked
+    now" and `orch counts` "Blocked:" all read it. One item per thing that stops work, in Home's order: a
+    login or tool that stopped (logins: the last login check), the background add-ons that stopped (one item,
+    as Home's one row), an add-on's broken row, a helper that could not start, work that stopped (need:
+    needs_you), then each
     blocked ticket (stuck_ids) that is not already one of those. A ticket is counted once.
     {count, items: [{kind, text?, ticket?, why?, row?, names?}], tickets: [the blocked tickets' ids]}."""
     items: list[dict] = []

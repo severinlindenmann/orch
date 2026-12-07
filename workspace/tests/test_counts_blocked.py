@@ -1,6 +1,6 @@
-"""ORCH-3401: one Blocked count. Home's Blocked now card listed a stopped helper login (1) while the numbers row,
-Insights and `orch counts` said 0 blocked. counts.blocked is the one source; every surface reads it.
-The Home side (card number and "N blocked") is held in the dashboard's homeflow.test.js with the same shape."""
+"""ORCH-3401: one Blocked count. Home's Blocked now card listed a stopped helper login (1) while the
+numbers row, Insights and `orch counts` said 0 blocked. counts.blocked is the one source; every surface
+reads it. The Home side (card number and "N blocked") is held in the dashboard's homeflow.test.js."""
 
 import json
 from datetime import UTC, datetime
@@ -18,7 +18,7 @@ CODEX_STOPPED = {
 
 
 def _seed_login_block(root):
-    """The walk's case: the chosen helper's login stopped working (Home: "The Codex login stopped working.")."""
+    """The walk's case: the chosen helper's login stopped (Home: "The Codex login stopped working.")."""
     other = {**CODEX_STOPPED, "name": "claude", "label": "Claude", "helper": "claude", "chosen": False}
     health.save(root, [CODEX_STOPPED, other], datetime.now(UTC))
     assert health.last(root), "the seeded login check is read back"
@@ -64,9 +64,20 @@ def test_blocked_counts_each_thing_once_in_homes_order():
         {"addon": "factory", "running": False},
     ]
     rows = [
-        {"id": "svc:web", "source": "services", "tone": "bad", "text": "Shop preview keeps stopping.",
-         "actions": [{"label": "Restart"}]},
-        {"id": "svc:note", "source": "services", "tone": "warn", "text": "A note", "actions": [{"label": "x"}]},
+        {
+            "id": "svc:web",
+            "source": "services",
+            "tone": "bad",
+            "text": "Shop preview keeps stopping.",
+            "actions": [{"label": "Restart"}],
+        },
+        {
+            "id": "svc:note",
+            "source": "services",
+            "tone": "warn",
+            "text": "A note",
+            "actions": [{"label": "x"}],
+        },
     ]
     got = counts.blocked(need, ["t3", "t5"], [CODEX_STOPPED], services, rows, {"t5": "quiet"})
     assert [i["kind"] for i in got["items"]] == ["login", "service", "addon", "start", "stopped", "ticket"]
@@ -76,7 +87,10 @@ def test_blocked_counts_each_thing_once_in_homes_order():
 
 
 def test_login_words_follow_home():
-    assert counts._login_words({"label": "GitHub", "state": "unreachable"}) == "The GitHub login cannot be reached."
+    assert (
+        counts._login_words({"label": "GitHub", "state": "unreachable"})
+        == "The GitHub login cannot be reached."
+    )
     assert counts._login_words({"label": "Wiki connection", "kind": "connection", "state": "renew"}) == (
         "The Wiki connection stopped working."
     )

@@ -174,7 +174,14 @@ def test_a_stopped_login_is_one_blocked_row_like_home(week_ws, monkeypatch, caps
     read the one Blocked count (counts.blocked), so the login is a row here too, before the blocked ticket."""
     from orch import health
 
-    login = {"name": "codex", "label": "Codex", "kind": "login", "state": "renew", "helper": "codex", "chosen": True}
+    login = {
+        "name": "codex",
+        "label": "Codex",
+        "kind": "login",
+        "state": "renew",
+        "helper": "codex",
+        "chosen": True,
+    }
     monkeypatch.setattr(health, "last", lambda root: {"schema": "orch.health/1", "items": [login]})
     answer = weekly.collect(week_ws, NOW)
     assert answer["stuck"] == [

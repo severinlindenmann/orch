@@ -56,7 +56,7 @@ def _name(ticket):
 
 def _blocked(root, open_):
     """ORCH-3401: the rows of the one Blocked count (counts.blocked), as Home's Blocked now card counts them: a
-    stopped sign-in or add-on too, not only blocked tickets. A row with no ticket has no key, only its words."""
+    stopped login or add-on too, not only blocked tickets. A row with no ticket has no key, only its words."""
     from orch import counts
 
     try:
@@ -74,10 +74,18 @@ def _blocked(root, open_):
             names = [str(n).capitalize() for n in i.get("names") or []]
             many = len(names) > 1
             words = (", ".join(names[:-1]) + " and " + names[-1]) if many else "".join(names)
-            out.append({"key": "", "title": words + (" have stopped." if many else " has stopped."), "why": "blocked"})
+            out.append(
+                {
+                    "key": "",
+                    "title": words + (" have stopped." if many else " has stopped."),
+                    "why": "blocked",
+                }
+            )
         elif i.get("text"):
             out.append({"key": "", "title": str(i["text"])[:200], "why": "blocked"})
-        elif i.get("ticket"):  # a ticket the index did not hand us (a finished parent): still one blocked thing
+        elif i.get(
+            "ticket"
+        ):  # a ticket the index did not hand us (a finished parent): still one blocked thing
             out.append({"key": str(i["ticket"]), "title": "", "why": "blocked"})
     return out
 
@@ -162,7 +170,7 @@ def _compare(now, then):
 
 
 def _rows(items, keep):
-    # a ticket row has its key; a Blocked row of a stopped sign-in or add-on has only its words (ORCH-3401)
+    # a ticket row has its key; a Blocked row of a stopped login or add-on has only its words (ORCH-3401)
     return [
         {"key": str(r.get("key") or ""), "title": str(r.get("title") or ""), **keep(r)}
         for r in items

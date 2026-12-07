@@ -391,7 +391,7 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
     from orch import counts
 
     try:
-        # ORCH-3401: the one Blocked count (a stopped sign-in or add-on too), as Home and `orch counts` show it
+        # ORCH-3401: the one Blocked count (a stopped login or add-on too), as Home and `orch counts` say
         stuck = counts.now(root)["blocked"]["count"]
     except Exception:  # noqa: BLE001  (a run that cannot be read never breaks the usage view)
         stuck = sum(1 for t in counted if t.get("status") not in ("done", "dropped") and tickets.stuck_why(t))
