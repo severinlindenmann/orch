@@ -335,3 +335,30 @@ test('the Needs you and working heading carries no number of its own; the other 
   assert.equal(wall.liveWallBandTitle('queue', 'In line', 5), 'In line (5)');
   assert.equal(wall.liveWallBandTitle('pin', 'Pinned', 1), 'Pinned (1)');
 });
+
+// ORCH-3406 (persona walk 7 Dec, 09-live.png): no helper ever ran, yet the header said "4 sessions" and two tickets
+// read "closed, you can continue it later". A ticket no session was ever on is no session: not counted, and where
+// it is listed it reads Not started and offers Start.
+test('a ticket nobody started is not counted as a session and reads Not started with Start', () => {
+  const ls = require('../src/orch_dashboard/web/pages/livesessions.js');
+  const never = sess('t_n', 'MKU-2', 'closed', {started:false, word:'Not started'});
+  const list = [sess('t_w', 'MKU-1', 'working', {started:true}), never, sess('t_c', 'MKU-5', 'closed', {started:true})];
+  const c = wall.liveWallCounts(list);
+  assert.equal(c.total, 2, 'only the working session and the one that ran before');
+  assert.equal(c.closed, 1);
+  assert.equal(wall.liveWallTotal(wall.liveWallCounts([never]).total), '0 sessions');
+  assert.equal(ls.liveNow(never), 'Not started yet.');
+  assert.deepEqual(ls.liveMeta(never), [], 'never "closed, you can continue it later"');
+  assert.deepEqual(ls.liveMeta(list[2]), ['closed, you can continue it later'], 'one that ran keeps its words');
+  assert.equal(wall.liveWallNotStarted(never), true, 'its line offers Start');
+  assert.equal(wall.liveWallNotStarted(list[2]), false);
+  assert.equal(wall.liveWallNotStarted({...never, needs:true}), false, 'one that asks keeps its Needs you place');
+  // a session without started (an older server) is counted as before
+  assert.equal(wall.liveWallCounts([sess('t_o', 'MKU-9', 'closed')]).total, 1);
+});
+
+test('the wall line of a ticket nobody started draws a Start button, wired to run.start', () => {
+  const src = fs.readFileSync(path.join(WEB, 'pages/livewall.js'), 'utf8');
+  assert.match(src, /'data-wall-start':s\.id[^\n]*'Start'\)/);
+  assert.match(src, /act\('run\.start', \{ticket:start\.dataset\.wallStart\}\)/);
+});
