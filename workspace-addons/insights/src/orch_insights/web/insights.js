@@ -316,7 +316,8 @@ function weeklyRow(key, title, side, compact = false) {
   if (compact) {
     name.append(node('strong', title), node('span', ` · ${key}`, 'meta'));
     name.title = `${title} · ${key}`;
-  } else name.append(node('strong', key), node('div', title, 'meta truncate'));
+  } else if (!key) name.append(node('strong', title));  // ORCH-3401: a stopped sign-in or add-on has no ticket key
+  else name.append(node('strong', key), node('div', title, 'meta truncate'));
   item.append(name);
   if (side) item.append(node('span', side, 'badge attn'));
   return item;

@@ -167,3 +167,22 @@ process.stdout.write(JSON.stringify(ids));
     assert name["children"][0]["text"] == "<img src=x>"  # text, never HTML
     assert name["children"][1]["text"] == " · DEMO-0"
     assert len(listing["children"][1]["children"][0]["children"][0]["text"]) == 200
+
+
+def test_a_stopped_login_is_one_blocked_row_like_home(week_ws, monkeypatch, capsys):
+    """ORCH-3401: Insights said "Blocked now 0" while Home listed the stopped Codex login. The list and its number
+    read the one Blocked count (counts.blocked), so the login is a row here too, before the blocked ticket."""
+    from orch import health
+
+    login = {"name": "codex", "label": "Codex", "kind": "login", "state": "renew", "helper": "codex", "chosen": True}
+    monkeypatch.setattr(health, "last", lambda root: {"schema": "orch.health/1", "items": [login]})
+    answer = weekly.collect(week_ws, NOW)
+    assert answer["stuck"] == [
+        {"key": "", "title": "The Codex login stopped working.", "why": "blocked"},
+        {"key": "ORCH-aaa006", "title": "Ticket t_aaa006", "why": "question"},
+    ]
+    v = weekly.view(answer)
+    assert v["stuck"] == 2 and [r["why"] for r in v["stuck_rows"]] == ["Blocked", "Question waits"]
+    out = weekly.text(v)
+    assert "Blocked now: 2\n  The Codex login stopped working. (Blocked)\n" in out
+    assert "orch ticket show ORCH-aaa006" in out, "the next step names a ticket, never the login row"
