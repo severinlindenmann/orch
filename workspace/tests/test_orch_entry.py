@@ -286,3 +286,73 @@ def test_posix_marker_lifecycle(tmp_path, fail):
     line = winfinish.log_path(tmp_path).read_text().splitlines()[-1]
     assert f"RESULT {'fail' if fail else 'ok'}:" in line
     assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", line)  # ORCH-3068: dated
+
+
+def test_live_marker_with_json_prints_an_error_object(tmp_path):
+    """ORCH-3398: `orch needs --json` while orch updates printed the words, not JSON; a script broke."""
+    import json
+
+    orch_entry.marker_path(tmp_path).write_text(str(os.getpid()))
+    run = "import sys, orch_entry; sys.argv = ['orch', {}]; sys.exit(orch_entry.main())"
+    r = _entry(tmp_path, run.format("'needs', '--json'"))
+    assert r.returncode == 3
+    data = json.loads(r.stdout)
+    assert data == {"error": "orch is still updating, try again in a moment.", "updating": True}
+    assert r.stderr == "orch is still updating, try again in a moment.\n"
+    r = _entry(tmp_path, run.format("'needs'"))  # without --json stdout stays empty, as before
+    assert r.returncode == 3 and r.stdout == ""
+
+
+def test_command_waits_out_a_short_update(monkeypatch, tmp_path):
+    """ORCH-3398: a command that starts during the package swap waits for it and then runs, not refuses."""
+    holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        orch_entry.marker_path(tmp_path).write_text(str(holder.pid))
+        monkeypatch.setattr(orch_entry, "home_candidates", lambda: [tmp_path])
+        monkeypatch.setenv("ORCH_UPDATE_WAIT", "20")
+        monkeypatch.setattr(sys, "argv", ["orch", "review", "list", "--json"])
+        cli = types.ModuleType("orch.cli")
+        cli.main = lambda: 17
+        monkeypatch.setitem(sys.modules, "orch.cli", cli)
+        import threading
+
+        # the update ends while the command waits (reaped: a zombie still answers kill 0)
+        threading.Timer(0.6, lambda: (holder.kill(), holder.wait())).start()
+        began = time.monotonic()
+        assert orch_entry.main() == 17
+        assert 0.5 < time.monotonic() - began < 15
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_wait_ends_with_the_refusal_and_hooks_never_wait(monkeypatch, tmp_path):
+    orch_entry.marker_path(tmp_path).write_text(str(os.getpid()))
+    monkeypatch.setattr(orch_entry, "home_candidates", lambda: [tmp_path])
+    monkeypatch.setenv("ORCH_UPDATE_WAIT", "0.5")
+    monkeypatch.setattr(sys, "argv", ["orch", "ticket", "--help"])
+    began = time.monotonic()
+    assert orch_entry.main() == 3
+    assert 0.4 < time.monotonic() - began < 5
+    monkeypatch.setenv("ORCH_UPDATE_WAIT", "60")
+    monkeypatch.setattr(sys, "argv", ["orch", "protected-check", "--hook", "claude"])
+    began = time.monotonic()
+    assert orch_entry.main() == 3
+    assert time.monotonic() - began < 5  # a tool's hook answers at once
+    for bad, want in (("x", orch_entry.WAIT_S), ("-3", 0.0), ("9999", 600.0)):
+        monkeypatch.setenv("ORCH_UPDATE_WAIT", bad)
+        assert orch_entry.wait_limit() == want
+
+
+def test_stand_in_prints_json_with_json(tmp_path):
+    import json
+
+    src = tmp_path / "standin.py"
+    src.write_text(orch_entry.stand_in_source(), encoding="utf-8")
+    run = (
+        "import sys, runpy; sys.argv = ['orch', 'needs', '--json']; "
+        f"m = runpy.run_path({str(src)!r}); sys.exit(m['main']())"
+    )
+    r = subprocess.run([sys.executable, "-c", run], capture_output=True, text=True, timeout=10)
+    assert r.returncode == 3
+    assert json.loads(r.stdout)["updating"] is True
