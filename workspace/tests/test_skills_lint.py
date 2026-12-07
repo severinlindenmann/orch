@@ -33,6 +33,9 @@ HUMAN_ONLY = {
     "run local",  # ORCH-3272: a person's "!" line, only with the signed-in dashboard's grant
     "run local-stop",  # ORCH-3272: Stop on a person's "!" command (the dashboard's grant)
     "run jobs",  # ORCH-3272: the dashboard's list of a person's "!" commands (read-only)
+    "run once",  # ORCH-3274: Run once on a run card (the signed-in dashboard's grant)
+    "run allow",  # ORCH-3274: Allow without asking next time (the person's click only)
+    "run allow-remove",  # ORCH-3274: Remove in Settings, Allowed without asking (the person's click only)
     "relay always",  # a person's Always list: give and Take back are refused for helpers (ORCH-2536)
     "ref merge",  # a person's Merge on a pull request a helper left open (agents are refused)
     "check wont-do",  # a person decides a step will not be done (agents ask with orch ask)
@@ -248,7 +251,7 @@ def _check_line(line: str, core) -> str | None:
         return err
     known = {s for a in parser._actions for s in a.option_strings}
     for fl in flags:
-        if fl not in known:
+        if fl not in known and fl != "--":  # "--" ends the options of every command (argparse)
             return f"flag {fl} is not accepted by 'orch {' '.join(words)}'"
     return None
 

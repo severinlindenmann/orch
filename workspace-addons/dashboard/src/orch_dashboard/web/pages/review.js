@@ -356,9 +356,13 @@ function runCardTypedAt(k) {
 }
 // The Run it now card of a question on Home and the ticket page (outlined button; Review has the filled one). The other
 // answer goes through the same answer as Review's (op review.answer, verdict no).
-function runCardNode(ticketId, q) {
+// ORCH-3274: a command orch did not check gets Run once (op card.once): the job's output shows in the ticket's chat (the
+// live layer opens it on Home and the ticket page); the card closes by itself when it ends with exit 0.
+const runCardOnce = new Map();  // ticket + card -> when Run once started here (the card says so until the jobs list knows)
+function runCardNode(ticketId, q, o = {}) {
   if (!window.UI?.runCard || !q?.card || q.card.kind !== 'run' || !q.card.run) return null;
   const card = q.card, key = String(q.id || ''), held = {node:null}, typedKey = ticketId + ' ' + key;
+  const onceAt = runCardOnce.get(typedKey) || 0, started = !!o.started || Date.now() - onceAt < 4000;
   held.node = window.UI.runCard(card, {
     typing: q.run_terminal === true ? runCardTyping(q, held) : undefined,
     primary: false, last: q.run_last && typeof q.run_last === 'object' ? q.run_last : undefined,
@@ -371,6 +375,16 @@ function runCardNode(ticketId, q) {
     } : undefined,
     typed: runCardTypeInOk() ? runCardTypedAt(typedKey) : undefined,
     run: ({confirmed}) => runCardClick({ticket:ticketId, key, digest:q.digest, confirmed}),
+    once: snapshot ? undefined : async () => {
+      const r = await act('card.once', {ticket:ticketId, key, digest:q.digest, confirmed:true}, {quiet:true});
+      if (!r.ok) return {ok:false, error:String(r.text || 'It did not start. Try again.').slice(0, 300)};
+      runCardOnce.set(typedKey, Date.now());
+      window.liveJobsLoad?.(ticketId, true);
+      // the output shows in the chat: off the live layer (Home, the ticket page) its pane opens
+      if (!document.querySelector('#live-dock [data-live-chat="' + ticketId + '"]') && typeof window.LiveLayer?.open === 'function') window.LiveLayer.open(ticketId);
+      return {ok:true, id:r.state?.local_result?.id || ''};
+    },
+    started: started ? 'once' : undefined,
     no: async () => {
       const r = await act('review.answer', {ticket:ticketId, key, verdict:'no', digest:q.digest});
       if (r.ok) return {ok:true};
