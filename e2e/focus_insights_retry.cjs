@@ -33,6 +33,11 @@ async function open(rules = {}, viewport = { width: 1280, height: 800 }) {
     return route.continue();
   });
   page.errors = errors;
+  // The page reads by itself (models, overview); a read still in a route rule when the page closes would end in
+  // "Request context disposed" after its test, which fails the whole file (ORCH-1124: local group check red, all
+  // tests passed). Drop the rules first and let such a read end quietly.
+  const close = page.close.bind(page);
+  page.close = async (...args) => { await page.unrouteAll({ behavior: 'ignoreErrors' }); return close(...args); };
   return page;
 }
 // the list is drawn and the page's own refresh has ended (a refresh asked for meanwhile would wait 30 s)
