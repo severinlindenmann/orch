@@ -57,7 +57,7 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "api-credits setup run_card event_formats merge_queue".split()
+    "api-credits setup run_card event_formats merge_queue chat_notes".split()
 )
 EXT_SCHEMA_MAX = 32 * 1024
 # Built-in add-ons that ship inside the orch package (orch/builtin/<name>/orch-addon.toml): always installed,
@@ -1555,6 +1555,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
             raise _bad("[merge_queue] needs read and add command arguments")
     _check_setup(m)
     _check_run_card(m)
+    _check_chat_notes(m)
     tv = m.get("ticket_view", [])
     if not isinstance(tv, list) or len(tv) > 8:
         raise _bad("ticket_view has at most 8 rows")
@@ -2221,6 +2222,51 @@ def _check_run_card(m: dict) -> None:
         ):
             raise _bad("a [[run_card]] changes is one plain sentence that names only its own slots")
     m["run_card"] = rc
+
+
+# The Chat's own note kinds (orch.session_steps); an add-on's chat_notes never take one of them.
+CORE_NOTE_KINDS = frozenset("refused handover ticket review push sent secret".split())
+NOTE_KIND_RE = re.compile(r"[a-z][a-z-]{1,23}")
+NOTE_TAKES = frozenset({"url", "text", "line"})
+
+
+def _check_chat_notes(m: dict) -> None:
+    """chat_notes of a manifest (ORCH-3365): which of the add-on's own commands the Chat shows as a note when
+    a helper ran it. `args` (the command after orch <name>, matched as the start of the command), `kind` (the
+    note's kind, never one of the core's), `take` (url: the pull request link among its words; text: its first
+    word that is no flag; line: the output line that holds `line`)."""
+    rows = m.get("chat_notes", [])
+    if not isinstance(rows, list) or len(rows) > 8:
+        raise _bad("chat_notes has at most 8 entries")
+    bad = "a chat_notes entry needs args (the command after orch <name>), kind and take (url, text or line)"
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or set(row) - {"args", "kind", "take", "line"}
+            or not _args_ok(row.get("args"))
+        ):
+            raise _bad(bad)
+        kind, take = row.get("kind"), row.get("take")
+        if not isinstance(kind, str) or not NOTE_KIND_RE.fullmatch(kind) or kind in CORE_NOTE_KINDS:
+            raise _bad("a chat_notes kind is a short lowercase word the Chat does not use itself")
+        if take not in NOTE_TAKES or (take == "line") != ("line" in row):
+            raise _bad(bad)
+        if take == "line" and not _text_ok(row["line"], 80):
+            raise _bad("a chat_notes line is at most 80 plain characters")
+    m["chat_notes"] = rows
+
+
+def chat_notes() -> list[dict]:
+    """The chat_notes of every installed add-on and of every add-on this orch ships (its catalog, so a line of
+    a shipped add-on reads the same before it is installed here), each with `argv` = [<name>, *args] (the
+    words after orch). An installed add-on's own manifest wins over the catalog."""
+    found = {**bundled_manifests(), **discover()}
+    return [
+        {**row, "argv": [name, *row["args"]]}
+        for name, m in sorted(found.items())
+        for row in m.get("chat_notes", []) or []
+        if isinstance(row, dict) and isinstance(row.get("args"), list)
+    ]
 
 
 def _row(name: str, m: dict, source: str, installed: bool, active: bool, running: bool) -> dict:

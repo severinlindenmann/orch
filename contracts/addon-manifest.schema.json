@@ -116,6 +116,22 @@
         "add": { "$ref": "#/properties/selfcheck/items/properties/args" }
       }
     },
+    "chat_notes": {
+      "type": "array", "maxItems": 8,
+      "description": "ORCH-3365: the add-on's own commands the Chat shows as a note when a helper ran them. `args` is the command after `orch <name>`, matched as its start; `kind` is the note's kind (never a core kind); `take`: url = the pull request link among its words (exit 0), text = its first word that is no flag (exit 0), line = the output line that holds `line` (any exit).",
+      "items": {
+        "type": "object", "required": ["args", "kind", "take"], "additionalProperties": false,
+        "properties": {
+          "args": { "$ref": "#/properties/selfcheck/items/properties/args" },
+          "kind": { "type": "string", "pattern": "^[a-z][a-z-]{1,23}$", "not": { "enum": ["refused", "handover", "ticket", "review", "push", "sent", "secret"] } },
+          "take": { "enum": ["url", "text", "line"] },
+          "line": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "if": { "properties": { "take": { "const": "line" } } },
+        "then": { "required": ["line"] },
+        "else": { "not": { "required": ["line"] } }
+      }
+    },
     "before_start": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> before-start --json` (before-start.schema.json): the core asks it before every helper start which tool, model and account to use, or to wait." },
     "ticket_links": {
       "type": "array", "maxItems": 16,

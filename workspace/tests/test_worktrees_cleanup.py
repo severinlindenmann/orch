@@ -1797,7 +1797,7 @@ def test_uninstall_takes_back_empty_copies_and_lists_copies_that_hold_work(repo,
     assert full.exists() and (full / "notes.md").read_text() == "half done\n"
     assert f"The separate copy of {k1} holds work that is not in your project ({full})." in out
     assert f'git worktree remove --force "{full}" ; git branch -D orch/{t1}' in out
-    assert "uv tool uninstall" in out.splitlines()[-1]
+    assert "uv tool uninstall" in out.splitlines()[-2] and "orch home" in out.splitlines()[-1]
 
 
 def test_uninstall_json_names_what_it_left(repo, run):
