@@ -139,3 +139,20 @@ def test_other_methods_refused(srv):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=5)
     assert e.value.code in (403, 405)
+
+
+def test_charts_on_the_sheet_page(srv, ws):
+    from orch_sheets import chart
+
+    assert json.loads(get(srv, f"/api/sheet?s={SID}")[2])["charts"] == []
+    chart.save_chart(
+        ws / "sheets" / f"{SID}.xlsx",
+        {"kind": "bar", "title": "Spend per country", "labels": "A2:A6", "values": "I2:I6"},
+    )
+    d = json.loads(get(srv, f"/api/sheet?s={SID}")[2])
+    (ch,) = d["charts"]
+    assert ch["title"] == "Spend per country" and ch["alt"].startswith("Bar chart")
+    code, h, body = get(srv, ch["src"])
+    assert code == 200 and h["Content-Type"].startswith("image/svg+xml") and b"<svg" in body
+    assert get(srv, f"/api/chart?s={SID}&c=nope")[0] == 400
+    assert get(srv, f"/api/chart?s={SID}&c=../x")[0] == 404

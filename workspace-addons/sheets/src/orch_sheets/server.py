@@ -17,7 +17,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 
-from . import store
+from . import chart, chart_cmd, store
 
 DEFAULT_PORT = 8438
 MAX_BODY = 8192
@@ -138,6 +138,21 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, RuntimeError):
             return self._send(500, b"That could not be read. Try again in a moment.")
 
+    def _charts(self, sid: str) -> list[dict]:
+        """The sheet's charts for the page: title, picture address and a plain-words alt text (ORCH-3171)."""
+        try:
+            found = chart_cmd.charts_of(self.root, sid)
+        except (ValueError, OSError):  # no chart file or an unreadable one: the sheet still shows
+            return []
+        return [
+            {
+                "title": c.get("title") or c["id"],
+                "src": "/api/chart?s=" + quote(sid, safe="") + "&c=" + quote(c["id"], safe=""),
+                "alt": f"{c.get('kind', 'chart').capitalize()} chart: {c.get('title') or c['id']}",
+            }
+            for c in found
+        ]
+
     def _api(self, path: str, q: dict):
         root = self.root
         if path == "/api/overview":
@@ -146,7 +161,14 @@ class Handler(BaseHTTPRequestHandler):
             tab = int(q["tab"]) if (q.get("tab") or "").isdigit() else 0
             data = store.read_sheet(root, q.get("s", ""), tab)
             data["changes"] = store.changes(root, data["id"], 20)
+            data["charts"] = self._charts(data["id"])
             return self._json(data)
+        if path == "/api/chart":
+            cid = q.get("c", "")
+            if not chart.ID_RE.match(cid):
+                return self._send(404, b"not found")
+            svg = chart_cmd.svg_of(root, q.get("s", ""), cid)
+            return self._send(200, svg.encode("utf-8"), "image/svg+xml; charset=utf-8")
         if path == "/api/changes":
             return self._json({"items": store.changes(root, q.get("s") or None, 20)})
         if path == "/api/download":
