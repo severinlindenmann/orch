@@ -27,12 +27,17 @@ function liveBang(text) {
   const cmd = s.slice(1).trim();
   return cmd ? cmd : null;
 }
-// ORCH-3410: a browser signed in another way (password, relay, an old token) may not run a "!" line: its first Send says
-// why, never "Press Send again" first. `login` is window.orchLogin; before its answer is here the server decides.
+// ORCH-3410: only the sign-in link runs a "!" line. A browser signed in another way (password, relay, an old token)
+// gets why at its first Send, never "Press Send again" first. `login` is window.orchLogin.
+const liveLoginKind = login => (typeof login?.kind === 'function' ? login.kind() : undefined);
 function liveBangRefused(login) {
-  const kind = typeof login?.kind === 'function' ? login.kind() : undefined;
+  const kind = liveLoginKind(login);
   return typeof kind === 'string' && kind !== 'link' ? LIVE_BANG_OWNER_ONLY : '';
 }
+// The once-per-browser "Press Send again" note: for the sign-in link, and while the sign-in answer is not here yet (the
+// server then still refuses a browser that may not run it). A reading-only browser goes straight to the server, which
+// answers with its sign-in line at the first Send.
+const liveBangAsksFirst = login => liveLoginKind(login) !== null;
 // What a normal message sends: "\!" at the start becomes "!" (the way to write to the helper about a "!" line).
 function liveStoppedText(text) {
   return String(text ?? '').trim().replace(/^\\!/, '!');
@@ -72,7 +77,7 @@ function liveJobText(lines) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_STOP_HINT, LIVE_BANG_OWNER_ONLY, liveStoppedShows, liveBang, liveBangRefused, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
+  module.exports = {LIVE_STOP_HINT, LIVE_BANG_OWNER_ONLY, liveStoppedShows, liveBang, liveBangRefused, liveBangAsksFirst, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
 } else {
   // --- the page ---
   const liveJobs = new Map();  // ticket id -> {at, jobs, busy}
@@ -140,7 +145,7 @@ if (typeof module === 'object' && module.exports) {
     if (cmd !== null) {
       const refused = liveBangRefused(window.orchLogin);
       if (refused) return {ok:false, text:refused};
-      if (!bangOk()) {  // once per browser: say where it runs; the second Send runs it (no typed words)
+      if (liveBangAsksFirst(window.orchLogin) && !bangOk()) {  // once per browser: say where it runs; the second Send runs it (no typed words)
         bangSeen();
         return {ok:false, text:'This runs on this computer in the workspace folder, with your account. Press Send again to run it.'};
       }
