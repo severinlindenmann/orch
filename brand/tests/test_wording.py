@@ -214,9 +214,8 @@ def test_addon_texts_are_word_checked():
 
 def test_ready_status_is_to_do_in_the_cli_and_the_table():
     """ORCH-3407: one word for one thing: the dashboard and the CLI both say To do for `ready`."""
-    from orch import tickets
-
-    assert tickets.STATUS_WORDS["ready"] == "To do" and tickets.status_name("To do") == "ready"
-    assert tickets.status_name("ready") == "ready"
+    # brand tests run without the orch package installed: read the word from the source
+    source = (ROOT / "workspace" / "src" / "orch" / "tickets.py").read_text(encoding="utf-8")
+    assert '"ready": "To do",' in source and '"ready": "Ready"' not in source
     table = (ROOT / "docs" / "wording.md").read_text(encoding="utf-8")
     assert re.search(r"\| status of a ticket[^|]*\| To do [^|]*\| `ready`", table)
