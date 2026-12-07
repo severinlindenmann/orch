@@ -125,6 +125,8 @@ def _new(ident, lines: str, size: int) -> dict:
         "rest": b"",
         "items": deque(maxlen=MAX_ITEMS),
         "calls": {},
+        "spend": {},  # ORCH-3275: message id -> (dollars, model) not yet given to an answer
+        "costed": set(),  # message ids already given to an answer
         "cut": start > 0,
         "n": 0,
         "mtime": None,
@@ -173,6 +175,45 @@ def _turn(c: dict, t: dict | None, key: str = "") -> None:
     _add(c, t)
 
 
+def _spend(c: dict, m: dict) -> None:
+    """What one assistant message cost at list price (orch.usage's table); each message id counts once."""
+    from orch import usage
+
+    u, mid = m.get("usage"), m.get("id")
+    if not isinstance(u, dict) or not isinstance(mid, str) or mid in c["costed"]:
+        return
+
+    def n(k):
+        v = u.get(k)
+        return v if isinstance(v, int) and v > 0 else 0
+
+    usd = usage._cost(
+        m.get("model"),
+        n("input_tokens"),
+        n("cache_creation_input_tokens"),
+        n("cache_read_input_tokens"),
+        n("output_tokens"),
+    )
+    fam = usage.family(m.get("model"))
+    c["spend"][mid] = (usd, "" if fam == "other" else fam)
+
+
+def _cost_to(c: dict, turn: dict) -> None:
+    """An answer gets the cost of the messages since the last answer ("cost": dollars, "model": family)."""
+    if not c["spend"]:
+        return
+    usd = sum(v[0] for v in c["spend"].values())
+    fams = [v[1] for v in c["spend"].values() if v[1]]
+    c["costed"].update(c["spend"])
+    if len(c["costed"]) > MAX_ITEMS * 4:
+        c["costed"] = set(list(c["costed"])[-MAX_ITEMS:])
+    c["spend"] = {}
+    if usd > 0:
+        turn["cost"] = round(usd, 4)
+        if fams:
+            turn["model"] = max(set(fams), key=fams.count)
+
+
 def _full_text(content) -> str:
     return session_history._text(content)
 
@@ -188,11 +229,15 @@ def _chat(c: dict, ev: dict) -> None:
         return
     at = ev.get("timestamp") if isinstance(ev.get("timestamp"), str) else None
     content = m.get("content")
+    if ev["type"] == "assistant":
+        _spend(c, m)
     if not ev.get("isMeta"):
         role = "user" if ev["type"] == "user" else "helper"
         text = _full_text(content).strip()
         if text and not (role == "user" and text.startswith(session_history._SKIP_START)):
             _turn(c, {"role": role, "text": text, "at": at}, str(ev.get("uuid") or ""))
+            if role == "helper":
+                _cost_to(c, c["items"][-1])
     if not isinstance(content, list):
         return
     for b in content:
@@ -478,6 +523,9 @@ def _shell(s: dict, cmd: str) -> None:
         if _program(x) and _program(x)[0] not in ("cd", "export", "set", "source", ".")
     ]
     head = _program(segs[0]) if segs else _program(cmd)
+    if head[:2] == ["orch", "ask"]:  # ORCH-3275: what it did, in plain words (no ticket id)
+        s["words"] = "Asked you a question on the ticket"
+        return
     t = _TEST_CMD.search(cmd)
     if t:
         s["words"] = "Ran " + re.sub(r"\s+", " ", t.group(0)).replace("npm run test", "npm test")
@@ -600,6 +648,10 @@ def _pick(s: dict, out: str) -> None:
             s["test"] = t
     elif s.get("image") and s.get("path"):
         found += _files_in(s["path"])  # a picture of the ticket's folder it looked at
+    if cmd:
+        n = _note(cmd, s, out)
+        if n:
+            s["note"] = n
     seen, keep = set(), []
     for r in found:
         k = r.get("url") or (r.get("ticket"), r.get("where"), r.get("name"))
@@ -637,6 +689,206 @@ def _test(out: str) -> dict | None:
     return {"passed": passed or 0, "failed": failed or 0, "names": names}
 
 
+# ---- what kind of step it was, for the Chat's own widgets (ORCH-3275) ----
+# A step can carry one note: {"kind": ...} picked by a program from its command and its whole output (no AI):
+#   refused   {"why"}: orch said no (an orch command printed "Refused: ...", or its before-tool check)
+#   handover  {"ticket"}: the helper wrote its handover (orch ticket summary)
+#   ticket    {"what": "made"|"moved"|"answered", "ticket"?, "title"?, "to"?}: it made or changed a ticket
+#   usage     {"why"}: Usage said there is no room for what it wanted to spend on
+#   review    {"by", "findings": [{"sev": "high"|"medium"|"low", "text", "file"?, "fixed"?}]}: 2nd opinion
+#   push      {"branch", "new"?}: it pushed commits
+#   sent      {"to"}: it sent a message to another workspace
+#   lesson    {"text"}: it saved a lesson for later helpers
+#   secret    {"ok"}: it ran the secret check on a text (ok False: the check stopped the text)
+#   queued    {"url"}: it put a pull request in the merge queue (exit 0: it is in line); unqueued: took it out
+#   (a review finding's "fixed": the file it names was edited after it, so likely fixed, not proven)
+# Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard
+# hides secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to
+# its label would no longer look like one once cut out), then leaves "src" out.
+_REFUSED = re.compile(r"^\s*Refused:\s*(.+)$", re.M)
+_HOOK_NO = re.compile(
+    r"(\S+ is a protected machine \(production\)[^\n]*|This would start [^\n]* on this computer\.[^\n]*)"
+)
+_SEVW = r"(critical|blocker|high|major|medium|moderate|minor|low|nit|p[0-3])"
+_SEV = re.compile(  # "1. **High** - text", "[Medium] text", "- Low: text", "Severity: high — text"
+    r"^\s*(?:[-*•]|\d+[.)])?\s*(?:severity\s*:\s*)?"
+    r"(?:(?:\*\*|\[|\()\s*" + _SEVW + r"\s*(?:\*\*|\]|\))\s*[:\-–—)]*|" + _SEVW + r"\s*[:\-–—)]+)\s*(.+)$",
+    re.I,
+)
+_SEV_OF = {"critical": "high", "blocker": "high", "high": "high", "major": "high", "p0": "high", "p1": "high",
+           "medium": "medium", "moderate": "medium", "p2": "medium",
+           "minor": "low", "low": "low", "nit": "low", "p3": "low"}  # fmt: skip
+_FILEREF = re.compile(r"([\w./-]+\.[A-Za-z]{1,6}):\d+")
+_KEY = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d+)\b")
+_TID = re.compile(r"\bt_[a-z0-9]{6,16}\b")
+
+
+def _args(seg: str) -> list[str]:
+    import shlex
+
+    try:
+        return shlex.split(seg)
+    except ValueError:
+        return seg.split()
+
+
+def _orch_calls(cmd: str) -> list[list[str]]:
+    """The argument lists of every `orch ...` command in a shell line (after the word orch)."""
+    out = []
+    for seg in _segments(cmd):
+        words = _args(seg)
+        while words and (
+            re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or words[0] in ("env", "time", "{", "(", "!")
+        ):
+            words.pop(0)
+        if words and _base(words[0]) == "orch":
+            out.append(words[1:])
+    return out
+
+
+def _first_free(words: list[str]) -> str:
+    """The first word that is no flag (and not a flag's value)."""
+    skip = False
+    for w in words:
+        if skip:
+            skip = False
+            continue
+        if w.startswith("--"):
+            skip = "=" not in w and w not in ("--json", "--first", "--yes")
+            continue
+        if w.startswith("-") and len(w) > 1:
+            continue
+        return w
+    return ""
+
+
+def _findings(out: str) -> list[dict]:
+    got = []
+    for line in out.splitlines():
+        m = _SEV.match(line)
+        if not m:
+            continue
+        sev, body = (m.group(1) or m.group(2)), m.group(3)
+        text = re.sub(r"\*\*|`", "", body).strip(" -–—:")
+        if len(text) < 8:
+            continue
+        f = {"sev": _SEV_OF[sev.lower()], "text": cut_ws(text, 400), "line": line}
+        r = _FILEREF.search(body)
+        if r:
+            f["file"] = r.group(1)
+        got.append(f)
+        if len(got) >= 20:
+            break
+    return got
+
+
+def _reviewer(low: str) -> str | None:
+    """Who gave a second opinion in a command: a built-in agent tool's one-shot run ("<tool> exec"), a
+    script that calls a vendor's API on credit ("<vendor>-api-run"), or orch review. The tool names come
+    from the adapters."""
+    for name in adapters.builtin_names():
+        if name != "generic" and re.search(rf"\b{re.escape(name)}\s+exec\b", low, re.I):
+            try:
+                return adapters.load(name)["label"]
+            except Exception:
+                return name
+    m = re.search(r"\b([a-z]+)-api-run\b", low, re.I)
+    if m:
+        vendor = m.group(1).lower()
+        return {"openai": "OpenAI"}.get(vendor, vendor.capitalize()) + " API credit"
+    return "orch review" if re.search(r"\borch\s+review\b", low) else None
+
+
+def _note(cmd: str, s: dict, out: str) -> dict | None:
+    calls = _orch_calls(cmd)
+    ok = s["state"] == "ok"
+    no = _REFUSED.search(out) if calls else None
+    hook = _HOOK_NO.search(out) if s["state"] == "failed" else None
+    if no or hook:
+        why = (no.group(1) if no else hook.group(1)).strip()
+        return {"kind": "refused", "why": cut_ws(why, 400), "src": (no or hook).group(0)}
+    low = " ".join(cmd.split())
+    by = _reviewer(low) if ok else None
+    if by:
+        f = _findings(out)
+        if f:
+            return {"kind": "review", "by": by, "findings": f, "src": "\n".join(x.pop("line") for x in f)}
+    for a in calls:
+        head = a[:2]
+        if head == ["usage", "ask"]:
+            m = re.search(r"^.*\bNo room\b.*$", out, re.M | re.I)
+            if m:
+                return {"kind": "usage", "why": cut_ws(m.group(0).strip(), 300), "src": m.group(0)}
+        if not ok:
+            continue
+        if head == ["ticket", "summary"]:
+            return {"kind": "handover", "ticket": _first_free(a[2:]), "src": cmd}
+        if head == ["ticket", "new"]:
+            n = {"kind": "ticket", "what": "made", "title": cut_ws(_first_free(a[2:]), 200), "src": cmd}
+            k = _KEY.search(out) or _TID.search(out)
+            if k:
+                n["ticket"] = k.group(0) if k.re is _TID else k.group(1)
+            return n
+        if head == ["ticket", "status"]:
+            rest = [w for w in a[2:] if not w.startswith("-")]
+            if len(rest) >= 2:
+                return {"kind": "ticket", "what": "moved", "ticket": rest[0], "to": rest[1], "src": cmd}
+        if a[:1] == ["answer"]:
+            t = _first_free(a[1:])
+            if t:
+                return {"kind": "ticket", "what": "answered", "ticket": t, "src": cmd}
+        if a[:3] == ["pull-requests", "queue", "add"]:
+            u = next((w for w in a[3:] if _PR.match(w)), "")
+            if u:
+                return {"kind": "queued", "url": _PR.match(u).group(0), "src": cmd}
+        if a[:3] == ["pull-requests", "queue", "remove"]:
+            u = next((w for w in a[3:] if _PR.match(w)), "")
+            if u:
+                return {"kind": "unqueued", "url": _PR.match(u).group(0), "src": cmd}
+        if head == ["relay", "send"]:
+            to = _first_free(a[2:])
+            if to:
+                return {"kind": "sent", "to": cut_ws(to, 80), "src": cmd}
+        if head == ["lessons", "add"]:
+            return {"kind": "lesson", "text": cut_ws(_first_free(a[2:]), 300), "src": cmd}
+    for a in calls:
+        if a[:2] == ["secret", "scan"]:
+            return {"kind": "secret", "ok": ok, "src": cmd}
+    if ok and re.search(r"(?:^|[;&|(\s])git\s+push\b(?!.*--dry-run)", low):
+        m = re.findall(
+            r"^\s*[*+!\- ]?\s*(\[new branch\]|[0-9a-f]{7,}\.\.\.?[0-9a-f]{7,})?\s*\S+\s+->\s+(\S+)", out, re.M
+        )
+        src = cut_ws(out, KEEP)  # the branch is cut from the output: the dashboard hides it with the output
+        if m:
+            new = {"new": True} if m[-1][0] == "[new branch]" else {}
+            return {"kind": "push", "branch": m[-1][1], **new, "src": src}
+        if "Everything up-to-date" not in out:
+            return {"kind": "push", "branch": "", "src": src}
+    return None
+
+
+def _fixed(items: list[dict]) -> None:
+    """A second opinion's finding that names a file counts as fixed once a later step edited that file."""
+    for i, it in enumerate(items):
+        n = it.get("note") if it["t"] == "step" else None
+        if not n or n.get("kind") != "review":
+            continue
+        later = [
+            str(x.get("path") or "")
+            for x in items[i + 1 :]
+            if x["t"] == "step" and x.get("state") == "ok" and x.get("tool") in ("Edit", "MultiEdit", "Write")
+        ]
+        fs = []
+        for f in n["findings"]:
+            f = dict(f)
+            if f.get("file") and any(
+                p.endswith("/" + f["file"].lstrip("./")) or p == f["file"] for p in later
+            ):
+                f["fixed"] = True
+            fs.append(f)
+        it["note"] = {**n, "findings": fs}
+
+
 def _finish(items: list[dict]) -> list[dict]:
     """Copies, with a step that never got its result marked unknown once something newer has one."""
     out = []
@@ -654,4 +906,5 @@ def _finish(items: list[dict]) -> list[dict]:
                 later = True
         out.append(x)
     out.reverse()
+    _fixed(out)
     return out

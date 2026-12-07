@@ -195,9 +195,11 @@ test('with the real conversation the helper speaks in its own words; the step su
   assert.equal(talked[2].text.length, 4000);
   assert.ok(talked[2].text.endsWith('…'));
   assert.ok(!rows.some(r => r.text === 'Uploading works for pictures, pages and tables.'), 'the summary is not the helper talking');
-  const step = rows.find(r => r.step === 'c1');
-  assert.equal(step.text, '');
-  assert.equal(step.links[0].href, 'https://github.com/o/r/pull/12');
+  // ORCH-3275: the steps are ONE plan that ticks (its done steps carry their evidence as chips), no step rows
+  assert.ok(!rows.some(r => r.step === 'c1'), 'no separate step-done row');
+  const plan = rows.filter(r => r.w === 'plan');
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].at, '2026-11-19T14:05:00Z', 'placed where the helper added its first check');
   assert.ok(rows.some(r => r.w === 'd' && r.ask === 'Keep the old file name?'), 'answered questions stay as their one line');
   assert.ok(rows.some(r => r.w === 'y' && r.text === 'Please also try a PDF.'), 'your Chat lines stay');
 });
@@ -285,4 +287,43 @@ test('a pull request put on the ticket and a merge show as quiet lines in the ch
   assert.ok(lines.includes('Pull request 12 is on the ticket'));
   assert.ok(lines.includes('Pull request 12 was merged'));
   assert.ok(lines.includes('A link was added to the ticket'));
+});
+
+// ORCH-3275: the pull request card's facts and the picture groups (pages/livechat.js, page part)
+const widgetSrc = source.slice(source.indexOf('const liveQueued'), source.indexOf('function liveTalkOut('));
+const W = (() => {
+  const c = {tickets: {}, refs: {}};
+  vm.createContext(c);
+  vm.runInContext('const liveTk = ref => this.tickets[ref] || null; const liveTalkRef = (tid, url) => this.refs[url] || {}; const time = a => a.slice(11, 16);\n'
+    + widgetSrc + '\nthis.api = {livePrFacts, livePicGroups, liveQueued, livePrSame};', c);
+  return c;
+})();
+
+test('ORCH-3275: the pull request card reads checks, failing names, the queue line and the merge from the ticket', () => {
+  const url = 'https://github.com/o/r/pull/33';
+  W.tickets.t_1 = {id: 't_1', status: 'waiting', ext: {'pull-requests': {pr: '#33', checks: 'Failed', failed: ['Phone layout'], merge: 'Blocked'}}, history: []};
+  W.refs[url] = {status: 'checks failed', title: 'Picks page'};
+  W.api.liveQueued.set('t_1', new Set([W.api.livePrSame(url)]));
+  let f = plain(W.api.livePrFacts('t_1', url));
+  assert.equal(f.number, '33'); assert.equal(f.checks, 'Failed'); assert.deepEqual(f.failed, ['Phone layout']);
+  assert.equal(f.queued, true); assert.equal(f.waiting, true); assert.equal(f.merged, false);
+  // another pull request of the ticket: the add-on's fields belong to #33 only
+  assert.equal(W.api.livePrFacts('t_1', 'https://github.com/o/r/pull/9').checks, '');
+  W.tickets.t_1.history.push({at: '2026-12-06T10:04:00Z', text: 'Merged ' + url + ' with the group https://github.com/o/r/pull/40 on green checks.'});
+  f = plain(W.api.livePrFacts('t_1', url));
+  assert.equal(f.merged, true); assert.equal(f.mergedAt, '10:04'); assert.equal(f.queued, false); assert.equal(f.waiting, false);
+});
+
+test('ORCH-3275: pictures of the same page: before/after is a slider, the three widths are its tabs; the rest stays a strip', () => {
+  const p = name => ({name, src: name});
+  const g = W.api.livePicGroups([p('home-before-1280.png'), p('home-after-1280.png'), p('home-before-390.png'), p('home-after-390.png'),
+    p('picks-1280-2026-12-06.png'), p('picks-1920-2026-12-06.png'), p('picks-390-2026-12-06.png'), p('logo.png'), p('only-1280.png')]);
+  const sets = plain(g.sets);
+  assert.equal(sets.length, 2);
+  assert.equal(sets[0].name, 'Home: before and after');
+  assert.deepEqual(sets[0].sets.map(s => s.label), ['Computer 1280', 'Phone 390']);
+  assert.equal(sets[0].sets[1].before, 'home-before-390.png');
+  assert.equal(sets[1].name, 'Picks at 3 widths');
+  assert.deepEqual(sets[1].sets.map(s => s.label), ['Computer 1280', 'Big screen 1920', 'Phone 390']);
+  assert.deepEqual(plain(g.rest).map(x => x.name), ['logo.png', 'only-1280.png']);
 });

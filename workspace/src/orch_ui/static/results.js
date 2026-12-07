@@ -487,7 +487,8 @@
   //   passed · 3 pictures", a failed test or step in red, a spinner while one still runs); opened, the steps as a
   //   timeline, one line each, a failed one open with its output. The list is built when it is first opened.
   //   step = {words, state: 'ok'|'failed'|'running'|'unknown', exit?, plus?, minus?, cmd?, out?, out_lines?, test?:
-  //   {passed, failed, names}}. o = {pictures: n, more: n (steps not sent), open: bool}.
+  //   {passed, failed, names}, note?: a step of a known kind (UI.noteWords)}. o = {pictures: n, more: n (steps not
+  //   sent), open: bool, cost?: dollars, model?: 'opus'|...}.
   const ROW_IC = {pr: 'pull', link: 'link', preview: 'globe'};
   function copyBtn(label, value, what) {
     const b = button(label, 'ghost xs', async () => {
@@ -532,7 +533,9 @@
     });
     return strip;
   }
-  const failedStep = s => s && s.state === 'failed';
+  // orch or Usage saying no is no failure of the work: it has its own line or card (ORCH-3275)
+  const softNo = s => !!(s && s.note && (s.note.kind === 'refused' || s.note.kind === 'usage'));
+  const failedStep = s => s && s.state === 'failed' && !softNo(s);
   function activityWords(steps, o) {
     const n = steps.length + (o.more || 0), parts = [];
     const tests = steps.filter(s => s.test), t = tests[tests.length - 1]?.test;
@@ -545,12 +548,16 @@
     return parts;
   }
   function stepRow(s) {
-    const state = ['ok', 'failed', 'running'].includes(s.state) ? s.state : 'unknown';
+    let state = ['ok', 'failed', 'running'].includes(s.state) ? s.state : 'unknown';
+    if (state === 'failed' && softNo(s)) state = 'ok';
     const head = el('span', 'activity-step-head');
     const mark = state === 'running' ? el('span', 'spinner') : el('span', 'activity-mark ' + (state === 'ok' ? 'good' : state === 'failed' ? 'bad' : 'meta'), state === 'ok' ? '✓' : state === 'failed' ? '✕' : '?');
     mark.setAttribute('aria-label', {ok: 'done', failed: 'failed', running: 'still running', unknown: 'no answer seen'}[state]);
+    if (softNo(s)) { mark.textContent = '–'; mark.className = 'activity-mark meta'; mark.setAttribute('aria-label', 'not done: said no'); }
     if (state === 'running') mark.setAttribute('role', 'img');
-    head.append(mark, el('span', 'activity-words', s.words || 'Used a tool'));
+    const nw = s.note && noteWords(s.note);  // ORCH-3275: a step of a known kind says what it was, in plain words
+    if (nw && NOTE_IC[s.note.kind]) head.append(mark, ic(NOTE_IC[s.note.kind], 14), el('span', 'activity-words', nw));
+    else head.append(mark, el('span', 'activity-words', s.words || 'Used a tool'));
     const facts = [];
     if (s.plus || s.minus) facts.push('+' + (s.plus || 0) + ' −' + (s.minus || 0));
     if (s.test) facts.push(s.test.failed ? plural(s.test.failed, 'test') + ' failed, ' + s.test.passed + ' passed' : plural(s.test.passed, 'test') + ' passed');
@@ -593,6 +600,11 @@
       if (built) return; built = true;
       list.append(...steps.map(stepRow));
       if (o.more) list.append(el('p', 'meta activity-more-count', 'and ' + plural(o.more, 'earlier step') + ' not shown'));
+      // ORCH-3275: what this answer cost, a quiet line at the end of the fold (list price, no AI)
+      if (typeof o.cost === 'number' && o.cost > 0) {
+        const c = el('p', 'meta activity-cost'); c.append(ic('chart', 14), el('span', '', 'This answer cost about ' + (o.cost < 0.01 ? 'less than $0.01' : '$' + o.cost.toFixed(2)) + ' at list price' + (o.model ? ' · ' + o.model[0].toUpperCase() + o.model.slice(1) : '')));
+        list.append(c);
+      }
     };
     d.addEventListener('toggle', () => { if (d.open) build(); });
     d.append(list);
@@ -601,8 +613,261 @@
   }
   activity.words = (steps, o) => activityWords((steps || []).filter(Boolean), o || {}).map(x => x[0]).join(' · ');
 
+  // ---- ORCH-3275: the Chat's own widgets. Each draws one fact a program picked from the helper's session or the
+  // ticket (no AI): a step's note (orch.session_steps), the ticket's steps, its pull request, its services.
+  //   UI.noteWords(note)                 -> the one plain line of a quiet step (pushed, sent, lesson, secret check ...)
+  //   UI.saidNo(note, {what, next})      -> "orch said no to <what>: <why>" and what the helper did next
+  //   UI.plan(items, o)                  -> the ticket's steps as a checklist that ticks; done steps carry chips
+  //   UI.prCard(p)                       -> ONE pull request card: checks (the failing one open), merge line, waiting, merged
+  //   UI.ticketChip(t) / UI.ticketChange(note, chip) / UI.handover(o)
+  //   UI.secondOpinion(note)             -> a second opinion: open findings in full with how serious, fixed ones as a count
+  //   UI.compare(sets, o)                -> before and after as a slider of the same page; widths as tabs
+  //   UI.forYou(o)                       -> a card that needs the person (Usage stopped a step)
+  //   UI.service(row, o)                 -> a background service that stopped, with Start again
+  const NOTE_IC = {push: 'cloud', sent: 'send', lesson: 'book', secret: 'lock', ticket: 'ticket', refused: 'shield',
+    handover: 'note', usage: 'metric', review: 'comment', cost: 'chart', queued: 'pull', unqueued: 'pull'};
+  const STATUS_WORD = {todo: 'To do', doing: 'Doing', waiting: 'Waiting', review: 'Review', done: 'Review', closed: 'Done', blocked: 'Blocked'};
+  function noteWords(n) {
+    n = n || {};
+    const cut = (v, k) => { v = String(v || ''); return v.length > k ? v.slice(0, k - 1).trimEnd() + '…' : v; };
+    switch (n.kind) {
+      case 'push': return 'Pushed commits' + (n.branch ? ' to ' + n.branch : '') + (n.new ? ' (a new branch)' : '');
+      case 'ticket':
+        if (n.what === 'made') return 'Made a new ticket' + (n.ticket ? ' ' + n.ticket : '') + (n.title ? ': ' + cut(n.title, 80) : '');
+        if (n.what === 'moved') return 'Moved ' + (n.ticket || 'a ticket') + ' to ' + (STATUS_WORD[String(n.to || '').toLowerCase()] || n.to || 'another column');
+        return 'Answered a question on ' + (n.ticket || 'a ticket');
+      case 'sent': return 'Sent a message to the workspace ' + (n.to || '');
+      case 'lesson': return 'Saved a lesson for later helpers: ' + cut(n.text, 120);
+      case 'secret': return n.ok ? 'Secret check: nothing found' : 'The secret check stopped a text';
+      case 'handover': return 'Wrote the handover';
+      case 'unqueued': return 'Took pull request ' + ((/\/pull\/(\d+)/.exec(n.url || '') || [])[1] || '') + ' out of the merge queue';
+      case 'queued': return 'Put pull request ' + ((/\/pull\/(\d+)/.exec(n.url || '') || [])[1] || '') + ' in the merge queue';
+      case 'refused': return 'orch said no: ' + cut(n.why, 140);
+      case 'usage': return 'Usage said no: ' + cut(n.why, 140);
+      case 'review': return 'Second opinion (' + (n.by || 'outside') + '): ' + plural((n.findings || []).length, 'finding');
+      default: return '';
+    }
+  }
+  function chip(x) {
+    x = x || {};
+    const href = safeHref(x.href);
+    const c = el(href ? 'a' : 'span', 'chip' + (x.cls ? ' ' + x.cls : ''));
+    if (href) { c.href = href; if (/^https?:/i.test(href)) { c.target = '_blank'; c.rel = 'noopener noreferrer'; } }
+    if (x.icon) c.append(ic(x.icon, 12));
+    c.append(el('span', '', x.label || ''));
+    if (x.title) c.title = x.title;
+    return c;
+  }
+  // a link to another page of the dashboard (same tab), drawn as a button
+  function appLink(label, href, cls) {
+    href = safeHref(href);
+    if (!href) return null;
+    const a = el('a', 'btn ' + (cls || 'ghost sm'), label); a.href = href;
+    return a;
+  }
+  function noteRow(kind, icon) {
+    const row = el('div', 'chat-note'); row.dataset.kind = kind;
+    row.append(ic(icon, 16));
+    const body = el('div', 'chat-note-body'); row.append(body);
+    return [row, body];
+  }
+  function saidNo(n, o) {
+    n = n || {}; o = o || {};
+    const [row, body] = noteRow('refused', 'shield');
+    const line = el('p', 'chat-note-line');
+    line.append(el('strong', '', 'orch said no'));
+    if (o.what) { line.append(' to '); line.append(el('code', '', o.what)); }
+    line.append(': ' + (n.why || 'it gave no reason'));
+    body.append(line);
+    body.append(el('p', 'meta', o.next ? 'What the helper did instead: ' + o.next : 'The helper went on without it.'));
+    return row;
+  }
+  function plan(items, o) {
+    o = o || {}; items = (items || []).filter(i => i && typeof i === 'object');
+    const done = items.filter(i => i.done).length;
+    const box = el('section', 'chat-plan'); box.setAttribute('aria-label', 'The helper’s plan');
+    const head = el('div', 'chat-plan-head');
+    head.append(ic('list', 16), el('strong', '', o.title || 'The helper’s plan'), el('span', 'meta', done + ' of ' + items.length + ' done'));
+    if (o.meta) head.append(el('span', 'meta chat-plan-when', o.meta));
+    box.append(head);
+    const ol = el('ol', 'chat-plan-list');
+    for (const it of items) {
+      const st = it.done ? 'done' : it.wont ? 'wont' : it.doing ? 'doing' : 'open';
+      const li = el('li', 'chat-plan-step'); li.dataset.state = st;
+      const mark = st === 'doing' ? el('span', 'spinner') : el('span', 'chat-plan-mark', st === 'done' ? '✓' : st === 'wont' ? '–' : '');
+      mark.setAttribute('role', 'img');
+      mark.setAttribute('aria-label', {done: 'done', wont: 'left out on purpose', doing: 'being done now', open: 'still to do'}[st]);
+      li.append(mark, el('span', 'chat-plan-text', it.text || ''));
+      const chips = (it.chips || []).filter(Boolean);
+      if (chips.length) {
+        const c = el('span', 'chat-plan-chips');
+        chips.slice(0, 4).forEach(x => c.append(chip(x)));
+        if (chips.length > 4) c.append(el('span', 'meta', '+' + (chips.length - 4)));
+        li.append(c);
+      }
+      ol.append(li);
+    }
+    box.append(ol);
+    return box;
+  }
+  function prCard(p) {
+    p = p || {};
+    const href = safeHref(p.url), num = p.number || (/\/(?:pull|issues)\/(\d+)/.exec(href || '') || [])[1] || '';
+    const box = el('section', 'chat-pr'); box.setAttribute('aria-label', 'Pull request ' + num);
+    const st = String(p.status || '').toLowerCase();
+    box.dataset.state = p.merged || st === 'merged' ? 'merged' : st === 'closed' ? 'closed' : p.checks === 'Failed' || st === 'checks failed' ? 'failed' : 'open';
+    const head = el('div', 'chat-pr-head');
+    head.append(ic('pull', 16));
+    const name = el(href ? 'a' : 'span', 'chat-pr-name', 'Pull request ' + num);
+    if (href) { name.href = href; name.target = '_blank'; name.rel = 'noopener noreferrer'; }
+    head.append(name);
+    if (p.title) head.append(el('span', 'meta chat-pr-title', p.title));
+    const acts = el('span', 'chat-pr-acts');
+    if (href) acts.append(copyBtn('Copy link', href, 'Link'));
+    head.append(acts);
+    box.append(head);
+    const rows = el('div', 'chat-pr-rows');
+    const line = (label, value, cls) => { const r = el('div', 'chat-pr-row' + (cls ? ' ' + cls : '')); r.append(el('span', 'meta chat-pr-label', label), value); rows.append(r); return r; };
+    const merged = p.merged || st === 'merged';
+    // checks: the failing ones named and open (the add-on keeps their names only while the checks fail)
+    const checks = p.checks || (st === 'checks failed' ? 'Failed' : st === 'checks running' ? 'Running' : st === 'ready to merge' ? 'Passed' : '');
+    if (checks && !merged) {
+      const v = el('span', 'chat-pr-value');
+      if (checks === 'Running') v.append(el('span', 'spinner'), el('span', '', 'Running'));
+      else v.append(el('span', checks === 'Failed' ? 'bad' : checks === 'Passed' ? 'good' : 'meta', checks === 'Failed' ? '✕ Failed' : checks === 'Passed' ? '✓ Passed' : checks));
+      const r = line('Checks', v, checks === 'Failed' ? 'bad' : '');
+      const bad = checks === 'Failed' ? (p.failed || []).filter(Boolean) : [];
+      if (bad.length) { const ul = el('ul', 'chat-pr-failed'); bad.forEach(n => ul.append(el('li', 'bad', '✕ ' + n))); r.append(ul); }
+    }
+    if (merged) line('Merged', el('span', 'good chat-pr-value', '✓ Merged' + (p.mergedAt ? ' · ' + p.mergedAt : '')));
+    else if (st === 'closed') line('State', el('span', 'meta chat-pr-value', 'Closed without merging'));
+    else if (p.queued) line('Merge', el('span', 'chat-pr-value', 'In the merge queue · merges by itself once the checks pass'));
+    else if (p.merge) line('Merge', el('span', 'chat-pr-value' + (/conflict|Blocked/.test(p.merge) ? ' warning' : ''), p.merge));
+    if (p.waiting && !merged) line('Waiting', el('span', 'chat-pr-value', 'The helper waits for it' + (p.waitUntil ? ' until ' + p.waitUntil : '')));
+    box.append(rows);
+    return box;
+  }
+  function ticketChip(t) {
+    t = t || {};
+    return chip({label: t.key || t.id || 'ticket', icon: 'ticket', href: t.href, cls: 'ticket-chip', title: t.title ? (t.key ? t.key + ': ' : '') + t.title + (t.status ? ' · ' + t.status : '') : ''});
+  }
+  function ticketChange(n, c) {
+    n = n || {};
+    const [row, body] = noteRow('ticket', 'ticket');
+    const line = el('p', 'chat-note-line');
+    if (n.what === 'moved') line.append('Moved ', c || n.ticket || 'a ticket', ' to ' + (STATUS_WORD[String(n.to || '').toLowerCase()] || n.to || 'another column'));
+    else if (n.what === 'answered') line.append('Answered a question on ', c || n.ticket || 'a ticket');
+    else line.append('Made the ticket ', c || n.ticket || '', n.title ? ': ' + n.title : '');
+    body.append(line);
+    return row;
+  }
+  function handover(o) {
+    o = o || {};
+    const [row, body] = noteRow('handover', 'note');
+    const line = el('p', 'chat-note-line');
+    line.append('Handover written on ', o.chip || o.ticket || 'the ticket');
+    if (typeof o.open === 'number') line.append(el('span', 'meta', ' · ' + (o.open ? plural(o.open, 'thing') + ' still open' : 'nothing left open')));
+    body.append(line);
+    const a = appLink('Open', o.href, 'ghost xs');
+    if (a) row.append(a);
+    return row;
+  }
+  const SEV = {high: ['High', 'failed'], medium: ['Medium', 'needs'], low: ['Low', '']};
+  function secondOpinion(n) {
+    n = n || {};
+    const fs = (n.findings || []).filter(f => f && typeof f === 'object');
+    const open = fs.filter(f => !f.fixed), fixed = fs.filter(f => f.fixed);
+    const box = el('section', 'chat-review'); box.setAttribute('aria-label', 'Second opinion');
+    const head = el('div', 'chat-review-head');
+    head.append(ic('comment', 16), el('strong', '', 'Second opinion'), el('span', 'meta', (n.by ? 'by ' + n.by + ' · ' : '') + (open.length ? plural(open.length, 'open finding') : 'nothing open') + (fixed.length ? ' · ' + fixed.length + ' likely fixed' : '')));
+    box.append(head);
+    const order = {high: 0, medium: 1, low: 2};
+    const item = f => { const li = el('li', 'chat-review-item'); const s = SEV[f.sev] || SEV.low; li.append(el('span', 'badge ' + s[1], s[0]), el('span', '', f.text || '')); return li; };
+    if (open.length) { const ul = el('ul', 'chat-review-list'); open.slice().sort((a, b) => (order[a.sev] ?? 3) - (order[b.sev] ?? 3)).forEach(f => ul.append(item(f))); box.append(ul); }
+    if (fixed.length) {
+      const d = el('details', 'chat-review-fixed');
+      const sum = el('summary', 'meta', plural(fixed.length, 'finding') + ' likely fixed: the helper changed the file it names after the review');
+      d.append(sum);
+      const ul = el('ul', 'chat-review-list'); fixed.forEach(f => ul.append(item(f))); d.append(ul);
+      box.append(d);
+    }
+    return box;
+  }
+  // sets: [{label, before, after}] (a slider) or [{label, src}] (one picture per width)
+  function compare(sets, o) {
+    o = o || {}; sets = (sets || []).filter(x => x && (x.src || (x.before && x.after)));
+    const box = el('figure', 'chat-compare');
+    const head = el('figcaption', 'chat-compare-head');
+    head.append(ic(sets.some(x => x.before) ? 'compare' : 'image', 16), el('strong', '', o.name || (sets.some(x => x.before) ? 'Before and after' : 'At ' + plural(sets.length, 'width'))));
+    box.append(head);
+    const stage = el('div', 'chat-compare-stage');
+    let tabs = null;
+    const show = i => {
+      const x = sets[i];
+      if (tabs) [...tabs.children].forEach((b, j) => b.setAttribute('aria-pressed', String(j === i)));
+      stage.replaceChildren();
+      if (x.before && x.after) {
+        const pair = el('div', 'chat-compare-pair');
+        const after = el('img', 'chat-compare-after'); after.alt = 'After: ' + (x.label || ''); const a = safeHref(x.after); if (a) after.src = a;
+        const before = el('img', 'chat-compare-before'); before.alt = 'Before: ' + (x.label || ''); const b = safeHref(x.before); if (b) before.src = b;
+        const range = el('input', 'chat-compare-range'); range.type = 'range'; range.min = '0'; range.max = '100'; range.value = '50';
+        range.setAttribute('aria-label', 'Slide to compare before and after');
+        const cut = () => pair.style.setProperty('--cut', range.value + '%');
+        range.addEventListener('input', cut); cut();
+        const labels = el('div', 'chat-compare-labels'); labels.append(el('span', 'chip', 'Before'), el('span', 'chip', 'After'));
+        pair.append(after, before, labels);
+        stage.append(pair, range);
+      } else {
+        const img = el('img', 'chat-compare-one'); img.alt = x.label || ''; const src = safeHref(x.src); if (src) img.src = src;
+        stage.append(img);
+      }
+    };
+    if (sets.length > 1) {
+      tabs = el('div', 'segmented chat-compare-tabs'); tabs.setAttribute('role', 'group'); tabs.setAttribute('aria-label', 'Width');
+      sets.forEach((x, i) => { const b = button(x.label || String(i + 1), 'seg', () => show(i)); tabs.append(b); });
+      box.append(tabs);
+    }
+    box.append(stage);
+    if (sets.length) show(0);
+    return box;
+  }
+  function forYou(o) {
+    o = o || {};
+    const box = el('section', 'chat-foryou'); box.setAttribute('aria-label', 'For you');
+    const head = el('div', 'chat-foryou-head');
+    head.append(el('span', 'badge needs', 'For you'), el('strong', '', o.title || ''));
+    box.append(head);
+    if (o.text) box.append(el('p', 'chat-foryou-text', o.text));
+    const acts = el('div', 'chat-foryou-acts');
+    for (const a of o.actions || []) {
+      const n = a.href ? appLink(a.label, a.href, a.cls || 'outline sm') : button(a.label, a.cls || 'outline sm', a.onClick);
+      if (n) { if (a.key) n.dataset.key = a.key; acts.append(n); }
+    }
+    if (acts.children.length) box.append(acts);
+    return box;
+  }
+  function service(row, o) {
+    row = row || {}; o = o || {};
+    const failing = row.state === 'failing';
+    const box = el('section', 'chat-service'); box.dataset.state = failing ? 'failing' : 'stopped';
+    const head = el('div', 'chat-service-head');
+    head.append(ic('power', 16), el('strong', '', (row.name || row.id || 'A service') + (failing ? ' keeps stopping' : ' stopped')));
+    box.append(head);
+    const why = (row.question && row.question.text) || (row.health && row.health.text) || '';
+    if (why) box.append(el('p', 'meta chat-service-why', why));
+    const acts = el('div', 'chat-service-acts');
+    if (o.onStart) { const b = button('Start again', 'outline sm', () => o.onStart(b)); b.dataset.key = 'chat-service-start-' + (row.id || ''); acts.append(b); }
+    const open = appLink('Open Services', o.href, 'ghost sm');
+    if (open) acts.append(open);
+    box.append(acts);
+    return box;
+  }
+
   result.TYPES = TYPES; result.kindOf = kindOf; result.LIMIT = LIMIT; result.parseRows = parseRows;
   result.gist = gist; result.safeHref = safeHref;
   UI.result = result; UI.resultOverlay = resultOverlay;
   UI.resultRow = resultRow; UI.resultStrip = resultStrip; UI.activity = activity;
+  UI.noteWords = noteWords; UI.saidNo = saidNo; UI.plan = plan; UI.prCard = prCard; UI.ticketChip = ticketChip;
+  UI.ticketChange = ticketChange; UI.handover = handover; UI.secondOpinion = secondOpinion; UI.compare = compare; UI.forYou = forYou;
+  UI.service = service;
 })();
