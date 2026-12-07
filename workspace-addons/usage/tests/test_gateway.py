@@ -19,6 +19,7 @@ ENDPOINTS = ["gw-sonnet-4-5", "gw-haiku-4-5", "gw-opus-4-5", "gw-opus-4"]
 class StandIn:
     def __init__(self):
         self.seen = []
+        self.listed = None  # names for the Anthropic model list (GET .../v1/models); None: not there
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -32,6 +33,8 @@ class StandIn:
                 outer.seen.append(("GET", self.path))
                 if not self._ok():
                     return self._send(401, {})
+                if self.path.endswith("/v1/models") and outer.listed is not None:
+                    return self._send(200, {"data": [{"type": "model", "id": n} for n in outer.listed]})
                 self._send(200, {"endpoints": [{"name": n} for n in ENDPOINTS]})
 
             def do_POST(self):
@@ -39,7 +42,7 @@ class StandIn:
                 outer.seen.append(("POST", self.path, body.get("model")))
                 if not self._ok():
                     return self._send(401, {})
-                if body.get("model") not in ENDPOINTS:
+                if body.get("model") not in (outer.listed or ENDPOINTS):
                     return self._send(404, {})
                 self._send(200, {"type": "message", "model": body["model"], "content": []})
 
@@ -319,3 +322,129 @@ def test_the_page_check_keeps_the_last_result_for_the_card(setup, cli, ws, stand
     assert code == 0  # the click worked; the result is on the card
     gw = _page(ws)["accounts"][0]["gateway"]
     assert gw["check"]["ok"] is False and "could not be reached" in gw["check"]["fact"]
+
+
+# ---------------------------------------------------------------- ALTY-59: the gateway's model list, allowed models
+
+UC = [
+    "system.ai.claude-haiku-4-5",
+    "system.ai.claude-haiku-5-5",
+    "system.ai.claude-opus-5",
+    "system.ai.claude-opus-5-5",
+]
+UC += ["system.ai.claude-sonnet-4-6", "system.ai.claude-sonnet-5-5"]
+
+
+def test_the_models_come_from_the_gateways_own_list(setup, ws, standin):
+    from orch import gateway as core
+
+    standin.listed = UC
+    code, out, err = setup()
+    assert code == 0, out + err
+    acc = json.loads(out)["account"]
+    assert json.loads(out)["check"]["ok"] is True
+    cfg = core.read(ws, acc["gateway"]["keyname"])
+    assert cfg["models"] == {
+        "opus": "system.ai.claude-opus-5-5",
+        "sonnet": "system.ai.claude-sonnet-5-5",
+        "haiku": "system.ai.claude-haiku-5-5",
+    }
+    assert ("GET", "/ai-gateway/anthropic/v1/models") in standin.seen
+
+
+def test_only_allowed_models_are_picked_and_a_pick_outside_them_is_refused(setup, ws, standin):
+    from orch import gateway as core
+
+    standin.listed = UC
+    allow = ["--allow", "system.ai.claude-opus-5", "system.ai.claude-haiku-4-5,system.ai.claude-sonnet-4-6"]
+    code, out, err = setup("Databricks EU", TOKEN, *allow)
+    assert code == 0, out + err
+    keyname = json.loads(out)["account"]["gateway"]["keyname"]
+    cfg = core.read(ws, keyname)
+    assert cfg["allowed"] == [
+        "system.ai.claude-opus-5",
+        "system.ai.claude-haiku-4-5",
+        "system.ai.claude-sonnet-4-6",
+    ]
+    assert cfg["models"] == {
+        "opus": "system.ai.claude-opus-5",
+        "sonnet": "system.ai.claude-sonnet-4-6",
+        "haiku": "system.ai.claude-haiku-4-5",
+    }
+    code, out, _ = setup("Databricks EU", TOKEN, "--opus", "system.ai.claude-opus-5-5")
+    assert code == 2 and "not one of the allowed models" in out
+    assert core.read(ws, keyname)["models"]["opus"] == "system.ai.claude-opus-5"  # nothing changed
+    code, out, _ = setup("Databricks EU", TOKEN, "--allow", "all", "--opus", "system.ai.claude-opus-5-5")
+    assert code == 0
+    cfg = core.read(ws, keyname)
+    assert cfg["allowed"] == [] and cfg["models"]["opus"] == "system.ai.claude-opus-5-5"
+
+
+def test_a_kept_name_the_gateway_does_not_list_any_more_is_picked_again(setup, ws, standin):
+    from orch import gateway as core
+
+    setup()  # the older endpoint names (the gateway had no model list then)
+    standin.listed = UC
+    code, _, _ = setup("Databricks EU", TOKEN)
+    assert code == 0
+    acc = store.load(ws)["accounts"][0]
+    assert core.read(ws, acc["gateway"]["keyname"])["models"]["opus"] == "system.ai.claude-opus-5-5"
+
+
+def test_models_lists_the_gateways_names_with_the_picked_and_not_allowed_ones(setup, cli, ws, standin):
+    standin.listed = UC
+    setup("Databricks EU", TOKEN, "--allow", "system.ai.claude-opus-5-5", "system.ai.claude-haiku-5-5")
+    code, out, err = cli("gateway", "Databricks EU", "--models")
+    assert code == 0, out + err
+    assert "  system.ai.claude-opus-5-5  (opus)" in out
+    assert "  system.ai.claude-sonnet-5-5  (not allowed)" in out
+    assert TOKEN not in out
+    code, out, _ = cli("gateway", "Databricks EU", "--models", "--json")
+    data = json.loads(out)
+    assert data["models"] == UC and data["picked"]["haiku"] == "system.ai.claude-haiku-5-5"
+    code, out, err = cli("gateway", "Unknown", "--models")
+    assert code == 2 and "--url" in out + err
+
+
+def test_the_page_shows_the_picked_models_and_saves_a_new_pick(setup, cli, ws, standin, monkeypatch):
+    from orch import gateway as core
+
+    standin.listed = UC
+    setup()
+    m = _page(ws)
+    gw = m["accounts"][0]["gateway"]
+    assert gw["listed"] == UC and gw["allowed"] == [] and gw["models"]["opus"] == "system.ai.claude-opus-5-5"
+    assert gw["check"]["ok"] is True and "models" not in gw["check"]
+    form = {
+        "models": {
+            "opus": "system.ai.claude-opus-5",
+            "sonnet": "system.ai.claude-sonnet-4-6",
+            "haiku": "system.ai.claude-haiku-4-5",
+        },
+        "allowed": ["system.ai.claude-opus-5", "system.ai.claude-sonnet-4-6", "system.ai.claude-haiku-4-5"],
+    }
+    code, out, err = _save(cli, monkeypatch, gw["item"], m["gateway_new"]["revision"], form)
+    assert code == 0, out + err
+    assert json.loads(out)["added"] is False and json.loads(out)["check"]["ok"] is True
+    cfg = core.read(ws, store.load(ws)["accounts"][0]["gateway"]["keyname"])
+    assert cfg["models"] == form["models"] and cfg["allowed"] == form["allowed"] and cfg["token"] == TOKEN
+    gw = _page(ws)["accounts"][0]["gateway"]
+    assert gw["models"] == form["models"] and gw["allowed"] == form["allowed"]
+    assert TOKEN not in json.dumps(_page(ws))
+    bad = {"models": {"opus": "system.ai.claude-opus-5-5"}, "allowed": ["system.ai.claude-opus-5"]}
+    code, out, err = _save(cli, monkeypatch, gw["item"], m["gateway_new"]["revision"], bad)
+    assert code == 2 and "not one of the allowed models" in out + err
+
+
+def test_the_gateway_card_and_form_never_write_null():
+    """A card without a limit wrote the word null: its parts are spread into append(), which writes null as text."""
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
+    for start, end in (
+        ("function gatewayForm(", "function modelsLine("),
+        ("function gatewayCard(", "function creditLines("),
+    ):
+        part = js[js.index(start) : js.index(end)]
+        assert "].filter(Boolean)" in part, start
+    assert "'Models'" in js and "data-model" in js and "allowed: listed.filter(" in js

@@ -5,6 +5,7 @@ of the workspace, a log or the run record:
     {"url": "https://<host>/ai-gateway/anthropic",     the Anthropic-compatible base (POST <url>/v1/messages)
      "token": "<the gateway's token>",                    sent as `Authorization: Bearer`
      "models": {"opus": "<gateway model name>", ...},    the gateway's names for opus, sonnet and haiku
+     "allowed": ["<gateway model name>", ...],            optional: the only models it may pick (ALTY-59)
      "headers": {"x-...": "..."}}                         optional plain headers the gateway asks for
 
 A start on such a key is a start on an API key (keystart.py): the key's name, the account label and the reason
@@ -17,7 +18,12 @@ gateway that bills at the model maker's price list, like Databricks, costs the s
 has no tokens per model, the dollars the tool reports.
 
 `check()` sends one tiny message (1 output token) to see that the address, the token and a model answer. It
-never prints or returns the token or the gateway's raw answer.
+never prints or returns the token; of the gateway's answer to a refused message only its own short reason is
+shown (trimmed, anything that looks like a token taken out).
+
+`list_models()` reads the gateway's model names: its Anthropic model list (`GET <url>/v1/models`) first, which
+holds the names its messages address takes (Databricks: Unity Catalog names, `system.ai.<model>`);
+only when that cannot be read the workspace's serving endpoints.
 """
 
 from __future__ import annotations
@@ -91,6 +97,13 @@ def parse(value: object) -> dict:
     models = {k: v for k, v in raw.items() if k in MODELS and isinstance(v, str) and MODEL_RE.match(v)}
     if not models:
         raise Refused("The gateway key names no model. Set the gateway up again with its model names.")
+    rawa = d.get("allowed") if isinstance(d.get("allowed"), list) else []
+    allowed = list(dict.fromkeys(m for m in rawa if isinstance(m, str) and MODEL_RE.match(m)))
+    if allowed and (bad := sorted(m for m in models.values() if m not in allowed)):
+        raise Refused(
+            f"The gateway key picks {', '.join(bad)}, which is not one of its allowed models. "
+            "Set the gateway up again."
+        )
     rawh = d.get("headers") if isinstance(d.get("headers"), dict) else {}
     headers = {
         k: v
@@ -101,7 +114,7 @@ def parse(value: object) -> dict:
         and isinstance(v, str)
         and HEADER_VALUE_RE.match(v)
     }
-    return {"url": url, "token": token.strip(), "models": models, "headers": headers}
+    return {"url": url, "token": token.strip(), "models": models, "allowed": allowed, "headers": headers}
 
 
 def is_gateway(value: object) -> bool:
@@ -112,10 +125,18 @@ def is_gateway(value: object) -> bool:
     return True
 
 
-def value(url: str, token: str, models: dict, headers: dict | None = None) -> str:
+def value(
+    url: str, token: str, models: dict, headers: dict | None = None, allowed: list | None = None
+) -> str:
     """The json text to keep in the key store (checked like a read)."""
     text = json.dumps(
-        {"url": url, "token": token, "models": models, **({"headers": headers} if headers else {})},
+        {
+            "url": url,
+            "token": token,
+            "models": models,
+            **({"allowed": list(allowed)} if allowed else {}),
+            **({"headers": headers} if headers else {}),
+        },
         separators=(",", ":"),
     )
     parse(text)
@@ -153,32 +174,67 @@ def keys(root: Path) -> list[str]:
     return out
 
 
-def models(base_url: str, token: str, timeout: float = TIMEOUT, opener=None) -> dict:
-    """The gateway's names for orch's models, found in its workspace's model list (Databricks:
-    `GET <host>/api/2.0/serving-endpoints`): per family the newest endpoint whose name has the family's word.
-    {} when the list cannot be read (the person then names them)."""
+def _get_json(req, timeout: float, opener) -> object:
+    """The json answer of one GET; None when it fails or is not json."""
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+            return json.loads(r.read(2 * 1024 * 1024) or b"{}")
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def list_models(
+    base_url: str, token: str, headers: dict | None = None, timeout: float = TIMEOUT, opener=None
+) -> list[str]:
+    """The gateway's model names, as its messages address takes them. First its Anthropic model list
+    (`GET <url>/v1/models`: {"data": [{"id": ...}, ...]}); the Databricks AI Gateway lists its Unity Catalog
+    names there (`system.ai.<model>`) and refuses the older endpoint names. When that list cannot be
+    read, the workspace's serving endpoints (`GET <host>/api/2.0/serving-endpoints`). [] when neither."""
+    req = urllib.request.Request(base_url.rstrip("/") + "/v1/models")
+    req.add_header("Authorization", "Bearer " + token)
+    req.add_header("anthropic-version", "2023-06-01")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    data = _get_json(req, timeout, opener)
+    rows = data.get("data") if isinstance(data, dict) else None
+    names = [
+        e["id"]
+        for e in rows or []
+        if isinstance(e, dict) and isinstance(e.get("id"), str) and MODEL_RE.match(e["id"])
+    ]
+    if names:
+        return list(dict.fromkeys(names))
     p = urllib.parse.urlsplit(base_url)
     req = urllib.request.Request(
         urllib.parse.urlunsplit((p.scheme, p.netloc, "/api/2.0/serving-endpoints", "", ""))
     )
     req.add_header("Authorization", "Bearer " + token)
-    try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
-            data = json.loads(r.read(2 * 1024 * 1024) or b"{}")
-    except (urllib.error.URLError, OSError, ValueError):
-        return {}
+    data = _get_json(req, timeout, opener)
     rows = data.get("endpoints") if isinstance(data, dict) else None
     names = [
         e["name"]
         for e in rows or []
         if isinstance(e, dict) and isinstance(e.get("name"), str) and MODEL_RE.match(e["name"])
     ]
+    return list(dict.fromkeys(names))
 
-    def newest(word: str) -> str | None:
+
+def newest(names: list[str]) -> dict:
+    """Per family the newest name that has the family's word (the highest version numbers in the name)."""
+
+    def pick(word: str) -> str | None:
         hits = [n for n in names if word in n.lower()]
         return max(hits, key=lambda n: tuple(int(x) for x in re.findall(r"\d+", n)), default=None)
 
-    return {f: m for f in MODELS if (m := newest(f))}
+    return {f: m for f in MODELS if (m := pick(f))}
+
+
+def models(
+    base_url: str, token: str, timeout: float = TIMEOUT, opener=None, headers: dict | None = None
+) -> dict:
+    """The gateway's names for orch's models: per family the newest it lists (list_models). {} when the list
+    cannot be read (the person then names them)."""
+    return newest(list_models(base_url, token, headers, timeout, opener))
 
 
 def tools(root: Path | None = None) -> list[str]:
@@ -313,9 +369,39 @@ def _test_model(cfg: dict) -> tuple[str, str]:
     raise Refused("The gateway key names no model.")
 
 
+REASON_MAX = 200
+_TOKENISH = re.compile(r"(?i)\b(?:dapi|sk-ant-)[A-Za-z0-9_-]{8,}|[A-Za-z0-9_+/=-]{32,}")
+_TOKEN_WORDS = re.compile(r"(?i)\b(?:token|credential|unauthori[sz]ed|unauthenticated|authenticat|expired)")
+
+
+def reason(e: urllib.error.HTTPError, token: str = "") -> str:
+    """The gateway's own short reason for a refused message: `message` of its json answer (Databricks:
+    {"error_code", "message"}; Anthropic: {"error": {"message"}}), one line, at most REASON_MAX characters,
+    with the token and anything else that looks like one taken out. "" when there is none."""
+    try:
+        raw = e.read(16 * 1024)
+        d = json.loads(raw or b"{}")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    msg = d.get("message") if isinstance(d, dict) else None
+    if not isinstance(msg, str) and isinstance(d, dict) and isinstance(d.get("error"), dict):
+        msg = d["error"].get("message")
+    if not isinstance(msg, str):
+        return ""
+    if token:
+        msg = msg.replace(token, "[hidden]")
+    msg = _TOKENISH.sub("[hidden]", msg)
+    msg = " ".join("".join(c if c.isprintable() else " " for c in msg).split()).rstrip(".")
+    return msg if len(msg) <= REASON_MAX else msg[: REASON_MAX - 3].rstrip() + "..."
+
+
+def _about_token(why: str) -> bool:
+    return bool(_TOKEN_WORDS.search(why))
+
+
 def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
-    """Send one tiny message through the gateway. {"ok", "fact", "next", "model", "status"}: plain words,
-    never the token or the gateway's raw answer."""
+    """Send one tiny message through the gateway. {"ok", "fact", "next", "model", "status"}: plain words and
+    the gateway's own short reason (reason()), never the token or the gateway's raw answer."""
     fam, model = _test_model(cfg)
     body = json.dumps(
         {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]}
@@ -337,16 +423,24 @@ def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
                 data = None
     except urllib.error.HTTPError as e:
         out["status"] = e.code
-        if e.code in (401, 403):
+        why = reason(e, cfg["token"])
+        said = f": {why}" if why else ""
+        if e.code == 401 or (e.code == 403 and (not why or _about_token(why))):
             return {
                 **out,
-                "fact": f"{host} refused the token ({e.code}).",
+                "fact": f"{host} refused the token ({e.code}){said}.",
                 "next": "Make a new token in the gateway's workspace and set the gateway up again.",
+            }
+        if e.code == 403:
+            return {
+                **out,
+                "fact": f"{host} refused the model {model} ({e.code}){said}.",
+                "next": "Pick another of the models the gateway lists, or ask its admin for access.",
             }
         if e.code in (400, 404):
             return {
                 **out,
-                "fact": f"{host} does not know the address or the model {model} ({e.code}).",
+                "fact": f"{host} does not know the address or the model {model} ({e.code}){said}.",
                 "next": "Check the workspace address and the model names, then set the gateway up again.",
             }
         if e.code == 429:
@@ -357,7 +451,7 @@ def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
             }
         return {
             **out,
-            "fact": f"{host} answered with an error ({e.code}).",
+            "fact": f"{host} answered with an error ({e.code}){said}.",
             "next": "Try again later; if it stays, check the gateway in its workspace.",
         }
     except (urllib.error.URLError, OSError, ValueError) as e:

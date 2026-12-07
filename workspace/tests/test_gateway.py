@@ -452,3 +452,129 @@ def test_doctor_shows_whether_each_gateway_answers(gw_ws, standin):
     rows = [r for r in cli_leave.doctor(root)["checks"] if r["name"].startswith("gateway ")]
     assert rows[0]["ok"] is False and "could not be reached" in rows[0]["fact"] and rows[0]["next"]
     assert TOKEN not in json.dumps(rows)
+
+
+# ---- ALTY-59: the model list, the gateway's own reason, allowed models (fake opener, no network) ----------
+
+UC = [
+    "system.ai.claude-haiku-4-5",
+    "system.ai.claude-haiku-5-5",
+    "system.ai.claude-opus-4-8",
+    "system.ai.claude-opus-5",
+    "system.ai.claude-opus-5-5",
+    "system.ai.claude-sonnet-4-6",
+    "system.ai.claude-sonnet-5-5",
+]
+
+
+class _Answer:
+    def __init__(self, obj, status=200):
+        self.body, self.status = json.dumps(obj).encode(), status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n=-1):
+        return self.body
+
+
+def _opener(routes: dict, seen: list):
+    """A fake urlopen: path -> json answer, or (code, json) for a refusal; remembers each request."""
+    import io
+    import urllib.error
+    import urllib.parse
+
+    def open_(req, timeout=None):
+        path = urllib.parse.urlsplit(req.full_url).path
+        seen.append({"path": path, "headers": {k.lower(): v for k, v in req.header_items()}})
+        got = routes.get(path)
+        if got is None:
+            raise urllib.error.HTTPError(
+                req.full_url, 404, "x", {}, io.BytesIO(b'{"error_code":"NOT_FOUND"}')
+            )
+        if isinstance(got, tuple):
+            raise urllib.error.HTTPError(
+                req.full_url, got[0], "x", {}, io.BytesIO(json.dumps(got[1]).encode())
+            )
+        return _Answer(got)
+
+    return open_
+
+
+BASE = "https://adb-1.2.azuredatabricks.net/ai-gateway/anthropic"
+
+
+def test_the_models_come_from_the_gateways_anthropic_list_first():
+    seen: list = []
+    listed = {"data": [{"type": "model", "id": n, "display_name": n} for n in UC] + [{"id": "bad name"}]}
+    op = _opener({"/ai-gateway/anthropic/v1/models": listed}, seen)
+    assert gateway.list_models(BASE, TOKEN, HEADERS, opener=op) == UC
+    assert seen[0]["headers"]["authorization"] == "Bearer " + TOKEN
+    assert seen[0]["headers"]["anthropic-version"] == "2023-06-01"
+    assert seen[0]["headers"]["x-databricks-use-coding-agent-mode"] == "true"
+    assert len(seen) == 1  # the endpoint list is not asked when this one answers
+    assert gateway.models(BASE, TOKEN, opener=op) == {
+        "opus": "system.ai.claude-opus-5-5",
+        "sonnet": "system.ai.claude-sonnet-5-5",
+        "haiku": "system.ai.claude-haiku-5-5",
+    }
+
+
+def test_without_the_anthropic_list_the_serving_endpoints_are_read():
+    seen: list = []
+    op = _opener(
+        {"/api/2.0/serving-endpoints": {"endpoints": [{"name": "databricks-claude-opus-4-5"}]}}, seen
+    )
+    assert gateway.list_models(BASE, TOKEN, opener=op) == ["databricks-claude-opus-4-5"]
+    assert [s["path"] for s in seen] == ["/ai-gateway/anthropic/v1/models", "/api/2.0/serving-endpoints"]
+    assert gateway.list_models(BASE, TOKEN, opener=_opener({}, [])) == []
+
+
+def _refused(code, body):
+    return _opener({"/ai-gateway/anthropic/v1/messages": (code, body)}, [])
+
+
+def test_the_check_shows_the_gateways_own_reason_for_a_refused_model():
+    cfg = _cfg(BASE, models={"haiku": "databricks-claude-haiku-4-5"})
+    msg = "'databricks-claude-haiku-4-5' is no longer available. Use Unity Catalog model services."
+    r = gateway.check(cfg, opener=_refused(403, {"error_code": "PERMISSION_DENIED", "message": msg}))
+    assert r["ok"] is False and r["status"] == 403
+    assert "refused the model databricks-claude-haiku-4-5 (403)" in r["fact"]
+    assert "no longer available. Use Unity Catalog model services" in r["fact"]
+    assert "token" not in r["next"].lower()  # not a token problem: no new token asked for
+    r = gateway.check(
+        cfg, opener=_refused(404, {"error_code": "NOT_FOUND", "message": "'x' does not exist."})
+    )
+    assert "does not know the address or the model" in r["fact"] and "'x' does not exist" in r["fact"]
+
+
+def test_a_refused_token_still_asks_for_a_new_one_and_never_shows_a_token():
+    cfg = _cfg(BASE)
+    body = {
+        "error": {
+            "type": "authentication_error",
+            "message": f"Invalid access token {TOKEN} for dapi{'a' * 20}",
+        }
+    }
+    for code in (401, 403):
+        r = gateway.check(cfg, opener=_refused(code, body))
+        assert f"refused the token ({code})" in r["fact"] and "new token" in r["next"]
+        assert TOKEN not in json.dumps(r) and "dapi" not in json.dumps(r)
+    r = gateway.check(cfg, opener=_refused(403, {}))  # no reason given: as before
+    assert "refused the token (403)." in r["fact"]
+    r = gateway.check(cfg, opener=_refused(400, {"message": "too long " * 80}))
+    why = r["fact"].split(": ", 1)[1]
+    assert len(why) <= gateway.REASON_MAX + 10 and "..." in why
+
+
+def test_allowed_models_are_kept_and_a_pick_outside_them_is_refused():
+    allowed = ["system.ai.claude-opus-5-5", "system.ai.claude-haiku-5-5"]
+    picks = {"opus": "system.ai.claude-opus-5-5", "haiku": "system.ai.claude-haiku-5-5"}
+    cfg = gateway.parse(gateway.value(BASE, TOKEN, picks, HEADERS, allowed))
+    assert cfg["allowed"] == allowed and cfg["models"] == picks
+    with pytest.raises(Refused, match="not one of its allowed models"):
+        gateway.value(BASE, TOKEN, {**picks, "sonnet": "system.ai.claude-sonnet-5-5"}, HEADERS, allowed)
+    assert gateway.parse(gateway.value(BASE, TOKEN, picks))["allowed"] == []  # none kept: every model

@@ -2,8 +2,9 @@
 account (order, limits, kinds of work), spend counted in Usage.
 
 Set up once per workspace (`orch usage gateway <label> --url <workspace address>`, token on stdin or typed; or the
-Usage page): the gateway's Anthropic address, its token and its model names go into the workspace's key store as
-one json key (orch.gateway); accounts.json keeps only the key's NAME, the label and the rule. A start Usage picks it
+Usage page): the gateway's Anthropic address, its token, its model names and the models it may pick (`--allow`)
+go into the workspace's key store as one json key (orch.gateway); accounts.json keeps only the key's NAME, the
+label and the rule. The names the gateway lists (`--models`) are kept for the page, never the token. A start Usage picks it
 for runs the helper tool through the gateway (orch.keystart), one step at a time; its spend goes into the
 workspace's helper spend log and counts against the account's limits.
 
@@ -56,15 +57,47 @@ def base_url(workspace: str) -> str:
         raise store.Refused(str(e)) from None
 
 
-def models_from(url: str, token: str, given: dict | None, have: dict | None = None) -> dict:
-    """The gateway's names for opus, sonnet and haiku: the ones the person gave, else the ones kept before, else
-    the newest the workspace lists (orch.gateway.models). Refused when none is known."""
+def _names(given: list | None, what: str) -> list[str]:
     from orch import gateway as core
 
-    out = dict(have or {})
+    out = []
+    for n in given or []:
+        n = str(n).strip()
+        if n and not core.MODEL_RE.match(n):
+            raise store.Refused(f"{n[:60]} is not a model name the gateway could know. {what}")
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def models_from(
+    given: dict | None, have: dict | None = None, allowed: list | None = None, listed: list | None = None
+) -> dict:
+    """The gateway's names for opus, sonnet and haiku: the ones the person gave, else the ones kept before, else
+    the newest of the allowed models, else of the ones the gateway lists (orch.gateway.newest). A kept name
+    the gateway does not list (any more) or that is not allowed is picked again. Refused when a given name is
+    not allowed, or when none is known."""
+    from orch import gateway as core
+
+    allowed = list(allowed or [])
+    out = {
+        k: v for k, v in (have or {}).items() if (not allowed or v in allowed) and (not listed or v in listed)
+    }
     if len(out) < 3:
-        out = {**core.models(url, token), **out}
-    out.update({k: v.strip() for k, v in (given or {}).items() if v and v.strip()})
+        out = {**core.newest(allowed or list(listed or [])), **out}
+    for k, v in (given or {}).items():
+        if not (v and v.strip()):
+            continue
+        v = _names([v], "Pick one the gateway lists: orch usage gateway <name> --models")[0]
+        if allowed and v not in allowed:
+            raise store.Refused(
+                f"{v} is not one of the allowed models ({', '.join(allowed)}). Allow it with --allow, or pick one of them."
+            )
+        out[k] = v
+    if not out and allowed:
+        raise store.Refused(
+            "None of the allowed models is an Opus, Sonnet or Haiku. Pick them: --opus <name> --sonnet <name>."
+        )
     if not out:
         raise store.Refused(
             "The workspace did not list its models. Name them: --opus <name> --sonnet <name> --haiku <name>."
@@ -87,8 +120,9 @@ def _core_refused():
     return Refused
 
 
-def save_key(root: Path, name: str, url: str, token: str, models: dict) -> None:
-    """The address, token and model names into the workspace's key store (one json key). Never printed."""
+def save_key(root: Path, name: str, url: str, token: str, models: dict, allowed: list | None = None) -> None:
+    """The address, token, model names and allowed models into the workspace's key store (one json key).
+    Never printed."""
     from orch import gateway as core
     from orch import keystore
 
@@ -96,7 +130,7 @@ def save_key(root: Path, name: str, url: str, token: str, models: dict) -> None:
     if not token:
         raise store.Refused("Give the gateway's token (a Databricks personal access token).")
     try:
-        keystore.add(root, name, "json", core.value(url, token, models, HEADERS))
+        keystore.add(root, name, "json", core.value(url, token, models, HEADERS, allowed))
     except _core_refused() as e:
         raise store.Refused(str(e)) from None
 
@@ -133,11 +167,14 @@ def setup(
     kinds: list[str] | None = None,
     limit: float | None = None,
     first: bool = False,
+    allowed: list[str] | None = None,
 ) -> tuple[dict, bool]:
-    """Add a gateway account, or set a new address, token or model names on one: (account, added)."""
+    """Add a gateway account, or set a new address, token, model names or allowed models on one: (account,
+    added). `allowed`: None keeps the list kept before, [] allows every model the gateway has."""
     from orch import gateway as core
 
     label = (label or "").strip()
+    allow = None if allowed is None else _names(allowed, "Allow only names the gateway lists.")
     doc = store.load(root)
     have = next(
         (a for a in doc["accounts"] if a["label"].lower() == label.lower() and a.get("gateway")), None
@@ -155,8 +192,13 @@ def setup(
             raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
         if not (tok or "").strip():
             raise store.Refused("Give the gateway's token (a Databricks personal access token).")
-        mods = models_from(url, tok, models, (old or {}).get("models") if not workspace else None)
-        save_key(root, name, url, tok, mods)
+        kept = (old or {}) if url == (old or {}).get("url") else {}  # a new address: picked again
+        if allow is None:
+            allow = kept.get("allowed") or []
+        listed = core.list_models(url, tok, HEADERS)
+        mods = models_from(models, kept.get("models"), allow, listed)
+        save_key(root, name, url, tok, mods, allow)
+        remember_models(root, have["id"], listed)
         with store.change(root) as (accounts, rows):
             a = store.find(accounts, have["id"])
             rows.append(store._line(who, "gateway set again", a, None, None))
@@ -166,7 +208,8 @@ def setup(
     url = base_url(workspace)
     if not (token or "").strip():
         raise store.Refused("Give the gateway's token (a Databricks personal access token).")
-    mods = models_from(url, token, models)
+    listed = core.list_models(url, token, HEADERS)
+    mods = models_from(models, None, allow, listed)
     helper = tool(root)
     with store.change(root) as (accounts, rows):
         a = store.add_gateway(
@@ -184,8 +227,62 @@ def setup(
             workspace=store.workspace_id(root),  # its key is in this workspace's key store (ORCH-2746)
         )
         a["gateway"]["keyname"] = keyname(a["id"])
-        save_key(root, a["gateway"]["keyname"], url, token, mods)
+        save_key(root, a["gateway"]["keyname"], url, token, mods, allow)
+    remember_models(root, a["id"], listed)
     return a, True
+
+
+def listing(root: Path, label: str, workspace: str | None, token: str | None) -> dict:
+    """`orch usage gateway <label> --models`: the names the gateway lists, with the picked and allowed ones.
+    A gateway set up here uses its saved address and token; a new one needs both. Changes nothing but the
+    page's copy of the list."""
+    from orch import gateway as core
+
+    have = next(
+        (
+            a
+            for a in store.load(root)["accounts"]
+            if a["label"].lower() == (label or "").strip().lower() and a.get("gateway")
+        ),
+        None,
+    )
+    cfg = {}
+    if have is not None:
+        try:
+            cfg = core.read(root, have["gateway"]["keyname"])
+        except _core_refused():
+            cfg = {}
+    url = base_url(workspace) if workspace else cfg.get("url")
+    tok = token or cfg.get("token")
+    if not url:
+        raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
+    if not (tok or "").strip():
+        raise store.Refused("Give the gateway's token with --token - (or type it).")
+    names = core.list_models(url, tok, HEADERS)
+    if not names:
+        raise store.Refused(
+            "The gateway did not list its models. Check the address and the token: orch usage check"
+        )
+    if have is not None:
+        remember_models(root, have["id"], names)
+    return {
+        "models": names,
+        "picked": dict(cfg.get("models") or {}),
+        "allowed": list(cfg.get("allowed") or []),
+    }
+
+
+def picked(root: Path, a: dict) -> dict:
+    """{"models": {family: name}, "allowed": [...]} of a gateway set up here (names only, never the token)."""
+    from orch import gateway as core
+
+    if not has_key(root, a):
+        return {"models": {}, "allowed": []}
+    try:
+        cfg = core.read(root, a["gateway"]["keyname"])
+    except (_core_refused(), OSError):
+        return {"models": {}, "allowed": []}
+    return {"models": dict(cfg["models"]), "allowed": list(cfg["allowed"])}
 
 
 def check(root: Path, a: dict) -> dict:
@@ -212,12 +309,14 @@ def check(root: Path, a: dict) -> dict:
     r = core.check(cfg)
     out = {**out, "ok": r["ok"], "fact": r["fact"], "next": r["next"]}
     remember(root, a["id"], out)
+    if r.get("status") is not None:  # it answered: read its model list again for the page
+        remember_models(root, a["id"], core.list_models(cfg["url"], cfg["token"], cfg["headers"]))
     return out
 
 
 # ---- the Usage page: last check, the save item ----------------------------------------------------------------
 
-CHECKS = "gateway-check.json"  # this workspace's last check of each gateway (the key store is per workspace)
+CHECKS = "gateway-check.json"  # this workspace's last check of each gateway and the models it lists (per workspace)
 
 
 def _checks_path(root: Path) -> Path:
@@ -236,19 +335,11 @@ def last_checks(root: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def remember(root: Path, account_id: str, r: dict) -> None:
-    """Keep the check's plain words for the page (never the token or the address)."""
+def _write_checks(root: Path, data: dict) -> None:
     import json
     import os
     import tempfile
 
-    data = last_checks(root)
-    data[account_id] = {
-        "ok": bool(r.get("ok")),
-        "fact": str(r.get("fact", ""))[:200],
-        "next": str(r.get("next", ""))[:200],
-        "at": store.now(),
-    }
     p = _checks_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gwcheck.", suffix=".tmp")
@@ -259,6 +350,49 @@ def remember(root: Path, account_id: str, r: dict) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def remember(root: Path, account_id: str, r: dict) -> None:
+    """Keep the check's plain words for the page (never the token or the address)."""
+    data = last_checks(root)
+    data[account_id] = {
+        **(data.get(account_id) if isinstance(data.get(account_id), dict) else {}),
+        "ok": bool(r.get("ok")),
+        "fact": str(r.get("fact", ""))[:400],
+        "next": str(r.get("next", ""))[:200],
+        "at": store.now(),
+    }
+    _write_checks(root, data)
+
+
+MODELS_MAX = 200
+
+
+def remember_models(root: Path, account_id: str, names: list[str]) -> None:
+    """Keep the model names the gateway lists for the page's model pick (names only). An empty list (it could
+    not be read) keeps the one from before."""
+    if not names:
+        return
+    data = last_checks(root)
+    entry = data.get(account_id) if isinstance(data.get(account_id), dict) else {}
+    data[account_id] = {**entry, "models": [str(n) for n in names[:MODELS_MAX]]}
+    _write_checks(root, data)
+
+
+def page_view(root: Path, a: dict, checks: dict) -> dict:
+    """The page's part of one gateway: set up here or not, its last check, the models it lists, the picked and
+    allowed ones, its Save item. Never the token or the address."""
+    entry = dict(checks.get(a["id"]) or {})
+    listed = entry.pop("models", None)
+    pick = picked(root, a)
+    return {
+        "here": has_key(root, a),
+        "check": entry if "ok" in entry else None,
+        "item": item(a["id"]),
+        "listed": listed if isinstance(listed, list) else [],
+        "models": pick["models"],
+        "allowed": pick["allowed"],
+    }
 
 
 def item(account_id: str | None) -> str:
@@ -278,7 +412,8 @@ def revision(root: Path) -> str:
 
 def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
     """The page's Save of a gateway form (the dashboard sends the form on stdin only, never in the argv):
-    {"label", "url", "token", "for": [...], "limit": "100"}. Answers {"saved", "revision", "changed", "check"}."""
+    {"label", "url", "token", "for": [...], "limit": "100"}, or the model pick of one set up here:
+    {"models": {"opus": ..., ...}, "allowed": [...]}. Answers {"saved", "revision", "changed", "check"}."""
     import json
 
     if rev != revision(root):
@@ -307,6 +442,14 @@ def save(root: Path, who: str, target: str, rev: str, text: str) -> dict:
             raise store.Refused("Write the limit as a number, like 100, or leave it empty.") from None
         if not 0 < limit <= store.LEFT_MAX:
             raise store.Refused("Write the limit as a number above 0, or leave it empty.")
-    a, added = setup(root, who, label, url, token, None, kinds=kinds, limit=limit)
+    picks = form.get("models") if isinstance(form.get("models"), dict) else None
+    if picks is not None:
+        picks = {
+            k: str(v) for k, v in picks.items() if k in ("opus", "sonnet", "haiku") and isinstance(v, str)
+        }
+    allowed = form.get("allowed") if isinstance(form.get("allowed"), list) else None
+    if (picks is not None or allowed is not None) and have is None and not url:
+        raise store.Refused("Add the gateway first, then pick its models.")
+    a, added = setup(root, who, label, url, token, picks, kinds=kinds, limit=limit, allowed=allowed)
     r = check(root, a)
     return {"saved": True, "revision": revision(root), "changed": True, "added": added, "check": r}
