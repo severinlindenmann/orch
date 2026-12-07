@@ -230,8 +230,9 @@ def _notes_tile(root: Path, p: dict, needs: list, who: Who) -> dict:
         )
         return {"state": "empty", "status": "Just added", "line": "No notes yet."}
     try:
-        v = notes_mod.Vault(p["folder"])
-        items = v.notes()
+        # the kept index of the Notes screen: every page load starts here, and a fresh index re-read every note
+        # (a big or synced folder passed the page's 15 s limit: "Personal does not answer", ORCH-3371)
+        items = notes_mod.shared(p["folder"]).notes()
     except notes_mod.Refused:
         needs.append(
             {
