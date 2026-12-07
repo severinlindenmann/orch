@@ -374,7 +374,7 @@ def test_command_adds_both_kinds_and_draws_the_proof(workspace):
     assert (workspace / "out" / "proof.png").read_bytes()[:4] == b"\x89PNG"
     assert out["png"] == str(workspace / "out" / "proof.png")
     assert out["revision"].startswith("file ")  # no store revision yet: the file's fingerprint
-    assert "--file out/proof.png" in out["next"]
+    assert out["next"].endswith("--file out/proof.png --title 'Spend over time'")
     assert "running total" in (workspace / "out" / "chart.svg").read_text()
     _, listing = _cmd(workspace, "travel-budget", "--json")
     assert [(ch["id"], ch["kind"]) for ch in listing["charts"]] == [
@@ -431,3 +431,24 @@ def test_command_refuses_in_plain_words(workspace, argv, words):
     assert not (workspace / "sheets" / "travel-budget.charts.json").exists(), (
         "a refused chart is never stored"
     )
+
+
+def test_command_quotes_the_suggested_evidence_line(workspace):
+    _cmd(
+        workspace,
+        "travel-budget",
+        "q",
+        "--kind",
+        "bar",
+        "--labels",
+        "A2:A5",
+        "--values",
+        "B2:B5",
+        "--title",
+        'Spend "$(touch pwned)"',
+    )
+    _, out = _cmd(workspace, "travel-budget", "q", "--png", "a b.png")
+    import shlex
+
+    words = shlex.split(out["next"])
+    assert words[-4:] == ["--file", "a b.png", "--title", 'Spend "$(touch pwned)"']

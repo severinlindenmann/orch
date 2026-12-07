@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -136,9 +137,9 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
             png = c.to_png(lay, _out_path(args.png), footer=c.proof_footer(name, revision))
             answer["png"] = str(png)
             answer["revision"] = revision
-            answer["next"] = (
-                f'orch check done <ticket> <step> --file {args.png} --title "{chart.get("title") or chart_id}"'
-            )
+            # quoted: the title and the file name come from people and are pasted into a shell
+            title = shlex.quote(chart.get("title") or chart_id)
+            answer["next"] = f"orch check done <ticket> <step> --file {shlex.quote(args.png)} --title {title}"
     return 0, answer
 
 
