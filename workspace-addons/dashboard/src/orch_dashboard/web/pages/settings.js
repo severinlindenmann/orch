@@ -2269,8 +2269,123 @@ function appSettings(app) {
     h('label', {className:'field'}, 'Who can reach it', reach), h('label', {className:'field'}, 'Link', auth), h('label', {className:'field'}, 'Keep it', keep), run);
   actions.append(save);
   refresh();
-  d.append(list, fields, appVariables(app, d, down), note, actions);
+  d.append(list, fields, appAddresses(app, d, down), appVariables(app, d, down), note, actions);
   window.orch.open(d);
+}
+// An app's addresses (ORCH-3269, look A of ORCH-3167): the default link, and the app's own domain next to it. Add
+// your own domain stores the name (the CLI's domain command, app.domain.set); the server answers with the DNS entries to
+// make, shown here with Copy, and checks them; Check now looks again. Only an app anyone on the internet can reach
+// can have one; a sharing server without own domains shows the default link only.
+function appAddresses(app, d, down) {
+  const box = h('div', {className:'stack', 'data-key':'app-addresses'});
+  const failed = h('p', {className:'meta', role:'alert', hidden:true});
+  const status = h('p', {className:'meta', role:'status'});
+  let busy = false, adding = false;
+  const fail = text => { failed.textContent = text; failed.hidden = false; };
+  const copyButton = (label, value, aria) => {
+    const b = button(label, 'ghost sm', async () => {
+      if (await window.UI.copyText(value)) { status.textContent = 'Copied.'; } else window.UI.showLink(value);
+    });
+    if (aria) b.setAttribute('aria-label', aria);
+    return b;
+  };
+  // one change at a time; the window's other buttons stay as they are
+  const send = async (op, args, done) => {
+    if (busy || down) return;
+    busy = true; failed.hidden = true; draw();
+    status.textContent = op === 'app.domain.check' ? 'Checking the DNS entries…' : op === 'app.domain.set' ? 'Adding the domain and checking its DNS…' : 'Removing…';
+    const result = await act(op, {name:app.name, ...args});
+    busy = false;
+    status.textContent = '';
+    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); draw(); return false; }
+    await loadSharedLinks();
+    const fresh = sharedApps?.find(a => a.name === app.name);
+    if (fresh) app = fresh;
+    if (shownAddon()) await loadAddon(shownAddon());
+    adding = false;
+    draw();
+    const dom = app.domain;
+    status.textContent = done(dom);
+    return true;
+  };
+  const draw = () => {
+    const rows = [];
+    const plain = app.url || (app.link || '').split('?')[0];
+    if (plain) {
+      rows.push(h('div', {className:'list-row', role:'listitem'},
+        h('div', {className:'grow'}, h('p', {className:'title'}, 'Default link'), h('code', {className:'meta'}, plain)),
+        app.copy ? h('div', {className:'row-acts'}, copyButton('Copy', app.link, 'Copy the default link')) : ''));
+    }
+    const dom = app.domain;
+    if (dom) {
+      const ready = dom.status === 'ready';
+      const chip = h('span', {className:'chip ' + (ready ? 'success' : 'warning')}, ready ? 'Working' : 'Waiting for your DNS entries');
+      const remove = button('Remove', 'ghost sm', async () => {
+        await window.orch.close(d);
+        settingsConfirm('Remove ' + dom.host + '?', dom.host + ' stops opening ' + app.name + ' at once. The default link stays.', '', 'Remove domain', async () => {
+          const result = await act('app.domain.remove', {name:app.name});
+          await loadSharedLinks();
+          if (shownAddon()) await loadAddon(shownAddon());
+          return () => window.orch.toast(result.ok ? 'Removed ' + dom.host + '. The default link stays.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+        });
+      });
+      remove.setAttribute('aria-label', 'Remove ' + dom.host);
+      remove.disabled = busy || down;
+      rows.push(h('div', {className:'list-row', role:'listitem', 'data-domain':dom.host},
+        h('div', {className:'grow'}, h('p', {className:'title'}, 'Your own domain'), h('code', {className:'meta'}, ready ? dom.url : dom.host), h('div', {}, chip)),
+        h('div', {className:'row-acts'}, ready ? copyButton('Copy', dom.url, 'Copy ' + dom.url) : '', remove)));
+    }
+    const list = h('div', {className:'card', role:'list', 'aria-label':'Addresses'}, ...rows);
+    const parts = [h('h3', {}, 'Addresses'), list];
+    if (dom && dom.status !== 'ready') parts.push(...guide(dom));
+    else if (!dom && app.domains) parts.push(...addPart());
+    box.replaceChildren(...parts, status, failed);
+  };
+  // the DNS guide while the domain waits: what is wrong in one sentence, the entries to make, Check now
+  const guide = dom => {
+    // one row per field to fill in (name, then value), each with its own Copy: room for long names on any width
+    const recs = (dom.records || []).flatMap(r => [['Name', r.name, 'name'], [r.type === 'TXT' ? 'Value' : 'Points to', r.value, 'value']].map(([label, value, what]) =>
+      h('div', {className:'list-row', role:'listitem'},
+        h('div', {className:'grow'}, h('p', {className:'title'}, r.type + ' entry · ' + label), h('code', {className:'meta'}, value)),
+        h('div', {className:'row-acts'}, copyButton('Copy', value, 'Copy the ' + what + ' of the ' + r.type + ' entry')))));
+    const check = button('Check now', 'outline sm', () => send('app.domain.check', {}, x =>
+      x?.status === 'ready' ? x.host + ' works now.' : 'Not there yet. A new entry can take up to an hour to show.'));
+    check.disabled = busy || down;
+    const checked = dom.checked_at ? h('span', {className:'meta'}, 'Last checked ' + window.UI.clock(dom.checked_at)) : '';
+    return [
+      h('p', {className:'meta'}, 'Log in where you bought ' + dom.host + ' and add these DNS entries. A new entry can take up to an hour to show; then press Check now.'),
+      // the server's sentence, unless it only repeats the entries listed below (no entry yet, not confirmed yet)
+      ...(dom.problem && !/has no DNS entry yet|is not confirmed as yours yet/.test(dom.problem) ? [h('p', {className:'meta'}, dom.problem)] : []),
+      ...(recs.length ? [h('div', {className:'card', role:'list', 'aria-label':'DNS entries to add'}, ...recs)] : []),
+      h('div', {className:'row'}, check, checked),
+    ];
+  };
+  // Add your own domain: a button, then one field; the DNS entries come with the answer
+  const addPart = () => {
+    if (app.reach === 'private') return [h('p', {className:'meta'}, 'Only an app anyone on the internet can reach can have its own domain.')];
+    if (!adding) {
+      const open = button('Add your own domain', 'outline sm', () => { adding = true; draw(); box.querySelector('[data-key="app-domain"]')?.focus(); });
+      open.disabled = busy || down;
+      return [open];
+    }
+    const input = h('input', {className:'input', type:'text', maxLength:'253', autocomplete:'off', spellcheck:'false', inputMode:'url', placeholder:'travel.example.com', 'data-key':'app-domain'});
+    const add = button('Add domain', 'outline sm', () => {
+      const v = input.value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+      if (!v) { fail('Write the domain first, like travel.example.com.'); return; }
+      send('app.domain.set', {domain:v}, x => x?.status === 'ready' ? x.host + ' works now.' : 'Added. Now add the DNS entries below.');
+    });
+    const cancel = button('Cancel', 'ghost sm', () => { adding = false; failed.hidden = true; draw(); });
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add.click(); } });
+    input.addEventListener('input', () => { failed.hidden = true; });
+    add.disabled = busy || down;
+    return [
+      h('label', {className:'field'}, 'Your domain', input),
+      h('p', {className:'meta'}, 'A domain you own, for example travel.example.com. Next you see the DNS entries to add where you bought it.'),
+      h('div', {className:'row'}, add, cancel),
+    ];
+  };
+  draw();
+  return h('section', {className:'stack space-top', 'aria-label':'Addresses'}, box);
 }
 // An app's own variables (ORCH-2590): passwords, keys and settings it reads. Only names are shown; a value is typed
 // here, sent once (to the app's `env set` command on stdin, never a command line) and never shown again. To change
@@ -2655,7 +2770,7 @@ function passwordCard() {
 }
 // Kept only in the open dialog: sign-in links never enter page state, storage or diagnostics.
 function deviceLinkCard() {
-  // a token login has its own way onto another device (its token): the link is only for the sign-in link's session
+  // only the sign-in link's own session makes this link (an old token, password or relay sign-in signs in again its own way)
   // (ORCH-2571) and a browser that may only read cannot make one either
   if (snapshot || window.orchLogin?.token() || window.orchLogin?.ownName?.() || window.orchLogin?.viewOnly?.()) return null;
   const button = h('button', {type:'button', className:'btn outline sm'}, 'Create sign-in link');

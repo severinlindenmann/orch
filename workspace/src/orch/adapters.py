@@ -196,6 +196,8 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
         return _PLACEHOLDER.sub(sub, item)
 
     out = [fill(i) for i in items]
+    if out:
+        out[0] = direct_program(out[0])
     extra: list[str] = permission_args(name, root, v.get("permissions"), v.get("person"))
     model = tool_model(a, v.get("model"))
     if model and a.get("model_args") and not user:  # the ticket's model (Sonnet or Opus)
@@ -251,10 +253,19 @@ TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")  # where Homebrew or a syste
 def find_binary(binary: str | None) -> str | None:
     """Where an agent's program is: the PATH first, then the usual install folders of a tool that npm, nvm,
     Homebrew or the user's own bin folder put in. A helper started with a clean PATH still finds it.
-    None when it is nowhere (the caller then says so plainly)."""
+    A terminal app's own folders on PATH are skipped (cmux puts a `claude` wrapper first that adds its hooks
+    and tools to every helper: report r-1206-1524-t_n7ktu3). None when it is nowhere (the caller then says so
+    plainly)."""
     if not binary:
         return None
-    found = shutil.which(binary)
+    parts = (os.environ.get("PATH") or os.defpath).split(os.pathsep)
+    kept = [p for p in parts if p and not launchenv.terminal_dir(p)]
+    # The plain lookup when no terminal folder is on PATH, so callers that swap `which` keep working.
+    found = (
+        shutil.which(binary)
+        if len(kept) == len([p for p in parts if p])
+        else shutil.which(binary, path=os.pathsep.join(kept))
+    )
     if found or os.path.basename(binary) != binary:
         return found
     home = Path.home()
@@ -269,6 +280,19 @@ def find_binary(binary: str | None) -> str | None:
         if cand.is_file() and os.access(cand, os.X_OK):
             return str(cand)
     return None
+
+
+def direct_program(binary: str) -> str:
+    """Resolve Windows programs before carrying prompt text; batch shims invoke cmd.exe."""
+    if not _is_windows():
+        return binary
+    exe = find_binary(binary) or binary
+    if exe.lower().endswith((".cmd", ".bat")):
+        raise Refused(
+            "This helper uses a Windows batch launcher that cannot safely carry prompts. "
+            "Install the helper's native executable and retry."
+        )
+    return exe
 
 
 def with_binary_dir(env: dict, argv: list[str]) -> dict:

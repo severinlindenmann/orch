@@ -1035,6 +1035,9 @@ def test_links_carry_each_app_with_its_private_link(monkeypatch, tmp_path):
         "expires_at": None,
         "link": f"https://pub.example.test/a/rust-test/?token={TOKEN}",
         "copy": True,
+        "url": "https://pub.example.test/a/rust-test/",
+        "domain": None,
+        "domains": False,
     }
     assert out[1]["link"] == "https://private.example.test/a/open-app" and out[1]["reach"] == "private"
     assert out[2]["link"] is None and out[2]["copy"] is False  # not an address of this app
@@ -1043,6 +1046,66 @@ def test_links_carry_each_app_with_its_private_link(monkeypatch, tmp_path):
     )  # needs its private link and no key is saved here: the plain address won't open
     assert out[4]["copy"] is False  # /a/other/a/nested would open the app "other"
     assert out[5]["copy"] is False  # a public app not under the saved publish address
+
+
+def test_links_carry_an_apps_own_domain_checked(monkeypatch, tmp_path):
+    """ORCH-3269: an app's own domain reaches the page only as a plain host name, its https address, the state,
+    one sentence and the DNS entries; a server without own domains leaves the key out (no Add your own domain)."""
+    from orch_dashboard import data
+
+    recs = [
+        {"type": "TXT", "name": "_orch-publish.travel.example.com", "value": "orch-publish=" + "a1" * 16},
+        {"type": "A", "name": "travel.example.com", "value": "203.0.113.10"},
+        {"type": "MX", "name": "travel.example.com", "value": "mail"},  # not one to make: dropped
+    ]
+    row = {"reach": "public", "auth": False, "status": "running"}
+    apps = [
+        {
+            **row,
+            "name": "travel",
+            "url": "https://pub.example.test/a/travel",
+            "domain": {
+                "host": "travel.example.com",
+                "url": "javascript:alert(1)",
+                "status": "waiting",
+                "problem": "Add the entries.",
+                "records": recs,
+                "checked_at": "2026-12-06T09:00:00Z",
+            },
+        },
+        {
+            **row,
+            "name": "ready",
+            "url": "https://pub.example.test/a/ready",
+            "domain": {"host": "ready.example.com", "status": "ready", "problem": None, "records": []},
+        },
+        {**row, "name": "odd", "url": "https://pub.example.test/a/odd", "domain": {"host": "<b>x</b>"}},
+        {**row, "name": "none", "url": "https://pub.example.test/a/none", "domain": None},
+        {**row, "name": "old", "url": "https://pub.example.test/a/old"},
+    ]
+    monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: True)
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": [], "apps": apps})
+    (tmp_path / ".orch" / "secrets").mkdir(parents=True)
+    (tmp_path / ".orch" / "secrets" / "publish.json").write_text(
+        json.dumps({"url": "https://pub.example.test"})
+    )
+    out = {a["name"]: a for a in data.load_links(tmp_path, "orch")["apps"]}
+    assert out["travel"]["url"] == "https://pub.example.test/a/travel"
+    assert (
+        out["travel"]["domain"]
+        == {
+            "host": "travel.example.com",
+            "url": "https://travel.example.com",  # made here, never the server's
+            "status": "waiting",
+            "problem": "Add the entries.",
+            "records": recs[:2],
+            "checked_at": "2026-12-06T09:00:00Z",
+        }
+    )
+    assert out["ready"]["domain"]["status"] == "ready" and out["ready"]["domain"]["problem"] is None
+    assert out["odd"]["domain"] is None and out["odd"]["domains"] is True
+    assert out["none"]["domain"] is None and out["none"]["domains"] is True
+    assert out["old"]["domains"] is False
 
 
 def test_an_open_private_network_app_copies_its_stable_address(monkeypatch, tmp_path):

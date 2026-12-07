@@ -284,7 +284,7 @@ test('a lane whose browser was left logged out gets a fresh context; a logged-in
     assert.equal(await stayLoggedIn(good, base, async () => fresh), good);
     assert.equal(good.closed, false);
     for (const bad of [ctx(false, 's1'), ctx(true, null)]) {   // refused reads (403), or the page secret is gone
-      assert.equal(await stayLoggedIn(bad, base, async () => fresh, 'm-token-login.cjs'), fresh);
+      assert.equal(await stayLoggedIn(bad, base, async () => fresh, 'm-signin-card.cjs'), fresh);
       assert.equal(bad.closed, true);
     }
   } finally { console.log = log; }

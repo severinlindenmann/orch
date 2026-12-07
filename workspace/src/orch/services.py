@@ -19,7 +19,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, launchenv, procs, skills
+from orch import addons, detach, launchenv, procs, skills
 from orch.errors import Refused
 
 _local = threading.local()  # lock depth per thread: reentrant inside one thread only
@@ -301,7 +301,10 @@ def _call(
     launchenv). Nothing recorded is replayed. `restart`: this stop is half of a restart (an add-on was added,
     removed or updated); the add-on may keep what a real stop would end (Focus keeps the runs it started)."""
     base = launchenv.apply(dict(os.environ), launch) if launch else dict(os.environ)
-    env = {**base, "ORCH_ADDON": name, "ORCH_ROOT": str(root.resolve()), "ORCH_BIN": addons.orch_bin()}
+    orch_bin = addons.orch_bin()
+    # never the terminal's environment: a fixed set of variables and a PATH without its folders (ORCH-3317)
+    base = launchenv.service_env(base, launchenv.own_dirs(orch_bin))
+    env = {**base, "ORCH_ADDON": name, "ORCH_ROOT": str(root.resolve()), "ORCH_BIN": orch_bin}
     env["PYTHONIOENCODING"] = "utf-8"  # read as UTF-8 below, whatever the code page (ORCH-2968)
     env.pop(RESTART_ENV, None)
     if restart and sub == "stop":
@@ -311,9 +314,18 @@ def _call(
         env["ORCH_PREFERRED_PORT"] = str(pref)  # sticky ports: the add-on tries this one first
     if sub == "start":
         env = launchenv.with_tmux(env)  # a short PATH never hides an installed tmux (ORCH-2367)
+    argv = [sys.executable, "-P", "-m", m["run"], sub, "--json"]
+    if sub == "start":
+        # under launchd / systemd, so what it starts never belongs to the terminal (ORCH-3317)
+        try:
+            r = detach.run(argv, root, env, 60)
+        except detach.TimedOut:
+            return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
+        if r is not None:
+            return _answer(r.returncode, r.stdout, r.stderr, sub)
     try:
         r = subprocess.run(
-            [sys.executable, "-P", "-m", m["run"], sub, "--json"],
+            argv,
             cwd=root,
             env=env,
             capture_output=True,
@@ -326,15 +338,20 @@ def _call(
         )
     except subprocess.TimeoutExpired:
         return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
-    lines = [x for x in r.stdout.splitlines() if x.strip()]
+    return _answer(r.returncode, r.stdout, r.stderr, sub)
+
+
+def _answer(returncode: int, stdout: str, stderr: str, sub: str) -> dict:
+    """An add-on's answer: the JSON of its last output line, with its error line when it failed."""
+    lines = [x for x in (stdout or "").splitlines() if x.strip()]
     try:
         data = json.loads(lines[-1]) if lines else {}
     except ValueError:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    if r.returncode != 0 and "error" not in data and sub != "status":
-        err = (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
+    if returncode != 0 and "error" not in data and sub != "status":
+        err = ((stderr or "").strip().splitlines() or [f"exit {returncode}"])[-1]
         data["error"] = err.removeprefix("Refused: ")
     return data
 
@@ -433,7 +450,8 @@ def _start(
             if old and old.get("pid") == row["pid"] and old.get("env") and name not in envs:
                 launch = launchenv.clean(old["env"])  # already running: its record stays (size-limited)
             else:
-                launch = launchenv.capture(launchenv.apply(dict(os.environ), envs.get(name, {})))
+                used = launchenv.apply(dict(os.environ), envs.get(name, {}))
+                launch = launchenv.capture(launchenv.service_env(used, launchenv.own_dirs(addons.orch_bin())))
             entries.append(
                 {
                     "workspace": str(root),

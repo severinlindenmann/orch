@@ -434,6 +434,10 @@ def main() -> int:
     if leaked:
         print(f"LEAK: {len(leaked)} add-on server(s) still running in {tmp}; ended: {leaked}")
         res["LEAK"] = "FAIL"
+    jobs = leaked_jobs(tmp)
+    if jobs:
+        print(f"LEAK: {len(jobs)} services job(s) of {tmp} left in the account; booted out, files removed: {jobs}")
+        res["LEAK"] = "FAIL"
     n = {k: sum(1 for v in res.values() if v == k) for k in ("PASS", "FAIL", "SKIP", "XFAIL")}
     summary = f"\nSUMMARY {a.mode}: {n['PASS']} pass, {n['FAIL']} fail, {n['SKIP']} skip, {n['XFAIL']} xfail (known bugs)"
     print(summary)
@@ -452,6 +456,18 @@ def leaked_servers(tmp: Path) -> list[int]:
         print(f"LEAK pid {pid}: {cmd[:160]}")
     lib.end_processes(found)
     return found
+
+
+def leaked_jobs(tmp: Path) -> list[str]:
+    """Services jobs (launchd / systemd --user) whose files lie under this run's temp root or a folder a scenario made
+    outside it: launchd keeps such a job after its test home is deleted (ORCH-3334). Booted out here; the run fails."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "workspace" / "tests" / "svc_guard.py"
+    spec = importlib.util.spec_from_file_location("svc_guard", path)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    return guard.sweep([tmp, *lib.EXTRA_ROOTS])
 
 
 def stop_automation(e: E) -> None:

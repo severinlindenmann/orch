@@ -213,12 +213,75 @@ def services_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]
                         "pid": a.get("pid"),
                         "alive": services.pid_alive(a["pid"]) if isinstance(a.get("pid"), int) else None,
                         "url": a.get("url"),
+                        "terminal": terminal_marks(a["pid"]) if isinstance(a.get("pid"), int) else None,
                     }
                     for a in w.get("addons", [])
                 ],
             }
         )
     return {"services": rows}, []
+
+
+def terminal_marks(pid: int) -> list[str] | None:
+    """What of a terminal app an add-on process still carries (ORCH-3317): the NAMES of its terminal variables
+    (never their values) and how many of its PATH folders belong to a terminal. None when its environment
+    cannot be read here (another user's process, Windows)."""
+    from orch import launchenv
+
+    env = process_env(pid)
+    if env is None:
+        return None
+    marks = sorted(k for k in env if launchenv.TERMINAL_VARS.match(k))
+    n = sum(1 for p in (env.get("PATH") or "").split(os.pathsep) if p and launchenv.terminal_dir(p))
+    if n:
+        marks.append(f"PATH has {n} terminal folder{'s' if n != 1 else ''}")
+    return marks
+
+
+def process_env(pid: int) -> dict[str, str] | None:
+    """The environment a process of this user started with: /proc on Linux, KERN_PROCARGS2 on macOS."""
+    import sys
+
+    try:
+        if sys.platform.startswith("linux"):
+            raw = Path(f"/proc/{pid}/environ").read_bytes()
+            items = raw.split(b"\0")
+        elif sys.platform == "darwin":
+            items = _darwin_env(pid)
+            if items is None:
+                return None
+        else:
+            return None
+    except OSError:
+        return None
+    out = {}
+    for it in items:
+        k, sep, v = it.decode("utf-8", "replace").partition("=")
+        if sep and k:
+            out[k] = v
+    return out
+
+
+def _darwin_env(pid: int) -> list[bytes] | None:
+    import ctypes
+    import struct
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+        return None
+    buf = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+        return None
+    data = buf.raw[: size.value]
+    argc = struct.unpack_from("i", data)[0]
+    parts = data[4:].split(b"\0")
+    i = 1  # parts[0] is the program's path, then padding NULs, then argc arguments, then the environment
+    while i < len(parts) and parts[i] == b"":
+        i += 1
+    rest = parts[i + argc :]
+    return [x for x in rest if x]
 
 
 def addon_on(root: Path, name: str) -> bool:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -999,8 +1000,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self._trace()
         path, _, query = self.path.partition("?")
         self._frame_begin(path, query)
-        if path.startswith("/go/"):
-            return self._standing_link(path[len("/go/") :])
+        if path.startswith("/go/"):  # the retired bookmark (ORCH-3034): the sign-in page, with a note
+            return self._retired_bookmark()
         if self._frame_bad:
             return self._frame_refused()
         if not self._host_ok(path):  # DNS rebinding guard
@@ -1979,32 +1980,23 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
         self._send(code, body, kind)
 
-    def _standing_link(self, sent: str):
-        """GET /go/<secret>: the person's standing sign-in link (a bookmark, see pagelaunch). Right secret: a
-        redirect to a fresh one-time launch link, which the page spends as with any sign-in link. Anything else
-        is 404, the same answer as an address that does not exist."""
-        try:
-            from orch import pagelaunch
-            from orch_ui.origin import any_host_ok
-        except ImportError:
-            return self._send(404, b"not found", "text/plain")
-        if (
-            self.session is None
-            or not any_host_ok((self.headers.get("Host") or "").strip())
-            or not pagelaunch.standing_link_ok(self.root, sent)
-        ):
-            return self._send(404, b"not found", "text/plain")
-        token = pagelaunch.write_launch_token(self.root, "dashboard")
-        if not token:
-            return self._send(503, b"Try again in a moment.", "text/plain")
+    def _retired_bookmark(self):
+        """GET /go/<anything>: the standing sign-in link (a bookmark) is retired (ORCH-3034, Login 4). Every such
+        address leads to the sign-in page, which says the bookmark no longer works and how to sign in now. The
+        old secret is never read or compared (its file is removed when the dashboard starts), so the answer is the
+        same for every address and nothing signs in from it. The secret leaves the address bar with the
+        redirect."""
         self._send(
-            302, b"", "text/plain", {"Location": "/#launch=" + token, "Referrer-Policy": "no-referrer"}
+            303,
+            b"",
+            "text/plain",
+            {"Location": "/#signin=bookmark", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"},
         )
 
     def _device_link(self):
         """Mint the existing single-use launch link from a signed-in dashboard, never on a GET. Only the
-        sign-in link's own session may: the new link opens that same session, so a token login (bound to its
-        picked profile, ended when its token is taken back) must never get one."""
+        sign-in link's own session may: the new link opens that same session, so any other sign-in (password and
+        code, an outside account, a retired token's last session) must never get one."""
         why = self._fence()
         if why or getattr(self, "_frame", None) or not self._launch_session():
             # a token login IS signed in: "Sign in" would send it in a circle (ORCH-2571)
@@ -2043,8 +2035,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n)) if 0 < n <= 300 else None
         except (ValueError, OSError, RecursionError):
             body = None
-        if isinstance(body, dict) and "login" in body:  # the login screen: a token made on the command line
-            return tokenlogin.login_post(self, body.get("login"))
+        if (
+            isinstance(body, dict) and "login" in body
+        ):  # a retired login token (ORCH-3034): how to sign in now
+            return self._send(410, tokenlogin.TOKEN_RETIRED.encode(), "text/plain; charset=utf-8")
         if self.session is None:
             return self._send(403, b"forbidden", "text/plain")
         token = body.get("token") if isinstance(body, dict) else None
@@ -2080,13 +2074,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.post(self, path)
         if path == relaylogin.START:  # sign in through the outside sign-in page (ORCH-3033)
             return relaylogin.start_post(self)
-        if path in ("/session/profile", "/session/logout", "/session/end"):
+        if path == "/session/profile":  # the profile picker is retired (ORCH-3034)
+            return self._send(410, tokenlogin.PROFILE_RETIRED.encode(), "text/plain; charset=utf-8")
+        if path in ("/session/logout", "/session/end"):
             why = self._fence()
             if why:
                 return self._send(403, why.encode(), "text/plain; charset=utf-8")
             if path == "/session/end":  # Settings > Sign-in: sign out one device or every device (ORCH-3032)
                 return tokenlogin.end_post(self)
-            return (tokenlogin.profile_post if path == "/session/profile" else tokenlogin.logout_post)(self)
+            return tokenlogin.logout_post(self)
         if path == "/api/term/keys":
             return self._term_keys()
         if path == "/api/term/confirm":
@@ -2153,9 +2149,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             from orch.pagesession import SIGNIN_MSG
 
             return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
-        session = (
-            self._can_act()
-        )  # a token login: only with a picked profile, and then as it (REQUEST_PERSON)
+        session = self._can_act()  # a retired token's last session: as the profile it picked (REQUEST_PERSON)
         launch = self._launch_session()
         if str(body.get("op") or "").startswith(actions.PEOPLE_OPS) and (
             self._frame is not None or not launch
@@ -2166,21 +2160,20 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # a "!" line is a shell with the owner's logins and keys: the sign-in link's session only (ORCH-3279)
             return self._send(403, actions.LOCAL_RUN_OWNER_ONLY.encode(), "text/plain; charset=utf-8")
         tok = None if launch or self._frame is not None else tokenlogin.current(self, need_page=True)
-        if tok is not None:  # a token login acts as the profile this browser picked, never as someone else
-            if body.get("op") in (
-                "person.set",
-                "person.add",
-            ):  # "You: ..." in a token browser: its own profile
+        if tok is not None:  # a password, outside-account or (retired) token sign-in acts as its own person
+            if body.get("op") in ("person.set", "person.add"):  # never the computer's "You: ..."
                 return self._token_person(body)
             if not session:
-                return self._send(403, tokenlogin.PICK_PROFILE.encode(), "text/plain; charset=utf-8")
+                from orch.pagesession import SIGNIN_MSG
+
+                return self._send(403, SIGNIN_MSG.encode(), "text/plain; charset=utf-8")
         with _update.click():  # no automatic update starts during a person's click (or right after it)
             return self._act_run(body, op_name, session)
 
     def _token_person(self, body):
-        """person.set / person.add from a token browser: never the computer's "You: ..." (that would change who
-        every other browser acts as). The page switches its own profile with POST /session/profile."""
-        return self._send(400, b"Switch profile from the menu.", "text/plain; charset=utf-8")
+        """person.set / person.add from a browser signed in as its own person: never the computer's "You: ..."
+        (that would change who every other browser acts as)."""
+        return self._send(400, tokenlogin.PROFILE_RETIRED.encode(), "text/plain; charset=utf-8")
 
     def _run_once(self, body, session: bool):
         """actions.run_op, once per click id (X-Orch-Act-Id, ORCH-580): a repeat of an id that was done gets the
@@ -2538,6 +2531,18 @@ def warm(srv) -> None:
     threading.Thread(target=build, daemon=True, name="state-warm").start()
 
 
+def _retire_old_signin(root: Path) -> None:
+    """Migration of Login 4 (ORCH-3034) when the real dashboard starts: remove the retired bookmark's secret and,
+    once no token session is left, the retired login tokens. Never stops the start."""
+    try:
+        from orch import dashlogin, pagelaunch
+    except ImportError:  # a stand-alone dashboard: nothing of orch's to clean
+        return
+    for step in (pagelaunch.remove_standing_link, dashlogin.retire_tokens):
+        with contextlib.suppress(Exception):
+            step(root)
+
+
 def make_server(
     root: Path,
     port: int = DEFAULT_PORT,
@@ -2562,6 +2567,8 @@ def make_server(
         except BaseException:
             srv.server_close()
             raise
+    if orch_bin == actions.SELF:
+        _retire_old_signin(root)
     srv.page_port = srv.server_address[1]
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)
