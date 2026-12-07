@@ -1,0 +1,114 @@
+"""Workspace side of "Discard on the phone" (ORCH-3336, contracts/vectors/phone-discard-v1.json): a phone
+answer with discard true settles the question exactly like `orch answer <ticket> q1 --discard`."""
+
+import json
+from pathlib import Path
+
+import pytest
+from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
+from test_relay_client import msg
+
+from orch import relay, tickets
+
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
+VECTORS = json.loads((CONTRACTS / "vectors/phone-discard-v1.json").read_text(encoding="utf-8"))
+
+
+def _ticket_with_phone_question(run, conn):  # noqa: F811
+    code, out, _ = run("ticket", "new", "Invoice export", "--json", "--by", "agent:x")
+    assert code == 0
+    tid = json.loads(out)["id"]
+    code, out, err = run(
+        "ask",
+        tid,
+        "Which format?",
+        "--option",
+        "CSV",
+        "--option",
+        "XLSX",
+        "--phone",
+        "--json",
+        "--by",
+        "agent:x",
+    )
+    assert code == 0, out + err
+    qmid = next(m["id"] for m in conn.sent if m["type"] == "question")
+    return tid, qmid
+
+
+def _deliver(run, conn, tid, qmid, body, frm=PHONE, mid="m_ans0000000000001"):  # noqa: F811
+    conn.inbox.append(msg(mid, "answer", body, frm=frm, ticket=tid, reply_to=qmid))
+    assert run("relay", "inbox")[0] == 0
+
+
+def _taken(conn):  # noqa: F811
+    return [m for m in conn.sent if "taken_back" in m["body"]]
+
+
+@pytest.mark.parametrize("case", VECTORS["workspace"], ids=lambda c: c["name"])
+def test_vector_cases(proj, run, conn, case):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    frm = case["from"] if case["from"] != VECTORS["phone_id"] else PHONE
+    _deliver(run, conn, tid, qmid, case["body"], frm=frm)
+    t = tickets.load(proj, tid)
+    q = t["questions"][0]
+    assert q["answer"] == case["answer"]
+    if case["discarded"]:
+        assert q["taken_back"]["reason"] == tickets.DISCARDED
+        assert q["answered_by"].startswith("human:")
+        assert q["via"] == "phone"
+        assert t.get("waiting_on") in (None, "")
+    else:
+        assert q.get("taken_back") is None
+
+
+def test_the_answered_send_gets_no_taken_back_text_but_other_sends_do(proj, run, conn):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    path = relay._asked_path(proj)
+    asked = json.loads(path.read_text(encoding="utf-8"))
+    asked["m_second_send"] = dict(asked[qmid])  # the question went to the phones a second time
+    path.write_text(json.dumps(asked), encoding="utf-8")
+    _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"])
+    assert [m["reply_to"] for m in _taken(conn)] == ["m_second_send"]
+    before = len(conn.sent)
+    relay.sync_closed(proj)  # the sweep leaves the answered send alone: the relay holds that answer
+    assert len(conn.sent) == before
+
+
+def test_a_repeat_of_the_same_discard_changes_nothing(proj, run, conn):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"])
+    first = tickets.load(proj, tid)
+    _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"], mid="m_ans0000000000002")
+    again = tickets.load(proj, tid)
+    assert again["questions"] == first["questions"]
+    assert len(again["history"]) == len(first["history"])
+
+
+def test_a_question_changed_after_it_was_sent_is_not_discarded(proj, run, conn):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    path = relay._asked_path(proj)
+    asked = json.loads(path.read_text(encoding="utf-8"))
+    asked[qmid]["question_digest"] = "0" * 64
+    path.write_text(json.dumps(asked), encoding="utf-8")
+    _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"])
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] is None and q.get("taken_back") is None
+
+
+def test_a_discard_on_an_answered_question_keeps_the_answer(proj, run, conn):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    code, out, err = run("answer", tid, "q1", "CSV", "--by", "human:me")
+    assert code == 0, out + err
+    _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"])
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] == "CSV" and q.get("taken_back") is None
+
+
+def test_the_cli_discard_takes_the_same_path(proj, run, conn):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    code, out, err = run("answer", tid, "q1", "--discard", "--by", "human:me")
+    assert code == 0, out + err
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["taken_back"]["reason"] == tickets.DISCARDED
+    assert [m["reply_to"] for m in _taken(conn)] == [qmid]  # sent from the CLI: every send is closed

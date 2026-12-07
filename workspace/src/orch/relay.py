@@ -2030,19 +2030,22 @@ def _taken_back_asked(root: Path, tid: str, qid: str) -> list[str]:
     ]
 
 
-def send_taken_back(root: Path, tid: str, q: dict) -> str | None:
+def send_taken_back(root: Path, tid: str, q: dict, skip: str | None = None) -> str | None:
     """Tell the phones one of our questions was taken back (relay-api.md "Question taken back"): ONE text to
     `phones`, only when the question was sent there, only while the relay add-on is on. The message id and
     time are fixed in the asked record first, so a retry (the outbox, or a new try after a crash) sends the
     same bytes. The relay refusing it (answered first, not ours, already taken back) is only logged. Called
     by the take-back command alone, when it changed something; never from anything that arrives over the
-    relay. Returns the message id, or None when nothing is sent."""
+    relay. `skip`: the send a phone discarded (the relay holds that answer already). Returns the message id,
+    or None when nothing is sent."""
     from orch import addons  # addons imports relay
 
     if "relay" not in addons.active(root) or not isinstance(q.get("taken_back"), dict):
         return None
     reason = _one_line(q["taken_back"].get("reason"), TAKEN_BACK_REASON_MAX)
-    sent = [_send_closed(root, mid, tid, reason) for mid in _taken_back_asked(root, tid, q["id"])]
+    sent = [
+        _send_closed(root, mid, tid, reason) for mid in _taken_back_asked(root, tid, q["id"]) if mid != skip
+    ]
     return next((m for m in sent if m), None)
 
 
@@ -2070,6 +2073,8 @@ def _close_reason(rec: dict, qmid: str, t: dict | None, reviews: dict) -> str | 
     if isinstance(
         q.get("taken_back"), dict
     ):  # taken back before the phones were told (or that send was lost)
+        if q.get("via") in _NOT_ON_RELAY:  # discarded on a phone (ORCH-3336): the relay holds that answer
+            return None
         return _one_line(q["taken_back"].get("reason"), TAKEN_BACK_REASON_MAX)
     if q.get("answer") is not None:
         return None if q.get("via") in _NOT_ON_RELAY else REASON_ANSWERED
@@ -2702,6 +2707,8 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
         return _apply_review_answer(root, msg, asked, final)
     if asked.get("proposal") is True:
         return _apply_proposal_answer(root, msg, asked)
+    if msg.get("body", {}).get("discard") is True:
+        return _apply_discard(root, msg, asked)
     if "verdict" in msg.get("body", {}):
         return _apply_verdict(root, msg, asked, final)
     if (card := _card_plain(root, msg, asked)) is not None:
@@ -2731,6 +2738,46 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
         return f"not applied to {asked['ticket']}: {e}", None
     _to_waiting_agent(root, t["id"], q, by)
     return f"answered {asked['question_id']} on {asked['ticket']} (via {via})", asked["ticket"]
+
+
+def discard_question(
+    root: Path, tid: str, qid: str, by: str, via: str | None = None, skip: str | None = None
+) -> tuple[dict, dict, bool]:
+    """The one Discard (ORCH-3069, R4.3): `orch answer <ticket> q3 --discard` (and the dashboard through it)
+    and a phone's Discard (ORCH-3336). The question reads "Taken back: Discarded by the person", the phones
+    drop the card (`skip`: the send the phone answered), the helper is told. Returns (ticket, question,
+    changed)."""
+    from orch import runs_live
+
+    t, q, changed = tickets.discard(root, tid, qid, by, via)
+    if changed:
+        send_taken_back(root, t["id"], q, skip)
+        with contextlib.suppress(Refused):  # saved; a busy run only delays the helper hearing of it
+            runs_live.pass_answer(root, t["id"], q, by, wait=False)
+    return t, q, changed
+
+
+def _apply_discard(root: Path, msg: dict, asked: dict) -> tuple[str, str | None]:
+    """A phone's Discard (relay-api.md "Discard on the phone"): only a person on a phone, only a q<n> question
+    of a ticket, only the question as it was sent (its digest); then the path of `orch answer --discard`."""
+    if not str(msg.get("from", "")).startswith("ph_") or msg_group(msg):
+        return "ignored: only a person on a phone discards a question", None
+    qid = str(asked.get("question_id"))
+    if asked.get("review") or asked.get("proposal") or not re.fullmatch(r"q\d{1,4}", qid):
+        return "ignored: only a question of a ticket can be discarded", None
+    by, via = _answer_by(msg, asked, root)
+    tid = str(asked["ticket"])
+    try:
+        q = next((x for x in tickets.load(root, tid)["questions"] if x.get("id") == qid), None)
+        if q is None:
+            raise Refused(f"Ticket {tid} has no question {qid}.")
+        digest = asked.get("question_digest")
+        if not isinstance(digest, str) or not digest or tickets.question_digest(q) != digest:
+            raise Refused(QUESTION_UNCHECKABLE)
+        discard_question(root, tid, qid, by, via, str(msg.get("reply_to") or ""))
+    except Refused as e:
+        return f"not applied to {tid}: {e}", None
+    return f"discarded {qid} on {tid} (via {via})", tid
 
 
 def _card_plain(root: Path, msg: dict, asked: dict) -> tuple[str, str | None] | None:
