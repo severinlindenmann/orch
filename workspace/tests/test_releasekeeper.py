@@ -2905,3 +2905,11 @@ def test_a_fix_release_never_touches_the_days_set(tmp_path):
     w = rk.World(None, cfg(tmp_path, walks=WALKS), {}, known=KNOWN)
     assert rk.start_walks(w, {"n": "31.1", "fix": 7, "sha": DEV}, st) == []
     assert set(st) == {"walk_day"} and st["walk_day"]["n"] == 31
+
+
+def test_a_release_closed_before_the_day_set_was_kept_still_keeps_todays_walks(tmp_path):
+    """State from before ORCH-3322 (walks, no walk_day) closed by someone: today's walks go on."""
+    walks = started(at=rk.now().isoformat())
+    out = go_walks(tmp_path, state={"release": gate(walks=walks)}, open_release=None, prs=pr("CLOSED"))
+    assert not [d for d in out["did"] if d.startswith("drop-walk")]
+    assert out["state"]["walk_day"]["n"] == 31 and out["state"]["release"] is None

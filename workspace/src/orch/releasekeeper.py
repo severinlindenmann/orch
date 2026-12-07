@@ -2409,6 +2409,8 @@ def drop_walks(w: World, rel: dict, why: str, st: dict | None = None) -> list[st
     and an open walk ticket was asked for more work hours later. The next cut starts its own walks.
     Except today's walk set (ORCH-3322): the next cut today gets no walks of its own and relies on it, so
     its walks go on with the commit they walk."""
+    if st is not None:
+        note_day_set(st, rel)  # walks started before the keeper kept the day's set
     wd = (st or {}).get("walk_day")
     if is_day_set(wd, rel) and wd.get("day") == today():
         wd["walks"] = rel.get("walks") or {}
@@ -2530,15 +2532,23 @@ def start_walks(w: World, rel: dict, st: dict | None = None) -> list[str]:
             started[name]["call"] = "waiting"
         out.append(f"release {rel['n']}: opened the {name} walk ({tid})" if call else
                    f"release {rel['n']}: started the {name} walk ({tid})")  # fmt: skip
-    if started:
-        if is_day_set(st.get("walk_day"), rel):
-            st["walk_day"]["walks"] = started  # one object: the script states below land in both
-        else:  # the day's set: the day its first walk started (a set going on past midnight keeps it)
-            ats = [ts(s.get("at")) for s in started.values() if isinstance(s, dict)]
-            first = min((a for a in ats if a), default=None)
-            day = first.astimezone().date().isoformat() if first else today()
-            st["walk_day"] = {"day": day, "n": rel["n"], "sha": rel["sha"], "walks": started}
+    note_day_set(st, rel)
     return out + walk_calls(w, rel)
+
+
+def note_day_set(st: dict, rel: dict) -> None:
+    """A release with walks of its own is the walk set of the day its first walk started (a set going on
+    past midnight keeps its day); st["walk_day"] shares its walks dict, so script states land in both."""
+    started = rel.get("walks")
+    if rel.get("fix") or not started:
+        return
+    if is_day_set(st.get("walk_day"), rel):
+        st["walk_day"]["walks"] = started
+        return
+    ats = [ts(s.get("at")) for s in started.values() if isinstance(s, dict)]
+    first = min((a for a in ats if a), default=None)
+    day = first.astimezone().date().isoformat() if first else today()
+    st["walk_day"] = {"day": day, "n": rel["n"], "sha": rel["sha"], "walks": started}
 
 
 def walk_calls(w: World, rel: dict) -> list[str]:
