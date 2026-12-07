@@ -14,7 +14,7 @@ module.exports = {
       made.push(never);
       orch('check', 'add', never, 'Write the new prices');
       const ran = python('import sys; from pathlib import Path; from orch import tickets; t = tickets.create(Path.cwd(), sys.argv[1], "agent:standin"); '
-        + 'tickets.record_session(Path.cwd(), t["id"], "claude", "s3406ran", "host"); print(t["id"])', 'Quarterly budget report').trim();
+        + 'tickets.record_session(Path.cwd(), t["id"], "standin", "s3406ran", "host"); print(t["id"])', 'Quarterly budget report').trim();
       made.push(ran);
       orch('check', 'add', ran, 'Add the numbers');
       await open('#home');

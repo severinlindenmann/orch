@@ -36,7 +36,7 @@ def _state():
         _t(
             2, questions=[{"id": "q1", "text": "Keep  the old name?", "answer": None}], model={"name": "opus"}
         ),
-        _t(3, sessions=[{"agent": "claude", "id": "s3", "host": "h", "last_used": "2026-11-17T19:00:00Z"}]),
+        _t(3, sessions=[{"agent": "generic", "id": "s3", "host": "h", "last_used": "2026-11-17T19:00:00Z"}]),
         _t(4),
         _t(5, status="done"),  # done, nothing runs: not a session
         _t(6, status="dropped"),
@@ -394,7 +394,7 @@ def test_a_ticket_no_session_was_ever_on_reads_not_started(tmp_path):
     run = {"running": False, "pending": 0, "last_activity": {"at": "2026-12-07T10:00:00Z"}}
     s = sessions.session(t, run, False, None)
     assert s["status"] == "closed" and s["started"] is False and s["word"] == "Not started"
-    kept = sessions.session({**_t(12), "sessions": [{"agent": "codex", "id": "x1"}]}, run, False, None)
+    kept = sessions.session({**_t(12), "sessions": [{"agent": "generic", "id": "x1"}]}, run, False, None)
     assert kept["started"] is True and kept["word"] == "No session"
     assert sessions.session(_t(13), None, True, None)["started"] is True  # in line: its start is on the way
     state = {"tickets": [t], "runs": {t["id"]: run}}
