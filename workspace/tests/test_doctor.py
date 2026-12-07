@@ -106,8 +106,27 @@ def test_unreadable_ticket_json(proj, run):
     tid = json.loads(run("ticket", "new", "T", "--json")[1])["id"]
     assert not _problems(proj)
     (proj / f".orch/tickets/{tid}.json").write_text('{"id": "', encoding="utf-8")
-    r = _only(proj, "ticket files")
-    assert f"{tid}.json" in r["fact"] and "fix the JSON" in r["next"]
+    r = _only(proj, f"ticket file {tid}.json")
+    assert f"{tid}.json" in r["fact"] and "fix the json" in r["next"].lower()
+
+
+def test_a_cut_short_ticket_file_is_one_problem(proj, run):
+    """ORCH-3404: a cut-short ticket file showed as two rows (the ticket files check and ORCH-2019's
+    per-file row) and doctor said "2 things to fix". One row per broken file; a file that is valid JSON
+    but no ticket (its id does not match the name) is still named by the ticket files check."""
+    assert run("init")[0] == 0
+    a, b = (json.loads(run("ticket", "new", t, "--json")[1])["id"] for t in ("A", "B"))
+    (proj / f".orch/tickets/{a}.json").write_text('{"id": "', encoding="utf-8")
+    probs = _problems(proj)
+    assert [r["name"] for r in probs] == [f"ticket file {a}.json"], probs
+    code, out, _ = run("doctor")
+    assert out.count(f"{a}.json") == 1 and "1 thing to fix." in out, out
+    (proj / f".orch/tickets/{b}.json").write_text('{"id": "', encoding="utf-8")
+    assert sorted(r["name"] for r in _problems(proj)) == sorted(f"ticket file {t}.json" for t in (a, b))
+    (proj / f".orch/tickets/{b}.json").write_text('{"id": "t_other"}', encoding="utf-8")
+    names = sorted(r["name"] for r in _problems(proj))
+    assert names == sorted([f"ticket file {a}.json", "ticket files"]), names
+    assert f"{b}.json" in _only(proj, "ticket files")["fact"]
 
 
 def test_stale_ticket_lock(proj, run):
