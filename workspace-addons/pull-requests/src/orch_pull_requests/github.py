@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from urllib.parse import quote
 
@@ -258,6 +259,33 @@ class GitHub:
     def rerun_failed(self, repo: str, run: int) -> bool:
         """Run the failed jobs of one finished workflow run again (a write: the caller takes a slot first)."""
         return self._run("run", "rerun", str(int(run)), "--failed", "--repo", repo).returncode == 0
+
+    def pr_runs(self, repo: str, head: str) -> list[dict] | None:
+        """The newest pull_request-event workflow run of each workflow on head (ORCH-3396): [{id, workflow,
+        status, conclusion, attempt}]; None when GitHub did not answer. A re-run keeps its id and shows its last
+        attempt. Runs of other events (a workflow_dispatch run on the same commit) are left out: GitHub's required
+        checks of a pull request count only its pull_request run. Workflows are told apart by their id (two may
+        share a name)."""
+        if repo.count("/") != 1 or not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+            return None
+        got = self._json("api", f"repos/{repo}/actions/runs?head_sha={head}&event=pull_request&per_page=100")
+        rows = got.get("workflow_runs") if isinstance(got, dict) else None
+        if not isinstance(rows, list):
+            return None
+        newest: dict[str, dict] = {}
+        for r in rows:
+            if (
+                not isinstance(r, dict)
+                or not isinstance(r.get("id"), int)
+                or r.get("event") != "pull_request"
+            ):
+                continue
+            key = str(r.get("workflow_id") or r.get("name") or "")
+            if key not in newest or r["id"] > newest[key]["id"]:
+                newest[key] = {"id": r["id"], "workflow": str(r.get("name") or key),
+                               "status": str(r.get("status") or ""), "conclusion": str(r.get("conclusion") or ""),
+                               "attempt": int(r.get("run_attempt") or 1)}  # fmt: skip
+        return sorted(newest.values(), key=lambda x: x["id"])
 
     def job_log(self, repo: str, job: int) -> str:
         """The log of one GitHub Actions job (failed steps only when gh can tell them), '' when unreadable."""
