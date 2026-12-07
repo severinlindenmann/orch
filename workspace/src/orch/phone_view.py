@@ -168,8 +168,8 @@ def _code_or_prose(text: str, head) -> bool:
 # A value that is exactly the placeholder (also in matching quotes) is already hidden, not a secret: the ONE
 # place that says so. The url-encoded one safe_url writes (?token=%5Bhidden%5D&a=1) ends at its `&`. Anything
 # else glued to it or after it is a value like any other and goes through the detector unchanged.
-# `[key <name>]` (a key kept for a ticket, ORCH-3003/3022) is the same kind of mark: the name of a stored key, never
-# its value (a profile name: lower-case letters, digits and dashes, at most 32).
+# `[key <name>]` (a key kept for a ticket, ORCH-3003/3022) is the same kind of mark: the name of a stored key,
+# never its value (a profile name: lower-case letters, digits and dashes, at most 32).
 _PLACEHOLDER = re.compile(
     r"(?P<q>[\"'`]?)\[hidden\](?P=q)\Z|%5[Bb]hidden%5[Dd](?=&|\Z)"
     r"|(?P<k>[\"'`]?)\[key [a-z][a-z0-9-]{0,31}+\](?P=k)(?:\Z|(?=[ \t\r\n]))"
@@ -323,7 +323,7 @@ class _KV:
                         continue
                 val = _KV_VAL.match(text, pos)
                 end = val.end() if val is not None else pos
-                # the placeholder may hold a space ([key shop-hook]): matched up to the line end, not the value end
+                # the placeholder may hold a space ([key shop-hook]): matched up to the line end too
                 ph = _PLACEHOLDER.match(text, pos, end) or _PLACEHOLDER.match(text, pos, _line_end(text, pos))
                 if ph is not None:
                     pos = ph.end()  # only the placeholder is the value; the scan goes on right after it

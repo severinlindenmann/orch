@@ -2532,7 +2532,9 @@ def no_secret(root: Path, body, what: str) -> None:
         err = SecretInTicket(str(e), KEEP_AS_KEY)
         err.extra = {"code": "secret_in_ticket", "plain": str(e)}
         name = _keep_name(root, body)
-        if name:  # the one value can be kept with one click (ORCH-3022): the name it would get, never the value
+        if (
+            name
+        ):  # the one value can be kept with one click (ORCH-3022): the name it would get, never the value
             err.extra["keep_name"] = name
         raise err from None
 

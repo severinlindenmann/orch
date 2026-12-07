@@ -1609,7 +1609,11 @@ def run(args: argparse.Namespace) -> None:
             args,
             t,
             f'Created {t["key"]} "{t["title"]}" [{t["id"]}]{part}'
-            + (f". Kept the key {args.keep_key}; the text says [key {args.keep_key}]." if args.keep_key else ""),
+            + (
+                f". Kept the key {args.keep_key}; the text says [key {args.keep_key}]."
+                if args.keep_key
+                else ""
+            ),
         )
     elif cmd == "ticket" and sub == "tree":
         top = visible(root, tickets.load(root, args.id))

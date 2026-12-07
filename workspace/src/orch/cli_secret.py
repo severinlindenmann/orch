@@ -163,9 +163,10 @@ def keep_for_ticket(root, name: str, ticket: str, who: str) -> dict:
 
 
 def keep_new_key(root, name: str, type_: str, value, ticket: str, who: str, *, fresh: bool = False) -> dict:
-    """Store `value` as the key `name` and keep it for `ticket`'s helper (keep_for_ticket). One lock over check,
-    store, profile and rollback: no other writer slips in between. fresh=True (Keep it as a key on New ticket,
-    ORCH-3022) refuses a name a key already has instead of replacing that key. A person's action only."""
+    """Store `value` as the key `name` and keep it for `ticket`'s helper (keep_for_ticket). One lock over
+    check, store, profile and rollback: no other writer slips in between. fresh=True (Keep it as a key on New
+    ticket, ORCH-3022) refuses a name a key already has instead of replacing that key. A person's action
+    only."""
     with orch_home._key_lock(orch_home.key_dir(root)):
         _keep_check(root, name, ticket)  # every check before the key is stored
         names = {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}
@@ -222,7 +223,9 @@ def _change_profile(root, args, who):
                     raise Refused(f"Refused: the profile {name} is not kept for {args.ticket}.")
                 kept.remove(tid)  # an empty list: no helper may use it (never back to every helper)
                 extra = {"ticket": tid}
-            elif action == "ticket-add":  # a person keeps a kept key for one more ticket (Undo of Remove, ORCH-3022)
+            elif (
+                action == "ticket-add"
+            ):  # a person keeps a kept key for one more ticket (Undo of Remove, ORCH-3022)
                 tid = _ticket_id(root, args.ticket)
                 profiles[name] = _kept_profile(profiles, name, env_name(name), tid)
                 extra = {"ticket": tid}
@@ -323,7 +326,9 @@ def dispatch(args, root: Path) -> bool:
     elif action in ("add", "remove", "profile"):
         who = tickets.acting_by(args)
         lowering = action == "profile" and args.profile_action in (
-            "get-disable", "agents-disable", "ticket-remove"
+            "get-disable",
+            "agents-disable",
+            "ticket-remove",
         )  # fmt: skip  (ticket-add widens: a person only)
         if not lowering:  # a helper may switch access off, never overwrite or remove a key or widen a profile
             renew.not_helper(who)

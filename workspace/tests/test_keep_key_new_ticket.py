@@ -1,6 +1,6 @@
-"""ORCH-3022 (owner picked draft A): Keep it as a key on New ticket. A refusal for one password or token offers
-a name; `orch ticket new --keep-key <name>` keeps the value as a key for the new ticket only and the text says
-[key <name>]. The value is never in the ticket, its history, the answer, the output or a record."""
+"""ORCH-3022 (owner picked draft A): Keep it as a key on New ticket. A refusal for one password or token
+offers a name; `orch ticket new --keep-key <name>` keeps the value as a key for the new ticket only and the
+text says [key <name>]. The value is never in the ticket, its history, the answer, the output or a record."""
 
 import io
 import json
@@ -56,11 +56,19 @@ def _files(ws) -> str:
 @pytest.mark.parametrize(
     "text,name,kept",
     [
-        (NOTE, "shop-hook", f"https://shop.example.com/hook?token=[key shop-hook]\n"),
-        (f"db at postgres://bob:{SECRET}@db.example.com/app", "db-app", "postgres://bob:[key db-app]@db.example"),
+        (NOTE, "shop-hook", "https://shop.example.com/hook?token=[key shop-hook]\n"),
+        (
+            f"db at postgres://bob:{SECRET}@db.example.com/app",
+            "db-app",
+            "postgres://bob:[key db-app]@db.example",
+        ),
         (f"Authorization: Bearer {SECRET}", "authorization", "Authorization: Bearer [key authorization]"),
         (f"api_key={SECRET} for the shop", "api-key", "api_key=[key api-key] for"),
-        (f"hook https://hooks.slack.com/services/T0001/B0002/{SLACK}", "slack-services", "/services/[key slack"),
+        (
+            f"hook https://hooks.slack.com/services/T0001/B0002/{SLACK}",
+            "slack-services",
+            "/services/[key slack",
+        ),
     ],
 )
 def test_one_value_is_cut_and_the_words_around_it_stay(ws, text, name, kept):
@@ -98,7 +106,9 @@ def test_the_refusal_offers_the_name_never_the_value(ws, run):
 
 
 def test_keep_key_saves_the_ticket_and_keeps_the_key_for_it_only(ws, run, events):
-    code, out, err = run("ticket", "new", "Test the hook", "--note", NOTE, "--keep-key", "shop-hook", "--json")
+    code, out, err = run(
+        "ticket", "new", "Test the hook", "--note", NOTE, "--keep-key", "shop-hook", "--json"
+    )
     assert code == 0, out + err
     t = json.loads(out)
     assert t["kept_key"] == "shop-hook" and "[key shop-hook]" in t["note"]
@@ -120,7 +130,11 @@ def test_a_secret_in_the_title_is_cut_there_too(ws, run):
 
 def test_keep_key_refuses_before_anything_is_written(ws, run):
     keystore.add(ws, "shop-hook", "token", "tok-OLDvalue12345")
-    for name, words in (("shop-hook", "already a key named"), ("Bad Name", "lower-case"), ("path", "orch does not")):
+    for name, words in (
+        ("shop-hook", "already a key named"),
+        ("Bad Name", "lower-case"),
+        ("path", "orch does not"),
+    ):
         code, out, err = run("ticket", "new", "Test", "--note", NOTE, "--keep-key", name)
         assert code == 2 and words in out + err and SECRET not in out + err
     code, out, err = run("ticket", "new", "Test", "--note", "no secret at all", "--keep-key", "shop-x")
@@ -131,7 +145,9 @@ def test_keep_key_refuses_before_anything_is_written(ws, run):
 
 def test_a_helper_cannot_keep_a_key(ws, run, monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
-    code, out, err = run("ticket", "new", "Test", "--note", NOTE, "--keep-key", "shop-hook", "--by", "agent:x")
+    code, out, err = run(
+        "ticket", "new", "Test", "--note", NOTE, "--keep-key", "shop-hook", "--by", "agent:x"
+    )
     assert code == 2 and SECRET not in out + err
     assert "shop-hook" not in {k["name"] for k in keystore.list_keys(ws)}
 
@@ -177,7 +193,7 @@ def test_the_key_mark_is_a_placeholder_and_nothing_glued_to_it_passes(ws):
         f"password=[key db]&{real}",
         f"password=[key db],{real}",
         f"password=[key db] password={real}",
-        f"password=[key Db9]",  # not a key name: upper case
+        "password=[key Db9]",  # not a key name: upper case
         f"password=[key {real}x]",  # not a key name either (upper case)
     ):
         assert secretscan.find(bad, None, shape=True), bad

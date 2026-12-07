@@ -4,7 +4,6 @@ value); keep_key goes to the core as --keep-key, only from the signed-in person;
 go through the core's profile ticket-remove / ticket-add."""
 
 import json
-import sys
 
 import pytest
 
@@ -14,7 +13,9 @@ from .test_act import acts, post
 
 SECRET = "Qz7Xp2mK9-vL4zR8sT-Wn5d"  # made up
 NOTE = f"Send one order to https://shop.example.com/hook?token={SECRET}"
-PLAIN = "The ticket has a password or secret value in its note, so nothing was saved. Remove it and try again."
+PLAIN = (
+    "The ticket has a password or secret value in its note, so nothing was saved. Remove it and try again."
+)
 
 
 @pytest.fixture
@@ -24,7 +25,7 @@ def secret_orch(act_orch):
     act_orch.write_text(
         real.replace(
             'if a[:2] == ["ticket", "new"] and "--epic" in a:',
-            f'''if a[:2] == ["ticket", "new"] and not any(x.startswith("--keep-key") for x in a):
+            f"""if a[:2] == ["ticket", "new"] and not any(x.startswith("--keep-key") for x in a):
     print(json.dumps({{"error": {PLAIN!r} + " To give a helper ... orch secret add", "code": "secret_in_ticket",
                       "plain": {PLAIN!r}, "keep_name": "shop-hook"}}))
     sys.stderr.write("Refused: x\\\\n")
@@ -32,7 +33,7 @@ def secret_orch(act_orch):
 if a[:2] == ["ticket", "new"]:
     print(json.dumps({{"ok": True, "id": "t_new0001", "kept_key": "shop-hook"}}))
     sys.exit(0)
-if a[:2] == ["ticket", "new"] and "--epic" in a:''',
+if a[:2] == ["ticket", "new"] and "--epic" in a:""",
         )
     )
     return act_orch
@@ -59,14 +60,20 @@ def test_keep_key_is_sent_as_the_core_flag_by_the_signed_in_person_only(ws, secr
 @pytest.mark.parametrize("bad", ["Shop", "-x", "a b", "x" * 33, 5, "", "../x"])
 def test_a_bad_key_name_is_refused_before_anything_runs(ws, secret_orch, bad):
     with pytest.raises(actions.BadRequest):
-        actions.run_op(ws, str(secret_orch), "ticket.new", {"title": "T", "note": NOTE, "keep_key": bad}, True)
+        actions.run_op(
+            ws, str(secret_orch), "ticket.new", {"title": "T", "note": NOTE, "keep_key": bad}, True
+        )
     assert not [c for c in acts(secret_orch) if c[:2] == ["ticket", "new"]]
 
 
 def test_keep_key_is_not_for_an_epic(ws, secret_orch):
     with pytest.raises(actions.BadRequest):
         actions.run_op(
-            ws, str(secret_orch), "ticket.new", {"title": "T", "keep_key": "shop-hook", "steps": [{"title": "a"}]}, True
+            ws,
+            str(secret_orch),
+            "ticket.new",
+            {"title": "T", "keep_key": "shop-hook", "steps": [{"title": "a"}]},
+            True,
         )
 
 
@@ -74,9 +81,9 @@ def test_the_keys_row_remove_and_undo(ws, act_orch):
     assert actions.build_argv("ticket.key", {"ticket": "t_abcdef", "name": "shop-hook"}, ws)[:5] == [
         "secret", "profile", "ticket-remove", "shop-hook", "t_abcdef",
     ]  # fmt: skip
-    assert actions.build_argv("ticket.key", {"ticket": "t_abcdef", "name": "shop-hook", "keep": True}, ws)[2] == (
-        "ticket-add"
-    )
+    assert actions.build_argv("ticket.key", {"ticket": "t_abcdef", "name": "shop-hook", "keep": True}, ws)[
+        2
+    ] == ("ticket-add")
     for bad in ({"ticket": "t_abcdef", "name": "Shop"}, {"ticket": "x", "name": "a"}, {"ticket": "t_abcdef"}):
         with pytest.raises(actions.BadRequest):
             actions.build_argv("ticket.key", bad, ws)
@@ -91,7 +98,11 @@ def test_keys_on_a_ticket_are_names_from_the_profiles(ws, monkeypatch):
     monkeypatch.setattr(
         keystore,
         "read_profiles",
-        lambda root: {"shop-hook": {"tickets": ["t_a00001"]}, "db": {"tickets": ["t_a00001", "t_b00002"]}, "x": {}},
+        lambda root: {
+            "shop-hook": {"tickets": ["t_a00001"]},
+            "db": {"tickets": ["t_a00001", "t_b00002"]},
+            "x": {},
+        },
     )
     ts = [{"id": "t_a00001"}, {"id": "t_b00002"}, {"id": "t_c00003", "keys": ["old"]}]
     data.add_keys(ws, ts)

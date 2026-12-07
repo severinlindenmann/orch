@@ -372,7 +372,9 @@ KEY_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")  # keystore.PROFILE_RE: the name 
 
 def _key_name(v) -> str:
     if not isinstance(v, str) or not KEY_NAME.fullmatch(v):
-        raise BadRequest("A key name has lower-case letters, digits and dashes (at most 32), such as shop-hook.")
+        raise BadRequest(
+            "A key name has lower-case letters, digits and dashes (at most 32), such as shop-hook."
+        )
     return v
 
 
