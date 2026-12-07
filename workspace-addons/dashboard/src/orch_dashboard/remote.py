@@ -5,7 +5,7 @@ The setting is the [dashboard] table of .orch/config.toml:
     [dashboard]
     listen = "0.0.0.0"          # the address to listen on for other computers (an IPv4 address; 0.0.0.0 = all)
     listen_port = 8791          # a fixed port, so a link or bookmark keeps working across restarts
-    listen_name = "my-server"   # the name other computers use for this computer (in the printed sign-in link)
+    listen_name = "my-server"   # the name other computers use for this computer (in sign-in links)
 
 No `listen` = off. The loopback server stays as it was (its own port, the local links); the second socket shares
 its sign-in. On that socket nothing counts as "this computer": every page and action needs the person's session,

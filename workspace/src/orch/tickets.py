@@ -5280,6 +5280,23 @@ def take_back(root: Path, tid: str, qid: str, reason: str, by: str) -> tuple[dic
     return t, q, True
 
 
+DISCARDED = "Discarded by the person"
+
+
+def discard(root: Path, tid: str, qid: str, by: str) -> tuple[dict, dict, bool]:
+    """ORCH-3069: the person settles an open question that no longer matters (answered another way, the work
+    was done elsewhere) without the helper doing anything. The same settle as a helper's take-back: the
+    question stays in the ticket as "Taken back: Discarded by the person", a wait on it clears, and the ticket
+    can move on. Only a person discards; a helper takes back its own question. Returns (ticket, question,
+    changed)."""
+    if not str(by).startswith("human:"):
+        raise Refused(
+            "Only the person discards a question. A helper takes back its own: "
+            'orch ask <ticket> --take-back q3 "why it no longer matters".'
+        )
+    return take_back(root, tid, qid, DISCARDED, by)
+
+
 IN_CONVERSATION = "Answered in the conversation: "
 IN_CONVERSATION_VIA = "conversation"
 

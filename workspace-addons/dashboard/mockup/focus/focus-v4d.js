@@ -313,6 +313,8 @@
   /* a command the helper suggests: Run in terminal types it (never Enter) into the helper or a plain terminal (ORCH-2203) */
   function cmdHTML(s, i, cmd) {
     var id = s.k + '|' + i, open = st.run === id;
+    /* ORCH-3272: from before the stop: greyed, no Run in terminal (the helper it would type into is gone) */
+    if (s.s === 'none' && s.kind === 'ticket') return '<div class="mw-cmd live-cmd is-old"><code>' + esc(cmd) + '</code><span class="meta">From before the stop</span></div>';
     return '<div class="mw-cmd"><code>' + esc(cmd) + '</code><span class="mw-run">' + btn('btn primary sm', 'run', 'Run in terminal ▾', { 'data-id': id, 'aria-expanded': String(open), 'aria-haspopup': 'menu' }) +
       (open ? '<div class="mw-runmenu" role="menu" aria-label="Where to type it">' + [['helper', 'This helper'], ['plain', 'Plain terminal'], ['new', 'New plain terminal']].map(function (o) { return btn('btn ghost sm', 'runto', o[1], { 'data-to': o[0], 'data-k': s.k, 'data-cmd': cmd, role: 'menuitem' }); }).join('') + '</div>' : '') + '</span></div>';
   }
@@ -362,6 +364,16 @@
     if (done) h += '<p class="meta mw-vhint">From your voice. Check the words, change what is wrong, then send.</p>';
     return h + '</form>';
   }
+  /* ORCH-3272 (owner picked direction A of ORCH-3254): a stopped helper keeps its chat, a quiet "The helper stopped"
+     line with a small Fresh start, and the message box: Send continues the helper; a "!" line runs on this computer */
+  function stoppedChat(s) { return s.kind === 'ticket' && s.chat && s.chat.length && !(st.fresh && st.fresh[s.k]); }
+  function stoppedHTML(s) {
+    var line = '<div class="live-stopped" role="status"><span class="meta">The helper stopped' + (s.last ? ' · ' + esc(s.last) : '') + '</span>' + btn('btn ghost xs', 'stfresh', 'Fresh start', { 'data-k': s.k }) + '</div>';
+    return chatHTML(s, false, false).replace('</div><form class="mw-comp"', line + '</div><form class="mw-comp"')
+      .replace('placeholder="Message the helper"', 'placeholder="Write to continue the helper"')
+      .replace('type="submit">Send</button>', 'type="submit">Continue helper (' + esc(mdl(s)) + ')</button>')
+      .replace(/<\/form>$/, '<p class="meta">A message that starts with ! runs on this computer and does not start the helper.</p></form>');
+  }
   function termHTML(s) {
     /* ORCH-1797: on Windows helpers run in one step (no live screen there yet): the Terminal view shows the helper's log under one plain line (win=1) */
     if (st.win && s.kind !== 'shell') return '<p class="meta" data-key="live-log-note">On Windows helpers run in one step; the live screen is not there yet. This is the helper’s log.</p><pre class="live-lines" tabindex="0" aria-label="Last lines of ' + esc(s.k) + '">' + esc(shown(s).join('\n')) + '</pre>';
@@ -399,7 +411,7 @@
   function tkLink(s) { return s.kind === 'ticket' ? btn('mw-tkl', 'ticket', 'Open ticket', { 'data-k': s.k, 'aria-label': 'Open ticket ' + s.k }) : ''; }
   function pane(k, size, o) {
     o = o || {};
-    var s = by(k), asking = s.s === 'none' || (o.main && st.ask), term = s.kind === 'shell' || st.term, id = 'mw-i' + (++uid);
+    var s = by(k), asking = (s.s === 'none' && !stoppedChat(s)) || (o.main && st.ask), term = s.kind === 'shell' || st.term, id = 'mw-i' + (++uid);
     var segOk = s.kind !== 'shell' && !asking && s.s !== 'queue', qOut = size === 'md' && s.q && !asking;
     var qSide = !!s.q && !asking && term && size === 'lg' && !o.noshelf && window.innerWidth > 720 && !st.foldR;  // ORCH-1600: beside the terminal, not above it
     var h = '<section class="mw-pane" data-size="' + size + '" data-s="' + s.s + '" data-k="' + esc(s.k) + '"' + (o.main ? ' data-on="1"' : '') + ' aria-label="' + esc(s.k + ', ' + nm(s)) + '"><header class="mw-ph">' + (o.pre || '') + (s.kind === 'shell' ? '<span class="mw-key" aria-hidden="true">&gt;_</span>' : btn('mw-stb', 'pm', stat(s, false), { 'data-k': s.k, 'data-kind': 'stat', 'aria-expanded': String(pmOpen(s.k, 'stat')), title: 'About ' + s.k })) + '<span class="mw-key">' + esc(s.k) + '</span>';
@@ -415,7 +427,8 @@
     /* W-047 (owner, 28 Nov: "a loading animation, then open"): the pane opens at the click with the master's starting
        pane; the session then fades in where it was (.pane-settle), the pane keeps its size */
     if (s.boot) h += '<div class="pane-starting" data-state="starting" role="status" aria-busy="true"><span class="spinner" aria-hidden="true"></span><strong class="pane-starting-t">Starting ' + esc(s.k) + '…</strong><p class="meta pane-starting-m">It opens here in a moment.</p></div>';
-    else if (asking) h += startHTML(s, o.mk);
+    else if (asking) h += (st.fresh && st.fresh[s.k] ? '<div class="row">' + btn('btn ghost sm', 'stback', 'Back to the chat', { 'data-k': s.k }) + '</div>' : '') + startHTML(s, o.mk);
+    else if (s.s === 'none') h += stoppedHTML(s);
     else if (s.s === 'queue') h += '<div class="mw-start"><h2>In line</h2><p class="meta">All ' + max() + ' helper places are in use. This one starts by itself when a place is free. Idle helpers close after about an hour.</p></div>';
     else h += (s.q && !qOut && !qSide ? qHTML(s, o.quiet) : '') + idleHTML(s) + (term ? termHTML(s) : chatHTML(s, o.prim && !s.q, o.mk));
     if (s.settle) { h = h.replace('<div class="mw-pmain">', '<div class="mw-pmain pane-settle">'); }
@@ -975,6 +988,8 @@
     else if (a === 'start') start(k, b.dataset.how);
     else if (a === 'reopen') { s = by(k); var hd = hist(s)[+b.dataset.i][0]; begin(s, ['', '⏺ Reopened the session from ' + hd + '.'], 'Reopened the session from ' + hd); }
     else if (a === 'ask') { st.ask = true; render('.mw-start button'); }
+    else if (a === 'stfresh') { st.fresh = st.fresh || {}; st.fresh[k] = true; render('.mw-start button'); }
+    else if (a === 'stback') { if (st.fresh) delete st.fresh[k]; render(); }
     else if (a === 'askoff') { st.ask = false; render('[data-act=ask]'); }
     else if (a === 'new') create(k);
     else if (a === 'ov') { st.ov = { src: b.dataset.src, i: +b.dataset.i }; render('#mw-ovx'); }

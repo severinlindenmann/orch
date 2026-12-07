@@ -14,7 +14,7 @@ if (-not $Token) {
   $Token = [System.Net.NetworkCredential]::new('', $secure).Password
 }
 if (-not $Token) {
-  Write-Error 'No token given. Run it again and paste the token when asked, or set $env:ORCH_RELAY_TOKEN first.'
+  Write-Error 'No token given. Run it again and paste the token when asked (typing stays hidden).'
   exit 2
 }
 if (-not (Get-Command orch -ErrorAction SilentlyContinue)) {

@@ -295,10 +295,10 @@ only the decision; the item keeps its orch.msg/2 fields (message-standard.md), s
 One JSON line per decision, schema `orch.sorted/1`:
 
 ```
-{"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "source": "phone|workspace|webhook|other",
+{"schema": "orch.sorted/1", "id": "m_…", "at": "…Z", "source": "phone|workspace|webhook|call|other",
  "from": "ph_…|ws_…", "from_name"?: "Marco's iPhone", "type"?: "text|file", "summary": "≤200 chars",
  "summary_source": "sender|first_line|orch", "files"?: [{"name", "size"?}], "sent_at"?: "…Z",
- "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|new|chat|refused",
+ "ticket": {"id": "t_…", "key": "ORCH-12"} | null, "reason": "named|reply|their_ticket|waiting|new|chat|refused|point",
  "decision": "route", "by": "orch|human:…|agent:…", "note"?: "made ORCH-12, waiting for your OK"}
 ```
 
@@ -378,7 +378,7 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
 
 ### Sorting by itself and the daily card (ORCH-3063)
 
-- **Switch per source:** `orch config set workflow.sort_on none|phone|workspace|phone,workspace` (`[workflow]
+- **Switch per source:** `orch config set workflow.sort_on none|phone|workspace|call` (several with commas) (`[workflow]
   sort_on`, default none = suggest only for every source). Only a person adds a source (it moves items); anyone may
   take one away. A value that is not one of these counts as none. It works only while `workflow.sort` is `suggest`.
 - **What sorts:** in `orch chat sort`, a fresh guess for an item from a source in `sort_on` goes on its ticket at
@@ -396,6 +396,34 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   `orch chat daily --post` writes yesterday's card once as one Chat line (`via: orch`; `daily.json` keeps the day),
   only while `workflow.sort` is `suggest` and only when something came in. The automation add-on runs it on each
   inbox pass. No model call: the card is read from the list. The Chat helper may show a card (not `--post`).
+
+### Call transcripts become points (ORCH-3062)
+
+One call can touch several tickets. The full transcript stays with its source (Personal > Meetings keeps it); orch
+keeps only the points.
+
+- **Hand-in:** a source hands a call in process (`inbox_points.take`; Meetings does it after each pickup for the
+  calls taken in during the last 7 days) or with `orch chat points <file.json> [--json]`: `{"id": "[A-Za-z0-9_-]{1,56}",
+  "title", "minutes"?, "from_name"?, "started"?, "link"?: "how to open the full transcript", "transcript": [{"who",
+  "at", "text"}]}`. Nothing happens while `workflow.sort` is off. A call is split once (its points are in the list).
+- **Split and guess:** one `answer` call (as for guesses: small model, no tools) per part of at most 12000
+  characters, at most 4 parts (the card says when a long call was cut), gets the cleaned transcript (secrets hidden)
+  and at most 20 open tickets, and answers `{"points": [{"at", "who", "text", "ticket": KEY|"none", "score"}]}`.
+  Small talk is left out of the points, never cut from the transcript. A key not on the list counts as none. The
+  points are kept only when every part answered. Each call counts against the guesses' cap (`spend.json`) with
+  `call` as one sender; a call over the cap waits for a later pass, one with no usable answer for the next day.
+- **List lines:** each point is an item, id `<call>-p01…`, `source: "call"`, `from: "call"`, `reason: "point"`,
+  `ticket: null`, `summary` (≤200), `text`? (the point, ≤400), and `"point": {"call", "title", "at", "who",
+  "link"}`, plus its guess line. A call with nothing worth keeping gets one marker item "Nothing to keep from this
+  call." (no guess). Points of the owner's own calls may reach any open ticket.
+- **Sorting:** suggest only, unless a person put `call` in `workflow.sort_on`: then the points with a ticket and a
+  score of 80 or more go on it, ONE chat line per ticket for all its points of the call ("From the inbox (call, …):
+  N points", each point quoted with minute and speaker, the link, "Why here: guessed from the content"), a `place`
+  line per point. A point never starts a helper or gives input to one, also when a person puts it on a ticket with
+  `orch chat put` ("a point from a call only adds the note").
+- **One card per call:** when some point is not on a ticket, one Chat line (`via: orch`, once per call): how many
+  points, how many put, suggested or with no ticket, up to 6 point lines (speaker, minute, words, suggested key,
+  id), the link and the next step (`orch chat put <id> <ticket>`).
 
 Ticket status display order: open (Backlog), ready (Ready), active (Working), waiting (Waiting), review (Review), done (Done), dropped (Dropped). Only done and dropped are closed.
 Agents requesting done must evidence every check and move to review by default. Humans may mark Done without checklist checks. A workspace can allow agents to finish with [workflow] agents_may_finish = true in .orch/config.toml (default false). With [workflow] reviewer = true (default false) the Reviewer (`orch review tend`, by `agent:reviewer`) moves a ticket in Review to Done for the owner when its linked pull requests are merged with green checks, every task has evidence, no question waits and the change is small by its files; the history line starts "Accepted for you by the Reviewer:" and the owner can send it back (`orch ticket changes`). State: `.orch/run/reviewer.json`.

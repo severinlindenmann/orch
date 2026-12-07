@@ -163,6 +163,8 @@ def reachable(root: Path, item: dict, every: list[dict] | None = None) -> list[d
         allowed = None
     elif src == "workspace" and frm.startswith("ws_"):
         allowed = _linked_ids(root, frm)
+    elif src == "call" and isinstance(item.get("point"), dict):
+        allowed = None  # ORCH-3062: a point of the owner's own call (inbox_points) may reach any open ticket
     else:
         return None
     own = (item.get("ticket") or {}).get("id")  # the item's own new ticket is not a place to move it to
@@ -256,6 +258,7 @@ def parse(text: str, short: list[dict]) -> tuple[dict | None, int, str] | None:
 def _run(argv: list[str]) -> str:
     """Run the answer command in an empty temporary folder: the tool reads no project settings or hooks.
     The environment says no agent is running (a helper's own session must not count it as its own)."""
+    argv = [adapters.direct_program(argv[0]), *argv[1:]]
     env = adapters.with_binary_dir(adapters.human_environ(os.environ), argv)
     with tempfile.TemporaryDirectory(prefix="orch-sort-") as cwd:
         res = subprocess.run(

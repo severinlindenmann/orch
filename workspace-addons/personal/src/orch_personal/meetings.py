@@ -325,7 +325,43 @@ def pickup(root: Path) -> dict:
                 taken += 1
         with _locked(root):
             store._atomic_write(_pending_file(root), json.dumps(pend, ensure_ascii=False, indent=2) + "\n")
-        return {"new": new, "taken": taken, "problems": problems}
+        points = 0
+        try:
+            points = sum(1 for r in sort_points(root) if r.get("state") == "done")
+        except Exception as e:  # noqa: BLE001 - sorting is extra: a failing model never breaks the pickup
+            problems.append(f"Sorting the calls onto tickets: {e}")
+        return {"new": new, "taken": taken, "problems": problems, "split": points}
+
+
+SORT_DAYS = 7  # meetings taken in during the last days are handed to orch's inbox
+
+
+def sort_points(root: Path) -> list[dict]:
+    """ORCH-3062: hand the meetings taken in (everyone agreed) to orch's inbox, which splits each call into
+    points and sorts them to tickets (suggest only unless a person turned it on; nothing while guessing is
+    off). The transcript stays here; each point links back with `orch personal meetings show <id>`. orch keeps
+    which calls it split, so a meeting is handed over again only until it was split."""
+    from datetime import UTC, datetime, timedelta
+
+    from orch import config, inbox_points
+
+    if config.sort_mode(root) == "off":
+        return []
+    since = (datetime.now(UTC) - timedelta(days=SORT_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    calls = [
+        {
+            "id": m["id"],
+            "title": m.get("title") or "Meeting",
+            "minutes": m.get("minutes") if isinstance(m.get("minutes"), int) else None,
+            "from_name": m.get("source") or "",
+            "started": m.get("started") or "",
+            "link": f"orch personal meetings show {m['id']}",
+            "transcript": m.get("transcript") or [],
+        }
+        for m in all_meetings(root)
+        if str(m.get("arrived") or "") >= since and m.get("transcript")
+    ]
+    return inbox_points.take_all(root, calls)
 
 
 def pending(root: Path) -> list[dict]:

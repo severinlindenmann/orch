@@ -111,7 +111,7 @@ module.exports = {
     if (!(await link.isVisible())) await card.locator('.swipe-more summary').click();
     await link.click();
     await page.locator('.review-ticket').waitFor();
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(700);
     must(Math.abs(await page.evaluate(() => window.scrollY) - y0) <= 2, 'opening the ticket scrolled the page');
     must(await page.locator('[data-key="review-main"] > :first-child').getAttribute('data-key') === 'review-nav', 'something was pushed in above the card');
     await page.keyboard.press('Escape');

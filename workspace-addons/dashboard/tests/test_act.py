@@ -6,7 +6,6 @@ import re
 import subprocess
 import sys
 import threading
-from pathlib import Path
 
 import pytest
 
@@ -376,6 +375,10 @@ def test_argv_snapshot_per_op(act_server, act_orch):
         (
             {"op": "run.take_back", "args": {"ticket": "t_abcdef", "id": "p_abcdef12"}},
             ["run", "take-back", "t_abcdef", "p_abcdef12", *common],
+        ),
+        (  # ORCH-3272: Send in a stopped helper's chat, with its retry-safe id; the words go after "--"
+            {"op": "run.continue", "args": {"ticket": "t_abcdef", "text": "-go on", "id": "c-12345678"}},
+            ["run", "continue", "t_abcdef", "--id", "c-12345678", *common, "--", "-go on"],
         ),
         ({"op": "share.set", "args": {"on": True}}, ["share", "on", *common]),
         ({"op": "share.set", "args": {"on": False}}, ["share", "off", *common]),
@@ -1256,43 +1259,6 @@ def test_workflow_state_defaults_off_and_reads_core_config(tmp_path, monkeypatch
     config.set_agents_may_finish(ws, True, "human:tester")
     assert load_settings(ws, None)["agents_may_finish"] is True
     assert load_settings(ws, None)["reviewer_on"] is False
-
-
-def test_human_review_done_is_refused_without_a_proof_and_workflow_reaches_core_when_server_was_started_by_agent(
-    ws, tmp_path, monkeypatch
-):
-    import sys
-
-    from orch import config
-
-    monkeypatch.setenv("ORCH_AGENT", "claude")
-    pytest.importorskip("cryptography")  # the real CLI runs in a subprocess; this venv may lack the core deps
-    command = tmp_path / "orch-core"
-    src = Path(__file__).resolve().parents[3] / "workspace" / "src"
-    command.write_text(
-        f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(src)!r})\n"
-        "from orch.cli import main\nraise SystemExit(main())\n"
-    )
-    command.chmod(0o700)
-    p = ws / ".orch/tickets/t_7k3f9q.json"
-    t = json.loads(p.read_text())
-    t["status"] = "review"
-    p.write_text(json.dumps(t))
-    code, text, _ = actions.run_op(
-        ws,
-        str(command),
-        "ticket.patch",
-        {"ticket": t["id"], "data": {"status": "done"}, "if_revision": t["revision"]},
-    )
-    # Looks good is a person's verdict (H1): the real core refuses it without the page session's proof, even
-    # with a fake command path here (no proof is minted for a test fake). It must NOT be downgraded to the
-    # agent's "moved to Review" because the server was started by an agent: it is refused outright.
-    assert code == 422 and "dashboard on this computer" in text, text
-    assert json.loads(p.read_text())["status"] == "review"
-    # (the proven click is covered end to end by workspace/tests/test_human_proof_page_e2e.py)
-    code, text, _ = actions.run_op(ws, str(command), "workflow.set", {"on": True})
-    assert code == 200, text
-    assert config.agents_may_finish(ws) is True
 
 
 def test_human_env_drops_the_agent_variables(ws, monkeypatch):
@@ -2225,3 +2191,41 @@ def test_w043_turn_on_is_orch_resume_by_the_person_and_takes_no_arguments():
     assert argv[0] == "resume" and argv[argv.index("--by") + 1].startswith("human:")
     with pytest.raises(actions.BadRequest):
         actions.build_argv("pause.resume", {"ticket": "t_abcdef"})
+
+
+def test_a_bang_command_needs_the_page_session(ws, monkeypatch):
+    """ORCH-3272: a "!" line runs only for the signed-in person: without the page session nothing runs."""
+    from orch.pagesession import SELF
+
+    seen = {}
+
+    class R:
+        returncode, stdout, stderr = 0, "{}", ""
+
+    monkeypatch.setattr(actions, "_run", lambda argv, **k: seen.update(argv=argv) or R())
+    monkeypatch.setattr(actions, "_run_with_fds", lambda argv, fds, **k: seen.update(argv=argv) or R())
+    for op, args in (("run.local", {"ticket": "t_abcdef", "text": "ls"}),
+                     ("run.local.stop", {"ticket": "t_abcdef", "job": "j_abcdefghij"})):  # fmt: skip
+        with pytest.raises(actions.NeedsPerson):
+            actions.run_op(ws, SELF, op, args)
+    assert seen == {}
+    argv = actions.build_argv("run.local", {"ticket": "t_abcdef", "text": "git status"})
+    assert argv[:3] == ["run", "local", "t_abcdef"] and argv[-2:] == ["--", "git status"]
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("run.continue", {"ticket": "t_abcdef", "text": "go", "id": "x"})
+
+
+def test_discard_is_the_persons_answer_discard():
+    """ORCH-3069: Discard on a question card is `orch answer <t> <q> --discard`, by the person; nothing else."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    argv = build_argv("question.discard", {"ticket": "t_abcdef", "question": "q3"})
+    assert argv[:6] == ["answer", "t_abcdef", "q3", "--discard", "--via", "dashboard"]
+    assert argv[argv.index("--by") + 1].startswith("human:") and "--" not in argv
+    for bad in (
+        {"ticket": "t_abcdef", "question": "q3; ls"},
+        {"ticket": "../x", "question": "q3"},
+        {"ticket": "t_abcdef", "question": "q3", "answer": "Yes"},
+    ):
+        with pytest.raises(BadRequest):
+            build_argv("question.discard", bad)

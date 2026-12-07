@@ -3292,6 +3292,22 @@ function mountQuestion(host, q, context = {}) {
   let sendAnswer;
   const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text)}, {
     plain:context.plain === true,
+    // ORCH-3069: Discard settles a question that no longer matters; the helper is told and the ticket can move on
+    discard: async () => {
+      const lock = context.lock || host.dataset.key;
+      if (lock) locks.add(lock);
+      const result = await act('question.discard', {ticket:q.ticket, question:q.id});
+      if (!result.ok) { if (lock && !context.dialog) locks.delete(lock); return {ok:false, text:result.text}; }
+      window.orch.toast('Discarded · the helper is told', 'ok');
+      context.onAnswered?.();
+      if (context.dialog) { context.dialog.dataset.resolving = 'true'; await window.orch.close(context.dialog); }
+      if (context.row?.isConnected) await window.orch.resolve(context.row);
+      if (lock) locks.delete(lock);
+      if (host.isConnected && mounts.has(host)) { mounts.get(host).destroy(); mounts.delete(host); }
+      render();
+      refresh();
+      return {ok:true};
+    },
     send: sendAnswer = async answer => {
       const lock = context.lock || host.dataset.key;
       if (lock) locks.add(lock);

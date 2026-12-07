@@ -1760,13 +1760,34 @@ def test_walk_command_records_only_a_named_walk(proj, run_cli):
     assert rk.walks(WALKS) == [("install", "release-walk"), ("services", None), ("clickthrough", None)]
 
 
+def test_with_a_walk_script_the_cut_opens_the_walks_and_runs_one_script(tmp_path):
+    """ORCH-3321: no helper per walk; the keeper runs the walk script for one walk at a time."""
+    st = {"release": gate(url="https://github.com/x/y/pull/9031")}
+    sim = {"heads": {"develop": DEV, "main": MAIN, "unreleased": UN3}, "last_release": 30}
+    w = rk.World(
+        None,
+        cfg(tmp_path, walks=WALKS, walk_call="/bin/walk {out}"),
+        {**sim, "open_release": {"number": 9031}, "prs": pr()},
+        known=KNOWN,
+    )
+    lines = rk.pass_once(w, st, "ORCH-79", None)
+    walks = st["release"]["walks"]
+    assert [d for d in w.did if d.startswith("walk-call")] == ["walk-call:install t_sim"]
+    assert [walks[k]["call"] for k in ("install", "services", "clickthrough")] == [
+        "started",
+        "waiting",
+        "waiting",
+    ]
+    assert any("runs as a script" in ln for ln in lines) and "waits for the walks" in lines[-1]
+
+
 def test_walks_start_at_the_cut_with_the_commit_in_the_note(tmp_path, monkeypatch):
     notes = []
     monkeypatch.setattr(
         rk.World,
         "new_ticket",
-        lambda self, parent, title, note, dw, priority="high", over_limit=False: (
-            notes.append((title, note)) or "t_sim"
+        lambda self, parent, title, note, dw, priority="high", over_limit=False, **kw: (
+            notes.append((title, note, kw)) or "t_sim"
         ),
     )
     out = go_walks(
@@ -1775,8 +1796,12 @@ def test_walks_start_at_the_cut_with_the_commit_in_the_note(tmp_path, monkeypatc
         runs={"ci.yml": [run(DEV, "workflow_dispatch")], "e2e.yml": [run(DEV, "workflow_dispatch")]},
     )
     assert out["state"]["release"]["phase"] == "gate" and len(out["state"]["release"]["walks"]) == 3
-    assert [t for t, _ in notes] == [f"Release 31: {k} walk" for k in ("install", "services", "clickthrough")]
+    assert [t for t, _, _ in notes] == [
+        f"Release 31: {k} walk" for k in ("install", "services", "clickthrough")
+    ]
     assert f"--commit {DEV[:12]}" in notes[0][1] and "Use the skill release-walk." in notes[0][1]
+    # ORCH-3320: a walk is orch's own routine ticket (Sonnet first); without a walk script its helper starts
+    assert all(kw == {"start": True, "small": True} for _, _, kw in notes)
 
 
 # ---- a refused cut: the line it stopped at, one card, nothing left behind (ORCH-1000)
@@ -2706,3 +2731,48 @@ def test_world_runs_reads_an_orch_nightly_as_schedule_and_never_as_manual(tmp_pa
     assert [(r["headSha"], r["event"]) for r in sched] == [(OLD, "schedule"), (DEV, "schedule")]
     manual = w.runs("ci.yml", "workflow_dispatch")
     assert [r.get("displayTitle") for r in manual] == ["ci"]
+
+
+def test_missing_deploy_card_is_retried_and_its_id_kept(tmp_path, monkeypatch):
+    w = rk.World(None, cfg(tmp_path), {})
+    monkeypatch.setattr(w, "ticket", lambda role: {"questions": []})
+    calls = []
+
+    def act(what, fn=None):
+        calls.append(what)
+        return subprocess.CompletedProcess([], 0, stdout='{"id":"q9"}')
+
+    monkeypatch.setattr(w, "act", act)
+    dep = {"n": 61, "what": "relay", "sha": DEV}
+    assert "card asked" in rk.deploy_answered(w, {}, "ORCH-79", dep)[0]
+    assert dep["qid"] == "q9" and dep["ask_attempts"] == 1
+    rk.deploy_answered(w, {}, "ORCH-79", dep)
+    assert calls == ["deploy-card:relay"]
+
+
+def test_existing_deploy_card_is_recovered_without_asking_twice(tmp_path, monkeypatch):
+    w = rk.World(None, cfg(tmp_path), {})
+    monkeypatch.setattr(
+        w,
+        "ticket",
+        lambda role: {
+            "questions": [
+                {
+                    "id": "q8",
+                    "text": "Release 61 changed the relay server. Deploy it to production now?",
+                    "answer": None,
+                }
+            ]
+        },
+    )
+    dep = {"n": 61, "what": "relay", "sha": DEV}
+    rk.deploy_answered(w, {}, "ORCH-79", dep)
+    assert dep["qid"] == "q8" and w.did == []
+
+
+def test_failed_deploy_card_retries_are_bounded(tmp_path):
+    w = rk.World(None, cfg(tmp_path), {})
+    dep = {"n": 61, "what": "relay", "sha": DEV}
+    for _ in range(5):
+        rk.deploy_answered(w, {}, "ORCH-79", dep)
+    assert dep["ask_attempts"] == 3 and len(w.did) == 3

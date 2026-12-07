@@ -284,3 +284,10 @@ test('ORCH-3275: For you card and a stopped service with Start again', () => {
   assert.equal(started, 1);
   assert.match(words(UI.service({id: 'db', state: 'stopped'})), /db stopped/);
 });
+
+test('a picture in the strip is read out with the words shown under it (label in name, WCAG 2.5.3)', () => {
+  const s = UI.resultStrip([{type: 'picture', name: 'a.png', meta: 'Phone, 390 wide', src: 'a.png'}, {type: 'picture', name: 'b.png', src: 'b.png'}]);
+  const [one, two] = s.find('result-thumb');
+  assert.equal(one.attrs['aria-label'], 'Phone, 390 wide, open a big preview of a.png');
+  assert.equal(two.attrs['aria-label'], 'Open a big preview of b.png');
+});

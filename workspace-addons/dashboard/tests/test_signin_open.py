@@ -2,7 +2,6 @@
 browser keeps its sign-in), `orch dashboard open` opens the page with a sign-in, and the bookmark link names a real address."""
 
 import errno
-import json
 import os
 from pathlib import Path
 
@@ -91,14 +90,7 @@ def test_open_opens_the_running_dashboard_with_a_one_time_sign_in(ws, monkeypatc
     assert cli.main(["--dir", str(ws), "open"]) == 0
     assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:20123") and "#launch=" in opened[0]
     out = capsys.readouterr().out
-    assert "signed in" in out and "#launch=" not in out  # the token is never printed without --print
-
-
-def test_open_print_prints_a_link_with_the_local_address(ws, monkeypatch, capsys):
-    _running(monkeypatch)
-    monkeypatch.setattr(pagelaunch, "open_browser", lambda url: pytest.fail("no browser with --print"))
-    assert cli.main(["--dir", str(ws), "open", "--print", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["url"].startswith("http://127.0.0.1:20123/#launch=")
+    assert "signed in" in out and "#launch=" not in out  # the token is never printed
 
 
 def test_open_is_refused_for_an_agent(ws, monkeypatch, capsys):
@@ -111,21 +103,22 @@ def test_open_is_refused_for_an_agent(ws, monkeypatch, capsys):
     assert not (Path(pagelaunch.key_dir(ws)) / "launch-dashboard.token").exists()
 
 
-@pytest.mark.parametrize("env", [{"tool": "claude"}, {"run": "r_1"}])
+@pytest.mark.parametrize("env", [{}, {"tool": "claude"}, {"run": "r_1"}])
 @pytest.mark.parametrize("extra", [[], ["--json"]])
-def test_open_print_never_prints_a_sign_in_link_for_a_helper(ws, monkeypatch, capsys, env, extra):
-    """ORCH-2167: the printed link carries the sign-in. Under an agent tool, and inside an orch run whose tool
-    orch does not know, `--print` prints no link (so none lands in a helper's log) and makes no token."""
+def test_open_print_is_retired_and_prints_no_link(ws, monkeypatch, capsys, env, extra):
+    """ORCH-3034 (Login 4): `--print` is gone for everyone (a person too). It says how to sign in now, prints no
+    link and makes no token (ORCH-2167: none lands in a helper's log either)."""
     _running(monkeypatch)
     monkeypatch.setattr(tickets, "agent_tool", lambda: env.get("tool"))
     if env.get("run"):
         monkeypatch.setenv("ORCH_RUN", env["run"])
     else:
         monkeypatch.delenv("ORCH_RUN", raising=False)
-    monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
+    monkeypatch.setattr(pagelaunch, "open_browser", lambda url: pytest.fail("no browser with --print"))
     assert cli.main(["--dir", str(ws), "open", "--print", *extra]) == 2
     cap = capsys.readouterr()
     assert "#launch=" not in cap.out + cap.err and "http" not in cap.out
+    assert "was retired" in cap.out + cap.err and "orch login" in cap.out + cap.err
     assert not (Path(pagelaunch.key_dir(ws)) / "launch-dashboard.token").exists()
 
 
@@ -139,30 +132,6 @@ def test_the_sign_in_notice_names_the_open_command():
     assert cli.OPEN_COMMAND in pagesession.SIGNIN_MSG
     assert cli.OPEN_COMMAND in pagesession.REVOKED_MSG
     assert pagesession.SIGNIN_MSG.startswith("Sign in to do this")  # the page keys its notice on these words
-
-
-# ---- the bookmark link ------------------------------------------------------------------------------------
-
-
-def test_bookmark_link_uses_the_local_address_without_remote_listening(ws, monkeypatch, capsys):
-    _running(monkeypatch, 20321)
-    assert cli.main(["--dir", str(ws), "remote", "link", "--json"]) == 0
-    url = json.loads(capsys.readouterr().out)["url"]
-    assert url.startswith("http://127.0.0.1:20321/go/") and "<" not in url
-
-
-def test_bookmark_link_of_a_stopped_dashboard_says_how_to_start_it(ws, monkeypatch, capsys):
-    monkeypatch.setattr(service, "running", lambda root: None)
-    assert cli.main(["--dir", str(ws), "remote", "link"]) == 2
-    err = capsys.readouterr().err
-    assert "orch start" in err and "address of the dashboard" not in err
-
-
-def test_a_refused_new_bookmark_keeps_the_old_one(ws, monkeypatch, capsys):
-    old = pagelaunch.standing_link_secret(ws)
-    monkeypatch.setattr(service, "running", lambda root: None)
-    assert cli.main(["--dir", str(ws), "remote", "link", "--new"]) == 2
-    assert pagelaunch.standing_link_ok(ws, old)
 
 
 def test_open_without_a_sign_in_link_says_so_and_opens_nothing(ws, monkeypatch, capsys):

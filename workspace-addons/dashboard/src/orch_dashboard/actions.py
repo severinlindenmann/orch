@@ -244,6 +244,12 @@ def _answer(a):
     )
 
 
+def _discard(a):
+    """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only)."""
+    _only(a, ("ticket", "question"))
+    return ["answer", _tid(a.get("ticket")), _qid(a.get("question"))], ["--discard", "--via", "dashboard"], []
+
+
 REVIEW_KEY = re.compile(r"review|q[0-9]{1,4}")
 # An option id is short, but a plain-text option (orch ask --option "After the update") uses its whole label as id:
 # any printable text up to 200 characters, not starting with "-" (it is one argv item, never a shell string).
@@ -1123,6 +1129,31 @@ def _run_send(a):
     return ["run", "send"], [], [_tid(a.get("ticket")), _text(a.get("text"), "message")]
 
 
+def _run_continue(a):
+    """Send in a stopped helper's chat (ORCH-3272): the message is queued and the helper goes on with its saved
+    conversation, in one step (`orch run continue`); the client id makes a retry safe."""
+    _only(a, ("ticket", "text", "id"))
+    cid = a.get("id")
+    if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", cid):
+        raise BadRequest("That is not a message id.")
+    return ["run", "continue", _tid(a.get("ticket"))], ["--id", cid], [_text(a.get("text"), "message")]
+
+
+def _run_local(a):
+    """A line that starts with "!" in a stopped helper's chat (ORCH-3272): it runs on this computer as its own
+    job (`orch run local`), only with the signed-in person's grant (PERSON_GRANT_OPS)."""
+    _only(a, ("ticket", "text"))
+    return ["run", "local", _tid(a.get("ticket"))], [], [_text(a.get("text"), "command", limit=1001)]
+
+
+def _run_local_stop(a):
+    _only(a, ("ticket", "job"))
+    job = a.get("job")
+    if not isinstance(job, str) or not re.fullmatch(r"j_[a-z0-9]{10}", job):
+        raise BadRequest("That is not a command of this ticket.")
+    return ["run", "local-stop", _tid(a.get("ticket")), job], [], []
+
+
 def _run_take_back(a):
     _only(a, ("ticket", "id"))
     pid = a.get("id")
@@ -1624,7 +1655,38 @@ def _app_env_unset(a):
     return ["publish", "env", "unset", _app_name_of(a), _app_var_of(a)], [], []
 
 
-APP_OPS = ("app.restart", "app.stop", "app.delete", "app.set", "app.env.unset")
+# An app's own domain (ORCH-3269): `orch publish domain <app> <domain>`, `--check`, `--remove`; the answer is the
+# app with its `domain` (the DNS entries to make and its state), the page draws it from there.
+DOMAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}\.?")  # never a leading dash: no flag
+
+
+def _app_domain(mode):
+    def build(a):
+        if mode == "set":
+            _only(a, ("name", "domain"))
+            domain = a.get("domain")
+            if not isinstance(domain, str) or not DOMAIN_NAME.fullmatch(domain.strip()):
+                raise BadRequest(
+                    "Write the domain as a name like travel.example.com: letters, digits, dots and hyphens only, "
+                    "no https:// and no path."
+                )
+            return ["publish", "domain", _app_name_of(a), domain.strip()], [], []
+        _only(a, ("name",))
+        return ["publish", "domain", _app_name_of(a)], ["--" + mode], []
+
+    return build
+
+
+APP_OPS = (
+    "app.restart",
+    "app.stop",
+    "app.delete",
+    "app.set",
+    "app.env.unset",
+    "app.domain.set",
+    "app.domain.check",
+    "app.domain.remove",
+)
 
 # op -> function(args) -> (words incl. ids, flags, free text after "--")
 OPS = {
@@ -1635,7 +1697,11 @@ OPS = {
     "app.delete": _app("delete"),
     "app.set": _app_set,
     "app.env.unset": _app_env_unset,
+    "app.domain.set": _app_domain("set"),
+    "app.domain.check": _app_domain("check"),
+    "app.domain.remove": _app_domain("remove"),
     "answer": _answer,
+    "question.discard": _discard,
     "review.answer": _review_answer,
     "card.run": _card_run,
     "ticket.new": _ticket_new,
@@ -1666,6 +1732,9 @@ OPS = {
     "session.end": _session_end,
     "run.send": _run_send,
     "run.take_back": _run_take_back,
+    "run.continue": _run_continue,
+    "run.local": _run_local,
+    "run.local.stop": _run_local_stop,
     "pull.merge": _pull_merge,
     "addon.start": _addon_start,
     "addon.act": _addon_act,
@@ -1737,6 +1806,13 @@ PEOPLE_OWNER_ONLY = (
 )
 # The plain terminal's typing switch (ORCH-1684): a shell with the owner's logins and keys, so the owner's alone too.
 TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People."
+# A "!" line in a stopped helper's chat (ORCH-3272) is a free shell line with the owner's logins and keys, like the
+# plain terminal: only the sign-in link's session (orch login) runs these ops, never a token-login browser or an
+# add-on page's pass (security review ORCH-3279).
+LOCAL_RUN_OPS = frozenset({"run.local", "run.local.stop"})
+LOCAL_RUN_OWNER_ONLY = (
+    'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
+)
 BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses list changes when it is set
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
@@ -2071,6 +2147,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(PEOPLE_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-1486)
     if op == "terminal-typing.set" and REQUEST_PERSON.get():
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
+    if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
+        raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
@@ -2356,6 +2434,8 @@ PERSON_GRANT_OPS = frozenset(
     {
         "logins.renew",
         "logins.status",
+        "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
+        "run.local.stop",
         "logins.cancel",
         "logins.code",
         "logins.replace",
@@ -2390,7 +2470,7 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."
-                if op.startswith("contact.")
+                if op.startswith(("contact.", "run."))
                 else "orch cannot renew logins in this workspace."
             ) from None
         fds = () if fd is None else (fd,)

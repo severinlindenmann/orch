@@ -1,0 +1,8 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "result": "{\"points\": [{\"at\": \"00:03:10\", \"who\": \"Anna\", \"text\": \"The CSV export fails for long names.\", \"ticket\": \"FERN-99\", \"score\": 100}, {\"at\": \"\", \"who\": \"\", \"text\": \"\", \"ticket\": \"FERN-12\", \"score\": 100}, \"not a point\"]}",
+ "total_cost_usd": 0.0004,
+ "num_turns": 1
+}

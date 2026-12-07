@@ -353,7 +353,74 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await pv.locator('[data-signout-yes]').click();
   await pv.getByRole('heading', { name: 'You are signed out' }).waitFor();
   must((await pv.evaluate(() => new Promise((ok) => { const r = indexedDB.open('orch.relay.keys', 1); r.onsuccess = () => { const q = r.result.transaction('k').objectStore('k').count(); q.onsuccess = () => ok(q.result); }; r.onerror = () => ok(-1); }))) === 0, 'sign-out removed the key');
+  must((await pv.evaluate(() => new Promise((ok) => { const r = indexedDB.open('orch.relay.feed', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => { const q = r.result.transaction('k').objectStore('k').count(); q.onsuccess = () => ok(q.result); }; r.onerror = () => ok(-1); }))) === 0, 'sign-out removed the feed kept in this browser');
   await pctx.close();
+
+  // ---- a long feed (ORCH-3341): 12 000 items, mostly read marks of other devices, each page slow as on the real
+  // relay. The list shows within 2 s with a loading state before it, the feed is read behind it, and the next open
+  // asks only for what came after the place this browser kept.
+  const dl = await admin('POST', '/admin/api/phones', { name: 'Long feed laptop', kind: 'browser', workspaces: [ws3.id] });
+  const LONG = 12000, PAGE = 200, chatL = chatOf(ws3.id, 'general');
+  const longItem = (n) => ({ cursor: 'L' + n, workspace_name: 'Orch Dev', message: n === LONG ? { schema: 'orch.msg/2', id: 'm_long_last', from: ws3.id, to: 'person', chat: chatL, created_at: nowZ(), kind: 'message', subtype: 'note', summary: 'The last item of the long feed.' } : { schema: 'orch.msg/2', id: 'm_long_' + n, from: 'ph_other' + (n % 7), to: ws3.id, chat: chatL, created_at: nowZ(), kind: 'state', subtype: 'read', via: { by: 'phone' }, state: { reader: 'human:ph_other' + (n % 7), read_up_to: 0, at: nowZ() } } });
+  const feedAsks = [];
+  const lctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const pl = await lctx.newPage();
+  globalThis.PG = pl;
+  pl.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  pl.on('pageerror', (e) => errors.push(String(e)));
+  await pl.route(/\/v1\/feed\?/, async (r) => {
+    const after = new URL(r.request().url()).searchParams.get('after');
+    feedAsks.push(after || '');
+    const from = after ? Number(after.slice(1)) : 0;
+    const items = []; for (let n = from + 1; n <= Math.min(LONG, from + PAGE); n++) items.push(longItem(n));
+    await new Promise((ok) => setTimeout(ok, 500));
+    await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items, next: items.length ? items[items.length - 1].cursor : after, more: from + PAGE < LONG }) }).catch(() => {});
+  });
+  await pl.route('**/v1/feed/live', (r) => new Promise(() => {})); // a stream that stays open and sends nothing
+  await pl.goto(dl.j.link);
+  const t0 = Date.now();
+  await pl.getByRole('button', { name: 'Sign in' }).click();
+  await pl.locator('#b-list [aria-busy=true], #b-list .b-row').first().waitFor();
+  await pl.locator('#b-list .b-row').first().waitFor({ timeout: 2000 });
+  const firstMs = Date.now() - t0;
+  must(firstMs <= 2000, 'a 12 000 item feed: the list shows ' + firstMs + ' ms after Sign in (at most 2 s)');
+  must(await pl.locator('[data-feed-loading]').isVisible(), 'while the rest of the feed is read the list says Loading messages');
+  await pl.screenshot({ path: OUT + '/long-feed-loading-1280.png' });
+  // a reload halfway: the place saved so far is used, and the list still says it is loading (it is not complete)
+  await pl.waitForTimeout(4500);
+  const before = feedAsks.length;
+  feedAsks.length = 0;
+  await pl.reload();
+  await pl.locator('#b-list .b-row').first().waitFor({ timeout: 2000 });
+  must(await pl.locator('[data-feed-loading]').isVisible(), 'a reload halfway through still says Loading messages');
+  await pl.locator('.b-row[data-open="' + ws3.id + '"]', { hasText: 'The last item of the long feed.' }).waitFor({ timeout: 60000 });
+  await pl.locator('[data-feed-loading]').waitFor({ state: 'detached' });
+  must(before >= 2 && feedAsks[0] !== '' && feedAsks.length < LONG / PAGE, 'after the reload the feed went on from the saved place ' + feedAsks[0] + ' (' + before + ' + ' + feedAsks.length + ' pages), up to its last item');
+  await pl.waitForTimeout(3500); // the kept place is written a moment after the last page
+  feedAsks.length = 0;
+  const t1 = Date.now();
+  await pl.reload();
+  await pl.locator('.b-row[data-open="' + ws3.id + '"]', { hasText: 'The last item of the long feed.' }).waitFor({ timeout: 2000 });
+  const againMs = Date.now() - t1;
+  must(againMs <= 2000, 'the next open shows the list and the last line from the kept feed in ' + againMs + ' ms');
+  await pl.waitForTimeout(800);
+  must(feedAsks.length === 1 && feedAsks[0] === 'L' + LONG, 'the next open asks only for what came after the kept place: ' + feedAsks.join(','));
+  await pl.screenshot({ path: OUT + '/long-feed-again-1280.png' });
+  // until the workspaces are there the list shows its loading state, at every width
+  let holdWs = true;
+  await pl.route('**/v1/phone/workspaces', async (r) => { while (holdWs) await new Promise((ok) => setTimeout(ok, 50)); await r.continue().catch(() => {}); });
+  for (const [w, h] of [[1280, 800], [1920, 1080], [390, 844]]) {
+    await pl.setViewportSize({ width: w, height: h });
+    holdWs = true;
+    await pl.reload();
+    await pl.locator('#b-list [aria-busy=true] .skeleton').first().waitFor();
+    await pl.screenshot({ path: OUT + '/long-feed-skeleton-' + w + '.png' });
+    holdWs = false;
+    await pl.locator('#b-list .b-row').first().waitFor();
+  }
+  must(true, 'before the list is there it shows a loading state (1280, 1920, 390)');
+  await pl.unroute('**/v1/phone/workspaces');
+  await lctx.close();
   globalThis.PG = page;
   // phone width
   const p2 = await (await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: await ctx.storageState() })).newPage();

@@ -2690,13 +2690,20 @@ async function twoTabs(page, dash) {
 }
 
 // Step 32: a session that ends while it is open: its tile leaves Working and its pane offers the Start choice.
+// ORCH-3272: a helper this page saw working keeps its chat when it stops ("The helper stopped"); Fresh start in
+// that pane opens the Start choice.
 async function ended(page, dash) {
   await wallPage(page, dash, 'fd32');
   await page.evaluate(() => window.LiveLayer.open('t_bar235'));
   await page.waitForSelector('#live-dock [data-live-lines], #live-dock [data-key="live-panel"]', { timeout: 5000 });
   barEnded.add('t_bar235');
-  await page.waitForSelector('#live-dock [data-key="live-start"]', { timeout: 15000 })
-    .catch(() => { throw new Error('the pane of a session that ended does not offer Start'); });
+  await page.waitForSelector('#live-dock [data-key="live-start"], #live-dock [data-key="live-fresh"]', { timeout: 15000 })
+    .catch(() => { throw new Error('the pane of a session that ended shows neither its stopped chat nor Start'); });
+  if (await page.$('#live-dock [data-key="live-fresh"]')) {
+    await page.click('#live-dock [data-key="live-fresh"]');
+    await page.waitForSelector('#live-dock [data-key="live-start"]', { timeout: 10000 })
+      .catch(() => { throw new Error('Fresh start in the pane of a session that ended does not offer Start'); });
+  }
   const s = await page.getAttribute(tileOf('t_bar235'), 'data-s');
   if (s !== 'closed') throw new Error(`the tile of a session that ended says ${s}, not closed`);
   // ORCH-1358: the pane header follows the same session list: an ended session never says Working

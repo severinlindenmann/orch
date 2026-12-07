@@ -182,6 +182,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "run screen": (f"orch run screen {K}",),
     "run send": (f'orch run send {K} "Use the blue button"',),
     "run take-back": (f"orch run take-back {K} 1",),
+    "run continue": (f'orch run continue {K} --id m-20261206a "Go on with the tests"',),
     "run interrupt": (f"orch run interrupt {K}",),
     "run stop": (f"orch run stop {K}",),
     "run history": (f"orch run history {K}",),
@@ -218,6 +219,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "orch publish settings myapp --private --auth",
         "orch publish settings myapp --days 30",
     ),
+    "publish domain": ("orch publish domain myapp travel.example.com", "orch publish domain myapp --check"),
     "publish env": ("orch publish env set myapp OPENAI_API_KEY", "orch publish env list myapp"),
     "publish env set": (
         "orch publish env set myapp OPENAI_API_KEY",

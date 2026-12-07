@@ -15,7 +15,6 @@ import ipaddress
 import json
 import os
 import re
-import shutil
 import socket
 import threading
 import time
@@ -85,11 +84,7 @@ def add_companion(root: Path) -> dict:
     dest = ways_mod.folder(root) / COMPANION_WAY
     if dest.exists():
         raise Refused(f"There is already a way in called {COMPANION_WAY}. See it: orch personal ways")
-    src = Path(__file__).parent / "way_templates" / COMPANION_WAY
-    dest.mkdir(parents=True)
-    for f in sorted(src.iterdir()):
-        if f.is_file() and f.suffix in (".py", ".toml"):
-            shutil.copyfile(f, dest / f.name)
+    ways_mod.add_template(root, COMPANION_WAY)
     return {"way": COMPANION_WAY, "dir": str(dest)}
 
 

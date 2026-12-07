@@ -199,6 +199,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   allow-same-origin on the shared origin. Only the server operator assigns one (`ORCH_PUBLISH_APP_HOSTS`, bound to app
   and workspace); the app keeps host-only cookies, storage and service workers there. Apps on the shared address stay
   sandboxed with no opt-out. Accepted limit: names under severin.io share a site (cookie tossing), so only trusted apps.
+- 2026-12-06 (ORCH-3167 q3/q4, ORCH-3268): **a workspace can give its own published app a domain itself**, next to the
+  default link (owner: self-service, three parts: publish server, Publish page, proxy). Off until the operator sets
+  `ORCH_PUBLISH_DOMAIN_IPS`. A name is the app's only after a TXT code that proves the workspace controls it and
+  addresses that are exactly the server's; the proxy gets https for a name only after the server said yes
+  (`/_/ask-domain`, answered on the server itself only). The operator's `ORCH_PUBLISH_APP_HOSTS` stays as it is.
 - 2026-11-30 (ORCH-2517): **a phone writes numbers that are not whole as whole numbers** (contracts/msgsig.md,
   Numbers with a fraction). Degrees and pin spots go out in whole millionths (`lat_e6`, `lon_e6`, `x_e6`, `y_e6`),
   recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged
@@ -269,3 +274,19 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   source; anyone may take one away. The daily card (`orch chat daily`, one Chat line a day while guessing is on)
   shows what came in, where it went or was suggested and why, and the right/wrong count per source, and names the
   next step; it never flips the switch itself.
+- 2026-12-06 (ORCH-3034, Login 4 of the ORCH-3027 plan): **the old ways in are gone.** Login tokens (`orch dashboard
+  token`), the "Who is using orch?" profile picker, the printed link (`orch dashboard open --print`, `orch start
+  --print-launch-url` on a normal install) and the `/go/` bookmark (`orch dashboard remote link`) are removed; the old
+  commands and routes say how to sign in now. Migration: a token browser keeps its picked profile until its token
+  ends (at most 30 days), an old bookmark opens the sign-in page with a note, the bookmark secret and (once unused)
+  the tokens file are removed when the dashboard starts. The Settings > Sign-in link for another device stays (a
+  one-time link made by a signed-in person, the same door as `orch login`); `--print-launch-url` stays only as the
+  test harnesses' hook on dev and test installs.
+- 2026-12-06 (ORCH-3062, inbox phase 1): **a call transcript becomes points, each sorted like an item.** The
+  full transcript stays with its source (Meetings), which hands each call taken in to `inbox_points.take` (or any
+  tool: `orch chat points <file.json>`) while `workflow.sort` is suggest. One small-model call (per part of at most
+  12000 characters, at most 4 parts) splits it into points with minute and speaker and guesses a ticket per point,
+  within the item guesses' daily cap (`call` counts as one sender). Points are list items (source `call`, reason
+  `point`) with a link back. Suggest only unless a person puts `call` in `workflow.sort_on`; then sure points go on
+  their ticket as one note per ticket per call. A point never starts a helper, even when a person puts it on a
+  ticket (other people's words). Points that need the person come in ONE Chat card per call.

@@ -25,6 +25,10 @@ without a setup nothing runs on a schedule.
 A process is a command line to count (`match`, `count` times, macOS and Linux) or an add-on's background
 part (`addon`): it runs for this workspace, checked through orch's own list of running add-ons on every
 system. A job that moved from a hand-made script into an add-on (R4.6) keeps its check this way (ORCH-2454).
+Background parts are always checked too (ORCH-3281): every add-on that is on here and has a background part
+must run, with no line in the setup (a setup that still counted a retired script left the subscription guard
+unwatched). It counts only when it is down on two passes in a row (an update restarts them), never while the
+add-on says it is off on purpose, and never twice for an add-on the setup already checks by `addon`.
 
 Repeats are always checked: a repeat (any add-on's ticket data that carries a planned next run,
 ext.<add-on>.next_run) whose next_run is more than max(late_min, one interval, at most a day) in the past
@@ -312,6 +316,17 @@ class Probes:
                 continue
         return False
 
+    def background(self) -> list[dict]:
+        """One row per add-on that is on here and has a background part: {addon, running, idle?}."""
+        if self._has("background"):
+            return list(self.sim["background"] or [])
+        from orch import services
+
+        try:
+            return services.workspace_rows(self.root)
+        except Exception:  # noqa: BLE001  a list that cannot be read is not a problem of the machine
+            return []
+
     def launch_agent(self, label: str) -> bool | None:
         """True when the launch agent runs, False when it does not, None when it cannot be known here."""
         if self._has("launch_agents"):
@@ -587,6 +602,23 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
                     "Start it, or stop "
                     "the extra one by its own process number (orch doctor stop-pids).",
                 )
+
+    # ORCH-3281: every background part runs, with or without a line in the setup; two passes in a row
+    named = {pr["addon"] for pr in cfg.get("processes") or [] if "addon" in pr}
+    down = [
+        r["addon"]
+        for r in p.background()
+        if not r.get("running") and not r.get("idle") and r.get("addon") not in named
+    ]
+    for name in down:
+        if name in (mem.get("background_down") or []):
+            add(
+                f"bg-{name}",
+                f"The {name} add-on is not running",
+                f"The add-on {name} is on here, but its background part was not running on two checks in a "
+                "row, so its work does not happen. Start it with: orch start",
+            )
+    mem["background_down"] = down
 
     for s in cfg.get("services") or []:
         if p.launch_agent(s["launch_agent"]) is False:

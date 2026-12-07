@@ -645,7 +645,7 @@ dialog.sheet{width:100%}
 .answer-option:hover{background:var(--surface-3)}
 .answer-option:disabled{opacity:.6;cursor:default}
 .answer-option .badge{padding:0 var(--s1);background:var(--brand-soft);color:var(--brand);border:0;font-size:var(--fs-meta)}
-.qcontrols>.answer-own{align-self:flex-start;color:var(--text-muted);margin-top:var(--s1)}
+.qcontrols>.answer-own,.qcontrols>.qdiscard{align-self:flex-start;color:var(--text-muted);margin-top:var(--s1)}
 .suggested-label{color:var(--brand);font-size:var(--fs-1);flex:none;font-weight:600}
 .qeditor{display:flex;flex-direction:column;gap:var(--s2);margin-top:var(--s3)}
 .qeditor label{font-size:var(--fs-1);color:var(--text-muted)}
