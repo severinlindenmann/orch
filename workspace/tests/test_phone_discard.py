@@ -91,9 +91,27 @@ def test_a_question_changed_after_it_was_sent_is_not_discarded(proj, run, conn):
     asked = json.loads(path.read_text(encoding="utf-8"))
     asked[qmid]["question_digest"] = "0" * 64
     path.write_text(json.dumps(asked), encoding="utf-8")
+    questions_before = sum(m["type"] == "question" for m in conn.sent)
     _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"])
     q = tickets.load(proj, tid)["questions"][0]
     assert q["answer"] is None and q.get("taken_back") is None
+    assert sum(m["type"] == "question" for m in conn.sent) == questions_before + 1  # sent to the phones again
+
+
+def test_the_sweep_still_closes_another_send_whose_first_close_failed(proj, run, conn):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    path = relay._asked_path(proj)
+    asked = json.loads(path.read_text(encoding="utf-8"))
+    asked["m_second_send"] = dict(asked[qmid])
+    path.write_text(json.dumps(asked), encoding="utf-8")
+    _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"])
+    asked = json.loads(path.read_text(encoding="utf-8"))
+    assert asked[qmid].get("phone_discarded") is True
+    asked["m_second_send"].pop("taken_back_msg", None)  # as if that close had failed and was freed
+    path.write_text(json.dumps(asked), encoding="utf-8")
+    before = [m["reply_to"] for m in _taken(conn)]
+    relay.sync_closed(proj)
+    assert [m["reply_to"] for m in _taken(conn)][len(before) :] == ["m_second_send"]
 
 
 def test_a_discard_on_an_answered_question_keeps_the_answer(proj, run, conn):  # noqa: F811

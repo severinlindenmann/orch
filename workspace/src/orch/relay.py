@@ -2073,7 +2073,7 @@ def _close_reason(rec: dict, qmid: str, t: dict | None, reviews: dict) -> str | 
     if isinstance(
         q.get("taken_back"), dict
     ):  # taken back before the phones were told (or that send was lost)
-        if q.get("via") in _NOT_ON_RELAY:  # discarded on a phone (ORCH-3336): the relay holds that answer
+        if rec.get("phone_discarded"):  # this send was discarded on a phone (ORCH-3336): the relay holds it
             return None
         return _one_line(q["taken_back"].get("reason"), TAKEN_BACK_REASON_MAX)
     if q.get("answer") is not None:
@@ -2750,6 +2750,8 @@ def discard_question(
     from orch import runs_live
 
     t, q, changed = tickets.discard(root, tid, qid, by, via)
+    if skip:  # the close sweep leaves that one send alone; other sends of the question still close
+        _set_asked(root, skip, phone_discarded=True)
     if changed:
         send_taken_back(root, t["id"], q, skip)
         with contextlib.suppress(Refused):  # saved; a busy run only delays the helper hearing of it
@@ -2775,6 +2777,8 @@ def _apply_discard(root: Path, msg: dict, asked: dict) -> tuple[str, str | None]
             raise Refused(f"Ticket {tid} has no question {qid}.")
         digest = asked.get("question_digest")
         if not isinstance(digest, str) or not digest or tickets.question_digest(q) != digest:
+            # the relay's one answer to that send is used up: the new version goes to the phones again
+            _ask_again(root, asked, str(msg.get("reply_to") or ""))
             raise Refused(QUESTION_UNCHECKABLE)
         discard_question(root, tid, qid, by, via, str(msg.get("reply_to") or ""))
     except Refused as e:
