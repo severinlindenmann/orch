@@ -17,7 +17,8 @@
  };
  if(options.has('meeting'))Object.assign(state.shared,{credentials:['orch-transcription'],assign:{ws_demo_a:{skills:[],mcp:[],credentials:['orch-transcription']}},meeting_service:{url:'http://transcription.example:8104'}});
  // ?tools: the Shared tools page filled like draft A of ORCH-3064 (three groups of tools, both services on).
- state.voice={deepgram:{set:false,last4:null},tts_enabled:true};
+ state.voice={deepgram:{set:false,last4:null},service:{set:false,url:null},tts_enabled:true};
+ if(options.has('memos'))state.voice.service={set:true,url:'http://transcription.example:8104'};
  state.seedTools=()=>{
   state.workspaces.push(...[['ws_demo_c','Pilatus','g_work'],['ws_demo_d','Sales','g_work'],['ws_demo_e','Home','g_private']].map(([id,name,group])=>({...state.workspaces[0],id,name,group,tags:[]})));
   state.groups[0].defaults={skills:true,credentials:false,mcp:false};state.groups[1].defaults={skills:false,credentials:false,mcp:false};
@@ -28,7 +29,7 @@
     ws_demo_b:a(['GITHUB_TOKEN','orch-transcription'],['linear'],['brand-voice']),ws_demo_e:a([],[],['brand-voice'])},
    meeting_service:{url:'http://transcription.example:8104'}};
   state.shared.assign.ws_demo_c.credentials.push('orch-transcription');
-  state.voice={deepgram:{set:true,last4:'4f2a'},tts_enabled:true};
+  state.voice={deepgram:{set:true,last4:'4f2a'},service:{set:true,url:'http://transcription.example:8104'},tts_enabled:true};
  };
  if(options.has('tools'))state.seedTools();
  if(options.has('pending'))state.workspaces[0].pending={description:'Campaigns and customer reports',tags:['team'],rev:1};
@@ -52,6 +53,7 @@
    else if(path==='/shared')value=state.shared;
    else if(path==='/idle-limits')value=state.idle;
    else if(path==='/voice')value=state.voice;
+   else if(path==='/voice/service')value=state.voice.service;
    else if(path==='/signing-keys')value={workspaces:state.signatures,require_signed:state.require_signed};
   }else if(method==='POST'&&path.includes('/profile/')){const w=state.workspaces.find(w=>w.id===path.split('/')[2]);if(w?.pending){if(path.endsWith('/approve'))Object.assign(w,{description:w.pending.description,tags:w.pending.tags});w.pending=null;value={}}}
   else if(method==='PATCH'&&path.startsWith('/phones/')){value=state.phones.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
@@ -67,6 +69,12 @@
     if(!had&&n==='orch-transcription')state.shared.credentials.push(n);value={}}}
   else if(method==='PUT'&&path==='/voice'){if(body.deepgram_key)state.voice.deepgram={set:true,last4:body.deepgram_key.slice(-4)};if(typeof body.tts_enabled==='boolean')state.voice.tts_enabled=body.tts_enabled;value=state.voice}
   else if(method==='DELETE'&&path==='/voice'){state.voice.deepgram={set:false,last4:null};value={}}
+  // Voice memos (ORCH-2822): the same checks as PUT /admin/api/voice/service (contracts/relay-api.md), else 422.
+  else if(method==='PUT'&&path==='/voice/service'){const url=String(body.url||'').trim().replace(/\/+$/,''),token=String(body.token||'').trim();
+   if(!/^https?:\/\/[^/?#@\s]+(\/[^?#\s]*)?$/.test(url)){status=422;value={message:'`url` must be the service address, such as http://transcription.example:8104.'}}
+   else if(!/^ort_[A-Za-z0-9_-]{43}$/.test(token)){status=422;value={message:'`token` must be the service token (ort_ and 43 characters) from orch-transcription token add.'}}
+   else{state.voice.service={set:true,url};value=state.voice.service}}
+  else if(method==='DELETE'&&path==='/voice/service'){state.voice.service={set:false,url:null};value={}}
   else if(method==='POST'&&path==='/people'){value={id:'rp_demo'+state.people.length,name:body.name,email:body.email,created:stamp,set_up:false,workspaces:body.workspaces||{},links:[],phones:[],setup_url:'https://relay.example/signin/setup#demo-setup-link'};state.people.push(value)}
   else if(method==='POST'&&/^\/people\/[^/]+\/reset$/.test(path)){const p=state.people.find(p=>p.id===path.split('/')[2]);if(p){p.set_up=false;value={...p,setup_url:'https://relay.example/signin/setup#demo-setup-link'}}}
   else if(method==='PATCH'&&path.startsWith('/people/')){value=state.people.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
