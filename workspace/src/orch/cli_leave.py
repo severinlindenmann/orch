@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -384,7 +385,7 @@ def _login_fix(root: Path, it: dict) -> str:
         return f"Open a terminal and run: {it['sign_in']}"
     sp = renew.spec(root, it["name"]) if it.get("helper") else None
     if sp:
-        return f"Press Renew on dashboard Home, or open a terminal and run: {' '.join(sp['argv'])}"
+        return f"Press Renew on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
     if it.get("key"):
         return f"Replace the key {it['key']} on dashboard Home."
     return "Renew it, then run: orch logins"
