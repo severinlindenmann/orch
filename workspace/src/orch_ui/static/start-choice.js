@@ -42,7 +42,18 @@
       const w = said.get(e.ticket);
       if (!w) return;
       if (e.state === 'queued') w.toast(w.name + ' waits in line for a free helper place.', 'ok');
-      else if (e.state === 'failed' && w.again) {
+      else if (e.state === 'failed' && w.again && e.held) {
+        /* ORCH-3412: another session holds the ticket. Try again would be refused the same way: Take over, after a
+           one-line confirm, starts the helper with the ticket taken over */
+        const confirm = () => {
+          const yes = () => w.again(S.takeOverOps(e.rest));
+          yes.label = 'Take over';
+          /* the toast clears itself right after its button's action: the confirm comes after that */
+          queueMicrotask(() => w.toast(S.TAKE_OVER_CONFIRM, 'error', yes));
+        };
+        confirm.label = 'Take over';
+        w.toast(S.heldText(e.text, e.held), 'error', confirm);
+      } else if (e.state === 'failed' && w.again) {
         /* a failed start says what to do and offers the one button that does it (ORCH-1362, UX checklist E3/L4) */
         const t = String(e.text || 'Could not start the helper.').trim().replace(/([^.!?])$/, '$1.');
         const again = () => w.again(e.rest);
@@ -306,10 +317,13 @@
       starter.start(o.ticket, rest || [...(first || []), ...ops]).then(r => {
         if (r && r.ok && !r.again) {
           picks.delete(o.ticket);
-          toast(how === 'fresh' ? 'Fresh start on ' + (o.name || 'the ticket') + ': the helper reads the ticket again.'
+          /* ORCH-3412: the earlier outside session ended; said once (the click's key stays in the page's state otherwise) */
+          const ended = r.state && typeof r.state.holder_ended === 'string' ? r.state.holder_ended.replace(/[;.]\s*$/, '') + '. ' : '';
+          if (r.state) delete r.state.holder_ended;
+          toast(ended + (how === 'fresh' ? 'Fresh start on ' + (o.name || 'the ticket') + ': the helper reads the ticket again.'
             : how === 'reopen' ? 'The helper continues that conversation.'
             : how === 'continue' ? 'The helper continues the last conversation on ' + (o.name || 'the ticket') + '.'
-            : 'The helper starts on ' + (o.name || 'the ticket') + '.', 'ok');
+            : 'The helper starts on ' + (o.name || 'the ticket') + '.'), 'ok');
         }
       });
     }

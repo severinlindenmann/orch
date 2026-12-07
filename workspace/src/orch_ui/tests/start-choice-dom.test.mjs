@@ -117,6 +117,63 @@ test('a busy refusal to a second start is quiet; a real refusal shows its words 
   assert.deepEqual(m.sent.at(-1), m.sent.at(-2));
 });
 
+// ORCH-3412 (owner report r-1207-2011): Try again after "another session holds the ticket" was refused the same way
+const HELD = 'No helper started: Claude works on this ticket in its own session (last write 19:46, 85 min ago). Tell that session, or start a helper anyway: orch run start ALTY-62 --take-over.';
+test('a start refused because another session holds the ticket offers Take over with a one-line confirm', async () => {
+  const m = mount();
+  m.setReply({ok: false, text: HELD, held: {by: 'agent:claude', at: 0, quiet_minutes: 85, quiet: true}});
+  m.main().click();
+  await tick();
+  assert.equal(m.toasts.length, 1);
+  const [text, kind, act] = m.toasts[0];
+  assert.equal(kind, 'error');
+  assert.equal(act.label, 'Take over', 'not Try again: that is refused the same way');
+  assert.match(text, /last write 19:46, 85 min ago/);
+  assert.match(text, /85 min ago\)\. It may be closed or left open\. Take over to start a helper here\.$/);
+  assert.doesNotMatch(text, /orch run start|--take-over/, 'no command line for the person');
+  const before = m.sent.length;
+  act();  // first click: the confirm, nothing sent yet
+  await tick();
+  assert.equal(m.sent.length, before);
+  const [ask, , yes] = m.toasts.at(-1);
+  assert.equal(ask, 'Take over? A helper starts here; the other session keeps running until you close it.');
+  assert.equal(yes.label, 'Take over');
+  m.setReply({ok: true});
+  yes();
+  await tick();
+  assert.deepEqual(m.sent.at(-1), ['run.start', {ticket: 't_1', take_over: true}]);
+  assert.match(m.toasts.at(-1)[0], /starts on ORCH-12/);
+});
+
+test('a session that wrote a moment ago is not called quiet; a fresh start keeps fresh when taken over', async () => {
+  const m = mount({fresh: true, label: 'Start fresh'});
+  m.setReply({ok: false, text: HELD.replace('85 min ago', '3 min ago'), held: {by: 'agent:claude', at: 0, quiet_minutes: 3, quiet: false}});
+  m.main().click();
+  await tick();
+  assert.match(m.toasts[0][0], /Take over to start a helper here instead\.$/);
+  m.toasts[0][2]();
+  await tick();
+  m.toasts.at(-1)[2]();
+  await tick();
+  assert.deepEqual(m.sent.at(-1), ['run.start', {ticket: 't_1', fresh: true, take_over: true}]);
+});
+
+test('a start after the holding session ended says so in front of the started notice', async () => {
+  const m = mount();
+  const st = {holder_ended: 'The earlier session of agent:claude on this ticket has ended (last write 19:46, 85 min ago).'};
+  m.setReply({ok: true, state: st});
+  m.main().click();
+  await tick();
+  assert.equal(m.toasts[0][0], 'The earlier session of agent:claude on this ticket has ended (last write 19:46, 85 min ago). The helper starts on ORCH-12.');
+  assert.equal('holder_ended' in st, false, 'said once: the key leaves the page state');
+});
+
+test('a held refusal whose words lack the usual tail still never shows the command line', () => {
+  const S = require('../static/start-choice-state.js');
+  const t = S.heldText('No helper started: Claude works on this ticket in its own session (last write 19:46, 3 min ago). Start one anyway: orch run start X-1 --take-over.', {quiet: false});
+  assert.doesNotMatch(t, /orch run start/);
+});
+
 test('the caret opens the Start choice: fresh start with tool and model, sends the picked tool and model', async () => {
   const m = mount({model: {name: 'opus', by: 'orch'}, runs: {t_9: {running: true}}});
   m.q(n => n.tag === 'summary').click();
