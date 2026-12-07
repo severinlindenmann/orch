@@ -3371,7 +3371,7 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .sheet-list{width:100%;border-collapse:collapse;font-size:13px}
 .sheet-list th{text-align:left;font-weight:500;color:var(--text-faint);font-size:12px;padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
 .sheet-list td{padding:10px var(--s3);border-bottom:1px solid var(--border);vertical-align:middle}
-.sheet-list tr:last-child td{border-bottom:0}
+.sheet-list tr:last-child td{border-bottom:0}.sheet-list th,.sheet-list td:not(:first-child){white-space:nowrap;word-break:normal}.sheet-list td:first-child{overflow-wrap:anywhere}  /* only the name may wrap; a word never breaks in the middle at 320 */
 .sheet-list a{color:var(--text);text-decoration:none;font-weight:500}
 .sheet-list a:hover{text-decoration:underline}
 .sheet-list .sheet-name{display:flex;align-items:center;gap:var(--s2);min-width:0}
@@ -3411,5 +3411,5 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .sheets-page{container-type:inline-size}
 @container (max-width:1150px){.sheet-split.wide{grid-template-columns:minmax(0,1fr)}}
 @container (max-width:800px){.sheet-split{grid-template-columns:minmax(0,1fr)}.sheet-charts{grid-template-columns:minmax(0,1fr)}}
-@container (max-width:560px){.sheet-list .hide-s{display:none}.stat-row.sheet-stats{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:560px){.sheet-list .hide-s{display:none}.stat-row.sheet-stats{grid-template-columns:minmax(0,1fr)}.sheet-list th,.sheet-list td{padding-left:var(--s2);padding-right:var(--s2)}}
 .sheets-page .card h2{font-size:16px;line-height:24px;margin:0}

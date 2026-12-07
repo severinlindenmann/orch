@@ -208,11 +208,14 @@
     });
     input.addEventListener('blur', () => { if (S.editing && S.editing.td === td) commit(input.value, 0, 0, true); });
   }
+  function unedit(td, ref) {
+    const p = colIndex(ref); const cell = cellAt(p.r, p.c);
+    td.classList.remove('is-editing'); td.textContent = cell ? cell.v : '';
+  }
   function cancel() {
     if (!S.editing) return;
     const { td, ref } = S.editing; S.editing = null;
-    const p = colIndex(ref); const cell = cellAt(p.r, p.c);
-    td.classList.remove('is-editing'); td.textContent = cell ? cell.v : '';
+    unedit(td, ref);
     select(ref);
   }
 
@@ -233,8 +236,9 @@
   }
   async function commit(text, dr, dc, blur) {
     if (!S.editing) return;
-    const { ref } = S.editing; S.editing = null;
-    await save(ref, text);
+    const { ref, td } = S.editing; S.editing = null;
+    if (text === typedOf(ref)) unedit(td, ref);
+    else await save(ref, text);
     if (!blur) { select(ref); if (dr || dc) move(dr, dc); }
   }
 
@@ -311,18 +315,25 @@
     select(S.sel, false);
   }
 
+  let gen = 0;
   async function reload(redraw) {
+    const mine = ++gen;
     let d;
-    try { d = await api('/api/sheet?s=' + encodeURIComponent(S.id) + '&tab=' + S.tab); } catch (e) { return failed(e, () => reload(true)); }
+    try { d = await api('/api/sheet?s=' + encodeURIComponent(S.id) + '&tab=' + S.tab); } catch (e) { return mine === gen ? failed(e, () => reload(true)) : undefined; }
+    if (mine !== gen) return;  // a newer load started meanwhile: this answer is stale
     const same = S.data && S.data.rev === d.rev && !redraw;
     S.data = d;
     if (!same) drawSheet();
   }
 
+  function fxDirty() {  // the person is typing in the formula bar: a poll must not redraw over it
+    const fx = document.getElementById('sheet-fx');
+    return !!fx && document.activeElement === fx && fx.value !== typedOf(S.sel);
+  }
   function sheetPage(id) {
     S.id = id;
     reload(true);
-    setInterval(() => { if (!document.hidden && !S.editing && !S.saving && S.data) reload(false); }, POLL_MS);
+    setInterval(() => { if (!document.hidden && !S.editing && !S.saving && S.data && !fxDirty()) reload(false); }, POLL_MS);
   }
 
   function boot() {

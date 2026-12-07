@@ -153,7 +153,15 @@ class Handler(BaseHTTPRequestHandler):
             meta = store.get(root, q.get("s", ""))
             if meta is None:
                 return self._send(404, b"This sheet is not here any more.")
-            data = (root / meta["path"]).read_bytes()
+            f = store._inside(root, meta["path"])
+            if f is None:
+                return self._send(404, b"This sheet is not here any more.")
+            try:
+                fd = os.open(f, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                with os.fdopen(fd, "rb") as fh:
+                    data = fh.read()
+            except OSError:
+                return self._send(404, b"This sheet is not here any more.")
             name = Path(meta["path"]).name
             disp = {"Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe="")}
             return self._send(200, data, XLSX, disp)

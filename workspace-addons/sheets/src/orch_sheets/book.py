@@ -71,8 +71,22 @@ def save(model, path: Path) -> None:
             os.unlink(tmp)
 
 
+def _visible(model) -> list[tuple[int, str]]:
+    """(engine index, name) of each visible sheet. The engine counts hidden sheets too, so the page's tab
+    position is mapped through this list."""
+    props = model.get_worksheets_properties()
+    return [(i, p["name"]) for i, p in enumerate(props) if p.get("state", "visible") == "visible"]
+
+
 def tab_names(model) -> list[str]:
-    return [p["name"] for p in model.get_worksheets_properties() if p.get("state", "visible") == "visible"]
+    return [name for _, name in _visible(model)]
+
+
+def _index(model, tab: int) -> int:
+    vis = _visible(model)
+    if not 0 <= tab < len(vis):
+        raise ValueError("That sheet is not in this file.")
+    return vis[tab][0]
 
 
 def _is_number(model, sheet: int, row: int, col: int) -> bool:
@@ -95,8 +109,7 @@ def read(model, sheet: int = 0) -> dict:
 
     Empty cells are None. Rows and columns are cut at MAX_ROWS / MAX_COLS (`cut` says so)."""
     names = tab_names(model)
-    if not 0 <= sheet < len(names):
-        raise ValueError("That sheet is not in this file.")
+    tab, sheet = sheet, _index(model, sheet)
     filled = [(r, c) for s, r, c in model.get_all_cells() if s == sheet]
     rows = min(max((r for r, _ in filled), default=0), MAX_ROWS)
     cols = min(max((c for _, c in filled), default=0), MAX_COLS)
@@ -118,7 +131,7 @@ def read(model, sheet: int = 0) -> dict:
     all_cols = max((c for _, c in filled), default=0)
     return {
         "tabs": names,
-        "tab": sheet,
+        "tab": tab,
         "cols": [col_name(c) for c in range(1, cols + 1)],
         "rows": grid,
         "cut": all_rows > rows or all_cols > cols,
@@ -127,15 +140,14 @@ def read(model, sheet: int = 0) -> dict:
 
 def cell_text(model, sheet: int, ref: str) -> str:
     row, col = parse_ref(ref)
-    return model.get_cell_content(sheet, row, col)
+    return model.get_cell_content(_index(model, sheet), row, col)
 
 
 def set_cell(model, sheet: int, ref: str, text: str) -> tuple[str, str]:
     """Type `text` into one cell as a person would (a leading = is a formula), recalculate. Returns (old, new)
     as typed. Empty text clears the cell."""
     row, col = parse_ref(ref)
-    if not 0 <= sheet < len(tab_names(model)):
-        raise ValueError("That sheet is not in this file.")
+    sheet = _index(model, sheet)
     old = model.get_cell_content(sheet, row, col)
     if text == "":
         model.clear_cell_contents(sheet, row, col)

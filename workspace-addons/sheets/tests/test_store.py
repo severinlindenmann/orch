@@ -137,3 +137,34 @@ def test_link_ticket_sets_the_ticket_row(ws):
 def test_col_names():
     assert [book.col_name(n) for n in (1, 26, 27, 52, 703)] == ["A", "Z", "AA", "AZ", "AAA"]
     assert book.parse_ref("aa10") == (10, 27)
+
+
+def test_hidden_first_sheet_does_not_shift_the_tabs(tmp_path):
+    m = book.create()
+    m.rename_sheet(0, "Secret")
+    m.new_sheet()
+    m.rename_sheet(1, "Shown")
+    m.set_user_input(0, 1, 1, "hidden")
+    m.set_user_input(1, 1, 1, "visible")
+    m.set_sheet_state(0, "hidden")
+    d = book.read(m, 0)
+    assert d["tabs"] == ["Shown"] and d["rows"][0][0]["v"] == "visible"
+    book.set_cell(m, 0, "A2", "typed")
+    assert m.get_cell_content(1, 2, 1) == "typed" and m.get_cell_content(0, 2, 1) == ""
+    with pytest.raises(ValueError):
+        book.read(m, 1)
+
+
+def test_refuses_a_linked_state_folder(ws, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    state = ws / ".orch" / "addons" / "sheets"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    if state.exists():
+        import shutil
+
+        shutil.rmtree(state)
+    state.symlink_to(elsewhere)
+    with pytest.raises(RuntimeError):
+        store.record(ws, {"sheet": SID, "what": "cell"})
+    assert not any(elsewhere.iterdir())

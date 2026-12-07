@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import book
+from . import book, runfiles
 
 FOLDER = "sheets"
 STATE = Path(".orch") / "addons" / "sheets"
@@ -30,8 +30,18 @@ class Conflict(Exception):
 
 
 def _state(root: Path) -> Path:
+    """.orch/addons/sheets/ (0700 when made here). Refused when any of its folders is a link."""
+    orch = root / ".orch"
     d = root / STATE
-    d.mkdir(parents=True, exist_ok=True)
+    for p in (orch, orch / "addons", d):
+        if runfiles.is_link(p):
+            raise RuntimeError(f"{p} is a symbolic link; orch does not use it. Remove it and try again.")
+        if p is not orch:
+            runfiles.mkdir_private(p, root)
+        elif not p.exists():
+            p.mkdir(mode=0o700)
+        if runfiles.is_link(p) or not p.is_dir():
+            raise RuntimeError(f"{p} is not a folder.")
     return d
 
 
@@ -47,17 +57,16 @@ def _title_from(stem: str) -> str:
 
 def _registry(root: Path) -> dict:
     try:
-        data = json.loads((root / STATE / "sheets.json").read_text(encoding="utf-8"))
+        fd = os.open(root / STATE / "sheets.json", os.O_RDONLY | runfiles.NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            data = json.loads(f.read(4 * 1024 * 1024) or b"null")
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
 def _write_registry(root: Path, data: dict) -> None:
-    f = _state(root) / "sheets.json"
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, f)
+    runfiles.write_json(_state(root) / "sheets.json", data)
 
 
 def _inside(root: Path, rel: str) -> Path | None:
@@ -165,7 +174,7 @@ def changes(root: Path, sid: str | None = None, limit: int = 20) -> list[dict]:
 
 def record(root: Path, entry: dict) -> None:
     entry = {"at": int(time.time()), **entry}
-    with open(_state(root) / "changes.jsonl", "a", encoding="utf-8") as f:
+    with runfiles.open_append(_state(root) / "changes.jsonl") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
