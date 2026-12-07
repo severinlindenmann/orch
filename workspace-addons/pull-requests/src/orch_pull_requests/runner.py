@@ -83,6 +83,7 @@ from pathlib import Path
 
 from . import blame, broken, localcheck, required_checks, settings, store
 from . import precheck as prechecks
+from .github import MARK
 from .store import FINISHED, MERGED, OUT, RUNNING, WAITING, Refused
 
 MAX_GROUP = settings.DEFAULT_MAX_GROUP  # the setting max_group wins (settings.max_group)
@@ -180,7 +181,7 @@ class Runner:
         self.clock, self.sleep = clock, sleep
         self.waiter = waiter or (
             lambda url, before_merge, merge=True, stop=None: prwait.run_one(
-                url, merge, before_merge=before_merge, queue=True, stop=stop
+                url, merge, before_merge=before_merge, queue=True, stop=stop, own_mark=MARK
             )
         )
         self._take = take
