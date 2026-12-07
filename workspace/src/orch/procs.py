@@ -44,7 +44,7 @@ def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, 
     except subprocess.TimeoutExpired:
         for child in _launcher_children(p.pid):  # the child first, while its parent still says whose it is
             with contextlib.suppress(OSError, subprocess.SubprocessError):
-                _win_taskkill(child)
+                _win_kill(child)
         with contextlib.suppress(OSError):
             p.kill()
         with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
@@ -638,13 +638,47 @@ def _win_taskkill(pid: int) -> None:
     )
 
 
+def _win_terminate(pid: int) -> None:
+    """End one process of this user with OpenProcess(PROCESS_TERMINATE) + TerminateProcess. Needs no WMI, so it
+    also works where taskkill answers "Access denied": a standard user signed in over the network, e.g. ssh
+    (ORCH-3361). Raises OSError when the process can't be opened or ended."""
+    import ctypes
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    k.TerminateProcess.restype = wintypes.BOOL
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    h = k.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
+    if not h:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not k.TerminateProcess(h, 1):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        k.CloseHandle(h)
+
+
+def _win_kill(pid: int) -> None:
+    """End one process on Windows: TerminateProcess first (any session), taskkill /F only when that failed.
+    Raises the taskkill error when both failed."""
+    try:
+        _win_terminate(pid)
+        return
+    except (OSError, AttributeError, ValueError):
+        pass  # no handle (another user, or ctypes missing): taskkill may still reach it
+    _win_taskkill(pid)
+
+
 def stop_tree(pid: int, *, verified: Callable[[], bool]) -> bool:
     """Stop only a recorded service, after its caller's full identity check.
 
     Windows: the service and the real-python child its venv launcher starts, never the rest of the tree
     (taskkill /T would end merge queue runners and helpers the service started, which must keep working).
     Never walk up to a parent (which may not be ours). POSIX retains single-pid SIGTERM.
-    A taskkill failure is surfaced so callers keep the record for a later stop attempt.
+    A failed stop is surfaced so callers keep the record for a later stop attempt.
     """
     if type(pid) is not int or pid <= 1 or not verified():
         return False
@@ -655,7 +689,7 @@ def stop_tree(pid: int, *, verified: Callable[[], bool]) -> bool:
             except (OSError, ValueError, AttributeError):
                 targets = [pid]  # no process list: the recorded pid alone
             for target in reversed(targets):  # the child first, so the launcher does not start another
-                _win_taskkill(target)
+                _win_kill(target)
         except (OSError, subprocess.SubprocessError) as exc:
             raise RuntimeError("The service could not be stopped. Try again in a moment.") from exc
     else:

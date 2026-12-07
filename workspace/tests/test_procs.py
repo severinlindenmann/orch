@@ -6,6 +6,15 @@ import pytest
 
 from orch import procs
 
+_REAL_TERMINATE = procs._win_terminate
+
+
+@pytest.fixture(autouse=True)
+def _no_real_terminate(monkeypatch):
+    """Never end a real process from these tests: TerminateProcess is faked as unavailable (the taskkill path
+    runs, through the faked _run); tests of the TerminateProcess path set their own."""
+    monkeypatch.setattr(procs, "_win_terminate", Mock(side_effect=OSError("faked: no handle")))
+
 
 @pytest.mark.parametrize("platform", ["win32", "linux"])
 @pytest.mark.parametrize("verified", [False, True])
@@ -51,6 +60,54 @@ def test_stop_tree_surfaces_taskkill_failure(monkeypatch, error):
     monkeypatch.setattr(procs, "_run", Mock(side_effect=error))
     with pytest.raises(RuntimeError, match="could not be stopped"):
         procs.stop_tree(4242, verified=lambda: True)
+
+
+ACCESS_DENIED = subprocess.CalledProcessError(1, "taskkill", stderr=b"ERROR: Access denied")
+
+
+def test_windows_stop_over_ssh_ends_the_service_without_taskkill(monkeypatch):
+    """ORCH-3361: over ssh a standard user gets "Access denied" from taskkill (no WMI for a network sign-in).
+    TerminateProcess ends the verified service anyway; taskkill is never needed."""
+    ended = []
+    monkeypatch.setattr(procs.sys, "platform", "win32")
+    monkeypatch.setattr(procs, "_win_terminate", ended.append)
+    run = Mock(side_effect=ACCESS_DENIED)
+    monkeypatch.setattr(procs, "_run", run)
+    monkeypatch.setattr(procs, "_win_processes", lambda: [(10, 1, "python.exe"), (11, 10, "python.exe")])
+    assert procs.stop_tree(10, verified=lambda: True)
+    assert ended == [11, 10]
+    run.assert_not_called()
+
+
+@pytest.mark.skipif(procs.sys.platform != "win32", reason="TerminateProcess is Windows only")
+def test_real_terminate_ends_a_child_of_this_user():
+    import sys
+
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        _REAL_TERMINATE(p.pid)
+        assert p.wait(timeout=10) == 1
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def test_windows_stop_falls_back_to_taskkill_when_terminate_fails(monkeypatch):
+    killed = []
+    monkeypatch.setattr(procs.sys, "platform", "win32")
+    monkeypatch.setattr(procs, "_run", lambda argv, **kw: killed.append(argv[2]))
+    monkeypatch.setattr(procs, "_win_processes", lambda: [(10, 1, "python.exe")])
+    assert procs.stop_tree(10, verified=lambda: True)
+    procs._win_terminate.assert_called_once_with(10)
+    assert killed == ["10"]
+
+
+def test_windows_stop_says_so_when_terminate_and_taskkill_both_fail(monkeypatch):
+    monkeypatch.setattr(procs.sys, "platform", "win32")
+    monkeypatch.setattr(procs, "_run", Mock(side_effect=ACCESS_DENIED))
+    monkeypatch.setattr(procs, "_win_processes", lambda: [(10, 1, "python.exe")])
+    with pytest.raises(RuntimeError, match="could not be stopped"):
+        procs.stop_tree(10, verified=lambda: True)
 
 
 def test_windows_stop_ends_the_launcher_and_its_python_child_but_not_the_helpers(monkeypatch):
@@ -194,7 +251,7 @@ def test_run_within_ends_the_launchers_real_python_first_on_timeout(monkeypatch)
 
     order = []
     monkeypatch.setattr(procs, "_launcher_children", lambda pid: [4242])
-    monkeypatch.setattr(procs, "_win_taskkill", lambda pid: order.append(("taskkill", pid)))
+    monkeypatch.setattr(procs, "_win_kill", lambda pid: order.append(("taskkill", pid)))
     real_kill = subprocess.Popen.kill
     monkeypatch.setattr(
         subprocess.Popen, "kill", lambda self: order.append(("kill", "launcher")) or real_kill(self)
