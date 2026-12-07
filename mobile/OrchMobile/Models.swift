@@ -1090,6 +1090,9 @@ struct AnswerRequest: Codable, Sendable, Equatable {
     let questionMessageId: String; let answer: String; let clientId: String
     /// Review stack swipe (phone-api.schema.json answer_request.verdict). `answer` stays the plain summary line.
     var verdict: ReviewVerdict? = nil
+    /// Discard (phone-api.schema.json answer_request.discard, ORCH-3336): true closes the question without an answer;
+    /// `answer` is then the plain line "Discarded" for old readers. nil on every other answer (not sent).
+    var discard: Bool? = nil
     /// The phone's signature over the answer (ORCH-1204), only for a question that came signed; nil = unsigned.
     var envelope: SignedEnvelope? = nil
 }

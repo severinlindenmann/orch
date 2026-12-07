@@ -1,0 +1,55 @@
+{
+  "about": "Discard on the phone (relay-api.md 'Discard on the phone', ORCH-3336). questions: what the relay holds in every relay test (id, question_id, ticket, kind plain|review|proposal), all sent by ws_pilatus001 to phones. answer_requests: POST /v1/phone/answer bodies and whether phone-api.schema.json answer_request accepts them (schema). relay: phone answers replayed against the relay in order, each in a fresh relay with the questions above (status; error = the error code when given; body = the answer body the relay stores and hands on, answered_by and client_id left out). workspace: an answer message that reaches the workspace for its stored open question q1 (asked to phones) and what it must do: discarded = the question is settled as 'Taken back: Discarded by the person' (the same path as orch answer <ticket> q1 --discard), answer = the question's answer afterwards (null = still open). old_workspace: what a workspace that does not know the field does (it keeps answer as the answer text).",
+  "workspace_id": "ws_pilatus001",
+  "phone_id": "ph_iphone0001",
+  "ticket": "t_7k3f9q",
+  "questions": [
+    { "id": "m_dq00000000000001", "question_id": "q1", "ticket": "t_7k3f9q", "kind": "plain" },
+    { "id": "m_dq00000000000002", "question_id": "review-3", "ticket": "t_7k3f9q", "kind": "review" },
+    { "id": "m_dq00000000000003", "question_id": "proposal-m_dq00000000000003", "ticket": null, "kind": "proposal" }
+  ],
+  "answer_requests": [
+    { "name": "discard", "schema": true,
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "Discarded", "client_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "discard": true } },
+    { "name": "plain-answer-unchanged", "schema": true,
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "yes", "client_id": "0f8fad5b-d9cb-469f-a165-70867728950e" } },
+    { "name": "discard-false", "schema": false,
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "Discarded", "discard": false } },
+    { "name": "discard-string", "schema": false,
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "Discarded", "discard": "true" } },
+    { "name": "discard-with-verdict", "schema": false,
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "Discarded", "discard": true,
+                   "verdict": { "digest": "0000000000000000000000000000000000000000000000000000000000000000", "verdict": "ok" } } },
+    { "name": "discard-without-answer", "schema": false,
+      "request": { "question_message_id": "m_dq00000000000001", "discard": true } }
+  ],
+  "relay": [
+    { "name": "discard-q1", "question": "m_dq00000000000001",
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "Discarded", "discard": true },
+      "status": 201, "body": { "question_id": "q1", "answer": "Discarded", "discard": true } },
+    { "name": "plain-answer-has-no-discard", "question": "m_dq00000000000001",
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "yes" },
+      "status": 201, "body": { "question_id": "q1", "answer": "yes" } },
+    { "name": "discard-review-round", "question": "m_dq00000000000002",
+      "request": { "question_message_id": "m_dq00000000000002", "answer": "Discarded", "discard": true },
+      "status": 422, "error": "invalid" },
+    { "name": "discard-proposal", "question": "m_dq00000000000003",
+      "request": { "question_message_id": "m_dq00000000000003", "answer": "Discarded", "discard": true },
+      "status": 422, "error": "invalid" },
+    { "name": "discard-false", "question": "m_dq00000000000001",
+      "request": { "question_message_id": "m_dq00000000000001", "answer": "Discarded", "discard": false },
+      "status": 422, "error": "invalid" }
+  ],
+  "workspace": [
+    { "name": "phone-discard", "from": "ph_iphone0001",
+      "body": { "question_id": "q1", "answer": "Discarded", "answered_by": "human:iPhone", "discard": true },
+      "discarded": true, "answer": "Taken back: Discarded by the person" },
+    { "name": "phone-answer-without-discard", "from": "ph_iphone0001",
+      "body": { "question_id": "q1", "answer": "yes", "answered_by": "human:iPhone" },
+      "discarded": false, "answer": "yes" },
+    { "name": "subscriber-discard-is-not-a-person", "from": "sub_bot0000001",
+      "body": { "question_id": "q1", "answer": "Discarded", "answered_by": "agent:bot", "discard": true },
+      "discarded": false, "answer": null }
+  ],
+  "old_workspace": { "body": { "question_id": "q1", "answer": "Discarded", "answered_by": "human:iPhone", "discard": true }, "answer": "Discarded" }
+}

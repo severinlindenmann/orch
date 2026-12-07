@@ -726,6 +726,13 @@ actor MockRelay: RelayAPI {
         if let a = answered[r.questionMessageId] {
             throw RelayError.api(status: 409, code: "already_answered", message: "This question was already answered: \(a).")
         }
+        if r.discard != nil {
+            // Same checks as the relay: only true, never with a verdict, only on a ticket question (q<n>).
+            guard r.discard == true, r.verdict == nil, let q = all.first(where: { $0.id == r.questionMessageId }),
+                  QuestionCardRules.isTicketQuestion(q.message.body.questionId) else {
+                throw Self.invalid("Only a ticket question can be discarded.")
+            }
+        }
         if let v = r.verdict {
             // Same checks as the relay: a verdict needs the question's digest.
             guard let q = all.first(where: { $0.id == r.questionMessageId }), q.message.body.digest == v.digest, v.isValid else {
