@@ -14,11 +14,11 @@ The proof picture carries the sheet's name, its revision and the time, so a tick
 from __future__ import annotations
 
 import argparse
-import hashlib
 import shlex
 from pathlib import Path
 from typing import Any
 
+from . import book, store
 from . import chart as c
 
 
@@ -47,29 +47,44 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
     return p
 
 
-def sheet_file(root: Path, name: str) -> Path:
-    return root / "sheets" / f"{name}.xlsx"
+def find_sheet(root: Path, sid: str) -> tuple[Path, dict]:
+    """The sheet's .xlsx and its store entry (id, title, rev, ticket). Refused in plain words when unknown."""
+    meta = store.get(root, sid)
+    path = store._inside(root, meta["path"]) if meta else None
+    if meta is None or path is None:
+        known = ", ".join(s["id"] for s in store.list_sheets(root)) or "none yet"
+        raise c.ChartError(f"There is no sheet '{sid}' in this workspace. Sheets: {known}.")
+    return path, meta
 
 
-def load_model(path: Path) -> Any:
-    import ironcalc
-
-    return ironcalc.load_from_xlsx(str(path), "en", "UTC")
+def reader(path: Path) -> c.CellReader:
+    return c.model_reader(book.load(path))
 
 
-def sheet_revision(root: Path, name: str, path: Path) -> str:
-    """The sheet's revision from the store (ticket B); a short fingerprint of the file when the store has none."""
-    try:
-        from . import store
+def _record(root: Path, meta: dict, by: str | None, text: str, ref: str) -> None:
+    store.record(
+        root,
+        {
+            "sheet": meta["id"],
+            "by": by or "helper",
+            "ticket": meta.get("ticket_key") or meta.get("ticket"),
+            "what": "chart",
+            "ref": ref,
+            "text": text,
+            "rev": meta.get("rev", 0),
+        },
+    )
 
-        rev = getattr(store, "revision", None)
-        if rev is not None:
-            value = rev(root, name)
-            if value not in (None, ""):
-                return str(value)
-    except ImportError:
-        pass
-    return "file " + hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+
+# What the page calls (ORCH-3172): the charts of a sheet and one as SVG.
+def charts_of(root: Path, sid: str) -> list[dict]:
+    path, _ = find_sheet(Path(root), sid)
+    return c.describe(c.list_charts(path))
+
+
+def svg_of(root: Path, sid: str, chart_id: str) -> str:
+    path, _ = find_sheet(Path(root), sid)
+    return c.render_svg(path, chart_id, reader(path))
 
 
 def _out_path(text: str) -> Path:
@@ -80,15 +95,14 @@ def _out_path(text: str) -> Path:
 def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
     """Returns (exit code, answer). Raises c.ChartError for a refusal (exit 2, plain words)."""
     name = args.sheet
-    path = sheet_file(root, name)
-    if not path.exists():
-        raise c.ChartError(f"There is no sheet '{name}' in this workspace (orch sheets list shows them).")
+    path, meta = find_sheet(root, name)
 
     if args.remove:
         if not args.chart:
             raise c.ChartError("Say which chart to remove: orch sheets chart <sheet> <chart> --remove.")
-        if not c.remove_chart(root, name, args.chart):
-            c.get_chart(root, name, args.chart)  # raises with the list of charts
+        if not c.remove_chart(path, args.chart):
+            c.get_chart(path, args.chart)  # raises with the list of charts
+        _record(root, meta, args.by, f"removed chart {args.chart}", args.chart)
         return 0, {"sheet": name, "removed": args.chart}
 
     changing = args.kind is not None
@@ -97,7 +111,7 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
     if changing:
         old: dict = {}
         if args.chart:
-            old = next((ch for ch in c.load_charts(root, name) if ch["id"] == args.chart), {})
+            old = next((ch for ch in c.load_charts(path) if ch["id"] == args.chart), {})
         spec = {**old, "kind": args.kind, "id": args.chart or old.get("id")}
         for key in ("title", "labels", "values", "tab", "line_label", "unit"):
             value = getattr(args, key)
@@ -109,23 +123,23 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
         if args.by:
             spec["by"] = args.by
         # draw it once before saving, so a chart that cannot be drawn is never stored
-        read = c.model_reader(load_model(path))
-        c.layout_for(c.normalize(spec), read)
-        chart = c.save_chart(root, name, spec)
+        c.layout_for(c.normalize(spec), reader(path))
+        chart = c.save_chart(path, spec)
         chart_id = chart["id"]
+        words = f'{"changed" if old else "added"} chart "{chart.get("title") or chart_id}"'
+        _record(root, meta, args.by, words, chart_id)
     elif args.chart:
-        chart = c.get_chart(root, name, args.chart)
+        chart = c.get_chart(path, args.chart)
         chart_id = chart["id"]
     else:
-        charts = c.list_charts(root, name)
+        charts = c.list_charts(path)
         if args.png or args.svg:
             raise c.ChartError("Say which chart to draw: orch sheets chart <sheet> <chart> --png <file>.")
         return 0, {"sheet": name, "charts": c.describe(charts)}
 
     answer: dict[str, Any] = {"sheet": name, "chart": chart_id, "kind": chart["kind"]}
     if args.png or args.svg:
-        read = c.model_reader(load_model(path))
-        lay = c.layout_for(chart, read)
+        lay = c.layout_for(chart, reader(path))
         answer["label"] = lay.label
         if args.svg:
             svg_path = _out_path(args.svg)
@@ -133,7 +147,7 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
             svg_path.write_text(c.to_svg(lay), encoding="utf-8")
             answer["svg"] = str(svg_path)
         if args.png:
-            revision = sheet_revision(root, name, path)
+            revision = meta.get("rev", 0)
             png = c.to_png(lay, _out_path(args.png), footer=c.proof_footer(name, revision))
             answer["png"] = str(png)
             answer["revision"] = revision

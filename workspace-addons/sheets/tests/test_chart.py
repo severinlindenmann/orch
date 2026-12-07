@@ -83,31 +83,30 @@ def test_parse_range_refuses_in_plain_words(bad):
 
 
 def test_side_file_add_replace_remove(tmp_path):
-    bar = c.save_chart(tmp_path, "travel-budget", BAR)
+    bar = c.save_chart(tmp_path / "travel-budget.xlsx", BAR)
     assert bar["id"] == "spend-per-category"
-    c.save_chart(tmp_path, "travel-budget", LINE)
-    path = tmp_path / "sheets" / "travel-budget.charts.json"
+    c.save_chart(tmp_path / "travel-budget.xlsx", LINE)
+    path = tmp_path / "travel-budget.charts.json"
     data = json.loads(path.read_text())
-    assert data["version"] == 1 and data["sheet"] == "travel-budget"
+    assert data["version"] == 1 and data["sheet"] == "travel-budget.xlsx"
     assert [ch["id"] for ch in data["charts"]] == ["spend-per-category", "spend-over-time"]
     # the same id replaces, keeps the order
-    c.save_chart(tmp_path, "travel-budget", {**BAR, "values": "B2:B4"})
-    assert [ch["values"] for ch in c.list_charts(tmp_path, "travel-budget")] == ["B2:B4", "E2:E14"]
-    assert c.remove_chart(tmp_path, "travel-budget", "spend-per-category") is True
-    assert c.remove_chart(tmp_path, "travel-budget", "spend-per-category") is False
-    assert [ch["id"] for ch in c.list_charts(tmp_path, "travel-budget")] == ["spend-over-time"]
+    c.save_chart(tmp_path / "travel-budget.xlsx", {**BAR, "values": "B2:B4"})
+    assert [ch["values"] for ch in c.list_charts(tmp_path / "travel-budget.xlsx")] == ["B2:B4", "E2:E14"]
+    assert c.remove_chart(tmp_path / "travel-budget.xlsx", "spend-per-category") is True
+    assert c.remove_chart(tmp_path / "travel-budget.xlsx", "spend-per-category") is False
+    assert [ch["id"] for ch in c.list_charts(tmp_path / "travel-budget.xlsx")] == ["spend-over-time"]
     assert not list(path.parent.glob(".*")), "no temp file left behind"
 
 
 def test_side_file_missing_and_broken(tmp_path):
-    assert c.list_charts(tmp_path, "none") == []
-    (tmp_path / "sheets").mkdir()
-    (tmp_path / "sheets" / "x.charts.json").write_text("{not json")
+    assert c.list_charts(tmp_path / "none.xlsx") == []
+    (tmp_path / "x.charts.json").write_text("{not json")
     with pytest.raises(c.ChartError, match="cannot be read"):
-        c.list_charts(tmp_path, "x")
-    c.save_chart(tmp_path, "y", BAR)
+        c.list_charts(tmp_path / "x.xlsx")
+    c.save_chart(tmp_path / "y.xlsx", BAR)
     with pytest.raises(c.ChartError, match="no chart 'nope'. Charts: spend-per-category"):
-        c.get_chart(tmp_path, "y", "nope")
+        c.get_chart(tmp_path / "y.xlsx", "nope")
 
 
 @pytest.mark.parametrize(
@@ -247,13 +246,18 @@ def test_proof_footer_names_sheet_revision_and_time():
 @pytest.mark.parametrize("spec", [BAR, LINE], ids=["bar", "line"])
 def test_png_proof_picture(tmp_path, spec):
     Image = pytest.importorskip("PIL.Image")
-    c.save_chart(tmp_path, "travel-budget", spec)
+    c.save_chart(tmp_path / "travel-budget.xlsx", spec)
     chart_id = c.normalize(spec)["id"]
     out = c.render_png(
-        tmp_path, "travel-budget", chart_id, reader(), tmp_path / "out" / "proof.png", revision=7, when=WHEN
+        tmp_path / "travel-budget.xlsx",
+        chart_id,
+        reader(),
+        tmp_path / "out" / "proof.png",
+        revision=7,
+        when=WHEN,
     )
     assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    lay = c.layout_for(c.get_chart(tmp_path, "travel-budget", chart_id), reader())
+    lay = c.layout_for(c.get_chart(tmp_path / "travel-budget.xlsx", chart_id), reader())
     with Image.open(out) as img:
         assert img.size == (lay.width * 2, (lay.height + 30) * 2)  # chart + the proof line, twice as sharp
         colors = {rgb for _, rgb in img.convert("RGB").getcolors(1 << 20)}
@@ -266,9 +270,13 @@ def test_png_proof_picture(tmp_path, spec):
 
 def test_png_differs_by_revision(tmp_path):
     pytest.importorskip("PIL")
-    c.save_chart(tmp_path, "b", BAR)
-    a = c.render_png(tmp_path, "b", "spend-per-category", reader(), tmp_path / "a.png", revision=7, when=WHEN)
-    b = c.render_png(tmp_path, "b", "spend-per-category", reader(), tmp_path / "b.png", revision=8, when=WHEN)
+    c.save_chart(tmp_path / "b.xlsx", BAR)
+    a = c.render_png(
+        tmp_path / "b.xlsx", "spend-per-category", reader(), tmp_path / "a.png", revision=7, when=WHEN
+    )
+    b = c.render_png(
+        tmp_path / "b.xlsx", "spend-per-category", reader(), tmp_path / "b.png", revision=8, when=WHEN
+    )
     assert a.read_bytes() != b.read_bytes()
 
 
@@ -287,18 +295,18 @@ def test_charts_from_a_real_xlsx(tmp_path):
     xlsx = tmp_path / "travel-budget.xlsx"
     model.save_to_xlsx(str(xlsx))
     read = c.model_reader(ic.load_from_xlsx(str(xlsx), "en", "UTC"))
-    c.save_chart(tmp_path, "travel-budget", BAR)
-    c.save_chart(tmp_path, "travel-budget", {**LINE, "tab": "Budget"})
-    svg = c.render_svg(tmp_path, "travel-budget", "spend-over-time", read)
+    c.save_chart(tmp_path / "travel-budget.xlsx", BAR)
+    c.save_chart(tmp_path / "travel-budget.xlsx", {**LINE, "tab": "Budget"})
+    svg = c.render_svg(tmp_path / "travel-budget.xlsx", "spend-over-time", read)
     assert "Budget at 8,000 CHF" in svg_root(svg).get("aria-label")
     for chart_id in ("spend-per-category", "spend-over-time"):
         png = c.render_png(
-            tmp_path, "travel-budget", chart_id, read, tmp_path / f"{chart_id}.png", revision=3
+            tmp_path / "travel-budget.xlsx", chart_id, read, tmp_path / f"{chart_id}.png", revision=3
         )
         assert png.stat().st_size > 2000
     with pytest.raises(c.ChartError, match="no tab 'Rates'"):
         c.render_svg(
-            tmp_path, "travel-budget", "spend-per-category", lambda tab, r, col: read("Rates", r, col)
+            tmp_path / "travel-budget.xlsx", "spend-per-category", lambda tab, r, col: read("Rates", r, col)
         )
 
 
@@ -324,6 +332,7 @@ def workspace(tmp_path, monkeypatch):
     for (row, col), value in CELLS.items():
         model.set_user_input(0, row, col, str(value))
     model.evaluate()
+    (tmp_path / ".orch").mkdir()
     (tmp_path / "sheets").mkdir()
     model.save_to_xlsx(str(tmp_path / "sheets" / "travel-budget.xlsx"))
     monkeypatch.chdir(tmp_path)
@@ -373,7 +382,7 @@ def test_command_adds_both_kinds_and_draws_the_proof(workspace):
     assert out["chart"] == "spend-over-time"
     assert (workspace / "out" / "proof.png").read_bytes()[:4] == b"\x89PNG"
     assert out["png"] == str(workspace / "out" / "proof.png")
-    assert out["revision"].startswith("file ")  # no store revision yet: the file's fingerprint
+    assert out["revision"] == 0  # nobody changed a cell yet
     assert out["next"].endswith("--file out/proof.png --title 'Spend over time'")
     assert "running total" in (workspace / "out" / "chart.svg").read_text()
     _, listing = _cmd(workspace, "travel-budget", "--json")
@@ -383,21 +392,16 @@ def test_command_adds_both_kinds_and_draws_the_proof(workspace):
     ]
     # change one setting, keep the rest
     _cmd(workspace, "travel-budget", "spend-over-time", "--kind", "line", "--title", "Spent so far")
-    kept = c.get_chart(workspace, "travel-budget", "spend-over-time")
+    kept = c.get_chart(workspace / "sheets" / "travel-budget.xlsx", "spend-over-time")
     assert kept["title"] == "Spent so far" and kept["cumulative"] is True and kept["line_at"] == "B20"
     _, out = _cmd(workspace, "travel-budget", "spend-per-category", "--remove", "--json")
     assert out == {"sheet": "travel-budget", "removed": "spend-per-category"}
 
 
-def test_command_uses_the_store_revision(workspace, monkeypatch):
-    import types
+def test_command_uses_the_store_revision_and_records_the_change(workspace):
+    from orch_sheets import store
 
-    fake = types.ModuleType("orch_sheets.store")
-    fake.revision = lambda root, name: 12
-    monkeypatch.setitem(__import__("sys").modules, "orch_sheets.store", fake)
-    import orch_sheets
-
-    monkeypatch.setattr(orch_sheets, "store", fake, raising=False)
+    store.set_cell(workspace, "travel-budget", 0, "B2", "3000", by="agent:claude")
     _cmd(
         workspace,
         "travel-budget",
@@ -410,8 +414,45 @@ def test_command_uses_the_store_revision(workspace, monkeypatch):
         "--title",
         "Bars",
     )
-    _, out = _cmd(workspace, "travel-budget", "bars", "--png", "p.png")
-    assert out["revision"] == "12"
+    _, out = _cmd(workspace, "travel-budget", "bars", "--png", "p.png", "--json")
+    assert out["revision"] == 1
+    assert "Lodging 3,000" in out["label"]  # drawn from the sheet as it is now
+    newest = store.changes(workspace, "travel-budget")[0]
+    assert (
+        newest["what"] == "chart"
+        and newest["text"] == 'added chart "Bars"'
+        and newest["who"]["kind"] == "helper"
+    )
+
+
+def test_page_functions_and_the_real_command(workspace, capsys):
+    from orch_sheets import chart_cmd, cli
+
+    assert (
+        cli.main(
+            [
+                "--dir",
+                str(workspace),
+                "chart",
+                "travel-budget",
+                "--kind",
+                "line",
+                "--title",
+                "Weeks",
+                "--labels",
+                "D2:D14",
+                "--values",
+                "E2:E14",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["chart"] == "weeks"
+    assert [ch["id"] for ch in chart_cmd.charts_of(workspace, "travel-budget")] == ["weeks"]
+    assert chart_cmd.svg_of(workspace, "travel-budget", "weeks").startswith("<svg ")
+    assert cli.main(["--dir", str(workspace), "chart", "travel-budget", "nope", "--png", "x.png"]) == 2
+    assert capsys.readouterr().err.startswith("Refused: Sheet 'travel-budget' has no chart 'nope'")
 
 
 @pytest.mark.parametrize(

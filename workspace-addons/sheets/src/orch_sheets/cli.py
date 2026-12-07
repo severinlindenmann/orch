@@ -1,6 +1,7 @@
 """`orch sheets`: the Sheets page (start, stop, status, open, serve).
 
-The commands that read and write cells for helpers (list, new, get, set, range, history) come with ORCH-3170."""
+The commands that read and write cells for helpers (list, new, get, set, range, history) come with ORCH-3170;
+`chart` (bars by category, line over time, the proof picture) is in chart_cmd.py (ORCH-3171)."""
 
 from __future__ import annotations
 
@@ -88,6 +89,18 @@ def _link(args, root: Path) -> int:
     return 2
 
 
+def _chart(args, root: Path) -> int:
+    from . import chart, chart_cmd
+
+    try:
+        code, answer = chart_cmd.run(args, root)
+    except chart.ChartError as e:
+        print(f"Refused: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(answer) if args.json else chart_cmd.human(answer))
+    return code
+
+
 def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]:
     parser = argparse.ArgumentParser(
         prog="orch sheets", description="Excel files you and the helpers work on."
@@ -104,6 +117,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]
     ln.add_argument("ticket")
     ln.add_argument("sheet", help="the sheet's id as the Sheets page shows it in its address (travel-budget)")
     ln.add_argument("--json", action="store_true")
+    from . import chart_cmd
+
+    chart_cmd.add_parser(commands)
     for name in ("start", "stop", "status", "open"):
         c = commands.add_parser(name, help=f"{name} the Sheets page")
         c.add_argument("--json", action="store_true")
@@ -124,6 +140,8 @@ def main(argv=None) -> int:
         return 0
     if args.cmd == "link":
         return _link(args, root)
+    if args.cmd == "chart":
+        return _chart(args, root)
     try:
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
     except (RuntimeError, OSError) as error:

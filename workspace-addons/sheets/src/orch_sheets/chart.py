@@ -124,13 +124,15 @@ CellReader = Callable[[str | None, int, int], Any]
 def model_reader(model: Any) -> CellReader:
     """A CellReader over an IronCalc model (``ironcalc.load_from_xlsx``), evaluated once."""
     model.evaluate()
-    names = [p["name"] for p in model.get_worksheets_properties()]
+    props = model.get_worksheets_properties()
+    visible = [(i, p["name"]) for i, p in enumerate(props) if p.get("state", "visible") == "visible"]
+    names = [n for _, n in visible]
 
     def read(tab: str | None, row: int, col: int) -> Any:
         if tab is None:
-            index = 0
+            index = visible[0][0] if visible else 0
         else:
-            matches = [i for i, n in enumerate(names) if n.lower() == tab.lower()]
+            matches = [i for i, n in visible if n.lower() == tab.lower()]
             if not matches:
                 raise ChartError(f"The sheet has no tab '{tab}'. Tabs: {', '.join(names)}.")
             index = matches[0]
@@ -218,12 +220,16 @@ def slug(text: str) -> str:
     return s[:40].rstrip("-") or "chart"
 
 
-def side_path(root: Path | str, name: str) -> Path:
-    return Path(root) / "sheets" / f"{name}{SIDE_SUFFIX}"
+def side_path(sheet: Path | str) -> Path:
+    """The side file next to the sheet's .xlsx: travel-budget.xlsx -> travel-budget.charts.json."""
+    sheet = Path(sheet)
+    return sheet.with_name(f"{sheet.stem}{SIDE_SUFFIX}")
 
 
-def load_charts(root: Path | str, name: str) -> list[dict]:
-    path = side_path(root, name)
+def load_charts(sheet: Path | str) -> list[dict]:
+    """The charts of a sheet, given the path of its .xlsx file."""
+    path = side_path(sheet)
+    name = Path(sheet).stem
     if not path.exists():
         return []
     try:
@@ -238,12 +244,13 @@ def load_charts(root: Path | str, name: str) -> list[dict]:
     return [c for c in charts if isinstance(c, dict) and c.get("id")]
 
 
-def get_chart(root: Path | str, name: str, chart_id: str) -> dict:
-    for chart in load_charts(root, name):
+def get_chart(sheet: Path | str, chart_id: str) -> dict:
+    charts = load_charts(sheet)
+    for chart in charts:
         if chart["id"] == chart_id:
             return chart
-    known = ", ".join(c["id"] for c in load_charts(root, name)) or "none yet"
-    raise ChartError(f"Sheet '{name}' has no chart '{chart_id}'. Charts: {known}.")
+    known = ", ".join(c["id"] for c in charts) or "none yet"
+    raise ChartError(f"Sheet '{Path(sheet).stem}' has no chart '{chart_id}'. Charts: {known}.")
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -258,9 +265,9 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def _save(root: Path | str, name: str, charts: list[dict]) -> None:
-    body = {"version": SIDE_VERSION, "sheet": name, "charts": charts}
-    _write_atomic(side_path(root, name), json.dumps(body, indent=2, ensure_ascii=False) + "\n")
+def _save(sheet: Path | str, charts: list[dict]) -> None:
+    body = {"version": SIDE_VERSION, "sheet": Path(sheet).name, "charts": charts}
+    _write_atomic(side_path(sheet), json.dumps(body, indent=2, ensure_ascii=False) + "\n")
 
 
 def normalize(spec: dict) -> dict:
@@ -304,28 +311,28 @@ def normalize(spec: dict) -> dict:
     return out
 
 
-def save_chart(root: Path | str, name: str, spec: dict) -> dict:
+def save_chart(sheet: Path | str, spec: dict) -> dict:
     """Add a chart, or replace the one with the same id. Returns the stored chart."""
     chart = normalize(spec)
-    charts = load_charts(root, name)
+    charts = load_charts(sheet)
     for i, old in enumerate(charts):
         if old["id"] == chart["id"]:
             charts[i] = chart
             break
     else:
         if len(charts) >= MAX_CHARTS:
-            raise ChartError(f"Sheet '{name}' has {MAX_CHARTS} charts already; remove one first.")
+            raise ChartError(f"Sheet '{Path(sheet).stem}' has {MAX_CHARTS} charts already; remove one first.")
         charts.append(chart)
-    _save(root, name, charts)
+    _save(sheet, charts)
     return chart
 
 
-def remove_chart(root: Path | str, name: str, chart_id: str) -> bool:
-    charts = load_charts(root, name)
+def remove_chart(sheet: Path | str, chart_id: str) -> bool:
+    charts = load_charts(sheet)
     left = [c for c in charts if c["id"] != chart_id]
     if len(left) == len(charts):
         return False
-    _save(root, name, left)
+    _save(sheet, left)
     return True
 
 
@@ -702,23 +709,24 @@ def describe(charts: Iterable[dict]) -> list[dict]:
     return [{k: c[k] for k in ("id", "kind", "title", "labels", "values") if k in c} for c in charts]
 
 
-def list_charts(root: Path | str, name: str) -> list[dict]:
-    return load_charts(root, name)
+def list_charts(sheet: Path | str) -> list[dict]:
+    return load_charts(sheet)
 
 
-def render_svg(root: Path | str, name: str, chart_id: str, read: CellReader) -> str:
-    return to_svg(layout_for(get_chart(root, name, chart_id), read))
+def render_svg(sheet: Path | str, chart_id: str, read: CellReader) -> str:
+    return to_svg(layout_for(get_chart(sheet, chart_id), read))
 
 
 def render_png(
-    root: Path | str,
-    name: str,
+    sheet: Path | str,
     chart_id: str,
     read: CellReader,
     path: Path | str,
     *,
+    name: str | None = None,
     revision: Any = None,
     when: datetime | None = None,
 ) -> Path:
-    lay = layout_for(get_chart(root, name, chart_id), read)
-    return to_png(lay, path, footer=proof_footer(name, revision, when))
+    """The proof picture; ``name`` is the sheet's id as people see it (default: the file name)."""
+    lay = layout_for(get_chart(sheet, chart_id), read)
+    return to_png(lay, path, footer=proof_footer(name or Path(sheet).stem, revision, when))
