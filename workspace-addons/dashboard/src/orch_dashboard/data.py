@@ -1545,6 +1545,28 @@ def _diag_stats(root: Path) -> dict:
         return {"notes": {"bytes": 0, "files": 0, "since": None}, "reports": {"count": 0, "last": None}}
 
 
+_POSSIBLE: dict[str, tuple[float, bool]] = {}  # root -> (monotonic, copies possible)
+POSSIBLE_TTL = 60.0
+
+
+def _copies_possible(root: Path) -> bool:
+    """Settings > Working copies: can a helper get its own copy in this folder (git, or git projects one folder
+    down)? A failed look counts as yes, so the card keeps its usual words. The look starts git, so it is kept
+    60 s: a page poll starts no process (ORCH-634), and a folder rarely gains or loses git."""
+    key = str(root)
+    hit = _POSSIBLE.get(key)
+    if hit and time.monotonic() - hit[0] < POSSIBLE_TTL:
+        return hit[1]
+    try:
+        from orch.worktrees import copies_possible
+
+        val = copies_possible(root)
+    except Exception:  # noqa: BLE001 - an older orch core or git trouble: keep the usual card
+        val = True
+    _POSSIBLE[key] = (time.monotonic(), val)
+    return val
+
+
 def copies_disk(root: Path) -> dict | None:
     """{copies, bytes, partial} for the settings line "Copies on this computer", or None only while the first
     count runs (the page shows "Counting…"); a count that fails reads as none. The walk runs on a thread
@@ -1699,6 +1721,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "diag_enabled": diag_enabled(root),  # the debug log switch (Settings > Report a problem)
         "diag": _diag_stats(root),
         "copies_disk": copies_disk(root),
+        "copies_possible": _copies_possible(root),  # ORCH-3405: no git = helpers work in the folder
         "folder": str(root),
         "share": share,
         "git_private": git_private,

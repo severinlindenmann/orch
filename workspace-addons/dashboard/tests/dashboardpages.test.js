@@ -261,6 +261,15 @@ test('Separate copies card: one plain row with a switch; when, cap, setup and th
   assert.deepEqual(choices.map(n => n.attrs['aria-checked']), [false, true]);
   assert.equal(all(details, n => n.tag === 'select')[0].value, '5');
   assert.match(text(details), /Needs saved earlier versions in this folder\./);
+  assert.equal(all(card, n => n.attrs?.['data-key'] === 'settings-copies-none').length, 0, 'no "no copies" line where copies work');
+  // ORCH-3405 (R1.3): a folder with no saved earlier versions says in one line where helpers work instead
+  for (const mode of ['together', 'off']) {
+    const none = vm.runInContext('copiesCard', c)({copies:mode, copies_possible:false});
+    const line = all(none, n => n.attrs?.['data-key'] === 'settings-copies-none');
+    assert.equal(line.length, 1, 'one line without git, switch ' + mode);
+    assert.equal(text(line[0]), 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.');
+    assert.doesNotMatch(text(none), /Needs saved earlier versions/);
+  }
   assert.match(text(details), /Get each working copy ready with/);
   // the setup field follows the page's one editing pattern: the value and Edit, then the field with Save / Cancel
   assert.match(text(details), /npm ci/);
