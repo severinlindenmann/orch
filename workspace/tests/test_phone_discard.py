@@ -98,6 +98,27 @@ def test_a_question_changed_after_it_was_sent_is_not_discarded(proj, run, conn):
     assert sum(m["type"] == "question" for m in conn.sent) == questions_before + 1  # sent to the phones again
 
 
+def test_a_question_edited_between_the_check_and_the_discard_is_not_discarded(proj, run, conn, monkeypatch):  # noqa: F811
+    """The digest is checked again under the ticket lock (the same as a plain answer)."""
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    real_discard = tickets.discard
+
+    def edit_then_discard(root, t, qid, *a, **kw):
+        def op(ticket):
+            ticket["questions"][0]["text"] = "Edited after the phone showed it?"
+            return ticket["questions"][0]
+
+        tickets.apply_op(root, t, op, by="agent:test")
+        return real_discard(root, t, qid, *a, **kw)
+
+    monkeypatch.setattr(tickets, "discard", edit_then_discard)
+    questions_before = sum(m["type"] == "question" for m in conn.sent)
+    _deliver(run, conn, tid, qmid, VECTORS["workspace"][0]["body"])
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] is None and q.get("taken_back") is None
+    assert sum(m["type"] == "question" for m in conn.sent) == questions_before + 1  # the new version goes out
+
+
 def test_the_sweep_still_closes_another_send_whose_first_close_failed(proj, run, conn):  # noqa: F811
     tid, qmid = _ticket_with_phone_question(run, conn)
     path = relay._asked_path(proj)

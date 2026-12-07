@@ -2741,15 +2741,22 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
 
 
 def discard_question(
-    root: Path, tid: str, qid: str, by: str, via: str | None = None, skip: str | None = None
+    root: Path,
+    tid: str,
+    qid: str,
+    by: str,
+    via: str | None = None,
+    skip: str | None = None,
+    expected_question_digest: str | None = None,
 ) -> tuple[dict, dict, bool]:
     """The one Discard (ORCH-3069, R4.3): `orch answer <ticket> q3 --discard` (and the dashboard through it)
     and a phone's Discard (ORCH-3336). The question reads "Taken back: Discarded by the person", the phones
     drop the card (`skip`: the send the phone answered), the helper is told. Returns (ticket, question,
-    changed)."""
+    changed). `expected_question_digest`: the question as the phone showed it, checked under the ticket
+    lock."""
     from orch import runs_live
 
-    t, q, changed = tickets.discard(root, tid, qid, by, via)
+    t, q, changed = tickets.discard(root, tid, qid, by, via, expected_question_digest)
     if skip:  # the close sweep leaves that one send alone; other sends of the question still close
         _set_asked(root, skip, phone_discarded=True)
     if changed:
@@ -2776,11 +2783,17 @@ def _apply_discard(root: Path, msg: dict, asked: dict) -> tuple[str, str | None]
         if q is None:
             raise Refused(f"Ticket {tid} has no question {qid}.")
         digest = asked.get("question_digest")
+        reply_to = str(msg.get("reply_to") or "")
         if not isinstance(digest, str) or not digest or tickets.question_digest(q) != digest:
             # the relay's one answer to that send is used up: the new version goes to the phones again
-            _ask_again(root, asked, str(msg.get("reply_to") or ""))
+            _ask_again(root, asked, reply_to)
             raise Refused(QUESTION_UNCHECKABLE)
-        discard_question(root, tid, qid, by, via, str(msg.get("reply_to") or ""))
+        try:  # the digest again under the ticket lock: an edit since the check is never discarded unseen
+            discard_question(root, tid, qid, by, via, reply_to, digest)
+        except Refused as e:
+            if str(e) == tickets.QUESTION_CHANGED.format(qid=qid):
+                _ask_again(root, asked, reply_to)
+            raise
     except Refused as e:
         return f"not applied to {tid}: {e}", None
     return f"discarded {qid} on {tid} (via {via})", tid

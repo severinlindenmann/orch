@@ -5245,13 +5245,21 @@ def refuse_if_taken_back(q: dict) -> None:
 
 
 def take_back(
-    root: Path, tid: str, qid: str, reason: str, by: str, via: str | None = None
+    root: Path,
+    tid: str,
+    qid: str,
+    reason: str,
+    by: str,
+    via: str | None = None,
+    expected_question_digest: str | None = None,
 ) -> tuple[dict, dict, bool]:
     """A helper takes back its own question that no longer matters. The question stays in the ticket, settled
     (`taken_back` {at, by, reason}; `answer` is "Taken back: <reason>", so every reader that lists open
     questions drops it), one history line, and a `waiting_on` that pointed at it clears.
     Returns (ticket, question, changed). changed is False when the same reason was given before (a no-op).
-    The phone message that removes the card hooks in here (G3b): it needs only tid and q["id"]."""
+    The phone message that removes the card hooks in here (G3b): it needs only tid and q["id"].
+    expected_question_digest: the question as the person was shown it (a phone's Discard, ORCH-3336); checked
+    under the ticket lock, the same as `answer`, so an edit in between is never settled unseen."""
     reason = " ".join(str(reason or "").split())
     if not reason:
         raise Refused('A reason is needed: orch ask <ticket> --take-back q3 "why it no longer matters".')
@@ -5268,6 +5276,10 @@ def take_back(
             refuse_if_taken_back(q)
         if q["answer"] is not None:
             raise Refused(f"{qid} is already answered, so it cannot be taken back.")
+        if expected_question_digest is not None and (
+            expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
+        ):
+            raise Refused(QUESTION_CHANGED.format(qid=qid))
         at = now()
         q["taken_back"] = {"at": at, "by": by, "reason": reason}
         q["answer"], q["answered_by"], q["via"] = TAKEN_BACK + reason, by, via or _env_via()
@@ -5283,9 +5295,17 @@ def take_back(
 
 
 DISCARDED = "Discarded by the person"
+QUESTION_CHANGED = "{qid} changed after it was shown. Look at the question again, then answer."
 
 
-def discard(root: Path, tid: str, qid: str, by: str, via: str | None = None) -> tuple[dict, dict, bool]:
+def discard(
+    root: Path,
+    tid: str,
+    qid: str,
+    by: str,
+    via: str | None = None,
+    expected_question_digest: str | None = None,
+) -> tuple[dict, dict, bool]:
     """ORCH-3069: the person settles an open question that no longer matters (answered another way, the work
     was done elsewhere) without the helper doing anything. The same settle as a helper's take-back: the
     question stays in the ticket as "Taken back: Discarded by the person", a wait on it clears, and the ticket
@@ -5296,7 +5316,7 @@ def discard(root: Path, tid: str, qid: str, by: str, via: str | None = None) -> 
             "Only the person discards a question. A helper takes back its own: "
             'orch ask <ticket> --take-back q3 "why it no longer matters".'
         )
-    return take_back(root, tid, qid, DISCARDED, by, via)
+    return take_back(root, tid, qid, DISCARDED, by, via, expected_question_digest)
 
 
 IN_CONVERSATION = "Answered in the conversation: "
@@ -5401,7 +5421,7 @@ def answer(
         if expected_question_digest is not None and (
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
-            raise Refused(f"{qid} changed after it was shown. Look at the question again, then answer.")
+            raise Refused(QUESTION_CHANGED.format(qid=qid))
         ans = text
         for opt in q["options"]:  # an option matches case-insensitively: store its spelling; else free text
             if opt.casefold() == ans.casefold():
