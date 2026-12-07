@@ -175,3 +175,15 @@ def test_addon_stop_without_the_key_stays_guarded(workspace, monkeypatch):
     monkeypatch.setattr(addons, "discover", lambda: {"review": {"checks_own_stop": False}})
     with pytest.raises(service_guard.Refused):
         service_guard.command(workspace, "review", "stop")
+
+
+@pytest.mark.parametrize("kind", ["remote", "helper"])
+def test_publish_stop_of_a_remote_app_is_not_a_service_change(workspace, monkeypatch, kind):
+    """ORCH-3356: `orch publish stop <app>` stops an app on the publish server, so a helper may run it while
+    helpers or remote sign-in are active here; an add-on's local stop stays guarded."""
+    busy(workspace, kind)
+    monkeypatch.setattr(addons, "active", lambda root: ["dashboard", "publish"])
+    monkeypatch.setattr(addons, "discover", lambda: {"dashboard": {"run": "orch_dashboard"}})
+    service_guard.command(workspace, "publish", "stop")  # no Refused
+    with pytest.raises(cli.Refused):
+        service_guard.command(workspace, "dashboard", "stop")
