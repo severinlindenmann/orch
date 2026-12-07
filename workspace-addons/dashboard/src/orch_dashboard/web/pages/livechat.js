@@ -128,15 +128,14 @@ function liveChatModel(t, me = '', sent = [], talk = null) {
     const text = said && !real ? liveChatCut(said.summary) : '';
     if (text || links.length || made) rows.push({w:'h', text, at, links, step:typeof c.id === 'string' ? c.id : ''});
   });
+  // ORCH-3274: an answered ask leaves one line at the time it was answered ("You answered: Keep · 14:55"); the open ones
+  // are pinned above the message box (live-layer.js liveAskFill)
+  const done = typeof livePinDone === 'function' ? livePinDone : typeof window === 'object' && window.livePinDone ? window.livePinDone
+    : typeof module === 'object' && module.exports && typeof require === 'function' ? require('./livepinned.js').livePinDone : null;
   for (const q of Array.isArray(t.questions) ? t.questions : []) {
-    if (!q || typeof q !== 'object' || q.answer == null) continue;  // the open one is the question card
-    if (Number.isFinite(liveChatTime(q.asked_at))) rows.push({w:'h', text:liveChatCut(q.text), at:q.asked_at, question:true});
-    const at = q.answered_at || q.at;
-    if (!Number.isFinite(liveChatTime(at))) continue;
-    const who = String(q.answered_by || '');
-    rows.push(/^human:/.test(who)
-      ? {w:'y', text:liveChatCut(q.answer), at, who:mine(who) ? '' : liveChatWho(who)}
-      : {w:'e', text:'Answered for you: ' + liveChatCut(q.answer), at});
+    if (!q || typeof q !== 'object' || q.answer == null) continue;
+    const line = done ? done(q, me) : null;
+    if (line) rows.push(line);
   }
   for (const e of Array.isArray(t.history) ? t.history : []) {
     if (!e || typeof e !== 'object' || !Number.isFinite(liveChatTime(e.at))) continue;
@@ -423,6 +422,8 @@ function liveChatRow(r, tid = '') {
   const stamp = typeof time === 'function' ? time(r.at) : '';
   if (r.talk && r.w === 'h' && (r.did || r.out || r.long || String(r.text).split('\n').length > LIVE_FOLD + 5)) return liveTalkRow(r, tid, stamp);
   if (r.w === 'e') return h('p', {className:'live-ev meta'}, h('span', {'aria-hidden':'true'}, '✓'), ' ' + r.text + (stamp ? ' · ' + stamp : ''));
+  if (r.w === 'd') return h('p', {className:'live-ev live-done meta', 'data-key':'live-done', title:r.ask || ''}, h('span', {'aria-hidden':'true'}, '✓'), ' ' + r.text + (stamp ? ' · ' + stamp : ''),
+    r.ask ? h('span', {className:'live-done-ask'}, ' — ' + r.ask) : null);
   // the step's results as small widgets (pages/results-feed.js); plain links only where no widget can be drawn
   const widgets = !!(r.step && tid && typeof resultsHost === 'function' && typeof window === 'object' && window.UI?.result);
   const links = widgets ? [] : (r.links || []).map(l => h('a', {className:'live-link', href:l.href, target:'_blank', rel:'noopener'}, l.label));
@@ -458,7 +459,7 @@ function liveChatFill(box) {
   const src = talk && !liveTalkReal(talk) ? 'summary' : '';
   const sigs = [src, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
-    r.old ? 'old' : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n')].join('\u0003') : ''].join('\u0001'))];
+    r.old ? 'old' : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;
@@ -504,10 +505,11 @@ function liveChatEnd(box) {
   if (!f || box.hidden) return;
   if (f.chat) box.scrollTop = box.scrollHeight;
   if (!f.pane || !pb || pb.scrollHeight <= pb.clientHeight) return;
-  // a waiting question is the newest thing in the pane: its orange card (or its line, when the card has no answers to
-  // show) starts the pane, whole, and the chat sits under it
-  const ask = pb.querySelector(':scope > :is([data-live-ask], [data-live-now][data-live-q]):not([hidden])');
-  pb.scrollTop = ask ? pb.scrollTop + ask.getBoundingClientRect().top - pb.getBoundingClientRect().top - parseFloat(getComputedStyle(pb).paddingTop || 0) : pb.scrollHeight;
+  // ORCH-3274: what waits for you is pinned above the message box, at the end: the pane follows its end; a stack taller
+  // than the pane starts with its newest ask, whole
+  const ask = pb.querySelector(':scope > [data-live-ask]:not([hidden])');
+  const top = ask ? pb.scrollTop + ask.getBoundingClientRect().top - pb.getBoundingClientRect().top - parseFloat(getComputedStyle(pb).paddingTop || 0) : 0;
+  pb.scrollTop = ask && ask.offsetHeight > pb.clientHeight ? top : pb.scrollHeight;
 }
 function liveChatFollow(box) {
   const pb = box.closest('.live-pb');
