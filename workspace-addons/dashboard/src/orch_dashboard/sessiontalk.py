@@ -104,6 +104,9 @@ def _step_out(s: dict, safe) -> dict:
         out["out"] = "\n".join(
             x if len(x) <= LINE else x[: LINE - 1] + "…" for x in safe(s["out"]).split("\n")
         )
+    n = s.get("note")
+    if isinstance(n, dict) and isinstance(n.get("kind"), str):
+        out["note"] = _note_out(n, safe)
     t = s.get("test")
     if isinstance(t, dict):
         out["test"] = {
@@ -112,6 +115,32 @@ def _step_out(s: dict, safe) -> dict:
             "names": [safe(n) for n in t.get("names") or []],
         }
     return out
+
+
+_NOTE_FIXED = {"kind", "sev", "what", "fixed", "ok", "new", "by"}  # a program's own words, never the helper's
+
+
+def _note_out(n: dict, safe) -> dict:
+    """A step's note (ORCH-3275: orch said no, a handover, a ticket changed, ...) with every text scrubbed.
+    The scrub runs on the whole text the note was taken from ("src"): when it hid anything there, the note's
+    own texts are left out too (a key cut away from its label would no longer look like a key)."""
+    src = n.get("src")
+    dirty = isinstance(src, str) and safe(src) != src
+
+    def clean(v, key=""):
+        if isinstance(v, str):
+            if dirty and key not in _NOTE_FIXED:
+                return "[hidden]"
+            return safe(v)
+        if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+            return v
+        if isinstance(v, list):
+            return [clean(x, key) for x in v[:20]]
+        if isinstance(v, dict):
+            return {str(k): clean(x, str(k)) for k, x in v.items() if k != "src"}
+        return None
+
+    return clean({k: v for k, v in n.items() if k != "src"})
 
 
 def _pick_steps(steps: list[dict]) -> tuple[list[dict], int]:
@@ -156,6 +185,10 @@ def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: se
         a = {"w": "h", "text": _cut(text), "at": turn.get("at"), "id": turn.get("id")}
         if len(text) > TEXT:
             a["long"] = True
+        if isinstance(turn.get("cost"), (int, float)) and turn["cost"] > 0:  # ORCH-3275: at list price
+            a["cost"] = round(float(turn["cost"]), 4)
+            if turn.get("model") in ("opus", "sonnet", "haiku", "fable"):
+                a["model"] = turn["model"]
     elif steps:
         a["at"] = steps[-1].get("end") or steps[-1].get("at")
         a["working"] = any(s.get("state") == "running" for s in steps)
