@@ -14,11 +14,12 @@ Each pass
      same title, tickets that wait on each other.
   2. RED (a failed nightly, a failed push run on the default branch) and MISSED (a nightly that did not run in
      26 hours, was cancelled, or started 2 or more hours after its usual time, ORCH-454): one top ticket per
-     red or missed workflow,
-     under the
+     red workflow, and one per CAUSE of missed nightlies (late, not run, cancelled, not finished; ORCH-3323:
+     the same 'nightly ran late' became a new ticket per workflow and night), under the
      role ticket, and a helper starts on it at once with high priority. Never a second ticket for one
      problem
-     while the first is open (a new red run is a line on it); a known problem can point at an existing
+     while the first is open (a new red run, or another nightly with the same cause, is a dated line on it,
+     and no helper starts for it); a known problem can point at an existing
      ticket
      (`--known <problem>=<ticket>`).
   3. JUDGEMENT (old or overlapping pull requests, re-runs, duplicates, a long cancelled streak, slow
@@ -51,7 +52,7 @@ BY = "agent:dev-expert"
 ROLE_SETTING = "github.dev_expert"
 REPO_SETTING = "github.dev_expert_repo"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
-PROBLEM_RE = re.compile(r"^(nightly|branch|missed)-[A-Za-z0-9 _.()/-]{1,100}$")
+PROBLEM_RE = re.compile(r"^(nightly|branch|missed|cause)-[A-Za-z0-9 _.()/-]{1,100}$")
 
 PR_STALE_H = 24  # a pull request open this long is a finding
 CANCEL_STREAK = 5  # this many cancelled push runs of one workflow in a row ...
@@ -65,6 +66,13 @@ NIGHTLY = "(nightly)"
 NIGHTLY_DUE_H = 26  # no scheduled run of a workflow for this long: the nightly did not run
 NIGHTLY_LATE_MIN = 120  # a nightly that started this much after its usual time of day ran late
 NIGHTLY_STUCK_H = 6  # a nightly still not finished this long after it was made
+# one ticket per cause of a missed nightly, for every workflow (ORCH-3323): title, done-when
+CAUSES = {
+    "late": ("Nightly runs start hours late on {where}", "The nightlies start on time again"),
+    "missing": ("Nightly runs did not run on {where}", "Every nightly runs again"),
+    "cancelled": ("Nightly runs were cancelled on {where}", "The nightlies run to the end again"),
+    "stuck": ("Nightly runs do not finish on {where}", "The nightlies finish again"),
+}
 # two scheduled runs of one workflow closer than this: it runs more than once a day (live-check is hourly),
 # so it is no nightly and has no usual time of day (ORCH-2468)
 NIGHTLY_MIN_GAP_H = 12
@@ -345,15 +353,18 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
         assert when is not None
         slot = min(_minute(ts(r.get("createdAt"))) for r in mine)  # type: ignore[arg-type]
         late = (_minute(when) - slot) % 1440
-        run_key, why = newest.get("databaseId"), None
+        run_key, why, cause = newest.get("databaseId"), None, None
         if hours(t - when) >= NIGHTLY_DUE_H:
-            run_key = f"missing-{t.strftime('%Y-%m-%d')}"
+            run_key, cause = f"missing-{t.strftime('%Y-%m-%d')}", "missing"
             why = f"no nightly run since {when.strftime('%d %b %H:%M')} UTC ({hours(t - when):.0f} h)"
         elif newest.get("status") == "completed" and newest.get("conclusion") in ("cancelled", "skipped"):
+            cause = "cancelled"
             why = f"the nightly run of {when.strftime('%d %b %H:%M')} UTC was {newest.get('conclusion')}"
         elif newest.get("status") != "completed" and hours(t - when) >= NIGHTLY_STUCK_H:
+            cause = "stuck"
             why = f"the nightly run of {when.strftime('%d %b %H:%M')} UTC is still not finished"
         elif len(mine) > 1 and late >= NIGHTLY_LATE_MIN:
+            cause = "late"
             why = (
                 f"the nightly run started {late // 60} h {late % 60:02d} min after its usual time "
                 f"({slot // 60:02d}:{slot % 60:02d} UTC)"
@@ -363,6 +374,7 @@ def missed_nightlies(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
                 {
                     "key": f"missed-{wf}",
                     "kind": "missed",
+                    "cause": cause,
                     "workflow": wf,
                     "run": run_key,
                     "url": (newest.get("url") or None) if run_key == newest.get("databaseId") else None,
@@ -670,10 +682,105 @@ def _open(root: Path, ref: str | None) -> bool:
     return bool(ref) and _status(root, ref) not in DONE | {None}
 
 
-def handle_red(root: Path, role_id: str, red: list[dict], st: dict, dry: bool) -> list[str]:
+def _start_top(root: Path, tid: str) -> str:
+    try:
+        runs.start(root, tid, BY, priority="high")
+        return "started"
+    except Exception as e:  # noqa: BLE001 - busy, paused or no agent: the ticket waits in line
+        return f"not started ({' '.join(str(e).split())[:120]})"
+
+
+def _cause_ticket(root: Path, mine: dict, cause: str, wf: str) -> dict | None:
+    """The entry of a cause's ticket. Before ORCH-3323 a missed nightly had a ticket per workflow
+    (`missed-<workflow>`): the open one of the same workflow is taken over for its cause once (another
+    workflow's may be about another cause)."""
+    ckey = f"cause-{cause}"
+    cur = mine.get(ckey) if isinstance(mine.get(ckey), dict) else None
+    if cur:
+        cur.setdefault("runs", {})
+        return cur
+    old = mine.get(f"missed-{wf}")
+    if isinstance(old, dict) and _open(root, old.get("ticket")):
+        mine.pop(f"missed-{wf}")
+        mine[ckey] = {"ticket": old["ticket"], "runs": {wf: old.get("run")}}
+        return mine[ckey]
+    return None
+
+
+def handle_missed(
+    root: Path, role_id: str, missed: list[dict], st: dict, t: datetime, dry: bool
+) -> list[str]:
+    """One ticket per cause of a missed nightly (ORCH-3323): while it is open, every nightly with that cause
+    adds a dated line to it and no helper starts; a helper starts only on a new cause's ticket. A cause whose
+    ticket was closed for this very run stays closed; a new run with that cause opens a new ticket."""
     done: list[str] = []
     mine = st.setdefault("red", {})
-    for r in red:
+    day = t.astimezone().strftime("%d %b")
+    where = st.get("branch") or "the main branch"
+    for r in missed:
+        cause, wf = r.get("cause") or "missing", r["workflow"]
+        ckey = f"cause-{cause}"
+        cur = _cause_ticket(root, mine, cause, wf)
+        if cur and cur.get("dry"):
+            done.append(f"would add a dated line for nightly {wf} to the new {cause} ticket")
+            continue
+        if cur and _open(root, cur.get("ticket")):
+            if cur["runs"].get(wf) != r["run"]:
+                if not dry:
+                    with contextlib.suppress(Refused, OSError):
+                        line = f"{day}: nightly {wf}: {r['why']}. {r.get('url') or ''}".strip()
+                        tickets.log(root, tickets.resolve(root, cur["ticket"]), line, BY)
+                    cur["runs"][wf] = r["run"]
+                done.append(
+                    f"added a dated line for nightly {wf} to {cur['ticket']} ({cause}, no new ticket)"
+                )
+            continue
+        if cur and cur["runs"].get(wf) == r["run"]:
+            continue  # its ticket was closed for this very run: a person decided
+        title_f, done_when = CAUSES.get(cause, CAUSES["missing"])
+        title = title_f.format(where=where)[:200]
+        if dry:
+            mine[ckey] = {"ticket": "(new)", "runs": {wf: r["run"]}, "dry": True}
+            done.append(f"would open and start a top ticket: {title}")
+            continue
+        note = (
+            f"Found by the Development expert: nightly {wf}: {r['why']}. {r.get('url') or ''} . One ticket "
+            "for this cause: every later nightly with it adds a dated line here, not a new ticket. Find out "
+            "why (GitHub delaying or dropping the schedule, a burst of runs that left no machine, a start "
+            "script that is not allowed, a cancel), fix it or start the runs by hand once fewer than "
+            f"{cibusy.LIMIT} jobs wait for a machine (orch github ci-waiting), and write the reason here."
+        )
+        try:
+            new = tickets.create(
+                root, title, BY, parent=role_id, fields={"note": note[:2000], "done_when": done_when}
+            )
+        except Refused as e:
+            done.append(f"could not open a ticket for {ckey}: {e}")
+            continue
+        tid = new["id"]
+        if r.get("url"):
+            with contextlib.suppress(Refused, OSError, ValueError):
+                tickets.ref_add(root, tid, r["url"], BY, title=f"Nightly {wf} run {r['run']}")
+        started = _start_top(root, tid)
+        # the runs the closed ticket already had stay known: they open no further ticket
+        mine[ckey] = {
+            "ticket": new.get("key") or tid,
+            "runs": {**((cur or {}).get("runs") or {}), wf: r["run"]},
+        }
+        done.append(f"opened top ticket {new.get('key') or tid} ({title}), helper {started}")
+    if dry:
+        for k in [k for k, v in mine.items() if isinstance(v, dict) and v.get("dry")]:
+            mine.pop(k)
+    return done
+
+
+def handle_red(
+    root: Path, role_id: str, red: list[dict], st: dict, dry: bool, t: datetime | None = None
+) -> list[str]:
+    t = t or datetime.now(UTC)
+    done = handle_missed(root, role_id, [r for r in red if r["kind"] == "missed"], st, t, dry)
+    mine = st.setdefault("red", {})
+    for r in (x for x in red if x["kind"] != "missed"):
         cur = mine.get(r["key"]) if isinstance(mine.get(r["key"]), dict) else None
         jobs = ", ".join(r.get("jobs") or []) or "see the run"
         new_jobs = set(r.get("jobs") or []) - set(cur.get("jobs") or []) if cur and cur.get("jobs") else set()
@@ -683,10 +790,7 @@ def handle_red(root: Path, role_id: str, red: list[dict], st: dict, dry: bool) -
                     with contextlib.suppress(Refused, OSError):
                         tid = tickets.resolve(root, cur["ticket"])
                         line = (
-                            f"Again: {r['why']}. {r.get('url') or ''}".strip()
-                            if r["kind"] == "missed"
-                            else f"New red {r['workflow']} {r['kind']} run {r['run']} (failed: {jobs}): "
-                            f"{r['url']}"
+                            f"New red {r['workflow']} {r['kind']} run {r['run']} (failed: {jobs}): {r['url']}"
                         )
                         tickets.log(root, tid, line, BY)
                     cur["run"] = r["run"]
@@ -695,25 +799,15 @@ def handle_red(root: Path, role_id: str, red: list[dict], st: dict, dry: bool) -
         if cur and not new_jobs and cur.get("run") == r["run"]:
             continue  # its ticket was closed for this very run: a person decided
         where = st.get("branch") or "the main branch"
-        if r["kind"] == "missed":
-            title = f"Nightly {r['workflow']} run did not run on {where}"[:200]
-            note = (
-                f"Found by the Development expert: {r['why']}. {r.get('url') or ''} . Find out why "
-                "(a burst of runs that left no machine, GitHub dropping the schedule, a cancel), start the "
-                f"run by hand once fewer than {cibusy.LIMIT} jobs wait for a machine (orch github "
-                "ci-waiting), and write the reason here."
-            )
-            done_when = f"The {r['workflow']} nightly ran to the end on time"
-        else:
-            what = "Nightly" if r["kind"] == "nightly" else "Branch"
-            title = f"{what} {r['workflow']} run is red on {where}"[:200]
-            note = (
-                f"Found by the Development expert. Run {r['run']} of workflow {r['workflow']} "
-                f"({r['kind']}, started {r['at']}) failed in: {jobs}. {r['url']} . Top priority: find the "
-                "cause, fix it through a pull request (or a re-run when it is a flake, and name it), and "
-                "write the failed job's reason here."
-            )
-            done_when = f"The next {r['workflow']} {r['kind']} run is green"
+        what = "Nightly" if r["kind"] == "nightly" else "Branch"
+        title = f"{what} {r['workflow']} run is red on {where}"[:200]
+        note = (
+            f"Found by the Development expert. Run {r['run']} of workflow {r['workflow']} "
+            f"({r['kind']}, started {r['at']}) failed in: {jobs}. {r['url']} . Top priority: find the "
+            "cause, fix it through a pull request (or a re-run when it is a flake, and name it), and "
+            "write the failed job's reason here."
+        )
+        done_when = f"The next {r['workflow']} {r['kind']} run is green"
         if dry:
             done.append(f"would open and start a top ticket: {title}")
             continue
@@ -728,11 +822,7 @@ def handle_red(root: Path, role_id: str, red: list[dict], st: dict, dry: bool) -
         if r.get("url"):
             with contextlib.suppress(Refused, OSError, ValueError):
                 tickets.ref_add(root, tid, r["url"], BY, title=f"Red run {r['run']}")
-        try:
-            runs.start(root, tid, BY, priority="high")
-            started = "started"
-        except Exception as e:  # noqa: BLE001 - busy, paused or no agent: the ticket waits in line
-            started = f"not started ({' '.join(str(e).split())[:120]})"
+        started = _start_top(root, tid)
         mine[r["key"]] = {"ticket": t.get("key") or tid, "run": r["run"], "jobs": r.get("jobs") or []}
         done.append(f"opened top ticket {t.get('key') or tid} ({title}), helper {started}")
     return done
@@ -869,7 +959,7 @@ def run(
     s = survey(gh or GitHub(name), _rows(root), _live(root), t)
     st["branch"] = s["branch"]
     lines = judgement(s)
-    changed = handle_red(root, role_id, s["red"] + s["missed"], st, dry_run)
+    changed = handle_red(root, role_id, s["red"] + s["missed"], st, dry_run, t)
     changed += handle_review(root, role_key, lines, st, t, dry_run)
     fp = stable_fp([f"{r['key']}{r['run']}" for r in s["red"] + s["missed"]] + lines)
     last = ts(st.get("last_note"))
