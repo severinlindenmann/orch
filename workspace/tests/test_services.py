@@ -31,6 +31,9 @@ if cmd == "start":
     print(json.dumps({"running": True, "pid": int(os.environ["TEST_ALIVE_PID"]), "url": "http://127.0.0.1:18420",
                       **over}))
 elif cmd == "stop":
+    if Path(os.environ["ORCH_ROOT"], "stuck.txt").exists():  # a stop Windows refused (ORCH-3361)
+        print(json.dumps({"stopped": False, "error": "The service could not be stopped. Try again."}))
+        sys.exit(1)
     was = f.exists()
     f.unlink(missing_ok=True)
     print(json.dumps({"stopped": was}))
@@ -138,6 +141,38 @@ def test_stop_inside_a_workspace_stops_that_one(svc, proj, run, tmp_path, monkey
     assert code == 0 and f"Stopped in {proj.name}: hello" in out
     assert not (proj / "svc.txt").exists() and (ws2 / "svc.txt").exists()
     assert [w["name"] for w in services.status()] == ["other"]
+
+
+def test_a_failed_stop_says_so_and_keeps_the_record(svc, proj, run):
+    """ORCH-3361: the add-on still runs (its stop was refused): orch stop must not say "nothing was running"
+    nor forget it, so orch status still shows it and the next orch stop tries again."""
+    run("start")
+    (proj / "stuck.txt").write_text("x", encoding="utf-8")
+    code, out, _ = run("stop")
+    assert code == 1
+    assert "nothing was running" not in out
+    assert f"Could not stop hello in {proj.name}: The service could not be stopped. Try again." in out
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    code, out, _ = run("stop", "--json")
+    assert code == 1
+    assert json.loads(out)[0]["addons"] == [
+        {
+            "addon": "hello",
+            "stopped": False,
+            "error": "The service could not be stopped. Try again.",
+        }
+    ]
+    (proj / "stuck.txt").unlink()
+    code, out, _ = run("stop")
+    assert code == 0 and f"Stopped in {proj.name}: hello" in out
+    assert services.status() == []
+
+
+def test_a_restart_whose_stop_failed_says_so_and_exits_1(svc, proj, run):
+    run("start")
+    (proj / "stuck.txt").write_text("x", encoding="utf-8")
+    code, out, _ = run("restart")
+    assert code == 1 and f"Could not stop hello in {proj.name}:" in out
 
 
 def test_stop_by_name_path_and_all(svc, proj, run, tmp_path, monkeypatch):

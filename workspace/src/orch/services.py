@@ -484,6 +484,7 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     orphans: list[str] = []
     _retire(root, orphans)
     rows = [{"addon": n, "stopped": True} for n in orphans if only is None or n in only]
+    failed: set[str] = set()
     for name, m in _services(root).items():
         if only is not None and name not in only:
             continue
@@ -491,11 +492,21 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
         row = {"addon": name, "stopped": bool(res.get("stopped"))}
         if "error" in res:
             row["error"] = _printable(res["error"])
+            if not row["stopped"]:
+                failed.add(
+                    name
+                )  # it may still run: its record stays for status and the next stop (ORCH-3361)
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
         rows.append(row)
     _save(
-        [e for e in running() if e["workspace"] != str(root) or (only is not None and e["addon"] not in only)]
+        [
+            e
+            for e in running()
+            if e["workspace"] != str(root)
+            or (only is not None and e["addon"] not in only)
+            or e["addon"] in failed
+        ]
     )
     return rows
 
