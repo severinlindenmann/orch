@@ -82,7 +82,7 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
       // an end date for maria (the 28th of next month), then back to No end: it leaves the list again
       const pickEnd = async who => {
         await f.locator(`[aria-label='End for ${who}']`).selectOption('pick');
-        const dlg = f.locator('dialog[open]');
+        const dlg = f.locator('dialog[open]:not(.ui-closing)');  // the last calendar may still be closing
         await dlg.waitFor({ timeout: T });
         await dlg.getByRole('button', { name: 'Next month' }).click();
         await dlg.locator('button[aria-label^="28 "]').first().click();

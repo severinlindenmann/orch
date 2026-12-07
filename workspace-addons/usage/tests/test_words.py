@@ -1,6 +1,9 @@
 """Small words found in the clean e2e of Usage (ORCH-931): ordinals, help lines, plain refusals, the On/Off label."""
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -147,3 +150,45 @@ def test_change_rules_sends_every_change_with_one_save():
         "act('switcher'",
     ):
         assert words in js
+
+
+def test_a_saved_left_or_reset_end_is_never_sent_again():
+    """Codex review of ORCH-83: "Left now" and "at its next reset" never read back as typed (the balance counts down,
+    the reset becomes a date). After a Save the ones the dashboard counts as saved are dropped, so a second Save does
+    not start the balance's count again (that would give back what was spent). An explicit $0 a day stays $0."""
+    js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
+    assert "drop: [id, 'left'], value: v" in js and "drop: [id, 'end']" in js
+    assert "dropSaved(list, refused ? refused.index : Number.isInteger(a.saved) ? a.saved : null);" in js
+    assert js.index("dropSaved(list, refused") < js.index(
+        "pruneEdits();\n    const left = computeChanges().list;"
+    )
+    assert "o.end === 'reset' ? !!a.ends_local" in js  # an older dashboard: an end is set now
+    assert "d = money ? (c.day_dollars ?? 10) : 0;" in js and "c.day_dollars || 10" not in js
+
+
+def _limit_pairs(bl, cl):
+    """Run the page's own limitPairs() in node on two lists of limits; the periods of each pair."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
+    start = js.index("  function limitPairs(")
+    body = js[start : js.index("\n  function accChanges(", start)]
+    code = body + "\nconst a = JSON.parse(process.argv[1]), b = JSON.parse(process.argv[2]);\n"
+    code += (
+        "console.log(JSON.stringify(limitPairs(a, b).map(([x, y, i]) => [x && x.period, y && y.period, i])));"
+    )
+    out = subprocess.run(
+        [node, "-e", code, json.dumps(bl), json.dumps(cl)], capture_output=True, text=True, check=True
+    )
+    return json.loads(out.stdout)
+
+
+def test_limits_are_compared_by_period_not_place():
+    """Codex review of ORCH-83: the server keeps limits sorted by period. A 5-hour limit added next to a weekly one
+    comes back first after the Save: it must pair with itself (no change left), never show as two period swaps."""
+    week, five = {"period": "week", "value": "90"}, {"period": "5h", "value": "95"}
+    assert _limit_pairs([five, week], [week, five]) == [["week", "week", 0], ["5h", "5h", 1]]
+    assert _limit_pairs([week], [week, five]) == [["week", "week", 0], [None, "5h", 1]]  # added
+    assert _limit_pairs([week], [five]) == [["week", "5h", 0]]  # its period changed in the form
+    assert _limit_pairs([five, week], [week]) == [["week", "week", 0], ["5h", None, -1]]  # removed
