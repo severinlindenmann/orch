@@ -10,7 +10,20 @@ from orch import tickets
 
 @pytest.mark.parametrize(
     "word",
-    ["Working", "working", "WORKING", "Backlog", "backlog", "Ready", "To do", "to do", "Waiting", "Review", "Done", "Dropped"],
+    [
+        "Working",
+        "working",
+        "WORKING",
+        "Backlog",
+        "backlog",
+        "Ready",
+        "To do",
+        "to do",
+        "Waiting",
+        "Review",
+        "Done",
+        "Dropped",
+    ],
 )
 def test_status_accepts_shown_names(proj, run, new_ticket, word):
     tid = new_ticket("A")
