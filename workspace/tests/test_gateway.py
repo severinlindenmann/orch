@@ -578,3 +578,93 @@ def test_allowed_models_are_kept_and_a_pick_outside_them_is_refused():
     with pytest.raises(Refused, match="not one of its allowed models"):
         gateway.value(BASE, TOKEN, {**picks, "sonnet": "system.ai.claude-sonnet-5-5"}, HEADERS, allowed)
     assert gateway.parse(gateway.value(BASE, TOKEN, picks))["allowed"] == []  # none kept: every model
+
+
+# ---- a service principal signs in with OAuth (ALTY-59) ---------------------------------------------------
+
+CLIENT = ("4f1c0e2a-1111-2222-3333-444455556666", "dose" + "a1b2c3d4" * 4)  # made up
+FRESH = "eyJ" + "fresh0token" * 4  # made up
+
+
+def _sp_opener(routes: dict, seen: list):
+    """_opener that also remembers each request's method and body (the OAuth sign-in is a form POST)."""
+    inner = _opener(routes, seen)
+
+    def open_(req, timeout=None):
+        try:
+            return inner(req, timeout)
+        finally:
+            seen[-1].update(method=req.get_method(), body=(req.data or b"").decode())
+
+    return open_
+
+
+def _sp_cfg(models=MODELS):
+    return gateway.parse(gateway.value(BASE, None, models, HEADERS, client=CLIENT))
+
+
+def test_the_key_can_hold_a_service_principal_instead_of_a_token():
+    cfg = _sp_cfg()
+    assert cfg["token"] is None and (cfg["client_id"], cfg["client_secret"]) == CLIENT
+    assert "token" not in json.loads(gateway.value(BASE, None, MODELS, client=CLIENT))
+    assert gateway.is_gateway(gateway.value(BASE, None, MODELS, client=CLIENT))
+    with pytest.raises(Refused, match="no usable token"):  # a client id alone is not enough
+        gateway.parse(json.dumps({"url": BASE, "client_id": CLIENT[0], "models": MODELS}))
+    assert "client_id" not in _cfg(BASE)  # a token key stays as it was
+
+
+def test_a_service_principal_signs_in_with_client_credentials_before_each_use():
+    import base64
+    import urllib.parse
+
+    seen: list = []
+    op = _sp_opener(
+        {
+            "/oidc/v1/token": {"access_token": FRESH, "token_type": "Bearer", "expires_in": 3600},
+            "/ai-gateway/anthropic/v1/messages": {"type": "message"},
+        },
+        seen,
+    )
+    cfg = gateway.signed_in(_sp_cfg(), opener=op)
+    assert cfg["token"] == FRESH
+    sign_in = seen[0]
+    assert sign_in["path"] == "/oidc/v1/token" and sign_in["method"] == "POST"
+    assert urllib.parse.parse_qs(sign_in["body"]) == {
+        "grant_type": ["client_credentials"],
+        "scope": ["all-apis"],
+    }
+    basic = base64.b64encode(f"{CLIENT[0]}:{CLIENT[1]}".encode()).decode()
+    assert sign_in["headers"]["authorization"] == "Basic " + basic
+    assert gateway.signed_in(_cfg(BASE), opener=op)["token"] == TOKEN  # a token key: no sign-in
+    assert len(seen) == 1
+
+    seen.clear()
+    r = gateway.check(_sp_cfg(), opener=op)  # the check signs in, then sends the message with the fresh token
+    assert r["ok"] is True
+    assert [s["path"] for s in seen] == ["/oidc/v1/token", "/ai-gateway/anthropic/v1/messages"]
+    assert seen[1]["headers"]["authorization"] == "Bearer " + FRESH
+
+
+def test_the_helper_gets_the_fresh_token_never_the_client_secret():
+    from orch import adapters
+
+    s = gateway.spec(adapters.load("claude"))
+    op = _sp_opener({"/oidc/v1/token": {"access_token": FRESH}}, [])
+    env = gateway.helper_env(s, gateway.signed_in(_sp_cfg(), opener=op), {"PATH": "/bin"})
+    assert env["ANTHROPIC_AUTH_TOKEN"] == FRESH
+    assert not [k for k, v in env.items() if CLIENT[1] in v or CLIENT[0] in v]
+
+
+def test_a_refused_sign_in_says_what_to_do_and_never_shows_the_secret():
+    body = {"error": "invalid_client", "error_description": f"Client authentication failed for {CLIENT[1]}"}
+    op = _sp_opener({"/oidc/v1/token": (401, body)}, [])
+    r = gateway.check(_sp_cfg(), opener=op)
+    assert r["ok"] is False and r["status"] is None
+    assert "refused the service principal's sign-in (401): Client authentication failed" in r["fact"]
+    assert "client id and secret" in r["next"]
+    assert CLIENT[1] not in json.dumps(r)
+    with pytest.raises(Refused, match="refused the service principal's sign-in") as e:
+        gateway.signed_in(_sp_cfg(), opener=op)
+    assert CLIENT[1] not in str(e.value)
+    r = gateway.check(_sp_cfg(), opener=_sp_opener({"/oidc/v1/token": {"token_type": "Bearer"}}, []))
+    assert "answered the sign-in without a token" in r["fact"]

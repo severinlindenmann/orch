@@ -68,6 +68,7 @@ Only a person sets it up: the token goes into the workspace's key store, never o
 chat. Ask them to run it (they paste the token when asked), or to use the Usage page:
 
     orch usage gateway "Databricks EU" --url https://adb-123.azuredatabricks.net   # asks for the token, hidden
+    orch usage gateway "Databricks EU" --client-id <id>   # a service principal instead: asks for its secret, hidden
     orch usage check                               # does each gateway answer (one tiny message)
     orch usage gateway "Databricks EU" --models    # the models the gateway lists (picked and not allowed marked)
     orch usage gateway "Databricks EU" --opus <name> --allow <name> <name>   # pick models; only these may be used
@@ -75,7 +76,8 @@ chat. Ask them to run it (they paste the token when asked), or to use the Usage 
 It is then an account like the others (order, kinds of work, limits, on/off); a start Usage picks it for runs one
 step at a time through the gateway and its spend counts here. Model names come from the gateway's own list
 (Databricks: `system.ai.<model>`); helpers get only the picked Opus, Sonnet and Haiku, and a pick outside
-`--allow` is refused (`--allow all` lifts it). On the Usage page: the card's Models button.
+`--allow` is refused (`--allow all` lifts it). On the Usage page: the card's Models button. A service principal
+signs in (OAuth) before each step; the helper gets only that short-lived token, never the secret.
 
 **What is left on an API credit** (in dollars; the person reads it at the provider and tells you; never a key).
 Write amounts without $ or in single quotes: in a shell an unquoted $74 turns into 4.

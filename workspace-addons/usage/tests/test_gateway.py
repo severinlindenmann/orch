@@ -2,6 +2,7 @@
 command line, never in accounts.json), picked like any other account (order, kinds of work, limits), and checked
 with one tiny message. Against a local stand-in that answers like the Databricks AI Gateway."""
 
+import base64
 import io
 import json
 import threading
@@ -14,6 +15,11 @@ from orch_usage import gateway, routing, store
 
 TOKEN = "dapi" + "0123456789abcdef" * 2  # the shape of a Databricks token; made up
 ENDPOINTS = ["gw-sonnet-4-5", "gw-haiku-4-5", "gw-opus-4-5", "gw-opus-4"]
+CLIENT_ID, SECRET = (
+    "4f1c0e2a-1111-2222-3333-444455556666",
+    "dose" + "a1b2c3d4" * 4,
+)  # a service principal; made up
+BASIC = base64.b64encode(f"{CLIENT_ID}:{SECRET}".encode()).decode()
 
 
 class StandIn:
@@ -38,7 +44,18 @@ class StandIn:
                 self._send(200, {"endpoints": [{"name": n} for n in ENDPOINTS]})
 
             def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if self.path == "/oidc/v1/token":  # a service principal's OAuth sign-in (ALTY-59)
+                    outer.seen.append(("POST", self.path, None))
+                    if self.headers.get("Authorization") != "Basic " + BASIC:
+                        return self._send(
+                            401,
+                            {"error": "invalid_client", "error_description": "Client authentication failed"},
+                        )
+                    return self._send(
+                        200, {"access_token": TOKEN, "token_type": "Bearer", "expires_in": 3600}
+                    )
+                body = json.loads(raw or b"{}")
                 outer.seen.append(("POST", self.path, body.get("model")))
                 if not self._ok():
                     return self._send(401, {})
@@ -448,3 +465,57 @@ def test_the_gateway_card_and_form_never_write_null():
         part = js[js.index(start) : js.index(end)]
         assert "].filter(Boolean)" in part, start
     assert "'Models'" in js and "data-model" in js and "allowed: listed.filter(" in js
+
+
+# ---- a service principal instead of a token (ALTY-59) -----------------------------------------------------
+
+
+def test_a_service_principal_is_set_up_with_its_secret_on_stdin_and_signs_in_each_time(
+    setup, cli, ws, standin
+):
+    from orch import gateway as core
+
+    code, out, err = setup("Databricks SP", SECRET, "--client-id", CLIENT_ID)
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["added"] is True and data["check"]["ok"] is True
+    cfg = core.read(ws, data["account"]["gateway"]["keyname"])
+    assert cfg["token"] is None and (cfg["client_id"], cfg["client_secret"]) == (CLIENT_ID, SECRET)
+    assert cfg["models"]["opus"] == "gw-opus-4-5"  # the model list was read with the signed-in token
+    # it signed in for the model list and again for the check; the secret is never printed or kept by Usage
+    assert [s[1] for s in standin.seen].count("/oidc/v1/token") == 2
+    assert SECRET not in out + err and TOKEN not in out + err
+    for p in store.usage_dir(ws).iterdir():
+        if p.is_file():
+            assert SECRET not in p.read_text(encoding="utf-8", errors="replace"), p
+
+    # set again without a secret: the service principal is kept; the check signs in once more
+    again = cli("gateway", "Databricks SP", "--haiku", "gw-haiku-4-5", "--json")
+    assert again[0] == 0, again[2]
+    assert core.read(ws, data["account"]["gateway"]["keyname"])["client_id"] == CLIENT_ID
+    code, out, _ = cli("check", "--json")
+    assert code == 0 and json.loads(out)["checks"][0]["ok"] is True
+
+
+def test_a_wrong_client_secret_says_so_in_the_gateways_words(setup, ws, standin):
+    code, out, err = setup("Databricks SP", "dose" + "0" * 32, "--client-id", CLIENT_ID)
+    assert code == 2
+    said = out + err
+    assert "refused the service principal's sign-in (401): Client authentication failed" in said
+    assert "client id and secret" in said and "dose" not in said
+    assert not store.load(ws)["accounts"]
+
+
+def test_a_token_replaces_a_service_principal_and_back(setup, cli, ws, standin):
+    from orch import gateway as core
+
+    code, out, err = setup("Databricks EU", SECRET, "--client-id", CLIENT_ID)
+    assert code == 0, err
+    name = json.loads(out)["account"]["gateway"]["keyname"]
+    code, _, err = setup("Databricks EU", TOKEN)
+    assert code == 0, err
+    cfg = core.read(ws, name)
+    assert cfg["token"] == TOKEN and "client_id" not in cfg
+    code, _, err = setup("Databricks EU", SECRET, "--client-id", CLIENT_ID)
+    assert code == 0, err
+    assert core.read(ws, name)["client_id"] == CLIENT_ID

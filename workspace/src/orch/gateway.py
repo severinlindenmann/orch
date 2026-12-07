@@ -4,6 +4,7 @@ of the workspace, a log or the run record:
 
     {"url": "https://<host>/ai-gateway/anthropic",     the Anthropic-compatible base (POST <url>/v1/messages)
      "token": "<the gateway's token>",                    sent as `Authorization: Bearer`
+     "client_id": "...", "client_secret": "...",          or instead: a service principal (ALTY-59)
      "models": {"opus": "<gateway model name>", ...},    the gateway's names for opus, sonnet and haiku
      "allowed": ["<gateway model name>", ...],            optional: the only models it may pick (ALTY-59)
      "headers": {"x-...": "..."}}                         optional plain headers the gateway asks for
@@ -17,6 +18,10 @@ The gateway's spend: the tokens of each model in the turn's result line, at orch
 gateway that bills at the model maker's price list, like Databricks, costs the same). When the result line
 has no tokens per model, the dollars the tool reports.
 
+A service principal signs in with OAuth (client credentials, Databricks `POST <host>/oidc/v1/token`) right
+before each turn, check and model list (signed_in()): the helper gets only that short-lived token (Databricks:
+one hour), never the client secret.
+
 `check()` sends one tiny message (1 output token) to see that the address, the token and a model answer. It
 never prints or returns the token; of the gateway's answer to a refused message only its own short reason is
 shown (trimmed, anything that looks like a token taken out).
@@ -28,6 +33,7 @@ only when that cannot be read the workspace's serving endpoints.
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import re
@@ -85,13 +91,9 @@ def parse(value: object) -> dict:
     if not isinstance(d, dict):
         raise Refused("The gateway key is not a JSON object. Set the gateway up again.")
     url = check_url(d.get("url"))
-    token = d.get("token")
-    if (
-        not isinstance(token, str)
-        or not token.strip()
-        or len(token) > TOKEN_MAX
-        or any(c in token for c in "\r\n\0")
-    ):
+    token = _secret(d.get("token"))
+    client_id, client_secret = _secret(d.get("client_id")), _secret(d.get("client_secret"))
+    if not token and not (client_id and client_secret):
         raise Refused("The gateway key has no usable token. Set the gateway up again.")
     raw = d.get("models") if isinstance(d.get("models"), dict) else {}
     models = {k: v for k, v in raw.items() if k in MODELS and isinstance(v, str) and MODEL_RE.match(v)}
@@ -114,7 +116,17 @@ def parse(value: object) -> dict:
         and isinstance(v, str)
         and HEADER_VALUE_RE.match(v)
     }
-    return {"url": url, "token": token.strip(), "models": models, "allowed": allowed, "headers": headers}
+    out = {"url": url, "token": token, "models": models, "allowed": allowed, "headers": headers}
+    if not token:
+        out.update(client_id=client_id, client_secret=client_secret)
+    return out
+
+
+def _secret(v: object) -> str | None:
+    """A token, client id or client secret: one short line, else None."""
+    if not isinstance(v, str) or not v.strip() or len(v) > TOKEN_MAX or any(c in v for c in "\r\n\0"):
+        return None
+    return v.strip()
 
 
 def is_gateway(value: object) -> bool:
@@ -126,13 +138,19 @@ def is_gateway(value: object) -> bool:
 
 
 def value(
-    url: str, token: str, models: dict, headers: dict | None = None, allowed: list | None = None
+    url: str,
+    token: str | None,
+    models: dict,
+    headers: dict | None = None,
+    allowed: list | None = None,
+    client: tuple[str, str] | None = None,
 ) -> str:
-    """The json text to keep in the key store (checked like a read)."""
+    """The json text to keep in the key store (checked like a read). `client`: (client id, client secret) of a
+    service principal, kept instead of a token."""
     text = json.dumps(
         {
             "url": url,
-            "token": token,
+            **({"client_id": client[0], "client_secret": client[1]} if client else {"token": token}),
             "models": models,
             **({"allowed": list(allowed)} if allowed else {}),
             **({"headers": headers} if headers else {}),
@@ -235,6 +253,59 @@ def models(
     """The gateway's names for orch's models: per family the newest it lists (list_models). {} when the list
     cannot be read (the person then names them)."""
     return newest(list_models(base_url, token, headers, timeout, opener))
+
+
+def _sign_in(cfg: dict, timeout: float, opener) -> tuple[str | None, str, str]:
+    """(token, fact, next) of one OAuth sign-in of the key's service principal: client credentials at the
+    workspace's token address (Databricks `POST <host>/oidc/v1/token`, scope all-apis). The token or None with
+    plain words; never the client secret."""
+    p = urllib.parse.urlsplit(cfg["url"])
+    host = p.hostname or "the gateway"
+    req = urllib.request.Request(
+        urllib.parse.urlunsplit((p.scheme, p.netloc, "/oidc/v1/token", "", "")),
+        data=urllib.parse.urlencode({"grant_type": "client_credentials", "scope": "all-apis"}).encode(),
+        method="POST",
+    )
+    basic = base64.b64encode(f"{cfg['client_id']}:{cfg['client_secret']}".encode()).decode()
+    req.add_header("Authorization", "Basic " + basic)
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    again = (
+        "Check the service principal's client id and secret (or make a new secret), "
+        "then set the gateway up again."
+    )
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=timeout) as r:
+            data = json.loads(r.read(64 * 1024) or b"{}")
+    except urllib.error.HTTPError as e:
+        why = reason(e, cfg["client_secret"])
+        return (
+            None,
+            f"{host} refused the service principal's sign-in ({e.code}){': ' + why if why else ''}.",
+            again,
+        )
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        why = getattr(e, "reason", e)
+        why = type(why).__name__ if not isinstance(why, str) else why
+        return (
+            None,
+            f"{host} could not be reached to sign in ({str(why)[:80]}).",
+            "Check the workspace address and this computer's internet connection.",
+        )
+    token = _secret(data.get("access_token")) if isinstance(data, dict) else None
+    if not token:
+        return None, f"{host} answered the sign-in without a token.", again
+    return token, "", ""
+
+
+def signed_in(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
+    """The key with a token to send: its own, or for a service principal a fresh one from its OAuth sign-in
+    (right before each turn, check and model list). Refused in plain words, never with the secret."""
+    if cfg.get("token"):
+        return cfg
+    token, fact, nxt = _sign_in(cfg, timeout, opener)
+    if not token:
+        raise Refused(f"{fact} {nxt}")
+    return {**cfg, "token": token}
 
 
 def tools(root: Path | None = None) -> list[str]:
@@ -386,6 +457,8 @@ def reason(e: urllib.error.HTTPError, token: str = "") -> str:
     msg = d.get("message") if isinstance(d, dict) else None
     if not isinstance(msg, str) and isinstance(d, dict) and isinstance(d.get("error"), dict):
         msg = d["error"].get("message")
+    if not isinstance(msg, str) and isinstance(d, dict):  # OAuth: {"error", "error_description"}
+        msg = d.get("error_description")
     if not isinstance(msg, str):
         return ""
     if token:
@@ -403,6 +476,11 @@ def check(cfg: dict, timeout: float = TIMEOUT, opener=None) -> dict:
     """Send one tiny message through the gateway. {"ok", "fact", "next", "model", "status"}: plain words and
     the gateway's own short reason (reason()), never the token or the gateway's raw answer."""
     fam, model = _test_model(cfg)
+    if not cfg.get("token"):
+        token, fact, nxt = _sign_in(cfg, timeout, opener)
+        if not token:
+            return {"ok": False, "model": fam, "status": None, "fact": fact, "next": nxt}
+        cfg = {**cfg, "token": token}
     body = json.dumps(
         {"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]}
     ).encode()

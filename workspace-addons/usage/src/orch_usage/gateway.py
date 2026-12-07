@@ -120,17 +120,60 @@ def _core_refused():
     return Refused
 
 
-def save_key(root: Path, name: str, url: str, token: str, models: dict, allowed: list | None = None) -> None:
-    """The address, token, model names and allowed models into the workspace's key store (one json key).
-    Never printed."""
+NO_TOKEN = (
+    "Give the gateway's token (a Databricks personal access token), or sign in as a service principal: "
+    "--client-id <id> with its secret."
+)
+
+
+def sign_in(token: str | None, client_id: str | None, old: dict | None = None) -> dict:
+    """How the gateway signs in, to keep: {"token": ...} or {"client": (client id, client secret)} of a
+    service principal (ALTY-59). Its secret comes where the token would (stdin or typed). A new token or client
+    id replaces the kept sign-in; nothing given keeps it."""
+    old = old or {}
+    token, client_id = (token or "").strip() or None, (client_id or "").strip() or None
+    if client_id:
+        secret = token or (old.get("client_secret") if old.get("client_id") == client_id else None)
+        if not secret:
+            raise store.Refused(
+                "Give the service principal's client secret: pipe it in with --token - or type it."
+            )
+        return {"token": None, "client": (client_id, secret)}
+    if token:
+        return {"token": token, "client": None}
+    if old.get("token"):
+        return {"token": old["token"], "client": None}
+    if old.get("client_id") and old.get("client_secret"):
+        return {"token": None, "client": (old["client_id"], old["client_secret"])}
+    raise store.Refused(NO_TOKEN)
+
+
+def bearer(url: str, cred: dict) -> str:
+    """The token to send now: the kept one, or a fresh one from the service principal's sign-in."""
+    from orch import gateway as core
+
+    cfg = {"url": url, "token": cred["token"]}
+    if cred["client"]:
+        cfg.update(client_id=cred["client"][0], client_secret=cred["client"][1])
+    try:
+        return core.signed_in(cfg)["token"]
+    except _core_refused() as e:
+        raise store.Refused(str(e)) from None
+
+
+def save_key(root: Path, name: str, url: str, cred: dict, models: dict, allowed: list | None = None) -> None:
+    """The address, sign-in (sign_in()), model names and allowed models into the workspace's key store (one
+    json key). Never printed."""
     from orch import gateway as core
     from orch import keystore
 
-    token = (token or "").strip()
-    if not token:
-        raise store.Refused("Give the gateway's token (a Databricks personal access token).")
     try:
-        keystore.add(root, name, "json", core.value(url, token, models, HEADERS, allowed))
+        keystore.add(
+            root,
+            name,
+            "json",
+            core.value(url, cred["token"], models, HEADERS, allowed, client=cred["client"]),
+        )
     except _core_refused() as e:
         raise store.Refused(str(e)) from None
 
@@ -168,9 +211,11 @@ def setup(
     limit: float | None = None,
     first: bool = False,
     allowed: list[str] | None = None,
+    client_id: str | None = None,
 ) -> tuple[dict, bool]:
     """Add a gateway account, or set a new address, token, model names or allowed models on one: (account,
-    added). `allowed`: None keeps the list kept before, [] allows every model the gateway has."""
+    added). `allowed`: None keeps the list kept before, [] allows every model the gateway has.
+    `client_id`: sign in as that service principal, `token` is then its client secret (sign_in())."""
     from orch import gateway as core
 
     label = (label or "").strip()
@@ -187,17 +232,15 @@ def setup(
         except _core_refused():
             pass
         url = base_url(workspace) if workspace else (old or {}).get("url")
-        tok = token if token else (old or {}).get("token")
         if not url:
             raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
-        if not (tok or "").strip():
-            raise store.Refused("Give the gateway's token (a Databricks personal access token).")
+        cred = sign_in(token, client_id, old)
         kept = (old or {}) if url == (old or {}).get("url") else {}  # a new address: picked again
         if allow is None:
             allow = kept.get("allowed") or []
-        listed = core.list_models(url, tok, HEADERS)
+        listed = core.list_models(url, bearer(url, cred), HEADERS)
         mods = models_from(models, kept.get("models"), allow, listed)
-        save_key(root, name, url, tok, mods, allow)
+        save_key(root, name, url, cred, mods, allow)
         remember_models(root, have["id"], listed)
         with store.change(root) as (accounts, rows):
             a = store.find(accounts, have["id"])
@@ -206,9 +249,8 @@ def setup(
     if not workspace:
         raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
     url = base_url(workspace)
-    if not (token or "").strip():
-        raise store.Refused("Give the gateway's token (a Databricks personal access token).")
-    listed = core.list_models(url, token, HEADERS)
+    cred = sign_in(token, client_id)
+    listed = core.list_models(url, bearer(url, cred), HEADERS)
     mods = models_from(models, None, allow, listed)
     helper = tool(root)
     with store.change(root) as (accounts, rows):
@@ -227,12 +269,14 @@ def setup(
             workspace=store.workspace_id(root),  # its key is in this workspace's key store (ORCH-2746)
         )
         a["gateway"]["keyname"] = keyname(a["id"])
-        save_key(root, a["gateway"]["keyname"], url, token, mods, allow)
+        save_key(root, a["gateway"]["keyname"], url, cred, mods, allow)
     remember_models(root, a["id"], listed)
     return a, True
 
 
-def listing(root: Path, label: str, workspace: str | None, token: str | None) -> dict:
+def listing(
+    root: Path, label: str, workspace: str | None, token: str | None, client_id: str | None = None
+) -> dict:
     """`orch usage gateway <label> --models`: the names the gateway lists, with the picked and allowed ones.
     A gateway set up here uses its saved address and token; a new one needs both. Changes nothing but the
     page's copy of the list."""
@@ -253,12 +297,9 @@ def listing(root: Path, label: str, workspace: str | None, token: str | None) ->
         except _core_refused():
             cfg = {}
     url = base_url(workspace) if workspace else cfg.get("url")
-    tok = token or cfg.get("token")
     if not url:
         raise store.Refused("Give the workspace address: --url https://adb-123.azuredatabricks.net")
-    if not (tok or "").strip():
-        raise store.Refused("Give the gateway's token with --token - (or type it).")
-    names = core.list_models(url, tok, HEADERS)
+    names = core.list_models(url, bearer(url, sign_in(token, client_id, cfg)), HEADERS)
     if not names:
         raise store.Refused(
             "The gateway did not list its models. Check the address and the token: orch usage check"
@@ -306,6 +347,12 @@ def check(root: Path, a: dict) -> dict:
             "fact": str(e),
             "next": f'Set it up again: orch usage gateway "{a["label"]}" --url <address>',
         }
+    try:
+        cfg = core.signed_in(cfg)  # a service principal: one sign-in for the check and the model list
+    except _core_refused() as e:
+        out = {**out, "fact": str(e), "next": ""}
+        remember(root, a["id"], out)
+        return out
     r = core.check(cfg)
     out = {**out, "ok": r["ok"], "fact": r["fact"], "next": r["next"]}
     remember(root, a["id"], out)

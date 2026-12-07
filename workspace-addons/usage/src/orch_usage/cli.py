@@ -1000,8 +1000,9 @@ def _key_cmd(args, root: Path, who: str) -> int:
 
 
 def _token(args) -> str | None:
-    """The gateway token: from stdin with `--token -`, or typed (hidden) in a terminal. Never a word on the command
-    line: it would stay in the shell's history and the process list."""
+    """The gateway token (with --client-id: the service principal's client secret): from stdin with `--token -`,
+    or typed (hidden) in a terminal. Never a word on the command line: it would stay in the shell's history and
+    the process list."""
     if args.token is not None and args.token != "-":
         raise Refused(
             "Never put the token on the command line. Pipe it in with --token - or leave --token out to type it."
@@ -1011,7 +1012,8 @@ def _token(args) -> str | None:
     if sys.stdin.isatty():
         import getpass
 
-        return getpass.getpass("Gateway token (not shown): ").strip() or None
+        what = "Client secret" if getattr(args, "client_id", None) else "Gateway token"
+        return getpass.getpass(f"{what} (not shown): ").strip() or None
     return None
 
 
@@ -1037,6 +1039,7 @@ def _gateway_cmd(args, root: Path, who: str) -> int:
         limit=value,
         first=args.first,
         allowed=_allow(args.allow),
+        client_id=args.client_id,
     )
     r = gateway.check(root, a)
     result = {k: v for k, v in a.items() if k != "source"}
@@ -1059,8 +1062,8 @@ def _allow(words: list[str] | None) -> list[str] | None:
 
 def _gateway_models(args, root: Path) -> int:
     """`orch usage gateway <label> --models`: the names the gateway lists, the picked and allowed ones marked."""
-    token = _token(args) if args.token is not None or args.url else None
-    r = gateway.listing(root, args.label, args.url, token)
+    token = _token(args) if args.token is not None or args.url or args.client_id else None
+    r = gateway.listing(root, args.label, args.url, token, args.client_id)
     by_name = {}
     for fam, name in r["picked"].items():
         by_name.setdefault(name, []).append(fam)
@@ -1411,6 +1414,10 @@ def main(argv=None) -> int:
     s.add_argument("--url", help="the Databricks workspace address, e.g. https://adb-123.azuredatabricks.net")
     s.add_argument(
         "--token", help="- to read the token from stdin (leave it out to type it; never the token here)"
+    )
+    s.add_argument(
+        "--client-id",
+        help="sign in as this service principal (OAuth); its secret comes like the token: --token - or typed",
     )
     s.add_argument("--opus", help="the gateway's name for Opus (default: the newest the workspace lists)")
     s.add_argument("--sonnet", help="the gateway's name for Sonnet (default: the newest the workspace lists)")
