@@ -28,6 +28,7 @@ FINE = {
     "procs": ["/bin/sh /x/guard.sh"],
     "launch_agents": {"x.fwd": True},
     "logins": [{"name": "claude", "label": "Claude", "state": "works"}],
+    "background": [],
 }
 
 
@@ -155,6 +156,45 @@ def test_a_process_can_be_an_add_ons_background_part(ws, monkeypatch):
     assert probe.addon_runs("demo-guard") is False
     rows.append({"workspace": str(ws), "addon": "demo-guard", "pid": os.getpid()})
     assert probe.addon_runs("demo-guard") is True and probe.addon_runs("other") is False
+
+
+def test_a_background_part_that_is_down_is_found_without_a_setup_line(ws):
+    """ORCH-3281: the subscription guard's job lives in an add-on's background part, but the setup on the
+    computer still counted the retired script, so nothing watched the add-on. Every add-on that is on here
+    and has a background part is checked by itself; a restart (an update) on one pass is not a problem."""
+    down = [{"addon": "demo-guard", "running": False}]
+    assert _pass(ws, background=down)["problems"] == []  # once: maybe an update restarting it
+    res = _pass(ws, background=down)
+    assert res["problems"] == ["bg-demo-guard"]
+    assert _titles(ws) == ["The demo-guard add-on is not running"]
+    note = tickets.load(ws, res["opened"][0]["ticket"])["note"]
+    assert "orch start" in note
+    assert _pass(ws, background=[{"addon": "demo-guard", "running": True}])["problems"] == []
+    # down once more after running: again only on the second pass
+    assert _pass(ws, background=down)["problems"] == []
+
+
+def test_a_background_part_off_on_purpose_or_already_checked_is_not_said_twice(ws):
+    idle = [{"addon": "demo-guard", "running": False, "idle": True}]
+    assert _pass(ws, background=idle)["problems"] == [] and _pass(ws, background=idle)["problems"] == []
+    doctorpass.save_setup(
+        ws, {**SETUP, "processes": [{"name": "guard", "label": "Subscription guard", "addon": "demo-guard"}]}
+    )
+    down = [{"addon": "demo-guard", "running": False}]
+    _pass(ws, background=down, addons={})
+    assert _pass(ws, background=down, addons={})["problems"] == ["proc-guard"]
+
+
+def test_the_background_probe_reads_this_workspaces_running_add_ons(ws, monkeypatch):
+    from orch import services
+
+    monkeypatch.setattr(services, "_services", lambda root: {"demo-guard": {"background": True}})
+    rows = [{"workspace": str(ws.parent / "other-ws"), "addon": "demo-guard", "pid": os.getpid()}]
+    monkeypatch.setattr(services, "running", lambda: rows)
+    probe = doctorpass.Probes(ws)
+    assert [(r["addon"], r["running"]) for r in probe.background()] == [("demo-guard", False)]
+    rows.append({"workspace": str(ws.resolve()), "addon": "demo-guard", "pid": os.getpid()})
+    assert [(r["addon"], r["running"]) for r in probe.background()] == [("demo-guard", True)]
 
 
 @pytest.mark.parametrize(

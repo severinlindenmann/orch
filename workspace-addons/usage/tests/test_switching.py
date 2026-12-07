@@ -489,6 +489,18 @@ def test_nothing_secret_is_written(cli, switcher, ws):
 # ---------------------------------------------------------------- the loop
 
 
+def test_the_switching_loop_is_a_background_part_orch_start_keeps_running():
+    """ORCH-3281: the subscription guard is this loop. orch starts (and the doctor watches) only an add-on's
+    background part; without `background = true` the guard would never be scheduled again."""
+    import tomllib
+    from pathlib import Path
+
+    import orch_usage
+
+    m = tomllib.loads((Path(orch_usage.__file__).parent / "orch-addon.toml").read_text(encoding="utf-8"))
+    assert m["background"] is True and m["run"] == "orch_usage"
+
+
 def test_loop_looks_every_30_seconds_and_stops_when_usage_is_turned_off(cli, switcher, ws):
     seed(cli)
     clock = iter(at(30 * i) for i in range(100))
