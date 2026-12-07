@@ -204,7 +204,6 @@ def test_argv_snapshot_per_op(act_server, act_orch):
                 "--question-digest",
                 "a" * 64,
                 *common,
-                "--",
                 "Yes",
             ],
         ),
@@ -2270,3 +2269,17 @@ def test_discard_is_the_persons_answer_discard():
     ):
         with pytest.raises(BadRequest):
             build_argv("question.discard", bad)
+
+
+def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
+    pytest.importorskip("cryptography")  # the real CLI imports it
+    from orch import cli
+
+    digest = "a" * 64
+    for text, marker in (("Yes, add agenticdays.com", False), ("-n", True)):
+        argv = actions.build_argv(
+            "answer", {"ticket": "t_abcdef", "question": "q1", "digest": digest, "answer": text}
+        )
+        assert ("--" in argv) is marker
+        ns = cli.build_parser().parse_args(argv)
+        assert ns.answer == text and ns.via == "dashboard"

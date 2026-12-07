@@ -1884,6 +1884,9 @@ def build_argv(op, args, root: Path | None = None) -> list[str]:
         "logins.check",
     ):  # read-only answers: nothing changes, so no --by
         return [*words, "--json"]
+    if op == "answer" and tail and not tail[0].startswith("-"):
+        # an answer is plain words: no "--" marker, so no parser can read it as an unknown argument
+        return [*words, *flags, "--by", actor(root), "--json", *tail]
     return [*words, *flags, "--by", actor(root), "--json", *(["--", *tail] if tail else [])]
 
 
