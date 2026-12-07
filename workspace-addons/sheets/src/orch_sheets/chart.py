@@ -10,6 +10,8 @@ No orch import here: the CLI and the page call these functions with the values t
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import math
 import os
@@ -112,8 +114,9 @@ def parse_range(text: str, *, one_line: bool = True) -> Range:
     rng = Range(tab, min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2))
     if one_line and rng.row1 != rng.row2 and rng.col1 != rng.col2:
         raise ChartError(f"'{text}' covers several rows and columns; give one column or one row.")
-    if len(rng.cells) > MAX_POINTS:
-        raise ChartError(f"'{text}' has {len(rng.cells)} cells; a chart shows at most {MAX_POINTS}.")
+    size = (rng.row2 - rng.row1 + 1) * (rng.col2 - rng.col1 + 1)  # counted, never built, before the limit
+    if size > MAX_POINTS:
+        raise ChartError(f"'{text}' has {size} cells; a chart shows at most {MAX_POINTS}.")
     return rng
 
 
@@ -149,9 +152,10 @@ def _number(value: Any) -> float | None:
     if isinstance(value, (int, float)):
         return float(value) if math.isfinite(value) else None
     try:
-        return float(str(value).replace("'", "").replace(",", "").strip())
-    except ValueError:
+        num = float(str(value).replace("'", "").replace(",", "").strip())
+    except (ValueError, OverflowError):
         return None
+    return num if math.isfinite(num) else None
 
 
 def _label(value: Any) -> str:
@@ -239,9 +243,19 @@ def load_charts(sheet: Path | str) -> list[dict]:
             f"The chart file of '{name}' cannot be read ({exc}); fix or delete {path.name}."
         ) from exc
     charts = data.get("charts") if isinstance(data, dict) else None
-    if not isinstance(charts, list):
+    if not isinstance(charts, list) or data.get("version") != SIDE_VERSION:
         raise ChartError(f"The chart file of '{name}' has no chart list; fix or delete {path.name}.")
-    return [c for c in charts if isinstance(c, dict) and c.get("id")]
+    out = []
+    for n, chart in enumerate(charts, 1):
+        try:
+            if not isinstance(chart, dict) or not isinstance(chart.get("id"), str):
+                raise ChartError("it has no name")
+            out.append(normalize(chart))
+        except ChartError as exc:
+            raise ChartError(
+                f"Chart {n} in the chart file of '{name}' is broken ({exc}); fix or delete {path.name}."
+            ) from exc
+    return out
 
 
 def get_chart(sheet: Path | str, chart_id: str) -> dict:
@@ -263,6 +277,10 @@ def _write_atomic(path: Path, text: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def write_text_atomic(path: Path | str, text: str) -> None:
+    _write_atomic(Path(path), text)
 
 
 def _save(sheet: Path | str, charts: list[dict]) -> None:
@@ -311,9 +329,36 @@ def normalize(spec: dict) -> dict:
     return out
 
 
+@contextlib.contextmanager
+def _locked(sheet: Path | str):
+    """One writer of a side file at a time, also across processes (the page and the commands)."""
+    # kept in the user's temp folder, so the sheets folder (often in git) gets no extra file
+    key = hashlib.sha256(str(side_path(sheet).resolve()).encode()).hexdigest()[:16]
+    lock = Path(tempfile.gettempdir()) / f"orch-sheets-charts-{key}.lock"
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "nt":  # pragma: no cover - Windows
+            import msvcrt
+
+            os.lseek(fd, 0, 0)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing lets the lock go
+
+
 def save_chart(sheet: Path | str, spec: dict) -> dict:
     """Add a chart, or replace the one with the same id. Returns the stored chart."""
     chart = normalize(spec)
+    with _locked(sheet):
+        return _save_one(sheet, chart)
+
+
+def _save_one(sheet: Path | str, chart: dict) -> dict:
     charts = load_charts(sheet)
     for i, old in enumerate(charts):
         if old["id"] == chart["id"]:
@@ -328,6 +373,11 @@ def save_chart(sheet: Path | str, spec: dict) -> dict:
 
 
 def remove_chart(sheet: Path | str, chart_id: str) -> bool:
+    with _locked(sheet):
+        return _remove_one(sheet, chart_id)
+
+
+def _remove_one(sheet: Path | str, chart_id: str) -> bool:
     charts = load_charts(sheet)
     left = [c for c in charts if c["id"] != chart_id]
     if len(left) == len(charts):
@@ -419,6 +469,8 @@ def layout_bar(
     vmax = max(max(values), 0)
     vmin = min(min(values), 0)
     span = (vmax - vmin) or 1.0
+    if not math.isfinite(span):
+        raise ChartError("The numbers are too large to draw.")
     zero_x = track_x + (-vmin) / span * track_w
     shapes: list[Shape] = [Shape("rect", "bg", 0, 0, width, height)]
     if title:
@@ -469,12 +521,16 @@ def layout_line(
         for v in values:
             run += v
             pts.append(run)
+    if not all(math.isfinite(v) for v in pts) or (line_at is not None and not math.isfinite(line_at)):
+        raise ChartError("The numbers are too large to draw.")
     top = 44 if title else 16
     bottom = 28
-    lo = min(min(pts), 0.0)
+    lo = min(min(pts), line_at if line_at is not None else 0.0, 0.0)
     hi = max(max(pts), line_at if line_at is not None else max(pts), 0.0)
     if hi == lo:
         hi = lo + 1
+    if not math.isfinite(hi - lo):
+        raise ChartError("The numbers are too large to draw.")
     step = nice_step(hi - lo)
     lo = math.floor(lo / step) * step
     hi = math.ceil(hi / step) * step
@@ -546,6 +602,15 @@ def layout_for(spec: dict, read: CellReader, *, width: int = 640) -> Layout:
 # SVG
 
 
+_NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+def _xml(text: str, attr: bool = False) -> str:
+    """Text for the SVG: characters XML forbids are dropped, markup is escaped."""
+    clean = _NOT_XML.sub("", text)
+    return escape(clean, {'"': "&quot;"}) if attr else escape(clean)
+
+
 def _fill(key: str) -> str:
     var, hexv = COLORS[key]
     return f"var({var}, {hexv})"
@@ -557,15 +622,15 @@ def _f(v: float) -> str:
 
 def to_svg(lay: Layout) -> str:
     anchors = {"start": "start", "middle": "middle", "end": "end"}
-    aria = escape(lay.label, {'"': "&quot;"})
+    aria = _xml(lay.label, attr=True)
     head = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {lay.width} {lay.height}" '
         f'width="{lay.width}" height="{lay.height}" role="img" aria-label="{aria}" '
         f"font-family=\"ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif\">"
     )
-    out = [head, f"<title>{escape(lay.label)}</title>"]
+    out = [head, f"<title>{_xml(lay.label)}</title>"]
     for s in lay.shapes:
-        tip = f"<title>{escape(s.tip)}</title>" if s.tip else ""
+        tip = f"<title>{_xml(s.tip)}</title>" if s.tip else ""
         if s.kind == "rect":
             body = (
                 f'<rect x="{_f(s.x)}" y="{_f(s.y)}" width="{_f(s.w)}" height="{_f(s.h)}" rx="3" '
@@ -592,7 +657,7 @@ def to_svg(lay: Layout) -> str:
             out.append(
                 f'<text x="{_f(s.x)}" y="{_f(s.y)}" font-size="{_f(s.size)}" '
                 f'text-anchor="{anchors[s.anchor]}"{weight} style="fill:{_fill(s.color)}">'
-                f"{escape(s.text)}</text>"
+                f"{_xml(s.text)}</text>"
             )
     out.append("</svg>")
     return "\n".join(out) + "\n"
@@ -602,7 +667,7 @@ def to_svg(lay: Layout) -> str:
 # PNG (the proof picture)
 
 
-def proof_footer(sheet: str, revision: Any, when: datetime | None = None) -> str:
+def proof_footer(sheet: str, revision: Any, when: datetime | None = None, fingerprint: str = "") -> str:
     when = when or datetime.now().astimezone()
     stamp = when.strftime("%Y-%m-%d %H:%M %Z").strip()
     if revision in (None, ""):
@@ -611,6 +676,10 @@ def proof_footer(sheet: str, revision: Any, when: datetime | None = None) -> str
         rev = str(revision)
     else:
         rev = f"revision {revision}"
+    if (
+        fingerprint
+    ):  # the file's own fingerprint: the picture names the exact file, also after an edit in Excel
+        rev += f" · file {fingerprint}"
     return f"Sheet {sheet} · {rev} · {stamp}"
 
 

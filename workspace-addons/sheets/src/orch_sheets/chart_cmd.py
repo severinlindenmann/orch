@@ -14,6 +14,8 @@ The proof picture carries the sheet's name, its revision and the time, so a tick
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import shlex
 from pathlib import Path
 from typing import Any
@@ -35,8 +37,15 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
     p.add_argument("--labels", help="the cells with the names or dates, e.g. A2:A6 or Budget!A2:A6")
     p.add_argument("--values", help="the cells with the numbers, e.g. I2:I6")
     p.add_argument("--tab", help="the sheet tab the cells are on (default: the first)")
-    p.add_argument("--cumulative", action="store_true", help="line: draw the running total")
-    p.add_argument("--line-at", help="a dashed reference line at a number or a cell (a budget)")
+    p.add_argument(
+        "--cumulative",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="line: draw the running total (--no-cumulative: the plain values)",
+    )
+    p.add_argument(
+        "--line-at", help="a dashed reference line at a number or a cell (a budget); none removes it"
+    )
     p.add_argument("--line-label", help="words on the reference line")
     p.add_argument("--unit", help="written after each number, e.g. CHF")
     p.add_argument("--png", help="write the proof picture (PNG) to this file")
@@ -87,9 +96,30 @@ def svg_of(root: Path, sid: str, chart_id: str) -> str:
     return c.render_svg(path, chart_id, reader(path))
 
 
-def _out_path(text: str) -> Path:
+def _out_path(text: str, keep: list[Path]) -> Path:
+    """Where a picture goes; never onto the sheet, its chart file or their lock (a picture would replace them)."""
     path = Path(text).expanduser()
-    return path if path.is_absolute() else Path.cwd() / path
+    path = path if path.is_absolute() else Path.cwd() / path
+    target = path.resolve()
+    for own in keep:
+        same = target == own.resolve()
+        if not same and target.exists() and own.exists():
+            same = os.path.samefile(target, own)
+        if same:
+            raise c.ChartError(f"{text} is the sheet's own file; write the picture to another file.")
+    return path
+
+
+def _shown(path: Path) -> str:
+    """The written file as the evidence command takes it: relative to here when it is inside, else in full."""
+    try:
+        return str(path.relative_to(Path.cwd()))
+    except ValueError:
+        return str(path)
+
+
+def fingerprint(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
 
 
 def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
@@ -106,7 +136,8 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
         return 0, {"sheet": name, "removed": args.chart}
 
     changing = args.kind is not None
-    if not changing and any(v is not None for v in (args.title, args.labels, args.values, args.line_at)):
+    edits = (args.title, args.labels, args.values, args.tab, args.line_at, args.line_label, args.unit)
+    if not changing and (any(v is not None for v in edits) or args.cumulative is not None):
         raise c.ChartError("To add or change a chart, say its kind: --kind bar or --kind line.")
     if changing:
         old: dict = {}
@@ -118,8 +149,13 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
             if value is not None:
                 spec[key] = value
         if args.line_at is not None:
-            spec["line_at"] = args.line_at
-        spec["cumulative"] = bool(args.cumulative) or (bool(old.get("cumulative")) and args.kind == "line")
+            if args.line_at.strip().lower() in ("", "none"):
+                spec.pop("line_at", None)
+                spec.pop("line_label", None)
+            else:
+                spec["line_at"] = args.line_at
+        keep = bool(old.get("cumulative")) and args.kind == "line"
+        spec["cumulative"] = keep if args.cumulative is None else args.cumulative
         if args.by:
             spec["by"] = args.by
         # draw it once before saving, so a chart that cannot be drawn is never stored
@@ -139,21 +175,27 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
 
     answer: dict[str, Any] = {"sheet": name, "chart": chart_id, "kind": chart["kind"]}
     if args.png or args.svg:
+        keep = [path, c.side_path(path)]
+        svg_path = _out_path(args.svg, keep) if args.svg else None
+        png_path = _out_path(args.png, keep) if args.png else None
         lay = c.layout_for(chart, reader(path))
+        print_hash = fingerprint(path)
         answer["label"] = lay.label
-        if args.svg:
-            svg_path = _out_path(args.svg)
-            svg_path.parent.mkdir(parents=True, exist_ok=True)
-            svg_path.write_text(c.to_svg(lay), encoding="utf-8")
+        if svg_path:
+            c.write_text_atomic(svg_path, c.to_svg(lay))  # replaces a link, never writes through it
             answer["svg"] = str(svg_path)
-        if args.png:
+        if png_path:
             revision = meta.get("rev", 0)
-            png = c.to_png(lay, _out_path(args.png), footer=c.proof_footer(name, revision))
+            footer = c.proof_footer(name, revision, fingerprint=print_hash)
+            png = c.to_png(lay, png_path, footer=footer)
             answer["png"] = str(png)
             answer["revision"] = revision
+            answer["file"] = print_hash
             # quoted: the title and the file name come from people and are pasted into a shell
             title = shlex.quote(chart.get("title") or chart_id)
-            answer["next"] = f"orch check done <ticket> <step> --file {shlex.quote(args.png)} --title {title}"
+            answer["next"] = (
+                f"orch check done <ticket> <step> --file {shlex.quote(_shown(png))} --title {title}"
+            )
     return 0, answer
 
 
@@ -171,6 +213,6 @@ def human(answer: dict) -> str:
     if answer.get("svg"):
         lines.append(f"SVG: {answer['svg']}")
     if answer.get("png"):
-        lines.append(f"Proof picture: {answer['png']} (revision {answer['revision']})")
+        lines.append(f"Proof picture: {answer['png']} (revision {answer['revision']}, file {answer['file']})")
         lines.append(f"Next: {answer['next']}")
     return "\n".join(lines)

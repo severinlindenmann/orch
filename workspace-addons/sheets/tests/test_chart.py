@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import threading
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 
@@ -245,7 +248,8 @@ def test_proof_footer_names_sheet_revision_and_time():
 
 @pytest.mark.parametrize("spec", [BAR, LINE], ids=["bar", "line"])
 def test_png_proof_picture(tmp_path, spec):
-    Image = pytest.importorskip("PIL.Image")
+    from PIL import Image
+
     c.save_chart(tmp_path / "travel-budget.xlsx", spec)
     chart_id = c.normalize(spec)["id"]
     out = c.render_png(
@@ -269,7 +273,6 @@ def test_png_proof_picture(tmp_path, spec):
 
 
 def test_png_differs_by_revision(tmp_path):
-    pytest.importorskip("PIL")
     c.save_chart(tmp_path / "b.xlsx", BAR)
     a = c.render_png(
         tmp_path / "b.xlsx", "spend-per-category", reader(), tmp_path / "a.png", revision=7, when=WHEN
@@ -284,8 +287,8 @@ def test_png_differs_by_revision(tmp_path):
 
 
 def test_charts_from_a_real_xlsx(tmp_path):
-    ic = pytest.importorskip("ironcalc")
-    pytest.importorskip("PIL")
+    import ironcalc as ic
+
     model = ic.create("travel-budget", "en", "UTC")
     model.rename_sheet(0, "Budget")
     for (row, col), value in CELLS.items():
@@ -326,8 +329,8 @@ def _cmd(root, *argv):
 
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
-    ic = pytest.importorskip("ironcalc")
-    pytest.importorskip("PIL")
+    import ironcalc as ic
+
     model = ic.create("travel-budget", "en", "UTC")
     for (row, col), value in CELLS.items():
         model.set_user_input(0, row, col, str(value))
@@ -383,6 +386,7 @@ def test_command_adds_both_kinds_and_draws_the_proof(workspace):
     assert (workspace / "out" / "proof.png").read_bytes()[:4] == b"\x89PNG"
     assert out["png"] == str(workspace / "out" / "proof.png")
     assert out["revision"] == 0  # nobody changed a cell yet
+    assert re.fullmatch(r"[0-9a-f]{8}", out["file"])  # the picture names the exact file
     assert out["next"].endswith("--file out/proof.png --title 'Spend over time'")
     assert "running total" in (workspace / "out" / "chart.svg").read_text()
     _, listing = _cmd(workspace, "travel-budget", "--json")
@@ -493,3 +497,143 @@ def test_command_quotes_the_suggested_evidence_line(workspace):
 
     words = shlex.split(out["next"])
     assert words[-4:] == ["--file", "a b.png", "--title", 'Spend "$(touch pwned)"']
+
+
+# ---------------------------------------------------------------- found by the outside review
+
+
+def test_huge_range_is_refused_before_it_is_built():
+    with pytest.raises(c.ChartError, match="9999999 cells"):
+        c.parse_range("A1:A9999999")
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "1e999", "-inf"])
+def test_text_that_is_no_finite_number_is_refused(bad):
+    cells = dict(CELLS)
+    cells[(3, 2)] = bad
+    with pytest.raises(c.ChartError, match="B3 .* not a number"):
+        c.read_series(BAR, reader(cells))
+
+
+def test_huge_numbers_are_refused_not_crashed():
+    with pytest.raises(c.ChartError, match="too large"):
+        c.layout_line("", ["a", "b"], [1e308, 1e308], cumulative=True)
+    with pytest.raises(c.ChartError, match="too large"):
+        c.layout_bar("", ["a", "b"], [1e308, -1e308])
+
+
+def test_negative_reference_line_stays_inside_the_chart():
+    lay = c.layout_line("", ["a", "b"], [5.0, 10.0], line_at=-100.0)
+    (ref,) = [s for s in lay.shapes if s.kind == "line" and s.dash]
+    assert 0 < ref.y < lay.height - 20
+
+
+@pytest.mark.parametrize(
+    "entry, words",
+    [
+        ({"id": "x"}, "Chart 1 .* is broken"),
+        ({"id": 7, "kind": "bar", "labels": "A1", "values": "B1"}, "has no name"),
+        ({"id": "x", "kind": "pie", "labels": "A1", "values": "B1"}, "bar .* or line"),
+    ],
+)
+def test_broken_side_file_entries_are_refused_in_plain_words(tmp_path, entry, words):
+    sheet = tmp_path / "s.xlsx"
+    c.side_path(sheet).write_text(json.dumps({"version": 1, "charts": [entry]}))
+    with pytest.raises(c.ChartError, match=words):
+        c.list_charts(sheet)
+
+
+def test_side_file_keeps_every_chart_when_written_at_once(tmp_path):
+    sheet = tmp_path / "s.xlsx"
+    errors = []
+
+    def add(i):
+        try:
+            c.save_chart(sheet, {**BAR, "id": f"c{i}"})
+        except Exception as exc:  # noqa: BLE001 - every failure is shown below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=add, args=(i,)) for i in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert sorted(ch["id"] for ch in c.list_charts(sheet)) == sorted(f"c{i}" for i in range(12))
+
+
+def test_svg_drops_characters_xml_forbids():
+    cells = {(1, 1): "Lodging\x01\x0b", (1, 2): 1.0}
+    lay = c.layout_for(c.normalize({"kind": "bar", "labels": "A1", "values": "B1"}), reader(cells))
+    root = svg_root(c.to_svg(lay))
+    assert "Lodging" in root.get("aria-label")
+
+
+def test_command_never_writes_a_picture_onto_the_sheet(workspace):
+    _cmd(workspace, "travel-budget", "b", "--kind", "bar", "--labels", "A2:A5", "--values", "B2:B5")
+    before = (workspace / "sheets" / "travel-budget.xlsx").read_bytes()
+    for target in ("sheets/travel-budget.xlsx", "sheets/travel-budget.charts.json"):
+        for flag in ("--svg", "--png"):
+            with pytest.raises(c.ChartError, match="the sheet's own file"):
+                _cmd(workspace, "travel-budget", "b", flag, target)
+    (workspace / "link.svg").symlink_to(workspace / "sheets" / "travel-budget.xlsx")
+    with pytest.raises(c.ChartError, match="the sheet's own file"):
+        _cmd(workspace, "travel-budget", "b", "--svg", "link.svg")
+    assert (workspace / "sheets" / "travel-budget.xlsx").read_bytes() == before
+    assert len(c.list_charts(workspace / "sheets" / "travel-budget.xlsx")) == 1
+
+
+@pytest.mark.parametrize("flag", ["--unit", "--tab", "--line-label"])
+def test_command_refuses_an_edit_without_a_kind(workspace, flag):
+    with pytest.raises(c.ChartError, match="say its kind"):
+        _cmd(workspace, "travel-budget", "x", flag, "y")
+    with pytest.raises(c.ChartError, match="say its kind"):
+        _cmd(workspace, "travel-budget", "x", "--cumulative")
+
+
+def test_command_turns_running_total_and_reference_line_off(workspace):
+    sheet = workspace / "sheets" / "travel-budget.xlsx"
+    args = ["--labels", "D2:D14", "--values", "E2:E14", "--cumulative", "--line-at", "B20"]
+    _cmd(workspace, "travel-budget", "w", "--kind", "line", *args, "--line-label", "Budget")
+    _cmd(workspace, "travel-budget", "w", "--kind", "line", "--no-cumulative", "--line-at", "none")
+    chart = c.get_chart(sheet, "w")
+    assert not chart.get("cumulative")
+    assert "line_at" not in chart and "line_label" not in chart
+
+
+def test_suggested_evidence_line_names_the_written_file(workspace, tmp_path_factory):
+    _cmd(workspace, "travel-budget", "b", "--kind", "bar", "--labels", "A2:A5", "--values", "B2:B5")
+    elsewhere = tmp_path_factory.mktemp("elsewhere") / "proof.png"
+    _, out = _cmd(workspace, "travel-budget", "b", "--png", str(elsewhere))
+    assert shlex_words(out["next"])[-3] == str(elsewhere) == out["png"]
+    _, out = _cmd(workspace, "travel-budget", "b", "--png", "./out/../p.png")
+    assert (workspace / "p.png").exists()
+
+
+def shlex_words(line):
+    import shlex
+
+    return shlex.split(line)
+
+
+def test_suggested_evidence_line_is_safe_in_a_real_shell(workspace):
+    sentinel = workspace / "pwned"  # the commands run in the workspace
+    title = 'S "$(touch pwned)" `touch pwned` $HOME'
+    _cmd(
+        workspace,
+        "travel-budget",
+        "q",
+        "--kind",
+        "bar",
+        "--labels",
+        "A2:A5",
+        "--values",
+        "B2:B5",
+        "--title",
+        title,
+    )
+    _, out = _cmd(workspace, "travel-budget", "q", "--png", "a b.png")
+    line = out["next"].replace("orch check done <ticket> <step>", "printf '%s\\n'", 1)
+    done = subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True, check=True)
+    assert done.stdout.splitlines() == ["--file", "a b.png", "--title", title]
+    assert not sentinel.exists()
