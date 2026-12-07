@@ -782,6 +782,23 @@ def _findings(out: str) -> list[dict]:
     return got
 
 
+def _reviewer(low: str) -> str | None:
+    """Who gave a second opinion in a command: a built-in agent tool's one-shot run ("<tool> exec"), a
+    script that calls a vendor's API on credit ("<vendor>-api-run"), or orch review. The tool names come
+    from the adapters."""
+    for name in adapters.builtin_names():
+        if name != "generic" and re.search(rf"\b{re.escape(name)}\s+exec\b", low, re.I):
+            try:
+                return adapters.load(name)["label"]
+            except Exception:
+                return name
+    m = re.search(r"\b([a-z]+)-api-run\b", low, re.I)
+    if m:
+        vendor = m.group(1).lower()
+        return {"openai": "OpenAI"}.get(vendor, vendor.capitalize()) + " API credit"
+    return "orch review" if re.search(r"\borch\s+review\b", low) else None
+
+
 def _note(cmd: str, s: dict, out: str) -> dict | None:
     calls = _orch_calls(cmd)
     ok = s["state"] == "ok"
@@ -791,9 +808,8 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
         why = (no.group(1) if no else hook.group(1)).strip()
         return {"kind": "refused", "why": cut_ws(why, 400), "src": (no or hook).group(0)}
     low = " ".join(cmd.split())
-    if re.search(r"\bcodex\s+exec\b|claude-api-run|openai-api-run|\borch\s+review\b", low) and ok:
-        by = ("Codex" if "codex" in low else "Claude API credit" if "claude-api-run" in low
-              else "OpenAI API credit" if "openai-api-run" in low else "orch review")  # fmt: skip
+    by = _reviewer(low) if ok else None
+    if by:
         f = _findings(out)
         if f:
             return {"kind": "review", "by": by, "findings": f, "src": "\n".join(x.pop("line") for x in f)}

@@ -3,7 +3,7 @@
 import json
 import os
 
-from orch import session_steps
+from orch import adapters, session_steps
 
 SID = "0364ced3-ceac-463a-a68d-53a565d7e9df"
 CODEX = "01a177e2-18c5-7bd0-91c0-2ac95c9f348e"
@@ -493,6 +493,16 @@ def test_second_opinion_findings_and_fixed_by_a_later_edit(tmp_path):
     assert [f["sev"] for f in r["findings"]] == ["high", "medium", "low"]
     assert r["findings"][0]["file"] == "deploy.py" and r["findings"][0]["fixed"] is True
     assert "fixed" not in r["findings"][1]
+
+
+def test_who_gave_the_second_opinion_comes_from_the_adapters():
+    r = session_steps._reviewer
+    assert r("python3 scripts/openai-api-run.py --prompt x") == "OpenAI API credit"
+    assert r("orch review --base develop") == "orch review"
+    assert r("git diff | grep exec") is None
+    for name in adapters.builtin_names():
+        if name != "generic":
+            assert r(f"git diff | {name} exec 'Review it'") == adapters.load(name)["label"]
 
 
 def test_an_answer_carries_what_it_cost_at_list_price(tmp_path):

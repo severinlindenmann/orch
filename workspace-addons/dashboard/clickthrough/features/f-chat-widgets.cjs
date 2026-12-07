@@ -3,7 +3,7 @@
 // merge queue line); ticket mentions as chips and a line when the helper changed another ticket; the handover as one
 // line; a second opinion with open findings in full and fixed ones as a count; before and after as a slider with the
 // widths as tabs; Usage only when it blocks (a For you card); a service that stopped, with Start again; quiet lines in
-// the fold (pushed, secret check, lesson, message sent, new ticket, cost). The conversation is a real Claude transcript
+// the fold (pushed, secret check, lesson, message sent, new ticket, cost). The conversation is a real transcript of the helper tool
 // file in the throw-away home, read through GET /api/talk/<ticket> like a live one (no helper runs here).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,7 +24,16 @@ module.exports = {
     const t = make('Picks page for the lunch site');
     const other = make('Lisbon trip: book the flights');
     const tid = t.id;
-    python('import sys; from pathlib import Path; from orch import tickets; tickets.record_session(Path.cwd(), sys.argv[1], "claude", sys.argv[2], "here")', tid, SID);
+    // the helper tool whose saved conversations are "chat" lines, where its file for this session goes, and another
+    // built-in tool that gives the second opinion (read from the adapter data: no tool is named here)
+    const tool = JSON.parse(python('import json, sys; from orch import adapters, agentsdata\n'
+      + 'reg = agentsdata.load()["adapters"]\n'
+      + 'for n, a in reg.items():\n'
+      + '    h = (a.get("session") or {}).get("chat_files") or {}\n'
+      + '    if h.get("lines") == "chat":\n'
+      + '        r = next(x for x in adapters.builtin_names() if x not in (n, "generic"))\n'
+      + '        print(json.dumps({"name": n, "file": h["home"] + "/" + h["glob"].replace("*", "-lunch").replace("{session}", sys.argv[1]), "reviewer": r, "reviewerLabel": adapters.load(r)["label"]})); break', SID));
+    python('import sys; from pathlib import Path; from orch import tickets; tickets.record_session(Path.cwd(), sys.argv[1], sys.argv[2], sys.argv[3], "here")', tid, tool.name, SID);
     orchAsPerson('check', 'add', tid, 'Build the picks page');
     orchAsPerson('check', 'add', tid, 'First deploy');
     orchAsPerson('check', 'add', tid, 'Look at the live page');
@@ -46,10 +55,10 @@ module.exports = {
     const rel = '.orch/tickets/' + tid + '/artifacts/';
     let n = 0;
     const at = () => new Date(Date.UTC(2026, 11, 6, 9, 0, n++)).toISOString();
-    const use = (id, name, input) => ({ type: 'assistant', timestamp: at(), uuid: 'a' + id, message: { id: 'm' + id, model: 'claude-opus-5-5',
+    const use = (id, name, input) => ({ type: 'assistant', timestamp: at(), uuid: 'a' + id, message: { id: 'm' + id, model: 'opus-5-5',
       usage: { input_tokens: 2000, cache_read_input_tokens: 40000, output_tokens: 1500 }, content: [{ type: 'tool_use', id, name, input }] } });
     const res = (id, text, err) => ({ type: 'user', timestamp: at(), uuid: 'r' + id, message: { content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: !!err }] } });
-    const say = (uuid, text) => ({ type: 'assistant', timestamp: at(), uuid, message: { id: 'm' + uuid, model: 'claude-opus-5-5',
+    const say = (uuid, text) => ({ type: 'assistant', timestamp: at(), uuid, message: { id: 'm' + uuid, model: 'opus-5-5',
       usage: { input_tokens: 2000, output_tokens: 800 }, content: [{ type: 'text', text }] } });
     const review = ['Findings, most serious first:', '1. **High** - picks.css:12 the phone layout keeps three columns',
       '2. [Medium] The nightly deploy has no lock, two runs could overlap', '- Low: a comment names the wrong folder'].join('\n');
@@ -59,7 +68,7 @@ module.exports = {
       res('c1', 'Refused: A helper shell cannot change services here while helpers are active; use orch ask to ask the person.'),
       use('c2', 'Bash', { command: 'orch ask ' + tid + ' "Restart the preview?" --option Yes --option No' }),
       res('c2', 'Asked q1, waiting.'),
-      use('c3', 'Bash', { command: 'git diff origin/develop... | codex exec --skip-git-repo-check "Review this diff for bugs."' }),
+      use('c3', 'Bash', { command: 'git diff origin/develop... | ' + tool.reviewer + ' exec "Review this diff for bugs."' }),
       res('c3', review),
       use('c4', 'Edit', { file_path: '/ws/picks.css', old_string: 'columns:3', new_string: 'columns:1' }),
       res('c4', 'The file was updated.'),
@@ -87,9 +96,9 @@ module.exports = {
       res('c15', 'Summary saved.'),
       say('t1', 'The picks page is ready and in the merge queue. I moved ' + other.key + ' along, since the flights are booked.'),
     ];
-    const dir = path.join(home, '.claude', 'projects', '-lunch');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, SID + '.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const file = path.join(home, tool.file);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
 
     const sess = { id: tid, key: '', title: 'Picks page for the lunch site', kind: null, name: null, pinned: true, parent: null, small: [],
       status: 'idle', word: 'Idle', detail: '', waiting_on: [], question: null, tool: 'Helper', model: 'Opus', mode: 'live', opened_at: null,
@@ -154,7 +163,7 @@ module.exports = {
       // a second opinion: open findings in full, most serious first; the one whose file was changed counts as fixed
       const rev = answer.locator('.chat-review');
       const revText = (await rev.innerText()).replace(/\s+/g, ' ');
-      must(/by Codex · 2 open findings · 1 likely fixed/.test(revText), 'the second opinion does not count open and fixed: ' + revText);
+      must(revText.includes('by ' + tool.reviewerLabel + ' · 2 open findings · 1 likely fixed'), 'the second opinion does not count open and fixed: ' + revText);
       must((await rev.locator('.chat-review-list').first().locator('.badge').first().innerText()) === 'Medium', 'open findings are not most serious first');
 
       // Usage only when it blocks: a For you card that opens Usage

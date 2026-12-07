@@ -28,6 +28,7 @@ _MANIFEST = "manifest field of contracts/addon-manifest.md, not a package name"
 _FOLLOW_UP = "follow-up: core still names this add-on's setting/marker (see #837)"
 _GONE = "removed by #799"
 _TOKENS = "the record kind 'usage' / the providers' JSON key for token use, not the Usage add-on"
+_CHAT_LINE = "; follow-up like #837: the notes come from the add-on manifest"
 _KEY = "plain data key 'services' (background add-ons, diagnose, doctor, look), not the add-on"
 _SKILLS = (
     "the core's own skills (folder, manifest key, relay or key-store kind), not the Skills add-on (ORCH-834)"
@@ -95,6 +96,14 @@ ALLOW = {
     "orch/inventory.py": {"skills": _SKILLS},
     "orch/harness.py": {"skills": _SKILLS},
     "orch/cli_secret.py": {"skills": _SKILLS},
+    "orch/session_steps.py": {
+        "usage": _TOKENS + "; also ORCH-3275: the Chat reads an `orch usage ask` line the helper ran as "
+        "plain data (no import; without the add-on the line never appears)" + _CHAT_LINE,
+        "pull-requests": "ORCH-3275: the Chat reads an `orch pull-requests queue add|remove` line the "
+        "helper ran as plain data for its pull request card (no import)" + _CHAT_LINE,
+        "lessons": "ORCH-3275: the Chat shows an `orch lessons add` line the helper ran as a quiet line "
+        "(plain data, no import)" + _CHAT_LINE,
+    },
 }
 
 
