@@ -258,7 +258,7 @@ def _gateway_handoff(
     if s is None:
         raise Refused("This helper cannot run through a model gateway here.")
     _record_use(root, run, tid, credit["key"], program, "env")
-    cfg = gateway.read(root, credit["key"])
+    cfg = gateway.signed_in(gateway.read(root, credit["key"]))  # a service principal: a fresh token per turn
     h = Handoff(gateway.helper_env(s, cfg, env))
     h.secret = cfg["token"]
     return h
