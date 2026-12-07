@@ -70,7 +70,8 @@ def _counts_text(c: dict, why_not_started: str = "") -> str:
             + ")",
             f"In progress: {len(c.get('in_progress') or [])} ({_helpers_now(c.get('running', 0))})",
             f"Not started: {len(c.get('not_started') or [])}{why_not_started}",
-            f"Blocked: {c['stuck']}",  # owner, ORCH-2626: one word, Blocked
+            # owner, ORCH-2626: one word, Blocked; ORCH-3401: the one Blocked count (a stopped login too)
+            f"Blocked: {(c.get('blocked') or {}).get('count', c['stuck'])}",
         ]
     )
 
