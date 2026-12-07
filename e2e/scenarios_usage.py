@@ -1,7 +1,8 @@
 """Usage page scenario USG-1: a stand-in account switcher with three made-up subscriptions, one API credit added to
 the accounts file the way a person does it, the real dashboard, and a browser that changes every rule of the page once
-(limit, a refused limit, order, on/off, end date and back, How work is spread, Switch by itself). Each click is checked
-on the machine with `orch usage list` / `history`. Then Usage switches by itself and back, and its warning shows once on
+in Change rules (a refused limit shown before Save, a limit, order, off, an end date and back, a credit's end date, How
+work is spread) and saves them with one Save (ORCH-83), then Switch by itself. Each change is checked on the machine with
+`orch usage list` / `history`. Then Usage switches by itself and back, and its warning shows once on
 Home until Got it. Browser half: dash_usage_page.cjs. Found in the clean e2e of Usage (ORCH-893)."""
 
 from __future__ import annotations
@@ -64,9 +65,10 @@ def _history(e, ws) -> str:
 
 @scenario("USG-1", slow=True)
 def usg1(e):
-    """Usage page: limit, refused limit, order, on/off, end date and Keep it, no end, a ready-made spread and Switch by
-    itself each work with one click and land in the history; Usage switches by itself to the next account and back, and
-    its warning shows once on Home until Got it; pictures at 1440 and 390."""
+    """Usage page: in Change rules a refused limit is shown before Save; a limit, order, off, an end date and back, a
+    credit's end date and a ready-made spread wait for one Save and then land in the history; Switch by itself is one
+    click; Usage switches by itself to the next account and back, and
+    its warning shows once on Home until Got it; pictures at 1440, 1280, 1920 and 390."""
     pw, node = find_pw_dir(), find_node(e.path)
     if not pw or not (Path(pw) / "playwright").is_dir() or not node:
         raise Skip("playwright or node not installed (set PW_DIR to a node_modules folder)")
@@ -118,6 +120,7 @@ def usg1(e):
         got = json.loads(out.strip().splitlines()[-1])
         check(not got["errors"] and got["noOverflow"], f"page errors or a cut-off layout: {got}")
         check("at most 100%" in got["refused"], f"a limit of 150% was not refused in plain words: {got['refused']}")
+        check("maria ends" not in got["bar"], f"an end set and taken back still waits for Save: {got['bar']}")
 
         # what the page did, checked on the machine itself
         rows = _accounts(e, ws)
@@ -125,12 +128,12 @@ def usg1(e):
         check([x["value"] for x in maria["rule"]["limits"]] == [85], f"maria's limit after the page: {maria['rule']}")
         check(rows["backup"]["order"] == 2, f"backup was not moved up: {rows['backup']}")
         check(rows["OpenAI credit"]["on"] is False, "the API credit was not turned off")
-        check(maria["rule"]["ends"] is None, f"Keep it, no end left an end: {maria['rule']}")
+        check(maria["rule"]["ends"] is None, f"an end set and taken back before Save was saved: {maria['rule']}")
         hist = _history(e, ws)
-        for words in ("limit 85% (5 hours)", "order 3 to 2", "turned off", "rule kept, no end",
+        for words in ("limit 85% (5 hours)", "order 3 to 2", "turned off", "credit ends",
                       "How work is spread: Even spread", "switching turned on"):
             check(words in hist, f"history has no line '{words}':\n{hist[:1200]}")
-        check("ends" in hist, f"the end date set in the page is not in the history:\n{hist[:800]}")
+        check("limit 150%" not in hist, f"the refused limit reached the history:\n{hist[:800]}")
 
         # Switch by itself: maria past her 5-hour limit -> the next account in order (backup); room again -> back
         state.write_text(json.dumps(_state({1: 96, 2: 8, 3: 0}, active=1)))

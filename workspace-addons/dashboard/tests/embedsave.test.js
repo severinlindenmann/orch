@@ -63,6 +63,23 @@ test('a stale save tells the page so', async () => {
   assert.deepEqual(plain(calls.posts), [[{type:'orch.save.failed', error:'This file changed since you opened it.', stale:true, id:'abcdefgh1234'}, '*']]);
 });
 
+test('a Save of several changes tells the page how many were saved and why the next was not (ORCH-83)', async () => {
+  const answer = {revision:NEW, changed:true, saved:1, of:3, refused:{index:1, error:'A limit in % is at most 100. ' + 'x'.repeat(400)}, extra:'not passed on'};
+  const {ctx, calls, frameWindow} = setup({result:{ok:true, status:200, state:{act_answer:{addon:'skills', answer}}}});
+  await ctx.runEmbedSave(ctx.embedSaveRequest(msg(frameWindow)));
+  const got = plain(calls.posts)[0][0];
+  assert.deepEqual([got.type, got.saved, got.of, got.refused.index], ['orch.save.done', 1, 3, 1]);
+  assert.equal(got.refused.error.length, 300);
+  assert.equal(got.extra, undefined);
+  for (const bad of [{saved:-1, of:3}, {saved:1.5, of:3}, {saved:'1', of:3}, {saved:1}]) {
+    const s = setup({result:{ok:true, status:200, state:{act_answer:{addon:'skills', answer:{revision:NEW, ...bad}}}}});
+    await s.ctx.runEmbedSave(s.ctx.embedSaveRequest(msg(s.frameWindow)));
+    const p = plain(s.calls.posts)[0][0];
+    assert.equal(p.type, 'orch.save.done');
+    assert.equal('saved' in p, false, JSON.stringify(bad));
+  }
+});
+
 test('an answer without a new revision is not taken as saved', async () => {
   const {ctx, calls, frameWindow} = setup({result:{ok:true, status:200, state:{act_answer:{addon:'other', answer:{revision:NEW}}}}});
   await ctx.runEmbedSave(ctx.embedSaveRequest(msg(frameWindow)));
