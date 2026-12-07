@@ -1,0 +1,400 @@
+{
+ "_note": "develop ci run 47788783405, attempt 1, recorded 7 Dec from GitHub (actions/runs/47788783405/attempts/1/jobs). The two jobs cancelled by hand at 10:28 are shown in progress and the jobs GitHub decided only at that cancel as pending, as the run looked while it hung (ORCH-3395). Workflow files: the run's commit.",
+ "run": {
+  "databaseId": 47788783405,
+  "headSha": "727e846e510a989fa1de417689006c6e064d4ecb",
+  "event": "push",
+  "status": "in_progress",
+  "conclusion": "",
+  "createdAt": "2026-12-07T09:19:31Z",
+  "url": "https://github.com/severinlindenmann/orch/actions/runs/47788783405",
+  "attempt": 1,
+  "displayTitle": "recorded"
+ },
+ "jobs": [
+  {
+   "databaseId": 146525549485,
+   "name": "changes",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:34Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525549954,
+   "name": "check-runner / pick",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:34Z",
+   "completedAt": "2026-12-07T09:19:37Z"
+  },
+  {
+   "databaseId": 146525550288,
+   "name": "catch-up",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:34Z",
+   "completedAt": "2026-12-07T09:19:42Z"
+  },
+  {
+   "databaseId": 146525599450,
+   "name": "route",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:39Z",
+   "completedAt": "2026-12-07T09:19:43Z"
+  },
+  {
+   "databaseId": 146525658881,
+   "name": "runner-watch",
+   "status": "in_progress",
+   "conclusion": "",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": null
+  },
+  {
+   "databaseId": 146525682856,
+   "name": "brand",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:21:24Z"
+  },
+  {
+   "databaseId": 146525683478,
+   "name": "addons / dashboard",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:25:12Z"
+  },
+  {
+   "databaseId": 146525683488,
+   "name": "addons / small-addons",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:23:27Z"
+  },
+  {
+   "databaseId": 146525683553,
+   "name": "addons / browse",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:21:25Z"
+  },
+  {
+   "databaseId": 146525683568,
+   "name": "addons / services",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:22:47Z"
+  },
+  {
+   "databaseId": 146525683571,
+   "name": "addons / py311",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:20:04Z"
+  },
+  {
+   "databaseId": 146525683579,
+   "name": "addons / browse-wall",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:22:02Z"
+  },
+  {
+   "databaseId": 146525683622,
+   "name": "addons / dashboard-clickthroughs (2/2)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:28:04Z"
+  },
+  {
+   "databaseId": 146525683625,
+   "name": "addons / factory",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:23:16Z"
+  },
+  {
+   "databaseId": 146525683632,
+   "name": "addons / dashboard-clickthroughs (1/2)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:26:59Z"
+  },
+  {
+   "databaseId": 146525683653,
+   "name": "addons / page-smoke (focus-1)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:24:31Z"
+  },
+  {
+   "databaseId": 146525683681,
+   "name": "addons / page-smoke (pages)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:22:43Z"
+  },
+  {
+   "databaseId": 146525683686,
+   "name": "addons / sync",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:23:29Z",
+   "completedAt": "2026-12-07T09:26:30Z"
+  },
+  {
+   "databaseId": 146525683688,
+   "name": "addons / page-smoke (focus-2)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:25:16Z"
+  },
+  {
+   "databaseId": 146525683743,
+   "name": "workspace / plan",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:19:51Z"
+  },
+  {
+   "databaseId": 146525683819,
+   "name": "clock / at 22:30:00 UTC (factory-dashboard)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:25:35Z"
+  },
+  {
+   "databaseId": 146525683883,
+   "name": "clock / at 23:59:40 UTC (sync)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:22:01Z"
+  },
+  {
+   "databaseId": 146525683891,
+   "name": "clock / at 22:30:00 UTC (sync)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:23:03Z"
+  },
+  {
+   "databaseId": 146525683902,
+   "name": "clock / at 23:59:40 UTC (workspace)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:25:45Z"
+  },
+  {
+   "databaseId": 146525683903,
+   "name": "clock / at 23:59:40 UTC (factory-dashboard)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:48Z",
+   "completedAt": "2026-12-07T09:24:47Z"
+  },
+  {
+   "databaseId": 146525683965,
+   "name": "mobile / test",
+   "status": "in_progress",
+   "conclusion": "",
+   "startedAt": "2026-12-07T09:19:50Z",
+   "completedAt": null
+  },
+  {
+   "databaseId": 146525684036,
+   "name": "clock / at 23:59:40 UTC (rest)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:24:00Z"
+  },
+  {
+   "databaseId": 146525684048,
+   "name": "clock / at 22:30:00 UTC (rest)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:24:15Z"
+  },
+  {
+   "databaseId": 146525684429,
+   "name": "clock / at 22:30:00 UTC (workspace)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:49Z",
+   "completedAt": "2026-12-07T09:25:14Z"
+  },
+  {
+   "databaseId": 146525684440,
+   "name": "contracts",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525684465,
+   "name": "cli-smoke",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525684488,
+   "name": "e2e-w2w",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525684584,
+   "name": "dash-shots",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525684663,
+   "name": "publish",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525684812,
+   "name": "transcription",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525684821,
+   "name": "perf",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525684898,
+   "name": "light",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525685105,
+   "name": "relay",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525685638,
+   "name": "e2e-smoke",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525687451,
+   "name": "workspace / windows-standard-user",
+   "status": "completed",
+   "conclusion": "skipped",
+   "startedAt": "2026-12-07T09:19:46Z",
+   "completedAt": "2026-12-07T09:19:46Z"
+  },
+  {
+   "databaseId": 146525732553,
+   "name": "workspace / test (ubuntu-latest, 2/3)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:23:39Z",
+   "completedAt": "2026-12-07T09:30:22Z"
+  },
+  {
+   "databaseId": 146525732584,
+   "name": "workspace / test (ubuntu-latest, 3/3)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:26:42Z",
+   "completedAt": "2026-12-07T09:34:19Z"
+  },
+  {
+   "databaseId": 146525732585,
+   "name": "workspace / test (macos-latest, 3/5)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:57Z",
+   "completedAt": "2026-12-07T09:30:03Z"
+  },
+  {
+   "databaseId": 146525732609,
+   "name": "workspace / test (macos-latest, 4/5)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:55Z",
+   "completedAt": "2026-12-07T09:27:46Z"
+  },
+  {
+   "databaseId": 146525732635,
+   "name": "workspace / test (ubuntu-latest, 1/3)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:25:25Z",
+   "completedAt": "2026-12-07T09:32:20Z"
+  },
+  {
+   "databaseId": 146525732655,
+   "name": "workspace / test (macos-latest, 1/5)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:55Z",
+   "completedAt": "2026-12-07T09:24:59Z"
+  },
+  {
+   "databaseId": 146525732666,
+   "name": "workspace / test (macos-latest, 5/5)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:25:05Z",
+   "completedAt": "2026-12-07T09:32:19Z"
+  },
+  {
+   "databaseId": 146525732692,
+   "name": "workspace / test (macos-latest, 2/5)",
+   "status": "completed",
+   "conclusion": "success",
+   "startedAt": "2026-12-07T09:19:54Z",
+   "completedAt": "2026-12-07T09:27:41Z"
+  }
+ ]
+}
