@@ -171,3 +171,20 @@ def test_sheet_view_opens_with_a_broken_chart_file(srv, ws):
     (ws / "sheets" / "travel-budget.charts.json").write_text("{broken")
     code, _, body = get(srv, f"/api/sheet?s={SID}")
     assert code == 200 and json.loads(body)["charts"] == []
+
+
+def test_charts_on_the_sheet_page(srv, ws):
+    from orch_sheets import chart
+
+    assert json.loads(get(srv, f"/api/sheet?s={SID}")[2])["charts"] == []
+    chart.save_chart(
+        ws / "sheets" / f"{SID}.xlsx",
+        {"kind": "bar", "title": "Spend per country", "labels": "A2:A6", "values": "I2:I6"},
+    )
+    d = json.loads(get(srv, f"/api/sheet?s={SID}")[2])
+    (ch,) = d["charts"]
+    assert ch["title"] == "Spend per country" and ch["alt"].startswith("Spend per country: Colombia")
+    code, h, body = get(srv, ch["src"])
+    assert code == 200 and h["Content-Type"].startswith("image/svg+xml") and b"<svg" in body
+    assert get(srv, f"/api/chart?s={SID}&c=nope")[0] == 400
+    assert get(srv, f"/api/chart?s={SID}&c=../x")[0] == 404
