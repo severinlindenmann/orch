@@ -2,13 +2,30 @@
 
 import json
 import os
+from pathlib import Path
 
-from orch import adapters, session_steps
+import pytest
+
+from orch import adapters, addons, session_steps
+
+ADDONS = Path(__file__).resolve().parents[2] / "workspace-addons"
 
 SID = "0364ced3-ceac-463a-a68d-53a565d7e9df"
 CODEX = "01a177e2-18c5-7bd0-91c0-2ac95c9f348e"
 PR = "https://github.com/acme/app/pull/33"
 TF = ".orch/tickets/t_abc123/artifacts"
+
+
+@pytest.fixture(autouse=True)
+def _shipped_addons_installed(monkeypatch):
+    """The Chat's add-on notes come from the installed add-ons' manifests (ORCH-3365): the shipped ones."""
+    monkeypatch.setattr(addons, "discover", _shipped)
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+
+
+def _shipped():
+    """The manifests in this repo's workspace-addons/ (read with orch's own parser)."""
+    return {n: addons.folder_manifest(ADDONS / n) for n in ("lessons", "pull-requests", "usage")}
 
 
 def _claude_file(tmp_path, rows, raw_tail=""):
@@ -531,3 +548,50 @@ def test_an_answer_carries_what_it_cost_at_list_price(tmp_path):
     # each message: 1000 in x $4 + 10000 cache read x $0.20 + 1000 out x $20 per million = $0.026
     assert turns[0]["cost"] == 0.052 and turns[0]["model"] == "opus"
     assert turns[1]["cost"] == 0.006
+
+
+def test_addon_notes_come_from_the_manifest_not_the_core(tmp_path, monkeypatch):
+    """ORCH-3365: without the add-on installed its commands get no note; a manifest's chat_notes give one."""
+    cmds = [
+        ({"command": f"orch pull-requests queue add {PR}"}, "In line.", False),
+        ({"command": 'orch lessons add "Deploy from the run card"'}, "Saved.", False),
+        ({"command": "orch usage ask Reviews"}, "No room for Reviews today.", True),
+    ]
+    monkeypatch.setattr(addons, "discover", dict)
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+    assert _notes(tmp_path, [(dict(i), o, e) for i, o, e in cmds]) == [None, None, None]
+    m = _shipped()
+    shop = {"name": "shop", "chat_notes": [{"args": ["order"], "kind": "ordered", "take": "text"}]}
+    monkeypatch.setattr(addons, "discover", lambda: {**m, "shop": shop})
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+    cmds.append(({"command": "orch shop order --qty 2 lamp"}, "Ordered.", False))
+    n = _notes(tmp_path, [(dict(i), o, e) for i, o, e in cmds])
+    assert n == [
+        {"kind": "queued", "url": PR},
+        {"kind": "lesson", "text": "Deploy from the run card"},
+        {"kind": "usage", "why": "No room for Reviews today."},
+        {"kind": "ordered", "text": "lamp"},
+    ]
+
+
+def test_a_queued_pull_request_counts_as_named(tmp_path):
+    rows = [_use("c1", "Bash", {"command": f"orch pull-requests queue add {PR}"}), _res("c1", "In line.")]
+    (s,) = _steps(_read(tmp_path, rows + [_say("done")]))
+    assert {"kind": "pr", "url": PR} in s["found"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"args": ["ask"], "kind": "push", "take": "text"},  # a core kind
+        {"args": ["ask"], "kind": "x", "take": "text"},
+        {"args": ["ask"], "kind": "room", "take": "line"},  # line without its words
+        {"args": ["ask"], "kind": "room", "take": "url", "line": "No room"},
+        {"args": [], "kind": "room", "take": "text"},
+        {"args": ["ask"], "kind": "room", "take": "all"},
+        {"args": ["ask"], "kind": "room", "take": "text", "run": "rm"},
+    ],
+)
+def test_a_bad_chat_notes_entry_refuses_the_addon(row):
+    with pytest.raises(addons.Refused):
+        addons._check_chat_notes({"chat_notes": [row]})

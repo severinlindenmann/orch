@@ -56,7 +56,8 @@ def test_uninstall_leaves_the_folder_as_it_was(proj, run):
     assert (proj / ".claude/skills/orch").exists()
     code, out, _ = run("uninstall")
     assert code == 0
-    assert "uv tool uninstall orch-workspace" in out.splitlines()[-1]
+    assert "uv tool uninstall orch-workspace" in out.splitlines()[-2]
+    assert "orch home" in out.splitlines()[-1]
     after = _snapshot(proj)
     for rel, data in before.items():
         assert after.get(rel) == data, rel
@@ -190,3 +191,56 @@ def test_uninstall_prints_no_line_from_an_add_on_stop_hook(proj, capfd, tmp_path
     out = capfd.readouterr().out
     assert code == 0 and "Add-on fakebg" in out
     assert "was not running" not in out
+
+
+def test_uninstall_drops_this_folders_sign_in_files_and_names_the_orch_home(proj, run):
+    """ORCH-3364 (R8.5): the orch home keeps no dashboard sign-in or running row of a removed workspace; the
+    folder itself stays (other workspaces share it) and the last line says how to remove it."""
+    from orch import addons, dashlogin, pagesession, services
+    from orch import home as orch_home
+
+    assert run("init")[0] == 0
+    home = addons.home()
+    d = orch_home.key_dir(proj)
+    pagesession.keep_session(proj, "dashboard", 8420, "c" * 32, "s" * 32)
+    assert dashlogin.open_link_session(proj, "Safari on Mac")
+    (d / "secret-mine.key").write_text("kept", encoding="utf-8")  # anything else in the key folder stays
+    other = str(proj.parent / "Other Workspace")
+    services._save(
+        [
+            {"workspace": str(proj.resolve()), "name": "w", "addon": "dashboard", "pid": 99999999},
+            {"workspace": other, "name": "o", "addon": "dashboard", "pid": os.getpid()},  # alive
+        ]
+    )
+    code, out, _ = run("uninstall")
+    assert code == 0
+    assert not list(d.glob("session-*.key")) and not (d / "dashboard-sessions.json").exists()
+    assert (d / "secret-mine.key").read_text(encoding="utf-8") == "kept"
+    assert [e["workspace"] for e in services._load()] == [other]
+    last = out.splitlines()[-1]
+    assert str(home) in last and cli_leave.remove_home_command(home, os.name == "nt") in last
+    assert home.is_dir()  # never deleted on its own
+    assert "uv tool uninstall orch-workspace" in out.splitlines()[-2]
+    d2 = json.loads(run("uninstall", "--json")[1])
+    assert d2["orch_home"] == last
+
+
+@pytest.mark.parametrize(
+    "home, windows, cmd",
+    [
+        (
+            r"C:\Users\Jörg Müller\.orch-tool",
+            True,
+            r"Remove-Item -LiteralPath 'C:\Users\Jörg Müller\.orch-tool' -Recurse -Force",
+        ),
+        (
+            r"C:\Users\o'neil\.orch-tool",
+            True,
+            r"Remove-Item -LiteralPath 'C:\Users\o''neil\.orch-tool' -Recurse -Force",
+        ),
+        ("/Users/Jörg Müller/.orch-tool", False, "rm -rf '/Users/Jörg Müller/.orch-tool'"),
+        ("/home/ana/.orch-tool", False, "rm -rf /home/ana/.orch-tool"),
+    ],
+)
+def test_the_orch_home_command_quotes_the_path_on_every_os(home, windows, cmd):
+    assert cli_leave.remove_home_command(home, windows) == cmd

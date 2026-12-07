@@ -626,9 +626,8 @@ def _pick(s: dict, out: str) -> None:
         low = " ".join(cmd.split())
         made_pr = re.search(r"\bgh\s+(?:pr|issue)\s+(?:create|ready)\b", low)
         names_pr = re.search(
-            r"\borch\s+(?:ref\s+add|pull-requests\s+queue\s+add|check\s+done)\b|\bgh\s+pr\s+(?:merge|edit)\b",
-            low,
-        )
+            r"\borch\s+(?:ref\s+add|check\s+done)\b|\bgh\s+pr\s+(?:merge|edit)\b", low
+        ) or any(r["take"] == "url" for a in _orch_calls(cmd) for r in _addon_notes(a))
         if made_pr:
             found += [{"kind": "pr", "url": u} for u in _PR.findall(out)]
         if names_pr or made_pr:
@@ -694,13 +693,13 @@ def _test(out: str) -> dict | None:
 #   refused   {"why"}: orch said no (an orch command printed "Refused: ...", or its before-tool check)
 #   handover  {"ticket"}: the helper wrote its handover (orch ticket summary)
 #   ticket    {"what": "made"|"moved"|"answered", "ticket"?, "title"?, "to"?}: it made or changed a ticket
-#   usage     {"why"}: Usage said there is no room for what it wanted to spend on
 #   review    {"by", "findings": [{"sev": "high"|"medium"|"low", "text", "file"?, "fixed"?}]}: 2nd opinion
 #   push      {"branch", "new"?}: it pushed commits
 #   sent      {"to"}: it sent a message to another workspace
-#   lesson    {"text"}: it saved a lesson for later helpers
 #   secret    {"ok"}: it ran the secret check on a text (ok False: the check stopped the text)
-#   queued    {"url"}: it put a pull request in the merge queue (exit 0: it is in line); unqueued: took it out
+# An add-on's own commands get their note from its manifest (chat_notes in contracts/addon-manifest.md):
+#   <kind>    {"url"}: the pull request link among its words; {"text"}: its first word that is no flag (exit 0
+#             only); {"why"}: the output line that holds the manifest's `line` (any exit)
 #   (a review finding's "fixed": the file it names was edited after it, so likely fixed, not proven)
 # Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard
 # hides secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to
@@ -799,6 +798,47 @@ def _reviewer(low: str) -> str | None:
     return "orch review" if re.search(r"\borch\s+review\b", low) else None
 
 
+_NOTES: dict = {"at": float("-inf"), "rows": []}
+_NOTES_TTL = 30.0  # seconds the installed add-ons' chat_notes are kept before they are read again
+
+
+def _chat_notes() -> list[dict]:
+    """The installed add-ons' chat_notes (orch.addons), read again at most every _NOTES_TTL seconds."""
+    import time
+
+    from orch import addons
+
+    now = time.monotonic()
+    if now - _NOTES["at"] > _NOTES_TTL:
+        try:
+            _NOTES["rows"] = addons.chat_notes()
+        except Exception:  # a broken add-on setup never breaks the Chat: its commands just get no note
+            _NOTES["rows"] = []
+        _NOTES["at"] = now
+    return _NOTES["rows"]
+
+
+def _addon_notes(a: list[str]) -> list[dict]:
+    """The chat_notes whose command the words after `orch` start with."""
+    return [r for r in _chat_notes() if a[: len(r["argv"])] == r["argv"]]
+
+
+def _addon_note(r: dict, a: list[str], ok: bool, out: str, cmd: str) -> dict | None:
+    rest = a[len(r["argv"]) :]
+    if r["take"] == "line":
+        m = re.search(rf"^.*{re.escape(r['line'])}.*$", out, re.M | re.I)
+        if m:
+            return {"kind": r["kind"], "why": cut_ws(m.group(0).strip(), 300), "src": m.group(0)}
+        return None
+    if not ok:
+        return None
+    if r["take"] == "url":
+        u = next((w for w in rest if _PR.match(w)), "")
+        return {"kind": r["kind"], "url": _PR.match(u).group(0), "src": cmd} if u else None
+    t = _first_free(rest)
+    return {"kind": r["kind"], "text": cut_ws(t, 300), "src": cmd} if t else None
+
+
 def _note(cmd: str, s: dict, out: str) -> dict | None:
     calls = _orch_calls(cmd)
     ok = s["state"] == "ok"
@@ -815,10 +855,10 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
             return {"kind": "review", "by": by, "findings": f, "src": "\n".join(x.pop("line") for x in f)}
     for a in calls:
         head = a[:2]
-        if head == ["usage", "ask"]:
-            m = re.search(r"^.*\bNo room\b.*$", out, re.M | re.I)
-            if m:
-                return {"kind": "usage", "why": cut_ws(m.group(0).strip(), 300), "src": m.group(0)}
+        for r in _addon_notes(a):
+            n = _addon_note(r, a, ok, out, cmd)
+            if n:
+                return n
         if not ok:
             continue
         if head == ["ticket", "summary"]:
@@ -837,20 +877,10 @@ def _note(cmd: str, s: dict, out: str) -> dict | None:
             t = _first_free(a[1:])
             if t:
                 return {"kind": "ticket", "what": "answered", "ticket": t, "src": cmd}
-        if a[:3] == ["pull-requests", "queue", "add"]:
-            u = next((w for w in a[3:] if _PR.match(w)), "")
-            if u:
-                return {"kind": "queued", "url": _PR.match(u).group(0), "src": cmd}
-        if a[:3] == ["pull-requests", "queue", "remove"]:
-            u = next((w for w in a[3:] if _PR.match(w)), "")
-            if u:
-                return {"kind": "unqueued", "url": _PR.match(u).group(0), "src": cmd}
         if head == ["relay", "send"]:
             to = _first_free(a[2:])
             if to:
                 return {"kind": "sent", "to": cut_ws(to, 80), "src": cmd}
-        if head == ["lessons", "add"]:
-            return {"kind": "lesson", "text": cut_ws(_first_free(a[2:]), 300), "src": cmd}
     for a in calls:
         if a[:2] == ["secret", "scan"]:
             return {"kind": "secret", "ok": ok, "src": cmd}

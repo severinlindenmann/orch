@@ -26,6 +26,18 @@ def _no_stored_keys(monkeypatch):
     monkeypatch.setattr(phone_results, "value_hider", lambda root: _NoKeys())
 
 
+@pytest.fixture(autouse=True)
+def _lessons_installed(monkeypatch):
+    """ORCH-3365: the Chat's lesson note comes from the Lessons add-on's manifest (chat_notes)."""
+    from pathlib import Path
+
+    from orch import addons, session_steps
+
+    lessons = Path(__file__).resolve().parents[2] / "lessons"
+    monkeypatch.setattr(addons, "discover", lambda: {"lessons": addons.folder_manifest(lessons)})
+    monkeypatch.setitem(session_steps._NOTES, "at", float("-inf"))
+
+
 def _ticket(sessions):
     return {"id": "t_abcdef", "sessions": sessions}
 

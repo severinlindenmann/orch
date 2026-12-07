@@ -12,6 +12,8 @@ gitignore = [".orch/addons/usage/"]
 background = true
 before_start = true
 needs = true                                # orch usage needs --json: the warnings, once each; which rule wins
+# The Chat shows Usage's "No room" line when a helper asked for room and got none
+chat_notes = [{ args = ["ask"], kind = "usage", take = "line", line = "No room" }]
 
 [dashboard]
 label = "Usage"
