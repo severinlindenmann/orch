@@ -322,3 +322,26 @@ def test_data_folder_that_is_a_file_or_link_is_refused(cli, ws, tmp_path, what):
     assert code == 2 and "Make it a plain folder" in out["error"]
     if what == "link":
         assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_today_keeps_the_notes_index_between_page_loads(cli, vault, monkeypatch):
+    # ORCH-3371: each page load asks for today; a new index every time re-read every note and timed the page out
+    import pathlib
+
+    setup_notes(cli, vault)
+    reads = []
+    real_open = pathlib.Path.open
+
+    def counting_open(self, mode="r", *a, **k):
+        if self.suffix == ".md" and "b" in mode:
+            reads.append(self.name)
+        return real_open(self, mode, *a, **k)
+
+    monkeypatch.setattr(pathlib.Path, "open", counting_open)
+    first = jrun(cli, "today")[1]
+    assert first["parts"][0]["status"] == "3 notes" and len(reads) == 3
+    reads.clear()
+    assert jrun(cli, "today")[1]["parts"][0]["status"] == "3 notes"
+    assert reads == [], "the second page load must not read the notes again"
+    (vault / "People" / "Neu.md").write_text("Neue Notiz.\n", encoding="utf-8")
+    assert jrun(cli, "today")[1]["parts"][0]["status"] == "4 notes"  # a new note still shows at once
