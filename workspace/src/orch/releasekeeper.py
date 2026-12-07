@@ -25,7 +25,9 @@ One pass moves the release one phase on (state: .orch/run/release-keeper.json):
            (the CI-built program fetched and checked, production's program read over ssh, read only, new
            settings and data changes listed) and a deploy card asked (production: the owner's go; on "Deploy
            now" a helper ticket gets the prepared program), the highlights as a short note on the role ticket,
-           the release worktree removed -> idle.
+           companion/ changed since the newest companion-vX.Y.Z tag -> one "Companion X.Y.Z release" ticket
+           with the change list (ORCH-3397; signing stays the owner's release.sh run), the release worktree
+           removed -> idle.
 Release proof (ORCH-456): a red check holds the release unless a person recorded a named exception for it
 (`orch github release-exception "<check>" --ticket <key> --until <date>`, shown on the Merge card and in the
 note; the keeper records one itself, for FIX_DAYS, when its "Release N checks are red" ticket links a fix pull
@@ -135,6 +137,11 @@ TITLE_MAX = 90
 MERGE_LINE = re.compile(r"^Merge pull request #(\d+) from \S")  # GitHub's own merge commit subject
 RELEASE_MERGE = re.compile(r"Release \d+: merge main")
 DEPLOY_ASK = "changed the"  # words of the deploy card, found again in the answer
+# orch Companion (companion/) is released apart from orch: signed by the owner's release.sh and tagged
+# companion-vX.Y.Z. A release that brings companion/ changes since that tag opens one ticket (ORCH-3397).
+COMPANION_DIR = "companion/"
+COMPANION_TAG = re.compile(r"^companion-v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$")
+COMPANION_TITLE = re.compile(r"^Companion \d+\.\d+\.\d+ release$")
 
 # ---------------------------------------------------------------- settings
 
@@ -1300,6 +1307,22 @@ class World:
             return []
         r = self._git("diff", "--name-only", old, new, "--", *paths)
         return [x for x in r.stdout.splitlines() if x.strip()]
+
+    def companion_tag(self) -> str | None:
+        """The newest companion-vX.Y.Z tag of the clone after a fetch of the tags; None when there is none."""
+        if self.sim is not None:
+            return self.sim.get("companion_tag")
+        self._git("fetch", "-q", "--tags", "origin", timeout=180)  # a refused fetch keeps the tags it has
+        tags = [t for t in self._git("tag", "-l", "companion-v*").stdout.split() if COMPANION_TAG.match(t)]
+        return max(tags, key=companion_version, default=None)
+
+    def companion_log(self, tag: str, sha: str) -> list[str]:
+        """Commit subjects that touched companion/ after `tag` up to `sha`: the change list when the pull
+        requests cannot be named (a tag off develop's history)."""
+        if self.sim is not None:
+            return list(self.sim.get("companion_log") or [])
+        r = self._git("log", "--no-merges", "--format=%s", f"{tag}..{sha}", "--", COMPANION_DIR)
+        return [x.strip() for x in r.stdout.splitlines() if x.strip()]
 
     def deployed(self) -> dict:
         """{"relay": {"sha", "at", "by"}, ...}: the commit each server last went to production from.
@@ -3528,6 +3551,7 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
         items = highlights(un, rows, w.cfg.repo, member_titles(w, un, rows))
     else:  # a release from before the keeper kept its list: the lines of its pull request
         items = [ln[2:] for ln in (w.pr(rel["pr"]).get("body") or "").splitlines() if ln.startswith("- ")]
+    comp = companion_offer(w, role, n, rel["sha"])
     kr = rel.get("known_red") or []
     gaps = rel.get("unproven") or []
     head = f"Release {n} is on main and installed here ({upd})." + (
@@ -3554,6 +3578,7 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
             if host
             else ""
         )
+        + (f"\n{comp}" if comp else "")
     )
     w.note(role, head + highlight_block(items, NOTE_MAX - len(head) - len(tail)) + tail)
     w.remove_wt(rel.get("wt"))
@@ -3573,7 +3598,75 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
         )
         + (f", no deploy card: {host}" if host else "")
         + (f", {' and '.join(done)} already deployed" if done else "")
+        + (f", {comp[0].lower()}{comp[1:]}" if comp else "")
     ]
+
+
+def companion_version(tag: str) -> tuple[int, int, int]:
+    m = COMPANION_TAG.match(tag)
+    return (int(m[1]), int(m[2]), int(m[3])) if m else (-1, -1, -1)
+
+
+def companion_offer(w: World, role: str, n: int, sha: str) -> str | None:
+    """After release `n` reached main: one "Companion X.Y.Z release" ticket when companion/ changed since the
+    newest companion-v tag, X.Y.Z that tag with the last number one up. While a Companion release ticket is
+    still open, the new changes go on it as a note instead of a second ticket. The keeper never signs or
+    publishes the Companion: that stays the owner's release.sh run. Returns a line for the note, or None."""
+    tag = w.companion_tag()
+    if not tag:
+        return None
+    if not [f for f in w.changed(tag, sha, [COMPANION_DIR]) if f.startswith(COMPANION_DIR)]:
+        return None
+    merged = w.merged_between(tag, sha)
+    if merged is not None:
+        nums = sorted({m["pr"] for m in merged if any(f.startswith(COMPANION_DIR) for f in m["files"])})
+        titles = w.pr_titles(set(nums))
+        items = [f"#{x} {titles.get(x, '')}".rstrip() for x in nums]
+    else:
+        items = []
+    if not items:  # a tag off develop's history, or no pull request named: the commit subjects
+        items = w.companion_log(tag, sha)
+    listing = "\n".join(f"- {x}" for x in items[:40]) or f"- (see git log {tag}..{sha[:12]} -- companion/)"
+    if len(items) > 40:
+        listing += f"\n- and {len(items) - 40} more"
+    a, b, c = companion_version(tag)
+    v = f"{a}.{b}.{c + 1}"
+    title = f"Companion {v} release"
+    cur = next(
+        (
+            t
+            for t in w.tickets()
+            if COMPANION_TITLE.match(str(t.get("title") or "")) and t.get("status") not in DONE
+        ),
+        None,
+    )
+    if cur:
+        key = str(cur.get("key") or cur["id"])
+        w.note(key, f"Release {n} brought Companion changes since {tag}:\n{listing}")
+        return f"Companion changes since {tag}: added to the open {key}."
+    note = (
+        f"Release {n} brought orch Companion changes since {tag}, so the Companion needs its own "
+        f"release:\n"
+        f"{listing}\n\n"
+        f"Steps (companion/mac/README.md, Release): the owner runs companion/mac/release.sh with "
+        f"COMPANION_VERSION={v} (signing and notarizing: the owner's step, never in CI or by a helper); then "
+        f"gh release create companion-v{v} --latest=false with orch-Companion-{v}.dmg and .zip, and last "
+        f"companion-latest.json to the companion-latest release (--clobber). A bigger change may take a "
+        f"bigger number; the ticket title then changes with it."
+    )
+    tid = w.new_ticket(
+        role,
+        title,
+        note,
+        f"companion-v{v} is on GitHub with its signed .dmg and .zip, and companion-latest.json names it",
+        priority="normal",
+        start=False,
+    )
+    if w.dry:
+        return f"Companion changes since {tag}: would open {title}."
+    if not tid or str(tid).startswith("not opened"):
+        return f"Companion changes since {tag}: the release ticket was {tid or 'not opened'}."
+    return f"Companion changes since {tag}: ticket {tid} ({title})."
 
 
 def _asked_id(r) -> str | None:
