@@ -9,7 +9,8 @@ let wsNames = new Map();
 const showWs = value => String(value ?? '').replace(/\bws_[a-zA-Z0-9]{4,}\b/g, id => wsNames.get(id) || '');
 // Test-run tags in front ("[E2E] ") and machine stamps at the end ("[1731400000]", "[2026-11-12T10:00Z]") are not part of the title.
 const TAG_HEAD = /^(?:\s*\[[^\]\n]{1,24}\]\s*)+/, TAG_TAIL = /(?:\s*\[(?:\d{4,}|\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z|[+-]\d{2}:?\d{2})?|\d{8}T?\d{0,6}Z?)\])+\s*$/;
-const cleanIds = value => showWs(value).replace(/\b(?:ws|t|q|m|ph|wh|b|f)_[a-zA-Z0-9]{4,}\b/g, '').replace(/\s+·\s+·/g, ' · ').trim();
+// an id that is part of a link stays: a shared file link (…/f/f_<id>#k=…) opens only with it (ORCH-3353)
+const cleanIds = value => showWs(value).replace(/(https?:\/\/\S+)|\b(?:ws|t|q|m|ph|wh|b|f)_[a-zA-Z0-9]{4,}\b/g, (hit, link) => link || '').replace(/\s+·\s+·/g, ' · ').trim();
 const clean = value => { const text = cleanIds(value); return text.replace(TAG_HEAD, '').replace(TAG_TAIL, '').trim() || text; };
 // One text node of a page cleaned like clean(), keeping one space where it had one at either end: a title split
 // around a ticket number ('ORCH-1098' + ' team chat draft') must not lose its space (report r-1127-0539-ws-3).
