@@ -2011,14 +2011,14 @@ def refuse_if_held(root: Path, tid: str, take_over: bool = False) -> str | None:
     ORCH-3412: the refusal carries `extra["held"]` (holders.held: who, last write, quiet) so a page can offer
     Take over; a session whose process is gone no longer holds the ticket, and the start gets one line saying
     it ended (returned, for the start's notes) and its note is dropped."""
+    cur = read(root, tid)
+    if cur and state(cur) == "alive":
+        return None  # orch's own helper gets the message; nothing about outside sessions to say
     gone = holders.ended(root, tid)
     if gone is not None:
         holders.forget(root, tid)
-        return holders.ended_line(gone) + "; the helper starts."
+        return holders.ended_line(gone) + "."
     if take_over:
-        return None
-    cur = read(root, tid)
-    if cur and state(cur) == "alive":
         return None
     h = holders.holder(root, tid)
     if h is None:

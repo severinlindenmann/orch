@@ -48,7 +48,8 @@
         const confirm = () => {
           const yes = () => w.again(S.takeOverOps(e.rest));
           yes.label = 'Take over';
-          w.toast('Take over? The other session stops writing to this ticket.', 'error', yes);
+          /* the toast clears itself right after its button's action: the confirm comes after that */
+          queueMicrotask(() => w.toast(S.TAKE_OVER_CONFIRM, 'error', yes));
         };
         confirm.label = 'Take over';
         w.toast(S.heldText(e.text, e.held), 'error', confirm);
@@ -316,7 +317,9 @@
       starter.start(o.ticket, rest || [...(first || []), ...ops]).then(r => {
         if (r && r.ok && !r.again) {
           picks.delete(o.ticket);
-          const ended = r.state && typeof r.state.holder_ended === 'string' ? r.state.holder_ended.replace(/;.*$/, '') + '. ' : '';  /* ORCH-3412 */
+          /* ORCH-3412: the earlier outside session ended; said once (the click's key stays in the page's state otherwise) */
+          const ended = r.state && typeof r.state.holder_ended === 'string' ? r.state.holder_ended.replace(/[;.]\s*$/, '') + '. ' : '';
+          if (r.state) delete r.state.holder_ended;
           toast(ended + (how === 'fresh' ? 'Fresh start on ' + (o.name || 'the ticket') + ': the helper reads the ticket again.'
             : how === 'reopen' ? 'The helper continues that conversation.'
             : how === 'continue' ? 'The helper continues the last conversation on ' + (o.name || 'the ticket') + '.'

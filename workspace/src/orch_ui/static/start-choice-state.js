@@ -191,14 +191,15 @@
   /* ORCH-3412: the words of a start refused because another session holds the ticket, without the command line the
      server adds for the terminal; quiet (holders.QUIET_MINUTES) says it may be a session left open. */
   function heldText(text, held) {
-    const t = String(text || '').split(/\.\s+Tell that session/)[0].trim().replace(/([^.!?])$/, '$1.');
-    const mins = Math.max(0, Number(held && held.quiet_minutes) || 0);
-    return t + (held && held.quiet ? ' Nothing new from it for ' + mins + ' min: it may be closed or left open. Take over to start a helper here.'
+    const t = String(text || '').split(/\.\s+(?:Tell that session|[^.]*orch run start)/)[0].trim().replace(/([^.!?])$/, '$1.');
+    return t + (held && held.quiet ? ' It may be closed or left open. Take over to start a helper here.'
       : ' Take over to start a helper here instead.');
   }
+  /* Take over starts a helper; it does not stop the other session (orch cannot reach it), so the confirm says so. */
+  const TAKE_OVER_CONFIRM = 'Take over? A helper starts here; the other session keeps running until you close it.';
   /* The same steps with the start taking the ticket over (orch run start --take-over). */
   const takeOverOps = ops => (ops || []).map(([op, a]) => op === 'run.start' ? [op, Object.assign({}, a, {take_over: true})] : [op, a]);
 
-  return {heldText, takeOverOps, MODELS, KEEP, STARTING_MS, places, placesText, placesShort, inLine, tools, model, freshOps, sessionRow, sessions, last, main, why,
+  return {heldText, takeOverOps, TAKE_OVER_CONFIRM, MODELS, KEEP, STARTING_MS, places, placesText, placesShort, inLine, tools, model, freshOps, sessionRow, sessions, last, main, why,
     queued, busy, starter};
 });

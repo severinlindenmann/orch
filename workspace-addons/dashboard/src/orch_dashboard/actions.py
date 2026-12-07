@@ -11,6 +11,7 @@ import contextlib
 import contextvars
 import getpass
 import json
+import math
 import os
 import re
 import shutil
@@ -2411,7 +2412,9 @@ def held_answer(h) -> dict | None:
         return None
     try:
         at, mins = float(h.get("at") or 0), int(h.get("quiet_minutes") or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(at):
         return None
     return {
         "by": str(h.get("by") or "")[:60],
