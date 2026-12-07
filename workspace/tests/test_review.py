@@ -478,3 +478,22 @@ def test_check_card_unmatched_part_with_all_steps_done_suggests_close(tk):
     card = review.check_card(t, root)
     assert card["left"]["tone"] == "ok" and card["suggest"] == "ok"
     assert "A part no task covers" in card["left"]["text"]
+
+
+def test_stack_and_needs_carry_the_helpers_reason_for_its_suggested_answer(tk):
+    """ORCH-3400: `orch ask --because` reaches Review (stack) and Home (needs rows), so the card shows it under the
+    suggested option; no suggested answer, no reason."""
+    from orch import needs
+
+    root, _ = tk
+    text = "Send the newsletter now or wait for sales review?"
+    a = tickets.create(root, "Newsletter", ME)["id"]
+    tickets.ask(root, a, text, ["Wait for sales", "Send now"], "Wait for sales", "agent:claude", because="Sales has not seen the prices")
+    b = tickets.create(root, "No suggestion", ME)["id"]
+    tickets.ask(root, b, "Which day?", ["Tuesday", "Thursday"], None, "agent:claude")
+    rows = {i["ticket"]: i for i in review.stack(root)}
+    assert rows[a]["because"] == "Sales has not seen the prices"
+    assert "because" not in rows[b]
+    home = {r["ticket"]: r for r in needs.core_rows(root) if r.get("answer")}
+    assert home[a]["answer"]["because"] == "Sales has not seen the prices"
+    assert "because" not in home[b]["answer"]

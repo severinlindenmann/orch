@@ -158,6 +158,11 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
                         "options": list(q.get("options") or []),
                         "labels": _option_labels(q),
                         "recommended": q.get("recommended"),
+                        **(  # ORCH-3400: the helper's reason, under the suggested answer
+                            {"because": q["because"]}
+                            if q.get("recommended") and isinstance(q.get("because"), str) and q["because"].strip()
+                            else {}
+                        ),
                         "digest": tickets.question_digest(q),  # the question as shown: bound into the proof
                     },
                 }

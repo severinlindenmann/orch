@@ -23,3 +23,16 @@ def test_needs_row_dialog_never_asks_for_one_tap():
 def test_the_shared_card_needs_both_oneTap_and_no_kind():
     card = (KIT / "question-card.js").read_text()
     assert "immediate: question.oneTap === true && question.kind == null" in card
+
+
+def test_every_ticket_question_mount_passes_the_helpers_reason():
+    """ORCH-3400: the helper's reason for its suggested answer (`orch ask --because`) reaches the shared card from
+    the ticket page and Chat (app.js), the Home needs-row dialog and an add-on page's question (ticket.js)."""
+    app = (WEB / "app.js").read_text()
+    ticket = (WEB / "pages" / "ticket.js").read_text()
+    calls = re.findall(r"mountQuestion\(host, \{[^\n]*\}", app) + re.findall(r"mountQuestion\(host, \{[^\n]*\}", ticket)
+    assert len(calls) == 3
+    assert all("because:" in c for c in calls), calls
+    assert "because:row.answer.because" in ticket
+    card = (KIT / "question-card.js").read_text()
+    assert "option.suggested && because" in card
