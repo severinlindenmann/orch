@@ -233,6 +233,12 @@ test('the status line under Your helper: ready, working on a ticket, not running
   c.window.DashHelpers.helperStartReason = () => 'The Claude sign-in stopped working.';
   assert.match(line().textContent, /^Stopped · The Claude sign-in stopped working/);
   assert.match(line().textContent, /See what to fix/);
+  // ORCH-3402: a helper never signed in here stopped nothing; the banner by the message box says its sign-in step
+  c.window.DashHelpers = {...require('../src/orch_dashboard/web/helpers.js'), helperRows:() => []};
+  c.state.services = [];
+  c.state.logins = {items:[{name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, sign_in:'codex login'}]};
+  assert.match(line().textContent, /^Not signed in yetSee what to fix$/);
+  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Codex is not signed in yet. Open a terminal and run codex login.');
 });
 test('files on a message are small cards that open the file from the Chat ticket', () => {
   const c = context();

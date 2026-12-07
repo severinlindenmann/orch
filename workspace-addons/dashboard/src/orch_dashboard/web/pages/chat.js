@@ -251,6 +251,7 @@ function chatNewChatRows(onPick) {
 // helper stays a small outlined button, never the filled one.
 function chatPresence() {
   const blocked = chatHelperBlocked();
+  if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet', action:'fix'};  // ORCH-3402: nothing stopped
   if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, ''), action:'fix'};
   // ORCH-2149 (2): no helper tool set up is not "Ready to answer"; the way on is the button in the conversation
   if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:'Not set up yet'};
@@ -520,6 +521,7 @@ function chatThread(g) {
     readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : null : chatComposer(g));
 }
 const chatHelperBlocked = () => window.DashHelpers?.helperStartReason?.(state?.logins) || '';
+const chatHelperNever = () => (window.DashHelpers?.needItems?.(state?.logins) || []).some(i => i.helper && i.chosen && window.DashHelpers.needNever?.(i));
 // The message box (option A): the master's composer in its box layout, the same in every chat. Built once per chat
 // after the page is drawn (mountChatBoxes, a mount: polling never replaces it, so typing is not interrupted).
 function chatComposer(g) {

@@ -39,7 +39,7 @@ module.exports = {
     const row = blocked.locator('[data-key="login-stopped-portal"]');
     await row.waitFor({ timeout: 15000 });
     const said = await row.innerText();
-    must(/Team portal .*(stopped working|cannot be reached)/.test(said), 'the blocked row does not say what stopped: ' + said);
+    must(/Team portal .*(stopped working|cannot be reached|is not signed in yet)/.test(said), 'the blocked row does not say what stopped: ' + said);
     must(!/terminal|this computer/i.test(said), 'the blocked row sends the person to a terminal: ' + said);
     must(await row.locator('button, a.btn').count() === 1, 'a blocked row has more or less than one action: ' + said);
     must(/^Blocked now/.test(await blocked.innerText()), 'the first card is not Blocked now');
