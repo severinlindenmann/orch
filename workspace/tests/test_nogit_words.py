@@ -48,3 +48,20 @@ def test_copies_are_possible_in_a_git_project_with_a_commit(proj):
     git(proj, "add", "a.txt")
     git(proj, "commit", "-qm", "first")
     assert worktrees.copies_possible(proj) is True
+
+
+def test_copies_are_not_possible_in_git_without_a_commit(proj):
+    git(proj, "init", "-q")
+    assert worktrees.copies_possible(proj) is False
+
+
+def test_copies_are_possible_with_git_projects_one_folder_down(proj):
+    sub = proj / "site"
+    sub.mkdir()
+    git(sub, "init", "-q")
+    git(sub, "config", "user.email", "t@t")
+    git(sub, "config", "user.name", "t")
+    (sub / "a.txt").write_text("a\n")
+    git(sub, "add", "a.txt")
+    git(sub, "commit", "-qm", "first")
+    assert worktrees.copies_possible(proj) is True
