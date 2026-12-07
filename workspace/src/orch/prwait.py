@@ -606,6 +606,8 @@ def _wait_once(
         required = src.required()
     except Refused as e:
         return Verdict(False, str(e), unknown=True)
+    own = getattr(src, "own_mark", "")  # the queue's own mark: it sets it after this wait (ORCH-3380)
+    required = [r for r in required if r != own] if own else required
     src.sleep(FIRST_NAP)  # a fresh push reports "no checks" for a moment
     idle_since = None  # since when nothing runs any more although a required check is missing
     while True:
@@ -739,6 +741,7 @@ def run_one(
     before_merge=None,
     queue: bool = False,
     stop=None,
+    own_mark: str = "",
 ) -> Outcome:
     """Wait for one pull request's checks; with merge, merge it on green as GitHub's branch rules allow, only
     its checked commit. When the base branch got commits since the branch last took it in, and they touch a
@@ -750,7 +753,11 @@ def run_one(
 
     queue=True is the merge queue's call: the base branch is never taken into the branch (status "behind"
     instead; the queue checks it once on top of the base branch itself), and the merge does not wait for the
-    hourly merge count (the queue merges one group per run of the checks); it is still counted."""
+    hourly merge count (the queue merges one group per run of the checks); it is still counted.
+
+    own_mark: the merge queue's own required check (commit status `orch/merge-queue`). The queue sets it in
+    before_merge, after the checks are green, so the wait never waits for it (ORCH-3380: a pull request merged
+    alone waited for it forever, "never reported"); GitHub still requires it on the merge."""
     src = src or Live(url)
     v = src.view()
     if v is None:
@@ -762,6 +769,8 @@ def run_one(
     head, base = v["headRefOid"], v.get("baseRefName") or ""
     if stop is not None:  # asked before every look at the checks: a reason ends the wait (status "stopped")
         src.stop = stop
+    if own_mark:
+        src.own_mark = own_mark
     verdict = wait(src, timeout=timeout, queue=queue)
     if verdict.stopped:
         return Outcome(url, False, "stopped", f"Checks of {url}: {verdict.line()}", verdict)
