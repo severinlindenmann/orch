@@ -3,7 +3,7 @@ name = "orch-sheets"
 version = "0.1.0"
 description = "Excel files you and the helpers work on together (Preview)."
 requires-python = ">=3.11"
-dependencies = ["ironcalc>=0.9.1,<0.10"]
+dependencies = ["ironcalc>=0.9.1,<0.10", "pillow>=10.1"]
 
 # Module only: orch finds orch-addon.toml next to it (find_spec) and never imports it.
 [project.entry-points."orch.addons"]
