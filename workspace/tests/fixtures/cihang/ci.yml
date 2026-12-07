@@ -1,0 +1,54 @@
+# Recorded: the jobs block of .github/workflows/ci.yml at commit 727e846e (develop ci run 47788783405, 7 Dec), only
+# the job, name, timeout-minutes, uses, steps and step name lines (ORCH-3395).
+jobs:
+  changes:
+    timeout-minutes: 5
+    steps:
+      - name: known red has an owner and an end date (docs/ci-checks.md)
+  check-runner:
+    uses: ./.github/workflows/check-runner.yml
+  route:
+    timeout-minutes: 3
+    steps:
+  runner-watch:
+    timeout-minutes: 90
+    steps:
+  light:
+    timeout-minutes: 30  # owner 21 Nov (ORCH-1187, #2319): bundles touching the core, the dashboard and add-ons need 9-11 min; owner 27 Nov: the train PR lints the whole diff, so 30 min
+    steps:
+  contracts:
+    uses: ./.github/workflows/contracts.yml
+  workspace:
+    uses: ./.github/workflows/workspace.yml
+  cli-smoke:
+    uses: ./.github/workflows/cli-smoke.yml
+  e2e-smoke:
+    uses: ./.github/workflows/e2e-smoke.yml
+  e2e-w2w:
+    uses: ./.github/workflows/e2e-w2w.yml
+  addons:
+    uses: ./.github/workflows/addons.yml
+  publish:
+    uses: ./.github/workflows/publish.yml
+  relay:
+    uses: ./.github/workflows/relay.yml
+  transcription:
+    uses: ./.github/workflows/transcription.yml
+  mobile:
+    uses: ./.github/workflows/mobile.yml
+  clock:
+    uses: ./.github/workflows/clock.yml
+  brand:
+    timeout-minutes: 5
+    steps:
+  dash-shots:
+    uses: ./.github/workflows/dash-shots.yml
+  perf:
+    uses: ./.github/workflows/perf.yml
+  catch-up:
+    timeout-minutes: 3
+    steps:
+    timeout-minutes: 5
+    steps:
+      - name: draft PRs are not tested
+      - name: every called job passed or was skipped
