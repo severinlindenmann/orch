@@ -65,7 +65,6 @@ TAIL_LINES = 20  # lines of output shown on the card and given to the helper
 SAFE_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 # a sign-in program may also live where its own installer puts it (the helper tools' installers)
 LOGIN_DIRS = (*SAFE_DIRS, "~/.local/bin", "~/.npm-global/bin")
-
 SIGNIN_START = 5 * 60  # seconds the terminal has to start the sign-in after the click
 SIGNIN_TIMEOUT = 15 * 60  # seconds a sign-in may take before it is stopped
 SIGNIN_VIA = "terminal"

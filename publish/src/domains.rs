@@ -38,7 +38,7 @@ fn count_new_name(st: &State, workspace: &str) -> ApiResult<()> {
         return Err(ApiError::new(
             429,
             "rate_limited",
-            "This workspace stored many new domain names in the last hour. Try again in an hour.",
+            "This workspace added many new domain names in the last hour. Try again in an hour.",
         ));
     }
     seen.push(now);
