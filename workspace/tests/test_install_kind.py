@@ -464,7 +464,7 @@ def test_a_dev_or_test_install_may_update_from_its_own_orch_home(throwaway, monk
     monkeypatch.setattr(home_mod, "install_kind", lambda: "test")
     addons._save_registry([{"name": "focus", "source": "built-in", "version": "0.1.0"}])
     seen = []
-    monkeypatch.setattr(addons, "_install_tool", lambda e: seen.append(e))
+    monkeypatch.setattr(addons, "_install_tool", lambda e, why="": seen.append(e))
     monkeypatch.setattr(addons, "reexec", lambda a: None)
     addons.update(ws)
     assert [e["name"] for e in seen[0]] == ["focus"]

@@ -350,7 +350,7 @@ def _fail_reason(root: Path) -> str:
 
 def _settle(root: Path, st: dict, now: float) -> str:
     """The update this tick started earlier has ended (or still runs): keep its outcome as the note."""
-    from orch import pagelaunch, services, updateinfo
+    from orch import addons, pagelaunch, services, updateinfo
 
     a = st.get("attempt") or {}
     pid, at = a.get("pid"), a.get("at")
@@ -361,7 +361,12 @@ def _settle(root: Path, st: dict, now: float) -> str:
         return "updating"  # Windows: the finisher renames the tool environment after the runner exited
     have = updateinfo.installed()
     ok = bool(have["sha"]) and have["sha"] != a.get("from_sha")
+    # GitHub did not tell the new commit: the install still ran after this attempt began (ORCH-3308)
+    ok = ok or (not have["sha"] and bool(at) and updateinfo.installed_since(at))
     to = updateinfo.label(have["release"], have["sha"], a.get("ref") or "main") if ok else None
+    to_sha = have["sha"]
+    if ok and not have["sha"]:  # the commit is looked up later: name the one this update went for
+        to, to_sha = a.get("to"), addons._sha_or_none(a.get("to_sha"))
     if ok:
         _write(
             "auto-update-note.json",
@@ -370,7 +375,7 @@ def _settle(root: Path, st: dict, now: float) -> str:
                 "at": int(now),
                 "from": a.get("from"),
                 "to": to,
-                "to_sha": have["sha"],
+                "to_sha": to_sha,
                 "changes": a.get("changes"),
             },
         )
