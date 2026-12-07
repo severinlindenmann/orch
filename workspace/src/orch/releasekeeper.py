@@ -31,8 +31,9 @@ Release proof (ORCH-456): a red check holds the release unless a person recorded
 note; the keeper records one itself, for FIX_DAYS, when its "Release N checks are red" ticket links a fix pull
 request, ORCH-178); and the walks named in github.release_walks (install walk, services test, click-through
 pass) each get a helper ticket when the release is cut; the Merge card waits until every walk recorded a pass
-(`orch github release-walk <N> <walk> pass|fail "<line>"`). A release that reached main without that proof
-is written on the role ticket.
+(`orch github release-walk <N> <walk> pass|fail "<line>"`). At most one walk set a day (ORCH-3322): a later
+cut that day gets no walks of its own and its Merge card names the walked release it relies on. A release
+that reached main without that proof is written on the role ticket.
 A red after-merge run on develop (ORCH-1128; the workflows of github.release_after_merge, default the first
 release workflow): its failed jobs run once more (GitHub's attempt counter, so never twice); still red opens
 the red-develop fix ticket, whose pull request goes first in the merge queue; when no
@@ -586,6 +587,7 @@ class World:
         self._bot_checked = False
         self.gh = shutil.which("gh") or "gh"
         self.secret_hit: dict | None = None  # the line the release text's secret check stopped at
+        self.asked: list[list[str]] = []  # the Merge cards of this pass, as their orch ask words
 
     # ---- processes (gh and git with the bot's login when github.release_env is set)
     def _run(self, argv, cwd=None, timeout=120) -> subprocess.CompletedProcess:
@@ -2396,15 +2398,32 @@ def recut(w: World, st: dict, rel: dict, h: dict, what: str) -> bool:
     ):
         return False  # a fix release is never cut again from develop: its own fix makes it green
     w.close_release(rel)
-    drop_walks(w, rel, "its pull request was closed and the release is cut again from the new develop")
+    drop_walks(w, rel, "its pull request was closed and the release is cut again from the new develop", st)
     st["release"] = None
     st["skip_sha"] = None
     return True
 
 
-def drop_walks(w: World, rel: dict, why: str) -> list[str]:
+def drop_walks(w: World, rel: dict, why: str, st: dict | None = None) -> list[str]:
     """A dropped release's walk tickets end with it (#2722): a walk of a commit that never ships is no work,
-    and an open walk ticket was asked for more work hours later. The next cut starts its own walks."""
+    and an open walk ticket was asked for more work hours later. The next cut starts its own walks.
+    Except today's walk set (ORCH-3322): the next cut today gets no walks of its own and relies on it, so
+    its walks go on with the commit they walk."""
+    if st is not None:
+        note_day_set(st, rel)  # walks started before the keeper kept the day's set
+    wd = (st or {}).get("walk_day")
+    if is_day_set(wd, rel) and wd.get("day") == today():
+        wd["walks"] = rel.get("walks") or {}
+        for s in wd["walks"].values():
+            tid = (s or {}).get("ticket") if isinstance(s, dict) else None
+            if tid and not str(tid).startswith("not opened"):
+                w.note(
+                    str(tid),
+                    f"Release keeper: release {rel['n']} is dropped ({why}), but this walk goes on: it is "
+                    f"today's walk set and the next release cut today relies on it. Walk commit "
+                    f"{rel['sha'][:12]} and record the result as the note says.",
+                )
+        return [f"release {rel['n']}: its walks go on (today's walk set; the next cut today relies on them)"]
     out = []
     for name, s in (rel.get("walks") or {}).items():
         tid = (s or {}).get("ticket") if isinstance(s, dict) else None
@@ -2425,17 +2444,59 @@ def drop_walks(w: World, rel: dict, why: str) -> list[str]:
     return out
 
 
-def start_walks(w: World, rel: dict) -> list[str]:
+def today() -> str:
+    """The day a walk set belongs to: this computer's own date (ORCH-3322)."""
+    return now().astimezone().date().isoformat()
+
+
+def is_day_set(wd, rel: dict) -> bool:
+    """Whether the walk set `wd` (st["walk_day"] or a release's walks_from) is the one `rel` walked itself."""
+    return isinstance(wd, dict) and str(wd.get("n")) == str(rel.get("n")) and wd.get("sha") == rel.get("sha")
+
+
+def rely_on_day_set(w: World, rel: dict, st: dict) -> tuple[bool, list[str]]:
+    """ORCH-3322, at most one walk set a day: a release cut on a day whose walk set another cut already
+    started gets no walks of its own and relies on that set (rel["walks_from"]: {day, n, sha, walks}).
+    It keeps relying while the day lasts, and later too once the set passed; a set that did not pass by
+    the next day leaves it to walk itself (the new day's set). (True, lines) while it relies."""
+    wd = st.get("walk_day") if isinstance(st.get("walk_day"), dict) else None
+    src = rel.get("walks_from")
+    out: list[str] = []
+    if not isinstance(src, dict):
+        if rel.get("walks") or not wd or wd.get("day") != today() or is_day_set(wd, rel):
+            return False, []
+        rel["walks_from"] = src = wd
+        out.append(
+            f"release {rel['n']}: no walks of its own; relies on today's walk set, the walks of release "
+            f"{wd.get('n')} (commit {str(wd.get('sha') or '')[:12]})"
+        )
+    elif wd and is_day_set(wd, src):
+        rel["walks_from"] = src = wd  # one object: what this pass writes on the set lands in both
+    v = set_verdicts(w, src)
+    if src.get("day") == today() or (v["passed"] and not v["failed"] and not v["waiting"]):
+        return True, out + walk_calls(w, src)
+    rel.pop("walks_from", None)
+    return False, out + [
+        f"release {rel['n']}: the walks of release {src.get('n')} did not pass on {src.get('day')}; "
+        "this release walks itself today"
+    ]
+
+
+def start_walks(w: World, rel: dict, st: dict | None = None) -> list[str]:
     """One ticket per walk in github.release_walks that this release has not started yet. A fix release has
     none: it is one change on top of a release that was walked, and must ship within 30 minutes.
+    At most one walk set a day (ORCH-3322): a later cut that day relies on the day's set (rely_on_day_set).
     Walk tickets are orch's own routine tickets: their helper starts on Sonnet and moves up when the work
     turns hard (ORCH-3320). With github.release_walk_call the walk runs as a script first and no helper
     starts with the ticket (ORCH-3321, walk_calls)."""
     if rel.get("fix"):
         return []
+    st = st if st is not None else {}
+    relies, out = rely_on_day_set(w, rel, st)
+    if relies:
+        return out
     started = rel.setdefault("walks", {})
     call = bool(w.cfg.walk_call)
-    out = []
     for name, skill in w.cfg.walks:
         if name in started:
             continue
@@ -2471,7 +2532,23 @@ def start_walks(w: World, rel: dict) -> list[str]:
             started[name]["call"] = "waiting"
         out.append(f"release {rel['n']}: opened the {name} walk ({tid})" if call else
                    f"release {rel['n']}: started the {name} walk ({tid})")  # fmt: skip
+    note_day_set(st, rel)
     return out + walk_calls(w, rel)
+
+
+def note_day_set(st: dict, rel: dict) -> None:
+    """A release with walks of its own is the walk set of the day its first walk started (a set going on
+    past midnight keeps its day); st["walk_day"] shares its walks dict, so script states land in both."""
+    started = rel.get("walks")
+    if rel.get("fix") or not started:
+        return
+    if is_day_set(st.get("walk_day"), rel):
+        st["walk_day"]["walks"] = started
+        return
+    ats = [ts(s.get("at")) for s in started.values() if isinstance(s, dict)]
+    first = min((a for a in ats if a), default=None)
+    day = first.astimezone().date().isoformat() if first else today()
+    st["walk_day"] = {"day": day, "n": rel["n"], "sha": rel["sha"], "walks": started}
 
 
 def walk_calls(w: World, rel: dict) -> list[str]:
@@ -2536,6 +2613,9 @@ def walk_of(root: Path, ticket: dict) -> dict | None:
         found = (m.group(1), m.group(2))
         if isinstance(rel, dict) and str(rel.get("n") or "") == found[0]:
             sha = str(rel.get("sha") or "").lower()  # the open release of that number: its commit counts
+            src = rel.get("walks_from")  # ORCH-3322: a cut again of that number relies on this walk
+            if isinstance(src, dict) and str(src.get("n") or "") == found[0]:
+                sha = str(src.get("sha") or "").lower()
     n, name = found
     got = _read_json(cfg.walks_path).get(n)
     r = got.get(name) if isinstance(got, dict) else None
@@ -2548,10 +2628,31 @@ def walk_of(root: Path, ticket: dict) -> dict | None:
 
 def walk_verdicts(w: World, rel: dict) -> dict:
     """{"passed", "failed", "waiting"} lines for the walks of github.release_walks; only a result for this
-    release's own commit counts (an earlier cut of the same number walked another one)."""
-    res: dict[str, list[str]] = {"passed": [], "failed": [], "waiting": []}
+    release's own commit counts (an earlier cut of the same number walked another one).
+    A release that relies on the day's walk set (ORCH-3322) gets that set's lines and "relies" (which
+    release and commit); a failed set holds it as waiting (it walks itself the next day), never red."""
     if rel.get("fix"):
-        return res
+        return {"passed": [], "failed": [], "waiting": []}
+    src = rel.get("walks_from")
+    if not isinstance(src, dict):
+        return set_verdicts(w, rel)
+    res = set_verdicts(w, src)
+    res["relies"] = f"release {src.get('n')} (commit {str(src.get('sha') or '')[:12]})"
+    if res["failed"]:
+        res["waiting"] = [
+            f"the walks of release {src.get('n')} that this release relies on failed "
+            f"({'; '.join(res['failed'])}); it walks itself on the next day",
+            *res["waiting"],
+        ]
+        res["failed"] = []
+    elif res["waiting"]:
+        res["waiting"] = [f"{x}, of release {src.get('n')}" for x in res["waiting"]]
+    return res
+
+
+def set_verdicts(w: World, rel: dict) -> dict:
+    """walk_verdicts of one walk set: {n, sha, walks} of the release that walked."""
+    res: dict[str, list[str]] = {"passed": [], "failed": [], "waiting": []}
     got = (w.walk_results() or {}).get(str(rel["n"])) or {}
     started = rel.get("walks") or {}
     status = {t.get(k): t.get("status") for t in w.tickets() for k in ("key", "id")}
@@ -2897,11 +2998,11 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         elif p.get("state") == "CLOSED":
             out.append(f"release {rel['n']} PR {rel['pr']} was closed by someone: back to idle")
             w.remove_wt(rel.get("wt"))
-            out += drop_walks(w, rel, "its pull request was closed")
+            out += drop_walks(w, rel, "its pull request was closed", st)
             st["release"] = None
             return out
         elif rel["phase"] == "gate":
-            out += start_walks(w, rel)
+            out += start_walks(w, rel, st)
             req = w.required("main")  # the branch the release goes INTO; never develop's
             if req is None:
                 return out + [f"release {rel['n']}: could not read the rules of main; asked again next pass"]
@@ -3002,8 +3103,14 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 if (e := known_name(c, allowed)) is not None
             ]
             rel["known_red"] = sorted(set((rel.get("known_red") or []) + excused))
+            walked = (
+                f" No walks of its own: it relies on today's walk set, release {wv['relies']}, whose walks "
+                f"passed: {', '.join(wv['passed'])}."
+                if wv.get("relies")
+                else f" Walks passed: {', '.join(wv['passed'])}."
+            )
             proof = (f" Red by a named exception: {', '.join(excused)}." if excused else "") + (
-                f" Walks passed: {', '.join(wv['passed'])}." if wv["passed"] else ""
+                walked if wv["passed"] else ""
             )
             ask = [
                 role,
@@ -3020,6 +3127,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
             ]
             r = w.ask(ask) if not (w.dry or w.sim is not None) else None
             w.did.append(f"card:release {rel['n']}")
+            w.asked.append(ask)
             if r is not None and r.returncode != 0:
                 return out + [
                     f"release {rel['n']}: the Merge card was refused: {(r.stderr or r.stdout).strip()[:200]}"
@@ -3307,7 +3415,7 @@ def cut_now(w: World, st: dict, h: dict, role: str | None = None) -> list[str]:
         return [f"release {rel['n']}: cut failed (see the log)"]
     rel.pop("cut_failed", None)
     rel.update(phase="gate", pr=got["number"], url=got["url"], wt=got["wt"], main_before=h["main"])
-    return [f"release {rel['n']}: cut, pull request {got['url']}; its checks next", *start_walks(w, rel)]
+    return [f"release {rel['n']}: cut, pull request {got['url']}; its checks next", *start_walks(w, rel, st)]
 
 
 def _cut_failed_again(w: World, st: dict, rel: dict, role: str, why: str) -> list[str]:
