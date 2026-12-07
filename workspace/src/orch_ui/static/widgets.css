@@ -1307,6 +1307,14 @@ button.live-pt:hover{color:var(--brand)}
 .live-chat-msg[data-w=y]{align-self:flex-end;justify-items:end}
 .live-chat-msg[data-w=y] p{background:var(--brand-soft)}
 .live-ev{margin:0;overflow-wrap:anywhere}
+/* ORCH-3272: a stopped helper's chat: the quiet stopped line with Fresh start, a "!" command with its output, and a
+   suggested command from before the stop (greyed, no Run in terminal) */
+.live-stopped{display:flex;align-items:center;gap:var(--s2);padding-top:var(--s2);border-top:1px solid var(--border)}
+.live-stopped .meta{flex:1 1 auto;min-width:0}
+.live-job-cmd{font-family:var(--font-mono);overflow-wrap:anywhere}
+.live-job-out{margin:0;max-height:16em;overflow:auto;padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text);font-family:var(--font-mono);font-size:var(--fs-meta);white-space:pre-wrap;overflow-wrap:anywhere}
+.live-job-end{display:flex;align-items:center;gap:var(--s2);flex-wrap:wrap}
+.live-cmd.is-old{opacity:.6}
 .live-links{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .live-link{display:inline-flex;align-items:center;min-height:24px;overflow-wrap:anywhere}  /* a 24 px tap target (WCAG 2.5.8) now the chat fits its pane and the links show (ORCH-1328) */
 .live-chat-empty{margin:auto 0}

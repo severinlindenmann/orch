@@ -6,6 +6,8 @@ pub mod apps;
 pub mod cli;
 pub mod config;
 pub mod db;
+pub mod dnstxt;
+pub mod domains;
 pub mod err;
 pub mod files;
 pub mod listen;
@@ -67,6 +69,9 @@ pub struct Inner {
     /// key for private-app capability paths (`/a/<name>/~<cap>/`)
     pub app_key: [u8; 32],
     pub sleep: SleepState,
+    /// Tests only: the DNS answers `domains` gets instead of asking the system's resolvers (a name not in
+    /// the table has no entry). None in a running server.
+    pub dns_fixed: Mutex<Option<domains::FixedDns>>,
 }
 
 pub type State = Arc<Inner>;
@@ -92,6 +97,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         http,
         app_key,
         sleep: SleepState::new(),
+        dns_fixed: Mutex::new(None),
     }))
 }
 
@@ -125,6 +131,12 @@ pub fn public_router(st: State) -> Router {
             "/v1/apps/:name/env",
             get(api::apps_env_get).patch(api::apps_env_patch),
         )
+        .route(
+            "/v1/apps/:name/domain",
+            axum::routing::put(api::apps_domain_put).delete(api::apps_domain_delete),
+        )
+        .route("/v1/apps/:name/domain/check", post(api::apps_domain_check))
+        .route("/_/ask-domain", get(domains::ask))
         .route("/v1/apps/:name/restart", post(api::apps_restart))
         .route("/v1/apps/:name/stop", post(api::apps_stop))
         .route("/f/:id", get(files::page))
@@ -151,8 +163,8 @@ pub fn public_router(st: State) -> Router {
         .with_state(st)
 }
 
-/// A request for an app's own host name (ORCH-2646) goes to that app only: nothing of publish itself
-/// (API, files, admin assets) answers on it.
+/// A request for an app's own host name (the operator's ORCH-2646 list, or a domain the app's workspace set,
+/// ORCH-3268) goes to that app only: nothing of publish itself (API, files, admin assets) answers on it.
 async fn app_host_route(
     axum::extract::State(st): axum::extract::State<State>,
     req: axum::extract::Request,
@@ -164,9 +176,13 @@ async fn app_host_route(
         .and_then(|h| h.to_str().ok())
         .or_else(|| req.uri().host())
         .unwrap_or("");
-    match st.cfg.app_host(host).cloned() {
-        Some(ah) => apps::serve_host(st, ah, req).await,
-        None => next.run(req).await,
+    if let Some(ah) = st.cfg.app_host(host).cloned() {
+        return apps::serve_host(st, ah, req).await;
+    }
+    match domains::route(&st, host) {
+        domains::Route::App(ah) => apps::serve_host(st, ah, req).await,
+        domains::Route::Closed => apps::not_here(),
+        domains::Route::Publish => next.run(req).await,
     }
 }
 

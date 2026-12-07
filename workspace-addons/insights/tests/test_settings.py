@@ -623,8 +623,13 @@ def test_human_env_refuses_without_the_list(ws, monkeypatch):
 
 
 @pytest.fixture
-def real_session(ws):
+def real_session(ws, monkeypatch):
     pagesession = pytest.importorskip("orch.pagesession")
+    # The shared session now checks its private sign-out marker on every use (ORCH-3229).
+    # This cookie-parser fixture needs an isolated key folder even when its session is forced active.
+    keys = ws / ".orch" / "test-keys"
+    keys.mkdir(mode=0o700)
+    monkeypatch.setattr(pagesession.pagelaunch, "key_dir", lambda root: keys)
     try:
         session = pagesession.PageSession(ws, "insights")
     except ValueError:  # this core has no Insights page server yet: the same class, for Focus (test only)

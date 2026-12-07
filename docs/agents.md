@@ -81,6 +81,12 @@ $ orch run stop <id>
 - `run stop` ends the session. The work done so far stays on the ticket, and the conversation stays in the ticket's History.
 - Sessions without a ticket (empty helper, chat helper, plain terminal, Manager) have the same two: `orch session stop <kind>` and `orch session end <kind>`.
 - Add-ons (automation, Focus, the phone) start work through the same `orch run start`, so there is never a second agent on a ticket.
+- `run continue <id> "<text>" --id <message id>` sends a stopped helper a message and starts it on its saved
+  conversation in one step (the dashboard's Send in a stopped helper's chat). The same message id never sends twice. With
+  no saved conversation on this computer it refuses and starts nothing; start fresh instead.
+- In a stopped helper's chat, a message that starts with `!` runs on this computer (`orch run local`, only from the
+  signed-in dashboard): one line, in the workspace folder, at most 10 minutes, with Stop. Its output shows in the chat and
+  the helper is told on its next start. `orch run jobs <id>` lists them.
 
 ## Sessions: Continue or Start fresh
 

@@ -230,6 +230,11 @@ struct V2Message: Equatable, Sendable, Identifiable {
     var from: String { raw["from"]?.string ?? "" }
     var to: String { raw["to"]?.string ?? "" }
     var chat: String? { raw["chat"]?.string }
+    /// Host-assigned chat position (§12.11); older items stay visible without a read mark.
+    var seq: Int? {
+        guard let n = raw["seq"]?.int, n > 0, n <= 9_007_199_254_740_991 else { return nil }
+        return n
+    }
     var kind: String { raw["kind"]?.string ?? "" }
     var subtype: String { raw["subtype"]?.string ?? "" }
     var createdAt: String { raw["created_at"]?.string ?? "" }
@@ -479,8 +484,11 @@ struct V2Fold: Equatable, Sendable {
             // With the feed (§12.6) another device of the same person (one relay = one owner) writes its own mark to the
             // ticket's workspace; the relay set its reader from the sign-in. This phone's own marks are already applied here.
             let fromDevice = m.from.hasPrefix("ph_") && m.raw["via"]?["verified"] == .bool(true)
-            guard let up = st["read_up_to"]?.int, up >= 0, let chat = m.chat, let t = m.ticketId, let owner = m.ticketOwner,
-                  fromDevice ? m.to == owner : m.from == owner, chat == V2.chatId(workspace: owner, ticket: t) else { return }
+            let t = m.ticketId
+            let owner = t == nil ? (fromDevice ? m.to : m.from) : (m.ticketOwner ?? "")
+            guard let up = st["read_up_to"]?.int, up >= 0, let chat = m.chat,
+                  fromDevice ? m.to == owner : m.from == owner,
+                  chat == (t.map { V2.chatId(workspace: owner, ticket: $0) } ?? V2.generalChat(owner)) else { return }
             // never a time later than the message itself (a mark cannot read what was not written yet)
             let at = min(st["at"]?.string ?? m.createdAt, m.createdAt.isEmpty ? (st["at"]?.string ?? "") : m.createdAt)
             if let old = reads[chat], old.upTo >= up { return }
@@ -704,16 +712,20 @@ enum V2Build {
         return .object(m)
     }
 
-    /// A read mark (§6.3) of a ticket chat: `read_up_to` = chat lines read (the host numbers them in order).
-    static func read(workspace: String, ticket: String, key: String?, upTo: Int, phone: String, now: Date = Date()) -> JSONValue {
-        var t: [String: JSONValue] = ["id": .string(ticket), "owner": .string(workspace)]
-        if let key, key.range(of: "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,6}$", options: .regularExpression) != nil { t["key"] = .string(key) }
-        return .object([
+    /// A read mark (§6.3, §12.11) using the host's chat position.
+    static func read(workspace: String, ticket: String?, key: String?, upTo: Int, phone: String, now: Date = Date()) -> JSONValue {
+        var m: [String: JSONValue] = [
             "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(phone), "to": .string(workspace),
-            "chat": .string(V2.chatId(workspace: workspace, ticket: ticket)), "ticket": .object(t),
+            "chat": .string(ticket.map { V2.chatId(workspace: workspace, ticket: $0) } ?? V2.generalChat(workspace)),
             "created_at": .string(V2.now(now)), "kind": .string("state"), "subtype": .string("read"),
             "state": .object(["reader": .string("human:\(phone)"), "read_up_to": .int(upTo), "at": .string(V2.now(now))]),
-        ])
+        ]
+        if let ticket {
+            var t: [String: JSONValue] = ["id": .string(ticket), "owner": .string(workspace)]
+            if let key, key.range(of: "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,6}$", options: .regularExpression) != nil { t["key"] = .string(key) }
+            m["ticket"] = .object(t)
+        }
+        return .object(m)
     }
 
     /// Take back an Always from the phone (ORCH-2622): the grant as the workspace told it, with `taken_back_at`.

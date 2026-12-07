@@ -205,7 +205,8 @@ def test_factory_work_first_then_ready_by_due_and_age_and_never_backlog(proj, ca
     ready_late = _ticket(proj, "Ready, due late", "ready", due="2026-12-30")
     ready_soon = _ticket(proj, "Ready, due soon", "ready", due="2026-11-20")
     ready_none = _ticket(proj, "Ready, no date", "ready")
-    crew = _ticket(proj, "Crew task", "open", ext={"factory": {"role": "crew", "order": "t_aaaaaa"}})
+    parent = _ticket(proj, "Active order", "active", ext={"factory": {"role": "order", "stage": "running"}})
+    crew = _ticket(proj, "Crew task", "open", ext={"factory": {"role": "crew", "order": parent}})
     order = _ticket(proj, "Running order", "ready", ext={"factory": {"role": "order", "stage": "running"}})
     draft = _ticket(proj, "Draft order", "open", ext={"factory": {"role": "order", "stage": "draft"}})
     order_ids = [c["ticket"] for c in dispatcher.candidates(proj)]
@@ -221,7 +222,8 @@ def test_ticket_priority_comes_first_and_ties_keep_the_old_order(proj, calm):
     low_ready = _ticket(proj, "Low, ready", "ready", priority="low")
     _ticket(proj, "Backlog")
     ready = _ticket(proj, "Ready", "ready")
-    crew = _ticket(proj, "Crew task", "open", ext={"factory": {"role": "crew", "order": "t_aaaaaa"}})
+    parent = _ticket(proj, "Active order", "active", ext={"factory": {"role": "order", "stage": "running"}})
+    crew = _ticket(proj, "Crew task", "open", ext={"factory": {"role": "crew", "order": parent}})
     _ticket(proj, "High, backlog", priority="high")  # ORCH-2502: even at high, Backlog waits for a person
     high_ready = _ticket(proj, "High, ready", "ready", priority="high")
     order_ids = [c["ticket"] for c in dispatcher.candidates(proj)]
@@ -432,3 +434,17 @@ def test_the_dispatcher_and_the_line_wait_while_every_account_is_full(proj, star
     _budget(proj, [_full_row(10, 160, short=0, short_h=5)])  # the new week: room again
     dispatcher.run(proj, now=NOW)
     assert starts == [(ready, dispatcher.BY)]
+
+
+@pytest.mark.parametrize("status", ["open", "waiting", "review", "done", "dropped"])
+@pytest.mark.parametrize("crew_status", ["open", "ready"])
+def test_crew_of_an_order_kept_for_later_or_closed_is_not_picked(proj, calm, status, crew_status):
+    order = _ticket(proj, "Later order", status, ext={"factory": {"role": "order", "stage": "running"}})
+    crew = _ticket(proj, "Crew", crew_status, ext={"factory": {"role": "crew", "order": order}})
+    assert crew not in [c["ticket"] for c in dispatcher.candidates(proj)]
+    assert dispatcher.why_not(proj, tickets.load(proj, crew)) == "its run is not active"
+
+
+def test_missing_order_does_not_start_its_crew(proj, calm):
+    crew = _ticket(proj, "Crew", "ready", ext={"factory": {"role": "crew", "order": "t_aaaaaa"}})
+    assert dispatcher.why_not(proj, tickets.load(proj, crew)) == "its run is not active"

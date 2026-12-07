@@ -250,6 +250,15 @@ def test_new_skill_makes_a_draft_with_the_standard_header(ws):
     assert res["item"]["where"] == "workspace" and res["item"]["can_delete"]
 
 
+def test_a_new_skill_reaches_claude_and_a_deleted_one_goes(ws):
+    """ORCH-3309: a workspace skill is linked into .claude/skills at once, and orch's link goes with the skill."""
+    model.new_skill(ws, "weekly-report", "Anna")
+    assert (ws / ".claude/skills/weekly-report/SKILL.md").is_file()
+    assert (ws / ".claude/skills/release-walk/SKILL.md").is_file()  # the workspace's own, there before
+    model.delete(ws, model.item_id("skill", "workspace", "weekly-report"), "Anna")
+    assert not os.path.lexists(ws / ".claude/skills/weekly-report")
+
+
 def test_new_skill_header_reads_back(ws):
     skillmeta = pytest.importorskip("orch.skillmeta")
     model.new_skill(ws, "weekly-report", "Anna")

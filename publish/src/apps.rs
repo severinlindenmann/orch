@@ -767,6 +767,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "reach": a.reach, "auth": !a.public,
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
         "stable_url": stable_url(st, a),
+        "domain": crate::domains::of_app(st, &a.name, &a.workspace),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     })
 }
@@ -954,6 +955,8 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
             })
         })
         .collect();
+    // the domain the old workspace set goes with the move: the new one adds its own
+    let domain = db::domain_of(&st.db.lock().unwrap(), &a.name)?.map(|d| d.host);
     let link_reset = !a.public && a.view_token_hash.as_deref().is_some_and(|h| !h.is_empty());
     let open_address_reset = a.public && a.reach == "private";
     let out = json!({
@@ -967,6 +970,7 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         "link_reset": link_reset,
         "open_address_reset": open_address_reset,
         "hosts": hosts,
+        "domain_removed": domain,
     });
     if !apply {
         return Ok(out);
@@ -979,7 +983,11 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
         updated_at: util::now(),
         ..a.clone()
     };
-    db::put_app(&st.db.lock().unwrap(), &row, &util::now())?;
+    {
+        let c = st.db.lock().unwrap();
+        db::put_app(&c, &row, &util::now())?;
+        db::delete_domain_of(&c, &a.name)?;
+    }
     tracing::info!(app = %a.name, from = %a.workspace, to = %dest.id, "app moved to another workspace (admin)");
     Ok(out)
 }
@@ -1193,6 +1201,13 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
         && req
             .headers()
             .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
+    // Chrome's private-network check: a page asks before it calls a private address (the private
+    // listener) and needs the allow header back, else the call is blocked (MGMT-69, ORCH-3325)
+    let private_network = preflight
+        && req
+            .headers()
+            .get("access-control-request-private-network")
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"true"));
     let app = visible(
         db::get_app(&st.db.lock().unwrap(), &name).ok().flatten(),
         &req,
@@ -1227,6 +1242,12 @@ async fn handle(st: State, name: String, rest: String, req: Request) -> Response
                 .unwrap(),
         );
         h.insert(header::ACCESS_CONTROL_MAX_AGE, "600".parse().unwrap());
+        if private_network {
+            h.insert(
+                axum::http::HeaderName::from_static("access-control-allow-private-network"),
+                axum::http::HeaderValue::from_static("true"),
+            );
+        }
         r
     } else {
         handle_inner(st, name, rest, req).await
@@ -1574,7 +1595,7 @@ fn sanitize_own_host(resp: &mut Response) {
     }
 }
 
-fn not_here() -> Response {
+pub(crate) fn not_here() -> Response {
     crate::web::notice(
         404,
         "link",

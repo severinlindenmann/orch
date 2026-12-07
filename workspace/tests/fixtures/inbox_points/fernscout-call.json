@@ -1,0 +1,8 @@
+{
+ "type": "result",
+ "subtype": "success",
+ "is_error": false,
+ "result": "{\"points\": [{\"at\": \"00:03:10\", \"who\": \"Anna\", \"text\": \"The CSV export still fails when a customer name is longer than 80 characters. Two customers reported it this week.\", \"ticket\": \"FERN-12\", \"score\": 95}, {\"at\": \"00:04:40\", \"who\": \"Ben\", \"text\": \"Ben will cut the names in the export and add a test for it. The fix should ship on Thursday.\", \"ticket\": \"FERN-12\", \"score\": 90}, {\"at\": \"00:12:30\", \"who\": \"Carla\", \"text\": \"The new invoice logo looks blurry when printed. We need the vector file from the designer.\", \"ticket\": \"FERN-14\", \"score\": 92}, {\"at\": \"00:24:00\", \"who\": \"Anna\", \"text\": \"The team offsite should be booked for March. Carla will ask three hotels for prices.\", \"ticket\": \"none\", \"score\": 95}]}",
+ "total_cost_usd": 0.0015318900000000002,
+ "num_turns": 1
+}

@@ -772,3 +772,51 @@ async fn open_private_app_answers_with_its_stable_address() {
         format!("http://publish.internal{cap2}").as_str()
     );
 }
+
+/// Chrome's private-network check (ORCH-3325): a page calling the private listener sends a
+/// preflight with access-control-request-private-network and is blocked unless publish allows it.
+#[tokio::test]
+async fn private_listener_preflight_allows_the_private_network_check() {
+    let t = setup_private();
+    let ws = t.workspace("A", all_rights()).await;
+    put(&t, &ws, "priv", "reach = \"private\"\nauth = false").await;
+    let moved = pget(&t.private, "/a/priv/").await;
+    assert_eq!(moved.status, 302);
+    let cap = moved.headers["location"].to_str().unwrap().to_string();
+    let preflight = |path: String, pna: &'static str| {
+        let r = t.private.clone();
+        async move {
+            call(
+                &r,
+                "OPTIONS",
+                &path,
+                &[
+                    ("host", "publish.internal"),
+                    ("origin", "null"),
+                    ("access-control-request-method", "GET"),
+                    ("access-control-request-private-network", pna),
+                ],
+                vec![],
+            )
+            .await
+        }
+    };
+    let pf = preflight(format!("{cap}api/photos"), "true").await;
+    assert_eq!(pf.status, 204);
+    assert_eq!(pf.headers["access-control-allow-origin"], "null");
+    assert_eq!(pf.headers["access-control-allow-private-network"], "true");
+    // only a "true" request is answered
+    let pf = preflight(format!("{cap}api/photos"), "false").await;
+    assert_eq!(pf.status, 204);
+    assert!(pf
+        .headers
+        .get("access-control-allow-private-network")
+        .is_none());
+    // without the app's capability: no CORS and no private-network allow
+    let pf = preflight("/a/priv/api/photos".into(), "true").await;
+    assert!(pf.headers.get("access-control-allow-origin").is_none());
+    assert!(pf
+        .headers
+        .get("access-control-allow-private-network")
+        .is_none());
+}

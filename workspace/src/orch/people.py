@@ -243,6 +243,7 @@ def view(root: Path) -> dict:
             for p in doc["people"]
         ],
         "phones": phones_view(root, doc),
+        "refused": refused(root),
     }
 
 

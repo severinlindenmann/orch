@@ -49,6 +49,7 @@ pub fn router(st: State) -> Router {
         .route("/admin/api/apps/:name/restart", post(app_restart))
         .route("/admin/api/apps/:name/stop", post(app_stop))
         .route("/admin/api/apps/:name", delete(app_delete))
+        .route("/admin/api/apps/:name/domain", delete(app_domain_delete))
         .route(
             "/admin/api/apps/:name/move",
             get(app_move_preview).post(app_move),
@@ -466,6 +467,21 @@ async fn app_delete(
     let _g = st.app_lock.lock().await;
     apps::remove(&st, &n).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes an app's own domain away (ORCH-3268): the name stops answering, the app stays.
+async fn app_domain_delete(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+) -> ApiResult<StatusCode> {
+    check(&st, &h)?;
+    app_exists(&st, &n)?;
+    if crate::domains::admin_remove(&st, &n)? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found("This app has no own domain."))
+    }
 }
 
 #[derive(Deserialize)]
