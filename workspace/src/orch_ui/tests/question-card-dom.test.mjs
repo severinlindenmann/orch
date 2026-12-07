@@ -135,3 +135,37 @@ test('a Discard that fails says why and can be tried again', async () => {
   assert.equal(drop.disabled, false);
   mounted.destroy();
 });
+
+// ORCH-3400: the helper's reason for its suggested answer stands under that choice, on the tile (plain) and in the row
+test('because: one quiet line under the suggested choice only, in both looks; none without a suggestion', () => {
+  const w = {};
+  globalThis.window = w;
+  delete require.cache[require.resolve('../static/question-card-state.js')];
+  delete require.cache[require.resolve('../static/question-card.js')];
+  w.QuestionCardState = require('../static/question-card-state.js');
+  require('../static/question-card.js');
+  const storage = {getItem: () => null, setItem() {}, removeItem() {}};
+  const because = '  Sales has not seen the prices. ';
+  const question = {ticket: 't_1', id: 'q1', title: 'Send now?', text: '', because, options: [{text: 'Send now'}, {text: 'Wait for sales', suggested: true}]};
+  const why = host => host.all(n => /answer-why/.test(n.className));
+  const plain = new Node_('div'); plain.ownerDocument = doc;
+  w.QuestionCard.mount(plain, question, {storage, plain: true, send: async () => ({status: 200})});
+  const tiles = plain.all(n => n.tag === 'button' && /answer-option/.test(n.className));
+  assert.equal(why(plain).length, 1);
+  assert.equal(why(plain)[0].textContent, 'Sales has not seen the prices.');
+  assert.equal(why(plain)[0].tag, 'small');
+  assert.ok(tiles[0].children.includes(why(plain)[0]), 'on the suggested tile');
+  assert.equal(tiles[0].className, 'answer-option suggested');
+  const row = new Node_('div'); row.ownerDocument = doc;
+  w.QuestionCard.mount(row, question, {storage, send: async () => ({status: 200})});
+  const rows = row.all(n => n.className === 'qopt');
+  assert.equal(why(row).length, 1);
+  assert.ok(rows[0].children.includes(why(row)[0]), 'in the suggested row');
+  assert.equal(rows[0].children[0].className, 'btn qoption suggested');
+  const none = new Node_('div'); none.ownerDocument = doc;
+  w.QuestionCard.mount(none, {...question, options: [{text: 'Send now'}, {text: 'Wait for sales'}]}, {storage, plain: true, send: async () => ({status: 200})});
+  assert.equal(why(none).length, 0, 'no suggested choice: no reason');
+  const empty = new Node_('div'); empty.ownerDocument = doc;
+  w.QuestionCard.mount(empty, {...question, because: '  '}, {storage, plain: true, send: async () => ({status: 200})});
+  assert.equal(why(empty).length, 0, 'an empty reason: no line');
+});
