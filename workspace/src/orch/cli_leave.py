@@ -236,15 +236,24 @@ LOCK_OLD_S = 60  # a ticket write holds its lock for milliseconds; tickets._lock
 
 
 def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
-    """Ticket files orch cannot read (a listing silently leaves them out) and ticket locks left behind."""
-    from orch import tickets
+    """Ticket files orch cannot read (a listing silently leaves them out) and ticket locks left behind.
+    A file that holds no valid JSON gets its own row in doctor (ORCH-2019, ticketindex.broken), so it is
+    left out here: one row per broken file, counted once (ORCH-3404)."""
+    from orch import ticketindex, tickets
 
     d = tickets.tickets_dir(root)
     if not d.is_dir():
         return []
     now = time.time() if now is None else now
+    try:
+        with ticketindex.no_write():  # doctor only reads
+            named = set(ticketindex.broken(root))
+    except Exception:  # noqa: BLE001 - no index look: every unreadable file is named here instead
+        named = set()
     bad, old = [], []
     for p in sorted(d.glob("t_*.json")):
+        if p.name in named:
+            continue
         try:
             t = json.loads(p.read_text(encoding="utf-8"))
             ok = isinstance(t, dict) and t.get("id") == p.stem
@@ -273,7 +282,7 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
                 "Open the file in a text editor and fix the JSON (or take it back from git or a backup).",
             )
         )
-    else:
+    elif not named:
         rows.append(_row("ticket files", True, "Every ticket file can be read."))
     if old:
         name, mins = old[0]
