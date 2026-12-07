@@ -115,6 +115,25 @@ def test_half_written_ticket_and_temp_files(proj, run):
     assert [r["id"] for r in _same_as_files(proj)] == [a]
 
 
+def test_a_ticket_file_held_for_a_moment_is_read_again(proj, run, monkeypatch):
+    """ORCH-3362: on Windows a new ticket file can be held for a moment (a virus scan, another orch). The look
+    that could not open it must not pin it out of every list until the file changes."""
+    run("init")
+    a = _new(run, "First ticket")
+    ticketindex.index_path(proj).unlink(missing_ok=True)
+    real = tickets.read_text
+
+    def held(p):
+        raise PermissionError("being used by another process")
+
+    monkeypatch.setattr(tickets, "read_text", held)
+    assert ticketindex.rows(proj) == []
+    assert ticketindex.unread(proj) == [a] and ticketindex.broken(proj) == []
+    monkeypatch.setattr(tickets, "read_text", real)  # free again; the file itself did not change
+    assert [r["id"] for r in _same_as_files(proj)] == [a]
+    assert ticketindex.unread(proj) == []
+
+
 def test_unwritable_index_still_answers(proj, run, monkeypatch):
     run("init")
     a = _new(run, "Invoice export")
