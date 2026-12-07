@@ -258,6 +258,21 @@ def installed() -> dict:
     return {"sha": addons._sha_or_none(d.get("sha")), "release": as_version(d.get("release"), stored=True)}
 
 
+def installed_since(at: float) -> bool:
+    """An install ran at or after `at` but GitHub did not tell its commit: installed.json holds no sha, only the
+    `pending` ref and start time (addons._pending_install). The update worked; its commit is looked up later
+    (ORCH-3308)."""
+    try:
+        d = json.loads((addons.home() / "installed.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    p = d.get("pending") if isinstance(d, dict) else None
+    if addons._sha_or_none(d.get("sha")) or not isinstance(p, dict):
+        return False
+    t = p.get("at")
+    return isinstance(t, int) and not isinstance(t, bool) and t >= int(at)
+
+
 def label(release: int | str | None, sha: str | None, ref: str) -> str:
     if release:
         return f"orch {release}"

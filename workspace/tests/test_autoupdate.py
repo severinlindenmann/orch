@@ -160,6 +160,27 @@ def test_a_failed_update_says_so_stays_and_tries_again_later(ws):
     assert autoupdate.tick(ws.root, start, now=NOW + autoupdate.RETRY_FAILED + 200) == "started"
 
 
+@pytest.mark.parametrize("installed_after", [True, False])
+def test_an_update_whose_commit_github_did_not_tell_is_not_a_failure(ws, installed_after):
+    """ORCH-3308: the install ran, but the commit lookup missed (installed.json: no sha, only `pending`). That
+    is an update, not "failed"; a pending record from before this attempt is not this update."""
+    from orch import addons
+
+    autoupdate.set_enabled(True)
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    assert autoupdate.tick(ws.root, Starter(pid=done.pid), now=NOW) == "started"
+    ws.installed.update(sha=None, release=None)
+    pending_at = int(NOW) + 5 if installed_after else int(NOW) - 3600
+    addons._save_installed(None, pending={"ref": "main", "at": pending_at})
+    if installed_after:
+        assert autoupdate.tick(ws.root, Starter(), now=NOW + 120) == "updated"
+        n = autoupdate.note()
+        assert n["state"] == "updated" and n["to"] == "orch 17" and "reason" not in n
+    else:
+        assert autoupdate.tick(ws.root, Starter(), now=NOW + 120) == "failed"
+
+
 def test_a_later_update_by_hand_drops_the_old_note(ws):
     """Report r-1118-0907: Home said "updated itself to develop 5d59166f" while 2e0491eb ran."""
     autoupdate.set_enabled(True)
