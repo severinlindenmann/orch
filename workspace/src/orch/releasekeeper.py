@@ -137,7 +137,7 @@ TITLE_MAX = 90
 MERGE_LINE = re.compile(r"^Merge pull request #(\d+) from \S")  # GitHub's own merge commit subject
 RELEASE_MERGE = re.compile(r"Release \d+: merge main")
 DEPLOY_ASK = "changed the"  # words of the deploy card, found again in the answer
-# orch Companion (companion/) is released apart from orch: signed by the owner's release.sh and tagged
+# orch Companion (companion/) is released apart from orch: made by the owner's release.sh and tagged
 # companion-vX.Y.Z. A release that brings companion/ changes since that tag opens one ticket (ORCH-3397).
 COMPANION_DIR = "companion/"
 COMPANION_TAG = re.compile(r"^companion-v(\d{1,4})\.(\d{1,4})\.(\d{1,4})$")
@@ -3658,7 +3658,7 @@ def companion_offer(w: World, role: str, n: int, sha: str) -> str | None:
         role,
         title,
         note,
-        f"companion-v{v} is on GitHub with its signed .dmg and .zip, and companion-latest.json names it",
+        f"companion-v{v} is on GitHub with its .dmg and .zip, and companion-latest.json names it",
         priority="normal",
         start=False,
     )
