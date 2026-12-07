@@ -54,6 +54,42 @@ def _name(ticket):
     return {"key": str(ticket.get("key") or ticket["id"]), "title": str(ticket.get("title") or "")[:200]}
 
 
+def _blocked(root, open_):
+    """ORCH-3401: the rows of the one Blocked count (counts.blocked), as Home's Blocked now card counts them: a
+    stopped login or add-on too, not only blocked tickets. A row with no ticket has no key, only its words."""
+    from orch import counts
+
+    try:
+        items = counts.now(root)["blocked"]["items"]
+    except Exception:  # noqa: BLE001 - the core count cannot be read: the ticket rule alone
+        why = _stuck(root, open_)
+        return [{**_name(t), "why": why[t["id"]]} for t in open_ if t["id"] in why]
+    by_id = {t["id"]: t for t in open_}
+    out = []
+    for i in items:
+        t = by_id.get(i.get("ticket")) if i.get("ticket") else None
+        if t is not None:
+            out.append({**_name(t), "why": i.get("why") or "blocked"})
+        elif i.get("kind") == "service":
+            names = [str(n).capitalize() for n in i.get("names") or []]
+            many = len(names) > 1
+            words = (", ".join(names[:-1]) + " and " + names[-1]) if many else "".join(names)
+            out.append(
+                {
+                    "key": "",
+                    "title": words + (" have stopped." if many else " has stopped."),
+                    "why": "blocked",
+                }
+            )
+        elif i.get("text"):
+            out.append({"key": "", "title": str(i["text"])[:200], "why": "blocked"})
+        elif i.get(
+            "ticket"
+        ):  # a ticket the index did not hand us (a finished parent): still one blocked thing
+            out.append({"key": str(i["ticket"]), "title": "", "why": "blocked"})
+    return out
+
+
 def _stuck(root, open_):
     """{ticket id: reason} by the one Stuck rule every page uses (counts.stuck, ORCH-476)."""
     from orch import counts
@@ -98,8 +134,7 @@ def collect(root, now=None):
     done.sort(key=lambda d: d["at"], reverse=True)
     # every unfinished ticket, an epic too: the same Blocked count as "Blocked now" on every page
     open_ = [t for t in found if t.get("status") not in FINISHED and t.get("general") is not True]
-    why = _stuck(root, open_)
-    stuck = [{**_name(t), "why": why[t["id"]]} for t in open_ if t["id"] in why]
+    stuck = _blocked(root, open_)
     return {
         "schema": SCHEMA,
         "days": DAYS,
@@ -135,10 +170,11 @@ def _compare(now, then):
 
 
 def _rows(items, keep):
+    # a ticket row has its key; a Blocked row of a stopped login or add-on has only its words (ORCH-3401)
     return [
         {"key": str(r.get("key") or ""), "title": str(r.get("title") or ""), **keep(r)}
         for r in items
-        if isinstance(r, dict) and r.get("key")
+        if isinstance(r, dict) and (r.get("key") or r.get("title"))
     ]
 
 
@@ -185,12 +221,13 @@ def text(v):
     if v["typical"]:
         lines.append(f"Time to done: {v['typical']} {v['typical_text']}")
     lines.append(f"Blocked now: {v['stuck']}")
-    lines += [f"  {r['key']}  {r['title']} ({r['why']})" for r in v["stuck_rows"]]
+    lines += [f"  {r['key'] + '  ' if r['key'] else ''}{r['title']} ({r['why']})" for r in v["stuck_rows"]]
     if v["stuck_more"]:
         lines.append(f"  and {v['stuck_more']} more")
+    first = next((r["key"] for r in v["stuck_rows"] if r["key"]), None)
     lines.append(
-        f"Next: look at a stuck ticket with `orch ticket show {v['stuck_rows'][0]['key']}`."
-        if v["stuck_rows"]
+        f"Next: look at a stuck ticket with `orch ticket show {first}`."
+        if first
         else "Next: see the page with `orch insights open`."
     )
     return "\n".join(lines)
