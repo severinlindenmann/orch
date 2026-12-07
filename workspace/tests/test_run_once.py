@@ -239,6 +239,7 @@ def test_a_script_that_reaches_another_computer_is_not_offered(proj):
     assert "another computer" in runonce.allow_why(proj, runonce.plan(proj, ["sh", "tools/sync.sh"]))
 
 
+@POSIX
 def test_a_script_outside_the_workspace_or_a_link_is_refused(proj, tmp_path_factory):
     out = tmp_path_factory.mktemp("outside") / "elsewhere.sh"
     out.write_text("echo hi\n")
