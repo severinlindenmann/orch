@@ -221,7 +221,7 @@ def test_run_once_takes_a_folder_argument(proj, new_ticket, run):
         (["env", "X=1", "ls"], "another command"),
         (["rm", "-rf", "build"], "deletes"),
         (["sh", "-c", "echo hi"], "code written on the line"),
-        (["sh", "tools/deploy-travel.sh"], "deploy"),
+        pytest.param(["sh", "tools/deploy-travel.sh"], "deploy", marks=POSIX),
         (["orch", "ticket", "list"], "own cards"),
     ],
 )
@@ -233,6 +233,7 @@ def test_never_offered_for_the_list(proj, argv, why):
     assert why in (runonce.allow_why(proj, p) or "")
 
 
+@POSIX
 def test_a_script_that_reaches_another_computer_is_not_offered(proj):
     _script(proj, "tools/sync.sh", "scp a.txt host:/tmp\n")
     assert "another computer" in runonce.allow_why(proj, runonce.plan(proj, ["sh", "tools/sync.sh"]))
@@ -286,6 +287,7 @@ def test_runners_and_inline_code_are_never_offered(proj, argv):
     assert runonce.allow_why(proj, p)
 
 
+@POSIX
 def test_a_data_file_argument_is_hashed_too(proj):
     _script(proj, "tools/check.sh", 'cat "$1"\n')
     _script(proj, "data/list.txt", "a\n")
@@ -295,6 +297,7 @@ def test_a_data_file_argument_is_hashed_too(proj):
     assert runonce.plan(proj, p["argv"])["files"] != p["files"]
 
 
+@POSIX
 def test_only_a_workspace_script_is_offered(proj, tmp_path_factory):
     assert "Only a script" in runonce.allow_why(proj, runonce.plan(proj, ["ls", "-la"]))
     _script(proj, "tools/check.sh")

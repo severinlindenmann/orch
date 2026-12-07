@@ -522,7 +522,8 @@ async function chatView(page, dash) {
   const readRows = () => page.$$eval(`${chat} > *`, els => els.map(el => (el.dataset.w || 'e') + ' ' + el.textContent.replace(/\s+/g, ' ').trim())).catch(() => []);
   // ORCH-2204: the stand-in has no conversation orch can read, so the chat is the ticket's summary and says so on top
   const want = [/^e Summary from the ticket\s*Open terminal$/, /^e ✓ The helper started/, /^e ✓ Step 1 done: Files can be dropped on a ticket/, /^h Helper · .*Uploading works/,
-    /^h Helper · .*above or below the files\?$/, /^y Demo · .*Below$|^y You · .*Below$/];
+    // ORCH-3274: an answered question shrinks to one line in the chat (who answered, the answer, the time, the question)
+    /^e ✓ (Demo|You) answered: Below · .*above or below the files\?$/];
   // ORCH-2396: the chat draws itself again when the state arrives; read once right then it was empty (CI 46079433360,
   // "the chat reads:" with nothing after it). So read until the rows are the wanted ones, at most 10 s.
   const asWanted = rows => rows.length === want.length && want.every((re, i) => re.test(rows[i]));
@@ -541,7 +542,9 @@ async function chatView(page, dash) {
   const [edge, goal] = await page.evaluate(a => {
     const t = document.createElement('span'); t.style.color = 'var(--needs-you)'; document.body.append(t);
     const g = getComputedStyle(t).color; t.remove();
-    return [getComputedStyle(document.querySelector(a)).borderTopColor, g];
+    // ORCH-3274: open asks are a stack of cards without a frame around it; each card has the orange edge
+    const card = document.querySelector(a + ' > .live-pin') || document.querySelector(a);
+    return [getComputedStyle(card).borderTopColor, g];
   }, ask);
   if (edge !== goal) throw new Error(`the question card is not orange (${edge}, want ${goal})`);
   await noSideways(page);
