@@ -371,6 +371,14 @@ SHARD = re.compile(r", [0-9]{1,3}/[0-9]{1,3}\)")
 PART_ONLY = re.compile(r" \([0-9]{1,3}/[0-9]{1,3}\)")
 
 
+def job_done(j: dict) -> bool:
+    """A job has finished when GitHub says completed, or when it already carries a conclusion: GitHub can
+    leave a finished job's status at in_progress (7 Dec, release 70: ci run 47805917327 completed success,
+    its 'route' job in_progress with conclusion success and every step completed), and the keeper waited
+    4 h on it (ORCH-3381). GitHub sets a conclusion only when the job ends."""
+    return j.get("status") == "completed" or bool(j.get("conclusion"))
+
+
 def known_name(name: str, names) -> str | None:
     """The entry of `names` that covers job `name`: the same name, or the job without its part. A job split
     into parts (ORCH-315, "workspace / test (windows-latest, 3/6)") is covered by "workspace / test
@@ -977,12 +985,28 @@ class World:
         nums = [int(m[1]) for r in rows or [] if (m := re.match(r"Release (\d+)", r.get("title") or ""))]
         return max(nums, default=0)
 
-    def jobs(self, run_id) -> list[dict] | None:
+    def jobs(self, run_id, strict: bool = False) -> list[dict] | None:
+        """The run's jobs; None when GitHub gave none. A read that failed is None too, unless `strict`: then
+        it is Refused with what went wrong (a timeout says timeout), so a test run is never read as pending
+        or as red as a whole because GitHub did not answer (ORCH-3381)."""
         if self.sim is not None:
+            fail = self.sim.get("jobs_fail", {}).get(str(run_id))
+            if fail:
+                if strict:
+                    raise Refused(fail)
+                return None
             return self.sim.get("jobs", {}).get(str(run_id))
         try:
             d = self._gh_json(["run", "view", str(run_id), "--repo", self.cfg.repo, "--json", "jobs"])
-        except Refused:
+        except subprocess.TimeoutExpired as e:
+            if strict:
+                raise Refused(
+                    f"GitHub did not answer in {int(e.timeout or 0)} s for the jobs of run {run_id}"
+                ) from None
+            return None
+        except Refused as e:
+            if strict:
+                raise Refused(f"GitHub could not give the jobs of run {run_id}: {e}") from None
             return None
         return d.get("jobs") if isinstance(d, dict) else None
 
@@ -2240,10 +2264,12 @@ def run_state(
     events: tuple[str, ...],
     known: dict[str, str],
     branch: str = "develop",
+    strict: bool = False,
 ) -> tuple[str, dict | None, list[str]]:
     """(green / red / pending / none, the run, known-red jobs that failed) for the newest run on `sha` of the
     given events (created after `since`). Judged job by job: a known-red job and the roll-up job do not count,
-    so the run's own conclusion (red through them) is not the signal."""
+    so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of the jobs is
+    Refused, never judged (see World.jobs)."""
     mine = [
         r
         for e in events
@@ -2255,7 +2281,7 @@ def run_state(
     if not mine:
         return "none", None, []
     r = max(mine, key=lambda x: str(x.get("createdAt")))
-    jobs = w.jobs(r.get("databaseId"))
+    jobs = w.jobs(r.get("databaseId"), strict) if strict else w.jobs(r.get("databaseId"))
     if not jobs:  # no job list: the run as a whole
         if r.get("status") != "completed":
             return "pending", r, []
@@ -2267,10 +2293,10 @@ def run_state(
             continue
         entry = known_name(name, known)
         if entry is not None:
-            if j.get("status") == "completed" and j.get("conclusion") not in ("success", "skipped"):
+            if job_done(j) and j.get("conclusion") not in ("success", "skipped"):
                 noted.append(f"{name} ({known[entry]})")
             continue  # neither waited for nor a blocker
-        if j.get("status") != "completed":
+        if not job_done(j):
             state = "pending" if state == "green" else state
         elif j.get("conclusion") not in ("success", "skipped", "neutral"):
             state = "red"
@@ -2286,7 +2312,7 @@ def red_jobs(w: World, r: dict | None, known: dict[str, str]) -> list[tuple[str,
         name = j.get("name") or ""
         if name in ROLLUP_JOBS or known_name(name, known) is not None:
             continue
-        if j.get("status") == "completed" and j.get("conclusion") not in ("success", "skipped", "neutral"):
+        if job_done(j) and j.get("conclusion") not in ("success", "skipped", "neutral"):
             out.append((str(r["databaseId"]), str(j.get("databaseId") or ""), name))
     return out
 
@@ -3158,7 +3184,17 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         states, noted = [], []
         tbr = rel.get("test_branch") or "develop"  # develop: a release dispatched before ORCH-1475
         for wf, _ in w.cfg.workflows:
-            s_, r_, n_ = run_state(w, wf, rel["sha"], since, ("workflow_dispatch",), known, tbr)
+            try:
+                s_, r_, n_ = run_state(
+                    w, wf, rel["sha"], since, ("workflow_dispatch",), known, tbr, strict=True
+                )
+            except (Refused, subprocess.TimeoutExpired) as e:
+                # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)
+                why = e if isinstance(e, Refused) else f"GitHub did not answer in {int(e.timeout or 0)} s"
+                return out + [
+                    f"release {rel['n']}: could not read the {_wf_name(wf)} test run on {rel['sha'][:8]}: "
+                    f"{why}; again next pass"
+                ]
             states.append((_wf_name(wf), s_, r_))
             noted += n_
         rel["known_red"] = noted
