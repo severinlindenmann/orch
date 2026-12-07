@@ -255,7 +255,7 @@ def _login_name(item: dict) -> str:
 
 
 def _login_words(item: dict) -> str:
-    """The Blocked now row of a stopped login: "The Codex login stopped working."
+    """The Blocked now row of a stopped login: "The Team portal login stopped working."
     (DashHelpers.needStoppedWord)."""
     if item.get("approve") in ("new", "changed"):
         tail = " waits for you to approve it"
@@ -374,16 +374,16 @@ def blocked_inputs(root) -> dict:
     Blocked count no ticket holds (ORCH-3401). What cannot be read counts nothing."""
     from orch import health, services
 
-    out: dict = {"logins": None, "services": None}
+    logins = running = None
     try:
-        out["logins"] = health.last(root)
+        logins = health.last(root)
     except Exception:  # noqa: BLE001 - never checked or a broken file: no login counts
         pass
     try:
-        out["services"] = services.workspace_rows(root)
+        running = services.workspace_rows(root)
     except Exception:  # noqa: BLE001 - as above
         pass
-    return out
+    return dict(logins=logins, services=running)  # keywords of summary()
 
 
 def summary(
