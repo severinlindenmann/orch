@@ -236,18 +236,33 @@
     if (model.share) shareChanges(model.share, list);
     return {list, problems};
   }
+  // The saved limits next to the ones in the form: the same period first (the server keeps them sorted by period, so
+  // never by place), then what is left one by one in order (a period changed in the form), then added or removed.
+  // Each pair: [saved, in the form, its place in the form or -1].
+  function limitPairs(bl, cl) {
+    const pairs = [], restB = [], restC = [];
+    const taken = new Set();
+    cl.forEach((lc, i) => {
+      const j = bl.findIndex((lb, x) => !taken.has(x) && lb.period === lc.period);
+      if (j >= 0) { taken.add(j); pairs.push([bl[j], lc, i]); } else restC.push(i);
+    });
+    bl.forEach((lb, x) => { if (!taken.has(x)) restB.push(lb); });
+    restC.forEach((i, n) => pairs.push([restB[n], cl[i], i]));
+    restB.slice(restC.length).forEach(lb => pairs.push([lb, undefined, -1]));
+    return pairs;
+  }
   function accChanges(a, list, problems) {
     const b = baseOf(a), c = curOf(a), n = a.label, id = a.id, k = 'acc:' + id + ':';
     const show = v => amount(Number(v), a.unit);
     if (b.on !== c.on) list.push({verb: c.on ? 'on' : 'off', target: id, k: k + 'on', words: n + ' turned ' + (c.on ? 'on' : 'off'), tryIt: true});
     const gone = [], periods = [], values = [], added = [];
-    for (let i = 0; i < Math.max(b.limits.length, c.limits.length); i++) {
-      const lb = b.limits[i], lc = c.limits[i], key = k + 'lim:' + i;
+    for (const [lb, lc, i] of limitPairs(b.limits, c.limits)) {
+      const key = k + 'lim:' + i;
       if (lc && lc.value !== '' && !NUMBER.test(lc.value)) { problems.push(n + ': write a number, like 90.'); continue; }
       if (lc && lc.value !== '' && lc.period === 'until' && !lc.until) { problems.push(n + ': pick the date the limit counts until.'); continue; }
       const tail = lc && lc.period === 'until' ? ':' + lc.until : '';
       if (lb && (!lc || lc.value === '')) {
-        gone.push({verb: 'limit', target: id + ':' + lb.period + ':none', k: key, words: n + ': no ' + PER_WORD[lb.period] + ' limit (was ' + show(lb.value) + ')'});
+        gone.push({verb: 'limit', target: id + ':' + lb.period + ':none', k: i < 0 ? k + 'lim:gone:' + lb.period : key, words: n + ': no ' + PER_WORD[lb.period] + ' limit (was ' + show(lb.value) + ')'});
       } else if (!lb && lc && lc.value !== '') {
         added.push({verb: 'limit', target: id + ':' + lc.period + ':' + lc.value + a.unit + tail, k: key, tryIt: lc.period !== 'until',
           words: n + ': new limit ' + show(lc.value) + ' ' + PERIOD[lc.period]});
@@ -269,13 +284,13 @@
     }
     if (b.model !== c.model) list.push({verb: 'model', target: id + ':' + c.model, k: k + 'model', words: n + ' model: ' + MODEL_WORD[c.model]});
     if (b.end !== c.end) {
-      list.push({verb: 'end', target: id + ':' + (c.end || 'none'), k: k + 'end',
+      list.push({verb: 'end', target: id + ':' + (c.end || 'none'), k: k + 'end', drop: [id, 'end'],
         words: c.end === 'reset' ? n + ' ends at its next reset' : c.end ? n + ' ends ' + endWords(c.end) : n + ': no end'});
     }
     if (c.left !== '') {
       const v = /^\d+,\d{1,2}$/.test(c.left) ? c.left.replace(',', '.') : c.left;  // 73,40 is 73.40 (a decimal comma), never 7340
       if (!NUMBER.test(v)) problems.push(n + ': write an amount, like 73.40, or 0.');
-      else list.push({verb: 'left', target: id + ':' + v, k: k + 'left', words: n + ': left now $' + v});
+      else list.push({verb: 'left', target: id + ':' + v, k: k + 'left', drop: [id, 'left'], value: v, words: n + ': left now $' + v});
     }
   }
   const oneIn = n => n === 0 ? 'none' : n === 1 ? 'all' : 'one in ' + n;
@@ -296,7 +311,7 @@
       list.push({verb: 'share', target: 'tool:' + c.tool_one_in, k: 'share:tool', words: 'Code tickets on ' + v.tool + ': ' + oneIn(c.tool_one_in)});
     }
     if (c.when_ahead !== r.when_ahead || c.day_dollars !== r.day_dollars) {
-      const money = c.when_ahead === 'api' || c.when_ahead === 'both', d = money ? (c.day_dollars || 10) : 0;
+      const money = c.when_ahead === 'api' || c.when_ahead === 'both', d = money ? (c.day_dollars ?? 10) : 0;
       const word = (aheadChoices(v.tool).find(x => x[0] === c.when_ahead) || [0, c.when_ahead])[1];
       list.push({verb: 'share', target: 'ahead:' + c.when_ahead + ':' + d, k: 'share:ahead',
         words: 'When a subscription is ahead: ' + word + (money ? ', up to $' + d + ' a day' : '')});
@@ -418,6 +433,23 @@
     }
     for (const k of SHARE_FIELDS) if (k in edits.share && same(edits.share[k], shareRef()[k])) delete edits.share[k];
   }
+  // "Left now" and "at its next reset" never equal what the page reads back (the balance counts down from then; the
+  // reset becomes a date), so a saved one is dropped by the dashboard's count: the first `n` changes were saved. An
+  // older dashboard gives no count: then left is saved when the credit reads that amount, a reset when an end is set.
+  // Never sent twice: a second "Left now" would start the balance's count again and give back what was spent.
+  function dropSaved(list, n) {
+    list.forEach((c, i) => {
+      if (!c.drop) return;
+      const [id, field] = c.drop, a = accById(id), o = edits.acc[id];
+      if (!o || !(field in o)) return;
+      const went = n != null ? i < n
+        : field === 'left' ? !!a && a.credit?.left != null && Number(a.credit.left) === Number(c.value)
+        : !!a && (o.end === 'reset' ? !!a.ends_local : (a.ends_local || '') === o.end);
+      if (!went) return;
+      delete o[field];
+      if (!Object.keys(o).length) delete edits.acc[id];
+    });
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -445,10 +477,11 @@
     await load(true);
     saving = false;
     editRev = model.rules_save.revision;
+    const refused = a.refused && Number.isInteger(a.refused.index) ? a.refused : null;
+    dropSaved(list, refused ? refused.index : Number.isInteger(a.saved) ? a.saved : null);
     // what was saved is the page's value now and drops out of the list; what is left was not saved
     pruneEdits();
     const left = computeChanges().list;
-    const refused = a.refused && Number.isInteger(a.refused.index) ? a.refused : null;
     if (refused || left.length) {
       // with the dashboard's numbers: the change it refused and why; without them (an older dashboard): reload and compare
       const missed = refused ? list[refused.index] : left.find(c => !c.quiet) || left[0];

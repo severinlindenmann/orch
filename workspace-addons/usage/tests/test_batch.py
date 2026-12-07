@@ -15,6 +15,10 @@ def _model(ws):
 
 @pytest.fixture
 def save(cli, ws, monkeypatch):
+    monkeypatch.delenv("ORCH_RUN", raising=False)
+    monkeypatch.delenv("ORCH_AGENT", raising=False)
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: None)  # a person in a terminal, not a helper
+
     def run(changes, revision=None, by="human:owner"):
         m = _model(ws)
         form = json.dumps({"changes": changes})
