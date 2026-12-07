@@ -14,13 +14,12 @@ The proof picture carries the sheet's name, its revision and the time, so a tick
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import shlex
 from pathlib import Path
 from typing import Any
 
-from . import book, store
+from . import book, safety, store
 from . import chart as c
 
 
@@ -119,7 +118,8 @@ def _shown(path: Path) -> str:
 
 
 def fingerprint(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:8]
+    """The start of the sheet's fingerprint as the commands keep it (safety.fingerprint), short for the picture."""
+    return safety.fingerprint(path).removeprefix("sha256:")[:8]
 
 
 def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
