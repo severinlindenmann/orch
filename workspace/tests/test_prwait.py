@@ -341,6 +341,24 @@ def test_queue_mode_merges_without_waiting_for_the_hourly_merge_count_but_counts
     assert pull.counted == [("merge", PR)]
 
 
+def test_queue_never_waits_for_its_own_mark_it_sets_it_right_before_the_merge(fake_gh):
+    """ORCH-3380: develop requires the queue's mark orch/merge-queue, which the queue sets in before_merge,
+    after the wait. A pull request merged alone waited for it, "never reported", and went back in line."""
+    pulls, merges = fake_gh
+    case = dict(_case("pr978-second-run"), required=["gate", "orch/merge-queue"])
+    pull = FakePull(PR, json.loads(json.dumps(case)))
+    o = prwait.run_one(PR, True, src=pull, queue=True)  # without own_mark: the old loop
+    assert not o.ok and o.verdict.unknown and "never reported: orch/merge-queue" in o.line and merges == []
+    marked: list[str] = []
+    pull = FakePull(PR, json.loads(json.dumps(case)))
+    mark = "orch/merge-queue"
+    o = prwait.run_one(PR, True, src=pull, queue=True, before_merge=marked.append, own_mark=mark)
+    assert o.ok and o.status == "merged" and marked == [HEAD] and len(merges) == 1
+    pull = FakePull(PR, dict(case, required=["gate", "deploy"]))  # another missing one still counts
+    o = prwait.run_one(PR, True, src=pull, queue=True, own_mark=mark)
+    assert not o.ok and "never reported: deploy" in o.line
+
+
 def test_stop_ends_the_wait_without_a_verdict_and_never_merges(fake_gh):
     pulls, merges = fake_gh
     asked: list[int] = []
