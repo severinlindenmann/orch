@@ -1,3 +1,6 @@
+# 7 Dec Discard on the question card (ORCH-3336)
+- `phone/`: an open question card of a ticket has a muted **Discard** under its buttons (the dashboard's word, docs/wording.md). It closes the question without an answer ("You discarded this question", with Undo); the workspace reads it as "Taken back: Discarded by the person" and tells the helper. Not on permissions, ticket proposals, review cards or a Finished card.
+
 # 28 Nov Review card: the decision first (ORCH-2187)
 - New page `review-decision-first.html`: when a workspace has decision first turned on, the phone's Review card leads with "You decide: <the question>", then "If you wait: ..." and one "What matters" box (at most four facts). Switch off or an older workspace: the card as before.
 - The card for a finished result is named "Test results" (chip and the count under Review); it keeps leading with the result.

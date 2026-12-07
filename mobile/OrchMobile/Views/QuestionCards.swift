@@ -128,6 +128,15 @@ struct QuestionCard: View {
             }.buttonStyle(.plain).accessibilityIdentifier("question-write-own")
                 .disabled(model.pendingAnswers[q.id] != nil)
         }
+        if !isStale, item.answer == nil, QuestionCardRules.showsDiscard(q) {
+            // ORCH-3336: the dashboard's Discard (docs/wording.md): the question no longer matters; Undo as for an answer
+            Button { model.chooseDiscard(q) } label: {
+                Text("Discard").themeFont(15).foregroundStyle(Theme.muted)
+                    .frame(minHeight: 44)
+            }.buttonStyle(.plain).accessibilityIdentifier("question-discard")
+                .accessibilityHint("Closes this question without an answer. The helper is told.")
+                .disabled(model.pendingAnswers[q.id] != nil)
+        }
     }
 
     /// Wants-to cards: Allow once (filled) · No · More; "Always" and its scope wait behind More (round 2 challenge, §5.5).
@@ -273,6 +282,20 @@ enum QuestionCardRules {
     /// Acronyms that keep their capitals even on a fully shouted card.
     static let acronyms: Set<String> = ["JSON", "HTML", "UUID", "CSV", "API", "URL", "PDF", "XML", "SQL", "HTTP", "HTTPS",
                                         "YAML", "UTC", "ISO", "ID", "UI", "CSS", "SVG", "PNG", "JPEG", "JPG", "GIF", "ZIP", "TXT", "AI", "OK"]
+
+    /// The plain answer line a Discard sends (contracts phone-discard-v1.json); old workspaces keep it as the answer text.
+    static let discarded = "Discarded"
+
+    /// A question of a ticket (`q<n>`): the only kind a Discard is sent for (relay-api.md "Discard on the phone").
+    static func isTicketQuestion(_ questionId: String) -> Bool {
+        questionId.count > 1 && questionId.first == "q" && questionId.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    /// Discard shows on a plain question card of a ticket: never on a permission, a ticket proposal, a review round or a card.
+    static func showsDiscard(_ q: Question) -> Bool {
+        isTicketQuestion(q.message.body.questionId) && q.message.ticket != nil && !q.isAllow && !q.isMakeTicket && !q.isReview
+            && q.message.body.digest == nil
+    }
 
     /// What a button reads for an option: the allow wording for permissions, otherwise `optionText` among the card's options.
     static func label(_ q: Question, _ option: String) -> String {

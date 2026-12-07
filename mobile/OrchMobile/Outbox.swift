@@ -119,6 +119,8 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     /// Review stack swipe: sent as `verdict` with the plain `answer` summary. Such an item stays after the relay stored it
     /// (`sentMessageId`) until the workspace's review_result arrives (`reconcile`), so the phone can show Received / Changed / Refused.
     var verdict: PendingVerdict? = nil
+    /// The person discarded the question (ORCH-3336): sent as `discard: true`. nil on every other answer.
+    var discard: Bool? = nil
     /// The question this answer is for, as the workspace signed it (ORCH-1204): the signed answer names its
     /// `question_id` and the SHA-256 of its signed bytes. Nil for an unsigned question (the answer goes unsigned).
     var questionEnvelope: SignedEnvelope? = nil
@@ -438,10 +440,11 @@ final class Outbox {
 
     /// Queue an answer to a question. The same `client_id` is used on every retry; one answer per question is queued.
     @discardableResult
-    func enqueueAnswer(question: Question, answer: String, now: Date = Date()) -> OutboxItem {
+    func enqueueAnswer(question: Question, answer: String, discard: Bool = false, now: Date = Date()) -> OutboxItem {
         if let existing = items.first(where: { $0.kind == .answer && $0.questionMessageId == question.id }) { return existing }
         var item = OutboxItem(clientId: UUID().uuidString.lowercased(), phone: phone, kind: .answer, workspace: question.message.from,
                               createdAt: ISO8601DateFormatter().string(from: now), questionMessageId: question.id, answer: answer)
+        if discard { item.discard = true }
         Self.remember(question, in: &item)
         items.append(item); save()
         return item
@@ -548,7 +551,8 @@ final class Outbox {
     /// Wire request of an answer item: `answer` (plain summary) plus the optional `verdict`.
     nonisolated static func answerRequest(for item: OutboxItem) -> AnswerRequest {
         AnswerRequest(questionMessageId: item.questionMessageId ?? "", answer: item.answer ?? "", clientId: item.clientId,
-                      verdict: item.verdict.map { wireVerdict($0, files: item.files) })
+                      verdict: item.verdict.map { wireVerdict($0, files: item.files) },
+                      discard: item.discard == true && item.verdict == nil ? true : nil)
     }
 
     /// Wire request of an item. Needs every blob id (`dummy` = placeholder ids, for validation only).
