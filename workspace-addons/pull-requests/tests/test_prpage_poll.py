@@ -257,3 +257,23 @@ def test_a_look_for_one_ticket_keeps_the_other_tickets_rows_of_another_project(p
     data = poll.load(prws)
     assert sorted(data["repos"]["else/tool"]["open"]) == [3, 4]
     assert sorted(data["prs"]) == [f"{OTHER}/pull/3", f"{OTHER}/pull/4"]
+
+
+def test_plan_skips_github_own_pages(prws):
+    # ORCH-3387: a link to GitHub's own pages (account settings, an organization, a user) is no repository; reading
+    # "settings/security" put "this repository does not exist" over the whole page
+    ts = [
+        add_ticket(
+            prws,
+            "t_aaaaa1",
+            [
+                {"url": "https://github.com/settings/security"},
+                {"url": "https://github.com/orgs/acme/people"},
+                {"url": "https://github.com/users/someone/projects/1"},
+                {"url": "https://github.com/marketplace/actions/checkout"},
+                {"url": "https://github.com/Settings/tokens"},
+                {"url": "https://github.com/acme/app"},
+            ],
+        ),
+    ]
+    assert poll.plan(ts) == {"acme/app": []}
