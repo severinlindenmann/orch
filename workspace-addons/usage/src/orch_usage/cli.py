@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, gateway, left, near, page, picker, routing, store, switching, when
+from . import apikey, batch, gateway, left, near, page, picker, routing, store, switching, when
 from . import share as share_mod
 from .readers import cswap
 from .store import PERIOD_WORDS, Refused
@@ -1515,9 +1515,15 @@ def main(argv=None) -> int:
         if args.cmd == "act" and args.verb == "save":  # a gateway form from the page: the form on stdin only
             root, who = _root(args.dir), _actor(args.by)
             if who.startswith("agent:") or _helper_run():
+                if batch.is_item(args.target):
+                    raise Refused(
+                        "A person saves the changes of the Usage page; a helper uses the usage commands."
+                    )
                 raise Refused("A person sets up a gateway or an API key (it goes into the key store).")
             form = sys.stdin.read(64 * 1024)
-            if apikey.is_item(root, args.target):  # an API key form (ORCH-2747)
+            if batch.is_item(args.target):  # every change of the page at once, from its one Save (ORCH-83)
+                out = batch.save(root, who, args.value or "", form, batch.runner(main, args.dir))
+            elif apikey.is_item(root, args.target):  # an API key form (ORCH-2747)
                 out = apikey.save(root, who, args.target, args.value or "", form)
             else:
                 out = gateway.save(root, who, args.target, args.value or "", form)

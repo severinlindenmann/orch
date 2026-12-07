@@ -3576,6 +3576,14 @@ function embedSaveRequest(e) {
   if (typeof data.text !== 'string' || !data.text || data.text.includes('\u0000')) return null;
   return {...shown, id:data.id, target:data.target, revision:data.revision, text:data.text, clicked:personClicked()};
 }
+// A Save of several changes at once (Usage, ORCH-83): how many were saved, and why the next one was not. Plain
+// numbers and one capped line only; nothing else of the add-on's answer reaches the page.
+function embedSaveCount(a) {
+  const n = x => Number.isInteger(x) && x >= 0 && x <= 1000;
+  if (!n(a.saved) || !n(a.of)) return {};
+  const r = a.refused && typeof a.refused === 'object' && n(a.refused.index) ? {index:a.refused.index, error:String(a.refused.error || '').slice(0, 300)} : null;
+  return {saved:a.saved, of:a.of, refused:r};
+}
 let embedSaveBusy = false;
 async function runEmbedSave(req) {
   const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
@@ -3587,7 +3595,7 @@ async function runEmbedSave(req) {
     const result = await act('addon.act', {addon:req.addon, verb:'save', target:req.target, value:req.revision, text:req.text});
     const answer = result.ok ? result.state?.act_answer : null;
     const a = answer && answer.addon === req.addon && answer.answer && typeof answer.answer === 'object' ? answer.answer : null;
-    if (result.ok && a && typeof a.revision === 'string' && EMBED_SAVE_REV.test(a.revision)) reply({type:'orch.save.done', revision:a.revision, changed:a.changed !== false});
+    if (result.ok && a && typeof a.revision === 'string' && EMBED_SAVE_REV.test(a.revision)) reply({type:'orch.save.done', revision:a.revision, changed:a.changed !== false, ...embedSaveCount(a)});
     else reply({type:'orch.save.failed', error:result.ok ? 'orch did not confirm the save. Open it again to check.' : String(result.text || '').slice(0, 300), stale:result.status === 409});
   } finally { embedSaveBusy = false; }
 }
