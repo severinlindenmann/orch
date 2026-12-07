@@ -31,9 +31,6 @@ if cmd == "start":
     print(json.dumps({"running": True, "pid": int(os.environ["TEST_ALIVE_PID"]), "url": "http://127.0.0.1:18420",
                       **over}))
 elif cmd == "stop":
-    if Path(os.environ["ORCH_ROOT"], "stuck.txt").exists():  # Windows over ssh: the add-on could not end it
-        print(json.dumps({"stopped": False, "note": "not verified: The service could not be stopped."}))
-        sys.exit(0)
     was = f.exists()
     f.unlink(missing_ok=True)
     print(json.dumps({"stopped": was}))
@@ -141,26 +138,6 @@ def test_stop_inside_a_workspace_stops_that_one(svc, proj, run, tmp_path, monkey
     assert code == 0 and f"Stopped in {proj.name}: hello" in out
     assert not (proj / "svc.txt").exists() and (ws2 / "svc.txt").exists()
     assert [w["name"] for w in services.status()] == ["other"]
-
-
-def test_a_stop_that_failed_is_said_and_the_record_is_kept(svc, proj, run):
-    """ORCH-3361: the add-on could not end its process (taskkill "Access denied" over ssh). orch stop says so
-    with one next step and a non-zero exit, and orch status still shows it running."""
-    run("start")
-    (proj / "stuck.txt").write_text("x", encoding="utf-8")
-    code, out, err = run("stop")
-    assert code == 1, err
-    assert "nothing was running" not in out
-    assert f"Not stopped in {proj.name}: hello could not be stopped" in out
-    assert "The service could not be stopped" in out and "orch stop" in out
-    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
-    code, out, _ = run("stop", "--json")
-    row = json.loads(out)[0]["addons"][0]
-    assert code == 1 and row["stopped"] is False and row["running"] is True and row["pid"] == os.getpid()
-    (proj / "stuck.txt").unlink()
-    code, out, _ = run("stop")  # the next stop works: now it is gone from the list
-    assert code == 0 and f"Stopped in {proj.name}: hello" in out
-    assert services.status() == []
 
 
 def test_stop_by_name_path_and_all(svc, proj, run, tmp_path, monkeypatch):

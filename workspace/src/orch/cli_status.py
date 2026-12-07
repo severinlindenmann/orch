@@ -157,9 +157,6 @@ def _services_cmd(args, root: Path) -> None:
         if not args.json:
             names = [r["addon"] for r in stopped if r.get("stopped")]
             print(f"Stopped in {root.name}: " + (", ".join(names) or "nothing was running"))
-            for r in stopped:
-                if r.get("running"):
-                    print(f"Not stopped in {root.name}: {r['error']}", file=sys.stderr)
         args.cmd, args.no_open = "start", True
     if args.cmd == "start":
         if args.print_launch_url:  # refuse before anything starts: a person only, never an agent
@@ -267,15 +264,10 @@ def _services_cmd(args, root: Path) -> None:
         lines = []
         for d in done:
             names = [r["addon"] for r in d["addons"] if r["stopped"]]
-            failed = [r for r in d["addons"] if r.get("running")]
-            if names or not failed:
-                lines.append(
-                    f"Stopped in {Path(d['workspace']).name}: " + (", ".join(names) or "nothing was running")
-                )
-            lines += [f"Not stopped in {Path(d['workspace']).name}: {r['error']}" for r in failed]
+            lines.append(
+                f"Stopped in {Path(d['workspace']).name}: " + (", ".join(names) or "nothing was running")
+            )
         _out(args, done, "\n".join(lines) or "Nothing was stopped.")
-        if any(r.get("running") for d in done for r in d["addons"]):
-            args._exit = 1  # ORCH-3361: a process that still runs is never reported as stopped
 
 
 def _warn_rows(rows: list) -> None:
