@@ -96,10 +96,12 @@ def test_good_reinstall_drops_the_backup_and_keeps_the_new_one(tmp_path, monkeyp
         (env / "lib.py").write_text("NEW = True\n")
 
     monkeypatch.setattr(addons, "run_uv", run)
-    addons._install_tool([])
+    addons._install_tool([], "orch updated; workspace /Users/me/My Work\nx")
     assert (env / "lib.py").read_text() == "NEW = True\n"
     assert not (tmp_path / "tools" / "orch-workspace.orch-backup").exists()
-    assert "RESULT ok: package reinstall" in winfinish.log_path(addons.home()).read_text()
+    # ORCH-3177: what asked for the reinstall and where, on one line (a walk's install guard reads it)
+    log = winfinish.log_path(addons.home()).read_text()
+    assert "RESULT ok: package reinstall (orch updated; workspace /Users/me/My Work x)\n" in log
 
 
 def test_uv_is_pinned_to_the_receipt_bin_dir(tmp_path, monkeypatch):
@@ -334,7 +336,7 @@ def test_addon_add_or_remove_restarts_what_runs(tmp_path, monkeypatch):
     restarted like after an update; the update itself restarts in its project step (no second restart)."""
     monkeypatch.setattr(winfinish, "needed", lambda: False)
     monkeypatch.setattr(addons, "tool_env_change_ok", lambda: None)
-    monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
+    monkeypatch.setattr(addons, "_install_tool", lambda entries, why="": None)
     monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
     seen = []
     monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: seen.append(root) or ["Restarted"])
@@ -368,7 +370,7 @@ def test_restart_waits_until_the_calling_service_has_answered(tmp_path, monkeypa
 
     monkeypatch.setattr(winfinish, "needed", lambda: False)
     monkeypatch.setattr(addons, "tool_env_change_ok", lambda: None)
-    monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
+    monkeypatch.setattr(addons, "_install_tool", lambda entries, why="": None)
     monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
     now, later = [], []
     monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: now.append(root) or [])
@@ -404,7 +406,7 @@ def test_an_added_addon_starts_its_service(tmp_path, monkeypatch):
 
     monkeypatch.setattr(winfinish, "needed", lambda: False)
     monkeypatch.setattr(addons, "tool_env_change_ok", lambda: None)
-    monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
+    monkeypatch.setattr(addons, "_install_tool", lambda entries, why="": None)
     monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
     monkeypatch.setattr(addons, "_restart_updated", lambda root=None, **_: [])
     calls = []
@@ -473,7 +475,7 @@ def test_adding_a_new_addon_restarts_only_what_changed(tmp_path, monkeypatch):
     is the same; a changed add-on is the only one restarted."""
     monkeypatch.setattr(winfinish, "needed", lambda: False)
     monkeypatch.setattr(addons, "tool_env_change_ok", lambda: None)
-    monkeypatch.setattr(addons, "_install_tool", lambda entries: None)
+    monkeypatch.setattr(addons, "_install_tool", lambda entries, why="": None)
     monkeypatch.setattr(addons, "_save_registry", lambda entries: None)
     old = _snap(orch_workspace=("c1", ()), orch_usage=("u1", ("usage",)))
     snaps = iter([old, {**old, **_snap(orch_dashboard=("d1", ("dashboard",)))}])

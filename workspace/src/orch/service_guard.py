@@ -46,12 +46,22 @@ def _checks_own_stop(cmd: str) -> bool:
     return bool(addons.discover().get(cmd, {}).get("checks_own_stop"))
 
 
+# built-in add-ons whose `stop` acts on a server, not on a local service: `orch publish stop <app>` stops an
+# app on the publish server, and no helper or remote sign-in here is touched by it (ORCH-3356)
+REMOTE_STOP = frozenset({"publish"})
+
+
 def command(root: Path, cmd: str, sub: str | None = None, by: str | None = None) -> None:
     if (
         cmd in ("start", "stop", "restart", "update")
         or (cmd == "addon" and sub in ("add", "remove"))
-        # an add-on's own stop (orch dashboard stop), unless the add-on checks it itself
-        or (sub == "stop" and cmd in addons.active(root) and not _checks_own_stop(cmd))
+        # an add-on's own stop (orch dashboard stop), unless the add-on checks it itself or stops a remote app
+        or (
+            sub == "stop"
+            and cmd not in REMOTE_STOP
+            and cmd in addons.active(root)
+            and not _checks_own_stop(cmd)
+        )
     ):
         try:
             require_change(root, by)
