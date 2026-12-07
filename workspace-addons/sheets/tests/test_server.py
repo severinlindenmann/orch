@@ -1,0 +1,141 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from orch_sheets import server, store
+
+SID = "travel-budget"
+
+
+@pytest.fixture
+def srv(ws):
+    s = server.make_server(ws, 0)
+    t = threading.Thread(target=s.serve_forever, daemon=True)
+    t.start()
+    yield s
+    s.shutdown()
+    s.server_close()
+
+
+def get(s, path, headers=None):
+    port = s.server_address[1]
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}", headers={"Host": f"127.0.0.1:{port}", **(headers or {})}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, dict(r.headers), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read()
+
+
+def post(s, body, headers=None, raw=None):
+    port = s.server_address[1]
+    h = {
+        "Host": f"127.0.0.1:{port}",
+        "Content-Type": "application/json",
+        "Origin": f"http://127.0.0.1:{port}",
+        "Sec-Fetch-Site": "same-origin",
+        **(headers or {}),
+    }
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/act", data=raw or json.dumps(body).encode(), headers=h, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        body = e.read()
+        try:
+            return e.code, json.loads(body)
+        except ValueError:
+            return e.code, body.decode()
+
+
+def test_pages_and_prefix(srv):
+    code, h, body = get(srv, "/", {"X-Forwarded-Prefix": "/addon/sheets"})
+    assert code == 200 and b'data-prefix="/addon/sheets"' in body and b"/addon/sheets/web/sheets.js" in body
+    assert "frame-ancestors 'self'" in h["Content-Security-Policy"]
+    assert get(srv, f"/sheet/{SID}")[0] == 200
+    assert get(srv, "/", {"X-Forwarded-Prefix": "/evil/x"})[2].count(b"/evil") == 0
+    assert get(srv, "/sheet/../x")[0] == 404
+    assert get(srv, "/web/sheets.js")[0] == 200
+    assert get(srv, "/web/other.js")[0] == 404
+
+
+def test_kit_files_come_from_the_master(srv):
+    code, _, body = get(srv, "/kit/widgets.css")
+    assert code == 200 and b".sheet-grid" in body
+
+
+def test_overview_and_sheet(srv):
+    code, _, body = get(srv, "/api/overview")
+    o = json.loads(body)
+    assert code == 200 and o["count"] == 1 and o["sheets"][0]["id"] == SID
+    code, _, body = get(srv, f"/api/sheet?s={SID}&tab=1")
+    d = json.loads(body)
+    assert code == 200 and d["tab"] == 1 and d["tabs"] == ["Budget", "Rates"] and d["changes"] == []
+    assert get(srv, "/api/sheet?s=nope")[0] == 404
+    assert get(srv, "/api/sheet?s=../../etc")[0] == 404
+
+
+def test_download(srv):
+    code, h, body = get(srv, f"/api/download?s={SID}")
+    assert code == 200 and body[:2] == b"PK" and "travel-budget.xlsx" in h["Content-Disposition"]
+
+
+def test_typing_through_the_page(srv, ws):
+    code, res = post(
+        srv, {"op": "set", "args": {"sheet": SID, "tab": 0, "ref": "E3", "text": "820", "rev": 0}}
+    )
+    assert code == 200 and res == {"result": {"rev": 1, "changed": True}}
+    assert store.read_sheet(ws, SID)["rows"][6][8]["v"] == "7,652"
+    code, res = post(
+        srv, {"op": "set", "args": {"sheet": SID, "tab": 0, "ref": "E3", "text": "900", "rev": 0}}
+    )
+    assert code == 409 and res["conflict"] is True
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"sheet": SID, "tab": 0, "ref": "E3"},
+        {"sheet": SID, "tab": "0", "ref": "E3", "text": "1"},
+        {"sheet": SID, "tab": True, "ref": "E3", "text": "1"},
+        {"sheet": SID, "tab": 0, "ref": "E3", "text": "1", "rev": "0"},
+        {"sheet": SID, "tab": 0, "ref": "3E", "text": "1"},
+        {"sheet": SID, "tab": 0, "ref": "E3", "text": "x" * 5000},
+    ],
+)
+def test_bad_typing_is_refused(srv, args):
+    assert post(srv, {"op": "set", "args": args})[0] == 400
+
+
+def test_unknown_sheet_and_action(srv):
+    assert post(srv, {"op": "set", "args": {"sheet": "nope", "tab": 0, "ref": "A1", "text": "1"}})[0] == 404
+    assert post(srv, {"op": "delete", "args": {}})[0] == 400
+    assert post(srv, {"op": "set", "args": {}, "more": 1})[0] == 400
+
+
+def test_new_sheet(srv, ws):
+    code, res = post(srv, {"op": "new", "args": {}})
+    assert code == 200 and res["result"] == {"id": "sheet-1", "title": "Sheet 1"}
+
+
+def test_writes_need_this_site(srv):
+    body = {"op": "new", "args": {}}
+    assert post(srv, body, {"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert post(srv, body, {"Origin": "http://evil.example"})[0] == 403
+    assert post(srv, body, {"Content-Type": "text/plain"})[0] in (403, 415)
+    assert post(srv, None, raw=b"{")[0] == 400
+
+
+def test_other_methods_refused(srv):
+    port = srv.server_address[1]
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/act", method="DELETE")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req, timeout=5)
+    assert e.value.code in (403, 405)
