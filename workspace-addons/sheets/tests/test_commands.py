@@ -328,8 +328,9 @@ def test_the_page_writes_through_the_same_rules(budget, ws):
     with pytest.raises(store.Conflict):
         store.set_cell(ws, "travel-budget", 0, "B3", "7", "human:me", rev=0)
     write_budget(ws / "sheets" / "c.xlsx", chart=True)
-    with pytest.raises(safety.Unsafe):
+    with pytest.raises(ValueError, match="charts") as refused:  # the page answers a ValueError with 400
         store.set_cell(ws, "c", 0, "B2", "1", "human:me")
+    assert isinstance(refused.value, safety.Unsafe)
     assert json.loads((ws / ".orch/addons/sheets/sheets.json").read_text())["travel-budget"]["rev"] == 1
 
 

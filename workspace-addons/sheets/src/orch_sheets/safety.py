@@ -52,8 +52,9 @@ NOT_XLSX = "it is not an Excel workbook (.xlsx)"
 UNREADABLE = "parts orch cannot check"
 
 
-class Unsafe(Exception):
-    """The file has parts orch would lose; the message says which, in plain words."""
+class Unsafe(ValueError):
+    """The file has parts orch would lose; the message says which, in plain words. A ValueError, so the page
+    answers it as a refusal (400) with these words."""
 
 
 def parts(source: Path | bytes) -> list[str]:
