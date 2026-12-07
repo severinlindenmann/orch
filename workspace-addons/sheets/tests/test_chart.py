@@ -99,7 +99,8 @@ def test_side_file_add_replace_remove(tmp_path):
     assert c.remove_chart(tmp_path / "travel-budget.xlsx", "spend-per-category") is True
     assert c.remove_chart(tmp_path / "travel-budget.xlsx", "spend-per-category") is False
     assert [ch["id"] for ch in c.list_charts(tmp_path / "travel-budget.xlsx")] == ["spend-over-time"]
-    assert not list(path.parent.glob(".*")), "no temp file left behind"
+    left = [p.name for p in path.parent.glob(".*") if not p.name.endswith(".charts.lock")]
+    assert not left, "no temp file left behind"
 
 
 def test_side_file_missing_and_broken(tmp_path):
@@ -637,3 +638,19 @@ def test_suggested_evidence_line_is_safe_in_a_real_shell(workspace):
     done = subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True, check=True)
     assert done.stdout.splitlines() == ["--file", "a b.png", "--title", title]
     assert not sentinel.exists()
+
+
+def test_command_keeps_its_lock_in_the_private_state_folder(workspace):
+    _cmd(workspace, "travel-budget", "b", "--kind", "bar", "--labels", "A2:A5", "--values", "B2:B5")
+    assert list((workspace / ".orch" / "addons" / "sheets").glob("charts-*.lock"))
+    assert not [p for p in (workspace / "sheets").iterdir() if p.name.startswith(".")]
+
+
+def test_lock_never_follows_a_link(tmp_path):
+    sheet = tmp_path / "s.xlsx"
+    target = tmp_path / "elsewhere"
+    target.write_text("keep")
+    (tmp_path / ".s.charts.lock").symlink_to(target)
+    with pytest.raises(OSError):
+        c.save_chart(sheet, BAR)
+    assert target.read_text() == "keep"

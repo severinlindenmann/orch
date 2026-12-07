@@ -130,7 +130,7 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
     if args.remove:
         if not args.chart:
             raise c.ChartError("Say which chart to remove: orch sheets chart <sheet> <chart> --remove.")
-        if not c.remove_chart(path, args.chart):
+        if not c.remove_chart(path, args.chart, lock_dir=store._state(root)):
             c.get_chart(path, args.chart)  # raises with the list of charts
         _record(root, meta, args.by, f"removed chart {args.chart}", args.chart)
         return 0, {"sheet": name, "removed": args.chart}
@@ -160,7 +160,7 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
             spec["by"] = args.by
         # draw it once before saving, so a chart that cannot be drawn is never stored
         c.layout_for(c.normalize(spec), reader(path))
-        chart = c.save_chart(path, spec)
+        chart = c.save_chart(path, spec, lock_dir=store._state(root))
         chart_id = chart["id"]
         words = f'{"changed" if old else "added"} chart "{chart.get("title") or chart_id}"'
         _record(root, meta, args.by, words, chart_id)
