@@ -250,14 +250,20 @@ def test_windows_stop_checks_record_before_taskkill(ws, monkeypatch, matches):
     monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
     monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
     run = Mock()
+    ended = []
     monkeypatch.setattr(procs.sys, "platform", "win32")
     monkeypatch.setattr(procs, "_run", run)
+    monkeypatch.setattr(procs, "_win_processes", lambda: [(4242, 1, "python.exe")])
+    # TerminateProcess refused (as taskkill's fallback test); never a real pid on a Windows runner
+    monkeypatch.setattr(procs, "_win_terminate", lambda pid: ended.append(pid) and False)
     assert service.stop(ws) == ("stopped" if matches else "not verified")
     if matches:
+        assert ended == [4242]  # TerminateProcess first: it needs no WMI (ORCH-3361)
         # no /T (#2294): that would also end helpers the service started detached
         assert run.call_args.args[0] == ["taskkill", "/PID", "4242", "/F"]
     else:
         run.assert_not_called()
+        assert ended == []
 
 
 def test_start_waits_for_old_listener_before_spawn(ws, monkeypatch):
@@ -427,3 +433,17 @@ def test_a_broken_settings_file_is_a_plain_refusal(ws, capsys):
     (ws / ".orch" / "config.toml").write_text("[dashboard]\nport = \n")
     assert main(["--dir", str(ws), "start"]) == 2
     assert "not valid TOML" in capsys.readouterr().err and service.running(ws) is None
+
+
+def test_cli_stop_that_windows_refused_is_an_error_not_a_note(ws, monkeypatch, capsys):
+    """ORCH-3361: orch stop keeps the record only when the add-on says the stop failed (an error)."""
+
+    def refused(root):
+        raise RuntimeError("The service could not be stopped. Try again in a moment.")
+
+    monkeypatch.setattr(service, "stop", refused)
+    assert main(["--dir", str(ws), "stop", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "stopped": False,
+        "error": "The service could not be stopped. Try again in a moment.",
+    }
