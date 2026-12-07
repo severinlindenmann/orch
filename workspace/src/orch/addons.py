@@ -1039,7 +1039,7 @@ def _changed_addons(before, after) -> set[str] | None:
     return changed
 
 
-def _install_tool(entries: list[dict]) -> list[dict]:
+def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     from orch import home as orch_home
 
     plan = _reinstall_plan()
@@ -1049,7 +1049,7 @@ def _install_tool(entries: list[dict]) -> list[dict]:
 
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(winfinish.replacing(home()))
+            stack.enter_context(winfinish.replacing(home(), why))
         except winfinish.Busy:  # an expected refusal (another reinstall runs), not a crash
             raise Refused("orch is still updating. Try again in a moment.") from None
         stack.enter_context(_pinned_tool_dir(Path(sys.prefix), plan is not None))
@@ -1228,7 +1228,8 @@ def _reinstall(
     if not winfinish.needed():
         addonjob.progress("ready", "running")
         files_before = _tool_files() if restart else None
-        entries = _install_tool(entries)  # without add-ons the source turned out not to ship any more
+        # without add-ons the source turned out not to ship any more
+        entries = _install_tool(entries, f"{done}; workspace {root}")
         only = _changed_addons(files_before, _tool_files()) if restart else None
         addonjob.progress("ready", "done")
         path = registry_path()
@@ -1249,7 +1250,7 @@ def _reinstall(
                 old = registry()
                 if old != entries:  # the tool env too: no package of this failed install stays
                     try:
-                        _install_tool(old)
+                        _install_tool(old, f"{done} failed, put back; workspace {root}")
                     except Exception as e:
                         addonjob.rollback("failed")
                         print(f"Note: could not put orch's add-ons back as they were: {e}", file=sys.stderr)
