@@ -2760,12 +2760,14 @@ def discard_question(
 def _apply_discard(root: Path, msg: dict, asked: dict) -> tuple[str, str | None]:
     """A phone's Discard (relay-api.md "Discard on the phone"): only a person on a phone, only a q<n> question
     of a ticket, only the question as it was sent (its digest); then the path of `orch answer --discard`."""
-    if not str(msg.get("from", "")).startswith("ph_") or msg_group(msg):
-        return "ignored: only a person on a phone discards a question", None
+    frm = str(msg.get("from", ""))
+    phone = _paired_phone(root, frm) if frm.startswith("ph_") else None
+    if phone is None or msg_group(msg):  # the same rule as a card or verdict: a phone paired with us
+        return "ignored: only a person on a paired phone discards a question", None
     qid = str(asked.get("question_id"))
     if asked.get("review") or asked.get("proposal") or not re.fullmatch(r"q\d{1,4}", qid):
         return "ignored: only a question of a ticket can be discarded", None
-    by, via = _answer_by(msg, asked, root)
+    by, via = _phone_by(phone, frm), "phone"
     tid = str(asked["ticket"])
     try:
         q = next((x for x in tickets.load(root, tid)["questions"] if x.get("id") == qid), None)

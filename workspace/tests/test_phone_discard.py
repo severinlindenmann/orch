@@ -112,3 +112,11 @@ def test_the_cli_discard_takes_the_same_path(proj, run, conn):  # noqa: F811
     q = tickets.load(proj, tid)["questions"][0]
     assert q["taken_back"]["reason"] == tickets.DISCARDED
     assert [m["reply_to"] for m in _taken(conn)] == [qmid]  # sent from the CLI: every send is closed
+
+
+def test_a_phone_not_paired_with_this_workspace_cannot_discard(proj, run, conn):  # noqa: F811
+    tid, qmid = _ticket_with_phone_question(run, conn)
+    body = VECTORS["workspace"][0]["body"]
+    _deliver(run, conn, tid, qmid, body, frm="ph_stranger001")
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["answer"] is None and q.get("taken_back") is None

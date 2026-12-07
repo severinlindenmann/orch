@@ -668,7 +668,7 @@ button on a plain question card. The phone sends `POST /v1/phone/answer` with `d
 `Discarded` (for old readers only). The relay refuses (`422 invalid`) `discard` other than `true`, together with `verdict`
 (schema), and on any question whose `question_id` is not `q<n>` (a review round or a proposal); else it is a normal answer
 (first answer wins, `409 taken_back`, `client_id` duplicates, signing: the signed body carries `discard: true` too) and the
-relay copies `discard: true` to the answer body. The workspace, on an answer with `discard: true` from a phone (`ph_…`) to a
+relay copies `discard: true` to the answer body. The workspace, on an answer with `discard: true` from a phone (`ph_…`) paired with it, to a
 `q<n>` question it sent, takes the same path as `orch answer <ticket> q3 --discard`: the question reads `Taken back:
 Discarded by the person`, a wait on it clears, the helper is told, other sends of the question to the phones get the taken-back
 text. A question changed since it was sent is not discarded (it goes to the phones again, like a refused answer). Anything
