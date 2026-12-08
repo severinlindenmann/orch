@@ -41,9 +41,17 @@ func matchEvent(_ events: [CalendarEvent], start: Date, end: Date) -> CalendarEv
         }
 }
 
+/// Text from an invite (written by whoever sent it) on one line: every line or paragraph break and control
+/// character becomes a space, so a title can never start a line of its own in the transcript.
+func oneLine(_ s: String) -> String {
+    let bad = CharacterSet.newlines.union(.controlCharacters).union(CharacterSet(charactersIn: "\u{2028}\u{2029}"))
+    return String(String.UnicodeScalarView(s.unicodeScalars.map { bad.contains($0) ? " " : $0 }))
+        .trimmingCharacters(in: .whitespaces)
+}
+
 /// A name as it may be kept: one line, no e-mail address, at most 80 characters.
 func cleanName(_ s: String) -> String? {
-    let t = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    let t = oneLine(s)
     guard !t.isEmpty, !t.contains("@"), !t.lowercased().hasPrefix("mailto:") else { return nil }
     return String(t.prefix(80))
 }
@@ -52,7 +60,7 @@ func cleanName(_ s: String) -> String? {
 func meetingRecord(_ e: CalendarEvent?) -> [String: Any] {
     var o: [String: Any] = ["v": 1, "looked": true]
     guard let e else { return o }
-    let title = e.title.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+    let title = oneLine(e.title)
     if !title.isEmpty { o["title"] = String(title.prefix(120)) }
     var seen = Set<String>()
     let people = e.people.compactMap(cleanName).filter { seen.insert($0.lowercased()).inserted }
@@ -64,7 +72,7 @@ func meetingRecord(_ e: CalendarEvent?) -> [String: Any] {
 /// The kept name and people of a recording, if any.
 func readMeetingName(_ dir: URL) -> (title: String?, people: [String]) {
     guard let o = readObject(dir.appendingPathComponent("meeting.json"), max: 65536) else { return (nil, []) }
-    let t = (o["title"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(120)) }
+    let t = (o["title"] as? String).map(oneLine).flatMap { $0.isEmpty ? nil : String($0.prefix(120)) }
     let p = (o["people"] as? [String] ?? []).compactMap(cleanName)
     return (t, Array(p.prefix(50)))
 }
@@ -133,6 +141,8 @@ func calendarSelftest() -> Int {
                                         people: ["Anna", "anna", "x@example.ch", "mailto:y", " ", String(repeating: "B", count: 99)]))
     check(r["title"] as? String == "Weekly sync", "the title on one line")
     check((r["people"] as? [String]) == ["Anna", String(repeating: "B", count: 80)], "names only, no addresses, no repeats")
+    check(oneLine("A\rB\u{2028}C\u{2029}D\u{0B}E\r\n**00:01 You:** x") == "A B C D E  **00:01 You:** x",
+          "every kind of line break in an invite becomes a space")
     check(meetingRecord(nil).count == 2 && meetingRecord(nil)["looked"] as? Bool == true, "no match: only 'looked'")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cal-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
