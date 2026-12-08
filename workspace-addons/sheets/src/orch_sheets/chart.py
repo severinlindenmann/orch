@@ -696,6 +696,21 @@ def _hex(key: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
+FONT_DIR = Path(__file__).with_name("fonts")
+
+
+def _font(image_font: Any, px: float, bold: bool = False) -> Any:
+    """The shipped DejaVu Sans (Latin-1 and more: ä ö ü ß é …), the same on macOS, Windows and Linux.
+
+    Pillow's built-in font has only basic Latin and drew umlauts as empty boxes (ORCH-3469).
+    """
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    try:
+        return image_font.truetype(str(FONT_DIR / name), size=max(1, round(px)))
+    except OSError:  # pragma: no cover - the font file is part of the add-on
+        return image_font.load_default(size=px)
+
+
 def to_png(lay: Layout, path: Path | str, *, footer: str = "", scale: int = 2) -> Path:
     """Draw the layout as a PNG (twice the size, sharp on a phone), with the proof line under the chart.
 
@@ -714,13 +729,10 @@ def to_png(lay: Layout, path: Path | str, *, footer: str = "", scale: int = 2) -
     draw = ImageDraw.Draw(img)
     fonts: dict[float, Any] = {}
 
-    def font(size: float) -> Any:
-        key = size
+    def font(size: float, bold: bool = False) -> Any:
+        key = (size, bold)
         if key not in fonts:
-            try:
-                fonts[key] = ImageFont.load_default(size=size * scale)
-            except TypeError:  # pragma: no cover - Pillow < 10.1
-                fonts[key] = ImageFont.load_default()
+            fonts[key] = _font(ImageFont, size * scale, bold)
         return fonts[key]
 
     def S(v: float) -> float:
@@ -757,7 +769,7 @@ def to_png(lay: Layout, path: Path | str, *, footer: str = "", scale: int = 2) -
         elif s.kind == "circle":
             draw.ellipse([S(s.x - s.r), S(s.y - s.r), S(s.x + s.r), S(s.y + s.r)], fill=color)
         elif s.kind == "text":
-            f = font(s.size + (1 if s.bold else 0))
+            f = font(s.size, s.bold)
             anchor = {"start": "ls", "middle": "ms", "end": "rs"}[s.anchor]
             draw.text((S(s.x), S(s.y)), s.text, fill=color, font=f, anchor=anchor)
     if footer:

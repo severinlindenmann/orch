@@ -36,9 +36,9 @@ FRAME_ROOT: dict[str, tuple[str, ...]] = {}
 ALL_ROOT_PATHS = frozenset(p for paths in FRAME_ROOT.values() for p in paths)
 PASS_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
 # the addresses a file pass may read: an add-on's file and picture answers (Factory order files and
-# the pictures and demo of a built task on its stage review, ORCH-419)
+# the pictures and demo of a built task on its stage review, ORCH-419; a sheet's chart picture, ORCH-3468)
 FILE_PATH = re.compile(
-    r"/api/(?:file|order/[A-Za-z0-9_-]{1,64}/file/[A-Za-z0-9_./%-]{1,300}"
+    r"/api/(?:file|chart|order/[A-Za-z0-9_-]{1,64}/file/[A-Za-z0-9_./%-]{1,300}"
     r"|order/t_[a-z0-9]{6,16}/result/t_[a-z0-9]{6,16}/[A-Za-z0-9._-]{1,80})"
 )
 LIFE = 900  # 15 minutes: the frame asks for new passes by itself when a call answers 401
