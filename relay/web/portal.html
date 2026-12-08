@@ -606,7 +606,7 @@ async function signaturesPage(v){
    :button('Turn on',async()=>{if(unsigned&&!await confirmDialog('Turn on signed messages only?',unsigned+(unsigned===1?' workspace has':' workspaces have')+' no valid signature. Their messages will be refused.','Turn on'))return;await api('/signing-keys/settings','PUT',{require_signed:true});toast('Only signed messages go through now');await route();focusMain()},'small'))));
  show(el('header',{class:'page-heading'},el('h1',{tabindex:-1},'Signatures'),el('p',{class:'muted'},'Each workspace signs what it sends. The relay passes on only messages that match the workspace’s signature.')),
   pend.length?panel('Waiting for your approval · '+pend.length,...pend):null,
-  panel('Workspaces · '+rows.length,lv.node),sw);
+  lv.node,sw);
  const sync=openSync(v,id=>rows.find(w=>w.workspace===id),openSig,()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
 // ---------- subscribers ----------
