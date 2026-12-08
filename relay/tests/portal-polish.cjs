@@ -32,8 +32,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.match(d.querySelector('[data-msg=m_pickup]').textContent,/Picked up/);
   assert.doesNotMatch(text(),/Waiting to be picked up/);
  });
- check('PFX-06 eleven destinations (People: ORCH-3033), two dividers, Add stays a route',()=>{
-  assert.deepEqual([...d.querySelectorAll('#nav a')].map(a=>a.hash),['#overview','#messages','#problems','#groups','#rules','#phones','#people','#config','#webhooks','#subscribers','#signatures']);
+ check('PFX-06 twelve destinations (People: ORCH-3033, Workspaces: ORCH-3439), two dividers, Add stays a route',()=>{
+  assert.deepEqual([...d.querySelectorAll('#nav a')].map(a=>a.hash),['#overview','#workspaces','#messages','#problems','#groups','#rules','#phones','#people','#config','#webhooks','#subscribers','#signatures']);
   assert.equal(d.querySelectorAll('#nav hr').length,2);
  });
  await go('overview');
@@ -235,6 +235,14 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('PFX-02 pending profile uses Confirm and Needs your OK',()=>{assert.match(text(),/Needs your OK/);assert.doesNotMatch(d.querySelector('#reviews').textContent,/Approve|approval/)});
  click([...d.querySelectorAll('#reviews button')].find(b=>b.textContent==='Confirm'));await new Promise(r=>setTimeout(r,10));
  check('PFX-02 confirmation persists and reports the result',()=>{assert.equal(w.portalDemo.workspaces[0].description,'New description');assert.match(text(),/Confirmed. The new text is now in use/)});
+ await go('workspaces');
+ check('ORCH-3439 Workspaces tab lists every workspace with its dashboard address state',()=>{assert.ok([...d.querySelectorAll('#nav a')].some(a=>a.hash==='#workspaces'&&a.textContent.trim()==='Workspaces'));const rows=[...d.querySelectorAll('[data-ws-row]')];assert.equal(rows.length,w.portalDemo.workspaces.length);assert.match(d.querySelector('[data-ws-row=ws_demo_a]').textContent,/Work.*Version 33.*Dashboard address set/);assert.match(d.querySelector('[data-ws-row=ws_demo_b]').textContent,/Private.*No dashboard address/)});
+ click(d.querySelector('[data-ws-row=ws_demo_b]'));await new Promise(r=>setTimeout(r,10));
+ check('ORCH-3439 a row opens the workspace panel with the Dashboard address',()=>{const s=d.querySelector('dialog.sheet[open]');assert.ok(s);assert.match(s.textContent,/Studio/);assert.ok(s.querySelector('[name=dashboard]'));assert.match(w.location.hash,/^#workspaces\?open=ws_demo_b$/)});
+ w.history.replaceState(null,'','#workspaces?open=ws_demo_a');d.querySelectorAll('dialog[open]').forEach(x=>x.close());await api.route();await settle();
+ check('ORCH-3439 a link with open= opens that workspace',()=>{const s=d.querySelector('dialog.sheet[open]');assert.ok(s);assert.equal(s.querySelector('[name=dashboard]').value,'https://marketing.example.com')});
+ d.querySelectorAll('dialog[open]').forEach(x=>x.close());w.history.replaceState(null,'','#overview?sel=ws_demo_a');await api.route();await settle();
+ check('ORCH-3439 the network table links to the picked workspace',()=>assert.ok(d.querySelector('#app a[href="#workspaces?open=ws_demo_a"]')));
  check('P-004 absent address leaves peer link hidden',()=>assert.equal(d.querySelector('#other-portal').hidden,true));
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});

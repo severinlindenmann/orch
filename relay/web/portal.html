@@ -13,8 +13,8 @@
 'use strict';
 // The visible name of the problems page lives only here; rename it in this one line.
 const PROBLEMS_LABEL='Report a problem';
-const screens=[['overview','Overview'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['signatures','Signatures'],['add','Add workspace',true]];
-function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
+const screens=[['overview','Overview'],['workspaces','Workspaces'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['signatures','Signatures'],['add','Add workspace',true]];
+function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',workspaces:'workspace',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
 let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], peopleList=[], toastTimer;
 try{token=sessionStorage.getItem('orch_admin')||''}catch{}
@@ -822,6 +822,25 @@ async function resetPerson(p){if(!await confirmDialog('Make a new setup link for
 async function removePerson(p){const n=(p.phones||[]).length;if(!await confirmDialog('Remove '+p.name+'?','They can no longer sign in to any workspace with this relay'+(n?', and their '+(n===1?'phone or browser is':n+' phones and browsers are')+' signed out':'')+'. This cannot be undone.','Remove person'))return;await api('/people/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
 function personPick(p){if(!peopleList.length)return null;const s=el('select',{onchange:async()=>{try{await api('/phones/'+enc(p.id)+'/person','PUT',{person:s.value||null});p.person=s.value||null;toast('Saved')}catch(e){showError(null,e)}}},el('option',{value:''},'Nobody yet'),peopleList.map(x=>el('option',{value:x.id,selected:x.id===p.person},x.name)));return field('Belongs to',s)}
 function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.value.trim();const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{url:url||null});w.dashboard_url=r.dashboard_url;f.elements.dashboard.value=r.dashboard_url||'';toast('Saved')},field('Dashboard address',input('dashboard',w.dashboard_url||'',{type:'url',placeholder:'https://work.example.com',autocomplete:'off'}),'Where people go back to after they sign in with this relay. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save address')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
+// ---------- workspaces (ORCH-3439): every workspace in one list; a row opens its panel (Dashboard address, access key) ----------
+function dashboardChip(w){return w.dashboard_url?el('span',{class:'chip',title:w.dashboard_url},'Dashboard address set'):el('span',{class:'chip outline'},'No dashboard address')}
+function workspaceRow(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
+ return el('a',{class:'card-row row-link',href:'#workspaces?open='+enc(w.id),'data-row':'','data-ws-row':w.id,onclick:e=>{e.preventDefault();setParams({open:w.id},true)}},
+  el('div',{class:'grow'},el('h3',{},w.name),el('p',{class:'meta muted'},gChip(w.group),' ',el('span',{class:'status'+(on?' running':'')},el('span',{class:'dot '+(on?'live':w.unlinked_at||w.idle_warning?'needs':'idle')}),networkStatus(w)),' · Version '+(w.orch_version||'not known yet'),u?' · '+u+(u===1?' message waiting':' messages waiting'):'')),
+  dashboardChip(w))}
+async function workspacesPage(v){
+ const order=[...workspaces].sort((a,b)=>{const ga=groupList.findIndex(g=>g.id===a.group),gb=groupList.findIndex(g=>g.id===b.group);return (ga<0?999:ga)-(gb<0?999:gb)||a.name.localeCompare(b.name)});
+ const on=workspaces.filter(w=>w.online).length;
+ const list=panel('Workspaces · '+workspaces.length,...(order.length?order.map(workspaceRow):[empty('No workspaces yet','Add one to connect it to this relay.',el('a',{class:'button primary',href:'#add'},'Add workspace'))]));
+ if(order.length)list.firstChild.append(el('span',{class:'meta muted'},on+' online'));
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Workspaces'),el('p',{class:'muted'},'Choose a workspace to see its connections, set its dashboard address, replace its access key or remove it.')),list);
+ let openId='';
+ function sync(params){const id=params.get('open')||'';if(id===openId)return;openId=id;
+  document.querySelectorAll('dialog.sheet[open]').forEach(d=>orch.close(d));if(!id)return;
+  const w=workspaces.find(x=>x.id===id);if(!w){openId='';setParams({open:''});return}
+  const d=workspaceSheet(w);d.onclosed=()=>{if(hashState().key==='workspaces'&&hashState().params.get('open')===id){openId='';closeOpen()}else if(openId===id)openId='';document.querySelector('[data-ws-row="'+CSS.escape(id)+'"]')?.focus()}}
+ pageParams(sync);sync(hashState().params);
+}
 async function peoplePage(v){
  const list=await api('/people');if(v!==epoch)return;peopleList=list;
  const rows=list.map(p=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},p.name),sub((p.set_up?'Set up':'Waiting for setup')+(p.email?' · '+p.email:'')),sub('Can open: '+rightsText(p)),(p.links||[]).length?sub('Also signs in with: '+p.links.map(l=>l.provider).join(', ')):null,personEditor(p)),moreMenu(p.name,el('div',{class:'stack'},button('New setup link',()=>resetPerson(p),'ghost'),button('Remove person',()=>removePerson(p),'ghost danger')))));
@@ -838,6 +857,7 @@ function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'grou
  for(const p of phoneList.filter(p=>(p.workspaces||[]).includes(w.id)))connections.append(button(p.name+' → '+w.name,async()=>{await orch.close(d);phoneSheet(p)},'ghost connection-row'));
  if(!connections.childElementCount)connections.append(sub('No workspace connections'));
  d=sheet(w.name,status(w),versionLine(w),outdatedLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),el('h3',{},'Connections'),connections,edit,dashboardForm(w),el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
+ return d;
 }
 function networkStatus(w){return w.unlinked_at?'Unlinked':w.idle_warning?'Unlinked in '+daysWord(w.days_left)+' without contact':w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
 
@@ -849,7 +869,7 @@ function networkView(){
  const host=el('div',{class:'stack net-view'});
  const pick=el('select',{'aria-label':'Show the connections of one workspace'},el('option',{value:''},'All workspaces'),[...workspaces].sort((a,b)=>a.name.localeCompare(b.name)).map(w=>el('option',{value:w.id,selected:w.id===sel},w.name+' · '+degreeOf(w.id))));
  pick.onchange=()=>{setParams({sel:pick.value});const n=$('#network-host');if(n){n.replaceChildren(networkView());n.querySelector('select')?.focus()}};
- const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel))),...connectionList(sel)):null;
+ const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel)),link('Open '+name(sel)+' →','#workspaces?open='+enc(sel))),...connectionList(sel)):null;
  host.append(el('div',{class:'row net-controls'},field('Workspace',pick),el('p',{class:'meta muted grow net-legend',id:'net-legend'},NET_LEGEND)),el('a',{class:'skip-link btn secondary sm',href:'#network-end',onclick:e=>{e.preventDefault();$('#network-end')?.focus()}},'Skip the table'),matrixView(sel),...(rows?[rows]:[]));
  return host;
 }
@@ -874,7 +894,7 @@ function refreshAllowed(){
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }
-async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,problems:problemsPage}[key])(v);}
+async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,problems:problemsPage}[key])(v);}
 async function refreshVisible(){
  if(refreshRunning||!refreshAllowed())return;
  const v=epoch,hash=location.hash,seen=activity,x=window.scrollX,y=window.scrollY;
