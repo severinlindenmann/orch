@@ -26,7 +26,7 @@ func recordingStateLines(_ m: Meeting, names: [String: String], problem: String?
         let reason = (problem ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         transcript = reason.isEmpty ? "Transcript in progress" : "Transcript waits: " + String(reason.prefix(90)) + (reason.count > 90 ? "…" : "")
     }
-    let sharing: String
+    var sharing: String
     if let remote = m.sentTo { sharing = "Sent to \(remote)" }
     else if let ticket = m.delivered { sharing = "On \(ticket)" }
     else if let id = m.workspaces.first, m.transcript == "done", let p = m.problem, !p.isEmpty {
@@ -35,6 +35,8 @@ func recordingStateLines(_ m: Meeting, names: [String: String], problem: String?
     }
     else if let id = m.workspaces.first { sharing = "Goes to \(names[id] ?? m.remote ?? "workspace")" }
     else { sharing = "Only on this Mac" }
+    // feature 6: it went there by itself, because of "Always for this meeting"
+    if m.byRule && sharing != "Only on this Mac" { sharing += " · always for this meeting" }
     return ["Saved · \(m.minutes) min", transcript, sharing]
 }
 
@@ -194,6 +196,12 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     private let time = NSTextField(labelWithString: "0:00 / 0:00")
     private let speed = NSPopUpButton(frame: .zero, pullsDown: false)
     private let status = NSTextField(labelWithString: "")
+    /// Feature 5: Summary | Transcript, shown when the workspace wrote a summary; "Add to KEY" for its to-dos.
+    private let tabs = NSSegmentedControl(labels: ["Summary", "Transcript"], trackingMode: .selectOne, target: nil, action: nil)
+    private let summaryBar = NSStackView()
+    private let addTodos = NSButton(title: "", target: nil, action: nil)
+    private var showSummary = true
+    var onAddTodos: ((Meeting, @escaping (String?) -> Void) -> Void)?
     private let problemBox = ProblemBox()
     private let problemTitle = NSTextField(labelWithString: "")
     private let problemText = NSTextField(wrappingLabelWithString: "")
@@ -364,12 +372,22 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         let scroll = NSScrollView(); scroll.documentView = text; scroll.hasVerticalScroller = true; scroll.drawsBackground = false
         let line = NSBox(); line.boxType = .separator
         status.font = .systemFont(ofSize: 11); status.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [title, facts, whereTo, audio, problemBox, line, scroll, status])
+        tabs.target = self; tabs.action = #selector(pickTab); tabs.selectedSegment = 0
+        tabs.setAccessibilityLabel("Summary or transcript")
+        addTodos.target = self; addTodos.action = #selector(addTodosPressed); addTodos.bezelStyle = .rounded
+        addTodos.keyEquivalent = ""
+        let foot = NSTextField(wrappingLabelWithString: "Written by the workspace's own helper, never by orch Companion. The to-dos become checks only when you add them.")
+        foot.font = .systemFont(ofSize: 11); foot.textColor = .secondaryLabelColor
+        foot.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addTodos.setContentHuggingPriority(.required, for: .horizontal)
+        addTodos.setContentCompressionResistancePriority(.required, for: .horizontal)
+        summaryBar.setViews([addTodos, foot], in: .leading); summaryBar.spacing = 12; summaryBar.alignment = .centerY
+        let stack = NSStackView(views: [title, facts, whereTo, audio, problemBox, tabs, line, scroll, summaryBar, status])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8
         stack.setCustomSpacing(16, after: whereTo); stack.setCustomSpacing(16, after: audio); stack.setCustomSpacing(12, after: problemBox)
         stack.translatesAutoresizingMaskIntoConstraints = false; detail.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: detail.leadingAnchor, constant: 28), stack.trailingAnchor.constraint(equalTo: detail.trailingAnchor, constant: -28), stack.topAnchor.constraint(equalTo: detail.topAnchor, constant: 20), stack.bottomAnchor.constraint(equalTo: detail.bottomAnchor, constant: -16)])
-        for v in [title, facts, whereTo, audio, problemBox, line, scroll, status] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        for v in [title, facts, whereTo, audio, problemBox, line, scroll, summaryBar, status] { v.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
         search.placeholderString = "Search"; search.delegate = self
         search.setAccessibilityLabel("Search names and every transcript")
@@ -484,6 +502,15 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         if reset { status.stringValue = "" }
         if reset || previous != markdown || markdown == nil { updateText() }
         copy.isEnabled = markdown != nil; save.isEnabled = markdown != nil
+        tabs.isHidden = m.summary == nil
+        if reset { showSummary = true }
+        tabs.selectedSegment = showsSummary ? 0 : 1
+        if let s = m.summary {
+            addTodos.title = s.added ? "Added to \(s.ticket)" : "Add to \(s.ticket)"
+            addTodos.isEnabled = !s.added && onAddTodos != nil
+            addTodos.toolTip = s.added ? "The to-dos are checks on \(s.ticket)." : "Makes each to-do a check on \(s.ticket)."
+        }
+        summaryBar.isHidden = !showsSummary || (m.summary?.todos.isEmpty ?? true)
         // one clear box when the transcript failed or waits for a reason (draft A); never as plain red text
         let failed = m.transcript == "failed"
         let waits = m.transcript == "waiting" && problems[m.id] != nil
@@ -499,6 +526,10 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         // a failed or waiting transcript says so once, in its box; nothing repeats it below
         let boxed = m.transcript == "failed" || (m.transcript == "waiting" && problems[m.id] != nil)
         let fallback = boxed ? "" : recordingStateLines(m, names: names(), problem: problems[m.id])[1] + ". The recording is kept on this Mac."
+        if showsSummary, let s = m.summary {
+            text.textStorage?.setAttributedString(renderSummary(s))
+            return
+        }
         let rendered = NSMutableAttributedString(attributedString: renderTranscript(markdown ?? fallback, title: false))
         let q = query
         var first: NSRange?
@@ -619,6 +650,18 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         NSWorkspace.shared.activateFileViewerSelecting([FileManager.default.fileExists(atPath: md.path) ? md : m.dir])
     }
     @objc private func tryAgain() { onTryAgain?(); status.stringValue = "Trying again…"; reload() }
+    /// The summary shows unless the person picked Transcript, or searches (the hits are in the transcript).
+    private var showsSummary: Bool { showSummary && meeting?.summary != nil && query.isEmpty }
+    @objc private func pickTab() { showSummary = tabs.selectedSegment == 0; displaySelection(reset: false); updateText() }
+    @objc private func addTodosPressed() {
+        guard let m = meeting, let add = onAddTodos else { return }
+        addTodos.isEnabled = false
+        status.stringValue = "Adding the to-dos…"
+        add(m) { [weak self] problem in
+            self?.status.stringValue = problem ?? "The to-dos are checks on \(m.summary?.ticket ?? "the ticket") now."
+            self?.reload()
+        }
+    }
     @objc private func checkConnection() { onCheckConnection?() }
     @objc private func askDelete() {
         guard let m = meeting, let window else { return }
@@ -688,6 +731,18 @@ func recordingsSelftest() -> Int {
     check(speedWords(1.5) == "1.5×" && speedWords(2) == "2×" && playbackSpeeds.contains(1.5), "playback speeds")
     var sent = bad; sent.sentTo = "Pilatus"
     check(recordingStateLines(sent, names: [:])[2] == "Sent to Pilatus", "recordings: sent remote")
+    var ruled = waiting; ruled.byRule = true
+    check(recordingStateLines(ruled, names: ["a": "Pilatus"])[2] == "Goes to Pilatus · always for this meeting", "where it went names the rule")
+    var local = m; local.byRule = true
+    check(recordingStateLines(local, names: [:])[2] == "Only on this Mac", "a rule never shows for one kept on this Mac")
+    let sum = MeetingSummary(ticket: "ALTY-60", summary: "Draft on Monday.", decided: ["Draft on Monday."], todos: ["Anna: send it"])
+    let shown = renderSummary(sum).string
+    check(shown.contains("Decided\n•\tDraft on Monday.") && shown.contains("To-dos\n☐\tAnna: send it"), "summary shown with its to-dos")
+    var added = sum; added.added = true
+    check(renderSummary(added).string.contains("☑\tAnna: send it"), "added to-dos are ticked")
+    check(summaryRecord(["ok": true, "summary": "x\ny", "decided": [], "todos": ["a", " "]], ticket: "T-1")?["todos"] as? [String] == ["a"]
+          && summaryRecord(["ok": true, "summary": "", "decided": [], "todos": []], ticket: "T-1") == nil
+          && summaryRecord(["ok": false], ticket: "T-1") == nil, "summary.json only from a usable answer")
     return failed
 }
 
@@ -720,6 +775,12 @@ func renderRecordings(_ out: String, select: Int = 0, query: String = "", dark: 
     rows[0].people = ["Anna Müller", "Jonas Keller", "Priya Shah", "Beat Huber", "Lea Frei"]
     rows[0].sentTo = "Kundenprojekte Zürich – Vertrieb & Marketing Süd (geteilt mit Müller + Söhne AG)"
     rows[2].name = "Wöchentlicher Jour fixe Qualitätssicherung Übersee"
+    rows[2].byRule = true  // feature 6: went to Kistler because of "Always for this meeting"
+    rows[5].name = "Angebot Müller + Söhne: zweite Runde"
+    rows[5].summary = MeetingSummary(ticket: "PIL-12", summary: "The first draft goes out on Monday. The longer version for Müller + Söhne follows once the numbers for the south region are checked.",
+                                     decided: ["First draft goes out on Monday.", "The English version is sent along."],
+                                     todos: ["Severin: check the numbers for the south region", "Anna: send the English version"])
+    controller.onAddTodos = { _, done in done(nil) }
     controller.list = { rows }
     controller.names = { ["a": "Kundenprojekte Zürich – Vertrieb & Marketing Süd", "b": "Kistler Instrumente AG"] }
     let sample = "**00:00 You:** Shall we start with next week’s calls?\n\n**00:18 Others:** Yes. The first draft is ready. We can send it on Monday, and the longer version for Müller + Söhne follows once the numbers for the south region are checked.\n\n**01:04 You:** Good. I’ll check the numbers this afternoon.\n\n**02:32 Others:** I’ll send you the English version as well.\n\n**03:06 You:** Thanks. Let’s keep the next call short."
@@ -730,6 +791,30 @@ func renderRecordings(_ out: String, select: Int = 0, query: String = "", dark: 
     controller.window?.orderOut(nil)
     if !query.isEmpty { controller.searchFor(query) }
     return controller.picture(out, dark: dark)
+}
+
+/// Feature 5: the summary as styled text: the short summary, "Decided", "To-dos" (a box before each, ticked once
+/// they are checks on the ticket).
+func renderSummary(_ s: MeetingSummary) -> NSAttributedString {
+    let out = NSMutableAttributedString()
+    let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
+    let head: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
+    let para = NSMutableParagraphStyle(); para.paragraphSpacing = 6; para.headIndent = 18
+    para.tabStops = [NSTextTab(textAlignment: .left, location: 18)]
+    func block(_ title: String, _ lines: [String], mark: String) {
+        guard !lines.isEmpty else { return }
+        out.append(NSAttributedString(string: title + "\n", attributes: head))
+        for l in lines {
+            let start = out.length
+            out.append(NSAttributedString(string: "\(mark)\t\(l)\n", attributes: body))
+            out.addAttribute(.paragraphStyle, value: para, range: NSRange(location: start, length: out.length - start))
+        }
+        out.append(NSAttributedString(string: "\n", attributes: body))
+    }
+    if !s.summary.isEmpty { out.append(NSAttributedString(string: s.summary + "\n\n", attributes: body)) }
+    block("Decided", s.decided, mark: "•")
+    block("To-dos", s.todos, mark: s.added ? "☑" : "☐")
+    return out
 }
 
 /// The small Markdown Companion writes (# title, **bold** prefix) as styled text. Each spoken line carries its start

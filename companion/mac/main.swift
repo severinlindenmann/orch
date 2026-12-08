@@ -285,6 +285,7 @@ func selftest() -> Int32 {
     failed += updaterSelftest()
     failed += meetingsSelftest()
     failed += calendarSelftest()
+    failed += rulesSelftest()
     failed += recordingsSelftest()
     failed += settingsSelftest()
     failed += ownServiceSelftest()
@@ -603,8 +604,9 @@ struct Unpicked {
 /// orch puts the transcript on it once it is done (orch workspace companion deliver / new-ticket).
 @discardableResult
 func writeTicketChoice(_ folder: URL, _ c: CardChoice) -> Bool {
-    guard c.ticket != nil || c.newTicket || c.remote != nil else { return false }
+    guard c.ticket != nil || c.newTicket || c.remote != nil || c.byRule else { return false }
     var o: [String: Any] = ["v": 1, "new_ticket": c.newTicket]
+    if c.byRule { o["rule"] = true }  // "Always for this meeting" sent it (feature 6)
     if let t = c.ticket { o["ticket"] = t }
     if let r = c.remote { o["remote"] = String(r.prefix(80)) }
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return false }
@@ -618,7 +620,7 @@ func readTicketChoice(_ folder: URL) -> CardChoice? {
     guard let d = try? Data(contentsOf: folder.appendingPathComponent("ticket.json")), d.count < 4096,
           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], o["v"] as? Int == 1 else { return nil }
     return CardChoice(workspace: nil, remote: o["remote"] as? String, ticket: o["ticket"] as? String,
-                      newTicket: o["new_ticket"] as? Bool ?? false)
+                      newTicket: o["new_ticket"] as? Bool ?? false, byRule: o["rule"] as? Bool ?? false)
 }
 
 final class Watcher {
@@ -643,6 +645,8 @@ final class Watcher {
     var onAsk: ((String, Bool) -> Void)?  // the call app; true when asked again because someone joined
     var onCallEnd: (() -> Void)?
     var onPick: (() -> Void)?
+    /// The rule of the calendar meeting running now, if it has one (feature 6): Record Now sends it there too.
+    var ruleNow: (() -> CardChoice?)?
 
     /// The person ticked the workspaces that get this call.
     func picked(_ u: Unpicked, _ ids: [String]) {
@@ -689,7 +693,13 @@ final class Watcher {
     /// The click is the person's word that everyone there agreed. Not while another recording runs.
     func recordNow() {
         guard recording == nil else { return }
-        let (forWs, remote) = forInPerson()
+        var (forWs, remote) = forInPerson()
+        let rule = ruleNow?().flatMap { c -> CardChoice? in
+            guard let w = c.workspace else { return nil }
+            let via = MeetingWorkspace(id: w, name: "").via ?? w
+            return home.wantedIds().contains(via) ? c : nil
+        }
+        if let c = rule, let w = c.workspace { forWs = [MeetingWorkspace(id: w, name: "").via ?? w]; remote = c.remote }
         do {
             recording = try Recording(home: home.url, keys: keys, app: inPersonApp, bundles: [], consentAt: Date(),
                                       fake: fakeAudio, forWorkspaces: forWs, inPerson: true, fakeMic: newFakeMic()) { [weak self] why in
@@ -697,7 +707,8 @@ final class Watcher {
             }
             recordProblem = nil
             // a workspace on another computer named in Settings gets it through the one on this Mac, as from the card
-            if let r = recording, let rm = remote { writeTicketChoice(r.folder, CardChoice(workspace: forWs.first, remote: rm, ticket: nil)) }
+            if let r = recording, let c = rule { writeTicketChoice(r.folder, c) }
+            else if let r = recording, let rm = remote { writeTicketChoice(r.folder, CardChoice(workspace: forWs.first, remote: rm, ticket: nil)) }
         } catch CaptureError.key {
             recordProblem = "Not recording: the key could not be kept in the Keychain"
         } catch {
@@ -1059,6 +1070,12 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             self?.watcher.choice = c
         }
         a.onNotToday = { [weak self] in self?.watcher.notToday() }
+        a.onAlways = { [weak self] m, c, keep in
+            guard let self else { return }
+            let name = self.ask.workspaces.first { $0.id == c.workspace }?.name ?? "Workspace"
+            applyAlways(self.watcher.home.url, meeting: m, choice: c, always: keep, workspaceName: name)
+            self.settings.refresh()
+        }
         a.onTurnOn = { [weak self] in self?.workspaces.openAny() }
         a.tickets = { [weak self] name, words, done in self?.lookUpTickets(name, words, done) }
         return a
@@ -1182,6 +1199,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         r.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
         r.onTryAgain = { [weak self] in self?.menuTryAgain() }
         r.onCheckConnection = { [weak self] in self?.check.show() }
+        r.onAddTodos = { [weak self] m, done in self?.meetings.addTodos(m, done: done) }
         return r
     }()
     lazy var settings: SettingsWindow = {
@@ -1218,6 +1236,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         s.onCheck = { [weak self] in self?.check.show() }
         s.calendar = meetings.calendar
         s.onCalendar = { [weak self] in self?.meetings.refresh() }
+        s.rulesHome = watcher.home.url
         return s
     }()
     let setup = SetupWindow()
@@ -1256,7 +1275,16 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         ask.workspaces = watcher.home.wantedIds().map { MeetingWorkspace(id: $0, name: names[$0] ?? "Workspace") } + remotes
         ask.lastWorkspace = cardDefault(saved: UserDefaults.standard.string(forKey: defaultWorkspaceKey),
                                         offered: ask.workspaces.map(\.id))
-        ask.show(app: app, joined: joined, title: joined ? nil : watcher.askTitleNow)
+        var title = watcher.askTitleNow
+        if !joined {
+            // the calendar meeting running now and its rule (feature 6): the card names it and starts on the rule
+            ask.meetingNow = meetings.calendar?.eventNow()
+            ask.rule = ask.meetingNow.flatMap { ruleFor(readRules(watcher.home.url), title: $0.title, series: $0.series) }
+            if let m = ask.meetingNow { title = "Record “\(shortTitle(oneLine(m.title), 60))”?" }
+            // the menu's "Yes, everyone agreed" (no card answer) goes where the rule says too
+            if let r = ask.rule, ask.workspaces.contains(where: { $0.id == r.workspace }) { watcher.choice = r.choice }
+        }
+        ask.show(app: app, joined: joined, title: joined ? nil : title)
     }
     @objc func menuJoined() { watcher.someoneJoined() }
     @objc func menuSetup() { setup.show() }
@@ -1397,6 +1425,10 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         watcher.onChange = { [weak self] w in self?.refresh(w) }
         watcher.onAsk = { [weak self] app, joined in self?.showAsk(app, joined: joined) }
         watcher.onCallEnd = { [weak self] in self?.ask.close() }
+        watcher.ruleNow = { [weak self] in
+            guard let self, let m = self.meetings.calendar?.eventNow() else { return nil }
+            return ruleFor(readRules(self.watcher.home.url), title: m.title, series: m.series)?.choice
+        }
         watcher.onPick = { [weak self] in self?.showPick() }
         watcher.start()
         hotkey.onPress = { [weak self] in self?.hotkeyPressed() }
@@ -1469,8 +1501,18 @@ if let i = args.firstIndex(of: "--render-ask"), i + 1 < args.count {
     if args.contains("--with-workspace") {
         card.workspaces = [MeetingWorkspace(id: "a", name: "Pilatus"), MeetingWorkspace(id: "b", name: "workspace-internal")]
     }
-    let ok = card.render(app: card.hit!.name, joined: args.contains("--joined"),
-                         title: askTitleFor(card.hit!), to: args[i + 1])
+    var title = askTitleFor(card.hit!)
+    if args.contains("--meeting") {  // feature 6: a calendar meeting, with "Always for this meeting"
+        card.workspaces = [MeetingWorkspace(id: "a", name: "Kistler Instrumente AG – Qualitätssicherung"), MeetingWorkspace(id: "b", name: "Pilatus")]
+        card.meetingNow = CalendarEvent(title: "Jour fixe Qualitätssicherung", start: Date(), end: Date().addingTimeInterval(1800),
+                                        allDay: false, people: [], series: "s1")
+        if args.contains("--rule") {
+            card.rule = MeetingRule(title: "Jour fixe Qualitätssicherung", series: "s1", workspace: "a",
+                                    workspaceName: "Kistler Instrumente AG – Qualitätssicherung", ticket: "ALTY-60", newTicket: false, made: "")
+        }
+        title = "Record “Jour fixe Qualitätssicherung”?"
+    }
+    let ok = card.render(app: card.hit!.name, joined: args.contains("--joined"), title: title, to: args[i + 1])
     exit(ok ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--read-recording"), i + 1 < args.count {
@@ -1512,7 +1554,20 @@ if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count {
         w.own = OwnService(home: tmp, testKeys: tmp)
         w.transcriptProblem = { "The transcription service did not answer. It tries again in a few minutes; recordings stay on this Mac until then." }
     }
+    // two meetings that always go to one place (feature 6), one with a long name
+    let rulesTmp = FileManager.default.temporaryDirectory.appendingPathComponent("orch-companion-rules-\(getpid())")
+    if !args.contains("--no-rules") {
+        writeRules(rulesTmp, [
+            MeetingRule(title: "Wöchentlicher Jour fixe Qualitätssicherung Übersee mit Kistler Instrumente AG", series: "s1",
+                        workspace: "b", workspaceName: "Kistler", ticket: "ALTY-60", newTicket: false, made: ""),
+            MeetingRule(title: "Weekly sync", series: nil, workspace: "a",
+                        workspaceName: "Kundenprojekte Zürich – Vertrieb & Marketing Süd (geteilt mit Müller + Söhne AG)",
+                        ticket: nil, newTicket: true, made: ""),
+        ])
+    }
+    w.rulesHome = rulesTmp
     let ok = w.render(args[i + 1], dark: args.contains("--dark"))
+    try? FileManager.default.removeItem(at: rulesTmp)
     if let h = w.own?.home { try? FileManager.default.removeItem(at: h) }
     exit(ok ? 0 : 1)
 }

@@ -121,6 +121,10 @@ func calendarWords(on: Bool, refused: Bool) -> String {
     return "Names a recording after the calendar event at its time, with the names of the people invited."
 }
 
+/// The note under "Summary and to-dos on the ticket" (feature 5).
+let summaryWords = "After a transcript is on a ticket, the workspace's own helper writes a short summary and the to-dos on it, on its small model. Off: nothing is asked, no cost."
+let rulesEmptyWords = "When a meeting from your calendar starts, tick “Always for this meeting” on the card and it goes to the same workspace and ticket next time."
+
 /// The workspace rows: one per workspace, where it is (pure, checked by --selftest).
 func workspaceRows(here: [String], remote: [String]) -> [(name: String, place: String)] {
     here.map { ($0, "On this Mac") } + remote.map { ($0, "On another computer") }
@@ -151,12 +155,18 @@ final class SettingsWindow: NSObject {
     var calendar: CalendarNames?
     var onCalendar: (() -> Void)?
     var onHotkey: ((Bool) -> Void)?
+    /// Where rules.json lives (feature 6); nil: no rules group.
+    var rulesHome: URL?
     var hotkeyRegistered: () -> Bool = { true }
 
     private let askSwitch = NSSwitch()
     private let startSwitch = NSSwitch()
     private let calendarSwitch = NSSwitch()
     private let hotkeySwitch = NSSwitch()
+    private let summarySwitch = NSSwitch()
+    private let rulesBox = SettingsBox()
+    private var shownRules: [MeetingRule] = []
+    private var ruleTargets: [(id: String, name: String)] = []
     private let calendarNote = settingsNote("")
     private let hotkeyNote = settingsNote("")
     private let serviceDot = NSImageView()
@@ -187,6 +197,8 @@ final class SettingsWindow: NSObject {
         calendarNote.stringValue = calendarWords(on: calendarNamesOn(), refused: calendar?.refused == true)
         calendarNote.textColor = calendarNamesOn() && calendar?.refused == true ? .systemRed : .secondaryLabelColor
         hotkeySwitch.state = recordHotkeyOn() ? .on : .off
+        summarySwitch.state = summaryOn() ? .on : .off
+        refreshRules()
         hotkeyNote.stringValue = hotkeyWords(on: recordHotkeyOn(), registered: hotkeyRegistered())
         hotkeyNote.textColor = recordHotkeyOn() && !hotkeyRegistered() ? .systemRed : .secondaryLabelColor
         let line = serviceLine(own: own?.address, serviceFrom: serviceFrom(), problem: transcriptProblem())
@@ -228,18 +240,21 @@ final class SettingsWindow: NSObject {
         w.title = "orch Companion Settings"
         w.isReleasedWhenClosed = false
         for (s, a) in [(askSwitch, #selector(toggleAsk)), (startSwitch, #selector(toggleStart)),
-                       (calendarSwitch, #selector(toggleCalendar)), (hotkeySwitch, #selector(toggleHotkey))] {
+                       (calendarSwitch, #selector(toggleCalendar)), (hotkeySwitch, #selector(toggleHotkey)),
+                       (summarySwitch, #selector(toggleSummary))] {
             s.target = self; s.action = a
         }
         askSwitch.setAccessibilityLabel("Ask when a call starts")
         startSwitch.setAccessibilityLabel("Start orch Companion with my Mac")
         calendarSwitch.setAccessibilityLabel("Name meetings from my calendar")
         hotkeySwitch.setAccessibilityLabel("Record Now shortcut")
+        summarySwitch.setAccessibilityLabel("Summary and to-dos on the ticket")
         let calls = SettingsBox([
             settingsRow("Ask when a call starts", note: settingsNote("Nothing is recorded until you say everyone agreed."), control: askSwitch),
             settingsRow("Start orch Companion with my Mac", control: startSwitch),
             settingsRow("Name meetings from my calendar", note: calendarNote, control: calendarSwitch),
             settingsRow("Record Now shortcut  \(recordHotkeyWords)", note: hotkeyNote, control: hotkeySwitch),
+            settingsRow("Summary and to-dos on the ticket", note: settingsNote(summaryWords), control: summarySwitch),
         ])
         serviceTitle.font = .systemFont(ofSize: 13)
         serviceTitle.lineBreakMode = .byTruncatingMiddle
@@ -275,9 +290,11 @@ final class SettingsWindow: NSObject {
             settingsSection("Workspaces", workspaceBox,
                             note: "The card still shows where a call goes before anything is recorded; you can choose Only This Mac there."),
             settingsSection("This Mac", mac),
+            settingsSection("Meetings That Always Go to One Place", rulesBox,
+                            note: "Everyone still has to agree each time. Change the ticket on the card the next time the meeting starts."),
         ]
         let problemLine = serviceProblem
-        let all = NSStackView(views: [sections[0], sections[1], problemLine, sections[2], sections[3]])
+        let all = NSStackView(views: [sections[0], sections[1], problemLine, sections[2], sections[4], sections[3]])
         all.orientation = .vertical
         all.alignment = .leading
         all.spacing = 20
@@ -327,6 +344,53 @@ final class SettingsWindow: NSObject {
         guard on, let calendar, !calendar.allowed else { refresh(); onCalendar?(); return }
         calendar.ask { [weak self] _ in self?.refresh(); self?.onCalendar?() }
     }
+    @objc func toggleSummary() { UserDefaults.standard.set(summarySwitch.state == .on, forKey: summaryKey); refresh() }
+
+    /// One row per rule (feature 6): the meeting, where it goes, a menu to send it to another workspace, Remove.
+    func refreshRules() {
+        shownRules = rulesHome.map(readRules) ?? []
+        ruleTargets = targets()
+        var rows: [NSView] = []
+        for (i, r) in shownRules.enumerated() {
+            let pop = NSPopUpButton(frame: .zero, pullsDown: false)
+            var ids = ruleTargets.map(\.id)
+            pop.addItems(withTitles: ruleTargets.map { shortTitle($0.name, 18) })
+            if !ids.contains(r.workspace) { pop.addItem(withTitle: shortTitle(r.workspaceName, 18) + " (not running)"); ids.append(r.workspace) }
+            pop.selectItem(at: ids.firstIndex(of: r.workspace) ?? 0)
+            pop.tag = i; pop.target = self; pop.action = #selector(ruleMoved(_:))
+            pop.widthAnchor.constraint(equalToConstant: 170).isActive = true
+            pop.setAccessibilityLabel("Where “\(r.title)” goes")
+            let remove = NSButton(title: "Remove", target: self, action: #selector(ruleRemoved(_:)))
+            remove.tag = i
+            remove.setAccessibilityLabel("Remove the rule for “\(r.title)”")
+            let controls = NSStackView(views: [pop, remove]); controls.spacing = 8
+            // the menu names the workspace; the note says which ticket
+            let ticket = r.ticket.map { "On \($0)" } ?? (r.newTicket ? "A new ticket each time" : "No ticket")
+            rows.append(settingsRow(r.title, note: settingsNote(ticket, width: settingsWidth - 330), control: controls))
+        }
+        if rows.isEmpty {
+            rows = [settingsRow("None yet", note: settingsNote(rulesEmptyWords, width: settingsWidth - 80))]
+        }
+        rulesBox.set(rows)
+    }
+
+    @objc func ruleMoved(_ p: NSPopUpButton) {
+        guard let home = rulesHome, shownRules.indices.contains(p.tag), ruleTargets.indices.contains(p.indexOfSelectedItem) else { return }
+        var r = shownRules[p.tag]
+        let t = ruleTargets[p.indexOfSelectedItem]
+        guard t.id != r.workspace else { return }
+        // a ticket belongs to its workspace: in another workspace it goes on no ticket until one is chosen on the card
+        r.workspace = t.id; r.workspaceName = String(oneLine(t.name).prefix(120)); r.ticket = nil
+        writeRules(home, rulesWith(shownRules, r))
+        refresh()
+    }
+
+    @objc func ruleRemoved(_ b: NSButton) {
+        guard let home = rulesHome, shownRules.indices.contains(b.tag) else { return }
+        writeRules(home, rulesWithout(shownRules, title: shownRules[b.tag].title))
+        refresh()
+    }
+
     @objc func permissions() { onPermissions?() }
     @objc func checkNow() { onCheck?() }
     @objc func checkUpdate() { onCheckUpdate?() }
