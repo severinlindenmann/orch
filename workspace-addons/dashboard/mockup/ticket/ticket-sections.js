@@ -15,7 +15,9 @@
     done:['Completion note: the page now says Sunday 9:00 – 13:00.']
   };
   // W-030 / O-09 (owner, 28 Nov): the files beside the one that shows itself are rows: a data file and the presentation itself
-  const extra = {review:[{name:'survey-answers.json', kind:'Code', size:'4 KB', when:'12:25'}, {name:'survey-deck.pptx', kind:'Presentation', size:'48 KB', when:'12:26'}]};
+  const extra = {review:[{name:'survey-answers.json', kind:'Code', size:'4 KB', when:'12:25'}, {name:'survey-deck.pptx', kind:'Presentation', size:'48 KB', when:'12:26'}],
+    // ORCH-3461 (owner picked A, 8 Dec): a sub-ticket's file shows on its parent in the same groups, with a From link to it
+    working:[{name:'workshop-story.md', kind:'Note', size:'3 KB', when:'11:40', from:'NEWS-14 Write the workshop story'}]};
   let previewContent, taskNames = [];
   const el = (tag, cls, text) => {const n=document.createElement(tag); if(cls)n.className=cls;if(text)n.textContent=text;return n;};
   const fileButton = () => {const b=el('button','btn outline sm','Preview '+files[kind].name);b.type='button';b.dataset.ticketPreview='';return b;};
@@ -98,7 +100,8 @@
       const group=x=>x.tag==='Result'?'Result':x.tag==='Added by you'?'Added by you':'Evidence for tasks';
       const draw=()=>{const out=[];['Result','Evidence for tasks','Added by you'].forEach(g=>{const inG=listed.filter(x=>group(x)===g);if(!inG.length)return;const gh=el('h3','files-group-h',g);gh.append(el('span','meta',String(inG.length)));out.push(gh);
         inG.forEach(x=>{const r=el('div','files-row');r.setAttribute('role','button');r.tabIndex=0;r.dataset.who=x.who;if(x.opens)r.dataset.ticketPreview='';
-        const nm=el('div','files-name'),title=el('span','',x.name);title.append(el('span','tag',x.tag));nm.append(el('span','','▫'),title,el('span','sub',x.who==='You'?'You added it':'Helper run of today 12:20'),el('span','sub phone',[x.kind,x.size,x.when,x.who].join(' · ')));
+        const nm=el('div','files-name'),title=el('span','',x.name);title.append(el('span','tag',x.tag));const src=x.from?el('span','sub'):null;if(src){const a=el('a','files-from','From '+x.from+' ›');a.href='#';a.onclick=e=>e.stopPropagation();src.append(a);}
+        nm.append(el('span','','▫'),title,...(src?[src]:[]),el('span','sub',x.who==='You'?'You added it':'Helper run of today 12:20'),el('span','sub phone',[x.kind,x.size,x.when,x.who].join(' · ')));
         r.append(nm,el('span','kindcol cut',x.kind),el('span','num',x.size),el('span','cut',x.when),el('span','cut',x.who));
         r.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();r.click();}};out.push(r);});});rowsBox.replaceChildren(...out);};
       let sorted='changed',dir=-1;
