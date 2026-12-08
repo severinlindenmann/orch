@@ -44,12 +44,30 @@ _KINDS = (
     "session.input",
 )
 _USED_KINDS = ("skill", "tool", "mcp", "key", "helper")
-# ORCH-3487: what a run of each agent tool can report when its run wrote no `run.state starting` line
-# with `data.sees` (no writer sends it yet). Claude's hook and log see every tool call: a skill, a
-# connection (mcp__), a built-in tool and a helper start. A key use is written by orch itself
-# (secretrun), whatever the tool.
-_HARNESS_SEES = {"claude": ("skill", "tool", "mcp", "helper")}
+# ORCH-3487: a key use is written by orch itself (secretrun), whatever the agent tool; what else a run can
+# report when it wrote no `run.state starting` line with `data.sees` (no writer sends it yet) is said by the
+# collector that reads its tool's output (`SEES`, adapters.collector).
 _ORCH_SEES = ("key",)
+
+
+def tool_sees(root, harness, cache=None) -> tuple:
+    """The kinds the collector of this run's agent tool reports (its `SEES`); () when orch cannot read the
+    tool's output or does not know the tool."""
+    cache = {} if cache is None else cache
+    if harness not in cache:
+        from orch import adapters
+
+        try:
+            module = (
+                adapters.collector(harness, root) if root is not None and isinstance(harness, str) else None
+            )
+        except (Refused, ImportError, OSError, ValueError):
+            module = None
+        sees = getattr(module, "SEES", ()) if module else ()
+        cache[harness] = tuple(k for k in sees if k in _USED_KINDS)
+    return cache[harness]
+
+
 _PREFIX = "rc1."
 _MAX_CURSOR = 4096
 POLL_SECONDS = 1.0
@@ -940,7 +958,7 @@ def _window(args) -> tuple[str, str]:
     return (end - timedelta(days=days - 1)).strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
 
 
-def run_model(run: str, events: list[dict], *, root=None, problem: bool = False) -> dict:
+def run_model(run: str, events: list[dict], *, root=None, problem: bool = False, sees_of=None) -> dict:
     """One run as counts.md sees it: ticket, day started, what its agent tool can report, uses. `complete` is
     false when the run had lines changed, removed or unchecked (activity.md, Authenticated record)."""
     uses: dict[tuple, dict] = {}
@@ -981,7 +999,8 @@ def run_model(run: str, events: list[dict], *, root=None, problem: bool = False)
         items.append({**e["used"], "result": result, "at": e["at"]})
     if sees is None:  # no capability list was written: what its agent tool reports, and what it used
         harness = next((e.get("harness") for e in events if e.get("harness")), None)
-        known = _HARNESS_SEES.get(harness, ()) + _ORCH_SEES if harness else ()
+        reports = sees_of(harness) if sees_of else tool_sees(root, harness)
+        known = reports + _ORCH_SEES if harness else ()
         sees = sorted(set(known) | {i["kind"] for i in items})
     first = events[0]["at"] if events else None
     return {
@@ -1135,6 +1154,7 @@ def counts(root: Path, args) -> dict:
     day_from, day_to = _window(args)
     models = []
     by_run, unavailable = _events(root, _known(root), args.ticket)
+    seen: dict = {}  # what each agent tool's collector reports, asked once per tool
     unchecked = {p["run"] for p in unavailable if p.legacy}
     flagged = {p["run"] for p in unavailable}
     for run, events in by_run.items():
@@ -1143,7 +1163,9 @@ def counts(root: Path, args) -> dict:
         events = [e for e in events if record.is_sealed(e)]  # nor its lines from before protection
         if not events:
             continue
-        model = run_model(run, events, root=root, problem=run in flagged)
+        model = run_model(
+            run, events, root=root, problem=run in flagged, sees_of=lambda h: tool_sees(root, h, seen)
+        )
         model["first"] = events[0]["at"]
         models.append(model)
     since, meta_problem = _since(root, models)

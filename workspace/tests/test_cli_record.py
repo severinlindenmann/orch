@@ -965,7 +965,7 @@ def test_a_folder_swapped_for_a_link_is_never_answered_from_memory(ws, monkeypat
     assert record.read_run_for(ws, RUN_B, TICKET_B).status != "ok"
 
 
-def _step(run, n, used_kind, name, harness="claude"):
+def _step(run, n, used_kind, name, harness="tool-a"):
     return {
         "kind": "step",
         "id": f"{run}:{n}",
@@ -978,21 +978,44 @@ def _step(run, n, used_kind, name, harness="claude"):
 
 
 def test_run_without_sees_line_counts_what_its_tool_reports():
-    """ORCH-3487: no run writes `run.state starting` with `sees`; a Claude run that used only Bash still could
-    have seen a skill, so it is in the skill's denominator, never 'Can't tell'."""
-    claude = cli_record.run_model("r_aaaaaaaa", [_step("r_aaaaaaaa", 1, "tool", "Bash")])
-    assert claude["sees"] == ["helper", "key", "mcp", "skill", "tool"]
-    other = cli_record.run_model("r_bbbbbbbb", [_step("r_bbbbbbbb", 1, "tool", "Bash", harness="other")])
-    assert other["sees"] == ["key", "tool"]  # unknown tool: what it used, and the keys orch itself records
+    """ORCH-3487: no run writes `run.state starting` with `sees`; a run whose tool's collector reports skills,
+    and that used only Bash, still could have seen a skill: in the skill's denominator, never 'Can't tell'."""
+    reports = {"tool-a": ("skill", "tool", "mcp", "helper")}
+    sees_of = lambda harness: reports.get(harness, ())  # noqa: E731
+    a = cli_record.run_model("r_aaaaaaaa", [_step("r_aaaaaaaa", 1, "tool", "Bash")], sees_of=sees_of)
+    assert a["sees"] == ["helper", "key", "mcp", "skill", "tool"]
+    other = cli_record.run_model(
+        "r_bbbbbbbb", [_step("r_bbbbbbbb", 1, "tool", "Bash", harness="other")], sees_of=sees_of
+    )
+    assert other["sees"] == ["key", "tool"]  # no collector: what it used, and the keys orch itself records
     items = {
         i["name"]: i
         for i in cli_record.count_items(
-            [claude, other], [{"kind": "skill", "name": "notes", "source": "workspace", "action": None}]
+            [a, other], [{"kind": "skill", "name": "notes", "source": "workspace", "action": None}]
         )
     }
     assert (
         items["notes"]["runs"] == {"used": 0, "of": 1, "unseen": 1} and items["notes"]["seen"] == "not_seen"
     )
+
+
+def test_tool_sees_asks_the_tools_collector(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from orch import adapters
+
+    asked = []
+
+    def collector(name, root):
+        asked.append(name)
+        return SimpleNamespace(SEES=("skill", "tool", "nonsense")) if name == "tool-a" else None
+
+    monkeypatch.setattr(adapters, "collector", collector)
+    cache: dict = {}
+    assert cli_record.tool_sees(tmp_path, "tool-a", cache) == ("skill", "tool")
+    assert cli_record.tool_sees(tmp_path, "tool-a", cache) == ("skill", "tool") and asked == ["tool-a"]
+    assert cli_record.tool_sees(tmp_path, "tool-b", cache) == ()
+    assert cli_record.tool_sees(None, "tool-a") == ()
 
 
 def test_per_day_lists_every_day_of_the_window():

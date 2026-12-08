@@ -71,6 +71,10 @@ def _result_text(content: Any) -> str:
     return ""
 
 
+# What this collector reports of a run (counts.md: a run without a `sees` line counts with these): every tool
+# call is seen by the hook and the log, so a skill, a connection (mcp__), a built-in tool and a helper start.
+SEES = ("skill", "tool", "mcp", "helper")
+
 # ORCH-3487: a skill is also used by reading its SKILL.md (orch's own blocks say "Read .agents/skills/<name>/
 # SKILL.md"), with the Read tool or a plain read command; only the Skill tool was counted before.
 _SKILL_FILE = re.compile(
