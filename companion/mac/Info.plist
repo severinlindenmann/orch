@@ -10,6 +10,7 @@
 	<key>CFBundleShortVersionString</key><string>0.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>14.2</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>LSUIElement</key><true/>
 	<key>NSMicrophoneUsageDescription</key><string>orch Companion records your voice in a call, only after you said that everyone on the call agreed.</string>
 	<key>NSAppleEventsUsageDescription</key><string>orch Companion reads only the title of your browser's front tab, to tell a Google Meet, Teams or Zoom call from other uses of the microphone. It never reads the page or its address.</string>

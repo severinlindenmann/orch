@@ -91,8 +91,8 @@ struct MediaPicker: View {
         .presentationBackground(Theme.surface)
         .preferredColorScheme(.dark)
         .confirmationDialog("Camera", isPresented: $cameraOptions, titleVisibility: .visible) {
-            Button("Photo") { source = .photo; capture = .photo }
-                .accessibilityLabel("Take photo")
+            Button("Photo or video") { source = .photo; capture = .photo }
+                .accessibilityLabel("Take photo or video")
             Button("Scan document") { source = .scan; capture = .scan }
                 .disabled(!VNDocumentCameraViewController.isSupported)
                 .accessibilityLabel("Scan document")
@@ -100,7 +100,8 @@ struct MediaPicker: View {
         }
         .fullScreenCover(item: $capture) { mode in
             if mode == .photo {
-                MediaCamera { result in receiveCapture(result, mode: .photo) }.ignoresSafeArea()
+                MediaCamera(completion: { result in receiveCapture(result, mode: .photo) }, allowsVideo: true,
+                            onMovie: { url in receiveMovie(url) }).ignoresSafeArea()
             } else {
                 MediaScanner { result in receiveCapture(result, mode: .scan) }.ignoresSafeArea()
             }
@@ -109,7 +110,7 @@ struct MediaPicker: View {
             importFiles(result)
         }
         .onDisappear { if !finished { removePrepared(drafts) } }   // swiped away: nothing prepared stays in the temp folder
-        .photosPicker(isPresented: $libraryOpen, selection: $photos, maxSelectionCount: 10, matching: .images)
+        .photosPicker(isPresented: $libraryOpen, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .task(id: photos) { await loadPhotos() }
         .task(id: locationRequest) {
             if step == .location { await findLocation() }
@@ -118,7 +119,8 @@ struct MediaPicker: View {
 
     private var sendLabel: String {
         if forAnswer { return drafts.count > 1 ? "Add \(drafts.count) to the answer" : "Add to the answer" }
-        return drafts.count > 1 ? "Send \(drafts.count) photos" : "Send photo"
+        let videos = drafts.filter { FileFace.kind(name: $0.name, mime: $0.mime) == .video }.count
+        return MediaPickerWords.send(photos: drafts.count - videos, videos: videos)
     }
 
     private var title: String {
@@ -176,7 +178,7 @@ struct MediaPicker: View {
     }
 
     private var libraryChoice: some View {
-        PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .images) {
+        PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos])) {
             MediaTile(label: "Photos", icon: "photo", color: Theme.purple)
         }
         .accessibilityLabel("Photos").accessibilityIdentifier("media-photos")
@@ -214,7 +216,9 @@ struct MediaPicker: View {
                     ForEach(drafts, id: \.url) { draft in
                         ZStack(alignment: .topTrailing) {
                             Group {
-                                if let image = UIImage(contentsOfFile: draft.url.path) {
+                                if FileFace.kind(name: draft.name, mime: draft.mime) == .video {
+                                    VideoThumb(url: draft.url)
+                                } else if let image = UIImage(contentsOfFile: draft.url.path) {
                                     Image(uiImage: image).resizable().scaledToFit()
                                 } else {
                                     Image(systemName: "photo").foregroundStyle(Theme.muted)
@@ -327,6 +331,20 @@ struct MediaPicker: View {
         } catch { errorText = error.localizedDescription }
     }
 
+    /// A video filmed with the camera: made smaller like a picked one, then the preview.
+    private func receiveMovie(_ url: URL) {
+        capture = nil
+        errorText = nil; busy = true
+        Task { @MainActor in
+            defer { busy = false; try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            do {
+                let draft = try await MediaPrep.videoDraft(from: url, name: "video.mp4")
+                guard !finished else { removePrepared([draft]); return }
+                drafts = [draft]; caption = ""; source = .photo; step = .preview
+            } catch { errorText = error.localizedDescription }
+        }
+    }
+
     private func loadPhotos() async {
         guard !photos.isEmpty else { return }
         busy = true; errorText = nil
@@ -335,6 +353,14 @@ struct MediaPicker: View {
         do {
             for (index, item) in photos.enumerated() {
                 try Task.checkCancellation()
+                if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                    // a video (ORCH-3434): copied out of Photos, made smaller, sent as an MP4 file
+                    guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw MediaPrep.Problem.notAVideo }
+                    defer { try? FileManager.default.removeItem(at: movie.url.deletingLastPathComponent()) }
+                    try Task.checkCancellation()
+                    prepared.append(try await MediaPrep.videoDraft(from: movie.url, name: "video-\(index + 1).mp4"))
+                    continue
+                }
                 guard let data = try await item.loadTransferable(type: Data.self) else { throw MediaPrep.Problem.notAnImage }
                 try Task.checkCancellation()
                 prepared.append(try MediaPrep.photoDraft(from: data, name: "photo-\(index + 1).jpg"))
@@ -433,11 +459,21 @@ private struct MediaActionStyle: ButtonStyle {
 @MainActor
 struct MediaCamera: UIViewControllerRepresentable {
     let completion: @MainActor (Result<[Data], Error>?) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
+    /// The camera may also film (ORCH-3434); the film comes back to `onMovie` as a copy in its own temp folder.
+    var allowsVideo = false
+    var onMovie: (@MainActor (URL) -> Void)? = nil
+    init(completion: @escaping @MainActor (Result<[Data], Error>?) -> Void, allowsVideo: Bool = false, onMovie: (@MainActor (URL) -> Void)? = nil) {
+        self.completion = completion; self.allowsVideo = allowsVideo; self.onMovie = onMovie
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(completion: completion, onMovie: onMovie) }
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
         picker.sourceType = .camera
-        picker.mediaTypes = [UTType.image.identifier]
+        picker.mediaTypes = allowsVideo && onMovie != nil ? [UTType.image.identifier, UTType.movie.identifier] : [UTType.image.identifier]
+        if allowsVideo {
+            picker.videoQuality = .typeMedium
+            picker.videoMaximumDuration = 180   // about the 25 MB limit at medium quality
+        }
         picker.delegate = context.coordinator
         return picker
     }
@@ -446,11 +482,25 @@ struct MediaCamera: UIViewControllerRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
         let completion: @MainActor (Result<[Data], Error>?) -> Void
-        init(completion: @escaping @MainActor (Result<[Data], Error>?) -> Void) { self.completion = completion }
+        let onMovie: (@MainActor (URL) -> Void)?
+        init(completion: @escaping @MainActor (Result<[Data], Error>?) -> Void, onMovie: (@MainActor (URL) -> Void)? = nil) {
+            self.completion = completion; self.onMovie = onMovie
+        }
         nonisolated func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             Task { @MainActor in self.completion(nil) }
         }
         nonisolated func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let movie = info[.mediaURL] as? URL {
+                // the system removes its file soon: copy it into a folder of our own first
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                let copy = folder.appendingPathComponent("camera." + (movie.pathExtension.isEmpty ? "mov" : movie.pathExtension))
+                let copied = (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil
+                    && (try? FileManager.default.copyItem(at: movie, to: copy)) != nil
+                Task { @MainActor in
+                    if copied, let onMovie = self.onMovie { onMovie(copy) } else { self.completion(.failure(MediaPrep.Problem.notAVideo)) }
+                }
+                return
+            }
             let data = (info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 1)
             Task { @MainActor in
                 if let data { self.completion(.success([data])) }
@@ -596,5 +646,20 @@ private struct MediaTile: View {
         }
         .frame(maxWidth: .infinity, minHeight: 88)
         .contentShape(Rectangle())
+    }
+}
+
+/// A video picked in Photos, copied into its own temp folder (the picker's file goes away after the import).
+struct PickedMovie: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in SentTransferredFile(movie.url) } importing: { received in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let copy = folder.appendingPathComponent("picked." + Outbox.safeFileName(ext))
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return Self(url: copy)
+        }
     }
 }

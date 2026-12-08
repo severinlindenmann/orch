@@ -600,7 +600,7 @@ def test_a_refused_key_is_said_plainly_and_not_tried_again_and_again(tmp_path, c
         d, t = c.wait(lambda t: t["state"] == "failed", 60)
         assert t["problem"] == (
             "The transcript could not be made: the transcription service could not transcribe a part. "
-            "The recording is kept; Try again in Recordings."
+            "The recording is kept; Try Again in Recordings."
         )  # ORCH-3432: it says why
         assert digest(d)
     finally:
