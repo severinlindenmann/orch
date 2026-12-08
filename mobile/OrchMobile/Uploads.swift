@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreLocation
 import Foundation
 import ImageIO
@@ -11,12 +12,14 @@ enum MediaPrep {
     static let maxFileBytes = SendRequest.maxBlobBytes
 
     enum Problem: Error, Equatable, LocalizedError {
-        case notAnImage, empty, tooBig(limitMB: Int)
+        case notAnImage, empty, tooBig(limitMB: Int), notAVideo, videoTooBig(limitMB: Int)
         var errorDescription: String? {
             switch self {
             case .notAnImage: "That picture could not be read."
             case .empty: "That file is empty."
             case .tooBig(let mb): "That file is too big. The limit is \(mb) MB."
+            case .notAVideo: "That video could not be read."
+            case .videoTooBig(let mb): "That video is too long to send. Choose a shorter one (up to \(mb) MB, about 3 minutes)."
             }
         }
     }
@@ -59,6 +62,27 @@ enum MediaPrep {
         let url = directory.appendingPathComponent(UUID().uuidString + "-" + Outbox.safeFileName(base) + ".jpg")
         try jpg.write(to: url)
         return DraftFile(url: url, kind: .image, name: Outbox.safeFileName(base) + ".jpg", mime: "image/jpeg")
+    }
+
+    /// A picked or filmed video (ORCH-3434) as a draft attachment: made smaller (medium quality MP4, fast start) and without
+    /// location or other personal metadata, then checked against the 25 MB limit. Sent as a file with mime video/mp4 and
+    /// its length in `duration` (no new attachment kind: older workspaces see a file).
+    static func videoDraft(from source: URL, name: String = "video.mp4", directory: URL = FileManager.default.temporaryDirectory) async throws -> DraftFile {
+        let asset = AVURLAsset(url: source)
+        guard (try? await asset.load(.isPlayable)) == true,
+              let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetMediumQuality) else { throw Problem.notAVideo }
+        let seconds = (try? await asset.load(.duration))?.seconds
+        let base = Outbox.safeFileName((name as NSString).deletingPathExtension)
+        let url = directory.appendingPathComponent(UUID().uuidString + "-" + base + ".mp4")
+        export.shouldOptimizeForNetworkUse = true
+        export.metadataItemFilter = .forSharing()
+        do { try await export.export(to: url, as: .mp4) }
+        catch { try? FileManager.default.removeItem(at: url); throw error is CancellationError ? error : Problem.notAVideo }
+        do { try checkFile(at: url) }
+        catch Problem.tooBig(let mb) { try? FileManager.default.removeItem(at: url); throw Problem.videoTooBig(limitMB: mb) }
+        catch { try? FileManager.default.removeItem(at: url); throw error }
+        let length = seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        return DraftFile(url: url, kind: .file, name: base + ".mp4", mime: "video/mp4", duration: length)
     }
 
     /// A picked file (Files app, share sheet). Checked against the 25 MB limit; an image file goes through `photoDraft` instead.

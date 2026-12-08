@@ -98,7 +98,17 @@ struct AttachmentTile: View {
         case "link":
             linkCard
         default:
-            row(symbol: "doc", title: attachment.label ?? "File", sub: attachment.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "")
+            // what the file is before the tap (ORCH-3434): "PY" in the tile, "Code · 4 KB · opens in the app"
+            let name = attachment.name ?? attachment.label ?? "File"
+            HStack(spacing: 10) {
+                FileBadge(name: name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(attachment.label ?? "File").themeFont(14, .semibold).lineLimit(1)
+                    Text(attachment.size.map { FileFace.subtitle(name: name, size: $0) } ?? FileFace.word(FileFace.kind(name: name)))
+                        .themeFont(12).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }.foregroundStyle(Theme.text)
         }
     }
     /// A link card: the site or link-type tile (GH, Fg …), title, what it is, and the add-on's status.
@@ -371,6 +381,11 @@ struct MessageBubble: View {
     var hugsContent = false
     private var mine: Bool { item.side == .me }
     @State private var readerOpen = false
+    @State private var gallery: GalleryStart?
+    /// The pictures of this message, in the grid and in the viewer.
+    private var pictures: [MessageAttachment] { item.attachments.filter(FileFace.isPicture) }
+    /// Helper text with lists, code or headings is drawn in blocks, like the workspace chat (ORCH-3434).
+    private var rich: Bool { !mine && MarkdownBlocks.isRich(shownText) }
     /// Summary first, the rest under Details (incoming only; what you wrote stays as you wrote it).
     private var folded: MessageFold.Folded? { mine ? nil : MessageFold.fold(item.text) }
     private var shownText: String { folded?.summary ?? item.text }
@@ -394,19 +409,50 @@ struct MessageBubble: View {
                         if inlineStamp { InlineStampLayout { textView; stamp(onMedia: false) } } else { textView }
                     }
                     if let folded { detailsRow(folded) }
-                    ForEach(item.attachments) { attachment in
-                        if attachment.kind == .image, BlobID.isValid(attachment.blobId) {
-                            BlobImage(id: attachment.blobId, open: .init(label: "Open \(attachment.name)", identifier: "image-\(attachment.id)") { onOpenArtifact(attachment.blobId) })
-                                .frame(height: 190).clipShape(RoundedRectangle(cornerRadius: mediaOnly ? Theme.Radius.l : Theme.Radius.s, style: .continuous))
-                        } else if BlobID.isValid(attachment.blobId), attachment.kind == .file {
-                            Button { onOpenArtifact(attachment.blobId) } label: { fileRowWithTime(attachment.name, size: attachment.size, isLast: isLastFile(attachment.id)) }
-                                .buttonStyle(PressStyle()).accessibilityLabel("Open \(attachment.name)").accessibilityIdentifier("file-\(attachment.id)")
-                        } else { fileRowWithTime(attachment.name, size: attachment.size, isLast: isLastFile(attachment.id)) }
+                    // ORCH-3434: pictures in a grid (a tap opens the viewer to swipe through all), video and voice play here,
+                    // files say what they are and load with a bar.
+                    if !pictures.isEmpty {
+                        PictureGrid(count: pictures.count) { i in
+                            BlobImage(id: pictures[i].blobId, open: .init(label: "Open \(pictures[i].name)", identifier: "image-\(pictures[i].id)") { gallery = GalleryStart(index: i) })
+                        }.clipShape(RoundedRectangle(cornerRadius: mediaOnly ? Theme.Radius.l : Theme.Radius.s, style: .continuous))
                     }
-                    ForEach(item.queuedFiles, id: \.file) { file in
-                        if file.kind == .image, let pending = model.outbox.item(clientId: item.clientId ?? "") {
-                            QueuedConversationImage(url: model.outbox.fileURL(pending, file), name: file.name)
-                        } else { fileRowWithTime(file.name, size: file.size, isLast: file.file == item.queuedFiles.last?.file) }
+                    ForEach(item.attachments.filter { !FileFace.isPicture($0) }) { attachment in
+                        if FileFace.isVoice(attachment) {
+                            VoiceNoteRow(blobId: attachment.blobId, duration: attachment.duration)
+                        } else if FileFace.isVideo(attachment) {
+                            InlineVideo(blobId: attachment.blobId, name: attachment.name, size: attachment.size, duration: attachment.duration)
+                        } else if BlobID.isValid(attachment.blobId), attachment.kind == .file {
+                            withStamp(isLast: isLastFile(attachment.id)) {
+                                FileCard(blobId: attachment.blobId, name: attachment.name, mime: attachment.mime, size: attachment.size) { onOpenArtifact(attachment.blobId) }
+                            }
+                        } else { fileRowWithTime(attachment.name, mime: attachment.mime, size: attachment.size, isLast: isLastFile(attachment.id)) }
+                    }
+                    if let pending = model.outbox.item(clientId: item.clientId ?? "") {
+                        let queuedPictures = item.queuedFiles.filter { $0.kind == .image }
+                        if !queuedPictures.isEmpty {
+                            PictureGrid(count: queuedPictures.count) { i in
+                                let url = model.outbox.fileURL(pending, queuedPictures[i])
+                                QueuedPicture(url: url, name: queuedPictures[i].name).overlay { uploadRing(url, name: queuedPictures[i].name) }
+                            }.clipShape(RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
+                        }
+                        ForEach(item.queuedFiles.filter { $0.kind != .image }, id: \.file) { file in
+                            let url = model.outbox.fileURL(pending, file)
+                            if FileFace.isVideo(file) {
+                                VideoThumb(url: url).frame(maxWidth: .infinity).frame(height: 200)
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
+                                    .overlay { uploadRing(url, name: file.name) }
+                            } else {
+                                HStack(spacing: 8) {
+                                    fileRowWithTime(file.name, mime: file.mime, size: file.size, isLast: file.file == item.queuedFiles.last?.file)
+                                    Spacer(minLength: 0)
+                                    uploadRing(url, name: file.name, size: 44)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(item.queuedFiles, id: \.file) { file in
+                            fileRowWithTime(file.name, mime: file.mime, size: file.size, isLast: file.file == item.queuedFiles.last?.file)
+                        }
                     }
                     ForEach(item.artifacts) { artifact in
                         Button { onOpenArtifact(artifact.id) } label: {
@@ -453,14 +499,20 @@ struct MessageBubble: View {
                     }
                     .accessibilityAction(named: "Copy") { UIPasteboard.general.string = item.text }
                     .modifier(BubbleActions(item: item, conversationId: conversationId, onReply: onReply, onRetry: onRetry, onDiscard: onDiscard))
+                    .fullScreenCover(item: $gallery) { start in
+                        GalleryViewer(ids: pictures.map(\.blobId), names: pictures.map(\.name), start: start.index)
+                    }
             }
             if !mine { Spacer(minLength: ChatBubbleLayout.agentTrailingSpace(for: typeSize)) }
         }
     }
+    /// What you wrote stays as you wrote it; helper text is formatted like the workspace chat (bold, code, links that
+    /// show where they go, a named file of the ticket opens in the viewer).
     private var messageText: Text {
-        if folded != nil { return Text(MarkdownBlocks.inline(shownText)) }
-        return item.side == .them && conversationId.ticket != nil ? Text(ArtifactMentions.attributed(item.text, attachments: attachments)) : Text(item.text)
+        if mine { return Text(item.text) }
+        return Text(MarkdownBlocks.inline(shownText, attachments: mentionable))
     }
+    private var mentionable: [TicketSnapshot.Attachment] { conversationId.ticket != nil ? attachments : [] }
     /// "Details · 1 min read · code · a table · 1 file ›": opens the reader with the whole message.
     private func detailsRow(_ f: MessageFold.Folded) -> some View {
         Button { readerOpen = true } label: {
@@ -505,7 +557,10 @@ struct MessageBubble: View {
     }
     /// The message text alone (the time is placed beside it, never padded into it); a mentioned file opens in the viewer.
     private var textView: some View {
-        messageText.themeFont(17).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        Group {
+            if rich { MarkdownView(text: shownText, size: 17, attachments: mentionable) }
+            else { messageText.themeFont(17).fixedSize(horizontal: false, vertical: true) }
+        }.textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
                 guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
                 onOpenArtifact(id)
@@ -525,15 +580,16 @@ struct MessageBubble: View {
     private var mediaOnly: Bool {
         guard !needsOwnLine, item.text.isEmpty, quotedText == nil, item.label == nil, item.artifacts.isEmpty, item.feedback == nil, item.queuedFiles.isEmpty else { return false }
         if item.location != nil { return item.attachments.isEmpty }
-        return item.attachments.count == 1 && item.attachments[0].kind == .image && BlobID.isValid(item.attachments[0].blobId)
+        return !item.attachments.isEmpty && item.attachments.allSatisfy(FileFace.isPicture)
     }
     /// Files alone: one compact row each, the time inline at the trailing edge of the last.
     private var filesOnly: Bool {
         item.text.isEmpty && item.location == nil && item.artifacts.isEmpty && item.feedback == nil
             && !(item.attachments.isEmpty && item.queuedFiles.isEmpty)
-            && item.attachments.allSatisfy { !($0.kind == .image && BlobID.isValid($0.blobId)) } && item.queuedFiles.allSatisfy { $0.kind != .image }
+            && item.attachments.allSatisfy { !FileFace.isPicture($0) && !FileFace.playsInline($0) }
+            && item.queuedFiles.allSatisfy { $0.kind != .image && !FileFace.isVideo($0) }
     }
-    private var inlineStamp: Bool { !needsOwnLine && Self.hugs(item) && !item.text.isEmpty && folded == nil && chips.isEmpty }
+    private var inlineStamp: Bool { !needsOwnLine && Self.hugs(item) && !item.text.isEmpty && folded == nil && chips.isEmpty && !rich }
     private var footerStamp: Bool { needsOwnLine || !(inlineStamp || mediaOnly || filesOnly) }
     @ViewBuilder private func stamp(onMedia: Bool) -> some View {
         Group {
@@ -542,10 +598,23 @@ struct MessageBubble: View {
         }.padding(.horizontal, onMedia ? 8 : 0).padding(.vertical, onMedia ? 3 : 0)
             .background(onMedia ? Color.black.opacity(0.6) : Color.clear, in: Capsule())
     }
-    @ViewBuilder private func fileRowWithTime(_ name: String, size: Int, isLast: Bool) -> some View {
+    @ViewBuilder private func fileRowWithTime(_ name: String, mime: String? = nil, size: Int, isLast: Bool) -> some View {
+        withStamp(isLast: isLast) { fileRow(name, mime: mime, size: size) }
+    }
+    /// Files alone: the time sits at the trailing edge of the last one.
+    @ViewBuilder private func withStamp<Content: View>(isLast: Bool, @ViewBuilder _ content: () -> Content) -> some View {
         if filesOnly && !needsOwnLine && isLast {
-            HStack(alignment: .bottom, spacing: 8) { fileRow(name, size: size); Spacer(minLength: 0); stamp(onMedia: false) }
-        } else { fileRow(name, size: size) }
+            HStack(alignment: .bottom, spacing: 8) { content(); Spacer(minLength: 0); stamp(onMedia: false) }
+        } else { content() }
+    }
+    /// The ring on a file that is uploading right now; a tap stops it and the message is not sent.
+    @ViewBuilder private func uploadRing(_ url: URL, name: String, size: CGFloat = 56) -> some View {
+        if let clientId = item.clientId, TransferProgress.shared.fraction(url.path) != nil {
+            UploadRing(key: url.path, name: name, size: size) {
+                TransferProgress.shared.cancel(url.path)
+                model.discardSend(clientId)
+            }
+        }
     }
 
     private static func symbol(_ kind: String) -> String {
@@ -557,36 +626,16 @@ struct MessageBubble: View {
         default: "doc"
         }
     }
-    private func fileRow(_ name: String, size: Int) -> some View {
+    private func fileRow(_ name: String, mime: String? = nil, size: Int) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "doc").themeFont(20).foregroundStyle(Theme.brand).frame(width: 42, height: 48).background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.avatar(42), style: .continuous))
+            FileBadge(name: name, mime: mime)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).themeFont(14, .semibold).fixedSize(horizontal: false, vertical: true)
-                Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)).themeFont(13).foregroundStyle(Theme.muted)
+                Text(FileFace.subtitle(name: name, mime: mime, size: size)).themeFont(13).foregroundStyle(Theme.muted)
             }
         }
     }
 }
-
-private struct QueuedConversationImage: View {
-    let url: URL
-    let name: String
-    @State private var image: UIImage?
-    var body: some View {
-        ZStack {
-            Theme.surface3
-            if let image { Image(uiImage: image).resizable().scaledToFill() }
-            else { Image(systemName: "photo").foregroundStyle(Theme.muted) }
-        }.frame(height: 190).clipped().clipShape(RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)).accessibilityLabel(name)
-            .task(id: url) {
-                let key = url.path
-                if let hit = Thumbnail.cached(id: key) { image = hit; return }
-                let data = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
-                if let data { image = await Thumbnail.decoded(id: key, data: data) }
-            }
-    }
-}
-
 
 /// VoiceOver custom actions shared by every bubble: Reply, Retry and Discard on a failed send, Listen where the text can be read aloud.
 struct BubbleActions: ViewModifier {
