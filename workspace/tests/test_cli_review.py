@@ -236,6 +236,33 @@ def test_card_file_refusals_name_the_form_that_works(tk, run, tmp_path_factory):
     assert tickets.load(root, tid)["questions"] == []
 
 
+def test_option_picture_by_full_path(tk, run, tmp_path_factory):
+    """ORCH-3399: --option "ID=Title:/full/path.png" takes a picture of the ticket's files by its full path,
+    and one outside the workspace is refused in plain words with the whole path and the form that works
+    (it was "'/Users/.../a.pn' is not a plain file path": a cut name that looked like a parsing bug)."""
+    root, tid = tk
+    folder = root / ".orch" / "tickets" / tid / "artifacts"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "a.png").write_bytes(b"\x89PNG\r\n\x1a\nA")
+    code, out, err = _add(
+        run, tid, "--choose", "Which one?", "--option", f"A=First look:{folder / 'a.png'}",
+        "--option", "B=Leave it", "--then", "I build it.",
+    )  # fmt: skip
+    assert code == 0, out + err
+    opts = json.loads(out)["card"]["preview"]["options"]
+    assert opts[0]["title"] == "First look" and opts[0]["preview"]["type"] == "img"
+    outside = tmp_path_factory.mktemp("share-3399-long-folder-name") / "pick-a.png"
+    outside.write_bytes(b"\x89PNG\r\n\x1a\nA")
+    code, out, _ = _add(
+        run, tid, "--choose", "Which other?", "--option", f"A=First look:{outside}",
+        "--option", "B=Leave it", "--then", "I build it.",
+    )  # fmt: skip
+    error = json.loads(out)["error"]
+    assert code == 2 and "is outside this workspace" in error and str(outside) in error, out
+    assert "artifacts/<name>" in error and "not a plain file path" not in error
+    assert len(tickets.load(root, tid)["questions"]) == 1
+
+
 @pytest.mark.parametrize(
     "src, says",
     [
