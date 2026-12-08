@@ -2,6 +2,7 @@
 //! Used by the relay in place of Deepgram when it is set up (docs/transcription.md).
 pub mod api;
 pub mod audio;
+pub mod clean;
 pub mod config;
 pub mod engine;
 pub mod error;
