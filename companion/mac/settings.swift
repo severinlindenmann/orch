@@ -37,6 +37,14 @@ func transcriptionWords(own: String?, serviceFrom: String?, problem: String?) ->
     return out
 }
 
+/// The note under "Name meetings from my calendar" (pure, checked by --selftest).
+func calendarWords(on: Bool, refused: Bool) -> String {
+    if on && refused {
+        return "The Mac does not let orch Companion read your calendar. Turn it on in System Settings, Privacy & Security, Calendars."
+    }
+    return "A recording gets the title of the calendar event at its time and the names of the people invited, never their addresses."
+}
+
 /// The workspaces line: which workspaces on this Mac and on other computers get calls.
 func workspacesWords(here: [String], remote: [String]) -> String {
     if here.isEmpty && remote.isEmpty {
@@ -63,9 +71,13 @@ final class SettingsWindow: NSObject {
     var onAsk: ((Bool) -> Void)?
     var onPermissions: (() -> Void)?
     var onCheck: (() -> Void)?
+    var calendar: CalendarNames?
+    var onCalendar: (() -> Void)?
 
     private let askBox = NSButton(checkboxWithTitle: "Ask when a call starts", target: nil, action: nil)
     private let startBox = NSButton(checkboxWithTitle: "Start orch Companion with my Mac", target: nil, action: nil)
+    private let calendarBox = NSButton(checkboxWithTitle: "Name meetings from my calendar", target: nil, action: nil)
+    private var calendarNote = settingsNote("")
     private var transcription = settingsNote("")
     private let addressField = NSTextField(string: "")
     private let keyField = NSSecureTextField(string: "")
@@ -86,6 +98,9 @@ final class SettingsWindow: NSObject {
     func refresh() {
         askBox.state = offerCalls() ? .on : .off
         startBox.state = companionStartsWithMac() ? .on : .off
+        calendarBox.state = calendarNamesOn() && calendar?.allowed == true ? .on : .off
+        calendarNote.stringValue = calendarWords(on: calendarNamesOn(), refused: calendar?.refused == true)
+        calendarNote.textColor = calendarNamesOn() && calendar?.refused == true ? .systemRed : .secondaryLabelColor
         transcription.stringValue = transcriptionWords(own: own?.address, serviceFrom: serviceFrom(),
                                                        problem: transcriptProblem())
         if window?.firstResponder != addressField.currentEditor() { addressField.stringValue = own?.address ?? "" }
@@ -110,11 +125,13 @@ final class SettingsWindow: NSObject {
         w.isReleasedWhenClosed = false
         askBox.target = self; askBox.action = #selector(toggleAsk)
         startBox.target = self; startBox.action = #selector(toggleStart)
+        calendarBox.target = self; calendarBox.action = #selector(toggleCalendar)
         let perm = NSButton(title: "Permissions…", target: self, action: #selector(permissions))
         let check = NSButton(title: "Check connection", target: self, action: #selector(checkNow))
         let buttons = NSStackView(views: [perm, check])
         let sections = [
-            settingsSection("Calls", [askBox, settingsNote("Nothing is recorded until you say everyone agreed."), startBox]),
+            settingsSection("Calls", [askBox, settingsNote("Nothing is recorded until you say everyone agreed."), startBox,
+                                      calendarBox, calendarNote]),
             settingsSection("Transcription", [transcription, serviceForm()]),
             settingsSection("Workspaces", [workspaces, goesToRow(),
                 settingsNote("The card still shows where a call goes before anything is recorded; you can choose Only this Mac there.")]),
@@ -187,6 +204,12 @@ final class SettingsWindow: NSObject {
 
     @objc func toggleAsk() { onAsk?(askBox.state == .on) }
     @objc func toggleStart() { setStartWithMac(startBox.state == .on); refresh() }
+    @objc func toggleCalendar() {
+        let on = calendarBox.state == .on
+        UserDefaults.standard.set(on, forKey: calendarNamesKey)
+        guard on, let calendar, !calendar.allowed else { refresh(); onCalendar?(); return }
+        calendar.ask { [weak self] _ in self?.refresh(); self?.onCalendar?() }
+    }
     @objc func permissions() { onPermissions?() }
     @objc func checkNow() { onCheck?() }
 
@@ -240,6 +263,8 @@ func settingsSelftest() -> Int {
     check(cardDefault(saved: "b", offered: ["a", "b"]) == "b", "the named workspace")
     check(cardDefault(saved: "gone", offered: ["a", "b"]) == "", "a named workspace that is gone: none")
     check(cardDefault(saved: nil, offered: []) == "", "no workspace: Only this Mac")
+    check(calendarWords(on: true, refused: true).contains("System Settings"), "calendar refused: where to turn it on")
+    check(!calendarWords(on: false, refused: true).contains("System Settings"), "calendar off: no alarm")
     print(failed == 0 ? "ok   Settings words" : "FAIL settings")
     return failed
 }

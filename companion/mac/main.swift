@@ -90,6 +90,9 @@ let inPersonApp = "In person"
 /// How a recording is named everywhere (menu, Recordings, transcript): "Teams call", or "In-person meeting".
 func recordingTitle(_ app: String) -> String { app == inPersonApp ? "In-person meeting" : "\(app) call" }
 
+/// A title cut for the menu (a long calendar title would stretch the whole menu), with an ellipsis.
+func shortTitle(_ s: String, _ n: Int = 40) -> String { s.count <= n ? s : String(s.prefix(n - 1)).trimmingCharacters(in: .whitespaces) + "…" }
+
 func offerCalls() -> Bool { UserDefaults.standard.object(forKey: "offerCalls") as? Bool ?? true }
 let wantedFresh = 120.0
 let wantedForget = 86400.0
@@ -240,6 +243,7 @@ func selftest() -> Int32 {
     run("idle stays idle", [(0, nil), (100, nil)], [false, false], .idle)
     failed += updaterSelftest()
     failed += meetingsSelftest()
+    failed += calendarSelftest()
     failed += recordingsSelftest()
     failed += settingsSelftest()
     failed += ownServiceSelftest()
@@ -1072,6 +1076,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         m.names = { [weak self] in self?.watcher.home.names() ?? [:] }
         m.orchId = { [weak self] n in self?.workspaces.id(named: n) }
         m.onChange = { [weak self] in self?.refreshMeetings(); self?.showReadyCards() }
+        m.calendar = CalendarNames()
         return m
     }()
     let transcriptWindow = TranscriptWindow()
@@ -1094,12 +1099,12 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         meetingItems = []
         var rows: [NSMenuItem] = []
         for (i, m) in meetings.list.prefix(3).enumerated() {
-            let t = NSMutableAttributedString(string: "\(recordingTitle(m.app)) · \(m.minutes) min\n",
+            let t = NSMutableAttributedString(string: "\(shortTitle(meetingTitle(m))) · \(m.minutes) min\n",
                                               attributes: [.font: NSFont.menuFont(ofSize: 13)])
             t.append(NSAttributedString(string: "\(meetingWhen(m.started)) · \(menuStateWords(m))",
                                         attributes: [.font: NSFont.menuFont(ofSize: 11),
                                                      .foregroundColor: NSColor.secondaryLabelColor]))
-            let it = NSMenuItem(title: recordingTitle(m.app), action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
+            let it = NSMenuItem(title: meetingTitle(m), action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
             it.attributedTitle = t
             it.tag = i
             it.target = self
@@ -1158,6 +1163,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         }
         s.onPermissions = { [weak self] in self?.setup.show() }
         s.onCheck = { [weak self] in self?.check.show() }
+        s.calendar = meetings.calendar
+        s.onCalendar = { [weak self] in self?.meetings.refresh() }
         return s
     }()
     let setup = SetupWindow()

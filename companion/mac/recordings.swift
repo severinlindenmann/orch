@@ -165,7 +165,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let m = meetings[row]
         let lines = recordingStateLines(m, names: names(), problem: problems[m.id])
-        let labels = (["\(recordingTitle(m.app))", "\(meetingWhen(m.started)) · \(m.minutes) min"] + lines).enumerated().map { i, s -> NSTextField in
+        let labels = (["\(meetingTitle(m))", "\(meetingWhen(m.started)) · \(m.minutes) min"] + lines).enumerated().map { i, s -> NSTextField in
             let label = NSTextField(labelWithString: s)
             label.font = i == 0 ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 12)
             label.textColor = i == 0 ? .labelColor : .secondaryLabelColor
@@ -189,8 +189,11 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     }
     private func displaySelection(reset: Bool) {
         guard let m = meeting else { stop(); return }
-        title.stringValue = "\(recordingTitle(m.app))"
+        title.stringValue = meetingTitle(m)
+        title.toolTip = meetingTitle(m)
         facts.stringValue = "\(m.app) · \(meetingWhen(m.started)) · \(m.minutes) min"
+            + (peopleWords(m.people).map { " · with \($0)" } ?? "")
+        facts.toolTip = m.people.isEmpty ? nil : "People invited: " + m.people.joined(separator: ", ")
         let previous = markdown
         markdown = try? String(contentsOf: m.dir.appendingPathComponent("transcript.md"), encoding: .utf8)
         if markdown == nil, let object = readObject(m.dir.appendingPathComponent("transcript.json")) { markdown = transcriptMarkdown(object) }
@@ -274,7 +277,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     }
     @objc private func saveCopy() {
         guard let m = meeting, let markdown, let window else { return }
-        let panel = NSSavePanel(); panel.nameFieldStringValue = "\(recordingTitle(m.app)).md"
+        let panel = NSSavePanel(); panel.nameFieldStringValue = "\(meetingTitle(m)).md".replacingOccurrences(of: "/", with: "-")
         panel.beginSheetModal(for: window) { [weak self] result in
             guard result == .OK, let url = panel.url else { return }
             do { try markdown.write(to: url, atomically: true, encoding: .utf8); self?.status.stringValue = "Transcript saved." }

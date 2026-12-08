@@ -28,6 +28,16 @@ time". With no workspace that takes meetings it offers "Record and keep it on th
 After a call: once the transcript is done it is also written as `recordings/<id>/transcript.md` (0600, Markdown,
 `meetings.swift`).
 
+Meeting names (ORCH-3432, `calendar.swift`): with "Name meetings from my calendar" on in Settings (off until the
+person turns it on; the Mac then asks for calendar access once, entitlement `personal-information.calendars`), a
+finished recording is matched once to the calendar event at its time (not all-day, at least 5 minutes or half the
+call overlapping, the most overlap wins, on a tie the one with people) and `recordings/<id>/meeting.json` keeps the
+event's title and the names of the people invited (organizer first; never addresses, notes, places or links; at
+most 50 names). The menu, Recordings, the Transcript ready card, a new ticket and `transcript.md` ("People
+invited: …") then use that title instead of "Teams call". A transcript not yet on a ticket is written again with
+the name; one already delivered stays as it is. Without a match only `{"looked": true}` is kept, so it is not
+looked for again.
+
 The menu (ORCH-3045, draft A picked by the owner on 4 Dec 2026, "a little menu, a place for everything"): only
 during a call a line about it and its answers (Yes, everyone agreed / Don't record / Someone joined / Stop
 recording), "Record now" when nothing records (an in-person meeting: only this Mac's microphone, no call needed,

@@ -26,6 +26,18 @@ struct Meeting: Equatable {
     let problem: String?
     var remote: String? = nil  // the paired workspace on another computer that should get it
     var sentTo: String? = nil  // set once orch handed it to the relay for that workspace
+    var name: String? = nil  // the calendar event's title (ORCH-3432)
+    var people: [String] = []  // the names of the people invited to it
+}
+
+/// How a meeting is named everywhere: its calendar title when known, else "Teams call" / "In-person meeting".
+func meetingTitle(_ m: Meeting) -> String { m.name ?? recordingTitle(m.app) }
+
+/// The people line ("Anna Muster, Beat Keller and 3 more"), nil when none are known.
+func peopleWords(_ people: [String], max: Int = 4) -> String? {
+    guard !people.isEmpty else { return nil }
+    if people.count <= max { return people.joined(separator: ", ") }
+    return people.prefix(max).joined(separator: ", ") + " and \(people.count - max) more"
 }
 
 func meetingWhen(_ d: Date, now: Date = Date()) -> String {
@@ -43,7 +55,8 @@ func clockOf(_ seconds: Double) -> String {
 }
 
 /// transcript.json (done) as Markdown: a title, one line of facts, then "**mm:ss You:** text" lines.
-func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: String? = nil) -> String? {
+func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: String? = nil, name: String? = nil,
+                        people: [String] = []) -> String? {
     guard o["state"] as? String == "done", let lines = o["lines"] as? [[String: Any]] else { return nil }
     let app = (o["app"] as? String).map { String($0.prefix(40)) } ?? "Call"
     let started = (o["started"] as? String).flatMap { iso.date(from: $0) }
@@ -53,7 +66,8 @@ func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: St
     if let w = workspace { facts.append("for \(w)") }
     if let t = ticket { facts.append("ticket \(t)") }
     let room = app == inPersonApp
-    var out = "# \(recordingTitle(app))\n\n\(facts.filter { !$0.isEmpty }.joined(separator: " · "))\n\n"
+    var out = "# \(name ?? recordingTitle(app))\n\n\(facts.filter { !$0.isEmpty }.joined(separator: " · "))\n\n"
+    if !people.isEmpty { out += "People invited: \(people.joined(separator: ", "))\n\n" }
     out += room ? "Recorded in person by orch Companion with this Mac's microphone, after you chose Record now.\n\n"
         : "Recorded by orch Companion after you said everyone agreed. You = your microphone, Others = the call.\n\n"
     for l in lines {
@@ -85,6 +99,7 @@ final class Meetings {
     let home: URL
     var names: () -> [String: String] = { [:] }  // wanted id -> workspace name
     var orchId: (String) -> String? = { _ in nil }  // workspace name -> orch's workspace id
+    var calendar: CalendarNames?  // set when the app runs; names meetings from the calendar (ORCH-3432)
     var onChange: (() -> Void)?
     private(set) var list: [Meeting] = []
     private var delivering = false
@@ -117,11 +132,18 @@ final class Meetings {
                 let ws = readPick(dir) ?? []
                 let choice = readTicketChoice(dir)
                 let done = readObject(dir.appendingPathComponent("delivered.json"), max: 4096)
+                // The calendar is looked at once per recording; a transcript not on a ticket yet is written again
+                // with the meeting's name and people.
+                if self.calendar?.look(dir, start: started, seconds: (info["seconds"] as? Double) ?? 0) == true,
+                   done == nil, (readObject(dir.appendingPathComponent("sent.json"), max: 4096)) == nil {
+                    try? FileManager.default.removeItem(at: dir.appendingPathComponent("transcript.md"))
+                }
+                let named = readMeetingName(dir)
                 let sent = readObject(dir.appendingPathComponent("sent.json"), max: 4096)
                 let state = t["state"] as? String ?? "none"
                 if state == "done", !FileManager.default.fileExists(atPath: dir.appendingPathComponent("transcript.md").path),
                    let md = transcriptMarkdown(t, workspace: ws.first.flatMap { names[$0] },
-                                               ticket: choice?.ticket) {
+                                               ticket: choice?.ticket, name: named.title, people: named.people) {
                     _ = writePrivate(dir, "transcript.md", Data(md.utf8))
                 }
                 out.append(Meeting(id: name, dir: dir, app: info["app"] as? String ?? "Call", started: started,
@@ -129,7 +151,7 @@ final class Meetings {
                                    workspaces: ws, ticket: (done?["ticket"] as? String) ?? choice?.ticket,
                                    newTicket: choice?.newTicket ?? false, delivered: done?["ticket"] as? String,
                                    problem: done?["problem"] as? String, remote: choice?.remote,
-                                   sentTo: sent?["to"] as? String))
+                                   sentTo: sent?["to"] as? String, name: named.title, people: named.people))
             }
             out.sort { $0.started > $1.started }
             DispatchQueue.main.async {
@@ -179,7 +201,7 @@ final class Meetings {
                 if ticket == nil {
                     let f = DateFormatter()
                     f.dateFormat = "d MMM yyyy HH:mm"
-                    let title = "\(recordingTitle(m.app)) \(f.string(from: m.started))"
+                    let title = "\(meetingTitle(m)) \(f.string(from: m.started))"
                     let a = runOrch(orch, ["new-ticket", ws, "--title", title, "--recording", m.id], timeout: 20)
                     ticket = a.json?["ok"] as? Bool == true ? a.json?["key"] as? String : nil
                     if ticket == nil { problem = (a.json?["message"] as? String) ?? "orch did not answer" }
@@ -225,7 +247,7 @@ final class TranscriptWindow: NSObject {
         window?.close()
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 560),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        w.title = "\(recordingTitle(m.app)) · \(meetingWhen(m.started))"
+        w.title = "\(meetingTitle(m)) · \(meetingWhen(m.started))"
         w.isReleasedWhenClosed = false
         w.sharingType = .none
         let text = NSTextView()
@@ -261,9 +283,9 @@ final class TranscriptWindow: NSObject {
 
     func waitingWords(_ m: Meeting) -> String {
         switch m.transcript {
-        case "failed": return "# \(recordingTitle(m.app))\n\nThe transcript could not be made. The recording is kept on this Mac."
-        case "none": return "# \(recordingTitle(m.app))\n\nNo transcript yet: no workspace with a transcription service got this call."
-        default: return "# \(recordingTitle(m.app))\n\nThe transcript is being made. It shows here when it is ready."
+        case "failed": return "# \(meetingTitle(m))\n\nThe transcript could not be made. The recording is kept on this Mac."
+        case "none": return "# \(meetingTitle(m))\n\nNo transcript yet: no workspace with a transcription service got this call."
+        default: return "# \(meetingTitle(m))\n\nThe transcript is being made. It shows here when it is ready."
         }
     }
 
@@ -277,7 +299,7 @@ final class TranscriptWindow: NSObject {
     @objc func saveCopy() {
         guard let m = meeting, let w = window else { return }
         let p = NSSavePanel()
-        p.nameFieldStringValue = "\(recordingTitle(m.app)) \(meetingWhen(m.started)).md".replacingOccurrences(of: ":", with: ".")
+        p.nameFieldStringValue = "\(meetingTitle(m)) \(meetingWhen(m.started)).md".replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "/", with: "-")
         p.message = "A folder that syncs (iCloud Drive, Dropbox) sends the copy off this Mac."
         p.beginSheetModal(for: w) { r in
             guard r == .OK, let u = p.url else { return }
@@ -314,6 +336,13 @@ func meetingsSelftest() -> Int {
         failed += 1; print("FAIL transcript markdown lacks \(want)")
     }
     if md.components(separatedBy: "You:**").count != 2 { failed += 1; print("FAIL an empty line is left out") }
+    let named = transcriptMarkdown(o, name: "Sprint review", people: ["Anna Muster", "Beat Keller"]) ?? ""
+    if !named.hasPrefix("# Sprint review\n") || !named.contains("People invited: Anna Muster, Beat Keller") {
+        failed += 1; print("FAIL the meeting's name and people head the transcript")
+    }
+    if peopleWords(["A", "B", "C", "D", "E", "F"]) != "A, B, C, D and 2 more" || peopleWords([]) != nil {
+        failed += 1; print("FAIL people line")
+    }
     if transcriptMarkdown(["state": "waiting", "lines": []]) != nil { failed += 1; print("FAIL only a done transcript") }
     if clockOf(3725) != "1:02:05" { failed += 1; print("FAIL clock") }
     print(failed == 0 ? "ok   transcripts become Markdown on this Mac" : "FAIL meetings")
