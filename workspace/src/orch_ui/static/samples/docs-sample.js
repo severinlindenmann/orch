@@ -2306,12 +2306,12 @@ window.DOCS_SAMPLE = {
     },
     {
      "who": "orch",
-     "text": "Bring it back brings the shared copy and who changed what here",
-     "detail": "The file here is backed up first."
+     "text": "Brings the shared copy and who changed what back here",
+     "detail": "When you or a helper ask for it. The file here is backed up first."
     },
     {
      "who": "you",
-     "text": "Stop sharing brings it back and closes every link",
+     "text": "You stop sharing: the shared copy comes back first, then every link closes",
      "end": true
     }
    ],
