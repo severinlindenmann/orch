@@ -148,18 +148,13 @@ private final class TranscriptText: NSTextView {
     var onLine: ((Double) -> Void)?
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        if let lm = layoutManager, let tc = textContainer, let ts = textStorage, ts.length > 0 {
-            let at = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
-            let glyph = lm.glyphIndex(for: at, in: tc)
-            let rect = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc)
-            let i = lm.characterIndexForGlyph(at: glyph)
-            if rect.insetBy(dx: -4, dy: -2).contains(at) || at.x < rect.minX,
-               i < ts.length, let secs = ts.attribute(.orchLineStart, at: i, effectiveRange: nil) as? Double,
-               selectedRange().length == 0 || event.clickCount == 1 {
-                onLine?(secs)
-            }
-        }
-        super.mouseDown(with: event)
+        super.mouseDown(with: event)  // returns on mouse up; a drag selects text and plays nothing
+        guard event.clickCount == 1, selectedRange().length == 0,
+              let lm = layoutManager, let tc = textContainer, let ts = textStorage, ts.length > 0 else { return }
+        let at = NSPoint(x: p.x - textContainerOrigin.x, y: p.y - textContainerOrigin.y)
+        var fraction: CGFloat = 0
+        let i = lm.characterIndex(for: at, in: tc, fractionOfDistanceBetweenInsertionPoints: &fraction)
+        if i < ts.length, let secs = ts.attribute(.orchLineStart, at: i, effectiveRange: nil) as? Double { onLine?(secs) }
     }
 }
 
@@ -521,7 +516,18 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         text.textStorage?.setAttributedString(rendered)
         if let first { text.scrollRangeToVisible(first) }
     }
-    func controlTextDidChange(_ obj: Notification) { reload(); updateText() }
+    /// Typing in Search filters the list from what is already read (transcript texts are kept while unchanged).
+    func controlTextDidChange(_ obj: Notification) {
+        let old = selected
+        rebuildEntries()
+        let shown = entries.compactMap { e -> String? in if case .meeting(let m, _) = e { return m.id }; return nil }
+        if !shown.contains(where: { $0 == selected }), let first = shown.first { selected = first }
+        if old != selected { stop() }
+        table.reloadData()
+        selectRow()
+        displaySelection(reset: false)
+        updateText()
+    }
 
     // MARK: playback: play, click a line to hear it, speed (feature 3)
 
@@ -626,7 +632,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         }
     }
 
-    fileprivate func searchFor(_ q: String) { search.stringValue = q; reload(); updateText() }
+    fileprivate func searchFor(_ q: String) { search.stringValue = q; controlTextDidChange(Notification(name: NSControl.textDidChangeNotification)) }
 
     /// Draws the window into a picture without showing it (--render-recordings): `select` picks a row, `query`
     /// fills the search.
