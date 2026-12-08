@@ -2350,3 +2350,17 @@ def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
         assert argv[argv.index("t_abcdef") :] == ["t_abcdef", "c1", *(["--"] if marker else []), text]
         ns = cli.build_parser().parse_args(argv)
         assert (ns.id, ns.check, ns.text) == ("t_abcdef", "c1", text)
+
+
+def test_settings_say_what_one_preparation_costs(tmp_path):
+    """ORCH-3411: the fair guess on a new workspace, this workspace's own middle cost after three preparations."""
+    from orch import prepare
+
+    from orch_dashboard.data import load_settings
+
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    assert load_settings(ws, None)["prepare_cost"] == "about $0.50"
+    for d in (0.25, 0.3, 0.9):
+        prepare.record_cost(ws, d)
+    assert load_settings(ws, None)["prepare_cost"] == "about $0.30"
