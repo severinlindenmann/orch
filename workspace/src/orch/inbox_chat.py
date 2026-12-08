@@ -20,7 +20,7 @@ import contextlib
 import hashlib
 from pathlib import Path
 
-from orch import inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch import history, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
 from orch.errors import Refused
 
 OPTIONS_MAX = 3  # tickets on the card
@@ -81,7 +81,7 @@ def _load(root: Path, tid: str | None, cache: dict) -> dict | None:
 def _decided(item: dict) -> bool:
     """A person already said where the item goes (a Move, Keep in Chat, a right/wrong on its guess)."""
     lines = [item, *(item.get("earlier") or [])]
-    if any(e.get("decision") == "place" and str(e.get("by", "")).startswith("human:") for e in lines):
+    if any(e.get("decision") == "place" and history.is_person_line(e) for e in lines):
         return True
     return (item.get("guess") or {}).get("right") is not None
 
@@ -135,7 +135,7 @@ def view(
     if t is not None and t.get("general"):
         t = None
     moved = len(item.get("earlier") or [])
-    by_you = str(item.get("by", "")).startswith("human:")
+    by_you = history.is_person_line(item)
     g = item.get("guess") or {}
     out: dict = {"id": item["id"], "where": _place(t), "moved": moved, "by_you": by_you}
     if t is not None:
