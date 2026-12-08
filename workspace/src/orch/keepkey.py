@@ -208,3 +208,40 @@ def store(root: Path, name: str, value: str, ticket: dict, who: str) -> dict:
         ) from None
     cli_secret.ticket_line(root, ticket["id"], name, True, who)
     return extra
+
+
+USES_LOOKED_AT = 500  # key uses of a ticket per page (record query's own most)
+PAGES_LOOKED_AT = 20  # at most this many pages; a key not seen in them shows as not used yet
+
+
+def last_uses(root: Path, ticket: str, names: list[str]) -> dict[str, str | None]:
+    """ORCH-3417: when each key kept for `ticket` was last handed to its helper: the newest key.use line of
+    the ticket's runs for that key (by its name or its profile's) that was not refused, or None (not used
+    yet).
+    Read with the record's own query (the long-running reader's memory, reads.record_query); a record that
+    cannot be read answers None for every key, never a guess."""
+    from orch import reads
+
+    out: dict[str, str | None] = dict.fromkeys(names)
+    after = None
+    for _ in range(PAGES_LOOKED_AT):  # newest first, page by page until every key has its newest use
+        argv = ["record", "query", "--ticket", ticket, "--kind", "key.use", "--limit", str(USES_LOOKED_AT)]
+        try:
+            page = reads.record_query(root, [*argv, *(["--after", after] if after else [])])
+        except Exception:  # noqa: BLE001 - shown as not used yet; Activity has every use that can be read
+            return out
+        rows = page.get("items") if isinstance(page, dict) else None
+        for e in rows if isinstance(rows, list) else []:
+            if not isinstance(e, dict):
+                continue
+            data = e.get("data") if isinstance(e.get("data"), dict) else {}
+            if data.get("refused") or not isinstance(e.get("at"), str):
+                continue
+            used = e.get("used") if isinstance(e.get("used"), dict) else {}
+            for name in (used.get("name"), data.get("profile")):
+                if isinstance(name, str) and name in out and out[name] is None:
+                    out[name] = e["at"]
+        after = page.get("next") if isinstance(page, dict) else None
+        if None not in out.values() or not isinstance(after, str):
+            break
+    return out

@@ -2580,8 +2580,10 @@ function ticketProperties(t, parent) {
 // ORCH-3022: the keys kept for this ticket (Keep it as a key on New ticket), names only. Remove takes a key away from
 // this ticket (its helper can no longer use it; the key itself stays stored); the toast's Undo keeps it again.
 function keysField(t) {
+  // ORCH-3417: whether the helper got it yet, from the run record (every use is in Activity)
+  const used = name => { const at = t.key_uses && t.key_uses[name]; return typeof at === 'string' && at ? 'Used ' + localStamp(at) : 'Not used yet'; };
   const row = name => h('div', {className:'row', 'data-key':'key-' + name + '-' + t.id},
-    h('span', {className:'chip outline'}, name), h('span', {className:'grow'}),
+    h('span', {className:'chip outline'}, name), h('span', {className:'meta', 'data-key':'key-used-' + name + '-' + t.id}, used(name)), h('span', {className:'grow'}),
     snapshot ? null : ticketButton('Remove', 'ghost xs', () => keyRemove(t, name), {'aria-label':'Remove the key ' + name, 'data-key':'key-remove-' + name + '-' + t.id}));
   return h('div', {className:'stack-sm', 'data-key':'keys-' + t.id}, ...t.keys.map(row),
     h('p', {className:'meta'}, (t.keys.length === 1 ? 'This ticket’s helper can use it' : 'This ticket’s helper can use them') + '; every use is listed in Activity.'));

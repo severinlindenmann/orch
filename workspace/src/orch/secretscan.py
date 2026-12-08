@@ -214,6 +214,77 @@ def is_markup(name: str | None) -> bool:
     return bool(name) and Path(str(name)).suffix.lower() in MARKUP_SUFFIXES
 
 
+# ORCH-3452: a style sheet's selectors read as `name: value` under the text rule: `.session-dock-b:focus`,
+# `.session-state>:not(.chip)`, `[data-key=device-link]` refused the master CSS (components.css, widgets.css).
+# In a style sheet (STYLE_SUFFIXES) the selector before each `{` is read as code (a secret name counts only
+# with a literal); every declaration (`--api-token: hunter2;`), comment and unfinished piece keeps the text
+# rule. Only the first window of a file is split, like a page's scripts (a later one may start inside a
+# comment).
+STYLE_SUFFIXES = frozenset(".css .scss .less".split())
+# a declaration in front of a `{` (a missing `;` before a nested rule): a space after `:`, a custom property
+# or SCSS/LESS variable with `:`, or a secret name standing first (not after `.`, `#`, `>`, `]`, ...) before
+# a `:`
+_DECL_IN_SELECTOR = re.compile(r":\s|(?:--|[$@])[\w-]+\s*+:")
+_INTERPOLATION = re.compile(r"\{[^{};\n]{0,200}+\}")  # SCSS `#{...}`: one line, no braces or `;`
+_BARE_NAME = re.compile(r"(?<![\w.#\]\)>+~*&:|-])([A-Za-z_][\w-]*+)\s*+:")
+
+
+def _declaration_like(piece: str) -> bool:
+    from orch import phone_view
+
+    return _DECL_IN_SELECTOR.search(piece) is not None or any(
+        phone_view.secret_name(m.group(1)) for m in _BARE_NAME.finditer(piece)
+    )
+
+
+def is_style(name: str | None) -> bool:
+    """Is a file, by its name, a style sheet whose selectors are read as code (STYLE_SUFFIXES)?"""
+    return bool(name) and Path(str(name)).suffix.lower() in STYLE_SUFFIXES
+
+
+def _style_spans(text: str) -> list[tuple[int, int]]:
+    """[start, end) of every selector of a style sheet: the text before a `{`, from the last `{`, `}` or `;`,
+    without its comments (`/* */`, and `//` to the line end as in SCSS and LESS, never `://`). A quote runs to
+    its quote or the line end. Text that never reaches a `{`, or reads like a declaration, is no selector."""
+    spans: list[tuple[int, int]] = []
+    pend: list[tuple[int, int]] = []
+    i, n, start = 0, len(text), 0
+    while i < n:
+        c = text[i]
+        if c == "/" and text.startswith(("/*", "//"), i) and (text[i + 1] == "*" or text[i - 1 : i] != ":"):
+            end = text.find("*/", i + 2) if text[i + 1] == "*" else text.find("\n", i)
+            end = n if end < 0 else end + (2 if text[i + 1] == "*" else 0)
+            if i > start:
+                pend.append((start, i))
+            i = start = end
+            continue
+        if c in "\"'":
+            j = i + 1
+            while j < n and text[j] not in (c, "\n"):
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+            continue
+        if c == "{" and text[i - 1 : i] == "#" and (m := _INTERPOLATION.match(text, i)) is not None:
+            i = m.end()  # SCSS `#{$x}`: no rule; it stays in the piece, read by _declaration_like
+            continue
+        if c == "{":
+            pend.append((start, i + 1))
+            # `--api-token: hunter2` with no `;` before a nested rule keeps the text rule (_declaration_like)
+            if not any(_declaration_like(text[a:b]) for a, b in pend):
+                spans += [(a, b) for a, b in pend if text[a:b].strip()]
+            pend, start = [], i + 1
+        elif c in "};":
+            pend, start = [], i + 1
+        i += 1
+    return spans
+
+
+def style_parts(lines: list[str]) -> dict[int, list[tuple[str, bool]]]:
+    """For each line (from 1) of a style sheet that holds a selector: its pieces in order, (text, is_code). A
+    selector is a code piece, a declaration or a comment is a text piece (_style_spans)."""
+    return _line_pieces(lines, _style_spans("\n".join(lines)))
+
+
 def _js_script(attrs: str) -> bool:
     """Do a script tag's attributes say its text is JavaScript run by the page (inline, no src)?"""
     seen: dict[str, str] = {}
@@ -241,9 +312,6 @@ def script_parts(lines: list[str]) -> dict[int, list[tuple[str, bool]]]:
     the tag, the tag itself and what is outside the script stay text pieces. A `<script` in a comment, a
     CDATA, the text of a raw text element (textarea, title, style, ...) or inside another tag starts none."""
     text = "\n".join(lines)
-    starts = [0]
-    for ln in lines:
-        starts.append(starts[-1] + len(ln) + 1)
     spans: list[tuple[int, int]] = []  # [start, end) of script code in text
     skip = [(m.start(), m.end()) for m in _NOT_SCRIPT.finditer(text)]  # comments, <textarea> text, ...
     pos = 0
@@ -262,7 +330,15 @@ def script_parts(lines: list[str]) -> dict[int, list[tuple[str, bool]]]:
         if _js_script(m.group(1)):
             spans.append((m.end(), close.start()))
         pos = close.end()
-    parts: dict[int, list[tuple[str, bool]]] = {}
+    return _line_pieces(lines, spans)
+
+
+def _line_pieces(lines: list[str], spans: list[tuple[int, int]]) -> dict[int, list[tuple[str, bool]]]:
+    """Cut the code spans ([start, end) of the joined text) into each line's pieces, (text, is_code)."""
+    starts = [0]
+    for ln in lines:
+        starts.append(starts[-1] + len(ln) + 1)
+    parts: dict[int, list[tuple[int, int]]] = {}
     for a, b in spans:
         first = bisect.bisect_right(starts, a) - 1
         last = bisect.bisect_right(starts, max(b - 1, a)) - 1
@@ -1229,6 +1305,7 @@ def find(
     shape: bool = False,
     test: bool = False,
     markup: bool = False,
+    style: bool = False,
 ) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
@@ -1244,7 +1321,9 @@ def find(
     With test=True (a test file, is_test) a password-named value of plain words with a test word in it is a
     test value (ORCH-2573). A web address whose password is a placeholder (`smtps://user:pass@host`) is none.
     With markup=True (a web page, is_markup) the text of an inline JavaScript <script> is read as code=True
-    reads it, the rest of the page as before (script_parts, ORCH-3206). Every other detector is unchanged."""
+    reads it, the rest of the page as before (script_parts, ORCH-3206). With style=True (a style sheet,
+    is_style) its selectors are read with code=True, its declarations and comments as before (style_parts,
+    ORCH-3452). Every other detector is unchanged."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -1289,11 +1368,11 @@ def find(
     if code and labels:
         for n in _comparison_lines(text, test) - flagged:
             found[(n, "secret-value")] = None
-    scripts = script_parts(lines) if markup and not code else {}
+    scripts = script_parts(lines) if markup and not code else style_parts(lines) if style and not code else {}
     for n, raw in enumerate(lines, 1):
         if n in flagged:
             continue
-        if n in scripts:  # a web page's script code is read as a code file's line (ORCH-3206)
+        if n in scripts:  # a page's script code or a style sheet's selector is read as code (ORCH-3206/3452)
             hit = any(line_hit(piece, as_code) for piece, as_code in scripts[n])
         else:
             hit = line_hit(raw, FENCED if n in fenced else code)
@@ -1562,7 +1641,12 @@ def _text_lines(view: str) -> str:
 
 
 def _scan_bytes(
-    data: bytes, root: Path | None, strict: bool = False, code: bool = False, markup: bool = False
+    data: bytes,
+    root: Path | None,
+    strict: bool = False,
+    code: bool = False,
+    markup: bool = False,
+    style: bool = False,
 ) -> list[dict]:
     """The hits of the first window and reading that has any, lines counted from the file's start."""
     from orch import pngpixels
@@ -1578,10 +1662,17 @@ def _scan_bytes(
                 if text_only:
                     found = find(text, root, strict=strict, labels=False) or find(_text_lines(text))
                 else:
-                    # a page's scripts only in the first window: a later one may start inside a comment
-                    first = markup and not start
+                    # a page's scripts and a sheet's selectors only in the first window: a later one may
+                    # start inside a comment
                     found = find(
-                        text, root, strict=strict, labels=labels, code=code, shape=True, markup=first
+                        text,
+                        root,
+                        strict=strict,
+                        labels=labels,
+                        code=code,
+                        shape=True,
+                        markup=markup and not start,
+                        style=style and not start,
                     )
                 if found:
                     line0 = blob.count(b"\n", 0, start)
@@ -1604,7 +1695,8 @@ def refuse_if_secret(
     read in every encoding (_views) with the full find() including the stored-key check. A picture's proven
     data runs are kept from the label rules only (passes). A zip, gzip or tar is scanned inside as well.
     strict: as in refuse_if_secret_in. name: the file's name; a file of program code (is_code) is read with
-    find(code=True), a web page (is_markup) with find(markup=True), only the file itself, never what is
+    find(code=True), a web page (is_markup) with find(markup=True), a style sheet (is_style) with
+    find(style=True), only the file itself, never what is
     unpacked from it. Every file is read with the
     value-shape rule (find(shape=True)). The refusal names the file and the line (ORCH-2511), never the
     value."""
@@ -1614,7 +1706,12 @@ def refuse_if_secret(
         for blob in _unpacked(data, [_UNPACK_LIMIT]):
             own = blob is data
             found = _scan_bytes(
-                blob, root, strict, code=is_code(name) and own, markup=is_markup(name) and own
+                blob,
+                root,
+                strict,
+                code=is_code(name) and own,
+                markup=is_markup(name) and own,
+                style=is_style(name) and own,
             )
             if found:
                 inside = not own
