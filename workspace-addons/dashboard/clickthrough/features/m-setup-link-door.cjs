@@ -1,7 +1,8 @@
 // A setup link (`orch login --setup`, ORCH-3035) opens the setup steps in a fresh browser, every time (ORCH-3307).
-// A browser that never signed in gets 401 on the page's first data calls; session.js then asks login.js for the
+// A browser that never signed in got 401 on the page's first data calls; session.js then asked login.js for the
 // login, which first asks the server which door to show (/signin/door). Meanwhile the setup link is checked
-// (/signin/link) and the setup steps open. The 6 Dec validation run behind an https proxy saw the token door open
+// (/signin/link) and the setup steps open. Since ORCH-3438 a browser that is not signed in gets the sign-in page alone
+// (no dashboard, so no data call at all): the login is asked here by hand, as a refused call would. The 6 Dec validation run behind an https proxy saw the token door open
 // over the setup steps when the setup steps opened while the login was still waiting for its door answer.
 // The page's first data calls keep their real speed here (a delay on them hid the bug in that run). Only the two
 // sign-in answers are held back (the setup link's until the refused calls asked for the login), so each order is
@@ -53,10 +54,12 @@ module.exports = {
           p.on('requestfinished', r => { if (new URL(r.url()).pathname === '/signin/door') doorAnswered(); });
         }
         await p.goto(new URL('/#setup=' + link, base).href);
+        // what a refused call does (session.js asks login.js for the login), while the setup link is still checked
+        if (order !== 'as it comes') { await p.evaluate(() => window.orchLogin.showLogin()); refusedAt = Date.now(); }
         await p.locator('[data-testid="setup-door"], [data-testid="login-door"]').first().waitFor({ timeout: 15000 });
-        await p.waitForTimeout(1500);  // every refused first call came back and the page answered it
-        must(reads.includes(401), `${order}: the page's first data calls were not refused, so the race was not tried`);
-        if (order !== 'as it comes') must(refusedAt && refusedAt < linkAt, `${order}: the setup link was answered before the page's first calls were refused, so the race was not tried`);
+        await p.waitForTimeout(1500);  // every call came back and the page answered it
+        must(!reads.length, `${order}: the sign-in page read data: ${reads.join(', ')}`);  // ORCH-3438
+        if (order !== 'as it comes') must(refusedAt && refusedAt < linkAt, `${order}: the setup link was answered before the login was asked, so the race was not tried`);
         must(!(await p.locator('[data-testid="login-door"]').count()), `${order}: the sign-in card opened over the setup steps`);
         const door = p.locator('[data-testid="setup-door"]');
         must(await door.count() === 1, `${order}: the setup steps are not shown`);
