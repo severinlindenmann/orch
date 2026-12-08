@@ -664,6 +664,8 @@ test('Settings: "Prepare tickets when I save" is on by default and saves at once
   assert.equal(sw.attrs['aria-label'], 'Prepare tickets when I save'); assert.equal(sw.attrs['aria-checked'], true);
   assert.equal(sw.attrs['data-action'], 'prepare-set');
   assert.match(text(card), /It does no work until you press Start\. At most 30 tickets a day\./);
+  assert.doesNotMatch(text(card), /costs/, 'an older core without a cost: no cost line');
+  assert.match(text(c.prepareCard({prepare_daily_limit:30, prepare_cost:'about $0.50'})), /At most 30 tickets a day\. Each one costs about \$0\.50\./, 'ORCH-3411: the cost next to the switch');
   await c.prepareSwitch();
   assert.deepEqual(calls, [JSON.stringify(['prepare.set', {on:false}])]);
   c.state.settings.prepare_on_save = false;
