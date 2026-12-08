@@ -66,7 +66,7 @@ def test_rfc6238_vector():
     assert signin.code_at(secret, 1111111109 // 30) == "081804"
 
 
-def test_first_person_sets_up_and_signs_in_with_both_steps(tws):
+def test_first_person_sets_up_and_signs_in_with_both_steps(tws, monkeypatch):
     p, key, codes = _set_up(tws)
     assert p["name"] == "Anna" and p["admin"] and p["owner"] and len(codes) == 10
     assert signin.has_people(tws)
@@ -76,11 +76,13 @@ def test_first_person_sets_up_and_signs_in_with_both_steps(tws):
     signin.reset_memory()
     got = _sign_in(tws, key=key, offset=1)
     assert got["person"]["id"] == p["id"] and not got["recovered"]
+    now = int(time.time())
+    monkeypatch.setattr(dashlogin, "_now", lambda: now)  # one clock for the code and the check (release 71)
     s = dashlogin.open_password_session(tws, p["id"], "Firefox on Linux")
     rows = dashlogin.list_sessions(tws)
     assert rows[0]["door"] == "password" and rows[0]["person"] == p["id"]
     # the session lasts 30 days from its last use (Login 1's record)
-    assert s["expires"] - int(time.time()) == dashlogin.IDLE_DAYS * 86400
+    assert s["expires"] - now == dashlogin.IDLE_DAYS * 86400
     cookie = {"Cookie": f"{dashlogin.cookie_name(tws)}={s['cookie']}", "X-Orch-Page": s["page"]}
     assert dashlogin.from_headers(tws, cookie)["sid"] == s["sid"]
 

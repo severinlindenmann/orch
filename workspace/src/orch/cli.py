@@ -471,7 +471,6 @@ def visible(root: Path, t: dict) -> dict:
 
 _PLACEHOLDERS = {"share", "chat", "private"}  # hidden until built
 ADVANCED_TOP = {
-    "update",
     "wait",
     "log",
     "answer",

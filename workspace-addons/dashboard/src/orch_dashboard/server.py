@@ -2302,9 +2302,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except actions.Unavailable as e:
             return self._send(503, str(e).encode(), "text/plain; charset=utf-8")
         if code != 200:
-            hdr = None
-            if extra and "revision" in extra:
-                hdr = {"X-Revision": str(extra["revision"])}
+            hdr = {"X-Revision": str(extra["revision"])} if extra and "revision" in extra else None
+            if extra and isinstance(
+                extra.get("held"), dict
+            ):  # ORCH-3412: a refused start the page can take over
+                hdr = {"X-Orch-Held": json.dumps(extra["held"], ensure_ascii=True)}
             elif extra and extra.get(
                 "keep_key"
             ):  # Keep it as a key (ORCH-3022): the name offered, never a value
@@ -2374,6 +2376,12 @@ def act_reply(body: dict, extra) -> dict:
         reply["renew_result"] = renew
     if body.get("op") == "chat.send_ws" and isinstance(extra, dict):
         reply["chat_dm_result"] = extra
+    if (
+        body.get("op") == "run.start"
+        and isinstance(extra, dict)
+        and isinstance(extra.get("holder_ended"), str)
+    ):
+        reply["holder_ended"] = extra["holder_ended"][:300]  # ORCH-3412: the earlier outside session ended
     if body.get("op") == "workspace.propose" and isinstance(extra, dict):
         # a proposal only, shown in the edit fields; the page saves it with workspace.set after the person's Save
         tags = extra.get("tags") if isinstance(extra.get("tags"), list) else []

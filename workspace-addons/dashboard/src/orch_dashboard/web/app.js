@@ -908,7 +908,7 @@ async function act(op, args, opts = {}) {
       if (res.status !== 200) {
         const text = window.DashHelpers.answerText(res.status, await res.text()); queued = op === 'run.start' && /waits in line/i.test(text);
         const keepKey = res.headers?.get?.('X-Orch-Keep-Key') || '';  // ORCH-3022: the name Keep it as a key offers
-        return {ok:false, status:res.status, text, queued, ...(keepKey ? {keepKey} : {})};
+        return {ok:false, status:res.status, text, queued, ...heldOf(op, res), ...(keepKey ? {keepKey} : {})};
       }
       next = await actAnswer(await res.json());
     } catch (err) {
@@ -938,6 +938,12 @@ async function act(op, args, opts = {}) {
       render();
     }
   }
+}
+// ORCH-3412: a start refused because another session holds the ticket says who and how quiet it is (X-Orch-Held), so the
+// Start button can offer Take over instead of a Try again that is refused the same way.
+function heldOf(op, res) {
+  if (op !== 'run.start') return {};
+  try { const h = JSON.parse(res.headers?.get?.('X-Orch-Held') || 'null'); return h && typeof h === 'object' ? {held:h} : {}; } catch (_) { return {}; }
 }
 // Every click carries an id made here (ORCH-580). The server runs an id once: a repeat (a retry, a double click)
 // gets the first result. When the answer is lost on the way, the page asks the server whether the click went

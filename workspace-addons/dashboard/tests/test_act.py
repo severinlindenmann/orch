@@ -451,6 +451,32 @@ def test_refusal_comes_back_as_plain_text(act_server, act_orch):
     assert code == 422 and text == "Nope, not allowed."
 
 
+def test_a_start_held_by_another_session_hands_the_page_take_over_facts(act_server, act_orch):
+    """ORCH-3412: the 422 keeps its plain words and adds X-Orch-Held, so the page offers Take over; Take over
+    is the same op with take_over, which becomes --take-over."""
+    (act_orch.parent / "mode.txt").write_text("held")
+    code, text, hdr = post(act_server, {"op": "run.start", "args": {"ticket": "t_abcdef"}})
+    assert code == 422 and text.startswith("No helper started: agent:claude works on this ticket")
+    held = json.loads(hdr["X-Orch-Held"])
+    assert held == {"by": "agent:claude", "at": 1765136760.0, "quiet_minutes": 85, "quiet": True}
+    assert "X-Revision" not in hdr
+    (act_orch.parent / "mode.txt").write_text("refuse")  # any other refusal: no held facts
+    code, _, hdr = post(act_server, {"op": "run.start", "args": {"ticket": "t_abcdef"}})
+    assert code == 422 and "X-Orch-Held" not in hdr
+    (act_orch.parent / "mode.txt").write_text("ok")
+    code, _, _ = post(act_server, {"op": "run.start", "args": {"ticket": "t_abcdef", "take_over": True}})
+    assert code == 200 and acts(act_orch)[-1][:4] == ["run", "start", "t_abcdef", "--take-over"]
+
+
+def test_a_start_after_the_holding_session_ended_tells_the_page(act_server, act_orch):
+    (act_orch.parent / "mode.txt").write_text("ended")
+    code, text, _ = post(act_server, {"op": "run.start", "args": {"ticket": "t_abcdef"}})
+    assert code == 200
+    assert json.loads(text)["holder_ended"].startswith(
+        "The earlier session of agent:claude on this ticket has ended"
+    )
+
+
 def test_every_click_leaves_one_act_event_in_the_debug_log(act_server, act_orch, monkeypatch):
     """ORCH-341: a click that left the ticket where it was must show in a problem report: op, ticket and the
     answer's status (no arguments)."""

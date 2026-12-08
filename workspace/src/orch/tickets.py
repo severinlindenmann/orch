@@ -29,7 +29,7 @@ from orch.text import clean_untrusted
 STATUSES = ("open", "active", "waiting", "ready", "review", "done", "dropped")
 STATUS_WORDS = {
     "open": "Backlog",
-    "ready": "Ready",
+    "ready": "To do",
     "active": "Working",
     "waiting": "Waiting",
     "review": "Review",
