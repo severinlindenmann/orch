@@ -3164,6 +3164,9 @@ def _source_sha() -> str | None:
     return None
 
 
+ORCH_RELEASE_TAG_RE = re.compile(r"v?\d")
+
+
 def _release_title() -> str | None:
     from orch.services import _printable
 
@@ -3173,6 +3176,10 @@ def _release_title() -> str | None:
             from orch import ghlook
 
             release = ghlook.api_json(f"{api}/releases/latest", timeout=5)
+            # The repo also releases the Companion, relay and publish (companion-v0.1.2 ...); GitHub's
+            # "latest" can be one of those. Only orch's own version tag (v1.2.3 / 1.2.3) names this update.
+            if not ORCH_RELEASE_TAG_RE.match(str(release.get("tag_name") or "")):
+                return None
             title = release.get("name") or release.get("body")
             if isinstance(title, str) and title.strip():
                 return _printable(title.strip().splitlines()[0])[:100] or None
