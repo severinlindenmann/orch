@@ -285,7 +285,7 @@ def test_png_differs_by_revision(tmp_path):
 
 
 LATIN = "äöüÄÖÜßéèêàçñøåæœÉÈÇÑØÅ€–…·"
-MISSING = ""  # a private-use sign no font draws: it shows the font's empty box
+MISSING = ""  # a private-use character no font draws: it shows the font's empty box
 
 
 @pytest.mark.parametrize("bold", [False, True], ids=["regular", "bold"])

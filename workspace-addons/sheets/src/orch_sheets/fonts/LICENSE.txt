@@ -1,5 +1,5 @@
 DejaVu Sans and DejaVu Sans Bold, version 2.35 (https://dejavu-fonts.github.io/),
-cut down to Latin letters (Latin-1, Latin Extended-A) and common signs so the chart picture
+cut down to Latin letters (Latin-1, Latin Extended-A) and common symbols so the chart picture
 (chart.py to_png) draws umlauts and accents the same on every system. License of the fonts:
 
 Fonts are (c) Bitstream (see below). DejaVu changes are in public domain. Glyphs imported from Arev fonts are (c) Tavmjung Bah (see below)
