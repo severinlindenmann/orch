@@ -172,7 +172,8 @@
   function linkText(text) {
     const out = document.createDocumentFragment();
     const source = String(text ?? '');
-    const re = /https?:\/\/[^\s<>"'`]+/gi;
+    // a key mark the core put in place of a password (`?token=[key shop-hook]`, ORCH-3417) is part of the link
+    const re = /https?:\/\/(?:\[key [a-z][a-z0-9-]{0,31}\]|[^\s<>"'`])+/gi;
     let last = 0, m;
     while ((m = re.exec(source))) {
       let value = m[0].replace(/[.,;:!?]+$/, '');

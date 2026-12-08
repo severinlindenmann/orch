@@ -208,3 +208,33 @@ def store(root: Path, name: str, value: str, ticket: dict, who: str) -> dict:
         ) from None
     cli_secret.ticket_line(root, ticket["id"], name, True, who)
     return extra
+
+
+USES_LOOKED_AT = 500  # the newest key uses of a ticket looked at (record query's own most)
+
+
+def last_uses(root: Path, ticket: str, names: list[str]) -> dict[str, str | None]:
+    """ORCH-3417: when each key kept for `ticket` was last handed to its helper: the newest key.use line of
+    the ticket's runs for that key (by its name or its profile's) that was not refused, or None (not used
+    yet).
+    Read with the record's own query (the long-running reader's memory, reads.record_query); a record that
+    cannot be read answers None for every key, never a guess."""
+    from orch import reads
+
+    out: dict[str, str | None] = dict.fromkeys(names)
+    try:
+        rows = reads.record_query(
+            root,
+            ["record", "query", "--ticket", ticket, "--kind", "key.use", "--limit", str(USES_LOOKED_AT)],
+        ).get("items")
+    except Exception:  # noqa: BLE001 - shown as not used yet; Activity has every use that can be read
+        return out
+    for e in rows if isinstance(rows, list) else []:  # newest first
+        data = e.get("data") if isinstance(e.get("data"), dict) else {}
+        if data.get("refused") or not isinstance(e.get("at"), str):
+            continue
+        used = e.get("used") if isinstance(e.get("used"), dict) else {}
+        for name in {used.get("name"), data.get("profile")}:
+            if name in out and out[name] is None:
+                out[name] = e["at"]
+    return out

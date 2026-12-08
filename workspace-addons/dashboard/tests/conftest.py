@@ -157,6 +157,9 @@ d = pathlib.Path(__file__).parent
 a = sys.argv[1:]
 with open(d / "calls.jsonl", "a") as f:
     f.write(json.dumps(a) + "\\n")
+if "--texts-stdin" in a:  # ORCH-3417: a new ticket's texts come on stdin
+    with open(d / "stdin.jsonl", "a") as f:
+        f.write(json.dumps(json.loads(sys.stdin.read())) + "\\n")
 if a[:2] in (["addon", "list"], ["run", "status"]) or a[:1] in (["needs"], ["status"], ["agents"], ["ticket"]) and a[1:2] == ["list"]:
     sys.exit(2)
 mode = (d / "mode.txt").read_text().strip()
