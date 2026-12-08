@@ -65,6 +65,16 @@ final class AppModel {
     private(set) var noticeTick = 0
     private(set) var sendTick = 0
     private(set) var errorTick = 0
+    /// Haptics (ORCH-3434), played by RootView: a light tap when a choice is taken or taken back, success when the relay
+    /// has an answer or a decision, a warning when it refused one.
+    private(set) var tapTick = 0
+    private(set) var doneTick = 0
+    private(set) var failTick = 0
+    func hapticTap() { tapTick &+= 1 }
+    func hapticDone() { doneTick &+= 1 }
+    func hapticFail() { failTick &+= 1 }
+    /// The lists are checked in the back after an answer; the card never waits for it (one at a time).
+    @ObservationIgnored var reconcileTask: Task<Void, Never>?
     var message: String?            // plain error / info line
     /// Transport health, separate from `message`: only a network failure marks the link down; a failed action does not.
     private(set) var transportDown = false
@@ -456,7 +466,7 @@ final class AppModel {
     /// Tap = start the undo window; the answer is sent when it ends.
     func chooseAnswer(_ q: Question, _ option: String, discard: Bool = false) {
         guard answers[q.id] == nil, pendingAnswers[q.id] == nil else { return }
-        pendingAnswers[q.id] = option; pendingAnswerAt[q.id] = Date()
+        pendingAnswers[q.id] = option; pendingAnswerAt[q.id] = Date(); hapticTap()
         undoTimers[q.id] = Task { [undoDelay] in
             try? await Task.sleep(for: undoDelay)
             guard !Task.isCancelled else { return }
@@ -466,8 +476,9 @@ final class AppModel {
         }
     }
     func undoAnswer(_ q: Question) {
-        guard !sendingAnswers.contains(q.id) else { return }
+        guard !sendingAnswers.contains(q.id), pendingAnswers[q.id] != nil else { return }
         undoTimers[q.id]?.cancel(); undoTimers[q.id] = nil; pendingAnswers[q.id] = nil; pendingAnswerAt[q.id] = nil
+        hapticTap()
     }
     /// The "Got it" line the workspace sent for a text of this phone.
     func ack(for messageId: String) -> TicketUpdate? { updates.first { $0.replyTo == messageId && $0.kind == "ack" } }
@@ -847,7 +858,17 @@ final class AppModel {
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
         await handle(events)
-        if events.contains(where: { if case .answered = $0 { true } else { false } }) { await refresh() }
+        // ORCH-3434: the card shows Sent now; the lists are checked in the back (a full refresh took seconds with many workspaces)
+        if events.contains(where: { if case .answered = $0 { true } else { false } }) { reconcileSoon() }
+    }
+
+    /// One quiet refresh in the back after the relay took an answer; a second call while one runs adds nothing.
+    func reconcileSoon() {
+        guard reconcileTask == nil else { return }
+        reconcileTask = Task { [weak self] in
+            await self?.refresh(retry: false, quiet: true)
+            self?.reconcileTask = nil
+        }
     }
 
     // MARK: Review stack (P4)
@@ -913,7 +934,7 @@ final class AppModel {
             case .answered(_, let qid, let opt):
                 answerSentAt[qid] = Date()
                 let shown = questions.first { $0.id == qid }.map { QuestionCardRules.label($0, opt) } ?? opt
-                answers[qid] = opt; answerTick += 1; announcement = "Answer sent: \(shown)"
+                answers[qid] = opt; answerTick += 1; announcement = "Answer sent: \(shown)"; hapticDone()
             case .answerTaken(_, let qid, let text):
                 // Only the answer value is kept; "" = answered elsewhere, value unknown (the card then shows no chip).
                 answers[qid] = Outbox.takenAnswer(from: text) ?? ""; markAnsweredElsewhere(qid); message = nil
@@ -925,7 +946,7 @@ final class AppModel {
             case .failed(let cid, let status, _):
                 // ORCH-1942: never the relay's own text; the bubble keeps the sentence after this goes.
                 let item = outbox.item(clientId: cid)
-                if item?.kind == .answer { message = NotSentNote.answer; announcement = NotSentNote.answer }
+                if item?.kind == .answer { message = NotSentNote.answer; announcement = NotSentNote.answer; hapticFail() }
                 else {
                     message = NotSentNote.banner(workspace: item.flatMap { workspace($0.workspace) }.map { displayName($0.name) })
                     announcement = NotSentNote.spoken(NotSentNote.text(status: status))
@@ -1335,7 +1356,7 @@ final class AppModel {
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
-        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; sendingAnswers = []
+        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
