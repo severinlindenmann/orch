@@ -89,13 +89,20 @@ func pieceLines(_ json: Data, offset: Double, seconds: Double, who: String) -> (
     for s in segs {
         guard let s = s as? [String: Any], let a = (s["start"] as? NSNumber)?.doubleValue,
               let e = (s["end"] as? NSNumber)?.doubleValue, let t = s["text"] as? String,
-              a.isFinite, e.isFinite, a >= 0, e >= a, e <= seconds + 5 else { return nil }
+              a.isFinite, e.isFinite, a >= 0, e >= a else { return nil }
         let text = String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         if text.isEmpty { continue }
-        // up to 5 s past the piece's end (rounding in the service) is moved onto its end
+        // A time past the piece's end is moved onto its end (ORCH-3432): whisper stamps the last words of a short
+        // piece up to the end of its 30 s window. Refusing them made a long call fail three times the same way.
         out.append(Line(start: offset + min(a, seconds), end: offset + min(e, seconds), who: who, text: text))
     }
     return ((obj["language"] as? String).map { String($0.prefix(16)) } ?? "", out)
+}
+
+/// The line a failed transcript shows: why, and that Try again in Recordings starts it over (pure, --selftest).
+func failedWords(_ why: String?) -> String {
+    guard let w = why, !w.isEmpty else { return "The transcript could not be made. The recording is kept." }
+    return "The transcript could not be made: \(w). The recording is kept; Try again in Recordings."
 }
 
 /// Both tracks into one transcript: by start time, me first on a tie.
@@ -215,6 +222,7 @@ struct Piece: Codable {
     var done = false
     var empty = false
     var fails = 0
+    var why: String?  // the last failure, in plain words (ORCH-3432)
 }
 
 struct Journal: Codable {
@@ -453,7 +461,7 @@ final class Transcriber {
             case .failed:
                 if j.pieces[i].fails >= maxPieceFails {
                     j.state = "failed"; j.nextTry = nil
-                    j.problem = "The transcript could not be made. The recording is kept."
+                    j.problem = failedWords(j.pieces[i].why)
                     save(dir, j); publish(dir, id: id, j: j, info: info); return j.problem
                 }
                 return down(dir, id, &j, info, words: "Transcript waits: a part could not be transcribed.", asked: nil)
@@ -526,32 +534,42 @@ final class Transcriber {
             p.job = nil; keys.remove(kid)
         }
         if p.job == nil {
-            guard let rkey = keys.get(id), let pcm = audio(dir, key: rkey, p) else { p.fails = maxPieceFails; return .failed }
+            guard let rkey = keys.get(id), let pcm = audio(dir, key: rkey, p) else {
+                p.fails = maxPieceFails; p.why = "a part of the recording cannot be read"; return .failed
+            }
             if !pcm.contains(where: { $0 != 0 }) {  // nothing but silence (gaps): no job needed
                 p.done = true; p.empty = true; return .next
             }
             let jk = SymmetricKey(size: .bits256)
             guard keys.put(kid, jk), let blob = try? opf1Seal(name: "\(p.track)-\(p.n + 1).wav", type: "audio/wav",
                                                                 file: wav(pcm), key: jk)
-            else { p.fails += 1; return .failed }
+            else { p.fails += 1; p.why = "it could not be prepared for sending"; return .failed }
             let k64 = jk.withUnsafeBytes { b64url(Data($0)) }
             switch call(svc, "POST", "/v1/jobs", body: blob, headers: ["X-Orch-Job-Key": k64], timeout: 600) {
             case .unreachable: keys.remove(kid); return .down(busy: false, asked: nil)
             case .ok(let code, let body, let h):
                 switch code {
                 case 202:
-                    guard let jid = jsonOf(body)["id"] as? String, !jid.isEmpty, jid.count < 128 else { p.fails += 1; return .failed }
+                    guard let jid = jsonOf(body)["id"] as? String, !jid.isEmpty, jid.count < 128 else {
+                        p.fails += 1; p.why = "the transcription service gave an odd answer"; return .failed
+                    }
                     p.job = jid; p.service = svc.tag
                     j.pieces[i] = p
                     save(dir, j)  // the job id is on disk before anything else can stop us
                 case 401: keys.remove(kid); return .refused
                 case 429, 503: keys.remove(kid); return .down(busy: true, asked: retryAfter(h))
                 case 500...599: keys.remove(kid); return .down(busy: false, asked: retryAfter(h))
-                default: keys.remove(kid); p.fails += 1; return .failed  // 413, 415, 422: this audio, not the service
+                default:  // 413, 415, 422: this audio, not the service
+                    keys.remove(kid); p.fails += 1
+                    p.why = code == 413 ? "the transcription service refused a part as too large"
+                        : "the transcription service refused a part (\(code))"
+                    return .failed
                 }
             }
         }
-        guard let jid = p.job, let jk = keys.get(kid) else { p.job = nil; p.fails += 1; return .failed }
+        guard let jid = p.job, let jk = keys.get(kid) else {
+            p.job = nil; p.fails += 1; p.why = "a part's key went missing"; return .failed
+        }
         let path = jobPath(jid)
         let began = Date()
         while true {
@@ -559,8 +577,10 @@ final class Transcriber {
             case .unreachable: return .down(busy: false, asked: nil)
             case .ok(let code, let body, let h):
                 if let step = classify(code, h) { return step }
-                if code == 404 { p.job = nil; keys.remove(kid); p.fails += 1; return .failed }  // expired or gone
-                guard code == 200 else { p.fails += 1; return .failed }
+                if code == 404 {  // expired or gone
+                    p.job = nil; keys.remove(kid); p.fails += 1; p.why = "the transcription service lost a part"; return .failed
+                }
+                guard code == 200 else { p.fails += 1; p.why = "the transcription service answered \(code)"; return .failed }
                 switch jsonOf(body)["status"] as? String ?? "" {
                 case "done":
                     switch fetch(svc, path, jk: jk, p) {
@@ -580,11 +600,14 @@ final class Transcriber {
                         return step
                     case .bad:  // not in the agreed form: this piece again
                         p.job = nil; keys.remove(kid); p.fails += 1
+                        p.why = "the transcription service's text could not be read"
                         forget(svc, jid, &j)
                         return .failed
                     }
                 case "failed":
                     p.job = nil; keys.remove(kid); p.fails += 1
+                    p.why = (jsonOf(body)["error"] as? String) == "too_large" ? "a part was too long for the transcription service"
+                        : "the transcription service could not transcribe a part"
                     forget(svc, jid, &j)
                     return .failed
                 case "needs_key":
@@ -593,7 +616,10 @@ final class Transcriber {
                     case .unreachable: return .down(busy: false, asked: nil)
                     case .ok(let c, _, let h):
                         if let step = classify(c, h) { return step }
-                        if c == 404 || c == 422 { p.job = nil; keys.remove(kid); p.fails += 1; return .failed }
+                        if c == 404 || c == 422 {
+                            p.job = nil; keys.remove(kid); p.fails += 1; p.why = "the transcription service lost a part's key"
+                            return .failed
+                        }
                     }
                 default: break  // waiting, running
                 }
@@ -647,10 +673,15 @@ func transcribeSelftest() -> Int {
     check(got?.0 == "de" && got?.1.count == 1 && got?.1.first?.start == 1801.5 && got?.1.first?.text == "Hallo",
           "piece times move to the recording's timeline")
     check(pieceLines(Data(#"{"segments":[{"start":5,"end":4,"text":"x"}]}"#.utf8), offset: 0, seconds: 10, who: "me") == nil
-          && pieceLines(Data(#"{"segments":[{"start":0,"end":99,"text":"x"}]}"#.utf8), offset: 0, seconds: 10, who: "me") == nil,
-          "reversed or out-of-piece times are refused")
+          && pieceLines(Data(#"{"segments":[{"start":-1,"end":4,"text":"x"}]}"#.utf8), offset: 0, seconds: 10, who: "me") == nil,
+          "reversed or negative times are refused")
     let over = pieceLines(Data(#"{"segments":[{"start":12,"end":13,"text":"x"}]}"#.utf8), offset: 0, seconds: 10, who: "me")
     check(over?.1.first.map { $0.start == 10 && $0.end == 10 } == true, "a little past the piece end moves onto its end")
+    let window = pieceLines(Data(#"{"segments":[{"start":1500,"end":1510,"text":"a"},{"start":1555,"end":1590,"text":"Danke."}]}"#.utf8),
+                            offset: 1800, seconds: 1560.4, who: "others")
+    check(window?.1.count == 2 && window?.1.last?.end == 3360.4, "whisper's 30 s window past the piece end is kept, on its end")
+    check(failedWords(nil).hasSuffix("The recording is kept.") && failedWords("the service lost a part").contains("lost a part"),
+          "a failed transcript says why")
     let m = merged([Line(start: 2, end: 3, who: "others", text: "b"), Line(start: 2, end: 3, who: "me", text: "a"),
                     Line(start: 1, end: 2, who: "others", text: "c")])
     check(m.map(\.text) == ["c", "a", "b"], "both tracks by time, me first on a tie")
