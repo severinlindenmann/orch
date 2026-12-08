@@ -9,6 +9,8 @@ from test_addons_upgrade import _write_registry, github  # noqa: F401
 
 from orch import addons, services
 
+_REAL_RELEASE_TITLE = addons._release_title  # the fixture "source" replaces it
+
 
 def _strip(out):
     """Every command ends with a Next: line (R2.7); these tests are about what update says before it."""
@@ -68,6 +70,23 @@ def test_release_title(proj, run, source):  # noqa: F811
     assert code == 0, err
     assert out.splitlines()[-1] == "Fixes the sign button"
     assert out.count("Fixes the sign button") == 1
+
+
+def test_update_never_shows_a_companion_release_title(proj, run, source, monkeypatch):  # noqa: F811
+    # ORCH-3426: GitHub's latest release of the orch repo is a Companion build
+    from orch import ghlook
+
+    monkeypatch.setattr(addons, "_release_title", _REAL_RELEASE_TITLE)
+    monkeypatch.setattr(
+        ghlook,
+        "api_json",
+        lambda url, timeout=5: {"tag_name": "companion-v0.1.2", "name": "orch Companion 0.1.2"},
+    )
+    code, out, err = run("update")
+    out = _strip(out)
+    assert code == 0, err
+    assert out.startswith("Updating orch 0.9.3")
+    assert "Companion" not in out
 
 
 def test_unchanged_with_nothing_running_prints_only_up_to_date(proj, run, source, monkeypatch):  # noqa: F811
@@ -277,10 +296,16 @@ def test_missing_sha(proj, run, source, old_sha, new_sha, suffix):  # noqa: F811
 @pytest.mark.parametrize(
     "release,expected",
     [
-        ({"name": "Fixes the sign button\nMore details"}, "Fixes the sign button"),
-        ({"name": "", "body": "First line\nSecond line"}, "First line"),
-        ({"name": "x" * 120 + "\x00"}, "x" * 100),
+        ({"tag_name": "v0.9.4", "name": "Fixes the sign button\nMore details"}, "Fixes the sign button"),
+        ({"tag_name": "0.9.4", "name": "", "body": "First line\nSecond line"}, "First line"),
+        ({"tag_name": "v1.0.0", "name": "x" * 120 + "\x00"}, "x" * 100),
         ({}, None),
+        # ORCH-3426: GitHub's latest release of the repo can be another product's: never its title
+        ({"tag_name": "companion-v0.1.2", "name": "orch Companion 0.1.2"}, None),
+        ({"tag_name": "relay-v0.2.0", "name": "orch relay 0.2.0"}, None),
+        ({"tag_name": "publish-v0.2.0", "name": "orch publish 0.2.0"}, None),
+        ({"tag_name": "companion-latest", "name": "orch Companion"}, None),
+        ({"name": "No tag at all"}, None),
     ],
 )
 def test_release_metadata(github, monkeypatch, release, expected):  # noqa: F811
@@ -366,7 +391,9 @@ def test_title_strips_c1_and_bidi(github, monkeypatch):  # noqa: F811
 
     name = "Fix\x9b2J \u202eevil\u2066 ok"
     monkeypatch.setattr(
-        urllib.request, "urlopen", lambda url, timeout: io.BytesIO(json.dumps({"name": name}).encode())
+        urllib.request,
+        "urlopen",
+        lambda url, timeout: io.BytesIO(json.dumps({"tag_name": "v1.0.0", "name": name}).encode()),
     )
     assert addons._release_title() == "Fix2J evil ok"
 
