@@ -247,15 +247,15 @@ def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str) -> s
     q = _request_q(old, mid)
     if q is None or q.get("answer") is not None or old.get("status") in tickets.CLOSED:
         return ""
-    tickets.discard(root, old["id"], q["id"], by, VIA)
 
-    def drop(tk):
-        tk.setdefault("ext", {}).setdefault("relay", {})["moved_off"] = q["id"]  # Undo knows it by this
+    def drop(tk):  # first: the marker lets Undo find it even if the discard below fails
+        tk.setdefault("ext", {}).setdefault("relay", {})["moved_off"] = q["id"]
         if tk["status"] not in tickets.CLOSED:
             tk["status"], tk["waiting_on"] = "dropped", None
         tickets.add_history(tk, by, f"Dropped: {MOVED_OFF}{to_words}. Undo brings it back.")
 
     tickets.apply_op(root, old["id"], drop, by=by)
+    tickets.discard(root, old["id"], q["id"], by, VIA)
     return q["id"]
 
 
@@ -266,17 +266,10 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str) -> str:
 
     q = _request_q(t, mid)
     r = (t.get("ext") or {}).get("relay") or {}
-    if q is None or r.get("moved_off") != q["id"] or not q.get("taken_back"):
-        return ""
-    if not tickets.reopen_question(root, t["id"], q["id"], by, f"Undo: {q['id']} is open again"):
+    if q is None or r.get("moved_off") != q["id"]:
         return ""
 
-    def unmark(tk):
-        ((tk.get("ext") or {}).get("relay") or {}).pop("moved_off", None)
-
-    tickets.apply_op(root, t["id"], unmark, by=by)
-
-    def hold(data):
+    def hold(data):  # first: a held pickup on a question still settled is dropped again, never started
         rec = data.get(mid)
         if not isinstance(rec, dict):
             rec = data[mid] = {
@@ -289,8 +282,10 @@ def _reopen_request(root: Path, t: dict, mid: str, by: str) -> str:
         rec.pop("not_started", None)
         rec["hold"] = q["id"]
 
-    with contextlib.suppress(Refused, OSError), relay.locked(root):
+    with relay.locked(root):
         relay._pickups_edit(root, hold)
+    if not tickets.reopen_question(root, t["id"], q["id"], by, f"Undo: {q['id']} is open again"):
+        return ""
     return q["id"]
 
 
@@ -338,8 +333,9 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
             # moved back to where it was: the list says so, its helper gets it again (a short note when it had
             # read it before, else the whole item: its queued input was taken back on the way out)
             inbox_sorted.place(root, item, {"id": target["id"], "key": target.get("key")}, "put", by=by)
-            if _reopen_request(root, target, mid, by):
-                res["request"] = "open again"
+            with contextlib.suppress(Refused, OSError, ValueError):
+                if _reopen_request(root, target, mid, by):
+                    res["request"] = "open again"
             moves = len(item.get("earlier") or [])
             if any(runs.read_state(root, target["id"], _pids(mid, target["id"], moves)).values()):
                 what = inbox_sorted._line(item.get("summary"), 120)

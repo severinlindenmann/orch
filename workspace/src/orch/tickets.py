@@ -5319,9 +5319,10 @@ def reopen_question(root: Path, tid: str, qid: str, by: str, line: str) -> bool:
 
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
-        if q is None or q.get("taken_back") is None:
-            return NO_WRITE
+        if q is None or q.get("taken_back") is None and q.get("answer") is not None:
+            return NO_WRITE  # gone, or answered by a person: nothing to undo
         q.pop("taken_back", None)
+        ticket.get("ext", {}).get("relay", {}).pop("moved_off", None)
         q["answer"], q["answered_by"], q["via"] = None, None, None
         ticket["status"] = "waiting"
         ticket["waiting_on"] = {"kind": "question", "ref": qid}
