@@ -741,7 +741,8 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
 @media(min-width:721px){html{scrollbar-gutter:stable}}
 /* The icon rail shows only the logo and the workspace badge: the workspace text hides with more weight than the switcher's
    own .workspace.ws-switch .ws-text rule (widgets.css, later), or "Workspace" stacks letter by letter in the tile (ORCH-3480). */
-.sidebar:has(.nav-label) .workspace.ws-switch :is(.ws-text,.ws-chev){display:none}
+/* Only at the icon rail's width: unscoped it hid the workspace name in the wide menu and on the phone too (ORCH-3495). */
+@media(min-width:721px) and (max-width:1279px){.sidebar:has(.nav-label) .workspace.ws-switch :is(.ws-text,.ws-chev){display:none}}
 @media(min-width:1280px){.shell:is([data-side=rail],[data-live-rail]) .workspace.ws-switch :is(.ws-text,.ws-chev){display:none}}
 /* No scrollbars on the dashboard (owner 8 Dec, ORCH-3480): everything still scrolls by wheel, touch and keys. */
 *{scrollbar-width:none!important}
