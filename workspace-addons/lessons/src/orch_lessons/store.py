@@ -27,7 +27,7 @@ OVER_CAP = (
 )
 
 _ID = re.compile(r"l_[a-z0-9]{6}")
-_ACTOR = re.compile(r"(human|agent):(?=\S)[^\x00-\x1f\x7f<>\u2028\u2029]{1,64}(?<=\S)")  # a name may hold spaces (ORCH-3472)
+_ACTOR = re.compile(r"(human|agent):(?=\S)[^\x00-\x1f\x7f-\x9f<>\u2028\u2029]{1,64}(?<=\S)")  # a name may hold spaces (ORCH-3472)
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _TICKET = re.compile(r"t_[a-z0-9]{6,16}")
 _KEY = re.compile(r"[A-Za-z0-9_-]{1,40}")

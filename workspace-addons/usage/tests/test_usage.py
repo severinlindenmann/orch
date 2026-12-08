@@ -260,7 +260,7 @@ def test_a_person_name_with_a_space_can_save(cli, fake_switcher, ws):
     code, d = jrun(cli, "limit", "first", "80", "--by", "human:Severin Lindenmann")
     assert code == 0, d
     assert store.history(ws)[0]["who"] == "human:Severin Lindenmann"
-    for bad in ("human: x", "human:x ", "human:<b>"):
+    for bad in ("human: x", "human:x ", "human:<b>", "human:a\x85b", "human:a\u2028b"):
         assert jrun(cli, "limit", "first", "70", "--by", bad)[0] == 2
 
 
