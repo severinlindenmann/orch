@@ -1144,6 +1144,10 @@ if (sideScroll && window.ResizeObserver) {
   watch.observe(sideScroll);
   for (const part of sideScroll.children) watch.observe(part);
 }
+// No scrollbars (ORCH-3480), so what is below the edge is said (owner picked draft C, ORCH-3495): a row under the menu
+// list names the entries below it, and a pill says the page goes on until it is first moved (master UI.moreBelow).
+if (sideScroll) window.UI?.moreBelow?.(sideScroll);
+window.UI?.moreBelow?.(null, {page: true, within: document.querySelector('.shell-body') || document.body});
 // D2 (ORCH-2315): the open page always shows in the menu, marked. When the list scrolls (a short window, 1280x772), the
 // marked row is moved into its view once per page, never hidden under the foot. Only the list scrolls, not the page.
 var sideShownFor = '';
