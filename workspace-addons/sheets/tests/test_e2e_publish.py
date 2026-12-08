@@ -22,6 +22,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -77,7 +78,11 @@ def status_of(url):
 
 @pytest.fixture
 def server(tmp_path):
-    port, aport, admin = free_port(), free_port(), "adm" + "x" * 40
+    if not Path(BIN).is_file():
+        pytest.skip(f"ORCH_PUBLISH_BIN is not a file: {BIN}")
+    port = free_port()
+    aport = next(p for p in iter(free_port, None) if p != port)
+    admin = "adm" + "x" * 40
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(tmp_path / "pubhome"),
@@ -94,11 +99,19 @@ def server(tmp_path):
     base = f"http://127.0.0.1:{port}"
     try:
         for _ in range(100):
+            if proc.poll() is not None:
+                break
             try:
-                urllib.request.urlopen(base + "/health", timeout=1)
+                urllib.request.urlopen(base + "/health", timeout=1).close()
                 break
             except OSError:
                 time.sleep(0.1)
+        else:
+            proc.kill()
+            proc.wait(timeout=10)
+        if proc.poll() is not None:
+            log.flush()
+            pytest.fail("the publish server did not start: " + (tmp_path / "publish.log").read_text()[-2000:])
         req = urllib.request.Request(
             f"http://127.0.0.1:{aport}/admin/api/workspaces",
             method="POST",
@@ -116,7 +129,11 @@ def server(tmp_path):
         yield {"base": base, "id": ws["id"], "token": ws["token"], "data": tmp_path / "pubdata"}
     finally:
         proc.terminate()
-        proc.wait(timeout=20)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
         log.close()
 
 
@@ -125,14 +142,23 @@ def orch(ws, monkeypatch):
     """This repo's orch as the `orch` the add-on calls, in a test home; returns a runner for the test's own calls."""
     # the test guard (conftest) gave this test a fake home with ORCH_HOME under it; the orch the add-on starts
     # takes that fake home as the account's home, like the guard does for orch in this process
-    home = Path(os.environ["HOME"])
-    wrapper = home / "orch"
-    wrapper.write_text(
-        f"#!{sys.executable}\nimport os, runpy, sys\nfrom pathlib import Path\nsys.path.insert(0, {str(SRC)!r})\n"
+    import pwd
+
+    home = Path(os.environ["HOME"]).resolve()
+    assert home != Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(), "the test guard did not fake HOME"
+    assert home.is_relative_to(Path(tempfile.gettempdir()).resolve())
+    assert Path(os.environ["ORCH_HOME"]).resolve().is_relative_to(home)
+    entry = home / "orch_entry.py"
+    entry.write_text(
+        f"import os, runpy, sys\nfrom pathlib import Path\nsys.path.insert(0, {str(SRC)!r})\n"
         "import orch.addons\norch.addons.real_home = lambda: Path(os.environ['HOME'])\nsys.argv[0] = 'orch'\n"
         "runpy.run_module('orch', run_name='__main__', alter_sys=True)\n"
     )
+    wrapper = home / "orch"
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{entry}" "$@"\n')
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
     monkeypatch.setenv("ORCH_BIN", str(wrapper))
     monkeypatch.setenv("ORCH_ROOT", str(ws))
 
@@ -211,11 +237,14 @@ def test_travel_budget_walkthrough_on_a_real_publish_server(ws, server, orch, cl
     refs = orch("ticket", "show", tid, "--json")
     assert f"/a/{shared['app']}/" in refs and key_part not in refs and "token=" not in refs
     assert key_part not in (ws / ".orch" / "addons" / "sheets" / "sheets.json").read_text()
-    # the real server holds no key in the uploaded app
-    code_files = [p for p in (server["data"]).rglob("*") if p.is_file() and ".venv" not in p.parts]
-    assert not any(
-        key_part.encode() in p.read_bytes() for p in code_files if p.suffix in (".py", ".json", ".toml")
-    )
+    # the real server holds the keys only as the app's variables (app-env), never in the uploaded app
+    code_files = [
+        p
+        for p in server["data"].rglob("*")
+        if p.is_file() and not {".venv", "app-env", "logs"} & set(p.relative_to(server["data"]).parts)
+    ]
+    assert any(p.name == "main.py" for p in code_files)
+    assert not any(key_part.encode() in p.read_bytes() for p in code_files)
 
     # 3. the partner opens the link, types a name once and changes a cell
     url, key = opened(link)
@@ -249,10 +278,12 @@ def test_travel_budget_walkthrough_on_a_real_publish_server(ws, server, orch, cl
     code, _ = call(vurl + "api/set", vkey, {"cells": {"A1": "x"}, "rev": vsheet["rev"], "name": "Eve"})
     assert code in (401, 403)
 
-    # 6. new links: every old one stops working
+    # 6. new links: every old one stops working, also at the secret address it led to
     code, fresh = cli("share", "travel-budget", "--reset")
     assert code == 0, fresh
     assert status_of(view["link"].partition("#")[0]) in (401, 403, 404)
+    assert call(url + "api/sheet", key)[0] in (401, 403, 404)
+    assert call(vurl + "api/sheet", vkey)[0] in (401, 403, 404)
     furl, fkey = opened(fresh["link"])
     code, fsheet = call(furl + "api/sheet", fkey)
     assert code == 200 and fsheet["rows"][2][4]["v"] in (600, "600")
@@ -268,6 +299,7 @@ def test_travel_budget_walkthrough_on_a_real_publish_server(ws, server, orch, cl
     code, stopped = cli("unshare", "travel-budget")
     assert code == 0 and stopped["stopped"] is True, stopped
     assert status_of(fresh["link"].partition("#")[0]) in (401, 403, 404)
+    assert call(furl + "api/sheet", fkey)[0] in (401, 403, 404)
     assert shared["app"] not in orch("publish", "list", "--json")
     code, local = cli("range", "travel-budget", "E3:F3")
     assert code == 0 and local["cells"][0] == [600, 650], local

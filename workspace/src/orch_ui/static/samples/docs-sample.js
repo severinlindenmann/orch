@@ -2241,7 +2241,7 @@ window.DOCS_SAMPLE = {
       "start the page and open it"
      ],
      [
-      "orch sheets chart <sheet> --png cost.png",
+      "orch sheets chart <sheet> <chart> --png cost.png",
       "the chart picture for a ticket"
      ],
      [

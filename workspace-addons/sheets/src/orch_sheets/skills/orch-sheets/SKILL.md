@@ -31,8 +31,9 @@ Every command takes `--json` (exit 0 ok, 2 refused with `{"error", "code"}`). Ce
 
 ## Charts
 orch draws the charts itself (kept next to the sheet, never inside the .xlsx): bars by category or a line over time.
-- Add one: `orch sheets chart travel-budget --kind bar --title "Cost by city" --labels A2:A6 --values I2:I6
-  --unit CHF --json`; a line over time with a budget line: `--kind line --cumulative --line-at I8`.
+- Add one (bars by category; a line over time with a budget line: `--kind line --cumulative --line-at I8`):
+
+      orch sheets chart travel-budget --kind bar --title "Cost by city" --labels A2:A6 --values I2:I6 --unit CHF --json
 - See the charts of a sheet: `orch sheets chart travel-budget --json`.
 - The picture for the ticket: `orch sheets chart travel-budget cost-by-city --png cost.png` (shows the revision and
   the time, so it is evidence of that state), then attach it with `orch check done ... --file cost.png`.
