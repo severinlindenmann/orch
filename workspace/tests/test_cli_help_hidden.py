@@ -56,7 +56,8 @@ def test_help_starts_with_the_two_everyday_examples(show_all):
     assert "See your tickets: orch ticket list" in head
     assert "See what needs your answer: orch needs" in head
     assert all(len(line) <= 40 for line in head.splitlines()[2:])  # readable on a narrow terminal
-    assert ("    update " in catalogue) is show_all  # normal and --help-all lists stay as they were
+    assert "    update " in catalogue  # ORCH-3409: updating is an everyday admin step, in the short help too
+    assert ("    tokens " in catalogue) is show_all  # the rest stays in --help-all only
     p = cli.build_parser(show_all)
     assert p.parse_args(["ticket", "list"]).sub == "list"
     assert p.parse_args(["needs"]).cmd == "needs"

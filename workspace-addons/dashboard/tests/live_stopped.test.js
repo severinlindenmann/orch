@@ -66,3 +66,46 @@ test('the stopped line sits at the stop; the helper rows before it are old, comm
   const noTime = plain(C.liveChatStopped(rows, [], ''));
   assert.deepEqual(noTime.map(r => r.w), ['h', 'y', 's']);
 });
+
+test('ORCH-3410: a browser that may not run "!" lines is refused at the first Send, with the server\'s own line', () => {
+  const as = kind => ({kind: () => kind});
+  assert.equal(S.liveBangRefused(as('link')), '', 'the sign-in link runs it (the first Send says where it runs)');
+  for (const kind of ['password', 'relay', 'token', 'other']) assert.equal(S.liveBangRefused(as(kind)), S.LIVE_BANG_OWNER_ONLY, kind);
+  assert.equal(S.liveBangRefused(as(undefined)), '', 'before the sign-in answer is here the server decides');
+  assert.equal(S.liveBangRefused(undefined), '', 'no login script: the server decides');
+  assert.equal(S.liveBangRefused(as(null)), '', 'a reading-only browser gets the server\'s sign-in line');
+  assert.equal(S.liveBangAsksFirst(as(null)), false, 'a reading-only browser gets the server\'s sign-in line at once');
+  assert.equal(S.liveBangAsksFirst(as('link')), true);
+  assert.equal(S.liveBangAsksFirst(as(undefined)), true, 'not known yet: the note, the server decides the second Send');
+  const actions = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/actions.py'), 'utf8');
+  const server = /LOCAL_RUN_OWNER_ONLY = \(\s*'([^']+)'\s*\)/.exec(actions);
+  assert.ok(server, 'actions.LOCAL_RUN_OWNER_ONLY not found');
+  assert.equal(S.LIVE_BANG_OWNER_ONLY, server[1], 'the page and the server say the same line');
+});
+
+test('ORCH-3410: the refused Send never shows "Press Send again"; a reading-only browser asks the server at once', async () => {
+  const src = fs.readFileSync(path.join(web, 'pages/livestopped.js'), 'utf8');
+  const calls = [], store = new Map();
+  const box = {
+    window: {orchLogin: {kind: () => 'password'}}, document: {addEventListener() {}},
+    localStorage: {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)},
+    act: async op => { calls.push(op); return {ok: true}; },
+  };
+  vm.createContext(box);
+  vm.runInContext(src, box);
+  const sess = {id: 't_abcdef'};
+  for (let i = 0; i < 2; i++) {
+    const r = await box.window.liveStoppedSend(sess, {text: '!ls'});
+    assert.deepEqual(plain(r), {ok: false, text: S.LIVE_BANG_OWNER_ONLY});
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(store.size, 0, 'the once-per-browser note is not used up');
+  box.window.orchLogin = {kind: () => null};  // reading only: straight to the server, which refuses with its line
+  box.act = async op => { calls.push(op); return {ok: false, text: 'Sign in first.'}; };
+  assert.deepEqual(plain(await box.window.liveStoppedSend(sess, {text: '!ls'})), {ok: false, text: 'Sign in first.'});
+  assert.deepEqual(calls, ['run.local']);
+  assert.equal(store.size, 0);
+  box.window.orchLogin = {kind: () => 'link'};
+  const first = await box.window.liveStoppedSend(sess, {text: '!ls'});
+  assert.match(first.text, /Press Send again to run it/, 'the owner still gets the note first');
+});

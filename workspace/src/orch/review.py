@@ -946,6 +946,12 @@ def _with_plan(card: dict, q: dict, ticket: dict, all_tickets: list[dict]) -> di
     return {**card, "why": _clip(" ".join(parts), _LIMITS["why"])}
 
 
+def _because(q: dict) -> bool:
+    """A question's reason for its suggested answer is shown (ORCH-3400): a non-empty `because` with a
+    recommended answer to stand under."""
+    return bool(q.get("recommended")) and isinstance(q.get("because"), str) and bool(q["because"].strip())
+
+
 def _option_ids(q: dict, card: dict) -> list[str]:
     pv = card.get("preview") or {}
     if card.get("kind") == "choice" and pv.get("type") == "options":
@@ -1980,6 +1986,8 @@ def stack(root: Path) -> list[dict]:
                         "since": needs._asked_at(root, t, q["id"]),
                         "options": list(q.get("options") or []),
                         "recommended": None if again else q.get("recommended"),
+                        # ORCH-3400: the helper's reason for its suggested answer, shown under that option
+                        **({"because": q["because"]} if not again and _because(q) else {}),
                         "text": q.get("text") or "",
                         "one_tap": False if again else one_tap(t, q),
                         "card_kind": cardkinds.look(

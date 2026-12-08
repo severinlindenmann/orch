@@ -56,7 +56,8 @@ stuck_t = core.load(ws, stuck_t["id"])
 stuck_t["questions"][0]["asked_at"] = "2026-01-05T09:00:00Z"  # waits far past the Stuck limit
 core.save(ws, stuck_t)
 tokens = usage.workspace_usage(ws)
-fake = D / "orch"
+# not D / "orch": that is ORCH_HOME, which the usage read above may create as a folder (ORCH-3401)
+fake = D / "fake-orch"
 fake.write_text(
     f"#!{sys.executable}\nimport sys\na = sys.argv[1:]\n"
     f"if a[:2] == ['record', 'counts']: print({json.dumps(answer)!r})\n"

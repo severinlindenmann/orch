@@ -7,6 +7,8 @@ module.exports = {
     await open('#settings/about');
     const sw = page.locator('[data-key="settings-switch-auto-update"]');
     await sw.waitFor({ timeout: 30000 });  // the version check has answered
+    // the demo workspace has no Personal add-on (Meetings): no orch Companion download here (ORCH-3408)
+    must(await page.locator('[data-key="settings-companion"]').count() === 0, 'About shows the orch Companion card although Meetings is not on');
     const was = (await sw.getAttribute('aria-checked')) === 'true';
     await act('update.auto', () => sw.click());
     await reload();

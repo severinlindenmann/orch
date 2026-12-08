@@ -43,6 +43,11 @@ module.exports = {
     must(!/terminal|this computer/i.test(said), 'the blocked row sends the person to a terminal: ' + said);
     must(await row.locator('button, a.btn').count() === 1, 'a blocked row has more or less than one action: ' + said);
     must(/^Blocked now/.test(await blocked.innerText()), 'the first card is not Blocked now');
+    // ORCH-3401: one Blocked count: the card's number, the "N blocked" under it and `orch counts` say the same
+    const cardN = (await blocked.locator('[data-key="blocked-count"]').innerText()).trim();
+    const tileN = (await page.locator('[data-key="tile-stuck"] strong').innerText()).trim();
+    const cliN = (/Blocked: (\d+)/.exec(orch('counts')) || [])[1];
+    must(cardN === tileN && tileN === cliN && Number(cliN) >= 1, `the Blocked counts differ: card ${cardN}, number ${tileN}, orch counts ${cliN}`);
 
     const main = await page.locator('main').innerText();
     must(!/Which colour should the summer banner have|Sea blue|Sun yellow/.test(main), 'a question or its answers are drawn on Home');

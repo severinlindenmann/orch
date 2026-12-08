@@ -178,6 +178,18 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   ticket off (a lowering: anyone may). A ticket note names such a key as `[key <name>]` (the secret check lets that
   form pass; a curly `key:` form looks like a value and is refused). Level 1: this stops the accident of another
   ticket's helper using the key, not a helper that forges another live run's ids or reads the key folder.
+  `orch secret profile ticket-add <name> <id>` keeps such a profile for one more ticket (a widening: a person only;
+  the dashboard's Undo after Remove). Both write a line to the ticket's history, names only.
+- **Keep it as a key on New ticket (ORCH-3022, the owner picked draft A).** A `ticket new` refused for a secret answers
+  (`--json`) `{"error", "code": "secret_in_ticket", "plain", "keep_name"?}`: `plain` is the refusal without the
+  terminal words, `keep_name` the name offered when the scrub hides exactly one value (one line, 8 characters or
+  more) in the title, note and done-when, and cutting it out leaves the text clean. `orch ticket new ... --keep-key
+  <name>` (a person only) then checks the name (profile-name form, no control variable, no key or profile of that name
+  yet) before anything is written, writes the ticket with `[key <name>]` where the value was (the web address or label
+  around it stays), and keeps the value as above, rolled back on failure (the ticket then says it was saved without
+  the key). The value is never in the ticket, its history, the answer or a record. `[key <name>]` is a placeholder
+  for the scanner like `[hidden]`: a profile name only, followed by a space or the line end; anything glued to it is
+  scanned as a value. Not covered (later): a long text kept as note.md, ticket edit, an epic's parts.
 - **The profile's program is a full path.** `profile set` looks the program of `run` up once (the fixed system
   folders and the caller's safe `PATH` entries, never the workspace or cwd) and stores its absolute path; `exec` and the
   agent rule above never search `PATH` and refuse a stored name that is not a full path.
