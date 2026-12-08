@@ -445,6 +445,7 @@ def scan_files(
         code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
         test = secretscan.is_test(name)  # a test file: its test values are no secrets (ORCH-2573)
         markup = secretscan.is_markup(name)  # a web page: its script code is read as code (ORCH-3206)
+        style = secretscan.is_style(name)  # a style sheet: its selectors are read as code (ORCH-3452)
         for blob, labels in secretscan.passes(data):  # a picture's proven data runs skip only the label rules
             for text in _texts_of(blob):
                 # chunks with an overlap, so a big file is scanned in full and no token is cut in two
@@ -461,6 +462,7 @@ def scan_files(
                         shape=True,
                         test=test,
                         markup=markup and not pos,  # a later chunk may start inside a comment
+                        style=style and not pos,
                     ):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):

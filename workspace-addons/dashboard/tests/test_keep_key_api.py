@@ -104,9 +104,25 @@ def test_keys_on_a_ticket_are_names_from_the_profiles(ws, monkeypatch):
             "x": {},
         },
     )
-    ts = [{"id": "t_a00001"}, {"id": "t_b00002"}, {"id": "t_c00003", "keys": ["old"]}]
+    from orch import keepkey
+
+    monkeypatch.setattr(  # ORCH-3417: when each key was last used, from the ticket's run record
+        keepkey,
+        "last_uses",
+        lambda root, tid, names: {n: "2026-12-08T10:00:00Z" if n == "db" else None for n in names},
+    )
+    ts = [
+        {"id": "t_a00001"},
+        {"id": "t_b00002"},
+        {"id": "t_c00003", "keys": ["old"], "key_uses": {"old": None}},
+    ]
     data.add_keys(ws, ts)
     assert [t.get("keys") for t in ts] == [["db", "shop-hook"], ["db"], None]
+    assert [t.get("key_uses") for t in ts] == [
+        {"db": "2026-12-08T10:00:00Z", "shop-hook": None},
+        {"db": "2026-12-08T10:00:00Z"},
+        None,
+    ]
 
     def broken(root):
         raise ValueError("damaged")

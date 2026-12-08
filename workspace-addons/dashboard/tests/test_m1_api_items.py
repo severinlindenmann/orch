@@ -14,21 +14,27 @@ def test_paste_creates_ticket_with_full_note(ws):
     ):  # the dashboard CI job has no workspace venv: the workspace job covers ticket paste
         pytest.skip("needs the workspace venv")
 
-    def invoke(argv):
+    def invoke(argv, args):  # ORCH-3417: the texts go on stdin, as run_op sends them
         result = subprocess.run(
-            [str(python), "-m", "orch", *argv], cwd=ws, capture_output=True, text=True, check=False
+            [str(python), "-m", "orch", *argv],
+            cwd=ws,
+            capture_output=True,
+            text=True,
+            check=False,
+            input=actions.new_ticket_input("ticket.paste", args),
+            encoding="utf-8",
         )
         assert result.returncode == 0, result.stderr + result.stdout
         return result.returncode
 
     text = "\n  \n" + "A" * 100 + "\n" + "Details. " * 100
     argv = actions.build_argv("ticket.paste", {"text": text})
-    assert invoke(argv) == 0
+    assert invoke(argv, {"text": text}) == 0
     created = next(t for t in data.load_tickets(ws)[0] if t.get("note") == text)
     assert created["title"] == "A" * 80
     parent = created["id"]
-    argv = actions.build_argv("ticket.paste", {"text": "Child\nDetails", "parent": parent})
-    assert invoke(argv) == 0
+    child = {"text": "Child\nDetails", "parent": parent}
+    assert invoke(actions.build_argv("ticket.paste", child), child) == 0
     assert any(
         t.get("parent") == parent and t.get("note") == "Child\nDetails" for t in data.load_tickets(ws)[0]
     )

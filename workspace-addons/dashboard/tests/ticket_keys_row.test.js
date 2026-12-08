@@ -16,6 +16,7 @@ function ctx(snapshot = false) {
   const c = {h, snapshot, calls, toasts,
     ticketButton:(label, cls, click, attrs = {}) => { const b = h('button', {className:'btn ' + cls, ...attrs}, label); b.onclick = click; return b; },
     act:async (op, args) => { calls.push({op, args}); return {ok:true}; },
+    localStamp:at => 'stamp(' + at + ')',
     window:{orch:{toast:(...x) => toasts.push(x)}}};
   vm.createContext(c);
   vm.runInContext(src.slice(src.indexOf('function keysField'), src.indexOf('// Created and updated (or finished)')), c);
@@ -24,7 +25,7 @@ function ctx(snapshot = false) {
 test('the Keys row lists names only with Remove, and says how they are used', () => {
   const c = ctx();
   const row = c.keysField({id:'t_a00001', keys:['shop-hook']});
-  assert.match(text(row), /^shop-hookRemoveThis ticket’s helper can use it; every use is listed in Activity\.$/);
+  assert.match(text(row), /^shop-hookNot used yetRemoveThis ticket’s helper can use it; every use is listed in Activity\.$/);
   const remove = nodes(row).find(n => n.tag === 'button');
   assert.equal(remove.attrs['aria-label'], 'Remove the key shop-hook');
   assert.match(text(c.keysField({id:'t_a00001', keys:['a-b', 'c-d']})), /can use them;/);
@@ -38,4 +39,9 @@ test('Remove sends ticket.key; the toast Undo keeps it again', async () => {
   assert.equal(c.toasts[0][0], 'Key shop-hook removed from this ticket');
   await c.toasts[0][2]();
   assert.deepEqual(JSON.parse(JSON.stringify(c.calls[1])), {op:'ticket.key', args:{ticket:'t_a00001', name:'shop-hook', keep:true}});
+});
+test('ORCH-3417: each key says whether the helper used it yet', () => {
+  const row = ctx().keysField({id:'t_a00001', keys:['a-b', 'c-d', 'e-f'], key_uses:{'a-b':'2026-12-08T10:00:00Z', 'c-d':null}});
+  const used = nodes(row).filter(n => String(n.attrs?.['data-key'] || '').startsWith('key-used-')).map(text);
+  assert.deepEqual(used, ['Used stamp(2026-12-08T10:00:00Z)', 'Not used yet', 'Not used yet']);
 });
