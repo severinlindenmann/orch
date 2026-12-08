@@ -6673,13 +6673,39 @@ def _art_rel(tid: str, name: str) -> str:
     return f".orch/tickets/{tid}/artifacts/{name}"
 
 
+FOUND_FILE = "found.json"
+
+
+def _is_found_copy(root: Path, tid: str, f: Path) -> bool:
+    """The found.json Prepare wrote to pipe into `orch ticket found` (ORCH-3488): once the ticket has its
+    What I found part, the ticket page shows it as a card, so the raw file is a hand-over copy, not a result.
+    Only a file in the What I found shape counts (an object of sources and facts, nothing else)."""
+    cap = 256 * 1024
+    try:
+        with f.open("rb") as fh:
+            raw = fh.read(cap + 1)
+        if len(raw) > cap:
+            return False
+        saved = load(root, tid).get("found")
+        if not isinstance(saved, dict):
+            return False
+        # only the very copy that was saved: a file that says anything else is a file like any other
+        mine = {k: v for k, v in saved.items() if k in ("sources", "facts")}
+        return clean_found(json.loads(raw.decode("utf-8"))) == mine
+    except (OSError, ValueError, Refused):
+        return False
+
+
 def artifacts_list(root: Path, tid: str) -> list[dict]:
-    """The files in the ticket's artifacts folder (sub-folders included): name, size, mtime, path."""
+    """The files in the ticket's artifacts folder (sub-folders included): name, size, mtime, path. Prepare's
+    hand-over found.json is left out once the What I found part is on the ticket (ORCH-3488)."""
     d = artifacts_path(root, tid)
     out = []
     if d.is_dir() and not d.is_symlink():
         for f in sorted(d.rglob("*")):
             if f.is_symlink() or not f.is_file() or any(p.startswith(".") for p in f.relative_to(d).parts):
+                continue
+            if f.parent == d and f.name == FOUND_FILE and _is_found_copy(root, tid, f):
                 continue
             st = f.stat()
             out.append(
