@@ -221,7 +221,18 @@ def is_markup(name: str | None) -> bool:
 # rule. Only the first window of a file is split, like a page's scripts (a later one may start inside a
 # comment).
 STYLE_SUFFIXES = frozenset(".css .scss .less".split())
-_DECL_IN_SELECTOR = re.compile(r":\s")
+# a declaration in front of a `{` (a missing `;` before a nested rule): a space after `:`, a custom property or
+# SCSS/LESS variable with `:`, or a secret name standing first (not after `.`, `#`, `>`, `]`, ...) before a `:`
+_DECL_IN_SELECTOR = re.compile(r":\s|(?:--|[$@])[\w-]+\s*+:")
+_BARE_NAME = re.compile(r"(?<![\w.#\]\)>+~*&:|-])([A-Za-z_][\w-]*+)\s*+:")
+
+
+def _declaration_like(piece: str) -> bool:
+    from orch import phone_view
+
+    return _DECL_IN_SELECTOR.search(piece) is not None or any(
+        phone_view.secret_name(m.group(1)) for m in _BARE_NAME.finditer(piece)
+    )
 
 
 def is_style(name: str | None) -> bool:
@@ -232,7 +243,7 @@ def is_style(name: str | None) -> bool:
 def _style_spans(text: str) -> list[tuple[int, int]]:
     """[start, end) of every selector of a style sheet: the text before a `{`, from the last `{`, `}` or `;`,
     without its comments (`/* */`, and `//` to the line end as in SCSS and LESS, never `://`). A quote runs to
-    its quote or the line end. Text that never reaches a `{`, or has a space after a `:`, is no selector."""
+    its quote or the line end. Text that never reaches a `{`, or reads like a declaration, is no selector."""
     spans: list[tuple[int, int]] = []
     pend: list[tuple[int, int]] = []
     i, n, start = 0, len(text), 0
@@ -253,8 +264,8 @@ def _style_spans(text: str) -> list[tuple[int, int]]:
             continue
         if c == "{":
             pend.append((start, i + 1))
-            # `--api-token: hunter2` with no `;` before a nested rule: a selector never has a space after `:`
-            if not any(_DECL_IN_SELECTOR.search(text, a, b) for a, b in pend):
+            # `--api-token: hunter2` with no `;` before a nested rule keeps the text rule (_declaration_like)
+            if not any(_declaration_like(text[a:b]) for a, b in pend):
                 spans += [(a, b) for a, b in pend if text[a:b].strip()]
             pend, start = [], i + 1
         elif c in "};":
