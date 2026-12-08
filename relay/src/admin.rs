@@ -104,6 +104,7 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/admin/api/rules", get(get_rules).put(put_rules))
         .route("/admin/api/messages", get(messages))
+        .route("/admin/api/messages/busiest", get(busiest))
         .route("/admin/api/allows", get(allows))
         .route("/admin/api/shared", get(get_shared))
         .route("/admin/api/shared/assign/:ws", put(assign))
@@ -1263,25 +1264,112 @@ async fn put_idle(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res
     Ok(Json(l.json()))
 }
 
-async fn list_phones(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+/// Phones and browsers. Without `limit` every one (the old answer). With `limit` one page, searched and filtered
+/// by the relay (ORCH-3440): `q` (its name or its person's name), `kind` (`phone` | `browser`), `state` (`online` |
+/// `waiting` = not set up | `away` = set up, last seen more than 7 days ago), `offset`; the answer adds `total`,
+/// `offset`, `limit` and `counts` = `{all, online, waiting, away}` under the same `q` and `kind`.
+async fn list_phones(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
     let items: Vec<Value> = c
-        .prepare("SELECT id,name,workspaces,token_hash IS NOT NULL,last_seen,kind,orch_version FROM phones ORDER BY created_at, id")?
+        .prepare("SELECT p.id,p.name,p.workspaces,p.token_hash IS NOT NULL,p.last_seen,p.kind,p.orch_version,pe.name FROM phones p LEFT JOIN people pe ON pe.id=p.person_id ORDER BY p.created_at, p.id")?
         .query_map([], |r| {
             let last: Option<i64> = r.get(4)?;
             Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(5)?,
                 "workspaces": store::parse_ws_list(&r.get::<_, String>(2)?), "paired": r.get::<_, bool>(3)?,
                 "online": store::online(last), "last_seen": last.map(fmt_time),
-                "orch_version": r.get::<_, Option<String>>(6)?}))
+                "orch_version": r.get::<_, Option<String>>(6)?, "person_name": r.get::<_, Option<String>>(7)?,
+                "_last": last}))
         })?
         .collect::<Result<_, _>>()?;
     let mut items = items;
+    let mut extra = None;
+    if let Some((limit, offset)) = crate::signin::page_of(&q) {
+        let word = q
+            .get("q")
+            .map(|t| t.trim().to_lowercase())
+            .unwrap_or_default();
+        let kind = q
+            .get("kind")
+            .map(String::as_str)
+            .filter(|k| matches!(*k, "phone" | "browser"));
+        let low = |v: &Value| v.as_str().unwrap_or("").to_lowercase();
+        items.retain(|p| {
+            kind.is_none_or(|k| p["kind"] == k)
+                && (word.is_empty()
+                    || low(&p["name"]).contains(&word)
+                    || low(&p["person_name"]).contains(&word))
+        });
+        let long_ago = now() - 7 * 86400;
+        let state_of = |p: &Value| {
+            if p["paired"] != true {
+                "waiting"
+            } else if p["online"] == true {
+                "online"
+            } else if p["_last"].as_i64().is_none_or(|t| t < long_ago) {
+                "away"
+            } else {
+                ""
+            }
+        };
+        let n = |s: &str| items.iter().filter(|p| state_of(p) == s).count();
+        let counts = json!({"all": items.len(), "online": n("online"), "waiting": n("waiting"), "away": n("away")});
+        if let Some(s) = q
+            .get("state")
+            .filter(|s| matches!(s.as_str(), "online" | "waiting" | "away"))
+        {
+            items.retain(|p| state_of(p) == s);
+        }
+        items.sort_by_cached_key(|p| (low(&p["name"]), p["id"].as_str().unwrap_or("").to_string()));
+        let total = items.len();
+        items = items
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect();
+        extra = Some(json!({"total": total, "offset": offset, "limit": limit, "counts": counts}));
+    }
     for p in items.iter_mut() {
+        p.as_object_mut().unwrap().remove("_last");
         crate::idle::add_to(&c, p);
         crate::signin::add_phone_person(&c, p);
     }
-    Ok(Json(json!({"items": items, "next": null})))
+    let mut out = json!({"items": items, "next": null});
+    if let Some(Value::Object(e)) = extra {
+        out.as_object_mut().unwrap().extend(e);
+    }
+    Ok(Json(out))
+}
+
+/// The busiest connections of the last `days` (1-31, default 7) for the Overview (ORCH-3440): the five
+/// sender → receiver pairs with the most messages, `{items: [{from, to, messages}]}`. Shared-tools pings are left out.
+async fn busiest(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res<Json<Value>> {
+    guard(&app, &h)?;
+    let days = q
+        .get("days")
+        .and_then(|d| d.parse::<i64>().ok())
+        .unwrap_or(7)
+        .clamp(1, 31);
+    let c = app.db.lock().unwrap();
+    let items: Vec<Value> = c
+        .prepare(
+            "SELECT from_addr,to_addr,COUNT(*) n FROM messages WHERE stored_at>=?1 AND type!='refresh-hint'
+             AND from_addr IN (SELECT id FROM workspaces) AND to_addr IN (SELECT id FROM workspaces)
+             GROUP BY from_addr,to_addr ORDER BY n DESC, from_addr, to_addr LIMIT 5",
+        )?
+        .query_map([now() - days * 86400], |r| {
+            Ok(json!({"from": r.get::<_, String>(0)?, "to": r.get::<_, String>(1)?, "messages": r.get::<_, i64>(2)?}))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(Json(json!({ "items": items })))
 }
 
 async fn add_phone(
