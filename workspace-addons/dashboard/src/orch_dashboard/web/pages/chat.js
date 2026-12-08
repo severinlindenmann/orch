@@ -165,7 +165,7 @@ function chatListRow(g) {
     g ? h('span', {className:'chat-stack'}, chatObjects(g.members).slice(0, 3).map(m => chatAvatar(m))) : chatHelperPic(),
     h('span', {className:'chat-row-text'}, chatText('strong', '', g ? g.title : CHAT_HELPER),
       g ? chatText('small', 'chat-row-meta', [chatHelpers(g), g.started ? 'started ' + chatWhen(g.started) : ''].filter(Boolean).join(' · ')) : null,
-      chatText('small', 'chat-row-preview', preview)),
+      !g && state?.chat?.needs_you ? chatText('small', 'chat-row-preview chat-needs-you', state.chat.needs_you + ' needs you · Where does this go?') : chatText('small', 'chat-row-preview', preview)),
     h('span', {className:'chat-row-time'}, chatWhen(g ? g.last_at : last?.at), g && chatCount(g.unread) ? h('span', {className:'count', 'aria-label':chatCount(g.unread) + ' unread'}, chatCount(g.unread)) : null));
 }
 // With other workspaces or groups: one list grouped as the draft — This workspace (your helper), Other workspaces (direct chats), Groups.
@@ -420,10 +420,88 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
       m.question_to ? chatText('small', 'chat-question', 'Question to ' + clean(m.question_to)) : null,
       m.text ? chatBody(m.text, {helper:!mine, summary:m.summary, who:sender, when:chatWhen(m.at, true), key}) : null, chatRefs(m.refs, key, m.id, readOnly),
       chatFileCards(m.files, key),
+      !g && m.sorted ? chatSorted(m, readOnly) : null,
       g && m.task ? chatTask(m.task, g, readOnly) : null,
       g && m.added_to ? h('a', {className:'chat-card', href:chatLink(g.ticket)}, 'Added to ', clean(m.added_to.key), ' › ', clean(m.added_to.label)) : null,
       m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
       delivered, after));
+}
+// ORCH-3060 (owner pick: draft A): under each thing that came in, one quiet line says where it went and why, with
+// Move; an item orch is not sure about gets one "Where does this go?" card in its place (2-3 tickets, New ticket,
+// Keep in Chat). The line and the card come from `orch chat status` (m.sorted); Move is op chat.move.
+function chatPlace(w) { return w?.kind === 'ticket' ? (chatPlainTitle(w.title, w.key) || w.key || 'a ticket') : 'Chat'; }
+function chatSortedRead(s) {
+  const r = chatObjects(s.read_by);
+  if (!r.length) return '';
+  return r[0].kind === 'chat' ? 'your helper has read it' : r[0].id === s.where?.id ? 'its helper has read it' : 'the helper on ' + clean(r[0].key || 'another ticket') + ' has read it';
+}
+function chatSorted(m, readOnly) {
+  const s = m.sorted, busy = chatUi.pending.has('move-' + s.id), key = 'sorted-' + s.id;
+  if (s.unsure) {
+    const opts = chatObjects(s.unsure.options).slice(0, 3);
+    const pick = (o, i) => h('button', {type:'button', className:'btn sm ' + (i === 0 && s.why !== 'orch is not sure' ? 'primary' : 'outline'), 'data-chat-action':'move', 'data-id':s.id, 'data-to':o.id, 'data-label':chatPlace(o), 'data-key':key + '-' + o.id, disabled:readOnly || busy},
+      chatPlainTitle(o.title, o.key) || o.key, o.key ? chatText('span', 'meta', ' · ' + o.key) : null);
+    return h('article', {className:'chat-card chat-approval chat-unsure', 'data-key':key, 'data-unsure':s.id, tabindex:'-1'},
+      h('div', {className:'chat-ticket-top'}, chatText('strong', '', 'Where does this go?')),
+      chatText('p', 'meta', [s.why === 'orch is not sure' ? 'orch is not sure' : 'Best guess first', clean(s.unsure.guess_why)].filter(Boolean).join(' · ')),
+      h('div', {className:'chat-actions'}, opts.map(pick),
+        h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'move', 'data-id':s.id, 'data-to':'new', 'data-key':key + '-new', disabled:readOnly || busy}, 'New ticket'),
+        h('button', {type:'button', className:'btn ghost sm', 'data-chat-action':'move', 'data-id':s.id, 'data-to':'chat', 'data-key':key + '-chat', disabled:readOnly || busy}, 'Keep in Chat')));
+  }
+  const w = s.where || {}, read = chatSortedRead(s);
+  const where = w.kind === 'ticket' ? h('a', {href:chatLink(w.id)}, chatPlace(w)) : 'Chat';
+  return h('p', {className:'meta chat-sorted', 'data-key':key},
+    w.kind === 'ticket' ? '→ Added to ' : '→ ', where,
+    w.kind === 'ticket' && w.key ? ' · ' + w.key : '',
+    s.why && !(w.kind === 'chat' && /chat/i.test(s.why)) ? ' · ' + clean(s.why) : w.kind === 'chat' ? ' · ' + clean(s.why || '') : '',
+    s.best_guess ? ' ' : '', s.best_guess ? h('span', {className:'chip info', title:'orch was not fully sure. Check it, or Move it.'}, 'best guess') : null,
+    read ? ' · ' + read : '',
+    readOnly ? null : ' ', readOnly ? null : h('button', {type:'button', className:'btn ghost sm', 'data-chat-action':'move-pick', 'data-id':s.id, 'data-key':key + '-move', disabled:busy, 'aria-label':'Move ' + clean(m.text || 'this').slice(0, 40)}, 'Move'));
+}
+function chatNeedsYou(messages) { return chatObjects(messages).filter(m => m.sorted?.unsure).length; }
+// to: a ticket id, 'chat' or 'new'; label: the words for the toast; Undo moves it back to where it was before.
+async function chatMove(id, to, label) {
+  if (snapshot || chatUi.pending.has('move-' + id)) return;
+  const before = chatObjects(state?.chat?.messages).find(x => x.sorted?.id === id)?.sorted?.where || {kind:'chat'};
+  chatUi.pending.set('move-' + id, true); render();
+  let r = null;
+  try { r = await window.orchAct('chat.move', {id, to}); } catch { r = null; }
+  chatUi.pending.delete('move-' + id);
+  if (!r?.ok) { window.orch.toast('Could not move it. Try again.', 'error'); render(); return; }
+  const said = to === 'chat' ? 'Kept in Chat' : to === 'new' ? 'Made a new ticket' : 'Moved to ' + (label || 'the ticket');
+  const back = before.kind === 'ticket' ? before.id : 'chat', backLabel = chatPlace(before);
+  window.orch.toast(said, 'ok', back !== to ? () => chatMove(id, back, backLabel) : undefined);
+  render();
+}
+function chatMovePick(id) {
+  const m = chatObjects(state?.chat?.messages).find(x => x.sorted?.id === id), s = m?.sorted;
+  if (!s) return;
+  const {d, actions} = dialog('Move to', 'dialog sheet-phone');
+  d.classList.add('chat-page', 'chat-contacts');
+  const search = h('input', {type:'search', className:'input', 'data-key':'move-search', placeholder:'Search tickets', autocomplete:'off'});
+  const body = h('div', {className:'chat-contact-list stack', 'data-key':'move-list'});
+  const read = chatSortedRead(s);
+  let query = '';
+  const go = async (to, label) => { await window.orch.close(d); chatMove(id, to, label); };
+  const row = (label, sub, to, k) => {
+    const b = h('button', {type:'button', className:'chat-contact', 'data-key':'move-' + k}, chatText('strong', '', label), sub ? chatText('small', 'chat-muted', sub) : null);
+    b.addEventListener('click', () => go(to, label)); return b;
+  };
+  const paint = () => {
+    const found = chatPickTickets(query), here = s.where?.id;
+    const picks = found.rows.filter(t => t.id !== here).slice(0, query ? 6 : 3).map(t => row(chatPlainTitle(t.title, t.key) || t.key, t.key, t.id, t.id));
+    const rows = [];
+    if (picks.length) rows.push(h('div', {role:'group', 'aria-label':query ? 'Tickets' : 'Suggested'}, h('p', {className:'eyebrow'}, query ? 'Tickets' : 'Suggested'), picks));
+    else if (query) rows.push(chatText('p', 'chat-muted', 'Nothing matches. Try another word.'));
+    rows.push(row('New ticket', 'Make a ticket from it', 'new', 'new'));
+    if (s.where?.kind === 'ticket') rows.push(row('Keep in Chat', 'Take it off ' + (s.where.key || 'the ticket'), 'chat', 'chat'));
+    body.replaceChildren(...rows);
+  };
+  search.addEventListener('input', () => { query = String(search.value || '').trim().toLowerCase(); paint(); });
+  paint();
+  d.append(read ? chatText('p', 'meta', read.charAt(0).toUpperCase() + read.slice(1) + '. Moving it tells that helper to ignore it.') : null,
+    h('label', {className:'field', 'data-key':'move-where'}, 'Where should it go?', search), body, actions);
+  window.orch.open(d);
 }
 const CHAT_PROMPTS = [['Plan something', 'Help me plan my week'], ['Compare options', 'Help me compare two options'], ['Check a result', 'What is still open this week?']];
 // Empty chat in the new frame: the three starters, drawn as a first message from your helper.
@@ -527,7 +605,10 @@ function chatComposer(g) {
   const banner = blocked ? h('div', {className:'banner error', role:'status', id:'chat-helper-unavailable'}, h('p', {className:'grow'}, blocked), h('a', {className:'btn outline sm', href:'#settings/helper'}, 'See what to fix')) : null;
   const menu = g ? fragment(chatUi.menu ? h('div', {className:'chat-menu', id:'chat-compose-menu', role:'menu'}, [['Ask a workspace','ask'], ['Give a workspace a task','task'], ['Add a workspace','add']].map(([label, action]) => chatButton(label, action, {role:'menuitem'}))) : null,
     h('div', {className:'chat-box-tools'}, chatButton('+ Add to conversation', 'menu', {className:'btn ghost sm', 'aria-haspopup':'menu', 'aria-expanded':String(chatUi.menu), 'aria-controls':'chat-compose-menu'}))) : null;
-  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, menu, banner,
+  // ORCH-3060: an unsure item never scrolls away: one chip above the box jumps to its card
+  const needs = g ? 0 : chatNeedsYou(chatConversation());
+  const chip = needs ? h('button', {type:'button', className:'chip attn', 'data-chat-action':'jump-unsure', 'data-key':'needs-you'}, needs + ' needs you ↓') : null;
+  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner,
     chatBox(id, {label:g ? 'Message the group' : 'Message your helper', attach:!g, max:g ? 2000 : 20000, blocked:!!blocked}),
     g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined, not the rest of the " + chatHost(g) + ' ticket.') : null);
 }
@@ -723,6 +804,13 @@ async function chatClick(event) {
     chatUi.pending.set(id, true); render();
     if (await chatOperation('answer', {ticket, question:q, digest, answer}, 'Could not send your answer.')) window.orch.toast('Answered: ' + clean(answer), 'ok');
     chatUi.pending.delete(id); render(); return;
+  }
+  if (action === 'move') return chatMove(control.dataset.id, control.dataset.to, control.dataset.label);
+  if (action === 'move-pick') return chatMovePick(control.dataset.id);
+  if (action === 'jump-unsure') {
+    const card = document.querySelector('.chat-page [data-unsure]');
+    if (card) { card.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); card.focus({preventScroll:true}); }
+    return;
   }
   if (action === 'file') { const id = control.dataset.id; chatUi.files.has(id) ? chatUi.files.delete(id) : chatUi.files.add(id); return render(); }
   if (action === 'make-ticket') {
