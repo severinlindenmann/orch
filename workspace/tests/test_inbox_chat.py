@@ -207,3 +207,19 @@ def test_undo_after_taken_back_gives_the_helper_the_whole_item_again(proj):
     inbox_chat.move(proj, "m_move0000000000007", a, by=YOU)  # Undo
     back = runs.undelivered(proj, a)
     assert len(back) == 1 and "> the budget sheet" in back[0]["text"] and "From the inbox" in back[0]["text"]
+
+
+def test_move_text_says_why_no_helper_started():
+    res = {
+        "id": "m1",
+        "from": {"kind": "chat"},
+        "to": {"kind": "ticket", "id": "t_x", "key": "ACME-1", "title": "Linde offer"},
+        "changed": True,
+        "old_helper": "",
+        "started": "",
+        "why_not": "the ticket is in Backlog",
+    }
+    out = inbox_chat.text(res)
+    assert "Moved m1 to ACME-1 (Linde offer)." in out
+    assert "No helper started: the ticket is in Backlog." in out
+    assert out.endswith("Undo: orch chat move m1 chat")

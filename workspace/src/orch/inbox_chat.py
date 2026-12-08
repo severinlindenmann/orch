@@ -185,9 +185,9 @@ def attach(root: Path, messages: list[dict]) -> list[dict]:
         item = rows.get(m.get("id")) if isinstance(m, dict) else None
         v = None
         if item is not None:
-            if every is None:
-                every = tickets.list_all(root)
             with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+                if every is None:
+                    every = tickets.list_all(root)
                 v = view(root, item, gid=gid, cache=cache, every=every)
         out.append({**m, "sorted": v} if v else m)
     return out
@@ -308,6 +308,8 @@ def text(res: dict) -> str:
         out += " The helper that read it was told to ignore it."
     elif res["old_helper"] == "taken back":
         out += " Its helper had not read it yet: taken back."
+    if res.get("why_not"):
+        out += f" No helper started: {res['why_not']}."
     back = res["from"]
     undo = "chat" if back["kind"] == "chat" else back["key"] or back["id"]
     return out + f" Undo: orch chat move {res['id']} {undo}"
