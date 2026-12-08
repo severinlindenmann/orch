@@ -194,3 +194,62 @@ async fn an_encrypted_job_gives_an_encrypted_transcript_with_times() {
     let last = segs.last().unwrap()["end"].as_f64().unwrap();
     assert!((8.0..12.0).contains(&last), "last segment ends at {last}");
 }
+
+/// Speech samples of the JFK fixture (16 kHz mono).
+fn jfk() -> Vec<f32> {
+    orch_transcription::audio::decode(fixture("jfk.wav"), "wav", 600.0).expect("fixture decodes")
+}
+
+/// Quiet room noise: a slow random walk (more low than high tones, like a room or a fan), about -45 dBFS.
+fn room_noise(secs: f64, seed: u32) -> Vec<f32> {
+    let mut s = seed;
+    let mut x = 0f32;
+    (0..(secs * 16_000.0) as usize)
+        .map(|_| {
+            s = s.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let r = (s >> 16) as f32 / 32_768.0 - 1.0;
+            x = 0.97 * x + 0.03 * r;
+            x * 0.15
+        })
+        .collect()
+}
+
+/// ORCH-3485: 30 s pieces of a call with nobody talking gave "Untertitelung des ZDF, 2020" and the like.
+#[test]
+fn silence_and_quiet_room_noise_give_no_text() {
+    let e = need_model!();
+    let digital = vec![0f32; 30 * 16_000];
+    let t = e.transcribe(&digital, None).unwrap();
+    assert_eq!(t.text, "", "digital silence gave {t:?}");
+    for (lang, seed) in [(None, 3), (Some("de"), 7), (Some("en"), 11)] {
+        let t = e.transcribe(&room_noise(30.0, seed), lang).unwrap();
+        assert_eq!(t.text, "", "room noise ({lang:?}) gave {t:?}");
+        assert!(t.segments.is_empty());
+    }
+}
+
+/// Voice detection really runs: speech after 20 s of room noise is found, with its true time.
+#[test]
+fn speech_after_a_long_silence_keeps_its_time() {
+    let e = need_model!();
+    let mut s = room_noise(20.0, 5);
+    let speech = jfk();
+    s.extend_from_slice(&speech);
+    s.extend(room_noise(15.0, 9));
+    let t = e.transcribe(&s, None).unwrap();
+    let w: String = t
+        .text
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect();
+    assert!(w.contains("ask not what your country"), "{t:?}");
+    let first = t.segments.first().expect("segments").start;
+    assert!(
+        (19.0..21.5).contains(&first),
+        "speech starts at 20 s, first segment at {first}: {t:?}"
+    );
+    let last = t.segments.last().unwrap().end;
+    let jfk_end = 20.0 + speech.len() as f64 / 16_000.0;
+    assert!(last <= jfk_end + 1.0, "text on the trailing silence: {t:?}");
+}
