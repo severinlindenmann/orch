@@ -496,7 +496,10 @@ function chatMovePick(id) {
   };
   const paint = () => {
     const found = chatPickTickets(query), here = s.where?.id;
-    const picks = found.rows.filter(t => t.id !== here).slice(0, query ? 6 : 3).map(t => row(chatPlainTitle(t.title, t.key) || t.key, t.key, t.id, t.id));
+    // no words typed: orch's own best tickets for this item first, then the newest work
+    const best = query ? [] : chatObjects(s.options).filter(o => o.id !== here);
+    const rest = found.rows.filter(t => t.id !== here && !best.some(o => o.id === t.id)).map(t => ({id:t.id, key:t.key, title:t.title}));
+    const picks = [...best, ...rest].slice(0, query ? 6 : 3).map(t => row(chatPlainTitle(t.title, t.key) || t.key, t.key, t.id, t.id));
     const rows = [];
     if (picks.length) rows.push(h('div', {role:'group', 'aria-label':query ? 'Tickets' : 'Suggested'}, h('p', {className:'eyebrow'}, query ? 'Tickets' : 'Suggested'), picks));
     else if (query) rows.push(chatText('p', 'chat-muted', 'Nothing matches. Try another word.'));
@@ -506,8 +509,8 @@ function chatMovePick(id) {
   };
   search.addEventListener('input', () => { query = String(search.value || '').trim().toLowerCase(); paint(); });
   paint();
-  d.append(read ? chatText('p', 'meta', read.charAt(0).toUpperCase() + read.slice(1) + '. Moving it tells that helper to ignore it.') : null,
-    h('label', {className:'field', 'data-key':'move-where'}, 'Where should it go?', search), body, actions);
+  d.append(...[read ? chatText('p', 'meta', read.charAt(0).toUpperCase() + read.slice(1) + '. Moving it tells that helper to ignore it.') : null,
+    h('label', {className:'field', 'data-key':'move-where'}, 'Where should it go?', search), body, actions].filter(Boolean));
   window.orch.open(d);
 }
 const CHAT_PROMPTS = [['Plan something', 'Help me plan my week'], ['Compare options', 'Help me compare two options'], ['Check a result', 'What is still open this week?']];

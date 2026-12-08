@@ -46,6 +46,7 @@ def test_a_named_item_says_where_and_why_without_best_guess(proj):
     assert v["where"]["kind"] == "ticket" and v["where"]["id"] == tid
     assert v["where"]["title"] == "Team lunch at the Linde"
     assert v["why"] == "you named it" and v["best_guess"] is False and v["read_by"] == []
+    assert all(o["id"] != tid for o in v["options"])  # Move suggests other tickets, never where it is
 
 
 def test_a_model_guess_put_there_is_a_best_guess_with_its_why(proj):

@@ -161,6 +161,9 @@ def view(
         out.update(why="kept in Chat by you", best_guess=False)
     else:
         return None
+    if "unsure" not in out:  # Move's suggestions: the best tickets other than where it is
+        here = out["where"].get("id")
+        out["options"] = [o for o in options(root, item, every) if o.get("id") != here][:OPTIONS_MAX]
     out["read_by"] = _readers(root, item, gid, cache)
     if moved:
         prev = item["earlier"][-1]

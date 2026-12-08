@@ -46,12 +46,14 @@ module.exports = {
 
     // Move: one click opens the picker, one click on a ticket moves it
     await line.getByRole('button', { name: /^Move/ }).click();
+    await shot('move-picker');
     await page.getByRole('dialog').getByRole('searchbox').fill('monthly');
     await act('chat.move', () => page.getByRole('dialog').getByRole('button', { name: /Monthly sales report/ }).click());
     await reload();
     await page.locator('[data-key="sorted-m_sorted00000001"]').waitFor();
     const after = await page.locator('[data-key="sorted-m_sorted00000001"]').innerText();
     must(/Added to Monthly sales report/.test(after) && /moved by you/.test(after), 'the line does not follow the Move after a reload: ' + after);
+    await shot('after-move');
 
     // the card: Keep in Chat answers it, the card and the chip are gone
     await act('chat.move', () => page.locator('[data-unsure="m_sorted00000002"]').getByRole('button', { name: 'Keep in Chat' }).click());
