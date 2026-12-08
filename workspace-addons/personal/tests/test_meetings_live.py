@@ -643,7 +643,9 @@ def test_a_finished_meeting_lands_on_the_chosen_ticket_once(tmp_path, companion_
         f"deliver {wid} --ticket PIL-1 --file {chosen / 'transcript.md'} --recording rec1" in c for c in calls
     )
     new = next(c for c in calls if " new-ticket " in c)
-    assert "--title=Teams call 30 Nov 2026" in new and "Today" not in new  # one argument: an invite title may start with --
+    assert (
+        "--title=Teams call 30 Nov 2026" in new and "Today" not in new
+    )  # one argument: an invite title may start with --
 
 
 @MAC
@@ -678,7 +680,12 @@ def test_a_new_ticket_whose_delivery_failed_is_used_on_the_next_try_not_made_aga
 
     def round_():
         r = subprocess.run(
-            [str(companion_exe), "--deliver-once"], env=env, capture_output=True, text=True, timeout=60, check=False
+            [str(companion_exe), "--deliver-once"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
         assert r.returncode == 0, r.stdout + r.stderr
 
