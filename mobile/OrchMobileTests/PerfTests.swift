@@ -268,7 +268,7 @@ final class PerfTests: XCTestCase {
         if m.readState != before { XCTAssertEqual(m.lastSummaryBuilds, 1, "a read mark rebuilds only its own workspace") }
         // a new message in another
         currentBox!.items.insert(PhoneMessage(message: TextMessage(id: "m_inc", from: "ws_perf2", to: "ph_perf01", type: "text", createdAt: iso(40_000),
-                                                                   ticket: "t_ws_perf2_1", body: TextBody(text: "Fresh")), workspaceName: "Perf workspace 2"), at: 0)
+                                                                   ticket: "t_ws_perf2_2", body: TextBody(text: "Fresh")), workspaceName: "Perf workspace 2"), at: 0)
         await m.reloadMessages()
         let after = m.workspaceSummaries
         XCTAssertEqual(m.lastSummaryBuilds, 1)
