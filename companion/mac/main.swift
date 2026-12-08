@@ -148,10 +148,36 @@ let askNo = "Don't record"
 /// Return presses this one: doing nothing, or pressing Return without reading, records nothing.
 let askDefault = askNo  // checked on the real panel in selftest()
 
-/// The words next to the icon in the menu bar: while a recording runs it always says so.
-func barTitle(recording: Bool, paused: Bool = false) -> String {
-    recording ? (paused ? "Paused · Record this call?" : "Recording · Stop") : ""
+/// The words next to the icon in the menu bar (menu draft A, ORCH-3432): while a recording runs, its running time
+/// beside the red dot; paused, the word Paused. Nothing when no recording runs.
+func barTitle(recording: Bool, paused: Bool = false, elapsed: Double = 0) -> String {
+    recording ? (paused ? "Paused" : barClock(elapsed)) : ""
 }
+
+/// The menu's top line (menu draft A): what Companion does right now, in two short lines. Pure, --selftest.
+func menuHeader(recording: Bool, paused: Bool, what: String?, words: String, inCall: Bool, offer: Bool,
+                problem: String?) -> (title: String, detail: String) {
+    if recording && paused { return ("Recording Paused", "Someone joined · answer to go on") }
+    if recording { return ("Recording", what ?? "") }
+    if inCall { return ("orch Companion", words) }
+    if let p = problem { return ("orch Companion", p) }
+    return ("orch Companion", offer ? "Ready · asks when a call starts" : "Not watching for calls")
+}
+
+/// A two-line menu row: the name, and a grey line under it; both cut at the menu's fixed width (draft A).
+func menuRow(_ title: String, _ detail: String?, width: Int = 44) -> NSAttributedString {
+    let t = NSMutableAttributedString(string: shortTitle(title, width), attributes: [.font: NSFont.menuFont(ofSize: 13)])
+    if let d = detail, !d.isEmpty {
+        t.append(NSAttributedString(string: "\n" + shortTitle(d, width + 6), attributes: [
+            .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+    }
+    return t
+}
+
+func lowerFirst(_ s: String) -> String { s.prefix(1).lowercased() + String(s.dropFirst()) }
+
+/// How long a recording is, in words ("32 min", "3 h 7 min").
+func minutesWords(_ m: Int) -> String { m >= 60 ? (m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min") : "\(m) min" }
 
 func selftest() -> Int32 {
     var failed = 0
@@ -181,9 +207,24 @@ func selftest() -> Int32 {
         let onReturn = shown.filter { $0.keyEquivalent == "\r" }.map(\.title)
         if onReturn != [cardNo] { failed += 1; print("FAIL Return must press \(cardNo), presses \(onReturn)") }
     }
-    if barTitle(recording: true) != "Recording · Stop" || !barTitle(recording: false).isEmpty
-        || barTitle(recording: true, paused: true) == barTitle(recording: true) {
-        failed += 1; print("FAIL the menu bar must say Recording · Stop only while recording")
+    if barTitle(recording: true, elapsed: 761) != "12:41" || !barTitle(recording: false).isEmpty
+        || barTitle(recording: true, paused: true) != "Paused" {
+        failed += 1; print("FAIL the menu bar must show the running time only while recording")
+    }
+    if menuHeader(recording: false, paused: false, what: nil, words: "", inCall: false, offer: true, problem: nil).detail
+        != "Ready · asks when a call starts"
+        || menuHeader(recording: false, paused: false, what: nil, words: "", inCall: false, offer: false, problem: nil).detail
+        != "Not watching for calls"
+        || menuHeader(recording: true, paused: false, what: "Teams call", words: "", inCall: true, offer: true, problem: nil)
+        != ("Recording", "Teams call") {
+        failed += 1; print("FAIL the menu's top line")
+    }
+    if menuRow(String(repeating: "Quartalsplanung ", count: 8), String(repeating: "x", count: 200)).string
+        .split(separator: "\n").map(\.count) != [44, 50] {
+        failed += 1; print("FAIL menu rows are cut at a fixed width")
+    }
+    if minutesWords(187) != "3 h 7 min" || minutesWords(32) != "32 min" || minutesWords(120) != "2 h" {
+        failed += 1; print("FAIL minutes in words")
     }
     let card = AskPanel(onAnswer: { _ in })
     card.workspaces = [MeetingWorkspace(id: "a", name: "Pilatus")]
@@ -247,6 +288,7 @@ func selftest() -> Int32 {
     failed += recordingsSelftest()
     failed += settingsSelftest()
     failed += ownServiceSelftest()
+    failed += iconSelftest()
     for (u, want) in [("https://t.example/", "https://t.example/v1/health"), ("https://t.example/api", "https://t.example/api/v1/health"),
                       ("http://t.example", nil), ("https://user@t.example", nil), ("nonsense", nil)] as [(String, String?)] {
         if healthURL(u)?.absoluteString != want { failed += 1; print("FAIL healthURL(\(u))") }
@@ -997,12 +1039,18 @@ final class PickPanel: NSObject {
 final class MenuApp: NSObject, NSApplicationDelegate {
     let watcher: Watcher
     var item: NSStatusItem!
+    /// The top line (menu draft A, ORCH-3432): the icon, "orch Companion" and what it does right now.
     let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    let stopItem = NSMenuItem(title: "Stop recording", action: #selector(menuStop), keyEquivalent: "")
-    let recordNowItem = NSMenuItem(title: "Record now", action: #selector(menuRecordNow), keyEquivalent: "")
+    let stopItem = NSMenuItem(title: "Stop Recording", action: #selector(menuStop), keyEquivalent: "")
+    let recordNowItem = NSMenuItem(title: "Record Now", action: #selector(menuRecordNow), keyEquivalent: "")
     let yesItem = NSMenuItem(title: askYes, action: #selector(menuYes), keyEquivalent: "")
     let noItem = NSMenuItem(title: askNo, action: #selector(menuNo), keyEquivalent: "")
-    let joinedItem = NSMenuItem(title: "Someone joined: ask again", action: #selector(menuJoined), keyEquivalent: "")
+    let joinedItem = NSMenuItem(title: "Ask Everyone Again", action: #selector(menuJoined), keyEquivalent: "")
+    /// "Needs you" (draft A): a transcript to try again, a recording that waits for its workspace.
+    let needsHeader = NSMenuItem.sectionHeader(title: "Needs you")
+    let recentHeader = NSMenuItem.sectionHeader(title: "Recent")
+    let hotkey = RecordHotkey()
+    var clock: Timer?
     lazy var ask: AskPanel = {
         let a = AskPanel { [weak self] yes in self?.watcher.answer(yes) }
         a.onChoice = { [weak self] c0 in
@@ -1070,12 +1118,14 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         }
         readySeen = seen.union(done)
     }
-    let offerItem = NSMenuItem(title: "Ask when a call starts", action: #selector(menuOffer), keyEquivalent: "")
+    let offerItem = NSMenuItem(title: "Ask When a Call Starts", action: #selector(menuOffer), keyEquivalent: "")
     lazy var meetings: Meetings = {
         let m = Meetings(home: watcher.home.url)
         m.names = { [weak self] in self?.watcher.home.names() ?? [:] }
         m.orchId = { [weak self] n in self?.workspaces.id(named: n) }
-        m.onChange = { [weak self] in self?.refreshMeetings(); self?.showReadyCards() }
+        m.onChange = { [weak self] in
+            self?.refreshMeetings(); self?.showReadyCards(); if let self { self.refresh(self.watcher.menuWords) }
+        }
         m.calendar = CalendarNames()
         return m
     }()
@@ -1091,26 +1141,25 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     let meetingsAnchor = NSMenuItem.separator()
     var meetingItems: [NSMenuItem] = []
 
-    /// The newest recordings (3) right below the call items, as in draft A (ORCH-3045): one line each with its
-    /// state underneath; a click opens it in the Recordings window. "All recordings…" opens the window.
+    /// The newest recordings (3) under "Recent" (menu draft A, ORCH-3432): the name on one line, when, how long
+    /// and where it went under it, both cut at the menu's width; a mark only for a problem or work in progress.
+    /// A click opens it in the Recordings window. "All Recordings…" opens the window.
     func refreshMeetings() {
         guard let menu = item.menu else { return }
         meetingItems.forEach { menu.removeItem($0) }
         meetingItems = []
-        var rows: [NSMenuItem] = []
+        var rows: [NSMenuItem] = [recentHeader]
+        recentHeader.isHidden = meetings.list.isEmpty
         for (i, m) in meetings.list.prefix(3).enumerated() {
-            let t = NSMutableAttributedString(string: "\(shortTitle(meetingTitle(m))) · \(m.minutes) min\n",
-                                              attributes: [.font: NSFont.menuFont(ofSize: 13)])
-            t.append(NSAttributedString(string: "\(meetingWhen(m.started)) · \(menuStateWords(m))",
-                                        attributes: [.font: NSFont.menuFont(ofSize: 11),
-                                                     .foregroundColor: NSColor.secondaryLabelColor]))
             let it = NSMenuItem(title: meetingTitle(m), action: #selector(menuOpenMeeting(_:)), keyEquivalent: "")
-            it.attributedTitle = t
+            it.attributedTitle = menuRow(meetingTitle(m), "\(meetingWhen(m.started)) · \(minutesWords(m.minutes)) · \(lowerFirst(menuStateWords(m)))")
+            it.toolTip = meetingTitle(m)
+            if let mark = recordingMark(m) { it.image = NSImage(systemSymbolName: mark, accessibilityDescription: nil) }
             it.tag = i
             it.target = self
             rows.append(it)
         }
-        let all = NSMenuItem(title: "All recordings…", action: #selector(menuAllMeetings), keyEquivalent: "r")
+        let all = NSMenuItem(title: "All Recordings…", action: #selector(menuAllMeetings), keyEquivalent: "r")
         all.target = self
         rows.append(all)
         let at = menu.index(of: meetingsAnchor)
@@ -1132,6 +1181,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         r.keys = watcher.keys
         r.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
         r.onTryAgain = { [weak self] in self?.menuTryAgain() }
+        r.onCheckConnection = { [weak self] in self?.check.show() }
         return r
     }()
     lazy var settings: SettingsWindow = {
@@ -1162,6 +1212,9 @@ final class MenuApp: NSObject, NSApplicationDelegate {
             self?.watcher.tick()
         }
         s.onPermissions = { [weak self] in self?.setup.show() }
+        s.onCheckUpdate = { [weak self] in self?.updater.check() }
+        s.onHotkey = { [weak self] on in self?.hotkey.apply(on: on); if let self { self.refresh(self.watcher.menuWords) } }
+        s.hotkeyRegistered = { [weak self] in self?.hotkey.registered ?? false }
         s.onCheck = { [weak self] in self?.check.show() }
         s.calendar = meetings.calendar
         s.onCalendar = { [weak self] in self?.meetings.refresh() }
@@ -1214,6 +1267,13 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         pick.show(u, names: watcher.home.names())
     }
     @objc func menuTryAgain() { watcher.transcriber.tryNow(); watcher.lastPoke = .distantPast }
+    /// "Needs you · Try Again": tries again at once and shows that recording, with its reason, in Recordings.
+    @objc func menuTryAgainShow(_ m: NSMenuItem) {
+        menuTryAgain()
+        if m.tag >= 0, m.tag < meetings.list.count { recordings.show(select: meetings.list[m.tag].id) } else { recordings.show() }
+    }
+    /// The Record Now shortcut: Record Now, or Stop Recording while one runs (the same as the menu).
+    func hotkeyPressed() { if watcher.isRecording { watcher.stopRecording() } else { watcher.recordNow() } }
 
     /// Quit (menu, logout, update): end a running recording properly first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -1226,54 +1286,97 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     }
 
     func refresh(_ words: String) {
-        status.title = words
-        status.isHidden = !watcher.inCall && !watcher.isInPerson && watcher.recordProblem == nil
+        let rec = watcher.recording
+        let what = rec.map { r -> String in
+            r.inPerson ? recordingTitle(inPersonApp) : watcher.hit.map { recordingTitle($0.name) } ?? "Call"
+        }
+        let head = menuHeader(recording: watcher.isRecording, paused: watcher.isPaused, what: what, words: words,
+                              inCall: watcher.inCall, offer: offerCalls(), problem: watcher.recordProblem)
+        let ht = NSMutableAttributedString(string: head.title, attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
+        ht.append(NSAttributedString(string: "\n" + shortTitle(head.detail, 50), attributes: [
+            .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+        status.attributedTitle = ht
+        status.toolTip = head.detail.count > 50 ? head.detail : nil
+        status.image = companionBarIcon(recording: watcher.isRecording && !watcher.isPaused, paused: watcher.isPaused, size: 24)
         recordNowItem.isHidden = watcher.isRecording
         let open = watcher.inCall && watcher.consent == .asked
         yesItem.isHidden = !open
         noItem.isHidden = !open
         stopItem.isHidden = !watcher.isRecording
-        joinedItem.isHidden = !(watcher.inCall && watcher.consent == .agreed)
-        let tp = watcher.transcriber.problem
-        // a long reason would stretch the whole menu: its first sentence here, all of it on hover and in Recordings
-        transcriptItem.title = tp.map { $0.count <= 100 ? $0 : shortTitle(String($0.split(separator: ".", maxSplits: 1).first ?? "") + ".", 100) } ?? ""
-        transcriptItem.toolTip = tp
-        transcriptItem.isHidden = tp == nil
-        let waiting = watcher.home.unpicked().first
-        pickItem.title = waiting.map { "Which workspace gets the \(recordingTitle($0.app)) of \(PickPanel.when($0.started))?" } ?? ""
-        pickItem.isHidden = waiting == nil
-        let live = watcher.isRecording && !watcher.isPaused
-        let symbol = live ? "record.circle.fill" : watcher.isPaused ? "pause.circle" : "waveform"
-        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: live
-            ? "orch Companion is recording" : watcher.isPaused ? "orch Companion: recording paused" : "orch Companion") {
-            img.isTemplate = !live
-            item.button?.image = img
-            item.button?.contentTintColor = live ? .systemRed : nil
+        // the shortcut is shown on the row it presses (Record Now, or Stop Recording while one runs)
+        for it in [recordNowItem, stopItem] {
+            it.keyEquivalent = recordHotkeyOn() && hotkey.registered ? "r" : ""
+            it.keyEquivalentModifierMask = [.control, .option]
         }
-        item.button?.title = barTitle(recording: watcher.isRecording, paused: watcher.isPaused)
+        joinedItem.isHidden = !(watcher.inCall && watcher.consent == .agreed)
+        // Needs you: the newest recording whose transcript failed or waits with a reason, then one to pick for
+        let tp = watcher.transcriber.problem
+        let stuck = meetings.list.first { $0.transcript == "failed" } ?? (tp == nil ? nil : meetings.list.first { $0.transcript == "waiting" })
+        let reason = stuck?.transcript == "failed" ? "The transcript could not be made · the recording is kept" : tp
+        if let reason {
+            let name = stuck.map { "\(meetingTitle($0)), \(meetingWhen($0.started))" }
+            transcriptItem.attributedTitle = menuRow(name.map { "Try Again: \($0)" } ?? "Try Again", reason)
+            transcriptItem.toolTip = reason
+            transcriptItem.tag = stuck.flatMap { m in meetings.list.firstIndex { $0.id == m.id } } ?? -1
+        }
+        transcriptItem.isHidden = reason == nil
+        let waiting = watcher.home.unpicked().first
+        if let u = waiting {
+            pickItem.attributedTitle = menuRow("Choose a Workspace: \(recordingTitle(u.app))",
+                                               "\(PickPanel.when(u.started)) · stays on this Mac until you choose")
+        }
+        pickItem.isHidden = waiting == nil
+        needsHeader.isHidden = transcriptItem.isHidden && pickItem.isHidden
+        // the menu bar: the icon alone; while recording the red dot and the running time (draft A)
+        let live = watcher.isRecording && !watcher.isPaused
+        item.button?.image = companionBarIcon(recording: live, paused: watcher.isPaused)
         item.button?.imagePosition = watcher.isRecording ? .imageLeading : .imageOnly
+        tickClock()
+        if watcher.isRecording, clock == nil {
+            clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tickClock() }
+        } else if !watcher.isRecording {
+            clock?.invalidate(); clock = nil
+        }
+    }
+
+    /// The running time next to the red dot, once a second while a recording runs (one timer at most).
+    func tickClock() {
+        let elapsed = watcher.recording.map { Date().timeIntervalSince($0.startedAt) } ?? 0
+        let t = barTitle(recording: watcher.isRecording, paused: watcher.isPaused, elapsed: elapsed)
+        item.button?.attributedTitle = NSAttributedString(string: t.isEmpty ? "" : " " + t, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)])
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let img = NSImage(systemSymbolName: "waveform", accessibilityDescription: "orch Companion") {
-            item.button?.image = img
-        } else {
-            item.button?.title = "orch"
-        }
-        // Draft A (ORCH-3045): what a person does during a call, the newest recordings, Settings, Quit.
+        item.button?.image = companionBarIcon(recording: false)
+        // Menu draft A "Tidy menu" (ORCH-3432): the top line, what a person does during a call, Needs you, Recent,
+        // then the switches, Settings and Quit. Rows are cut at a fixed width so a long name never widens it.
         let menu = NSMenu()
+        menu.minimumWidth = 320
         status.isEnabled = false
         menu.addItem(status)
-        for m in [yesItem, noItem, joinedItem, stopItem, recordNowItem, pickItem] { m.target = self; menu.addItem(m) }
+        menu.addItem(.separator())
+        recordNowItem.attributedTitle = menuRow("Record Now", "In-person meeting · this Mac's microphone")
+        recordNowItem.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        stopItem.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        for m in [yesItem, noItem, stopItem, joinedItem, recordNowItem] { m.target = self; menu.addItem(m) }
+        menu.addItem(needsHeader)
         transcriptItem.target = self
-        transcriptItem.action = #selector(menuAllMeetings)  // a waiting transcript: its row in Recordings says why
+        transcriptItem.action = #selector(menuTryAgainShow(_:))
+        transcriptItem.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "Problem")
+        pickItem.target = self
+        pickItem.image = NSImage(systemSymbolName: "questionmark", accessibilityDescription: "Choose")
         menu.addItem(transcriptItem)
+        menu.addItem(pickItem)
+        meetingsAnchor.isHidden = true  // no line between Needs you and Recent (draft A)
+        menu.addItem(meetingsAnchor)  // "Recent", the newest recordings and "All Recordings…" go right below it
+        menu.addItem(.separator())
         offerItem.target = self
         offerItem.state = offerCalls() ? .on : .off
         menu.addItem(offerItem)
-        menu.addItem(meetingsAnchor)  // the newest recordings and "All recordings…" go right below it
-        menu.addItem(.separator())
         wsMenu.autoenablesItems = false
         wsMenu.addItem(wsAnchor)
         wsMenu.delegate = workspaces
@@ -1296,6 +1399,8 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         watcher.onCallEnd = { [weak self] in self?.ask.close() }
         watcher.onPick = { [weak self] in self?.showPick() }
         watcher.start()
+        hotkey.onPress = { [weak self] in self?.hotkeyPressed() }
+        hotkey.apply(on: recordHotkeyOn())
         refresh(watcher.menuWords)
         transcriptWindow.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
         meetings.refresh()
@@ -1345,6 +1450,12 @@ if let i = args.firstIndex(of: "--render-setup"), i + 1 < args.count {
     _ = NSApplication.shared
     exit(SetupWindow().render(to: args[i + 1]) ? 0 : 1)
 }
+if let i = args.firstIndex(of: "--render-menu"), i + 1 < args.count {
+    exit(renderMenu(args[i + 1], recording: args.contains("--recording"), dark: args.contains("--dark")) ? 0 : 1)
+}
+if let i = args.firstIndex(of: "--render-icon"), i + 1 < args.count {
+    exit(renderBarIcon(args[i + 1], recording: args.contains("--recording"), dark: args.contains("--dark")) ? 0 : 1)
+}
 if let i = args.firstIndex(of: "--render-pick"), i + 1 < args.count {
     _ = NSApplication.shared
     exit(PickPanel(onPick: { _, _ in }).render(to: args[i + 1]) ? 0 : 1)
@@ -1387,14 +1498,28 @@ if args.contains("--headless"), let dir = ProcessInfo.processInfo.environment["O
 if let i = args.firstIndex(of: "--render-settings"), i + 1 < args.count {
     _ = NSApplication.shared
     let w = SettingsWindow()
+    // long names and a failing service, as in the owner's check of long texts (ORCH-3432)
     w.serviceFrom = { nil }
-    w.workspacesHere = { ["Pilatus"] }
-    w.workspacesRemote = { ["Kistler"] }
-    w.updateStatus = { "Up to date" }
-    exit(w.render(args[i + 1]) ? 0 : 1)
+    w.workspacesHere = { ["Kundenprojekte Zürich – Vertrieb & Marketing Süd (geteilt mit Müller + Söhne AG)", "workspace-internal-engineering-platform-team"] }
+    w.workspacesRemote = { ["Kistler Instrumente AG – Qualitätssicherung Übersee"] }
+    w.targets = { [("a", "Kundenprojekte Zürich – Vertrieb & Marketing Süd (geteilt mit Müller + Söhne AG)"), ("b", "Kistler")] }
+    w.updateStatus = { "Up to date (\(version))" }
+    if args.contains("--failing") {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("orch-companion-render-\(getpid())")
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        try? #"{"v":1,"url":"https://transcription.eu-central-1.internal.example.org/whisper/v1"}"#
+            .write(to: tmp.appendingPathComponent("service.json"), atomically: true, encoding: .utf8)
+        w.own = OwnService(home: tmp, testKeys: tmp)
+        w.transcriptProblem = { "The transcription service did not answer. It tries again in a few minutes; recordings stay on this Mac until then." }
+    }
+    let ok = w.render(args[i + 1], dark: args.contains("--dark"))
+    if let h = w.own?.home { try? FileManager.default.removeItem(at: h) }
+    exit(ok ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--render-recordings"), i + 1 < args.count {
-    exit(renderRecordings(args[i + 1]) ? 0 : 1)
+    let sel = args.firstIndex(of: "--select").flatMap { $0 + 1 < args.count ? Int(args[$0 + 1]) : nil } ?? 0
+    let q = args.firstIndex(of: "--search").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? ""
+    exit(renderRecordings(args[i + 1], select: sel, query: q, dark: args.contains("--dark")) ? 0 : 1)
 }
 if let i = args.firstIndex(of: "--render-ready"), i + 1 < args.count {
     _ = NSApplication.shared
