@@ -56,6 +56,8 @@ final class ConversationUITests: XCTestCase {
         timestamp.tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "the undo window shows")
+        XCTAssertTrue(app.staticTexts["Answered"].exists, "ORCH-3434 pick A: the card reads Answered on the tap, Undo under it")
+        XCTAssertFalse(el(app, "answer-DATE").exists, "the other options leave with the tap")
         undo.tap()
         XCTAssertTrue(el(app, "answer-DATE").waitForExistence(timeout: 5), "back to the open question")
         el(app, "answer-DATE").tap()

@@ -85,21 +85,22 @@ struct WorkspaceView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             // Mute and info of the workspace stay one tap away (every feature stays, FEATURES.md); the mockup's + sits last.
+            // ORCH-3434 pick A (8 Dec): one tight group of three, 44 pt apart (one item, so the bar adds no gaps between them).
             ToolbarItem(placement: .topBarTrailing) {
-                TimelineView(.everyMinute) { context in
-                    ChatMuteButton(name: name, muted: summary?.workspace.isMuted(now: context.date) ?? false) { mute in
-                        Task { await model.setMute(workspaceId, mute) }
+                HStack(spacing: HeaderGroup.spacing) {
+                    TimelineView(.everyMinute) { context in
+                        HeaderMuteButton(name: name, muted: summary?.workspace.isMuted(now: context.date) ?? false) { mute in
+                            Task { await model.setMute(workspaceId, mute) }
+                        }
                     }
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: ChatRoute.info(workspace: workspaceId, ticket: nil)) {
-                    Image(systemName: "info.circle").frame(width: 44, height: 44)
-                }.accessibilityLabel("Chat info").accessibilityIdentifier("workspace-info")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { newTopic = true } label: { Image(systemName: "plus").themeFont(20).frame(width: 44, height: 44) }
-                    .accessibilityLabel("New chat in \(name)").accessibilityIdentifier("workspace-new-chat")
+                    NavigationLink(value: ChatRoute.info(workspace: workspaceId, ticket: nil)) {
+                        Image(systemName: "info.circle").themeFont(20).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityLabel("Chat info").accessibilityIdentifier("workspace-info")
+                    Button { newTopic = true } label: {
+                        Image(systemName: "plus").themeFont(20).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
+                        .accessibilityLabel("New chat in \(name)").accessibilityIdentifier("workspace-new-chat")
+                }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-actions")
             }
         }
         .sheet(isPresented: $newTopic) {

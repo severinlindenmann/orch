@@ -19,15 +19,13 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.reloadCredentialsIfNeeded() }
-            else if model.phase == .ready { model.persistForBackground() }
+            else if model.phase == .ready { model.sendChosenAnswersNow(); model.persistForBackground() }
         }
         .onChange(of: model.answerTick + model.sendTick + model.errorTick + model.noticeTick) { _, _ in
             if let text = model.announcement { AccessibilityNotification.Announcement(text).post() }
         }
-        // ORCH-3434: a light tap when a choice is taken, success when the relay has it, a warning when it was refused
-        .sensoryFeedback(.impact(weight: .light), trigger: model.tapTick)
-        .sensoryFeedback(.success, trigger: model.doneTick)
-        .sensoryFeedback(.warning, trigger: model.failTick)
+        // ORCH-3434: the five action haptics (Haptic.swift), at the touch
+        .modifier(HapticPlayer(model: model))
         .overlay(alignment: .top) { StatusBarCover().frame(height: 0) }
         .foregroundStyle(Theme.text).tint(Theme.brand)
         .background(Theme.bg.ignoresSafeArea()).preferredColorScheme(.dark)
