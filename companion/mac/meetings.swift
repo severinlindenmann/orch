@@ -2,7 +2,11 @@
 // somewhere where i can open it in the companion app" and "i want my transcript to be directly useable inside orch").
 //
 //   recordings/<id>/transcript.md    the transcript as plain Markdown (0600), written once transcript.json is done
-//   recordings/<id>/delivered.json   {"v":1,"ticket","at"} once orch put it on the chosen ticket (or a new one)
+//   recordings/<id>/delivered.json   {"v":1,"ticket","at","summary"?} once orch put it on the chosen ticket (or a new
+//                                    one); "summary": true when the summary was wanted then (feature 5)
+//   recordings/<id>/summary.json     {"v":1,"ticket","summary","decided","todos","at","added"?} what the workspace's
+//                                    agent wrote on the ticket (ORCH-3432 feature 5); "added" once the to-dos are checks
+//   recordings/<id>/summary-problem.json  {"v":1,"tries","problem","at"} a summary that did not come (3 tries at most)
 //
 // Everything stays in Companion's own folder. orch puts a transcript on a ticket only through
 // `orch workspace companion deliver | new-ticket` (secret scan, idempotent per recording); Companion never writes
@@ -28,6 +32,41 @@ struct Meeting: Equatable {
     var sentTo: String? = nil  // set once orch handed it to the relay for that workspace
     var name: String? = nil  // the calendar event's title (ORCH-3432)
     var people: [String] = []  // the names of the people invited to it
+    var byRule = false  // it went where "Always for this meeting" said (feature 6)
+    var summary: MeetingSummary? = nil  // the summary and to-dos on its ticket (feature 5)
+    var summaryWanted = false  // the summary was asked for when it was delivered and has not come yet
+    var summaryTries = 0
+}
+
+/// Feature 5: the notes the workspace's agent wrote on the ticket (orch workspace companion summary).
+struct MeetingSummary: Equatable {
+    let ticket: String
+    let summary: String
+    let decided: [String]
+    let todos: [String]
+    var added = false
+}
+
+/// Settings "Summary and to-dos on the ticket" (on unless turned off): off asks the workspace for nothing.
+let summaryKey = "summaryOnTicket"
+func summaryOn() -> Bool { UserDefaults.standard.object(forKey: summaryKey) as? Bool ?? true }
+let summaryTriesMax = 3
+
+/// summary.json from orch's answer (ok, summary, decided, todos), cut to sane sizes; nil when it is not one.
+func summaryRecord(_ j: [String: Any]?, ticket: String) -> [String: Any]? {
+    guard let j, j["ok"] as? Bool == true else { return nil }
+    func lines(_ k: String) -> [String] { (j[k] as? [String] ?? []).prefix(12).map { String(oneLine($0).prefix(200)) }.filter { !$0.isEmpty } }
+    let text = String(oneLine(j["summary"] as? String ?? "").prefix(800))
+    let decided = lines("decided"), todos = lines("todos")
+    guard !text.isEmpty || !decided.isEmpty || !todos.isEmpty else { return nil }
+    return ["v": 1, "ticket": ticket, "summary": text, "decided": decided, "todos": todos, "at": iso.string(from: Date())]
+}
+
+func readSummary(_ dir: URL) -> MeetingSummary? {
+    guard let o = readObject(dir.appendingPathComponent("summary.json"), max: 65536), o["v"] as? Int == 1,
+          let t = o["ticket"] as? String else { return nil }
+    return MeetingSummary(ticket: t, summary: o["summary"] as? String ?? "", decided: o["decided"] as? [String] ?? [],
+                          todos: o["todos"] as? [String] ?? [], added: o["added"] as? Bool ?? false)
 }
 
 /// How a meeting is named everywhere: its calendar title when known, else "Teams call" / "In-person meeting".
@@ -155,7 +194,10 @@ final class Meetings {
                                    workspaces: ws, ticket: (done?["ticket"] as? String) ?? choice?.ticket,
                                    newTicket: choice?.newTicket ?? false, delivered: done?["ticket"] as? String,
                                    problem: done?["problem"] as? String, remote: choice?.remote,
-                                   sentTo: sent?["to"] as? String, name: named.title, people: named.people))
+                                   sentTo: sent?["to"] as? String, name: named.title, people: named.people,
+                                   byRule: choice?.byRule ?? false, summary: readSummary(dir),
+                                   summaryWanted: done?["summary"] as? Bool ?? false,
+                                   summaryTries: readObject(dir.appendingPathComponent("summary-problem.json"), max: 4096)?["tries"] as? Int ?? 0))
             }
             out.sort { $0.started > $1.started }
             DispatchQueue.main.async {
@@ -169,6 +211,7 @@ final class Meetings {
 
     /// A finished transcript with a chosen (or a new) ticket and a workspace goes on that ticket, once.
     func deliver() {
+        summarize()
         guard !delivering, let orch = findOrch() else { return }
         let names = self.names()
         let remote = list.filter { $0.transcript == "done" && $0.remote != nil && $0.sentTo == nil && ready("s" + $0.id) }
@@ -220,6 +263,8 @@ final class Meetings {
                 }
                 var o: [String: Any] = ["v": 1, "at": iso.string(from: Date())]
                 if let p = problem { o["problem"] = String(p.prefix(200)) } else if let t = ticket { o["ticket"] = t }
+                // the summary is asked for only for what is delivered while the switch is on (never for old ones)
+                if problem == nil, ticket != nil, m.remote == nil, summaryOn() { o["summary"] = true }
                 if problem == nil, let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
                     _ = writePrivate(m.dir, "delivered.json", d)
                     try? FileManager.default.removeItem(at: m.dir.appendingPathComponent("delivery-problem.json"))
@@ -236,6 +281,73 @@ final class Meetings {
                 bad.forEach(self.failed)
                 // a failed one waits for its time; only something that went out is shown right away
                 if bad.count < todo.count + remote.count { self.refresh() }
+            }
+        }
+    }
+
+    // MARK: summary and to-dos (feature 5)
+
+    private var summarizing = false
+    private let sq = DispatchQueue(label: "orch.companion.summary")
+
+    /// Asks the workspace for the summary of each delivered meeting that wants one (one at a time, on its own queue:
+    /// the agent may take a minute). A failure waits like a delivery and gives up after three tries.
+    func summarize() {
+        guard !summarizing, summaryOn(), let orch = findOrch() else { return }
+        let names = self.names()
+        let todo = list.filter { $0.summaryWanted && $0.summary == nil && $0.summaryTries < summaryTriesMax
+            && $0.delivered != nil && ready("m" + $0.id) }
+            .compactMap { m -> (Meeting, String)? in
+                guard let w = m.workspaces.first, let n = names[w], let id = orchId(n) else { return nil }
+                return (m, id)
+            }
+        guard !todo.isEmpty else { return }
+        summarizing = true
+        sq.async { [weak self] in
+            var bad: [String] = []
+            for (m, ws) in todo {
+                guard let t = m.delivered else { continue }
+                let a = runOrch(orch, ["summary", ws, "--ticket", t, "--recording", m.id], timeout: 150)
+                if let rec = summaryRecord(a.json, ticket: t), let d = try? JSONSerialization.data(withJSONObject: rec, options: [.sortedKeys]) {
+                    _ = writePrivate(m.dir, "summary.json", d)
+                    try? FileManager.default.removeItem(at: m.dir.appendingPathComponent("summary-problem.json"))
+                } else {
+                    let p = (a.json?["message"] as? String) ?? "orch did not answer"
+                    // a workspace whose helper cannot do it never will: no more tries; a pause or a transcript not
+                    // there yet costs nothing and uses up no try
+                    let code = a.json?["error"] as? String ?? ""
+                    let tries = code == "no_model" ? summaryTriesMax : ["paused", "no_transcript"].contains(code) ? m.summaryTries : m.summaryTries + 1
+                    let o: [String: Any] = ["v": 1, "tries": tries, "problem": String(p.prefix(200)), "at": iso.string(from: Date())]
+                    if let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
+                        _ = writePrivate(m.dir, "summary-problem.json", d)
+                    }
+                    bad.append("m" + m.id)
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.summarizing = false
+                bad.forEach(self.failed)
+                self.refresh()
+            }
+        }
+    }
+
+    /// The person accepted the to-dos ("Add to KEY"): orch makes them checks on the ticket. `done(nil)` when it
+    /// worked, else orch's words; on the main queue.
+    func addTodos(_ m: Meeting, done: @escaping (String?) -> Void) {
+        guard let s = m.summary, let w = m.workspaces.first, let n = names()[w], let ws = orchId(n),
+              let orch = findOrch() else { done("orch is not reachable on this Mac now."); return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in  // never behind a summary that takes a minute
+            let a = runOrch(orch, ["todos", ws, "--ticket", s.ticket, "--recording", m.id], timeout: 20)
+            let ok = a.json?["ok"] as? Bool == true
+            if ok, var o = readObject(m.dir.appendingPathComponent("summary.json"), max: 65536) {
+                o["added"] = true
+                if let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) { _ = writePrivate(m.dir, "summary.json", d) }
+            }
+            DispatchQueue.main.async {
+                done(ok ? nil : (a.json?["message"] as? String) ?? "orch did not answer")
+                self?.refresh()
             }
         }
     }

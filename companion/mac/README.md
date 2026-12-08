@@ -39,6 +39,26 @@ the name; one already delivered stays as it is. Without a match only `{"looked":
 looked for again. Canceled and declined events, rooms, resources and groups are left out. Turning the switch on
 names the recordings already on this Mac the same way (each once).
 
+Always send this meeting to … (ORCH-3432 feature 6, `rules.swift`): when a meeting from the calendar starts (the
+event running now or starting within 10 minutes; needs "Name meetings from my calendar"), the card names it ("Record
+“Jour fixe”?") and offers "Always for this meeting" under For and Ticket. Ticked when everyone agreed, it keeps a
+rule in `rules.json` (0600; the title, the series of a repeating event as a short hash of the calendar's id, the
+workspace and ticket or "a new ticket each time", at most 50). The next time the same meeting starts (same series,
+or the same title in any case) the card starts on that workspace and ticket, ticked; the menu's "Yes, everyone
+agreed" and Record Now use the rule too, so the transcript goes there without asking where. Everyone must still
+agree each time. Unticked on the card the rule is dropped; "Only this Mac" once leaves it as it is.
+`ticket.json` then carries `"rule": true` and Recordings says "· always for this meeting" in the line of where it
+went. Settings lists one row per rule (the meeting, its ticket, a menu to send it to another workspace, Remove).
+
+Summary and to-dos on the ticket (ORCH-3432 feature 5): with "Summary and to-dos on the ticket" on in Settings (on
+unless turned off), a transcript that orch just put on a ticket gets `orch workspace companion summary`: the
+workspace's own agent on its small model, no tools, reads the transcript already on the ticket and writes
+`meeting-<id>-summary.md` there (a short summary, Decided, To-dos; secret scan; `orch pause` stops it). Companion keeps
+the answer as `summary.json` and shows it in Recordings (Summary | Transcript); "Add to KEY" makes the to-dos ticket
+checks (`orch workspace companion todos`), only on that click and each once. Off: nothing is asked, no cost. Older
+recordings are never summarized afterwards; a summary that does not come is tried three times at most
+(`summary-problem.json`).
+
 The menu (ORCH-3432, draft A "Tidy menu" picked by the owner on 8 Dec 2026; before that ORCH-3045): a top line
 with the icon that says what Companion does now ("Ready · asks when a call starts", "Not watching for calls",
 "Recording" and what), during a call its answers (Yes, everyone agreed / Don't record / Ask Everyone Again / Stop
@@ -70,10 +90,10 @@ Audio is decrypted in memory only, never written out.
 
 The Settings window (`settings.swift`, draft A "One page, grouped"): one fixed-width page with a heading and a box
 of rows per group. Calls: Ask when a call starts, Start orch Companion with my Mac, Name meetings from my calendar,
-Record Now shortcut. Transcription: the service named by its address with a red or green dot, its problem in words
+Record Now shortcut, Summary and to-dos on the ticket. Transcription: the service named by its address with a red or green dot, its problem in words
 and Check Connection, then Address and Key (Save, Remove). Workspaces: one row per workspace (on this Mac or on
 another computer) and Send new calls to. This Mac: Permissions (Open…) and the version with the update line and
-Check Now. `--render-recordings out.png [--select N] [--search WORDS] [--dark]` and
+Check Now; then Meetings That Always Go to One Place (feature 6). `--render-recordings out.png [--select N] [--search WORDS] [--dark]` and
 `--render-settings out.png [--failing] [--dark]` draw them with long sample names.
 When a ticket
 was chosen on the card (or "Make a new ticket after the call") orch puts the transcript on it through

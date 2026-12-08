@@ -22,6 +22,8 @@ struct CalendarEvent {
     let end: Date
     let allDay: Bool
     let people: [String]
+    /// A repeating event's series (seriesHash of the calendar's id), for "Always send this meeting to …" (feature 6).
+    var series: String? = nil
 }
 
 /// The event a recording from `start` to `end` belongs to: not all-day, overlapping the recording by at least
@@ -107,8 +109,15 @@ final class CalendarNames {
                 people.insert(n, at: 0)
             }
             return CalendarEvent(title: e.title ?? "", start: e.startDate, end: e.endDate, allDay: e.isAllDay,
-                                 people: people)
+                                 people: people, series: e.hasRecurrenceRules ? seriesHash(e.calendarItemIdentifier) : nil)
         }
+    }
+
+    /// The meeting in the calendar right now (feature 6), only while "Name meetings from my calendar" is on.
+    /// `early`: seconds before its start an event counts already (a call joined early); 0 for Record Now.
+    func eventNow(_ now: Date = Date(), early: Double = 600) -> CalendarEvent? {
+        guard calendarNamesOn(), allowed else { return nil }
+        return eventAt(events(start: now, end: now), now: now, early: early)  // events() looks an hour either side
     }
 
     /// Looks once for a finished recording: writes meeting.json (also when nothing matched, so it is not looked
