@@ -335,7 +335,8 @@ function qButtons(qid) {
 function qHTML(c, m) {
   const q = QS[m.q], a = state.ans[m.q];
   let body;
-  if (a) body = `<div class="w-qdone">${ic('check')}<span>${a.discard ? 'You discarded this question' : `You answered: <b>${esc(a.text)}</b>`}</span><button data-act="undo" data-q="${m.q}">${ic('undo')}Undo</button></div>`;
+  // ORCH-3434: the answer shows at once; the line says where it is (Sent, then Accepted once the workspace wrote again)
+  if (a) body = `<div class="w-qdone">${ic('check')}<span>${a.discard ? 'You discarded this question' : `You answered: <b>${esc(a.text)}</b>`} · ${a.accepted ? 'Accepted' : 'Sent'}</span><button data-act="undo" data-q="${m.q}">${ic('undo')}Undo</button></div>`;
   // ORCH-3336: Discard closes a question that no longer matters (the dashboard's word); never on a Finished card
   else body = qButtons(m.q) + (q.type === 'done' ? '' : `<div class="w-qopts"><button class="w-qb w-qno" data-act="discard" data-q="${m.q}">Discard</button></div>`);
 

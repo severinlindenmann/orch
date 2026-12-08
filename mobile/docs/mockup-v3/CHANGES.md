@@ -116,6 +116,14 @@ Setup and Add workspace no longer send a recipient to orch on their own computer
 
 The play button on a sent voice memo and on a spoken reply is named for what a tap does and matches its symbol: “Play voice message, 0:18” or “Pause voice message, 0:18”, the length kept in every state. The state (Playing, Paused, Listened, Loading) is a separate value that changes only with the state, never with the time. Starting another message resets the earlier one to Play. The position slider is named “Voice message position”, as in the app. Unavailable audio keeps “Audio not available, try again”.
 
+## 8 Dec answers show at once (ORCH-3434)
+
+A tapped answer shows at once and is checked with the relay in the back. The card says where it is: the undo row
+first, then "Sending…", "✓ Sent" when the relay has it and "✓✓ Accepted" once the workspace wrote in that chat
+again. Offline it reads "Waiting to send"; refused it reads "Not sent" with Retry and Discard (Discard brings the
+choices back). Taps give a light haptic, Sent a success haptic, Not sent a warning. The mockup's answered line shows
+"· Sent".
+
 ## 8 Dec chat media and helper text (ORCH-3434, accepted on the decision page)
 
 The app now draws what `phone/` already shows: pictures of one message in a grid (1 large, 2 side by side, 3 as one over two, 4 as two by two, "+N" on the fourth from 5 on); a tap opens a full-screen viewer that swipes through all of them ("2 of 6", Share, Close). File cards say what a file is before the tap: the extension in the tile (PY, PDF, ZIP) and "Code · 4 KB · opens in the app" / "PDF · 1.8 MB"; a tap loads with a bar ("38 MB · Downloading 40%", a second tap stops) and opens it. Code and text files open as text in the app. New, drawn in the decision-page drafts (`media-after`, `files-after`, `text-after`) and not in `phone/` yet: a video plays in the chat (poster with play and its length, a ring while it loads) and can be sent from Photos or filmed with the camera; a picture or file that is uploading shows a ring with its percent, a tap on the ring stops it and the message is not sent; a voice note or audio file from the workspace plays like your own recordings; every helper message is formatted like the workspace chat (bold, lists, code) and a bare web address is a link.

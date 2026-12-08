@@ -118,7 +118,8 @@ struct ChatsListView: View {
             }.frame(maxWidth: .infinity).padding(.vertical, 50).accessibilityIdentifier("chats-empty")
         } else {
             let shown = WorkspacesListRules.ordered(model.workspaceSummaries)
-            VStack(spacing: 0) {
+            // Lazy (ORCH-3434): with 30 workspaces only the rows on screen are built and redrawn
+            LazyVStack(spacing: 0) {
                 ForEach(shown) { summary in
                     workspaceRow(summary)
                     if summary.id != shown.last?.id { ShellDivider().padding(.leading, 76) }
