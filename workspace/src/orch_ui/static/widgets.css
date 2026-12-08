@@ -2998,6 +2998,10 @@ button.status-row-none{color:var(--text-muted)}
 .files-name .tag{margin-left:var(--s2)}
 .files-name .sub{grid-column:2;font-size:var(--fs-meta);line-height:16px;color:var(--text-faint)}
 .files-name .sub.phone{display:none}
+/* ORCH-3461: a sub-ticket's file on its parent: "From <sub-ticket> ›" links to it, a 24 px target (WCAG 2.5.8) */
+.files-name .sub>a.files-from{display:inline-block;min-height:24px;line-height:24px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top;color:var(--text-muted);text-decoration:none}
+.files-name .sub>a.files-from:hover{color:var(--text);text-decoration:underline}
+.files-name .sub>a.files-from:focus-visible{outline-offset:-2px}  /* the line cuts what reaches past it: the ring sits inside */
 .files-name .hit{color:var(--text-muted)}
 .files-name .sub.hit{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
 .files-mid.searching .files-head,
