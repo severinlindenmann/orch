@@ -313,8 +313,10 @@ final class Meetings {
                     try? FileManager.default.removeItem(at: m.dir.appendingPathComponent("summary-problem.json"))
                 } else {
                     let p = (a.json?["message"] as? String) ?? "orch did not answer"
-                    // a workspace whose agent cannot do it will never: no more tries
-                    let tries = a.json?["error"] as? String == "no_model" ? summaryTriesMax : m.summaryTries + 1
+                    // a workspace whose helper cannot do it never will: no more tries; a pause or a transcript not
+                    // there yet costs nothing and uses up no try
+                    let code = a.json?["error"] as? String ?? ""
+                    let tries = code == "no_model" ? summaryTriesMax : ["paused", "no_transcript"].contains(code) ? m.summaryTries : m.summaryTries + 1
                     let o: [String: Any] = ["v": 1, "tries": tries, "problem": String(p.prefix(200)), "at": iso.string(from: Date())]
                     if let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
                         _ = writePrivate(m.dir, "summary-problem.json", d)
@@ -336,7 +338,7 @@ final class Meetings {
     func addTodos(_ m: Meeting, done: @escaping (String?) -> Void) {
         guard let s = m.summary, let w = m.workspaces.first, let n = names()[w], let ws = orchId(n),
               let orch = findOrch() else { done("orch is not reachable on this Mac now."); return }
-        sq.async { [weak self] in
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in  // never behind a summary that takes a minute
             let a = runOrch(orch, ["todos", ws, "--ticket", s.ticket, "--recording", m.id], timeout: 20)
             let ok = a.json?["ok"] as? Bool == true
             if ok, var o = readObject(m.dir.appendingPathComponent("summary.json"), max: 65536) {

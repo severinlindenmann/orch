@@ -201,6 +201,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
     private let summaryBar = NSStackView()
     private let addTodos = NSButton(title: "", target: nil, action: nil)
     private var showSummary = true
+    private var shownSummary: MeetingSummary?
     var onAddTodos: ((Meeting, @escaping (String?) -> Void) -> Void)?
     private let problemBox = ProblemBox()
     private let problemTitle = NSTextField(labelWithString: "")
@@ -486,6 +487,7 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
 
     private func displaySelection(reset: Bool) {
         guard let m = meeting else { stop(); return }
+        if reset { showSummary = true }
         title.stringValue = meetingTitle(m)
         title.toolTip = meetingTitle(m)
         let app = m.app == inPersonApp ? "In person" : m.app
@@ -500,10 +502,12 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         if markdown == nil, let object = readObject(m.dir.appendingPathComponent("transcript.json")) { markdown = transcriptMarkdown(object) }
         if preview && markdown == nil && m.transcript == "done" { markdown = previewTexts[m.id] }
         if reset { status.stringValue = "" }
-        if reset || previous != markdown || markdown == nil { updateText() }
+        // a summary that just came, or its to-dos just added, is shown at once
+        let summaryChanged = m.summary != shownSummary
+        shownSummary = m.summary
+        if reset || previous != markdown || markdown == nil || summaryChanged { updateText() }
         copy.isEnabled = markdown != nil; save.isEnabled = markdown != nil
         tabs.isHidden = m.summary == nil
-        if reset { showSummary = true }
         tabs.selectedSegment = showsSummary ? 0 : 1
         if let s = m.summary {
             addTodos.title = s.added ? "Added to \(s.ticket)" : "Add to \(s.ticket)"

@@ -114,9 +114,10 @@ final class CalendarNames {
     }
 
     /// The meeting in the calendar right now (feature 6), only while "Name meetings from my calendar" is on.
-    func eventNow(_ now: Date = Date()) -> CalendarEvent? {
+    /// `early`: seconds before its start an event counts already (a call joined early); 0 for Record Now.
+    func eventNow(_ now: Date = Date(), early: Double = 600) -> CalendarEvent? {
         guard calendarNamesOn(), allowed else { return nil }
-        return eventAt(events(start: now, end: now), now: now)
+        return eventAt(events(start: now, end: now), now: now, early: early)  // events() looks an hour either side
     }
 
     /// Looks once for a finished recording: writes meeting.json (also when nothing matched, so it is not looked

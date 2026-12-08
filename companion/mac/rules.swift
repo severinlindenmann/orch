@@ -47,17 +47,21 @@ func seriesHash(_ id: String) -> String {
     SHA256.hash(data: Data(id.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
 }
 
-/// The rule for a meeting: its series first, else the same title. Pure, checked by --selftest.
+/// The rule for a meeting: its series first, else the same title, but never a rule of another series (two clients'
+/// "Weekly sync" stay apart). Pure, checked by --selftest.
 func ruleFor(_ rules: [MeetingRule], title: String?, series: String?) -> MeetingRule? {
     if let s = series, let r = rules.first(where: { $0.series == s }) { return r }
     guard let t = title.map(ruleKey), !t.isEmpty else { return nil }
-    return rules.first { ruleKey($0.title) == t }
+    return rules.first { ruleKey($0.title) == t && ($0.series == nil || series == nil) }
 }
 
 /// The rules with `r` added (or replacing the one for the same meeting), newest first, at most rulesMax.
 func rulesWith(_ rules: [MeetingRule], _ r: MeetingRule) -> [MeetingRule] {
     let key = ruleKey(r.title)
-    let rest = rules.filter { !(ruleKey($0.title) == key || (r.series != nil && $0.series == r.series)) }
+    let rest = rules.filter { o in
+        if let s = r.series, let os = o.series { return s != os }  // two series: apart, even with one title
+        return ruleKey(o.title) != key
+    }
     return Array(([r] + rest).prefix(rulesMax))
 }
 
@@ -68,7 +72,12 @@ func rulesWithout(_ rules: [MeetingRule], title: String) -> [MeetingRule] {
 
 /// The calendar event running now (or starting within 10 minutes): not all-day, the one whose start is nearest.
 func eventAt(_ events: [CalendarEvent], now: Date) -> CalendarEvent? {
-    events.filter { !$0.allDay && $0.start.addingTimeInterval(-600) <= now && now < $0.end && !oneLine($0.title).isEmpty }
+    eventAt(events, now: now, early: 600)
+}
+
+/// `early`: how long before its start an event already counts (10 minutes for a call joined early; 0 for Record Now).
+func eventAt(_ events: [CalendarEvent], now: Date, early: Double) -> CalendarEvent? {
+    events.filter { !$0.allDay && $0.start.addingTimeInterval(-early) <= now && now < $0.end && !oneLine($0.title).isEmpty }
         .min { abs($0.start.timeIntervalSince(now)) < abs($1.start.timeIntervalSince(now)) }
 }
 
@@ -133,6 +142,11 @@ func rulesSelftest() -> Int {
     check(rulesWithout([a, b], title: "jour fixe qualitätssicherung") == [b], "removed by its title")
     let many = (0..<60).map { MeetingRule(title: "M\($0)", series: nil, workspace: "w", workspaceName: "W", ticket: nil, newTicket: false, made: "") }
     check(rulesWith(many, a).count == rulesMax, "at most \(rulesMax) rules")
+    let otherClient = MeetingRule(title: "Weekly sync", series: "s7", workspace: "w3", workspaceName: "Kistler", ticket: nil, newTicket: false, made: "")
+    let theirs = MeetingRule(title: "Weekly sync", series: "s8", workspace: "w4", workspaceName: "Other", ticket: nil, newTicket: false, made: "")
+    check(ruleFor([otherClient], title: "Weekly sync", series: "s8") == nil, "another series with the same title: no rule")
+    check(ruleFor([otherClient], title: "Weekly sync", series: nil) == otherClient, "a one-off event with the title: the rule")
+    check(rulesWith([otherClient], theirs).count == 2, "two series with one title are two rules")
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     func ev(_ title: String, _ from: Double, _ to: Double, allDay: Bool = false) -> CalendarEvent {
         CalendarEvent(title: title, start: t0.addingTimeInterval(from * 60), end: t0.addingTimeInterval(to * 60), allDay: allDay, people: [])
@@ -141,6 +155,7 @@ func rulesSelftest() -> Int {
     check(eventAt([ev("Soon", 8, 40)], now: t0)?.title == "Soon", "joined a few minutes early")
     check(eventAt([ev("Later", 20, 40), ev("", -5, 30)], now: t0) == nil, "nothing now, or no title: none")
     check(eventAt([ev("Long", -55, 5), ev("Next", 0, 30)], now: t0)?.title == "Next", "back to back: the one that starts now")
+    check(eventAt([ev("Soon", 8, 40)], now: t0, early: 0) == nil, "Record Now: only a meeting that has started")
     check(seriesHash("abc") == seriesHash("abc") && seriesHash("abc") != seriesHash("abd") && seriesHash("x").count == 24, "series hash")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rules-\(UUID().uuidString)")
     check(readRules(dir).isEmpty, "no file: no rules")

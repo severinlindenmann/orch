@@ -76,6 +76,7 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
     /// Yes was said with "Always for this meeting" ticked (true) or not (false): keep or drop the rule.
     var onAlways: ((CalendarEvent, CardChoice, Bool) -> Void)?
     private(set) var always = false
+    private var ruleShown = false  // the card started on the rule: only then may unticking drop it
     var onNotToday: (() -> Void)?
     var onTurnOn: (() -> Void)?
     private(set) var choice = CardChoice()
@@ -120,10 +121,12 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
                 : workspaces.first(where: { $0.id == lastWorkspace })?.id ?? workspaces.first?.id
             choice = CardChoice(workspace: pick)
             always = false
+            ruleShown = false
             // a rule for this meeting whose workspace takes meetings now: its workspace and ticket, ticked
             if let r = rule, meetingNow != nil, workspaces.contains(where: { $0.id == r.workspace }) {
                 choice = r.choice
                 always = true
+                ruleShown = true
             }
         }
         let p = CardWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200),
@@ -407,7 +410,8 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
         if let m = meetingNow, !joined, !workspaces.isEmpty {
             let keep = always && c.workspace != nil
             c.byRule = keep
-            onAlways?(m, c, keep)
+            // a rule not shown on this card (its workspace is not running now) is never dropped by this answer
+            if keep || ruleShown { onAlways?(m, c, keep) }
         }
         close(); onChoice?(c); onAnswer(true)
     }

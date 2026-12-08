@@ -24,7 +24,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from orch import brake, tickets
+from orch import brake, inbox_suggest, tickets
 from orch import companion_ws as cw
 from orch.errors import Refused
 
@@ -37,6 +37,7 @@ HISTORY_LINE = "Meeting summary and to-dos added by the workspace's helper"
 TODOS_LINE = "To-dos from the meeting added as checks"
 TODO_HEAD = "## To-dos"
 DECIDED_HEAD = "## Decided"
+_TAG = re.compile(r"<\s*/?\s*transcript\b[^>]*>", re.I)
 FOOT = (
     "Written by the workspace's own helper from the transcript. "
     "The to-dos become checks only when you add them."
@@ -175,8 +176,6 @@ def _read(root: Path, tid: str, name: str) -> str | None:
 
 def _ask(root: Path, prompt: str) -> tuple[str, float | None]:
     """The workspace's agent on its small model, no tools (one place for this call: inbox_suggest.ask)."""
-    from orch import inbox_suggest
-
     return inbox_suggest.ask(root, prompt)
 
 
@@ -198,13 +197,14 @@ def summarize(wid: str, key: str, rec: str) -> dict:
     title = next((ln[2:] for ln in talk.splitlines() if ln.startswith("# ")), "Meeting")
     cut = talk[:TRANSCRIPT_MAX]
     note = "" if len(talk) <= TRANSCRIPT_MAX else "\n(The transcript is cut here; it goes on longer.)"
-    prompt = f"{BRIEF}\n\n<transcript>\n{cut.replace('</transcript>', '')}{note}\n</transcript>"
+    cut = _TAG.sub("", cut)  # spoken words can never close the data block early, in any spelling
+    prompt = f"{BRIEF}\n\n<transcript>\n{cut}{note}\n</transcript>"
     try:
         answer, cost = _ask(root, prompt)
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, inbox_suggest.CallFailed):
         return _err("no_summary", id=wid)
-    except Refused as e:
-        return _err("no_model" if "cannot" in str(e) else "no_summary", id=wid)
+    except Refused:  # the agent has no answer without tools (adapter `answer`)
+        return _err("no_model", id=wid)
     notes = parse(answer)
     if notes is None:
         return _err("no_summary", id=wid)

@@ -1276,6 +1276,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         ask.lastWorkspace = cardDefault(saved: UserDefaults.standard.string(forKey: defaultWorkspaceKey),
                                         offered: ask.workspaces.map(\.id))
         var title = watcher.askTitleNow
+        ask.meetingNow = nil; ask.rule = nil  // "someone joined" asks only yes or no
         if !joined {
             // the calendar meeting running now and its rule (feature 6): the card names it and starts on the rule
             ask.meetingNow = meetings.calendar?.eventNow()
@@ -1426,7 +1427,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         watcher.onAsk = { [weak self] app, joined in self?.showAsk(app, joined: joined) }
         watcher.onCallEnd = { [weak self] in self?.ask.close() }
         watcher.ruleNow = { [weak self] in
-            guard let self, let m = self.meetings.calendar?.eventNow() else { return nil }
+            guard let self, let m = self.meetings.calendar?.eventNow(early: 0) else { return nil }
             return ruleFor(readRules(self.watcher.home.url), title: m.title, series: m.series)?.choice
         }
         watcher.onPick = { [weak self] in self?.showPick() }

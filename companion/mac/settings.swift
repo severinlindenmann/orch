@@ -353,10 +353,14 @@ final class SettingsWindow: NSObject {
         var rows: [NSView] = []
         for (i, r) in shownRules.enumerated() {
             let pop = NSPopUpButton(frame: .zero, pullsDown: false)
-            var ids = ruleTargets.map(\.id)
-            pop.addItems(withTitles: ruleTargets.map { shortTitle($0.name, 18) })
-            if !ids.contains(r.workspace) { pop.addItem(withTitle: shortTitle(r.workspaceName, 18) + " (not running)"); ids.append(r.workspace) }
-            pop.selectItem(at: ids.firstIndex(of: r.workspace) ?? 0)
+            // items one by one, each with its id: two workspaces with the same short name stay two items
+            var items = ruleTargets.map { ($0.id, shortTitle($0.name, 18)) }
+            if !items.contains(where: { $0.0 == r.workspace }) { items.append((r.workspace, shortTitle(r.workspaceName, 18) + " (not running)")) }
+            for (id, name) in items {
+                let it = NSMenuItem(title: name, action: nil, keyEquivalent: ""); it.representedObject = id
+                pop.menu?.addItem(it)
+            }
+            pop.selectItem(at: items.firstIndex { $0.0 == r.workspace } ?? 0)
             pop.tag = i; pop.target = self; pop.action = #selector(ruleMoved(_:))
             pop.widthAnchor.constraint(equalToConstant: 170).isActive = true
             pop.setAccessibilityLabel("Where “\(r.title)” goes")
@@ -375,9 +379,9 @@ final class SettingsWindow: NSObject {
     }
 
     @objc func ruleMoved(_ p: NSPopUpButton) {
-        guard let home = rulesHome, shownRules.indices.contains(p.tag), ruleTargets.indices.contains(p.indexOfSelectedItem) else { return }
+        guard let home = rulesHome, shownRules.indices.contains(p.tag), let id = p.selectedItem?.representedObject as? String,
+              let t = ruleTargets.first(where: { $0.id == id }) else { return }
         var r = shownRules[p.tag]
-        let t = ruleTargets[p.indexOfSelectedItem]
         guard t.id != r.workspace else { return }
         // a ticket belongs to its workspace: in another workspace it goes on no ticket until one is chosen on the card
         r.workspace = t.id; r.workspaceName = String(oneLine(t.name).prefix(120)); r.ticket = nil
