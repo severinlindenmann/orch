@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta name="publish-admin-url" content=""><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
+<head><meta name="publish-admin-url" content=""><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/widgets.css" class="list-css" media="not all"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
 <body class="has-shell">
 <a class="skip-link btn primary sm" href="#app" id="skip-link">Skip to content</a>
 <div class="shell"><aside class="sidebar">
@@ -13,8 +13,8 @@
 'use strict';
 // The visible name of the problems page lives only here; rename it in this one line.
 const PROBLEMS_LABEL='Report a problem';
-const screens=[['overview','Overview'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['signatures','Signatures'],['add','Add workspace',true]];
-function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
+const screens=[['overview','Overview'],['workspaces','Workspaces'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['signatures','Signatures'],['add','Add workspace',true]];
+function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',workspaces:'workspace',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
 let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], peopleList=[], toastTimer;
 try{token=sessionStorage.getItem('orch_admin')||''}catch{}
@@ -821,7 +821,45 @@ function personEditor(p){const f=form(async f=>{const r=await api('/people/'+enc
 async function resetPerson(p){if(!await confirmDialog('Make a new setup link for '+p.name+'?','Their password, authenticator app and recovery codes stop working. They set up again with the new link.','Make new link'))return;const r=await api('/people/'+enc(p.id)+'/reset','POST');const box=el('div',{class:'stack'});sheet('Setup link for '+p.name,box);setupLink(box,r,SETUP_LINE(p.name))}
 async function removePerson(p){const n=(p.phones||[]).length;if(!await confirmDialog('Remove '+p.name+'?','They can no longer sign in to any workspace with this relay'+(n?', and their '+(n===1?'phone or browser is':n+' phones and browsers are')+' signed out':'')+'. This cannot be undone.','Remove person'))return;await api('/people/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
 function personPick(p){if(!peopleList.length)return null;const s=el('select',{onchange:async()=>{try{await api('/phones/'+enc(p.id)+'/person','PUT',{person:s.value||null});p.person=s.value||null;toast('Saved')}catch(e){showError(null,e)}}},el('option',{value:''},'Nobody yet'),peopleList.map(x=>el('option',{value:x.id,selected:x.id===p.person},x.name)));return field('Belongs to',s)}
-function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.value.trim();const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{url:url||null});w.dashboard_url=r.dashboard_url;f.elements.dashboard.value=r.dashboard_url||'';toast('Saved')},field('Dashboard address',input('dashboard',w.dashboard_url||'',{type:'url',placeholder:'https://work.example.com',autocomplete:'off'}),'Where people go back to after they sign in with this relay. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save address')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
+function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.value.trim();const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{url:url||null});w.dashboard_url=r.dashboard_url;f.elements.dashboard.value=r.dashboard_url||'';toast('Saved')},field('Dashboard address',input('dashboard',w.dashboard_url||'',{type:'url',placeholder:'https://…',autocomplete:'off'}),'Where people go back to after they sign in with this relay. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save address')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
+// ---------- workspaces (ORCH-3439, layout A of ORCH-3440): one table with filters, group, search and pages; a row opens its panel ----------
+// The master widgets sheet (data-table, list-tools) is on only for list pages that use it, so no other page changes look.
+const WIDGET_PAGES=['workspaces'],WS_PAGE=15;
+const WS_FILTERS=[['','All',()=>true],['offline','Offline',w=>!w.online],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated]];
+function wsCells(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
+ return [el('span',{class:'row'},el('span',{class:'dot '+(on?'live':w.unlinked_at||w.idle_warning?'needs':'idle'),'aria-hidden':'true'}),el('strong',{},w.name)),
+  groupById(w.group)?.name||'No group',networkStatus(w),w.phone_outdated?el('span',{class:'chip attn'},'Needs update'):(w.orch_version||'–'),
+  w.dashboard_url?el('span',{title:w.dashboard_url},'Set'):el('span',{class:'chip warning'},'Not set'),u?String(u):'–']}
+const WS_COLS=[['Workspace','title-cell'],['Group'],['Status'],['orch'],['Dashboard address'],['Waiting','numeric']];
+async function workspacesPage(v){
+ const P=()=>hashState().params,set=patch=>{if(v!==epoch||hashState().key!=='workspaces')return;setParams(patch);draw()},on=workspaces.filter(w=>w.online).length;
+ const seg=el('div',{class:'segmented',role:'group','aria-label':'Show'}),grp=el('select',{'aria-label':'Group'},el('option',{value:''},'All groups'),groupList.map(g=>el('option',{value:g.id},g.name)),workspaces.some(w=>!groupById(w.group))?el('option',{value:'none'},'No group'):null);
+ const q=input('wsSearch','',{type:'search',placeholder:'Find a workspace','aria-label':'Find a workspace',autocomplete:'off'});
+ const body=el('div'),foot=el('div',{class:'row card-row'});
+ const order=[...workspaces].sort((a,b)=>{const ga=groupList.findIndex(g=>g.id===a.group),gb=groupList.findIndex(g=>g.id===b.group);return (ga<0?999:ga)-(gb<0?999:gb)||a.name.localeCompare(b.name)});
+ function state(){const p=P(),f=WS_FILTERS.some(([k])=>k===p.get('f'))?p.get('f'):'',g=p.get('g')||'';return {f,g:(g==='none'&&grp.querySelector('option[value=none]'))||groupById(g)?g:'',q:(p.get('q')||'').trim(),page:Math.max(1,parseInt(p.get('p')||'1',10)||1)}}
+ function draw(){const s=state();grp.value=s.g;if(document.activeElement!==q)q.value=s.q;
+  const inGroup=order.filter(w=>!s.g||(s.g==='none'?!groupById(w.group):w.group===s.g)).filter(w=>!s.q||w.name.toLowerCase().includes(s.q.toLowerCase()));
+  seg.replaceChildren(...WS_FILTERS.map(([k,l,fn])=>el('button',{type:'button',class:'btn','aria-pressed':String(k===s.f),onclick:()=>{set({f:k,p:''});seg.querySelector('[aria-pressed=true]')?.focus()}},l+' '+inGroup.filter(fn).length)));
+  const rows=inGroup.filter(WS_FILTERS.find(([k])=>k===s.f)[2]),pages=Math.max(1,Math.ceil(rows.length/WS_PAGE)),page=Math.min(s.page,pages),shown=rows.slice((page-1)*WS_PAGE,page*WS_PAGE);
+  if(!rows.length){body.replaceChildren(empty(workspaces.length?'No workspace matches':'No workspaces yet',workspaces.length?'Change the filter or the search.':'Add one to connect it to this relay.',workspaces.length?button('Show all',()=>{set({f:'',g:'',q:'',p:''});focusSoon(q)},'outline'):el('a',{class:'button primary',href:'#add'},'Add workspace')));foot.hidden=true;return}
+  body.replaceChildren(el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':'Workspaces'},
+   el('thead',{},el('tr',{},WS_COLS.map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
+   el('tbody',{},shown.map(w=>el('tr',{'data-ws-row':w.id,tabindex:'0',title:'Open '+w.name,onclick:()=>setParams({open:w.id},true),onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setParams({open:w.id},true)}}},wsCells(w).map((c,i)=>el('td',Object.assign({},WS_COLS[i][1]?{class:WS_COLS[i][1]}:{},i?{'data-label':WS_COLS[i][0]}:{}),c))))))));
+  foot.hidden=rows.length<=WS_PAGE;
+  foot.replaceChildren(el('span',{class:'meta grow'},((page-1)*WS_PAGE+1)+'–'+((page-1)*WS_PAGE+shown.length)+' of '+rows.length+' workspaces'),
+   button('Previous',()=>{set({p:page-1>1?page-1:''});focusSoon(foot.querySelector('button:not(:disabled)'))},'ghost sm'),el('span',{class:'meta'},'Page '+page+' of '+pages),button('Next',()=>{set({p:page+1});focusSoon(foot.querySelector('button:not(:disabled)'))},'outline sm'));
+  foot.querySelectorAll('button')[0].disabled=page<=1;foot.querySelectorAll('button')[1].disabled=page>=pages}
+ grp.onchange=()=>set({g:grp.value,p:''});let typing;q.oninput=()=>{clearTimeout(typing);typing=setTimeout(()=>set({q:q.value.trim(),p:''}),150)};
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Workspaces'),el('p',{class:'meta muted'},workspaces.length+' · '+on+' online')),
+  el('section',{class:'card'},workspaces.length?el('div',{class:'pad'},el('div',{class:'list-tools'},seg,el('div',{class:'row'},grp,q))):null,body,foot));
+ let openId='';
+ function sync(params){draw();const id=params.get('open')||'';if(id===openId)return;openId=id;
+  document.querySelectorAll('dialog.sheet[open]').forEach(d=>orch.close(d));if(!id)return;
+  const w=workspaces.find(x=>x.id===id);if(!w){openId='';setParams({open:''});return}
+  const d=workspaceSheet(w);d.onclosed=()=>{if(hashState().key==='workspaces'&&hashState().params.get('open')===id){openId='';closeOpen()}else if(openId===id)openId='';if(v===epoch&&hashState().key==='workspaces')draw();document.querySelector('[data-ws-row="'+CSS.escape(id)+'"]')?.focus()}}
+ pageParams(sync);sync(hashState().params);
+}
 async function peoplePage(v){
  const list=await api('/people');if(v!==epoch)return;peopleList=list;
  const rows=list.map(p=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},p.name),sub((p.set_up?'Set up':'Waiting for setup')+(p.email?' · '+p.email:'')),sub('Can open: '+rightsText(p)),(p.links||[]).length?sub('Also signs in with: '+p.links.map(l=>l.provider).join(', ')):null,personEditor(p)),moreMenu(p.name,el('div',{class:'stack'},button('New setup link',()=>resetPerson(p),'ghost'),button('Remove person',()=>removePerson(p),'ghost danger')))));
@@ -837,7 +875,8 @@ function workspaceSheet(w){let d;const gsel=groupOptions(el('select',{name:'grou
  const connections=el('div',{},networkRules.filter(r=>(r.from===w.id||r.to===w.id)&&permissionLabel(r)).map(r=>button(name(r.from)+' → '+name(r.to),async()=>{await orch.close(d);edgeSheet(r.from,r.to)},'ghost connection-row')));
  for(const p of phoneList.filter(p=>(p.workspaces||[]).includes(w.id)))connections.append(button(p.name+' → '+w.name,async()=>{await orch.close(d);phoneSheet(p)},'ghost connection-row'));
  if(!connections.childElementCount)connections.append(sub('No workspace connections'));
- d=sheet(w.name,status(w),versionLine(w),outdatedLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),el('h3',{},'Connections'),connections,edit,dashboardForm(w),el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
+ d=sheet(w.name,status(w),versionLine(w),outdatedLine(w),idleLine(w,'Unlinked'),sub(Number(w.unread)?Number(w.unread)+(Number(w.unread)===1?' message waiting':' messages waiting'):'No messages waiting'),dashboardForm(w),el('h3',{},'Connections'),connections,edit,el('div',{class:'danger-zone'},button('Replace access key',async()=>{if(!await confirmDialog('Replace the access key?','The current key for '+w.name+' stops working and you must reconnect it.','Replace access key'))return;const r=await api('/workspaces/'+enc(w.id)+'/token','POST');await orch.close(d);promptResult(r,'New access key')}),button('Remove workspace',async()=>{let n;try{n=(await api('/workspaces/'+enc(w.id)+'/removal')||{}).removes||{}}catch(e){showError(null,e);return}if(!await confirmDialog('Remove “'+w.name+'”?',removeText(n),'Remove workspace'))return;await api('/workspaces/'+enc(w.id),'DELETE');await orch.close(d);toast(w.name+' removed');await route();focusMain()},'danger')));
+ return d;
 }
 function networkStatus(w){return w.unlinked_at?'Unlinked':w.idle_warning?'Unlinked in '+daysWord(w.days_left)+' without contact':w.online?'Online':w.last_seen?'Last seen '+ago(w.last_seen):'Not connected yet'}
 
@@ -849,7 +888,7 @@ function networkView(){
  const host=el('div',{class:'stack net-view'});
  const pick=el('select',{'aria-label':'Show the connections of one workspace'},el('option',{value:''},'All workspaces'),[...workspaces].sort((a,b)=>a.name.localeCompare(b.name)).map(w=>el('option',{value:w.id,selected:w.id===sel},w.name+' · '+degreeOf(w.id))));
  pick.onchange=()=>{setParams({sel:pick.value});const n=$('#network-host');if(n){n.replaceChildren(networkView());n.querySelector('select')?.focus()}};
- const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel))),...connectionList(sel)):null;
+ const rows=sel?el('section',{class:'net-rows'},el('div',{class:'card-h'},el('h3',{},'Connections of '+name(sel)),link('Open '+name(sel)+' →','#workspaces?open='+enc(sel))),...connectionList(sel)):null;
  host.append(el('div',{class:'row net-controls'},field('Workspace',pick),el('p',{class:'meta muted grow net-legend',id:'net-legend'},NET_LEGEND)),el('a',{class:'skip-link btn secondary sm',href:'#network-end',onclick:e=>{e.preventDefault();$('#network-end')?.focus()}},'Skip the table'),matrixView(sel),...(rows?[rows]:[]));
  return host;
 }
@@ -874,7 +913,7 @@ function refreshAllowed(){
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }
-async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,problems:problemsPage}[key])(v);}
+async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,problems:problemsPage}[key])(v);}
 async function refreshVisible(){
  if(refreshRunning||!refreshAllowed())return;
  const v=epoch,hash=location.hash,seen=activity,x=window.scrollX,y=window.scrollY;
@@ -895,7 +934,7 @@ async function route(){
  refreshDraft=null;
 document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');
  onParams=null;const hk=hashState().key,key=screens.some(([k])=>k===hk)?hk:'overview',title=screens.find(([k])=>k===key)[1];
- document.title='orch relay · '+title;$('#crumb').textContent=title;for(const a of $('#nav').children){a.classList.toggle('active',a.hash==='#'+key);if(a.hash==='#'+key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+ for(const l of document.querySelectorAll('link.list-css'))l.media=WIDGET_PAGES.includes(key)?'all':'not all';document.title='orch relay · '+title;$('#crumb').textContent=title;for(const a of $('#nav').children){a.classList.toggle('active',a.hash==='#'+key);if(a.hash==='#'+key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  if(!token){auth();return}document.body.classList.remove('signedout');const v=++epoch;
  const topAdd=$('#top-add');topAdd.hidden=!['overview','subscribers'].includes(key);topAdd.textContent=key==='subscribers'?'Add subscriber':'Add workspace';topAdd.href=key==='subscribers'?'#subscribers':'#add';topAdd.onclick=key==='subscribers'?e=>{e.preventDefault();subscriberDialog()}:null;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
  pageLoading=true;const slow=loadingTimer=setTimeout(()=>{if(v===epoch)app.replaceChildren(skeleton())},300);

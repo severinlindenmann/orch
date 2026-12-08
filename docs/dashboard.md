@@ -71,8 +71,8 @@ comes back to the dashboard signed in as themselves.
   password door (every password sign-in and setup step is closed, and password sessions end when you turn it on),
   and when the relay cannot be reached the screen says so in one line instead of offering another door.
 - **What your relay admin sets** on the relay admin page: the **People** (name, which workspaces, owner or member)
-  and this workspace's **Dashboard address** (the https address people open; this computer's own address always
-  works). Without the address the relay does not send people back.
+  and this workspace's **Dashboard address** (on the **Workspaces** tab: choose the workspace; the https address
+  people open; this computer's own address always works). Without the address the relay does not send people back.
 - Like the password door, it works only over https, or on this computer's own address. A sign-in lasts 30 days from
   its last use (at most 180) and shows in Settings > Sign-in as "Signed in with <relay>".
 - On use, the dashboard asks the relay about the person at most every 10 minutes: a person removed on the relay, or

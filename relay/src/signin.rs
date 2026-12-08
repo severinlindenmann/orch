@@ -567,7 +567,7 @@ fn is_loopback_host(u: &url::Url) -> bool {
     }
 }
 
-const NO_ADDRESS: &str = "The relay may not send people back to this address. On the relay admin page, set it as this workspace's Dashboard address (https only).";
+const NO_ADDRESS: &str = "The relay may not send people back to this address. On the relay admin page, open Workspaces, choose this workspace and set it as its Dashboard address (https only).";
 
 /// `return_to` of a new flow: exactly `<origin>/signin/relay/back` (no query, fragment or user part, written the
 /// way a browser would), where the origin is this computer (127.0.0.1, localhost, [::1]) or the workspace's

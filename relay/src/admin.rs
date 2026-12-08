@@ -39,6 +39,17 @@ pub fn router(app: AppState) -> Router {
                 )
             }),
         )
+        // ORCH-3439: the master widgets (data-table, list-tools) for the list pages, never a copy; portal.html turns
+        // the sheet on only on those pages.
+        .route(
+            "/admin/widgets.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../../workspace/src/orch_ui/static/widgets.css"),
+                )
+            }),
+        )
         .route(
             "/admin/kit.js",
             get(|| async {

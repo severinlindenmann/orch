@@ -4,7 +4,8 @@
  try{
   const response=await fetch(new URL('relay/web/portal.html',root));if(!response.ok)throw Error('Portal source unavailable');
   let page=await response.text();
-  page=page.replaceAll('/admin/style.css',new URL('relay/web/style.css',root).href)
+  page=page.replaceAll('/admin/widgets.css',new URL('workspace/src/orch_ui/static/widgets.css',root).href)
+   .replaceAll('/admin/style.css',new URL('relay/web/style.css',root).href)
    .replaceAll('/admin/look.css',new URL('relay/web/look.css',root).href)
    .replaceAll('/admin/look.js',new URL('relay/web/look.js',root).href)
    .replaceAll('/admin/kit.js',new URL('relay/web/kit.js',root).href)
