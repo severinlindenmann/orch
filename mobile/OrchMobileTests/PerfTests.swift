@@ -67,9 +67,7 @@ final class PerfTests: XCTestCase {
             switch req.url?.path {
             case "/v1/phone/workspaces": return (200, wsJSON)
             case "/v1/phone/questions": return (200, qJSON)
-            case "/v1/phone/messages":   // honours `limit` like the relay (the app polls 100 at a time)
-                let limit = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "limit" }?.value.flatMap(Int.init)
-                return (200, box.page(limit))
+            case "/v1/phone/messages": return (200, box.page(for: req))   // honours `limit` like the relay (the app polls 100)
             case "/v1/phone/updates": return (200, upJSON)
             case "/v1/phone/settings": return (200, try! enc.encode(PhoneSettings()))
             case "/v1/phone/answer": return (200, Data(#"{"id":"m_answer0001"}"#.utf8))
@@ -79,7 +77,9 @@ final class PerfTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: AppModel.signedOnlyKey)   // the sample rows carry no envelope (ORCH-2764)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("perf-model-\(UUID().uuidString)")
         stateDirs.append(dir)   // own outbox and snapshot: nothing leaks from one test into the next
-        let m = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir)
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let m = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                         speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
         m.pageSize = max(1000, scale.messages)
         await m.refresh()
         currentBox = box
@@ -89,7 +89,11 @@ final class PerfTests: XCTestCase {
         var items: [PhoneMessage] { didSet { json = try! JSONCoding.encoder.encode(Page(items: items, next: nil)) } }
         private(set) var json: Data
         init(_ i: [PhoneMessage]) { items = i; json = try! JSONCoding.encoder.encode(Page(items: i, next: nil)) }
-        func page(_ limit: Int?) -> Data {
+        /// Runs on the URL loading thread: no closure of the main-actor test may run here (Swift 6 traps).
+        func page(for req: URLRequest) -> Data {
+            let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+            var limit: Int?
+            for q in query where q.name == "limit" { limit = q.value.flatMap(Int.init) }
             guard let limit, limit < items.count else { return json }
             return try! JSONCoding.encoder.encode(Page(items: Array(items.prefix(limit)), next: "c\(limit)"))
         }

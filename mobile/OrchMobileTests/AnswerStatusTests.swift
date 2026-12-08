@@ -53,7 +53,9 @@ final class AnswerStatusTests: XCTestCase {
     private func ready() async -> AppModel {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("answer-status-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"),
+                             systemAudioControls: false)
         model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
         return model
     }
