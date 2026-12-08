@@ -50,6 +50,7 @@
     close();
     Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), d => { try { d.close(); } catch (_) { /* gone */ } });
     document.getElementById('orch-signin')?.remove();
+    document.getElementById('signin-wait')?.remove();  // the sign-in page's "Loading…" (signin.html)
     door = node; kind = k; door.dataset.testid = k === 'login' ? 'login-door' : k + '-door';
     document.body.append(door);
     cover(true);
@@ -143,11 +144,27 @@
     location.reload();
   }
 
+  // ORCH-3438: the sign-in page (signin.html) came although this browser is signed in. The cookie is SameSite=Strict,
+  // so a browser that arrives from another site (the way back from the relay, a link on another site) sends it with
+  // the page's own calls but not with the page itself. A reload from this page sends it: the dashboard comes. Once
+  // per minute at most without the dashboard in between, so a cookie the page request never carries cannot reload
+  // without end.
+  const AGAIN = 'orch_signin_reload';  // when the sign-in page last reloaded itself (cleared once the dashboard is here)
+  function onSignInPage() {
+    let last = 0;
+    try { last = Number(sessionStorage.getItem(AGAIN)) || 0; sessionStorage.setItem(AGAIN, String(Date.now())); } catch (_) { return; }
+    if (Date.now() - last <= 60000) return;
+    if (document.readyState === 'complete') location.reload();  // a reload while the page still loads can be dropped
+    else window.addEventListener('load', () => location.reload(), {once: true});
+  }
+
   async function load(notice) {
     let r;
     try { r = await fetch('/session/me', {cache: 'no-store'}); } catch (_) { return; }  // offline: the page says so
     if (r.status === 401) { await showLogin(notice); return; }
     if (!r.ok) return;
+    if (document.documentElement.hasAttribute('data-signin-only')) { onSignInPage(); return; }
+    try { sessionStorage.removeItem(AGAIN); } catch (_) { /* no storage */ }
     if (kind === 'login') close();  // a refused sign-in link in a browser that is still logged in: nothing to do
     me = await r.json();
     if (me.own_name) { setPerson(me.person); return; }  // ORCH-3035, ORCH-3033: signed in as themselves (password or relay)
