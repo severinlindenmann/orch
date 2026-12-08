@@ -40,8 +40,12 @@ function tcRow(r) {
     h('span', {className:'chat-row-time'}, tcWhen(r.last_at), unread ? h('span', {className:'count', 'aria-label':unread + ' unread'}, unread) : null));
 }
 // The list (ORCH-3018): the ticket chats join chat.js's one list, mixed with the other chats by their last message.
+// A Done or Won't do ticket's chat leaves the list by itself (ORCH-3444): it still opens from its ticket (Open chat),
+// stays in the list while it is the open chat, and comes back while a search is typed.
+const tcFinished = r => ['done', 'dropped'].includes(ticketOf(r.id)?.status || r.status);
+const tcListed = r => !tcFinished(r) || chatUi.open === r.id || !!chatUi.search.trim();
 const tcMoreWithoutTickets = chatMoreRows;
-chatMoreRows = () => [...tcMoreWithoutTickets(), ...tcRows().map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
+chatMoreRows = () => [...tcMoreWithoutTickets(), ...tcRows().filter(tcListed).map(r => ({at:Date.parse(r.last_at) || 0, row:tcRow(r)}))];
 // An open ticket chat is the current row, not your helper (chat.js marks the helper when no workspace or group is open).
 const tcListWithoutTickets = chatList;
 chatList = function () {
@@ -53,7 +57,7 @@ const tcRichWithoutTickets = chatRich;
 chatRich = () => tcRichWithoutTickets() || tcRows().length > 0 || tcId(chatUi.open);
 const tcBadgeWithoutTickets = chatBadge;
 chatBadge = function () {
-  const own = tcBadgeWithoutTickets(), count = (own ? Number(own.textContent) || 0 : 0) + tcRows().reduce((n, r) => n + tcUnread(r), 0);
+  const own = tcBadgeWithoutTickets(), count = (own ? Number(own.textContent) || 0 : 0) + tcRows().filter(r => !tcFinished(r)).reduce((n, r) => n + tcUnread(r), 0);
   return count ? h('span', {className:'count', 'aria-label':count + ' unread'}, count) : null;
 };
 

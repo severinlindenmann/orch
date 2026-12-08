@@ -205,9 +205,10 @@ def record(
     return _append(root, entry, ("decision", "ticket", "reason"))
 
 
-def place(root: Path, item: dict, ticket: dict, reason: str, *, by: str) -> dict | None:
+def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) -> dict | None:
     """ORCH-3061: item (a row of items()) was put on `ticket` ({id, key}) later; this line says where it is
-    now. The item's own fields are kept, so the newest line reads alone. The same again writes nothing."""
+    now. The item's own fields are kept, so the newest line reads alone. The same again writes nothing.
+    ORCH-3060: `ticket` None = a person kept it in Chat (reason "chat")."""
     if reason not in REASONS:
         raise ValueError(f"unknown reason {reason!r}")
     entry: dict = {
@@ -215,7 +216,7 @@ def place(root: Path, item: dict, ticket: dict, reason: str, *, by: str) -> dict
         "id": item["id"],
         "at": tickets.now(),
         "decision": "place",
-        "ticket": {"id": ticket["id"], "key": ticket.get("key")},
+        "ticket": {"id": ticket["id"], "key": ticket.get("key")} if ticket else None,
         "reason": reason,
         "by": _line(by, 80),
     }

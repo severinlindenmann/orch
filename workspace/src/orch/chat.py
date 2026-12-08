@@ -353,7 +353,9 @@ def read_day(root: Path, day: str) -> dict:
             ]
             m = {**m, "refs": ok}
         msgs.append(m)
-    return {"day": day, "today": day == day_key(root), "messages": msgs}
+    from orch import inbox_chat  # ORCH-3060: the "where it went" lines, as on today's Chat
+
+    return {"day": day, "today": day == day_key(root), "messages": inbox_chat.attach(root, msgs)}
 
 
 # ---------------------------------------------------------------- the helper's daily fresh start
@@ -869,11 +871,16 @@ def status(root: Path, now=None) -> dict:
         runs.check_start_timeout(root, gid)  # a Chat run that never got its agent: a message says why
     today = day_key(root, now)
     waiting = [i["id"] for i in runs.human_waiting(root, gid)] if gid else []
+    # ORCH-3060: each item that came in gets its "where it went and why" line (Sorted for you)
+    from orch import inbox_chat
+
+    msgs = inbox_chat.attach(root, _read_day(root, today)["messages"][-200:])
     return {
         "helper": helper_name(root),
         "ticket": gid,
         "day": today,
-        "messages": _read_day(root, today)["messages"][-200:],
+        "messages": msgs,
+        "needs_you": inbox_chat.needs_you(msgs),  # ORCH-3060: unsure cards waiting in today's Chat
         "activity": activity(root, now),
         "days": days(root),
         "running": bool(gid and _helper_busy(root, gid)),
