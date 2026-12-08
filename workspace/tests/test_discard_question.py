@@ -23,8 +23,10 @@ def tk(proj, run):
 
 def test_a_person_discards_and_the_ticket_can_move_on(tk, run, monkeypatch):
     root, tid, qid = tk
-    told = []
-    monkeypatch.setattr(runs_live, "pass_answer", lambda *a, **k: told.append((a, k)))
+    told, started = [], []
+    monkeypatch.setattr(runs_live, "tell_discarded", lambda *a, **k: told.append((a, k)))
+    monkeypatch.setattr(runs_live, "pass_answer", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(runs_live, "resume_soon", lambda *a, **k: started.append(a))
     assert tickets.load(root, tid)["waiting_on"] == {"kind": "question", "ref": qid}
     # the helper cannot finish while the question is open
     with pytest.raises(Refused, match="is not answered yet"):
@@ -40,8 +42,9 @@ def test_a_person_discards_and_the_ticket_can_move_on(tk, run, monkeypatch):
     assert tickets._open_questions(t) == []
     tickets._check_not_too_early(root, t)  # no refusal any more
     assert json.loads(run("needs", "--json")[1]) == []
-    # the helper is told, as with an answer
+    # the helper is told; none is started for a discard (ORCH-3443)
     assert len(told) == 1 and told[0][0][1] == tid and told[0][0][2]["id"] == qid
+    assert started == []
     # a second discard changes nothing; an answer after it is refused
     code, out, _ = run("answer", tid, qid, "--discard", "--by", "human:pat")
     assert code == 0 and out.startswith(f"{qid} was already discarded.")
@@ -68,3 +71,19 @@ def test_refusals(tk, run):
     assert run("answer", tid, qid, "Yes", "--by", "human:pat")[0] == 0
     code, out, err = run("answer", tid, qid, "--discard", "--by", "human:pat")
     assert code != 0 and "already answered" in out + err
+
+
+def test_a_discard_starts_no_helper_and_leaves_one_line_for_its_next_run(tk, run, monkeypatch):
+    """ORCH-3443 (owner, 8 Dec): a discarded question starts no helper; the helper finds one line in its input."""
+    from orch import runs
+
+    root, tid, qid = tk
+    starts = []
+    monkeypatch.setattr(runs, "start", lambda *a, **k: starts.append(a))
+    monkeypatch.setattr(runs_live, "resume_soon", lambda *a, **k: starts.append(a))
+    code, out, err = run("answer", tid, qid, "--discard", "--by", "human:pat")
+    assert code == 0, out + err
+    assert starts == []
+    waiting = runs.undelivered(root, tid)
+    assert len(waiting) == 1
+    assert f"discarded your question {qid}" in waiting[0]["text"] and "Do not act on it" in waiting[0]["text"]

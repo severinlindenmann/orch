@@ -3312,15 +3312,9 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
    dashed outline (a paragraph takes a comment, a picture a numbered spot); words never zoom (.no-zoom). R6 A: a result's
    steps fold under "What the helper did". */
 .swipe-preview.no-zoom{cursor:default}
-.swipe-commenting{margin:0 var(--s4) var(--s3);flex-shrink:0}
-.swipe-commenting .grow{min-width:0}
-.swipe-card.commenting .swipe-preview:not(.plain):not(.no-zoom){outline:1px dashed var(--border-strong);outline-offset:2px;cursor:crosshair}
-.swipe-card.commenting .swipe-point{outline:1px dashed var(--border-strong);outline-offset:var(--s1);border-radius:var(--radius);cursor:pointer}
-.swipe-card.commenting .swipe-point:hover,.swipe-card.commenting .swipe-point:focus-visible{outline:1px solid var(--warning)}
 .doc details.doc-steps{margin-top:var(--s2)}
 .doc details.doc-steps>summary{min-height:32px;display:flex;align-items:center}
 .doc details.doc-steps ol{margin:var(--s1) 0 0}
-@media (max-width:720px){.swipe-commenting{order:-1;flex-wrap:wrap;align-items:flex-start;margin:0 var(--s4) var(--s3);padding:var(--s2) var(--s3)}.swipe-commenting>.grow{flex:1 1 calc(100% - 32px)}.swipe-commenting>.btn{margin-left:auto}.swipe-commenting>.btn+.btn{margin-left:0}}
 /* W-042 A (owner, 28 Nov; takes the place of the ORCH-2316 phone order, which put the card's foot under or above its
    title): a phone card reads as on the desk: the question, the evidence, the explanation with the card's links, then the
    answers. The answer bar is pinned but stands in the page after the card, so the foot scrolls clear of it. */

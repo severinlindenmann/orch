@@ -446,7 +446,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const sendsBack=it=>!!it&&(it.kind==='check'||it.noWords===true);/* its "no" is Send back, which needs words: the comment sheet, and no second Comment button */
  const noWord=it=>it.kind==='check'?(words(it)?'Keep working with your note':it.noLabel||'Keep working'):it.noLabel||(isOpt(it)?'None of these':"Don't do");/* ORCH-2593 (owner picked draft C): Keep working / Close it */
  const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return s.keep.length+s.no.length+s.later.length===0||!s.left?'Save':'Save, '+s.left+' left for later'}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+p:'Pick one'};
- const ansWord=a=>!a?'':a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(a.item.okLabel||'Looks good')):a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
+ const ansWord=a=>!a?'':a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
  /* previews */
  const hasPreview=it=>{const p=it&&it.preview;if(!p||typeof p!=='object'||!p.type)return false;if(p.type==='doc')return !!(p.heading||p.headline||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length||(p.steps||[]).length);return true};
  const frame=(src,title)=>{const fr=el('iframe');fr.src=src;fr.title=title;fr.setAttribute('sandbox','');fr.tabIndex=-1;fr.loading='lazy';fr.classList.add('loading');let timer;
@@ -572,6 +572,10 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   row.append(el('span','grow'));const pc=(pins[it.id]||[]).length;if(pc){const s=el('span','swipe-pins');s.append(ic('pin',14),pc+(pc===1?' spot marked':' spots marked'));row.append(s)}
   (it.links||[]).forEach(l=>{const a=el('a','btn ghost sm swipe-link');a.href=l.url;a.target='_blank';a.rel='noopener';a.append(ic('link',14),l.label);a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)});/* the helper's links: a mockup, a reference */
   if(it.open){const a=el('a','btn '+(isLive(it)?'outline':'ghost')+' sm');a.href=it.open;a.target='_blank';a.rel='noopener';a.append(ic('external',14),isLive(it)?'See the changes':'Open');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}
+  /* ORCH-3443 (owner, 8 Dec): o.canDiscard(item) true: a question that no longer matters (superseded, old) is closed
+     here without an answer and no helper starts; it waits the page's Undo time like any answer (verdict 'discard') */
+  if(!layer&&typeof o.canDiscard==='function'&&o.canDiscard(it)){const d=btn('btn ghost sm swipe-discard',['Discard'],'Discard this question: it no longer matters');d.title='No longer needed: closes the question, no helper starts';
+   d.addEventListener('pointerdown',e=>e.stopPropagation());d.onclick=e=>{e.stopPropagation();discardIt(it)};row.append(d)}
   /* ORCH-1804: o.ticketLink(item) gives the address that shows the card's ticket beside the deck (the Review page's side panel); it takes the place of the plain Open */
   const tl=!layer&&typeof o.ticketLink==='function'?o.ticketLink(it):'';
   if(tl){const a=el('a','btn outline sm swipe-here swipe-ticket');a.href=tl;a.append(ic('ticket',14),'Open ticket');if(it.ticket)a.setAttribute('aria-label','Open ticket '+it.ticket+' beside this card');a.addEventListener('pointerdown',e=>e.stopPropagation());row.append(a)}
@@ -645,7 +649,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(pr){acts.hidden=true;stage.append(pairView(pr));change();return}acts.hidden=false;
   cur=card(items[idx]);const a=ans[items[idx].id];
   if(a){const t=el('div','swipe-was');t.append(ic('check',14),'You answered: '+ansWord(a)+'. A new answer is added, the old one stays on the ticket.');const sf=cur.querySelector('.swipe-foot');sf.classList.remove('empty');sf.prepend(t)}
-  stage.append(cur);syncWords();numKeys();wire(cur);if(commenting===items[idx].id)markComment(items[idx]);else commenting=null;/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);shownId=items[idx].id;change()};
+  stage.append(cur);syncWords();numKeys();wire(cur);/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);shownId=items[idx].id;change()};
  /* ORCH-2184: with decisionFirst the answers in the bar are 1 2 3 (left to right) and their digits show on them */
  let shownId=null;const keyed=()=>acts.hidden?[]:[talkBtn,noBtn,okBtn,...(ownRow.hidden?[]:ownRow.children)].filter(b=>!b.hidden&&!b.disabled);
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
@@ -724,7 +728,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    id=e.pointerId;sx=e.clientX;sy=e.clientY;t0=performance.now();dx=dy=0;start=e.target;c.setPointerCapture(id)});
   c.addEventListener('pointermove',e=>{if(e.pointerId!==id)return;dx=e.clientX-sx;dy=e.clientY-sy});/* the card does not move: answers are buttons and keys (owner 16 Nov) */
   const end=e=>{pts.delete(e.pointerId);if(e.pointerId!==id)return;id=null;c.classList.remove('dragging');const dt=performance.now()-t0,dist=Math.hypot(dx,dy);
-   if(dist<8&&dt<400){reset(c);if(commenting===items[idx].id&&start&&pointAt(items[idx],{target:start,clientX:e.clientX,clientY:e.clientY,preventDefault(){},stopPropagation(){}}))return;/* R4 A: Comment is on */const opt=start&&start.closest&&start.closest('.swipe-opt');if(opt){if(oneTap(items[idx]))return answerPick(items[idx],opt.dataset.opt,t0);pick(items[idx],picked[items[idx].id]===opt.dataset.opt?null:opt.dataset.opt);return}
+   if(dist<8&&dt<400){reset(c);const opt=start&&start.closest&&start.closest('.swipe-opt');if(opt){if(oneTap(items[idx]))return answerPick(items[idx],opt.dataset.opt,t0);pick(items[idx],picked[items[idx].id]===opt.dataset.opt?null:opt.dataset.opt);return}
     if(start&&start.closest&&start.closest('.swipe-preview:not(.plain)')&&visual(items[idx])){const pn=start.closest('.cmp-pane');openViewer(pn?pn.dataset.on:null)}return}/* words never open large (R4 A) */
    reset(c)};
   c.addEventListener('pointerup',end);c.addEventListener('pointercancel',e=>{pts.delete(e.pointerId);if(e.pointerId===id){id=null;c.classList.remove('dragging');reset(c)}})};
@@ -755,6 +759,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(rest)idx=items.indexOf(rest.it);else{const from=at;idx=nextIdx(from)===from?items.length:nextIdx(from);if(idx===from)idx=items.length}
   const word=(it.oneTap===true&&verdict==='ok'&&note&&note.picked&&!note.changes?'Answered ':'')+ansWord(ans[it.id]);live.textContent=word+': '+it.title;o.onDecide&&o.onDecide(it,verdict,note);render();shownAt=performance.now();
   if(!o.quiet)say(word+': '+shortName(it))};
+ const discardIt=it=>{if(!cur||overlay||busy||items[idx]!==it)return;const c=cur;busy=true;c.classList.add('leaving');setTimeout(()=>{busy=false;commit('discard',null,it)},120)};
  const undo=()=>{if(!undoable())return;const last=done.pop();if(last.laterOnly)later.delete(last.item.id);else if(last.prev){ans[last.item.id]=last.prev;if(last.prevPick)picked[last.item.id]=last.prevPick}else delete ans[last.item.id];
   idx=last.idx;closeOverlay();render();live.textContent='Back: '+last.item.title;if(!o.quiet)say('Back: '+shortName(last.item));o.onUndo&&o.onUndo(last.item);focusHost()};
  const jump=i=>{if(i<0||i>=items.length)return;closeOverlay(true);idx=i;showing=false;render();focusHost()};
@@ -816,25 +821,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const body=el('div','swipe-viewer-body review-list');
   v.draw=headOnly=>{b.replaceChildren(x,listHead());if(!headOnly)body.replaceChildren(listGroups())};
   v.draw();v.append(b,body);overlayBack=back&&back!==document.body&&back!==host?back:null;openOverlay(v,x);return v};
- /* R4 A (owner, 25 Nov; ORCH-2316): Comment turns on pointing. What you can point at lights up: a picture takes a
-    numbered spot (it opens large there), a paragraph takes a comment; "Whole card" writes about all of it. A card with
-    nothing to point at opens the comment box at once. */
- let commenting=null;
- const pointables=c=>c?[...c.querySelectorAll('.swipe-preview:not(.plain) .doc p,.swipe-preview:not(.plain) .doc li,.swipe-text')].filter(x=>String(x.textContent||'').trim()):[];
- const canPoint=(it,c)=>!!c&&(visual(it)||pointables(c).length>0);
- const commentBar=it=>{const b=el('div','banner slim info swipe-commenting'),g=el('div','grow'),whole=btn('btn outline sm',['Whole card']),fin=btn('btn ghost sm',['Done']);
-  g.append(el('strong','','Comment is on. '),visual(it)?'Click a picture or a paragraph, or write about the whole card.':'Click a paragraph, or write about the whole card.');
-  whole.onclick=e=>{e.stopPropagation();stopComment();openComment(it)};fin.onclick=e=>{e.stopPropagation();stopComment()};b.addEventListener('pointerdown',e=>e.stopPropagation());b.append(ic('comment',16),g,whole,fin);return b};
- const stopComment=()=>{commenting=null;if(cur){cur.classList.remove('commenting');cur.querySelector('.swipe-commenting')?.remove();pointables(cur).forEach(x=>{x.classList.remove('swipe-point');x.removeAttribute('tabindex')})}syncWords()};
- const pointAt=(it,e)=>{if(commenting!==it.id||!cur)return false;const t=e.target;if(t.closest('.swipe-commenting,a,button:not(.swipe-opt)'))return false;
-  const para=t.closest('.swipe-point');if(para){e.preventDefault();e.stopPropagation();const txt=para.textContent;stopComment();openComment(it,{on:txt});return true}
-  const pv=visual(it)&&t.closest('.swipe-preview');if(pv){e.preventDefault();e.stopPropagation();const r=pv.getBoundingClientRect(),x=r.width?(e.clientX-r.left)/r.width*100:50,y=r.height?(e.clientY-r.top)/r.height*100:50,
-   pane=t.closest('.cmp-pane'),on=t.closest('[data-on]');stopComment();const v=openViewer(pane?pane.dataset.on:null,it);if(v)v.askPin(Math.max(0,Math.min(100,x)),Math.max(0,Math.min(100,y)),'',on?on.dataset.on:'');return true}
-  return false};
- const startComment=it=>{if(!it||!cur||!canPoint(it,cur))return openComment(it);if(commenting===it.id)return stopComment();commenting=it.id;markComment(it);live.textContent='Comment is on. Click what you mean, or Whole card.'};
- const markComment=it=>{if(!cur||commenting!==it.id)return;cur.classList.add('commenting');if(!cur.querySelector('.swipe-commenting'))cur.querySelector('.swipe-head')?.after(commentBar(it));
-  pointables(cur).forEach(x=>{x.classList.add('swipe-point');x.tabIndex=0;x.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();ev.stopPropagation();const txt=x.textContent;stopComment();openComment(it,{on:txt})}}});
-  cur.querySelector('.swipe-commenting .btn')?.focus()};
+ /* ORCH-3443 (owner, 8 Dec): Comment opens the comment box at once, on every card: one click, write, send. The
+    click-a-paragraph step (R4 A) is gone; a spot on a picture is still marked in the large view (tap the picture). */
+ const startComment=it=>openComment(it);
  const openComment=(item,at)=>{const it=item||items[idx];if(!it)return null;const dr=drafts[it.id]=drafts[it.id]||{text:it.kind==='check'&&it.left&&it.left.tone==='warn'&&it.left.fill||'',clips:[]};/* ORCH-2593: Keep working starts with what is left written in */const on=at&&typeof at.on==='string'?at.on.replace(/\s+/g,' ').trim().slice(0,80):'';
   const scr=el('div','swipe-scrim'),sh=el('div','swipe-sheet');sh.setAttribute('role','dialog');sh.setAttribute('aria-label','Comment on '+it.title);
   const grab=el('div','grab');grab.title='Pull down to close; your words are kept';

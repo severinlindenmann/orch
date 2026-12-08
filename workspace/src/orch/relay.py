@@ -2751,7 +2751,7 @@ def discard_question(
 ) -> tuple[dict, dict, bool]:
     """The one Discard (ORCH-3069, R4.3): `orch answer <ticket> q3 --discard` (and the dashboard through it)
     and a phone's Discard (ORCH-3336). The question reads "Taken back: Discarded by the person", the phones
-    drop the card (`skip`: the send the phone answered), the helper is told. Returns (ticket, question,
+    drop the card (`skip`: the send the phone answered), the helper is told and none is started (ORCH-3443). Returns (ticket, question,
     changed). `expected_question_digest`: the question as the phone showed it, checked under the ticket
     lock."""
     from orch import runs_live
@@ -2761,8 +2761,8 @@ def discard_question(
         _set_asked(root, skip, phone_discarded=True)
     if changed:
         send_taken_back(root, t["id"], q, skip)
-        with contextlib.suppress(Refused):  # saved; a busy run only delays the helper hearing of it
-            runs_live.pass_answer(root, t["id"], q, by, wait=False)
+        with contextlib.suppress(Refused):  # saved; the helper hears of it, none is started (ORCH-3443)
+            runs_live.tell_discarded(root, t["id"], q, by)
     return t, q, changed
 
 

@@ -53,8 +53,8 @@ function deck(items, o = {}, extra = {}) {
   return {d, host, decided, toasts, viewed, noBtn, talkBtn, okBtn, undoBtn, note};
 }
 const wait = ms => new Promise(r => setTimeout(r, ms));
-// R4 A (ORCH-2316): Comment first turns on pointing when the card has something to point at; "Whole card" opens the box
-const comment = (host, talkBtn) => { talkBtn.click(); const w = host.querySelector('.swipe-commenting'); if (w) w.querySelectorAll('button').find(b => b.textContent === 'Whole card').click(); return host.querySelector('.swipe-sheet'); };
+// ORCH-3443: Comment opens the box at once
+const comment = (host, talkBtn) => { talkBtn.click(); return host.querySelector('.swipe-sheet'); };
 const check = (id, extra = {}) => ({id, kind: 'check', kindLabel: 'Review', title: 'Spring catalogue ' + id, okLabel: 'Close it', preview: {type: 'doc', heading: 'What was done', paras: ['In short: done.']}, ...extra});
 const draft = id => ({id, kind: 'draft', kindLabel: 'Draft', title: 'Home block ' + id, preview: {type: 'doc', heading: 'Words', paras: ['x']}});
 
@@ -758,33 +758,43 @@ test('decision first: o.moreItems adds the page rows to More and a click gets th
   assert.equal(off.querySelectorAll('.swipe-more-item').length, 0, 'off: no page rows');
 });
 // ORCH-2316: the gaps of the Review overhaul against the approved drafts (R2 A, R3 B, R4 A, R6 A)
-test('R4 A: Comment turns on pointing (paragraphs light up), Whole card and Done; a paragraph comment names it', async () => {
+// ORCH-3443 (owner, 8 Dec): Comment opens the comment box at once, on every card; no click-a-paragraph step first
+test('ORCH-3443: Comment opens the box at once on a card with words, a question and pictures', async () => {
   const {host, decided, talkBtn} = deck([draft('a'), draft('b')]);
   talkBtn.click();
-  const bar = host.querySelector('.swipe-commenting');
-  assert.ok(bar, 'Comment is on');
-  assert.match(bar.textContent, /Comment is on\. Click a paragraph, or write about the whole card\./);
-  assert.ok(host.querySelector('.swipe-card').classList.contains('commenting'));
-  const para = host.querySelectorAll('.swipe-point').find(x => x.textContent === 'x');
-  assert.ok(para, 'the paragraph can be pointed at');
-  para.onkeydown({key: 'Enter', preventDefault() {}, stopPropagation() {}});
+  assert.equal(host.querySelector('.swipe-commenting'), null, 'no "Comment is on" bar');
+  assert.equal(host.querySelectorAll('.swipe-point').length, 0, 'nothing lights up to point at');
   const sheet = host.querySelector('.swipe-sheet');
-  assert.ok(sheet, 'a paragraph opens the comment box');
-  assert.ok(sheet.textContent.includes('On this paragraph: “x”'));
+  assert.ok(sheet, 'the box is open after one click');
+  assert.ok(!sheet.textContent.includes('On this paragraph'));
   const ta = sheet.querySelector('textarea'); ta.value = 'Shorter'; ta.listeners.input.forEach(f => f());
   sheet.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').click(); await wait(260);
-  assert.equal(decided[0].note.changes.text, '“x”'.replace(/^/, 'On ') + ': Shorter');
-});
-test('R4 A: Done turns pointing off; a card with nothing to point at opens the box at once', () => {
-  const {host, talkBtn} = deck([draft('a'), draft('b')]);
-  talkBtn.click();
-  host.querySelector('.swipe-commenting').querySelectorAll('button').find(b => b.textContent === 'Done').click();
-  assert.equal(host.querySelector('.swipe-commenting'), null);
-  assert.equal(host.querySelectorAll('.swipe-point').length, 0);
+  assert.equal(decided[0].note.changes.text, 'Shorter');
   const q = {id: 'q', kind: 'choice', kindLabel: 'Question', title: 'Which day?', preview: {type: 'options', options: [{id: 'Tue', title: 'Tue'}, {id: 'Thu', title: 'Thu'}]}};
   const two = deck([q, draft('b')]);
   two.talkBtn.click();
-  assert.ok(two.host.querySelector('.swipe-sheet'), 'nothing to point at: the box opens');
+  assert.ok(two.host.querySelector('.swipe-sheet'), 'a question: the box opens');
+  const pics = {id: 'p', kind: 'draft', kindLabel: 'Pictures', title: 'Header', preview: {type: 'img', src: 'a.png'}};
+  const three = deck([pics, draft('b')]);
+  three.talkBtn.click();
+  assert.ok(three.host.querySelector('.swipe-sheet'), 'pictures: the box opens too');
+  assert.equal(three.host.querySelector('.swipe-viewer'), null, 'no large view on the way');
+});
+// ORCH-3443 (owner, 8 Dec): Discard on a question card closes it as no longer needed (verdict 'discard')
+test('ORCH-3443: o.canDiscard puts Discard in the card foot; a click answers it as Discarded', async () => {
+  const q = id => ({id, kind: 'choice', kindLabel: 'Question', title: 'Which day? ' + id, preview: {type: 'options', options: [{id: 'Tue', title: 'Tue'}, {id: 'Thu', title: 'Thu'}]}});
+  const off = deck([q('a'), q('b')]).host;
+  assert.equal(off.querySelector('.swipe-discard'), null, 'no Discard without o.canDiscard');
+  const {host, decided} = deck([q('a'), q('b')], {canDiscard: it => it.id === 'a'});
+  const d = host.querySelector('.swipe-discard');
+  assert.ok(d, 'Discard is on the card');
+  assert.equal(d.textContent, 'Discard');
+  assert.match(d.getAttribute('aria-label'), /^Discard this question/);
+  d.onclick({stopPropagation() {}}); await wait(200);
+  assert.equal(decided.length, 1);
+  assert.equal(decided[0].id, 'a');
+  assert.equal(decided[0].v, 'discard');
+  assert.equal(host.querySelector('.swipe-discard'), null, 'card b may not be discarded');
 });
 test('R4 A: old and new wording side by side is never made bigger; pictures still are', () => {
   const words = {id: 'w', kind: 'draft', kindLabel: 'Changed words', title: 'Intro', preview: {type: 'compare', before: {type: 'doc', paras: ['old']}, after: {type: 'doc', paras: ['new']}}};
