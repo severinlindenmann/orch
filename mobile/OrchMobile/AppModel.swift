@@ -408,6 +408,7 @@ final class AppModel {
         var ticketsByKey: [String: Ticket]?
         var summaries: [WorkspaceSummary]?
         var rooms: [RoomRow]?
+        var archivedCount: Int?
         var items: [ConversationID: [ConvItem]] = [:]
         var resolved: [ConversationID: ConversationID] = [:]
     }
@@ -1080,7 +1081,8 @@ final class AppModel {
     func setAutoArchive(days: Int) { change { $0.autoDays = days } }
     /// What the list of one workspace shows, and what is archived.
     func split(_ summary: WorkspaceSummary) -> (topics: [TopicSummary], general: Bool, archived: [ArchivedChat]) { archive.split(summary) }
-    var archivedCount: Int { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } }
+    /// Read on every Chats list draw: built once per change (the archive and the minute are inputs of the cache too).
+    var archivedCount: Int { cached(\.archivedCount) { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } } }
 
     /// Opening a conversation (or a new message arriving in the open one) marks it read, but only what was seen:
     /// while scrolled up, new messages stay unread. Phone-local.

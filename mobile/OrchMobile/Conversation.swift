@@ -255,6 +255,8 @@ enum ConversationBuilder {
         var notes: [ConversationID: [V2Message]] = [:]
         /// workspace -> its phone texts (for the topics that are still starting).
         var phoneTexts: [String: [PhoneMessage]] = [:]
+        /// workspace -> its tickets with an id, in input order (one pass instead of a scan of all tickets per workspace).
+        var workspaceTickets: [String: [Ticket]] = [:]
 
         func ticket(_ ws: String, _ t: String) -> Ticket? { tickets[ws + "|" + t] }
     }
@@ -282,7 +284,11 @@ enum ConversationBuilder {
             let id: ConversationID = q.message.ticket.map { .topic(workspace: w, ticket: $0) } ?? .general(workspace: w)
             p.questions[id, default: []].append(q)
         }
-        for t in d.tickets { if let id = t.ticket, p.tickets[t.workspace + "|" + id] == nil { p.tickets[t.workspace + "|" + id] = t } }
+        for t in d.tickets {
+            guard let id = t.ticket else { continue }
+            if p.tickets[t.workspace + "|" + id] == nil { p.tickets[t.workspace + "|" + id] = t }
+            p.workspaceTickets[t.workspace, default: []].append(t)
+        }
         for c in d.commands { p.commands[V2Place.conversation(c, workspaces: p.known), default: []].append(c) }
         for r in d.requests { p.requests[V2Place.conversation(r.message, workspaces: p.known), default: []].append(r) }
         for n in d.notes { p.notes[V2Place.conversation(n, workspaces: p.known), default: []].append(n) }
@@ -529,7 +535,7 @@ enum ConversationBuilder {
     static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> [TopicSummary] { topics(workspace: ws, d, read: read, prepare(d)) }
     static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> [TopicSummary] {
         var out: [TopicSummary] = []
-        for t in d.tickets where t.workspace == ws && t.ticket != nil {
+        for t in p.workspaceTickets[ws] ?? [] {
             let id = ConversationID.topic(workspace: ws, ticket: t.ticket!)
             let its = items(id, d, p)
             if its.isEmpty, d.erased[ReadState.key(id)] != nil { continue }   // deleted on this phone, nothing new since
