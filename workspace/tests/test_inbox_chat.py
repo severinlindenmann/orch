@@ -194,3 +194,16 @@ def test_the_command_moves_and_says_how_to_undo(proj, run):
         and f"Moved m_move0000000000006 to {key}" in out
         and "Undo: orch chat move m_move0000000000006 chat" in out
     )
+
+
+def test_undo_after_taken_back_gives_the_helper_the_whole_item_again(proj):
+    a, b = _ticket(proj, "Lunch"), _ticket(proj, "Budget")
+    _item(proj, "m_move0000000000007", "the budget sheet\nwith three tabs", reason="named", ticket=a)
+    t = tickets.load(proj, a)
+    t.setdefault("ext", {})["relay"] = {"messages": ["m_move0000000000007"]}
+    tickets.save(proj, t)
+    runs.pending_add(proj, a, YOU, "message", "budget", "phone", "p_move0000000000007")
+    assert inbox_chat.move(proj, "m_move0000000000007", b, by=YOU)["old_helper"] == "taken back"
+    inbox_chat.move(proj, "m_move0000000000007", a, by=YOU)  # Undo
+    back = runs.undelivered(proj, a)
+    assert len(back) == 1 and "> the budget sheet" in back[0]["text"] and "From the inbox" in back[0]["text"]

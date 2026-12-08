@@ -266,12 +266,17 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
     else:
         had = mid in (((target.get("ext") or {}).get("relay") or {}).get("messages") or [])
         if had:
-            # moved back to where it was: the list says so, its helper gets it again
+            # moved back to where it was: the list says so, its helper gets it again (a short note when it had
+            # read it before, else the whole item: its queued input was taken back on the way out)
             inbox_sorted.place(root, item, {"id": target["id"], "key": target.get("key")}, "put", by=by)
             moves = len(item.get("earlier") or [])
-            note = (
-                f'The person moved the inbox item "{inbox_sorted._line(item.get("summary"), 120)}" back here.'
-            )
+            if any(runs.read_state(root, target["id"], _pids(mid, target["id"], moves)).values()):
+                what = inbox_sorted._line(item.get("summary"), 120)
+                note = f'The person moved the inbox item "{what}" back here.'
+            else:
+                msg = inbox_place._message(root, mid)
+                names = [p.name for p in inbox_place._saved_files(root, mid)]
+                note = inbox_place._note(item, inbox_place._words(item, msg), "person", names)
             with contextlib.suppress(Refused, OSError):
                 runs.pending_add(
                     root, target["id"], BY, "message", note, VIA, _pid(mid, target["id"], "back", str(moves))

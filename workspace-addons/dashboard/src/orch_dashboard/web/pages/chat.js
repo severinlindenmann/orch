@@ -420,7 +420,7 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
       m.question_to ? chatText('small', 'chat-question', 'Question to ' + clean(m.question_to)) : null,
       m.text ? chatBody(m.text, {helper:!mine, summary:m.summary, who:sender, when:chatWhen(m.at, true), key}) : null, chatRefs(m.refs, key, m.id, readOnly),
       chatFileCards(m.files, key),
-      !g && m.sorted ? chatSorted(m, readOnly) : null,
+      !g && m.sorted ? chatSorted(m, snapshot) : null,
       g && m.task ? chatTask(m.task, g, readOnly) : null,
       g && m.added_to ? h('a', {className:'chat-card', href:chatLink(g.ticket)}, 'Added to ', clean(m.added_to.key), ' › ', clean(m.added_to.label)) : null,
       m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
@@ -458,11 +458,16 @@ function chatSorted(m, readOnly) {
     read ? ' · ' + read : '',
     readOnly ? null : ' ', readOnly ? null : h('button', {type:'button', className:'btn ghost sm', 'data-chat-action':'move-pick', 'data-id':s.id, 'data-key':key + '-move', disabled:busy, 'aria-label':'Move ' + clean(m.text || 'this').slice(0, 40)}, 'Move'));
 }
+// the item's sorted line wherever it is shown: today's Chat or an earlier day opened above it
+function chatSortedOf(id) {
+  const days = [...(typeof chatArchive !== 'undefined' ? chatArchive.values() : [])].flatMap(d => chatObjects(d?.data?.messages));
+  return [...chatObjects(state?.chat?.messages), ...days].find(x => x.sorted?.id === id)?.sorted || null;
+}
 function chatNeedsYou(messages) { return chatObjects(messages).filter(m => m.sorted?.unsure).length; }
 // to: a ticket id, 'chat' or 'new'; label: the words for the toast; Undo moves it back to where it was before.
 async function chatMove(id, to, label) {
   if (snapshot || chatUi.pending.has('move-' + id)) return;
-  const before = chatObjects(state?.chat?.messages).find(x => x.sorted?.id === id)?.sorted?.where || {kind:'chat'};
+  const before = chatSortedOf(id)?.where || {kind:'chat'};
   chatUi.pending.set('move-' + id, true); render();
   let r = null;
   try { r = await window.orchAct('chat.move', {id, to}); } catch { r = null; }
@@ -471,10 +476,12 @@ async function chatMove(id, to, label) {
   const said = to === 'chat' ? 'Kept in Chat' : to === 'new' ? 'Made a new ticket' : 'Moved to ' + (label || 'the ticket');
   const back = before.kind === 'ticket' ? before.id : 'chat', backLabel = chatPlace(before);
   window.orch.toast(said, 'ok', back !== to ? () => chatMove(id, back, backLabel) : undefined);
+  // an earlier day is read once: read the day of this item again so its line follows
+  for (const [day, d] of [...chatArchive]) if (chatObjects(d?.data?.messages).some(x => x.sorted?.id === id)) { chatArchive.delete(day); chatLoad(day); }
   render();
 }
 function chatMovePick(id) {
-  const m = chatObjects(state?.chat?.messages).find(x => x.sorted?.id === id), s = m?.sorted;
+  const s = chatSortedOf(id);
   if (!s) return;
   const {d, actions} = dialog('Move to', 'dialog sheet-phone');
   d.classList.add('chat-page', 'chat-contacts');
