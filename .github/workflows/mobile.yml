@@ -97,7 +97,7 @@ jobs:
               { echo "== $(date -u +%T) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage)"
                 vm_stat | grep -E "Pages free|occupied by compressor|Swapouts|Swapins"
                 ps -Aro pcpu,rss,etime,args | head -9 | awk '{n=split($4,a,"/"); print $1,$2,$3,a[n],$5}'; } >> load.txt 2>&1
-              busy=$(grep -c "idle notification not received\|main thread busy" xcb.log 2>/dev/null || true)
+              busy=$(grep -c "idle notification not received\|animations complete notification not received\|main thread busy" xcb.log 2>/dev/null || true)
               if [ "${busy:-0}" -gt "$seen" ] && [ "$taken" -lt 8 ]; then
                 seen=$busy; taken=$((taken + 1)); pid=$(pgrep -x OrchMobile | head -1)
                 if [ -n "$pid" ]; then sample "$pid" 2 -file "app-busy-$taken.txt"; fi
