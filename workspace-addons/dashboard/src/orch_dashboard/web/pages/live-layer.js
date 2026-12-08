@@ -952,14 +952,19 @@ function liveAskFill(box, id) {
   const max = !inPane || (typeof liveLayerPhone === 'function' && liveLayerPhone()) ? 1 : (window.LIVE_PIN_MAX || 3);  // the phone: one card high
   const open = !!window.livePinOpen?.(id), view = window.livePinShown ? window.livePinShown(items, open, max) : {shown:items.slice(0, 1), more:0};
   const started = q => q.run && typeof window.liveJobsFor === 'function' && window.liveJobsFor(id).some(r => r.job.card === q.id && r.job.state === 'running');
-  const sig = [okWaits ? 'ok' : '', open ? 1 : 0, max, ...view.shown.map(q => [q.id, q.digest, q.text, q.options.join('|'), started(q) ? 1 : 0].join('\u0001')), view.more].join('\u0002');
+  // ORCH-3454: the OK card also shows beside open asks (the helper is stopped until it is answered), so its own state
+  // (the prompt read, busy, the view) is part of the stack's sig
+  const okNow = okWaits ? (liveOkLoad(id), liveOk.get(id) || {}) : null;
+  const okSig = okNow ? ['ok', okNow.prompt?.digest || '', okNow.prompt?.unclear ? 1 : 0, okNow.busy ? 1 : 0, String(live.detail || ''), typeof liveViewOf === 'function' ? liveViewOf(id) : ''].join('\u0003') : '';
+  const sig = [okSig, open ? 1 : 0, max, ...view.shown.map(q => [q.id, q.digest, q.text, q.options.join('|'), started(q) ? 1 : 0].join('\u0001')), view.more].join('\u0002');
   if (box.dataset.sig === sig) return;
   box.dataset.sig = items.length ? sig : ''; box.textContent = ''; box.hidden = !items.length;
   if (!items.length) return;
   box.setAttribute('aria-label', items.length === 1 ? 'Question for you' : items.length + ' things for you');
+  // ORCH-3454: a helper stopped at an OK on its screen gets the whole OK card (Allow once / Don't allow) on top of the
+  // asks, not only a line that points to the terminal
+  if (okWaits) { const ok = h('div', {className:'live-pin', 'data-key':'live-pin-ok'}); liveOkFill(ok, id, live); box.append(ok); }
   view.shown.forEach((q, i) => box.append(liveAskItem(box, id, q, i, started(q))));
-  if (okWaits) box.append(h('p', {className:'meta', 'data-key':'live-pin-ok'}, 'The helper also waits for your OK on its screen.',
-    h('button', {type:'button', className:'btn ghost xs', 'data-live-view':'term', 'data-session':id, 'data-key':'live-pin-ok-term'}, 'Open terminal')));
   if (view.more || (open && items.length > max)) {
     const more = h('button', {type:'button', className:'btn ghost sm', 'data-key':'live-pin-more', 'aria-expanded':String(open)}, open ? 'Show fewer' : 'and ' + view.more + ' more');
     more.addEventListener('click', () => { window.livePinToggle?.(id, !open); box.dataset.sig = ''; liveAskFill(box, id); box.querySelector('[data-key="live-pin-more"]')?.focus(); });

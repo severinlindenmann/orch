@@ -75,7 +75,8 @@ def tone(pcm_bytes):
 
 
 class FakeService:
-    """contracts/transcription-api.md jobs, in memory. mode: ok | refuse (401) | fail (job failed).
+    """contracts/transcription-api.md jobs, in memory. mode: ok | refuse (401) | fail (job failed) | overrun (the
+    last segment ends 25 s past the piece, as whisper stamps a short piece up to its 30 s window).
     loading: polls a job stays `waiting` while the model loads, as our service does after an idle unload (ORCH-2644);
     `GET /v1/health` says `model_loaded` false until then."""
 
@@ -153,6 +154,8 @@ class FakeService:
                     if job["hz"] is None
                     else [{"start": job["first"], "end": job["last"], "text": f" tone {job['hz']} "}]
                 )
+                if svc.mode == "overrun" and segs:
+                    segs.append({"start": job["last"], "end": job["last"] + 25, "text": " Danke. "})
                 res = json.dumps({"text": "", "language": "de", "duration": 1, "segments": segs}).encode()
                 blob = opf1_seal(
                     {"name": "transcript.json", "type": "application/json", "size": len(res)},
@@ -313,6 +316,25 @@ def test_after_the_call_the_transcript_comes_back_with_times_and_me_and_others(t
     assert m["ref"] == d.name
     page = run({"action": "meeting", "values": {"ref": m["ref"], "rev": m["rev"], "cursor": None}})
     assert {x["who"] for x in page["transcript"]} == {"Me", "Others"}
+
+
+@MAC
+def test_a_last_line_stamped_past_the_piece_end_still_gives_the_transcript(tmp_path, companion_exe):
+    """ORCH-3432: the owner's 56-minute call failed with 'The transcript could not be made'. Whisper stamps the last
+    words of a short piece up to the end of its 30 s window; such a time is moved onto the piece's end, never a
+    reason to refuse the piece three times."""
+    svc = FakeService(mode="overrun")
+    c = Companion(companion_exe, tmp_path / "home", svc.port)
+    try:
+        _d, t = c.wait(lambda t: t["state"] in ("done", "failed"), 90)
+    finally:
+        c.close()
+        svc.stop()
+    assert t["state"] == "done", t.get("problem")
+    assert any(x["text"] == "Danke." for x in t["lines"])
+    for x in t["lines"]:
+        assert 0 <= x["start"] <= x["end"] <= t["minutes"] * 60 + 30
+    assert svc.posts == len(svc.seen)  # every piece once: nothing was sent again
 
 
 @MAC
@@ -576,7 +598,10 @@ def test_a_refused_key_is_said_plainly_and_not_tried_again_and_again(tmp_path, c
         c.service = {"url": f"http://localhost:{svc.port}", "token": TOKEN}
         c.renew()
         d, t = c.wait(lambda t: t["state"] == "failed", 60)
-        assert t["problem"] == "The transcript could not be made. The recording is kept."
+        assert t["problem"] == (
+            "The transcript could not be made: the transcription service could not transcribe a part. "
+            "The recording is kept; Try Again in Recordings."
+        )  # ORCH-3432: it says why
         assert digest(d)
     finally:
         c.close()

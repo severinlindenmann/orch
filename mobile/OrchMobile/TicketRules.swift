@@ -42,6 +42,21 @@ enum ArtifactMentions {
         return attributed
     }
 
+    /// Marks the named files in text that was already formatted (markdown): the same words, now links to the viewer.
+    static func mark(_ text: inout AttributedString, attachments: [TicketSnapshot.Attachment]) {
+        guard !attachments.isEmpty else { return }
+        let plain = String(text.characters)
+        for mention in mentions(in: plain, attachments: attachments) {
+            guard let range = Range(mention.range, in: text),
+                  !text[range].runs.contains(where: { $0.link != nil }),
+                  let encoded = mention.attachmentId.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+                  let url = URL(string: "orch-artifact://" + encoded) else { continue }
+            text[range].link = url
+            text[range].foregroundColor = Theme.brand
+            text[range].underlineStyle = .single
+        }
+    }
+
     static func attachmentId(from url: URL) -> String? {
         guard url.scheme == "orch-artifact" else { return nil }
         return String(url.absoluteString.dropFirst("orch-artifact://".count)).removingPercentEncoding

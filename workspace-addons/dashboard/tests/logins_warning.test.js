@@ -204,3 +204,28 @@ test('a connection that was not checked is listed with a plain chip and is never
   await again.onclick();
   assert.deepEqual(toasts.at(-1), ['playwright connection: Not checked', undefined]);  // not an error
 });
+
+// ORCH-3402 (persona walk 7 Dec): a helper tool found but never signed in said "The Codex login stopped working" and
+// "Needs renewing" on day one. A login that never passed its check here (core `worked: false`) reads "Not signed in
+// yet" with its one sign-in step on Home and in Settings; one that once worked keeps "stopped working".
+test('a login that never worked says not signed in yet with its sign-in step; one that worked once stopped working', () => {
+  const copies = [];
+  const UI = {commandCopy: (cmd, o) => { copies.push(cmd); return {tag: 'div', attrs: {className: 'cmd-copy', 'data-key': o.dataKey}, kids: [o.lead || '', cmd, 'Copy']}; }};
+  const codex = item({name: 'codex', label: 'Codex', state: 'renew', worked: false, sign_in: 'codex login'});
+  const {api, c} = page({checked_at: '2026-12-07T19:53:00Z', items: [codex]});
+  c.window.UI = UI;
+  const [row] = api.blockedLogins(api.loginWarnings().stopped).map(api.loginStoppedRow);
+  assert.equal(text(row), 'Codex is not signed in yet.Helpers start no new work. Open a terminal and run codex login.Sign in');
+  assert.equal(row.attrs['data-never'], 'yes');
+  assert.doesNotMatch(text(row), /stopped|renew/i);
+  const card = api.helperNeedsCard();
+  assert.equal(text(find(card, n => n.attrs?.className === 'setting-row')[0]).replace('Check again', ''), 'Codex loginLoginNot signed in yetOpen a terminal and run:codex loginCopy');
+  assert.equal(find(card, n => n.tag === 'span' && /badge/.test(n.attrs.className || ''))[0].attrs.className, 'badge needs');
+  const once = page({items: [{...codex, worked: true}]});
+  assert.equal(text(once.api.loginStoppedRow(once.api.loginWarnings().stopped[0])), 'The Codex login stopped working.Helpers start no new work.Sign in');
+  assert.deepEqual(helpers.needState({...codex, worked: true}), {word: 'Needs renewing', tone: 'error'});
+  // a row from before (no `worked`), a connection or key, or one that cannot be reached keeps its old words
+  assert.equal(helpers.needNever({...codex, worked: undefined}), false);
+  assert.equal(helpers.needNever({...codex, kind: 'connection'}), false);
+  assert.equal(helpers.needNever({...codex, state: 'unreachable'}), false);
+});

@@ -134,6 +134,8 @@ func chooseService(forWs: [String], picked: [String]?, services: [String: Servic
     if forWs.isEmpty { return own.map { .use($0) } ?? .none }
     guard let picked = picked ?? (forWs.count == 1 ? forWs : nil) else { return .waitPick }
     let chosen = forWs.filter { picked.contains($0) }
+    // One of them has a service but is not running now: wait for it; another one's service never gets its call.
+    if chosen.contains(where: { services[$0] == nil && asleep.contains($0) }) { return .waitWorkspace }
     let candidates = chosen.compactMap { services[$0] }
     guard let svc = candidates.first else {
         // A workspace that has a service but is not running now: wait for it, never send its call elsewhere.
@@ -165,6 +167,8 @@ func ownServiceSelftest() -> Int {
     check(chooseService(forWs: ["a"], picked: nil, services: [:], own: own, asleep: ["a"]) == .waitWorkspace,
           "a workspace with a service that is not running now: wait, never the own one")
     check(chooseService(forWs: ["a", "b"], picked: nil, services: ["a": ws], own: own) == .waitPick, "several: pick")
+    check(chooseService(forWs: ["a", "b"], picked: ["a", "b"], services: ["a": ws], own: own, asleep: ["b"]) == .waitWorkspace,
+          "one picked workspace asleep: wait for it, the other's service never gets its call (ORCH-3432)")
     check(chooseService(forWs: ["a", "b"], picked: ["a", "b"], services: ["a": ws, "b": other], own: own) == .differ,
           "different services never chosen by order")
     // the store, in a temp folder (never the Keychain)

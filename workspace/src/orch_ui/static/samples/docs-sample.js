@@ -2200,6 +2200,165 @@ window.DOCS_SAMPLE = {
    "background": true
   },
   {
+   "id": "sheets",
+   "icon": "box",
+   "title": "Sheets",
+   "one": "Excel files you and the helpers work on together: see every sheet, type into cells, see who changed what.",
+   "steps": [
+    {
+     "who": "helper",
+     "text": "A helper makes or fills a sheet for a ticket",
+     "detail": "The sheet is an .xlsx file in the sheets folder of the workspace. The ticket gets an Open sheet button."
+    },
+    {
+     "who": "you",
+     "text": "You open it on the Sheets page and type into a cell"
+    },
+    {
+     "who": "orch",
+     "text": "Saves the file, works out the formulas again and notes who changed what",
+     "detail": "A change made from an older look at the sheet is refused, so nobody writes over a newer change; the page then shows the newest."
+    },
+    {
+     "who": "you",
+     "text": "You see the helper's changes marked in the grid and listed beside it",
+     "end": true
+    }
+   ],
+   "good": [
+    "The file stays a normal .xlsx: open it in Excel or download it from the page any time.",
+    "No AI call: the page and the formulas run on this computer.",
+    "Charts are drawn by orch next to the sheet: bars by category or a line over time, as a picture for the ticket."
+   ],
+   "related": [
+    "sheets-share",
+    "files"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch sheets open",
+      "start the page and open it"
+     ],
+     [
+      "orch sheets chart <sheet> <chart> --png cost.png",
+      "the chart picture for a ticket"
+     ],
+     [
+      "orch sheets link <ticket> <sheet>",
+      "put a sheet on a ticket"
+     ],
+     [
+      "orch sheets status --json",
+      "is the page running"
+     ]
+    ],
+    "files": [
+     [
+      "sheets/",
+      "the sheets of this workspace"
+     ],
+     [
+      ".orch/addons/sheets/changes.jsonl",
+      "who changed what"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "sheets",
+   "on": true,
+   "running": true,
+   "background": true
+  },
+  {
+   "id": "sheets-share",
+   "icon": "share",
+   "title": "Sheets: share by private link",
+   "one": "Send a sheet to someone outside: they open the link, type their name once and change cells; the shared copy counts until you stop sharing.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You ask to share a sheet",
+     "detail": "Sharing needs a connected publish server. Nothing is shared without your ask."
+    },
+    {
+     "who": "orch",
+     "text": "Puts a small app with only this sheet on the publish server",
+     "detail": "One app per sheet, so a link never reaches another sheet. Hidden tabs and parts orch cannot keep are refused first."
+    },
+    {
+     "who": "orch",
+     "text": "Prints the link for you to send",
+     "detail": "The ticket gets the address without the key. A view-only link can only look."
+    },
+    {
+     "who": "other",
+     "text": "Your partner opens the link, types a name once and changes cells",
+     "detail": "Every change on the link is kept with the typed name."
+    },
+    {
+     "who": "helper",
+     "text": "A helper reads and writes the shared copy, never the file here",
+     "detail": "A write from an older look at the sheet is refused, so nobody writes over a newer change."
+    },
+    {
+     "who": "orch",
+     "text": "Brings the shared copy and who changed what back here",
+     "detail": "When you or a helper ask for it. The file here is backed up first."
+    },
+    {
+     "who": "you",
+     "text": "You stop sharing: the shared copy comes back first, then every link closes",
+     "end": true
+    }
+   ],
+   "good": [
+    "Links end after 7 days unless you choose another time (1 to 90 days). New links close every old one.",
+    "The keys stay on this computer and on the server; they are never written on a ticket."
+   ],
+   "related": [
+    "sheets",
+    "publish-links"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch sheets share <sheet>",
+      "share it and print the link"
+     ],
+     [
+      "orch sheets range <sheet> A1:I9 --remote",
+      "read the shared copy"
+     ],
+     [
+      "orch sheets pull <sheet>",
+      "bring the shared copy here"
+     ],
+     [
+      "orch sheets unshare <sheet>",
+      "stop sharing, links closed"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/addons/sheets/shares.json",
+      "the links and keys (this computer only)"
+     ]
+    ],
+    "live": [
+     "publish"
+    ]
+   },
+   "group": "addon",
+   "addon": "sheets",
+   "on": true,
+   "running": true,
+   "background": true
+  },
+  {
    "id": "skills",
    "icon": "puzzle",
    "title": "Skills",

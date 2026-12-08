@@ -520,6 +520,8 @@ def test_a_page_that_joins_gets_the_modes_the_program_turned_on(helper, server):
 
 
 def test_joining_while_output_flows_shows_every_line_once(helper, server):
+    # Ten lines, then a short pause: about 2 s of output. A pause per line started 400 sleep processes, and on a
+    # busy Mac (or under background priority) each took about 100 ms, so n400 came after the 15 s (ORCH-3433).
     tm(
         "respawn-pane",
         "-k",
@@ -527,7 +529,7 @@ def test_joining_while_output_flows_shows_every_line_once(helper, server):
         f"={TID}:",
         "sh",
         "-c",
-        "i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo n$i; sleep 0.005; done; cat",
+        "i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo n$i; [ $((i % 10)) -ne 0 ] || sleep 0.05; done; cat",
     )
     time.sleep(0.3)  # it is printing now
     port = server().server_address[1]

@@ -520,6 +520,7 @@ ACT_ARGS = {
     "chat.say": {"text": "hi"},
     "chat.read": {"ticket": TID},
     "chat.make_ticket": {"id": "m_abcdefghijkl"},
+    "chat.move": {"id": "m_abcdefghijkl", "to": "chat"},  # ORCH-3060: Move / Undo in Chat
     "check.set": {"ticket": TID, "check": "c1", "done": True},
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},

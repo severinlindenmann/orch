@@ -477,7 +477,7 @@ final class ReadyCard: NSObject, NSSearchFieldDelegate {
         let head = NSTextField(labelWithString: "ORCH COMPANION")
         head.font = .systemFont(ofSize: 10, weight: .semibold)
         head.textColor = .secondaryLabelColor
-        let title = NSTextField(wrappingLabelWithString: "Transcript ready: \(recordingTitle(m.app)), \(m.minutes) min")
+        let title = NSTextField(wrappingLabelWithString: "Transcript ready: \(meetingTitle(m)), \(m.minutes) min")
         title.font = .boldSystemFont(ofSize: 14)
         let whereWords = workspace.map { "Kept on this Mac and in \($0)." } ?? "Kept on this Mac only."
         let more = m.ticket == nil && !m.newTicket && workspace != nil ? " No ticket yet." : ""

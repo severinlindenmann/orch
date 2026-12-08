@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/addons/sheets/ext.schema.json",
+  "title": "orch sheets ticket data: ext.sheets",
+  "description": "Owned by the sheets add-on (its ticket_ext; the add-on ships a byte-identical copy). sheet: the page path of the ticket's sheet (sheet/<id>), drawn as an Open button on the ticket; sheets: every sheet id of the ticket.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "sheet": { "type": "string", "pattern": "^sheet/[a-z0-9][a-z0-9-]{0,63}$" },
+    "sheets": { "type": "array", "maxItems": 50, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" } }
+  }
+}

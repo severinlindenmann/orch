@@ -792,6 +792,9 @@
     const d = endOf(item);
     return d ? LONG_DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + LONG_MONTHS[d.getMonth()] + ' at ' + dueClock(d) : '';
   }
+  /* A login that fails and never passed its check here (ORCH-3402, core health.never_signed_in): "Not signed in yet",
+     never "stopped working" or "Needs renewing". A row from before has no `worked` and keeps the old words. */
+  const needNever = item => !!item && item.state === 'renew' && needKind(item) === 'login' && item.worked === false;
   /* The state chip: {word, tone} with the kit badge tone. */
   function needState(item) {
     const d = endOf(item), short = d ? ' · ' + DUE_DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + DUE_MONTHS[d.getMonth()] : '';
@@ -799,6 +802,7 @@
     if (item && ['new', 'changed'].includes(item.approve)) return {word:'Not approved yet', tone:'needs'};
     if (item && item.approve === 'broken') return {word:'Cannot be read', tone:'error'};
     if (s === 'unchecked') return {word:'Not checked', tone:''};
+    if (needNever(item)) return {word:'Not signed in yet', tone:'needs'};
     return s === 'works' ? {word:'✓ Works', tone:'done'} : s === 'soon' ? {word:'Runs out soon' + short, tone:'needs'}
       : s === 'renew' ? {word:'Needs renewing', tone:'error'} : {word:'Cannot be reached', tone:'error'};
   }
@@ -812,12 +816,17 @@
     .filter(c => /^[a-z][a-z0-9._-]{0,31}( [A-Za-z0-9._:=\/@,'"+-]+)+$/.test(c)))].slice(0, 2);
   /* The question as shown: the backticks around those commands dropped (the command itself stays in the words). */
   const questionWords = text => { const cmds = questionCommands(text); return cmds.reduce((t, c) => t.split('`' + c + '`').join(c), String(text ?? '')); };
+  /* The whole red-banner sentence: "Azure is not signed in yet." or "The Azure login stopped working." */
+  const needStoppedLine = item => needNever(item) ? String(item.label || item.name || '').trim() + ' is not signed in yet.' : 'The ' + needName(item) + needStoppedWord(item) + '.';
   const needOwnStep = item => item && item.state !== 'works' && !item.renew && !item.key && !needApprove(item);
   /* The terminal command that signs in again (ORCH-218: 'az login'), shown with a Copy button under the words. */
   const needSignIn = item => needOwnStep(item) && typeof item.sign_in === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ._:=\/@,'"+-]{0,119}$/.test(item.sign_in) ? item.sign_in : '';
   /* What the person does to renew when orch cannot start it (ORCH-48): the check's own plain step, else the lead line of
      its sign-in command; none when a Renew or Replace button is there or it works. */
   const needHow = item => !needOwnStep(item) ? '' : typeof item.how === 'string' && item.how ? item.how : needSignIn(item) ? 'Open a terminal and run:' : '';
+  /* The same step as one sentence for a line without a Copy button ("Open a terminal and run az login."); '' when a
+     Renew or Replace button does it, or there is no step. */
+  const needFix = item => { const how = needHow(item), cmd = needSignIn(item); return cmd ? how.replace(/:$/, '') + ' ' + cmd + '.' : how ? how.replace(/[.:]?$/, '.') : ''; };
   /* The rows of the last check, cleaned: [{name, label, kind, state, ends_at, chosen, stops:[{id, key, title}]}]. */
   function needItems(logins) {
     return arr(logins && logins.items).filter(i => i && ['works', 'soon', 'renew', 'unreachable', 'unchecked'].includes(i.state))
@@ -827,6 +836,7 @@
   function helperStartReason(logins, helper = '') {
     const item = needItems(logins).find(i => i.helper && (helper ? i.helper === helper : i.chosen)
       && ['renew', 'unreachable'].includes(i.state));
+    if (needNever(item)) return (needStoppedLine(item) + ' ' + needFix(item)).trim();
     return item ? 'The ' + needName(item) + (item.state === 'unreachable' ? ' cannot be reached.' : ' stopped working.') : '';
   }
   /* Home: what runs out soon (a row in Needs you) and what stopped working (the red banner). */
@@ -1178,5 +1188,5 @@
     next.tickets = order.map(id => byId.get(id));
     return next;
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needStoppedWord, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
+  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
 });
