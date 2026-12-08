@@ -115,6 +115,64 @@ def _kit_dir() -> Path:
     return Path(orch_ui.__file__).parent / "static"
 
 
+# The partner page uses these master classes and plain elements only; the bundle carries just their rules (the
+# whole master is 400 KB, and parts of it, such as the sign-in menu, read like secrets to publish's upload check).
+_USED_CLASS = re.compile(
+    r"\.(sheet-|change-|card\b|btn\b|chip\b|page\b|page-header|meta\b|stack\b|tabs\b|field\b|input\b|grow\b|"
+    r"pad\b|wide\b|num\b|is-)"
+)
+_ELEMENT = re.compile(
+    r"^(:root|html|body|\*|main|header|aside|section|form|label|h[1-3]|p|b|a|button|input|table|"
+    r"thead|tbody|tr|th|td|ul|li|::selection|:focus-visible)([\s:.\[>+~,]|$)"
+)
+_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+
+
+def _keep(selector: str) -> bool:
+    for one in selector.split(","):
+        one = one.strip()
+        if not one or ".sidebar" in one or ".session" in one:
+            continue
+        if _ELEMENT.match(one) and not re.search(r"\.[A-Za-z]", one.split(":", 1)[0].split("[", 1)[0]):
+            return True
+        if _USED_CLASS.search(one):
+            return True
+    return False
+
+
+def subset_css(css: str) -> str:
+    """The rules of a master style file that the partner page can use (by selector), at-rule blocks kept around
+    the rules they hold. Plain text processing: CSS braces never appear inside the master's values."""
+    css = _COMMENT.sub("", css)
+    out: list[str] = []
+    i = 0
+    while True:
+        j = css.find("{", i)
+        if j < 0:
+            break
+        head = css[i:j].rsplit(";", 1)[-1].strip()
+        depth, k = 0, j
+        while k < len(css):
+            if css[k] == "{":
+                depth += 1
+            elif css[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        body = css[j + 1 : k]
+        if head.startswith(("@media", "@container", "@supports", "@layer")):
+            inner = subset_css(body)
+            if inner:
+                out.append(f"{head}{{{inner}}}")
+        elif head.startswith(("@keyframes", "@property")):
+            out.append(f"{head}{{{body}}}")
+        elif not head.startswith("@") and _keep(head):
+            out.append(f"{head}{{{body}}}")
+        i = k + 1
+    return "\n".join(out)
+
+
 def _owner_name(root: Path) -> str:
     try:
         from orch import people
@@ -154,7 +212,8 @@ def build_bundle(root: Path, meta: dict, name: str, dest: Path) -> Path:
         shutil.copyfile(APP / "web" / f, dest / "web" / f)
     kit = _kit_dir()
     for f in KIT:
-        shutil.copyfile(kit / f, dest / "kit" / f)
+        css = (kit / f).read_text(encoding="utf-8")
+        (dest / "kit" / f).write_text(css if f == "tokens.css" else subset_css(css), encoding="utf-8")
     (dest / "seed" / "sheet.xlsx").write_bytes(data)
     seed = {
         "rev": int(meta.get("rev") or 0),
@@ -302,6 +361,17 @@ def _drop_app(root: Path, name: str) -> None:
         pass
 
 
+def _app_listed(root: Path, name: str) -> bool | None:
+    """True / False from `orch publish list`; None when that list can't be had."""
+    try:
+        res = orchcli.call(root, "publish", "list", timeout=TIMEOUT)
+    except orchcli.Refused:
+        return None
+    if not isinstance(res, dict) or not isinstance(res.get("apps"), list) or res.get("unreachable"):
+        return None
+    return any(isinstance(a, dict) and a.get("name") == name for a in res["apps"])
+
+
 def _answer(sid: str, entry: dict, can: str, did: str, ticket: str | None) -> dict:
     out = {
         "sheet": sid,
@@ -333,8 +403,11 @@ def unshare(root: Path, sid: str, discard: bool = False) -> dict:
     try:
         orchcli.call(root, "publish", "delete", cur["app"], timeout=TIMEOUT)
     except orchcli.Refused as e:
-        if "not" not in str(e).lower():  # already gone on the server: forget it here too
-            raise Refused(f"Publish did not stop the link ({e}). Try again in a moment.") from None
+        # forget the keys here only when publish's own list says the app is gone; anything else keeps them
+        if _app_listed(root, cur["app"]) is not False:
+            raise Refused(
+                f"Publish did not stop the link ({e}). Nothing was forgotten; try again in a moment."
+            ) from None
     with store.writing(root):
         data = _shares(root)
         data.pop(sid, None)

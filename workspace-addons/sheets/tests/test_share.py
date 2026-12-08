@@ -10,9 +10,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import fakepublish
 import pytest
 
-import fakepublish
 from orch_sheets import share, store
 
 
@@ -266,7 +266,7 @@ def test_publish_not_connected_says_so(ws, cli, monkeypatch):
 
 
 def test_remote_never_follows_a_redirect_to_another_server(ws, pub, cli, monkeypatch):
-    _, out = cli("share", "travel-budget")
+    cli("share", "travel-budget")
     entry = share.share_of(ws, "travel-budget")
 
     def evil(req, follow=False):
@@ -292,3 +292,44 @@ def test_partner_page_writes_text_only():
     assert "innerHTML" not in js and "localStorage" not in js and "document.cookie" not in js
     html = (Path(share.APP) / "web" / "partner.html").read_text()
     assert "<style" not in html and "<script>" not in html
+
+
+def test_unshare_keeps_the_keys_unless_publish_lists_the_app_as_gone(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    pub.refuse_delete = True  # publish says no, the app is still there
+    code, err = cli("unshare", "travel-budget", "--discard")
+    assert code == 2 and "Nothing was forgotten" in err["error"]
+    assert share.share_of(ws, "travel-budget") and store.get(ws, "travel-budget")["shared"]
+    pub.apps.pop(out["app"])["server"].shutdown()  # gone on the server (expired, deleted by the admin)
+    code, res = cli("unshare", "travel-budget", "--discard")
+    assert code == 0 and res["stopped"]
+    assert share.share_of(ws, "travel-budget") is None
+
+
+def test_the_upload_passes_publishs_secret_check_and_keeps_the_page_style(ws, tmp_path):
+    """publish refuses an upload with anything that reads like a secret (R5.2): the bundle must pass the same check
+    the core runs before it uploads (publish.scan_files: secretscan.find per file)."""
+    from orch import secretscan
+
+    d = share.build_bundle(ws, store.get(ws, "travel-budget"), "sheet-travel-budget-abc123", tmp_path / "b")
+    for f in d.rglob("*"):
+        if not f.is_file() or f.suffix == ".xlsx":
+            continue
+        for blob, labels in secretscan.passes(f.read_bytes()):
+            text = blob.decode("utf-8", "replace")
+            hits = secretscan.find(
+                text,
+                ws,
+                strict=False,
+                labels=labels,
+                code=secretscan.is_code(f.name),
+                shape=True,
+                test=False,
+                markup=secretscan.is_markup(f.name),
+            )
+            assert not hits, (f.name, [(h["line"], h["kind"]) for h in hits])
+    css = (d / "kit" / "widgets.css").read_text()
+    assert ".sheet-grid td.is-sel" in css and ".change-list" in css and ".session-dock" not in css
+    assert len(css) < 60_000
+    comp = (d / "kit" / "components.css").read_text()
+    assert ".btn" in comp and ".card" in comp and "body" in comp

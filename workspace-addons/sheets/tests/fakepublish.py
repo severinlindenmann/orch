@@ -27,6 +27,7 @@ class FakePublish:
         self.calls: list[list[str]] = []
         self.stdin: list[str] = []
         self.refs: list[list[str]] = []
+        self.refuse_delete = False
         self.proxy = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.proxy.daemon_threads = True
         threading.Thread(target=self.proxy.serve_forever, daemon=True).start()
@@ -78,7 +79,11 @@ class FakePublish:
             if "--new-token" in args:
                 app["token"], app["cap"] = "apv_" + secrets.token_urlsafe(24), secrets.token_hex(16)
             return {"name": args[2], "link": self._link(args[2]), "expires_at": "2027-03-05T00:00:00Z"}
+        if sub == "list":
+            return {"files": [], "apps": [{"name": n} for n in self.apps]}
         if sub == "delete":
+            if self.refuse_delete:
+                raise LookupError("Publish can't be reached right now.")
             app = self.apps.pop(args[2], None)
             if app is None:
                 raise LookupError("No app with that name here.")
