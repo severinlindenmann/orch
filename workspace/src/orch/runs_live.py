@@ -2070,7 +2070,7 @@ def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict:
         root,
         target,
         by,
-        f"The person discarded your question {q['id']}{on} ({q['text']}): it no longer matters. "
+        f"The person discarded your question {q['id']}{on} ({q.get('text') or ''}): it no longer matters. "
         "Do not act on it; go on without it.",
         "answer",
     )
