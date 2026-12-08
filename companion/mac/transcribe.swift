@@ -100,10 +100,10 @@ func pieceLines(_ json: Data, offset: Double, seconds: Double, who: String) -> (
     return ((obj["language"] as? String).map { String($0.prefix(16)) } ?? "", out)
 }
 
-/// The line a failed transcript shows: why, and that Try again in Recordings starts it over (pure, --selftest).
+/// The line a failed transcript shows: why, and that Try Again in Recordings starts it over (pure, --selftest).
 func failedWords(_ why: String?) -> String {
     guard let w = why, !w.isEmpty else { return "The transcript could not be made. The recording is kept." }
-    return "The transcript could not be made: \(w). The recording is kept; Try again in Recordings."
+    return "The transcript could not be made: \(w). The recording is kept; Try Again in Recordings."
 }
 
 /// Both tracks into one transcript: by start time, me first on a tie.
