@@ -636,9 +636,19 @@ fn portal_long_lists_come_in_pages() {
     // person, and no list draws one editor per row.
     let page = include_str!("../web/portal.html");
     assert!(page.contains("api('/people?'+q)") && page.contains("api('/phones?'+q)"));
-    assert!(!page.contains("api('/people')"), "the whole People list is never asked for");
-    assert!(page.contains("function listView(o)") && page.contains("function accessPicker(cur,roles"));
-    for gone in ["function rightsPicker(", "function personPick(", "function checks(", "function drawRules("] {
+    assert!(
+        !page.contains("api('/people')"),
+        "the whole People list is never asked for"
+    );
+    assert!(
+        page.contains("function listView(o)") && page.contains("function accessPicker(cur,roles")
+    );
+    for gone in [
+        "function rightsPicker(",
+        "function personPick(",
+        "function checks(",
+        "function drawRules(",
+    ] {
         assert!(!page.contains(gone), "{gone} should be gone");
     }
 }

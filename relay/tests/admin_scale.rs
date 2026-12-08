@@ -463,4 +463,20 @@ async fn busiest_connections_of_the_week() {
     );
     let v = get(&t, "/admin/api/messages/busiest?days=30").await;
     assert_eq!(v["items"].as_array().unwrap().len(), 2);
+    // traffic with an address that is not a workspace (a phone) never takes a top-five place
+    {
+        let db = t.app.db.lock().unwrap();
+        for i in 0..10 {
+            db.execute(
+                "INSERT INTO messages(id,from_addr,to_addr,type,created_at,digest,payload,stored_at)
+                 VALUES(?1,'ph_x',?2,'text','2026-12-08T00:00:00Z','d',x'00',strftime('%s','now'))",
+                rusqlite::params![format!("m_phone_{i}"), a.id],
+            )
+            .unwrap();
+        }
+    }
+    let v = get(&t, "/admin/api/messages/busiest?days=30").await;
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{v}");
+    assert!(items.iter().all(|x| x["from"] != "ph_x"), "{v}");
 }

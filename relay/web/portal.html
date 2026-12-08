@@ -314,11 +314,14 @@ async function rules(v){
  const lines=()=>{const m=new Map();for(const x of networkRules)if(ruleOn(x)&&known.has(x.from)&&known.has(x.to)&&x.from!==x.to)m.set(x.from+' '+x.to,x);for(const [k,x] of kept)if(!m.has(k))m.set(k,{from:x.from,to:x.to,text:false,files:false,delegate:false,start:false});return [...m.values()]};
  const back=x=>networkRules.some(y=>y.from===x.to&&y.to===x.from&&ruleOn(y)),FN={'':()=>true,tasks:x=>!!x.delegate,start:x=>!!x.start,oneway:x=>ruleOn(x)&&!back(x)};
  const nm=id=>({name:name(id)});
+ // Saves go one at a time, each built from the newest list; Undo puts back only its own connection.
+ let ruleQ=Promise.resolve();const queue=f=>{const p=ruleQ.then(f);ruleQ=p.catch(()=>{});return p};
+ const setPair=(a,b,r)=>{const list=[...networkRules.filter(y=>!(y.from===a&&y.to===b)),...(r&&ruleOn(r)?[r]:[])];return api('/rules','PUT',{rules:list}).then(res=>{networkRules=res.rules||list})};
  function ruleSwitch(x,k){const c=input(k,'',{type:'checkbox',class:'toggle',role:'switch',checked:k==='mf'?!!(x.text||x.files):!!x[k],'aria-label':name(x.from)+' to '+name(x.to)+': '+RULE_WORD[k]});
-  c.onchange=async()=>{c.disabled=true;const before=networkRules.map(y=>({...y})),old=networkRules.find(y=>y.from===x.from&&y.to===x.to)||{from:x.from,to:x.to,text:false,files:false,delegate:false,start:false};
-   const next={from:x.from,to:x.to,text:!!old.text,files:!!old.files,delegate:!!old.delegate,start:!!old.start,...(k==='mf'?{text:c.checked,files:c.checked}:{[k]:c.checked})};
-   const list=[...networkRules.filter(y=>!(y.from===x.from&&y.to===x.to)),...(ruleOn(next)?[next]:[])];kept.set(x.from+' '+x.to,x);
-   try{const res=await api('/rules','PUT',{rules:list});networkRules=res.rules||list;toastUndo(name(x.from)+' → '+name(x.to)+': '+RULE_WORD[k]+(c.checked?' on.':' off.'),()=>api('/rules','PUT',{rules:before}))}catch(e){c.checked=!c.checked;showError(null,e)}finally{c.disabled=false}};
+  c.onchange=async()=>{c.disabled=true;const on=c.checked;kept.set(x.from+' '+x.to,x);let prev=null;
+   try{await queue(()=>{const p=networkRules.find(y=>y.from===x.from&&y.to===x.to);prev=p?{...p}:null;const old=p||{text:false,files:false,delegate:false,start:false};
+     return setPair(x.from,x.to,{from:x.from,to:x.to,text:!!old.text,files:!!old.files,delegate:!!old.delegate,start:!!old.start,...(k==='mf'?{text:on,files:on}:{[k]:on})})});
+    toastUndo(name(x.from)+' → '+name(x.to)+': '+RULE_WORD[k]+(on?' on.':' off.'),()=>queue(()=>setPair(x.from,x.to,prev)))}catch(e){c.checked=!on;showError(null,e)}finally{c.disabled=false}};
   return el('label',{class:'switch-label list-switch'},c)}
  const lv=listView({label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
   cols:[['From','title-cell'],['To'],['Messages and files','cell-toggle'],['Give tasks','cell-toggle'],['Start work','cell-toggle']],id:x=>x.from+' '+x.to,open:id=>{const [a,b]=id.split(' ');edgeSheet(a,b)},
@@ -957,7 +960,7 @@ function localPage(base,filters,s,offset=(s.page-1)*LIST_PAGE,limit=LIST_PAGE){c
 function listView(o){
  o.key=lastRoute;const v=epoch,seg=el('div',{class:'segmented',role:'group','aria-label':'Show'}),q=input(o.search,'',{type:'search',placeholder:o.find,'aria-label':o.find,autocomplete:'off'});
  const body=el('div'),foot=el('div',{class:'row card-row list-foot'});let rev=0,more=o.more||0,last=[];
- const here=()=>v===epoch&&hashState().key===o.key,set=patch=>{if(!here())return;setParams(patch);return draw()};
+ const here=()=>v===epoch&&hashState().key===o.key,set=patch=>{if(!here())return;if(['f','q',...(o.extras||[]).map(x=>x.param)].some(k=>k in patch))more=o.more||0;setParams(patch);return draw()};
  const openRow=id=>o.open?o.open(id):setParams({open:id},true);
  function state(){const p=hashState().params,s={f:o.filters.some(([k])=>k===p.get('f'))?p.get('f'):'',q:(p.get('q')||'').trim(),page:Math.max(1,parseInt(p.get('p')||'1',10)||1)};for(const x of o.extras||[])s[x.param]=p.get(x.param)||'';return s}
  async function draw(){const s=state(),r=++rev;

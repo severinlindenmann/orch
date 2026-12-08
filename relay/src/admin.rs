@@ -1362,6 +1362,7 @@ async fn busiest(
     let items: Vec<Value> = c
         .prepare(
             "SELECT from_addr,to_addr,COUNT(*) n FROM messages WHERE stored_at>=?1 AND type!='refresh-hint'
+             AND from_addr IN (SELECT id FROM workspaces) AND to_addr IN (SELECT id FROM workspaces)
              GROUP BY from_addr,to_addr ORDER BY n DESC, from_addr, to_addr LIMIT 5",
         )?
         .query_map([now() - days * 86400], |r| {
