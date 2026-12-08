@@ -64,6 +64,12 @@ def test_connect_without_values_says_how(proj, run):
     assert code == 2 and "orch publish connect --paste" in err
 
 
+def rows(v, tag=None):
+    return [
+        i for b in v["blocks"] if b.get("type") == "list" for i in b["items"] if tag in (None, i.get("tag"))
+    ]
+
+
 def test_a_row_carries_note_ticket_and_when_it_ends(proj, run, pub, new_ticket, monkeypatch):
     from test_publish_client import connect
 
@@ -80,10 +86,13 @@ def test_a_row_carries_note_ticket_and_when_it_ends(proj, run, pub, new_ticket, 
     monkeypatch.setattr(
         publish, "_all_files", lambda *a, **k: [{"id": fid, "name": "plan.txt", "size": 1, "expires_at": end}]
     )
-    row = publish.view(proj)["blocks"][0]["items"][0]
-    assert row["subtitle"] == "“Draft plan”"
-    assert row["meta"][0].endswith("Spring campaign landing page") and row["meta"][0] != " "
-    assert row["meta"][1].startswith("Ends in ") and "chips" not in row
+    (row,) = rows(publish.view(proj), "file")
+    assert row["subtitle"].startswith("“Draft plan” · ") and row["subtitle"].endswith(
+        "Spring campaign landing page"
+    )
+    assert row["meta"] == ["Ends in 7 days"] and "chips" not in row
+    assert row["subtitle"].split(" · ")[1] in [d["value"] for d in row["detail"] if d["label"] == "Ticket"]
+    assert row["when"]["ends"] == end
 
 
 def test_a_row_without_note_or_ticket_says_so_and_a_link_ending_soon_is_marked(proj, run, pub, monkeypatch):
@@ -97,8 +106,8 @@ def test_a_row_without_note_or_ticket_says_so_and_a_link_ending_soon_is_marked(p
     soon = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
     publish._remember(proj, fid, expires_at=soon)
     _down(monkeypatch)  # the record is what the page lists now
-    row = publish.view(proj)["blocks"][0]["items"][0]
-    assert row["subtitle"] == "No note" and row["meta"] == [" "]
+    (row,) = rows(publish.view(proj), "file")
+    assert row["subtitle"] == "No note" and row["meta"] == []
     assert row["chips"] == [{"label": row["chips"][0]["label"], "tone": "warn"}]
     assert row["chips"][0]["label"] in ("Ends today", "Ends tomorrow")
 
@@ -144,8 +153,7 @@ def test_offline_the_page_lists_the_local_record_and_says_publish_cannot_be_reac
     v = publish.view(proj)
     assert seen and all(isinstance(s, float) or isinstance(s, int) for s in seen)  # no sleeping between tries
     assert v["notice"].startswith("Publish can't be reached.") and "until it is back" in v["notice"]
-    items = v["blocks"][0]["items"]
-    assert {i["title"] for i in items} == {"plan.txt", "price.pdf"}
+    assert {i["title"] for i in rows(v, "file")} == {"plan.txt", "price.pdf"}
     assert "No shared links" not in json.dumps(v)  # never, while local links exist
 
 

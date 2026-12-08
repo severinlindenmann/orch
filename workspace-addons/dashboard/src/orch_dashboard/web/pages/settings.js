@@ -1736,7 +1736,7 @@ function paintAddon(id) {
   const blocks = template.querySelector('#addon-blocks');
   if (blocks) {
     if (linkNeedsConnect(id)) blocks.append(linkPaste(id));   // not connected yet: the paste box is the page (RP2)
-    else blocks.append(OrchBlocks.render(addonViews[id].view.blocks, {addonUrl, self:id, links:isPublish(id), inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    else blocks.append(OrchBlocks.render(addonViews[id].view.blocks, {addonUrl, self:id, links:isPublish(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
     if (!blocks.childNodes.length) blocks.append(window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Nothing here yet', text:'It fills in as work happens. Nothing to do for you.'}) : stateNote('Nothing here yet', 'It fills in as work happens.'));
     blocks.querySelectorAll('.blk:not(.blk-above)').forEach(n => n.classList.add('card'));
     // Block text is supplied by add-ons; keep internal keys out of visible copy.
@@ -2585,13 +2585,28 @@ async function sharedLinkAction(control) {
   if (stop) settingsConfirm('Stop sharing ' + link.name + '?', 'The link stops working.', '', 'Stop sharing', send);
   else await send();
 }
+// Pin or unpin a shared file or an app on the shared-links page (ORCH-3484): kept on this computer, so it works while
+// the link server is down. The page waits for it, then draws the view again (search, filter and open groups stay).
+const PIN_NATIVE = /^(link|app)-(pin|unpin)$/;
+async function pinAction(control) {
+  if (snapshot || control.disabled) return;
+  const [, kind, verb] = PIN_NATIVE.exec(control.dataset.native);
+  const args = kind === 'link' ? {id:control.dataset.linkId} : {name:control.dataset.appName};
+  // the toast names what was pinned: the row's name (a pushpin), the menu's title (its Pin item), else the id
+  const name = control.closest('.mrow')?.querySelector('.mrow-title')?.textContent || control.closest('dialog')?.getAttribute('aria-label') || args.id || args.name;
+  control.disabled = true; control.setAttribute('aria-busy', 'true');
+  const result = await act(kind + '.' + verb, args);
+  window.orch.toast(result.ok ? (verb === 'pin' ? `Pinned ${name}. It stays on top.` : `Unpinned ${name}.`) : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+  await loadAddon(shownAddon());
+  control.disabled = false; control.removeAttribute('aria-busy');
+}
 // Rebind after reconciliation: retained DOM nodes must use the current link data.
 function bindAddonControls(host) {
   const down = isPublish(shownAddon()) && addonViews[shownAddon()]?.view?.notice_tone === 'warn';   // sharing can't be reached: share, extend and stop sharing wait
   host.querySelectorAll('[data-native]').forEach(control => {
     if (down && ['link-share', 'link-extend', 'link-stop'].includes(control.dataset.native)) control.disabled = true;
     if (control.dataset.native === 'link-text') { control.oninput = () => { linkUi.text = control.value; }; return; }
-    control.onclick = () => control.dataset.native === 'repeat' ? repeatsDialog() : control.dataset.native === 'link-connect' ? linkConnect(shownAddon()) : control.dataset.native.startsWith('app-') ? appAction(control) : sharedLinkAction(control);
+    control.onclick = () => control.dataset.native === 'repeat' ? repeatsDialog() : control.dataset.native === 'link-connect' ? linkConnect(shownAddon()) : PIN_NATIVE.test(control.dataset.native) ? pinAction(control) : control.dataset.native.startsWith('app-') ? appAction(control) : sharedLinkAction(control);
   });
   // W-052: a list in pages: its two pager buttons and the notice's "Show older …" turn the page of the view on screen
   host.querySelectorAll('button[data-list-page]').forEach(b => { b.onclick = () => { if (OrchBlocks.listGo(b.dataset.listPage, Number(b.dataset.to))) addonPageTurn(shownAddon()); }; });

@@ -453,6 +453,9 @@ def _block_ok(b) -> bool:
             and b.get("span", "half") == "half"
             and _opt(b, "compact", lambda v: isinstance(v, bool))
             and _opt(b, "above", lambda v: isinstance(v, bool))
+            and _opt(b, "fold", lambda v: _int(v) and v <= 50)
+            and _opt(b, "menu", lambda v: isinstance(v, bool))
+            and _opt(b, "sort", lambda v: isinstance(v, bool))
             and _opt(b, "empty", _empty)
             and all(
                 _item_ok(
@@ -461,6 +464,9 @@ def _block_ok(b) -> bool:
                     lambda i: (
                         _display(i, "title")
                         and _opt_text(i, "subtitle")
+                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_TAG.match(v)))
+                        and _opt(i, "icon", lambda v: isinstance(v, str) and bool(_ICON.match(v)))
+                        and _opt(i, "when", _when)
                         and _opt(
                             i,
                             "meta",
@@ -781,6 +787,34 @@ def _zones(z):
     )
 
 
+_TAG = re.compile(r"^[a-z]{1,12}$")
+_ICON = re.compile(r"^[a-z][a-z-]{0,23}$")
+
+
+def _when(w):
+    return _keys_only(w, ("at", "ends")) and all(
+        w.get(k) is None or (isinstance(w[k], str) and bool(_TIME.match(w[k]))) for k in ("at", "ends")
+    )
+
+
+def _find(f):
+    """The view's search box and its filters (ORCH-3484)."""
+    filters = f.get("filters", []) if isinstance(f, dict) else None
+    return (
+        _keys_only(f, ("placeholder", "filters"))
+        and _display(f, "placeholder", 60)
+        and isinstance(filters, list)
+        and len(filters) <= 4
+        and all(
+            _keys_only(x, ("label", "tag"))
+            and _display(x, "label", 20)
+            and isinstance(x.get("tag"), str)
+            and bool(_TAG.match(x["tag"]))
+            for x in filters
+        )
+    )
+
+
 def check_view(v) -> dict | None:
     """Clip display text, drop unknown blocks, or return None for other contract violations."""
     v = copy.deepcopy(v)
@@ -790,7 +824,7 @@ def check_view(v) -> dict | None:
         and isinstance(v.get("generated_at"), str)
         and _TIME.match(v["generated_at"])
         and isinstance(v.get("blocks"), list)
-        and len(v["blocks"]) <= 20
+        and len(v["blocks"]) <= 40
         and _opt_text(v, "notice")
         and _opt(v, "notice_tone", _tone)
         and _opt(v, "button", _button)
@@ -812,6 +846,9 @@ def check_view(v) -> dict | None:
         },
         **(
             {"zones": v["zones"]} if "zones" in v and _zones(v["zones"]) else {}
+        ),  # a bad one is dropped, not the view
+        **(
+            {"find": v["find"]} if "find" in v and _find(v["find"]) else {}
         ),  # a bad one is dropped, not the view
         "blocks": blocks,
     }

@@ -6,7 +6,7 @@ const path = require('node:path');
 
 module.exports = {
   name: 'Publish: an app on the page, its settings, restart, stop, delete',
-  covers: ['app.set', 'app.restart', 'app.stop', 'app.delete'],
+  covers: ['app.set', 'app.restart', 'app.stop', 'app.delete', 'app.pin', 'app.unpin'],
   async run({ page, open, reload, act, must, text, orch, standins, home, until, addonOff }) {
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
@@ -17,17 +17,31 @@ module.exports = {
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'publish'), 'Publish turned on and connected');
     await open('#addon/publish');
-    const settings = () => page.locator('[data-native="app-settings"][data-app-name="lunch-poll"]');
-    await settings().waitFor({ timeout: 30000 })
+    // Settings is in the row's "…" menu (ORCH-3484): open the menu, then its Settings
+    const more = () => page.getByRole('button', { name: 'More for lunch-poll', exact: true }).first();
+    const settings = () => page.locator('dialog.row-menu[open] [data-native="app-settings"][data-app-name="lunch-poll"]');
+    await more().waitFor({ timeout: 30000 })
       .catch(async () => { throw new Error('no app row with Settings:\n' + (await text()).slice(0, 600)); });
     must((await text()).includes('Anyone with the link'), 'the app row does not say who can open it');
     const win = page.locator('dialog.app-settings[open]').last();
+    // pin the app: the pushpin on its row; after a reload it stands in Pinned with the pin pressed, then unpin it
+    const pinBtn = () => page.locator('.mrow-pin[data-app-name="lunch-poll"]').first();
+    await act('app.pin', () => pinBtn().click());
+    await page.getByText(/^Pinned .+\. It stays on top\.$/).first().waitFor({ timeout: 10000 });
+    await reload();
+    await page.locator('.mrow-pin[data-app-name="lunch-poll"][aria-pressed="true"]').waitFor({ timeout: 30000 });
+    must(await page.locator('.blk-menu', { hasText: 'Pinned' }).first().locator('.mrow-title', { hasText: 'lunch-poll' }).count(),
+      'the pinned app is not in Pinned after a reload');
+    await act('app.unpin', () => pinBtn().click());
+    await page.getByText(/^Unpinned .+\.$/).first().waitFor({ timeout: 10000 });
+    await page.locator('.mrow-pin[data-app-name="lunch-poll"][aria-pressed="false"]').waitFor({ timeout: 15000 });
     const openSettings = async () => {
       // the last window closes after its change is shown: wait for it, then press until the new one is there
       // (the list may be drawn again once the links load)
       await win.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
       for (let i = 0; i < 4 && !(await win.count()); i++) {
-        await settings().click();
+        await more().click();
+        await settings().click({ timeout: 5000 }).catch(() => {});
         await win.waitFor({ timeout: 5000 }).catch(() => {});
       }
       must(await win.count(), 'Settings opens no window');
@@ -37,7 +51,7 @@ module.exports = {
     await win.locator('select[data-key="app-auth"]').selectOption('0');
     await act('app.set', () => win.getByRole('button', { name: 'Save changes' }).click());
     await reload();
-    await settings().waitFor({ timeout: 30000 });
+    await more().waitFor({ timeout: 30000 });
     await page.getByText('Anyone', { exact: true }).first().waitFor({ timeout: 15000 }).catch(() => {});
     must((await text()).includes('Anyone') && !(await text()).includes('Anyone with the link'),
       'the app still needs its private link after Save and a reload:\n' + (await text()).slice(0, 600));
@@ -46,7 +60,7 @@ module.exports = {
     await win.locator('select[data-key="app-auth"]').selectOption('1');
     await act('app.set', () => win.getByRole('button', { name: 'Save changes' }).click());
     await reload();
-    await settings().waitFor({ timeout: 30000 });
+    await more().waitFor({ timeout: 30000 });
     await openSettings();
     await win.getByRole('button', { name: 'New private link' }).click();
     await act('app.set', () => page.locator('dialog[open]').getByRole('button', { name: 'Make new link' }).click());
@@ -62,7 +76,7 @@ module.exports = {
     // the window, so on a quick page it was gone before it was seen)
     await page.getByText('lunch-poll stopped.').first().waitFor({ timeout: 10000 });
     await reload();
-    await settings().waitFor({ timeout: 30000 });
+    await more().waitFor({ timeout: 30000 });
     must((await text()).includes('Stopped'), 'the app is not shown as stopped after a reload');
 
     await openSettings();
@@ -70,7 +84,7 @@ module.exports = {
     await act('app.delete', () => page.locator('dialog[open]').getByRole('button', { name: 'Delete app' }).click());
     await reload();
     await page.getByRole('button', { name: 'Share a file' }).waitFor({ timeout: 30000 });
-    must(!(await settings().count()), 'the app is still listed after Delete and a reload');
+    must(!(await more().count()), 'the app is still listed after Delete and a reload');
     await addonOff('publish');   // off again, as the next click-through expects
   },
 };
