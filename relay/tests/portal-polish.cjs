@@ -55,8 +55,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.match(text(),/Shared tools/);assert.match(text(),/Tools you add once and give to the workspaces you pick\./);
   assert.match(text(),/Nothing shared yet/);assert.match(text(),/Add a secret, connection or skill and choose who gets it\./);
   assert.equal([...d.querySelectorAll('#app button')].filter(b=>b.textContent.trim()==='Add a tool').length,1);
-  assert.match(text(),/Voice typing, voice memos and meeting transcripts/);assert.ok(byText(app(),'button','Add speech key'));assert.ok(byText(app(),'button','Set up meeting transcripts'));
-  assert.ok(byText(app(),'button','Set up voice memos'));assert.match(d.querySelector('section[aria-label="Voice memos"] .badge').textContent,/Off/);
+  assert.match(text(),/Transcription and reading aloud/);assert.ok(byText(app(),'button','Add speech key'));assert.ok(byText(app(),'button','Set up transcription'));
+  assert.match(d.querySelector('section[aria-label="Transcription"] .badge').textContent,/Off/);assert.match(text(),/Until then the phone app uses the phone’s own speech recognition\./);assert.doesNotMatch(text(),/Set up voice memos|Set up meeting transcripts/);
   assert.equal(d.querySelectorAll('#app form').length,0,'no forms on the page itself');
  });
  click(byText(app(),'button','Add a tool'));
@@ -77,7 +77,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  const keep=JSON.parse(JSON.stringify({workspaces:w.portalDemo.workspaces,groups:w.portalDemo.groups,shared:w.portalDemo.shared,voice:w.portalDemo.voice}));
  w.portalDemo.seedTools();await go('config');
  check('ORCH-3148 filled page: one list per kind, who gets it as chips, the meeting service is not a secret row',()=>{
-  const cards=[...d.querySelectorAll('#app section.card')].map(c=>c.getAttribute('aria-label'));assert.deepEqual(cards,['Secrets','Connections','Skills','Voice typing','Voice memos','Meeting transcripts']);
+  const cards=[...d.querySelectorAll('#app section.card')].map(c=>c.getAttribute('aria-label'));assert.deepEqual(cards,['Secrets','Connections','Skills','Transcription','Reading aloud']);
   const row=n=>d.querySelector('[data-fk="row:'+n+'"]');
   assert.equal(row('credentials:SMTP_PASSWORD').querySelector('.tool-used').textContent,'No workspace yet');
   assert.ok(row('mcp:acme-docs').querySelector('.tool-used .gchip'),'whole Work group is one group chip');assert.equal(row('mcp:acme-docs').querySelector('.tool-used').textContent,'Work');
@@ -86,10 +86,11 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.match(row('skills:acme-sql').textContent,/Version 3 · Owner: Data team/);
   assert.equal(d.querySelector('[data-fk="every:skills:g_work"]').checked,true);assert.equal(d.querySelector('[data-fk="every:credentials:g_work"]').checked,false);
   assert.match(text(),/3 secrets, 2 connections, 2 skills · shared with 5 workspaces/);
-  const meet=d.querySelector('section[aria-label="Meeting transcripts"]');assert.match(meet.textContent,/Recordings go tohttp:\/\/transcription\.example:8104/);
-  assert.deepEqual([...meet.querySelectorAll('input.toggle:checked')].map(c=>c.getAttribute('aria-label')),['Pilatus','Studio']);
-  const memo=d.querySelector('section[aria-label="Voice memos"]');assert.match(memo.textContent,/Memos go tohttp:\/\/transcription\.example:8104/);assert.match(memo.textContent,/Key saved/);assert.match(memo.querySelector('.badge').textContent,/On/);
-  const voice=d.querySelector('section[aria-label="Voice typing"]');assert.match(voice.textContent,/•••• 4f2a/);assert.equal(voice.querySelector('[data-fk="svc:voice:aloud"]').checked,true);
+  // ORCH-3437: one transcription service for the phone app and the meeting transcripts
+  const tr=d.querySelector('section[aria-label="Transcription"]');assert.match(tr.textContent,/Servicehttp:\/\/transcription\.example:8104/);assert.match(tr.textContent,/Key saved/);assert.match(tr.querySelector('.badge').textContent,/On/);
+  assert.match(tr.textContent,/Phone appVoice typing and voice memos/);assert.equal(tr.textContent.split('transcription.example').length-1,1,'the address shows once');
+  assert.deepEqual([...tr.querySelectorAll('input.toggle:checked')].map(c=>c.getAttribute('aria-label')),['Pilatus','Studio']);
+  const aloud=d.querySelector('section[aria-label="Reading aloud"]');assert.match(aloud.textContent,/•••• 4f2a/);assert.match(aloud.textContent,/Only for reading aloud/);assert.equal(aloud.querySelector('[data-fk="svc:aloud:switch"]').checked,true);
  });
  click(d.querySelector('[data-fk="row:credentials:GITHUB_TOKEN"]'));
  check('ORCH-3148 a row opens its side panel: who gets it per group, replace and remove',()=>{
@@ -117,37 +118,37 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  });
  Object.assign(w.portalDemo,keep);
  await go('config');
- // ORCH-2822: Voice memos card (our own transcription service, /admin/api/voice/service).
- const memoCard=()=>d.querySelector('section[aria-label="Voice memos"]'),okToken='ort_'+'a'.repeat(43);
- click(byText(memoCard(),'button','Set up voice memos'));
+ // ORCH-2822 / ORCH-3437: one Transcription card (our own service, /admin/api/voice/service = the shared item orch-transcription).
+ const trCard=()=>d.querySelector('section[aria-label="Transcription"]'),okToken='ort_'+'a'.repeat(43),svc=()=>w.portalDemo.shared.meeting_service;
+ click(byText(trCard(),'button','Set up transcription'));
  {const x=dlg(),f=x.querySelector('form');
-  check('ORCH-2822 set up voice memos: address and key fields, the key is a password field',()=>{assert.equal(x.getAttribute('aria-label'),'Set up voice memos');assert.equal(f.elements.memoUrl.type,'url');assert.equal(f.elements.memoKey.type,'password');assert.ok(byText(x,'button','Turn on'))});
+  check('ORCH-3437 set up transcription: address, key (a password field) and the workspaces for meeting transcripts',()=>{assert.equal(x.getAttribute('aria-label'),'Set up transcription');assert.equal(f.elements.transUrl.type,'url');assert.equal(f.elements.transKey.type,'password');assert.match(x.textContent,/Meeting transcripts in/);assert.ok(byText(x,'button','Turn on'))});
   f.requestSubmit();await wait();
-  check('ORCH-2822 a missing address is said next to the field',()=>{assert.ok(dlg());assert.match(f.elements.memoUrl.closest('.field').textContent,/Enter the service address\./);assert.equal(w.portalDemo.voice.service.set,false)});
-  f.elements.memoUrl.value='http://transcription.example:8104/';f.requestSubmit();await wait();
-  check('ORCH-2822 a missing key is said next to the field',()=>{assert.match(f.elements.memoKey.closest('.field').textContent,/Paste the key\./);assert.equal(w.portalDemo.voice.service.set,false)});
-  f.elements.memoKey.value='not-a-token';f.requestSubmit();await settle();await wait();
-  check('ORCH-2822 the relay refuses a wrong key and the dialog stays',()=>{assert.ok(dlg());assert.match(x.textContent,/ort_ and 43 characters/);assert.equal(w.portalDemo.voice.service.set,false)});
-  f.elements.memoKey.value=okToken;f.requestSubmit();await settle();await wait();}
- check('ORCH-2822 saving turns voice memos on and shows the address, never the key',()=>{
-  assert.ok(!d.querySelector('dialog[open]'));assert.deepEqual({...w.portalDemo.voice.service},{set:true,url:'http://transcription.example:8104'});assert.match(toastText(),/Voice memos are on/);
-  const c=memoCard();assert.match(c.querySelector('.badge').textContent,/On/);assert.match(c.textContent,/Memos go tohttp:\/\/transcription\.example:8104/);assert.ok(!c.textContent.includes(okToken)&&!d.body.textContent.includes(okToken));
+  check('ORCH-2822 a missing address is said next to the field',()=>{assert.ok(dlg());assert.match(f.elements.transUrl.closest('.field').textContent,/Enter the service address\./);assert.ok(!svc())});
+  f.elements.transUrl.value='http://transcription.example:8104/';f.requestSubmit();await wait();
+  check('ORCH-2822 a missing key is said next to the field',()=>{assert.match(f.elements.transKey.closest('.field').textContent,/Paste the key\./);assert.ok(!svc())});
+  f.elements.transKey.value='not-a-token';f.requestSubmit();await settle();await wait();
+  check('ORCH-2822 the relay refuses a wrong key and the dialog stays',()=>{assert.ok(dlg());assert.match(x.textContent,/ort_ and 43 characters/);assert.ok(!svc())});
+  f.elements.transKey.value=okToken;f.requestSubmit();await settle();await wait();}
+ check('ORCH-3437 saving turns transcription on once, for the phone app and meetings, and never shows the key',()=>{
+  assert.ok(!d.querySelector('dialog[open]'));assert.deepEqual({...svc()},{url:'http://transcription.example:8104'});assert.ok(w.portalDemo.shared.credentials.includes('orch-transcription'));assert.match(toastText(),/Transcription is on/);
+  const c=trCard();assert.match(c.querySelector('.badge').textContent,/On/);assert.match(c.textContent,/Servicehttp:\/\/transcription\.example:8104/);assert.ok(!c.textContent.includes(okToken)&&!d.body.textContent.includes(okToken));
   assert.ok(byText(c,'button','Replace service'));assert.ok(byText(c,'button','Remove service'));
  });
- click(byText(memoCard(),'button','Replace service'));
- check('ORCH-2822 replace keeps the address and asks for a new key',()=>{const x=dlg();assert.equal(x.getAttribute('aria-label'),'Replace the transcription service');assert.equal(x.querySelector('[name=memoUrl]').value,'http://transcription.example:8104');assert.equal(x.querySelector('[name=memoKey]').value,'');click(byText(x,'button','Cancel'))});
- await wait();d.querySelectorAll('dialog[open]').forEach(x=>x.close());
- click(byText(memoCard(),'button','Remove service'));
- check('ORCH-2822 remove says voice memos stop working, with Keep it',()=>{const x=dlg();assert.match(x.textContent,/Remove the voice memo service\?/);assert.match(x.textContent,/Voice memos from the phone app stop working/);assert.ok(byText(x,'button','Keep it'));click(byText(x,'button','Remove service'))});
+ click(byText(trCard(),'button','Replace service'));
+ check('ORCH-2822 replace keeps the address and asks for a new key',()=>{const x=dlg();assert.equal(x.getAttribute('aria-label'),'Replace the transcription service');assert.equal(x.querySelector('[name=transUrl]').value,'http://transcription.example:8104');assert.equal(x.querySelector('[name=transKey]').value,'');click(byText(x,'button','Cancel'))});
+ await wait();
+ click(byText(trCard(),'button','Remove service'));
+ check('ORCH-3437 remove says the phone uses its own speech recognition and recordings wait, with Keep it',()=>{const x=dlg();assert.match(x.textContent,/Remove the transcription service\?/);assert.match(x.textContent,/use the phone’s own speech recognition/);assert.match(x.textContent,/new recordings stay on the Mac/);assert.ok(byText(x,'button','Keep it'));click(byText(x,'button','Remove service'))});
  await settle();await wait();
- check('ORCH-2822 removing turns voice memos off',()=>{assert.deepEqual({...w.portalDemo.voice.service},{set:false,url:null});assert.match(toastText(),/Voice memos are off/);assert.ok(byText(memoCard(),'button','Set up voice memos'));assert.match(memoCard().querySelector('.badge').textContent,/Off/)});
- w.portalDemo.voice.service={set:true,url:null,broken:true};await go('config');
- check('ORCH-2822 an unreadable setting says to replace the service',()=>assert.match(memoCard().textContent,/Address unreadable: replace the service/));
- w.portalDemo.voice.service={set:true,url:'http://transcription.example:8104'};w.portalDemo.voice.deepgram={set:true,last4:'4f2a'};await go('config');
- click(byText(memoCard(),'button','Remove service'));
- check('ORCH-2822 with a speech key set, remove says memos go to that speech service instead',()=>{const x=dlg();assert.match(x.textContent,/then go to the speech service of Voice typing instead/);click(byText(x,'button','Keep it'))});
- await wait();assert.equal(w.portalDemo.voice.service.set,true,'Keep it keeps the service');
- w.portalDemo.voice.service={set:false,url:null};w.portalDemo.voice.deepgram={set:false,last4:null};await go('config');
+ check('ORCH-3437 removing turns transcription off everywhere',()=>{assert.ok(!svc());assert.ok(!w.portalDemo.shared.credentials.includes('orch-transcription'));assert.match(toastText(),/Transcription is off/);assert.ok(byText(trCard(),'button','Set up transcription'));assert.match(trCard().querySelector('.badge').textContent,/Off/)});
+ w.portalDemo.serviceBroken=true;await go('config');
+ check('ORCH-2822 an unreadable setting says to replace the service',()=>assert.match(trCard().textContent,/Address unreadable: replace the service/));
+ w.portalDemo.serviceBroken=false;
+ click(byText(d.querySelector('section[aria-label="Reading aloud"]'),'button','Add speech key'));
+ check('ORCH-3437 the speech key is only for reading aloud',()=>{const x=dlg();assert.equal(x.getAttribute('aria-label'),'Turn on reading aloud');assert.match(x.textContent,/Only for reading answers aloud/);click(byText(x,'button','Cancel'))});
+ await wait();
+ w.portalDemo.voice.deepgram={set:false,last4:null};await go('config');
  await go('groups');
  check('PFX-01 an open form prevents refresh',()=>assert.equal(api.refreshAllowed(),false));
  check('P-019 explanation and empty sentence once; all sharing controls remain',()=>{
