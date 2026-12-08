@@ -29,7 +29,7 @@ from orch.text import clean_untrusted
 STATUSES = ("open", "active", "waiting", "ready", "review", "done", "dropped")
 STATUS_WORDS = {
     "open": "Backlog",
-    "ready": "Ready",
+    "ready": "To do",
     "active": "Working",
     "waiting": "Waiting",
     "review": "Review",
@@ -2529,7 +2529,25 @@ def no_secret(root: Path, body, what: str) -> None:
     except Refused as e:
         if what != "ticket" or "could not" in str(e):  # a scan that could not run has no key to keep
             raise
-        raise SecretInTicket(str(e), KEEP_AS_KEY) from None
+        err = SecretInTicket(str(e), KEEP_AS_KEY)
+        err.extra = {"code": "secret_in_ticket", "plain": str(e)}
+        name = _keep_name(root, body)
+        if (
+            name
+        ):  # the one value can be kept with one click (ORCH-3022): the name it would get, never the value
+            err.extra["keep_name"] = name
+        raise err from None
+
+
+def _keep_name(root: Path, body) -> str | None:
+    """The name Keep it as a key offers for this ticket text (keepkey.pick_name), or None. Never fails."""
+    from orch import keepkey
+
+    try:
+        texts = {k: v for k, v in body.items() if isinstance(v, str)} if isinstance(body, dict) else {}
+        return keepkey.pick_name(root, texts)
+    except Exception:  # noqa: BLE001 - the offer is extra; the refusal stands without it
+        return None
 
 
 KEEP_AS_KEY = (

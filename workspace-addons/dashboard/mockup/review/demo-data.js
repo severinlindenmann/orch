@@ -197,7 +197,7 @@ window.SWIPE_ITEMS=[
 /* ORCH-1847: a plain, reversible question with short named answers (orch marks it one_tap): each answer records the
    ticket answer in one tap, Undo while it is held. Shown alone with review.html?one=1. */
 window.SWIPE_ONE={id:'one1',kind:'choice',kindLabel:'Choose',icon:'cards',ticket:'DT-70',ticketId:'DT-70',ticketTitle:'Answer the supplier about the delivery date',oneTap:true,when:'today 11:20',
- title:'The supplier can deliver on Tuesday or Thursday. Which day?',preview:{type:'options',options:[{id:'Tuesday',title:'Tuesday',suggested:true},{id:'Thursday',title:'Thursday'}]}};
+ title:'The supplier can deliver on Tuesday or Thursday. Which day?',preview:{type:'options',options:[{id:'Tuesday',title:'Tuesday',suggested:true,text:'The supplier has a van free that day.'},{id:'Thursday',title:'Thursday'}]}};
 
 /* Review overhaul (owner's picks 25 Nov 2026): every card carries the name orch gives its kind and its lane (as
    orch/cardkinds.py and UI.review.mapCard do), and the list shows what holds up work first, then by what you do. */

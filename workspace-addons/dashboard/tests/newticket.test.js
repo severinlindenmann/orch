@@ -768,3 +768,73 @@ test('ORCH-1852: a refused Save keeps the text; pressing Save again makes one ti
   assert.deepEqual(s.calls.map(x => x.op), ['ticket.new', 'ticket.new']);
   assert.equal(s.c.location.hash, '#ticket/new');
 });
+
+// ORCH-3022 (owner picked draft A): a refusal for one password or token carries "Keep it as a key and save". One
+// press sends the same ticket again with keep_key; the value never leaves the text box for anything else, and the
+// refused text is not kept as the unsent draft.
+const KEEP_REFUSAL = 'The ticket has a password or secret value in its note on line 2, so nothing was saved.';
+function keepSetup(settings = null) {
+  const s = setupWith(settings);
+  let first = true;
+  s.c.act = async (op, args) => {
+    s.calls.push({op, args});
+    if (op === 'ticket.new' && first) { first = false; return {ok:false, status:422, text:KEEP_REFUSAL, keepKey:'shop-hook'}; }
+    if (op === 'ticket.new') s.c.tickets().push({id:'new', title:args.title});
+    return {ok:true, state:{created:{id:'new'}}};
+  };
+  s.form.requestSubmit = () => s.form.fire('submit');
+  s.input.value = 'Test the order hook\nhttps://shop.example.com/hook?token=Qz7Xp2mK9-vL4zR8sT-Wn5d';
+  return s;
+}
+const keepBanner = s => walk(s.d).find(n => /(^| )new-ticket-key( |$)/.test(n.className));
+test('ORCH-3022: the refusal offers Keep it as a key and save; one press sends keep_key and saves', async () => {
+  const s = keepSetup();
+  await s.input.fire('input'); await s.form.fire('submit');
+  const banner = keepBanner(s);
+  assert.ok(banner, 'the refusal carries the offer');
+  assert.match(text(banner), /so nothing was saved\./);
+  assert.match(text(banner), /It stays out of tickets, records and chats\. The text says \[key shop-hook\] instead/);
+  const keep = walk(banner).find(n => n.textContent === 'Keep it as a key and save');
+  assert.ok(keep && /primary/.test(keep.className));
+  assert.ok(walk(banner).some(n => n.textContent === 'Remove it myself') && walk(banner).some(n => n.textContent === 'Change name'));
+  assert.equal(walk(s.d).find(n => n.role === 'alert' && n.className === 'bad').textContent, '', 'no second message beside it');
+  await keep.click(); await new Promise(resolve => setImmediate(resolve));
+  const sent = s.calls.filter(x => x.op === 'ticket.new');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].args.keep_key, undefined);
+  assert.equal(sent[1].args.keep_key, 'shop-hook');
+  assert.equal(sent[1].args.note, sent[0].args.note, 'the same text: the core cuts the value out');
+  assert.equal(s.c.location.hash, '#ticket/new');
+});
+test('ORCH-3022: after Start now the button says "and start"; Change name sends the new name', async () => {
+  const s = keepSetup(HELPER);
+  await s.input.fire('input'); await pressStart(s);
+  const banner = keepBanner(s);
+  const keep = walk(banner).find(n => n.textContent === 'Keep it as a key and start');
+  assert.ok(keep, 'the button repeats which one was pressed');
+  await walk(banner).find(n => n.textContent === 'Change name').click();
+  const name = walk(banner).find(n => n.tag === 'input');
+  name.value = 'Shop Order'; await name.fire('input');
+  assert.match(text(banner), /\[key shop-order\]/);
+  await keep.click(); await new Promise(resolve => setImmediate(resolve));
+  const sent = s.calls.filter(x => x.op === 'ticket.new');
+  assert.equal(sent.at(-1).args.keep_key, 'shop-order');
+  assert.ok(s.calls.some(x => x.op === 'run.start'), 'Start now still starts');
+});
+test('ORCH-3022: Remove it myself closes the offer; the refused text is never kept as the unsent draft', async () => {
+  const s = keepSetup();
+  await s.input.fire('input'); await s.form.fire('submit');
+  let selected = null; s.input.setSelectionRange = (a, b) => { selected = [a, b]; };
+  await walk(keepBanner(s)).find(n => n.textContent === 'Remove it myself').click();
+  assert.equal(keepBanner(s), undefined);
+  assert.deepEqual(selected, [20, s.input.value.length], 'line 2 is selected so it can be deleted');
+  await s.c.window.orch.close(s.d);
+  assert.equal(vm.runInContext('ticketDraft', s.c), null);
+});
+test('ORCH-3022: a refusal without a name to offer shows the plain message as before', async () => {
+  const s = keepSetup();
+  s.c.act = async (op, args) => { s.calls.push({op, args}); return {ok:false, status:422, text:'The ticket has two secrets, so nothing was saved. Remove it and try again.'}; };
+  await s.input.fire('input'); await s.form.fire('submit');
+  assert.equal(keepBanner(s), undefined);
+  assert.match(walk(s.d).find(n => n.role === 'alert' && n.className === 'bad').textContent, /Remove it and try again/);
+});

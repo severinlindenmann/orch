@@ -604,8 +604,15 @@ function home() {
   const head = heading(title, today, {
     actions:fragment(snapshot || !all.length ? null : h('button', {type:'button', className:'btn outline sm phone-only', 'data-action':'new', 'data-key':'new-ticket-phone'}, 'New ticket'),
       all.length ? h('a', {className:'btn ghost sm', href:'#tickets', 'data-key':'all-tickets'}, 'All ' + all.length + (all.length === 1 ? ' ticket →' : ' tickets →')) : null)});
+  // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, the "N blocked" below it, Insights and
+  // `orch counts` say the same. The card lists what stops work as rows, and the blocked tickets that have no row of
+  // their own as one line with Show.
+  const {count:blockedCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length);
+  const stuckLine = stuckOnly && blocked.length ? h('div', {className:'card-row muted', 'data-key':'blocked-tickets', 'data-blocked':'tickets', 'data-counts':'0'},
+    h('span', {className:'grow'}, stuckOnly + (stuckOnly === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
+    h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show')) : null;
   const blockedCard = blocked.length ? h('section', {className:'card home-card', 'data-key':'blocked', id:'needs-you'},
-    h('header', {className:'card-h'}, h('h2', {}, 'Blocked now'), h('span', {className:'grow'}), h('span', {className:'meta'}, String(blocked.length))), blocked) : null;
+    h('header', {className:'card-h'}, h('h2', {}, 'Blocked now'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'blocked-count'}, String(blockedCount))), blocked, stuckLine) : null;
   const alsoCard = also.length ? h('section', {className:'card home-card', 'data-key':'needs-notes-card'}, also) : null;
   if (!all.length) {
     // W-017 (28 Nov): day one is the first step and nothing else: one sentence, one filled New ticket
@@ -616,16 +623,28 @@ function home() {
   }
   const {inProgress, notStarted} = openLists(all, new Set([...groups.map(g => g.row.ticket), ...all.filter(t => t.status === 'review').map(t => t.id)].filter(Boolean)));
   const finishedToday = all.filter(t => t.status === 'done' && finishedAt(t)?.toDateString() === now().toDateString()).length;
-  const stuckCount = all.filter(isStuck).length;
+
   // a read-only copy has no run data: no Helpers card
   const helpersEl = helpers.length && window.UI?.helperList ? helpersCard(helpers) : null, finished = finishedCard(all);
   return fragment(head, banner,
-    blockedCard || calmBlocked(stuckCount),
+    blockedCard || calmBlocked(stuckOnly),
     // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
     snapshot && !waiting ? null : reviewLine(waiting, questions, results, !snapshot && !blocked.some(holdsFilled)),
-    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), stuckCount),
+    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), blockedCount),
     helpersEl ? h('div', {className:'columns home-columns', 'data-key':'columns'}, h('div', {className:'stack', 'data-key':'left'}, finished), h('aside', {className:'stack', 'data-key':'right'}, helpersEl)) : finished,
     alsoCard);
+}
+// ORCH-3401: {count, tickets}: the one Blocked count (the core's counts.blocked) and how many of it are blocked tickets
+// with no row of their own on Home. An older core or a read-only copy: Home's own rows (rowCount) plus the blocked
+// tickets that are not one of them (rowTickets: the tickets a row stands for), so the card and the number still agree.
+function blockedNow(all, rowTickets, rowCount) {
+  const core = state.counts?.blocked;
+  if (core && Number.isInteger(core.count) && Array.isArray(core.items)) {
+    return {count:core.count, tickets:core.items.filter(i => i && i.kind === 'ticket').length};
+  }
+  const rows = new Set(rowTickets);
+  const stuck = all.filter(t => isStuck(t) && !rows.has(t.id)).length;
+  return {count:rowCount + stuck, tickets:stuck};
 }
 // ORCH-2626: one word, Blocked (owner, 30 Nov). With no blocked row for the person but blocked tickets in the numbers
 // below, the empty card says so instead of "Nothing is blocked." next to "1 blocked".

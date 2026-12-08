@@ -1,0 +1,17 @@
+# Recorded: the jobs block of .github/workflows/mobile.yml at commit 727e846e (develop ci run 47788783405, 7 Dec), only
+# the job, name, timeout-minutes, uses, steps and step name lines (ORCH-3395).
+jobs:
+  test:
+    timeout-minutes: 90
+    steps:
+      - name: Start the three workspaces and the relay (MSG-SIM harness)
+      - name: Install XcodeGen
+      - name: Generate project
+      - name: Pick an iPhone simulator
+      - name: Build and test
+      - name: The walk ran and passed (a skipped walk is not a green one)
+      - name: Stop the harness
+      - name: Keep the walk's pictures and logs
+      - name: Keep the draft A pictures
+      - name: Keep the log, the load and the result bundle of a red run
+      - name: List tests that needed a retry

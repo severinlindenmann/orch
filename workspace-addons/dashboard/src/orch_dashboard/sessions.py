@@ -13,7 +13,8 @@ The shape (the wall builds on it; keep it in step with the PR text):
     Session = {
       "id": "t_7k3f9q", "key": "ORCH-12", "title": "...",
       "status": "needs-you" | "working" | "in-line" | "idle" | "closed",
-      "word": "Needs you" | "Working" | "Starting" | "On hold" | "Blocked" | "Stopped: usage limit" | "In line" | "Idle" | "No session",
+      "word": "Needs you" | "Working" | "Starting" | "On hold" | "Blocked" | "Stopped: usage limit" | "In line" | "Idle" | "No session" | "Not started",
+      "started": bool,                                             # a helper session was ever on it (ORCH-3406)
       "detail": "Your answer" | "Running pytest" | "" ...,          # the core's one-line detail
       "step": "<the step it works on now>" | "",                    # orch check start; the live line when no detail
       "waiting_on": [{"kind": "person"|"time"|"ticket"|"external"|"command"|"hold", "what": "<plain words>"}],
@@ -199,6 +200,10 @@ def session(ticket: dict, run: dict | None, in_line: bool, tool: str | None) -> 
         word = "Could not start"  # ORCH-1687: as Home's row says it
     elif status == "closed" and _question(ticket) is not None:
         word = "Needs you"  # ORCH-1687: listed in the Needs you band for its question, not "No session"
+    # ORCH-3406: a ticket no helper session was ever on is "Not started", never a closed one to continue later
+    started = alive or in_line or _ever_ran(ticket, run)
+    if not started and word == "No session":
+        word = "Not started"
     # ORCH-790: a quiet or closed session whose ticket asks a question or waits for a result still needs the person;
     # the wall puts it in the Needs you band so the band and the "N need you" count agree.
     needs = status in ("idle", "closed") and _needs_person(ticket)
@@ -223,6 +228,7 @@ def session(ticket: dict, run: dict | None, in_line: bool, tool: str | None) -> 
         "status": status,
         "word": word,
         "needs": needs,
+        "started": started,
         "detail": helper.get("detail") if alive and isinstance(helper.get("detail"), str) else "",
         "waiting_on": waits if alive else [],
         "step": _step(ticket) if alive else "",
@@ -365,10 +371,13 @@ def no_ticket(x: dict, run: dict | None, tool_of) -> dict | None:
     return s
 
 
-def _ever_ran(run: dict | None) -> bool:
-    """A helper has worked on this ticket: a run claim is on record, or an agent wrote to it."""
+def _ever_ran(ticket: dict, run: dict | None) -> bool:
+    """A helper session has been on this ticket: a run claim is on record, or the ticket keeps a helper session
+    (tickets.record_session). ORCH-3406: a history line by an agent is no session: a chat helper, the manager or a
+    script run from a helper's shell writes on tickets nobody started."""
     run = run if isinstance(run, dict) else {}
-    return isinstance(run.get("claim"), dict) or isinstance(run.get("last_activity"), dict)
+    kept = ticket.get("sessions") if isinstance(ticket.get("sessions"), list) else []
+    return isinstance(run.get("claim"), dict) or any(isinstance(x, dict) for x in kept)
 
 
 def build(root: Path, orch_bin: str | None, state: dict, lines: int = LINES) -> list[dict]:
@@ -388,7 +397,7 @@ def build(root: Path, orch_bin: str | None, state: dict, lines: int = LINES) -> 
         s = session(t, run, tid in waiting, tool_label(root, claim.get("agent")))
         if s["status"] == "closed" and t.get("status") == "done":
             continue
-        if s["status"] == "closed" and not _ever_ran(run):
+        if s["status"] == "closed" and not _ever_ran(t, run):
             continue  # ORCH-701: a ticket no helper ever worked on has no session: no tile, no kept conversation
         out.append(s)
         if s["mode"] in ("live", "oneshot"):  # a one-step run: its log's last lines (ORCH-1797)

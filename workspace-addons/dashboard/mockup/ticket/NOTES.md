@@ -354,3 +354,9 @@ than 140 characters ends with … (it was cut mid-word). Inside Review's ticket 
 line. The Conversation is its own tab only (way B and `?conversation=` are gone). Pinned by `ticket_fit_28nov.test.js`
 and `a-ticket-compact-28nov.cjs`.
 
+
+## ORCH-3022 (7 Dec): `ticket-keys.html`, the Keys row
+
+The ticket after Keep it as a key on New ticket (`../board/new.html?key`): the Properties column has a Keys row with
+the key's name, Remove, and "This ticket's helper can use it; every use is listed in Activity." Remove hides the row
+and the toast offers Undo (`ticket-keys.js`), as `pages/ticket.js` does with `ticket.key`.
