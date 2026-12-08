@@ -942,29 +942,64 @@ async fn put_shared(
             (Value::String(val.to_string()), false)
         }
     };
-    let c = app.db.lock().unwrap();
-    let is_new: bool = c.query_row(
-        &format!(
-            "SELECT NOT EXISTS(SELECT 1 FROM {} WHERE name=?1)",
-            shared::table(&kind)
-        ),
-        [&name],
-        |r| r.get(0),
-    )?;
-    let ver = shared::put_item(&c, &app.key, &kind, &name, &value)?;
-    // A new tool goes to the members of every group whose defaults include its kind (an update changes no one's access).
-    if is_new {
-        groups::grant_new_item(&c, &kind, &name)?;
-    }
-    let affected = shared::assigned_ws(&c, &kind, &name);
-    store::bump_and_hint(&c, &app.key, &affected)?;
-    drop(c);
-    app.notify.notify_waiters();
+    let ver = save_shared(&app, &kind, &name, &value)?;
     Ok(Json(if ret_version {
         json!({"name": name, "version": ver})
     } else {
         Value::Null
     }))
+}
+
+/// Store one shared item, give a new one to its default groups and tell the workspaces that have it.
+fn save_shared(app: &AppState, kind: &str, name: &str, value: &Value) -> Res<i64> {
+    let c = app.db.lock().unwrap();
+    let is_new: bool = c.query_row(
+        &format!(
+            "SELECT NOT EXISTS(SELECT 1 FROM {} WHERE name=?1)",
+            shared::table(kind)
+        ),
+        [name],
+        |r| r.get(0),
+    )?;
+    let ver = shared::put_item(&c, &app.key, kind, name, value)?;
+    // A new tool goes to the members of every group whose defaults include its kind (an update changes no one's access).
+    if is_new {
+        groups::grant_new_item(&c, kind, name)?;
+    }
+    // The transcription service has one place (ORCH-3437): the old voice memo setting goes once it is saved here.
+    if kind == "credentials" && name == shared::MEETING_SERVICE {
+        crate::transcribe::remove_legacy_service(&c)?;
+    }
+    let affected = shared::assigned_ws(&c, kind, name);
+    store::bump_and_hint(&c, &app.key, &affected)?;
+    drop(c);
+    app.notify.notify_waiters();
+    Ok(ver)
+}
+
+/// Remove one shared item and its assignments; false when there was none.
+fn remove_shared(app: &AppState, kind: &str, name: &str) -> Res<bool> {
+    let c = app.db.lock().unwrap();
+    let affected = shared::assigned_ws(&c, kind, name);
+    let n = c.execute(
+        &format!("DELETE FROM {} WHERE name=?1", shared::table(kind)),
+        [name],
+    )?;
+    let legacy = kind == "credentials" && name == shared::MEETING_SERVICE;
+    if legacy {
+        crate::transcribe::remove_legacy_service(&c)?;
+    }
+    if n == 0 {
+        return Ok(false);
+    }
+    c.execute(
+        "DELETE FROM assign WHERE kind=?1 AND name=?2",
+        params![kind, name],
+    )?;
+    store::bump_and_hint(&c, &app.key, &affected)?;
+    drop(c);
+    app.notify.notify_waiters();
+    Ok(true)
 }
 
 async fn del_shared(
@@ -976,22 +1011,9 @@ async fn del_shared(
     if !shared::KINDS.contains(&kind.as_str()) {
         return Err(invalid("Unknown kind."));
     }
-    let c = app.db.lock().unwrap();
-    let affected = shared::assigned_ws(&c, &kind, &name);
-    let n = c.execute(
-        &format!("DELETE FROM {} WHERE name=?1", shared::table(&kind)),
-        [&name],
-    )?;
-    if n == 0 {
+    if !remove_shared(&app, &kind, &name)? {
         return Err(not_found("No such item."));
     }
-    c.execute(
-        "DELETE FROM assign WHERE kind=?1 AND name=?2",
-        params![kind, name],
-    )?;
-    store::bump_and_hint(&c, &app.key, &affected)?;
-    drop(c);
-    app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1120,7 +1142,8 @@ async fn put_voice(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Re
     ))
 }
 
-/// Our own transcription service: address + token (transcription-api.md). Set = used instead of Deepgram.
+/// Our own transcription service: address + key (transcription-api.md), the only speech to text. The same item as
+/// the shared credential `orch-transcription` (ORCH-3437): one place for the phone app and meeting transcripts.
 async fn get_voice_service(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
@@ -1133,28 +1156,17 @@ async fn put_voice_service(
     body: Bytes,
 ) -> Res<Json<Value>> {
     guard(&app, &h)?;
-    let v = parse_body(&body)?;
-    let url = v["url"].as_str().unwrap_or("").trim().trim_end_matches('/');
-    let token = v["token"].as_str().unwrap_or("").trim();
-    if !crate::transcribe::valid_service_url(url) {
-        return Err(invalid(
-            "`url` must be the service address, such as http://transcription.example:8104.",
-        ));
-    }
-    if !crate::transcribe::valid_service_token(token) {
-        return Err(invalid(
-            "`token` must be the service token (ort_ and 43 characters) from orch-transcription token add.",
-        ));
-    }
+    let v = shared::meeting_service(&parse_body(&body)?).map_err(|_| {
+        invalid("`url` must be the service address, such as http://transcription.example:8104, and `token` the service key (ort_ and 43 characters) from orch-transcription token add.")
+    })?;
+    save_shared(&app, "credentials", shared::MEETING_SERVICE, &v)?;
     let c = app.db.lock().unwrap();
-    crate::transcribe::set_service(&c, &app.key, url, token)?;
     Ok(Json(crate::transcribe::service_status(&c, &app.key)))
 }
 
 async fn del_voice_service(State(app): State<AppState>, h: HeaderMap) -> Res<StatusCode> {
     guard(&app, &h)?;
-    let c = app.db.lock().unwrap();
-    crate::transcribe::remove_service(&c)?;
+    remove_shared(&app, "credentials", shared::MEETING_SERVICE)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

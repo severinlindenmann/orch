@@ -1,0 +1,402 @@
+"""Where the sheets of a workspace live and what happened to them.
+
+- The files: every `.xlsx` in `<workspace>/sheets/` plus any other workspace file a helper registered.
+- `.orch/addons/sheets/sheets.json`: per sheet id its path, title, ticket (id and key), revision and whether it is
+  shared by link (written by the share command, ORCH-3173).
+- `.orch/addons/sheets/changes.jsonl`: one line per change {at, sheet, by, ticket, what, ref, old, new, rev}.
+
+The page (ORCH-3172) uses list_sheets, overview, read_sheet, set_cell and changes. The orch sheets commands
+(ORCH-3170) write through the same functions so the page and the helpers see one history."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+from . import book, runfiles, safety
+
+FOLDER = "sheets"
+STATE = Path(".orch") / "addons" / "sheets"
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_lock = threading.Lock()  # one writer in this process; the commands take the same lock (ORCH-3170)
+
+
+@contextlib.contextmanager
+def writing(root: Path):
+    """The one way in for every write: this process's lock, then the lock across processes."""
+    with _lock, safety.write_lock(_state(Path(root))):
+        yield
+
+
+class Conflict(Exception):
+    """The sheet changed since the page loaded it."""
+
+
+def _state(root: Path) -> Path:
+    """.orch/addons/sheets/ (0700 when made here). Refused when any of its folders is a link."""
+    orch = root / ".orch"
+    d = root / STATE
+    for p in (orch, orch / "addons", d):
+        if runfiles.is_link(p):
+            raise RuntimeError(f"{p} is a symbolic link; orch does not use it. Remove it and try again.")
+        if p is not orch:
+            runfiles.mkdir_private(p, root)
+        elif not p.exists():
+            p.mkdir(mode=0o700)
+        if runfiles.is_link(p) or not p.is_dir():
+            raise RuntimeError(f"{p} is not a folder.")
+    return d
+
+
+def slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64]
+    return s or "sheet"
+
+
+def _title_from(stem: str) -> str:
+    words = re.sub(r"[-_]+", " ", stem).strip()
+    return words[:1].upper() + words[1:] if words else stem
+
+
+def _registry(root: Path) -> dict:
+    try:
+        fd = os.open(root / STATE / "sheets.json", os.O_RDONLY | runfiles.NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            data = json.loads(f.read(4 * 1024 * 1024) or b"null")
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_registry(root: Path, data: dict) -> None:
+    runfiles.write_json(_state(root) / "sheets.json", data)
+
+
+def _inside(root: Path, rel: str) -> Path | None:
+    """The file of a registered path, only when it stays in the workspace and is a plain .xlsx file."""
+    if not isinstance(rel, str) or not rel.lower().endswith(".xlsx"):
+        return None
+    p = (root / rel).resolve()
+    try:
+        p.relative_to(root.resolve())
+    except ValueError:
+        return None
+    return p if p.is_file() and not p.is_symlink() else None
+
+
+def list_sheets(root: Path) -> list[dict]:
+    """Every sheet: {id, title, path, ticket, ticket_key, rev, shared, changed (epoch), by}, newest change first."""
+    root = Path(root)
+    reg = _registry(root)
+    found: dict[str, dict] = {}
+    folder = root / FOLDER
+    if folder.is_dir() and not folder.is_symlink():
+        for f in sorted(folder.glob("*.xlsx")):
+            if f.name.startswith((".", "~$")) or f.is_symlink():
+                continue
+            sid = slug(f.stem)
+            found.setdefault(sid, {"path": f"{FOLDER}/{f.name}"})
+    for sid, meta in reg.items():
+        if ID_RE.match(sid) and isinstance(meta, dict) and _inside(root, meta.get("path", "")):
+            found[sid] = {**found.get(sid, {}), **meta}
+    last = _last_changes(root)
+    out = []
+    for sid, meta in found.items():
+        p = _inside(root, meta.get("path", ""))
+        if p is None:
+            continue
+        ch = last.get(sid)
+        mtime = int(p.stat().st_mtime)
+        out.append(
+            {
+                "id": sid,
+                "title": meta.get("title") or _title_from(Path(meta["path"]).stem),
+                "path": meta["path"],
+                "ticket": meta.get("ticket"),
+                "ticket_key": meta.get("ticket_key"),
+                "ticket_title": meta.get("ticket_title"),
+                "rev": int(meta.get("rev") or 0),
+                "shared": bool(meta.get("shared")),
+                "changed": max(mtime, int(ch["at"])) if ch else mtime,
+                "by": who(ch["by"]) if ch and ch["at"] >= mtime - 2 else None,
+            }
+        )
+    out.sort(key=lambda s: s["changed"], reverse=True)
+    return out
+
+
+def get(root: Path, sid: str) -> dict | None:
+    if not isinstance(sid, str) or not ID_RE.match(sid):
+        return None
+    return next((s for s in list_sheets(root) if s["id"] == sid), None)
+
+
+def who(by: str | None) -> dict:
+    """How a change's author reads on the page: a helper, you, or the typed name of someone on the shared link."""
+    by = by or ""
+    if by.startswith("agent:") or by == "helper":
+        return {"kind": "helper", "name": "Helper"}
+    if by.startswith("link:"):
+        return {"kind": "link", "name": by[5:].strip()[:40] or "Someone"}
+    return {"kind": "you", "name": "You"}
+
+
+def _changes_file(root: Path) -> Path:
+    return root / STATE / "changes.jsonl"
+
+
+def _all_changes(root: Path) -> list[dict]:
+    try:
+        lines = _changes_file(root).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines[-5000:]:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and isinstance(d.get("sheet"), str) and isinstance(d.get("at"), (int, float)):
+            out.append(d)
+    return out
+
+
+def _last_changes(root: Path) -> dict[str, dict]:
+    last: dict[str, dict] = {}
+    for c in _all_changes(root):
+        last[c["sheet"]] = c
+    return last
+
+
+def changes(root: Path, sid: str | None = None, limit: int = 20) -> list[dict]:
+    """Newest first, each with `who` added."""
+    items = [c for c in _all_changes(root) if sid is None or c["sheet"] == sid]
+    items = items[-limit:][::-1]
+    return [{**c, "who": who(c.get("by"))} for c in items]
+
+
+def record(root: Path, entry: dict) -> None:
+    entry = {"at": int(time.time()), **entry}
+    with runfiles.open_append(_state(root) / "changes.jsonl") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def overview(root: Path) -> dict:
+    sheets = list_sheets(root)
+    day = time.time() - 24 * 3600
+    today = [c for c in _all_changes(root) if c["at"] >= day]
+    return {
+        "sheets": sheets,
+        "count": len(sheets),
+        "shared": sum(1 for s in sheets if s["shared"]),
+        "changes_today": len(today),
+        "changes_today_helper": sum(1 for c in today if who(c.get("by"))["kind"] == "helper"),
+        "recent": [{**c, "title": _title_of(sheets, c["sheet"])} for c in changes(root, None, 8)],
+    }
+
+
+def _title_of(sheets: list[dict], sid: str) -> str:
+    return next((s["title"] for s in sheets if s["id"] == sid), sid)
+
+
+def read_sheet(root: Path, sid: str, tab: int = 0) -> dict:
+    meta = get(root, sid)
+    if meta is None:
+        raise FileNotFoundError(sid)
+    model = book.load(_inside(Path(root), meta["path"]))
+    return {**meta, **book.read(model, tab)}
+
+
+def set_cell(root: Path, sid: str, tab: int, ref: str, text: str, by: str, rev: int | None = None) -> dict:
+    """Type into one cell and save. `rev` is the revision the writer saw: a newer one refuses (Conflict)."""
+    out = set_cells(root, sid, tab, {ref: text}, by, rev)
+    return {
+        "rev": out["rev"],
+        "changed": bool(out["changed"]),
+        **({"note": out["note"]} if out.get("note") else {}),
+    }
+
+
+def set_cells(
+    root: Path, sid: str, tab: int | str | None, cells: dict[str, str], by: str, rev: int | None = None
+) -> dict:
+    """Type into several cells of one tab as a person would, recalculate, save once: one new revision.
+
+    `tab`: the position among visible tabs (the page), a tab name, or None (the first visible tab); resolved on
+    the very file that is written.
+    The file is read once; that snapshot is checked, fingerprinted, backed up and edited. Before the write: the file
+    must have no part the engine would drop (safety.Unsafe); a file changed outside orch since orch's last write
+    counts as a new revision of its own and is backed up first; orch's first write to a file it did not make backs
+    it up. The new file replaces the old only when the old is still the snapshot (else Conflict, nothing written).
+    `rev` is the revision the writer saw: another one refuses (Conflict).
+    Returns {rev, tab, changed: [refs], old, new: {ref: typed}, values: {ref: computed}, backup?, note?}."""
+    root = Path(root)
+    with writing(root):
+        meta = get(root, sid)
+        if meta is None:
+            raise FileNotFoundError(sid)
+        path = _inside(root, meta["path"])
+        if path is None:
+            raise FileNotFoundError(sid)
+        data = path.read_bytes()
+        safety.check_writable(path, data)
+        before = safety.fingerprint(data)
+        reg = _registry(root)
+        cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
+        revision = int(cur.get("rev") or 0)
+        note, saved = None, None
+        if cur.get("fingerprint") != before:
+            saved = safety.backup(root, sid, data, _state(root))
+            if cur.get("fingerprint"):
+                revision += 1
+                note = f"This file was changed outside orch; that change is kept as revision {revision}."
+                record(
+                    root,
+                    {
+                        "sheet": sid,
+                        "by": "outside",
+                        "what": "file",
+                        "rev": revision,
+                        "ticket": meta.get("ticket_key") or meta.get("ticket"),
+                    },
+                )
+            cur.update(fingerprint=before, rev=revision, backup=saved)
+            reg[sid] = cur
+            _write_registry(root, reg)
+        if rev is not None and rev != revision:
+            raise Conflict(f"This sheet is at revision {revision} now, not {rev}. Read it again and retry.")
+        model = book.load_bytes(data, _state(root))
+        try:
+            index = book.resolve_tab(model, tab)
+        except LookupError as e:
+            raise ValueError(str(e).strip("'\"")) from None
+        old: dict[str, str] = {}
+        for ref, text in cells.items():
+            old[ref.upper()] = book.type_into(model, index, ref, text)
+        model.evaluate()
+        new = {ref: model.get_cell_content(index, *book.parse_ref(ref)) for ref in old}
+        values = {ref: book.value(model, index, *book.parse_ref(ref)) for ref in old}
+        changed = [ref for ref in old if old[ref] != new[ref]]
+        out: dict = {
+            "rev": revision,
+            "tab": book.all_tabs(model)[index],
+            "changed": changed,
+            "old": old,
+            "new": new,
+            "values": values,
+        }
+        if saved:
+            out["backup"] = saved
+        if note:
+            out["note"] = note
+        if not changed:
+            return out
+        result = bytes(model.to_xlsx())
+        if safety.fingerprint(path) != before:  # changed outside orch while we worked: write nothing
+            raise Conflict("This file was changed outside orch just now. Nothing was written; try again.")
+        book.write_bytes(result, path)
+        revision += 1
+        cur.update(rev=revision, fingerprint=safety.fingerprint(result))
+        reg[sid] = cur
+        _write_registry(root, reg)
+        for ref in changed:
+            record(
+                root,
+                {
+                    "sheet": sid,
+                    "by": by,
+                    "ticket": meta.get("ticket_key") or meta.get("ticket"),
+                    "what": "cell",
+                    "tab": index,
+                    "ref": ref,
+                    "old": old[ref],
+                    "new": new[ref],
+                    "rev": revision,
+                },
+            )
+        out["rev"] = revision
+        return out
+
+
+def new_sheet(
+    root: Path,
+    title: str | None = None,
+    by: str = "human:dashboard",
+    sid: str | None = None,
+    tab: str | None = None,
+    ticket: tuple[str, str | None] | None = None,
+) -> dict:
+    """An empty sheet in <workspace>/sheets/: "Sheet 1", "Sheet 2", ... unless a title (or an id) is given.
+    `tab` names its first tab; `ticket` = (id, key) is kept with it. orch made the file, so its fingerprint is kept
+    from the start (an edit in Excel later counts as an outside change)."""
+    root = Path(root)
+    with writing(root):
+        folder = root / FOLDER
+        if folder.is_symlink():
+            raise RuntimeError("The sheets folder is a link; orch does not write there.")
+        folder.mkdir(exist_ok=True)
+        taken = {s["id"] for s in list_sheets(root)}
+        n = 1
+        while not title and not sid and slug(f"Sheet {n}") in taken:
+            n += 1
+        title = title or (None if sid else f"Sheet {n}")
+        sid = sid or slug(title)
+        path = folder / f"{sid}.xlsx"
+        if sid in taken or path.exists() or path.is_symlink():
+            raise ValueError(f'A sheet named "{title or sid}" is here already.')
+        model = book.create()
+        if tab:
+            model.rename_sheet(0, tab[:31])
+        data = bytes(model.to_xlsx())
+        book.write_bytes(data, path)
+        reg = _registry(root)
+        entry = {"path": f"{FOLDER}/{sid}.xlsx", "rev": 0, "fingerprint": safety.fingerprint(data)}
+        if title:
+            entry["title"] = title[:120]
+        if ticket:
+            entry["ticket"], entry["ticket_key"] = ticket[0], ticket[1] or ticket[0]
+        reg[sid] = entry
+        _write_registry(root, reg)
+        record(
+            root,
+            {
+                "sheet": sid,
+                "by": by,
+                "what": "new",
+                "text": "made this sheet",
+                "rev": 0,
+                **({"ticket": entry["ticket_key"]} if ticket else {}),
+            },
+        )
+        return {"id": sid, "title": title or _title_from(sid)}
+
+
+def link_ticket(root: Path, sid: str, ticket: str, call=None) -> dict:
+    """Put a sheet on a ticket: the ticket's Sheet row opens it (ext.sheets.sheet), every sheet of the ticket is in
+    ext.sheets.sheets. The sheet keeps the ticket's key and title for the page."""
+    from . import orchcli
+
+    call = call or orchcli.call
+    root = Path(root)
+    meta = get(root, sid)
+    if meta is None:
+        raise FileNotFoundError(sid)
+    t = call(root, "ticket", "show", ticket, by=None)
+    if not isinstance(t, dict) or not isinstance(t.get("id"), str):
+        raise ValueError("That ticket is not here.")  # noqa: TRY004 - the caller shows the words
+    ext = dict((t.get("ext") or {}).get("sheets") or {})
+    ids = [s for s in ext.get("sheets") or [] if isinstance(s, str) and ID_RE.match(s) and s != sid]
+    ext.update(sheet=f"sheet/{sid}", sheets=[*ids, sid][-50:])
+    call(root, "ext", "set", t["id"], "sheets", json.dumps(ext))
+    with _lock:
+        reg = _registry(root)
+        cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
+        cur.update(ticket=t["id"], ticket_key=t.get("key") or t["id"], ticket_title=t.get("title") or "")
+        reg[sid] = cur
+        _write_registry(root, reg)
+    return {"sheet": sid, "ticket": t["id"], "key": cur["ticket_key"]}

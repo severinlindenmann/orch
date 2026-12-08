@@ -1,7 +1,6 @@
 use crate::crypto::Key;
 use crate::push::{ApnsConfig, Pusher};
 use crate::speech::{Aura, Speaker};
-use crate::transcribe::{Deepgram, Transcriber};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -83,8 +82,7 @@ pub struct App {
     pub db: Mutex<Connection>,
     pub notify: Notify,
     pub pusher: Arc<dyn Pusher>,
-    pub transcriber: Arc<dyn Transcriber>,
-    /// Our own transcription service (used instead of Deepgram when set up); tests put a fake in.
+    /// Our own transcription service, the only speech to text (ORCH-3437); tests put a fake in.
     pub own_service: Mutex<Arc<dyn crate::transcribe::OwnService>>,
     /// Text to speech (Deepgram Aura); tests put a fake in.
     pub speaker: Mutex<Arc<dyn Speaker>>,
@@ -162,25 +160,16 @@ pub enum WebhookLimit {
 
 impl App {
     pub fn new(cfg: Config, key: Key, pusher: Arc<dyn Pusher>) -> Result<AppState, String> {
-        Self::with_transcriber(cfg, key, pusher, Arc::new(Deepgram::default()))
-    }
-
-    pub fn with_transcriber(
-        cfg: Config,
-        key: Key,
-        pusher: Arc<dyn Pusher>,
-        transcriber: Arc<dyn Transcriber>,
-    ) -> Result<AppState, String> {
         std::fs::create_dir_all(cfg.data_dir.join("blobs")).map_err(|e| e.to_string())?;
         let conn = Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
         crate::store::init(&conn).map_err(|e| e.to_string())?;
+        crate::transcribe::move_legacy_service(&conn, &key).map_err(|e| e.to_string())?;
         Ok(Arc::new(App {
             cfg,
             key,
             db: Mutex::new(conn),
             notify: Notify::new(),
             pusher,
-            transcriber,
             own_service: Mutex::new(Arc::new(crate::transcribe::SelfHosted::default())),
             speaker: Mutex::new(Arc::new(Aura::default())),
             transcribe_rate: Mutex::new(HashMap::new()),

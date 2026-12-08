@@ -1,0 +1,170 @@
+import json
+
+import pytest
+
+from orch_sheets import book, store
+
+SID = "travel-budget"
+
+
+def test_lists_the_sheets_folder(ws):
+    (ws / "sheets" / "~$travel-budget.xlsx").write_bytes(b"lock file of Excel")
+    (ws / "sheets" / "notes.txt").write_text("not a sheet")
+    sheets = store.list_sheets(ws)
+    assert [s["id"] for s in sheets] == [SID]
+    assert sheets[0]["title"] == "Travel budget"
+    assert sheets[0]["rev"] == 0 and sheets[0]["shared"] is False
+
+
+def test_reads_values_formulas_and_bold(ws):
+    d = store.read_sheet(ws, SID)
+    assert d["tabs"] == ["Budget", "Rates"]
+    assert d["cols"][0] == "A" and d["cols"][-1] == "I"
+    head, colombia, total = d["rows"][0], d["rows"][1], d["rows"][6]
+    assert head[0] == {"v": "Country", "n": False, "b": True}
+    assert colombia[4] == {"v": "840,000", "n": True, "f": "840000"}
+    assert colombia[8]["f"] == "=ROUND(SUM(E2:H2)*B2/D2,0)" and colombia[8]["v"] == "1,787"
+    assert total[0]["b"] and total[8]["v"] == "7,606"
+    assert d["rows"][6][2] is None
+    assert store.read_sheet(ws, SID, 1)["rows"][0][0]["v"] == "Currency"
+
+
+def test_typing_saves_recalculates_and_records(ws):
+    res = store.set_cell(ws, SID, 0, "e3", "820", by="human:dashboard", rev=0)
+    assert res == {"rev": 1, "changed": True}
+    d = store.read_sheet(ws, SID)
+    assert d["rows"][2][4]["v"] == "820"
+    assert d["rows"][2][8]["v"] == "2,288"  # Peru's total follows
+    assert d["rows"][6][8]["v"] == "7,652"  # and the grand total
+    assert d["rev"] == 1
+    [c] = store.changes(ws, SID)
+    assert (c["ref"], c["old"], c["new"], c["rev"]) == ("E3", "770", "820", 1)
+    assert c["who"] == {"kind": "you", "name": "You"}
+    assert store.set_cell(ws, SID, 0, "E3", "820", by="human:dashboard", rev=1) == {
+        "rev": 1,
+        "changed": False,
+    }
+
+
+def test_a_formula_and_clearing_a_cell(ws):
+    store.set_cell(ws, SID, 0, "A11", "Flights", by="agent:claude")
+    store.set_cell(ws, SID, 0, "I11", "=I9-500", by="agent:claude")
+    d = store.read_sheet(ws, SID)
+    assert d["rows"][10][0]["v"] == "Flights" and d["rows"][10][8]["v"] == "-106"
+    store.set_cell(ws, SID, 0, "A11", "", by="agent:claude")
+    assert store.read_sheet(ws, SID)["rows"][10][0] is None
+    assert store.changes(ws, SID)[0]["who"]["kind"] == "helper"
+
+
+def test_an_old_revision_is_refused(ws):
+    store.set_cell(ws, SID, 0, "E3", "820", by="agent:claude", rev=0)
+    with pytest.raises(store.Conflict):
+        store.set_cell(ws, SID, 0, "E3", "900", by="human:dashboard", rev=0)
+    assert store.read_sheet(ws, SID)["rows"][2][4]["v"] == "820"
+
+
+@pytest.mark.parametrize("ref", ["", "3E", "E", "AAAA1", "E0", "E3;rm"])
+def test_a_wrong_cell_is_refused(ws, ref):
+    with pytest.raises(ValueError):
+        store.set_cell(ws, SID, 0, ref, "1", by="human:dashboard")
+
+
+def test_a_wrong_sheet_tab_is_refused(ws):
+    with pytest.raises(ValueError):
+        store.set_cell(ws, SID, 5, "A1", "1", by="human:dashboard")
+    with pytest.raises(ValueError):
+        store.read_sheet(ws, SID, 7)
+
+
+def test_registered_paths_stay_inside_the_workspace(ws, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside") / "x.xlsx"
+    outside.write_bytes((ws / "sheets" / "travel-budget.xlsx").read_bytes())
+    reg = {
+        "evil": {"path": str(outside)},
+        "up": {"path": "../x.xlsx"},
+        "Bad Id": {"path": "sheets/travel-budget.xlsx"},
+    }
+    (ws / ".orch" / "addons" / "sheets").mkdir(parents=True)
+    (ws / ".orch" / "addons" / "sheets" / "sheets.json").write_text(json.dumps(reg))
+    assert [s["id"] for s in store.list_sheets(ws)] == [SID]
+    assert store.get(ws, "evil") is None
+
+
+def test_new_sheet_numbers_itself(ws):
+    a = store.new_sheet(ws)
+    b = store.new_sheet(ws)
+    assert (a["title"], b["title"]) == ("Sheet 1", "Sheet 2")
+    assert (ws / "sheets" / "sheet-1.xlsx").is_file()
+    assert store.read_sheet(ws, "sheet-1")["rows"] == []
+    with pytest.raises(ValueError):
+        store.new_sheet(ws, "Sheet 1")
+
+
+def test_overview_counts(ws):
+    store.set_cell(ws, SID, 0, "E3", "820", by="agent:claude")
+    store.set_cell(ws, SID, 0, "E4", "1200", by="link:Mara")
+    o = store.overview(ws)
+    assert (o["count"], o["shared"], o["changes_today"], o["changes_today_helper"]) == (1, 0, 2, 1)
+    assert (
+        o["recent"][0]["who"] == {"kind": "link", "name": "Mara"}
+        and o["recent"][0]["title"] == "Travel budget"
+    )
+
+
+def test_link_ticket_sets_the_ticket_row(ws):
+    calls = []
+
+    def fake(root, *args, by="agent:sheets"):
+        calls.append(args)
+        if args[:2] == ("ticket", "show"):
+            return {
+                "id": "t_abc123",
+                "key": "DM1-14",
+                "title": "Plan 3 months",
+                "ext": {"sheets": {"sheets": ["old"]}},
+            }
+        return {}
+
+    res = store.link_ticket(ws, SID, "DM1-14", call=fake)
+    assert res == {"sheet": SID, "ticket": "t_abc123", "key": "DM1-14"}
+    ext = json.loads(calls[1][4])
+    assert calls[1][:4] == ("ext", "set", "t_abc123", "sheets")
+    assert ext == {"sheet": f"sheet/{SID}", "sheets": ["old", SID]}
+    s = store.get(ws, SID)
+    assert (s["ticket_key"], s["ticket_title"]) == ("DM1-14", "Plan 3 months")
+
+
+def test_col_names():
+    assert [book.col_name(n) for n in (1, 26, 27, 52, 703)] == ["A", "Z", "AA", "AZ", "AAA"]
+    assert book.parse_ref("aa10") == (10, 27)
+
+
+def test_hidden_first_sheet_does_not_shift_the_tabs(tmp_path):
+    m = book.create()
+    m.rename_sheet(0, "Secret")
+    m.new_sheet()
+    m.rename_sheet(1, "Shown")
+    m.set_user_input(0, 1, 1, "hidden")
+    m.set_user_input(1, 1, 1, "visible")
+    m.set_sheet_state(0, "hidden")
+    d = book.read(m, 0)
+    assert d["tabs"] == ["Shown"] and d["rows"][0][0]["v"] == "visible"
+    book.set_cell(m, 0, "A2", "typed")
+    assert m.get_cell_content(1, 2, 1) == "typed" and m.get_cell_content(0, 2, 1) == ""
+    with pytest.raises(ValueError):
+        book.read(m, 1)
+
+
+def test_refuses_a_linked_state_folder(ws, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    state = ws / ".orch" / "addons" / "sheets"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    if state.exists():
+        import shutil
+
+        shutil.rmtree(state)
+    state.symlink_to(elsewhere)
+    with pytest.raises(RuntimeError):
+        store.record(ws, {"sheet": SID, "what": "cell"})
+    assert not any(elsewhere.iterdir())
