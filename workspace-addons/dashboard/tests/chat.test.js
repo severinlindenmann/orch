@@ -233,6 +233,12 @@ test('the status line under Your helper: ready, working on a ticket, not running
   c.window.DashHelpers.helperStartReason = () => 'The Claude sign-in stopped working.';
   assert.match(line().textContent, /^Stopped · The Claude sign-in stopped working/);
   assert.match(line().textContent, /See what to fix/);
+  // ORCH-3402: a helper never signed in here stopped nothing; the banner by the message box says its sign-in step
+  c.window.DashHelpers = {...require('../src/orch_dashboard/web/helpers.js'), helperRows:() => []};
+  c.state.services = [];
+  c.state.logins = {items:[{name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, sign_in:'codex login'}]};
+  assert.match(line().textContent, /^Not signed in yetSee what to fix$/);
+  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Codex is not signed in yet. Open a terminal and run codex login.');
 });
 test('files on a message are small cards that open the file from the Chat ticket', () => {
   const c = context();
@@ -352,4 +358,34 @@ test('excerpts use the shared Markdown reader and preserve spaces between blocks
   c.document.createDocumentFragment = () => new Node("fragment");
   vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/fileviewer.js'), 'utf8'), c);
   assert.equal(c.chatExcerpt('**Ready** for *review*.\n\n- First\n- Second'), 'Ready for review. First Second');
+});
+// ORCH-3060 (owner pick: draft A): a quiet line under each sorted item with Move; one card for an unsure item.
+test('a sorted item shows where it went and why, best guess only for a guess, and Move', () => {
+  const c = context();
+  const m = {id:'m_a', by:'you', via:'phone', at:'2026-12-08T10:00:00Z', text:'book the Linde',
+    sorted:{id:'m_a', where:{kind:'ticket', id:'t_lunch', key:'PIL-7', title:'Team lunch at the Linde'}, why:'the file mentions the Linde', best_guess:true, read_by:[{kind:'ticket', id:'t_lunch', key:'PIL-7'}], moved:0, by_you:false}};
+  const line = c.chatSorted(m, false);
+  assert.match(line.textContent, /→ Added to Team lunch at the Linde · PIL-7 · the file mentions the Linde best guess · its helper has read it/);
+  assert.equal(nodes(line, n => n.tag === 'a')[0].attrs.href, '#ticket/t_lunch');
+  const move = nodes(line, n => n.attrs?.['data-chat-action'] === 'move-pick')[0];
+  assert.equal(move.attrs['data-id'], 'm_a');
+  const plain = c.chatSorted({...m, sorted:{...m.sorted, best_guess:false, why:'you named it', read_by:[]}}, false);
+  assert.doesNotMatch(plain.textContent, /best guess|read it/);
+  assert.equal(nodes(c.chatSorted(m, true), n => n.attrs?.['data-chat-action'] === 'move-pick').length, 0, 'a shared copy has no Move');
+});
+test('an unsure item gets one card with up to three tickets, New ticket and Keep in Chat, and the needs-you chip', () => {
+  const c = context();
+  const opts = [1, 2, 3, 4].map(n => ({kind:'ticket', id:'t_' + n, key:'PIL-' + n, title:'Ticket ' + n}));
+  const m = {id:'m_b', by:'you', via:'phone', at:'2026-12-08T10:00:00Z', text:'budget',
+    sorted:{id:'m_b', where:{kind:'chat'}, why:'orch is not sure', best_guess:true, unsure:{options:opts, guess_why:'mentions the budget'}, read_by:[]}};
+  const card = c.chatSorted(m, false);
+  assert.match(card.textContent, /Where does this go\?/);
+  const moves = nodes(card, n => n.attrs?.['data-chat-action'] === 'move');
+  assert.deepEqual(moves.map(b => b.attrs['data-to']), ['t_1', 't_2', 't_3', 'new', 'chat']);
+  assert.equal(moves.filter(b => /primary/.test(b.attrs.className)).length, 0, 'not sure: no answer is filled');
+  c.state.chat.messages = [m, {id:'m_c', by:'you', text:'hi'}];
+  assert.equal(c.chatNeedsYou(c.state.chat.messages), 1);
+  const box = c.chatComposer(null);
+  const chip = nodes(box, n => n.attrs?.['data-chat-action'] === 'jump-unsure');
+  assert.equal(chip.length, 1); assert.match(chip[0].textContent, /1 needs you/);
 });

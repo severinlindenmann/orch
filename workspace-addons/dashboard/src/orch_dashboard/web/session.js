@@ -131,7 +131,8 @@
       return r.json().then(function (j) {
         try { localStorage.setItem(KEY, j.secret || ""); } catch (e) { /* no storage: the page stays watch-only */ }
         try { sessionStorage.removeItem(KEY); } catch (e) { /* none */ }
-        if (!loading) location.reload();
+        // the sign-in page (signin.html, ORCH-3438) has no dashboard to start: reload, the server now sends it
+        if (!loading || document.documentElement.hasAttribute("data-signin-only")) location.reload();
       });
     }, function () { return refused(failed); });
     if (loading) {

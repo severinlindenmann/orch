@@ -8,7 +8,7 @@ function addFiles(added){const rejected=[];for(const f of added){if(f.size>25000
 $('#attach-btn').onclick=()=>$('#attachments').click();
 $('#attachments').onchange=e=>addFiles(e.target.files);const form=$('#ticket-form');form.addEventListener('dragover',e=>e.preventDefault());form.addEventListener('drop',e=>{e.preventDefault();addFiles(e.dataTransfer.files)});
 // the lines under the buttons name the helper picked on the right
-function sayWhat(){const who=(document.querySelector('[name=helper]:checked')||{}).value||'Your helper';$('[data-save-line]').textContent='Goes to Tickets. '+who+' may prepare a short plan; no work starts.';$('[data-start-line]').textContent=who+' begins at once. This may cost money.';$('[data-plan-note]').textContent=who+' waits for your OK before work begins.'}
+function sayWhat(){const who=(document.querySelector('[name=helper]:checked')||{}).value||'Your helper';$('[data-save-line]').textContent='Goes to Tickets. '+who+' may prepare a short plan (about $0.50); no work starts.';$('[data-start-line]').textContent=who+' begins at once. This may cost money.';$('[data-plan-note]').textContent=who+' waits for your OK before work begins.'}
 document.querySelectorAll('[name=helper]').forEach(r=>r.onchange=sayWhat);
 UI.date($('#due-date'),$('#date-toggle'),$('#date-picker'));
 // Keep the shared calendar, but host it as a popover within this modal form.

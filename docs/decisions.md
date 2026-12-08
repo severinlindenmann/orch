@@ -290,3 +290,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `point`) with a link back. Suggest only unless a person puts `call` in `workflow.sort_on`; then sure points go on
   their ticket as one note per ticket per call. A point never starts a helper, even when a person puts it on a
   ticket (other people's words). Points that need the person come in ONE Chat card per call.
+- 2026-12-08 (ORCH-3434, phone media accepted on the 8 Dec decision page): **a phone video is a file, not a new
+  kind.** It goes out as `kind: file`, `mime: video/mp4` with `duration`, made smaller on the phone (medium quality,
+  no location metadata) and kept under the relay's 25 MB phone upload limit, which stays as it is. The phone plays a
+  `video/*` or `.mp4/.mov/.m4v` file and an audio file or `voice` attachment in the chat; older workspaces see a file.

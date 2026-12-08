@@ -200,6 +200,7 @@ def test_overview_names_the_tickets_that_stop_and_leaks_nothing(proj, run, new_t
         "key",
         "how",
         "sign_in",
+        "worked",
     }
     assert r["renew"] is True and r["key"] is None  # orch can start the Claude Code sign-in (ORCH-46)
     assert HIDDEN not in json.dumps(rows)
@@ -261,8 +262,14 @@ def test_command_text_and_json(proj, run, new_ticket, tools):
     runs.claim(proj, tid, "agent:scheduler", "claude", pid=os.getpid())
     tools["doc"] = {"loggedIn": False, "other": HIDDEN}
     code, out, err = run("logins")
-    assert code == 0, err
     label = adapters.load("claude")["label"]
+    assert code == 0
+    assert out.startswith(f"{label} is not signed in yet. The helper cannot go on with 1 ticket: ")
+    tools["doc"] = {"loggedIn": True}
+    assert run("logins")[0] == 0  # it worked once: a later failure stopped working (ORCH-3402)
+    tools["doc"] = {"loggedIn": False, "other": HIDDEN}
+    code, out, err = run("logins")
+    assert code == 0, err
     assert out.startswith(f"The {label} login no longer works. The helper cannot go on with 1 ticket: ")
     assert "Plan the newsletter" in out and "Renew or Replace on the dashboard warning" in out + err
     assert HIDDEN not in out + err
@@ -301,6 +308,14 @@ def test_command_with_nothing_set(proj, run, monkeypatch):
 )
 def test_line(row, want):
     assert cli_health.line({"label": "Tool", **row}) == want
+
+
+def test_line_for_a_login_that_never_worked_says_not_signed_in_yet():
+    """ORCH-3402: nothing ran out on a fresh install: the line says to sign in, never "no longer works"."""
+    row = {"label": "Codex", "state": "renew", "ends_at": None, "stops": [], "chosen": True, "worked": False}
+    assert cli_health.line(row) == "Codex is not signed in yet. No new work starts until you sign in."
+    assert cli_health.line({**row, "chosen": False}) == "Codex is not signed in yet. Sign in."
+    assert cli_health.line({**row, "worked": True}).startswith("The Codex login no longer works.")
 
 
 def test_line_soon_names_the_time_and_the_tickets():
@@ -787,3 +802,40 @@ def test_the_mark_goes_where_the_tool_reads_it_not_into_the_account_home(proj, m
     assert health.trust_folder(tmp_path, TRUST) is True
     assert _mark(own / ".claude.json", Path(os.path.realpath(tmp_path)).as_posix()) is True
     assert real.read_text(encoding="utf-8") == before
+
+
+def test_a_login_that_never_worked_is_told_apart_from_one_that_stopped(proj, tools):
+    """ORCH-3402: a first check that fails is "never signed in"; once it passed, a later failure stopped
+    working, also across a run that kept the row as it was. Only logins carry the fact."""
+    _own(proj, {"gh": {"label": "GitHub", "command": ["gh", "auth", "status"], "kind": "key"}})
+    tools["doc"] = {"loggedIn": False}
+    tools["gh"] = 1
+    rows = {r["name"]: r for r in health.check(proj, NOW)["items"]}
+    assert (rows["claude"]["state"], rows["claude"]["worked"]) == ("renew", False)
+    assert health.never_signed_in(rows["claude"])
+    assert "worked" not in rows["gh"] and not health.never_signed_in(rows["gh"])
+    health.check(proj, NOW)  # still never signed in on the next check
+    assert health.never_signed_in(health.last(proj)["items"][0])
+    tools["doc"] = {"loggedIn": True}
+    assert health.check(proj, NOW)["items"][0]["worked"] is True
+    tools["doc"] = {"loggedIn": False}
+    claude = health.check(proj, NOW)["items"][0]
+    assert (claude["state"], claude["worked"]) == ("renew", True) and not health.never_signed_in(claude)
+    kept = health.check(proj, NOW, due_only=True)["items"][0]  # within its interval: kept as it was
+    assert kept["worked"] is True
+
+
+@pytest.mark.parametrize(
+    ("prev", "state", "want"),
+    [
+        (None, "renew", False),
+        (None, "unreachable", False),
+        (None, "works", True),
+        (None, "soon", True),
+        ({"state": "renew", "worked": False}, "renew", False),
+        ({"state": "works", "worked": True}, "renew", True),
+        ({"state": "renew"}, "renew", True),  # a row from before ORCH-3402: keeps the words people saw
+    ],
+)
+def test_worked_once(prev, state, want):
+    assert health.worked_once(prev, state) is want

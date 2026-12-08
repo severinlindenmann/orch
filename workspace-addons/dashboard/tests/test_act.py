@@ -191,6 +191,10 @@ def test_argv_snapshot_per_op(act_server, act_orch):
             ["chat", "make-ticket", "m_abcdefghij", *common],
         ),
         (
+            {"op": "chat.move", "args": {"id": "m_abcdefghij", "to": "t_abcdef"}},
+            ["chat", "move", "m_abcdefghij", "t_abcdef", *common],
+        ),
+        (
             {
                 "op": "answer",
                 "args": {"ticket": "t_abcdef", "question": "q1", "digest": "a" * 64, "answer": "Yes"},
@@ -1437,6 +1441,26 @@ def test_link_actions_are_audited(ws, monkeypatch):
     ]
 
 
+def test_chat_move_validation():
+    """ORCH-3060: Move, Undo and the card's answers: a ticket id, chat or new (a title only with new)."""
+    op = actions.OPS["chat.move"]
+    assert op({"id": "m_abcdefghij", "to": "chat"}) == (["chat", "move", "m_abcdefghij", "chat"], [], [])
+    assert op({"id": "m_abcdefghij", "to": "new", "title": "Demo"}) == (
+        ["chat", "move", "m_abcdefghij", "new"],
+        ["--title", "Demo"],
+        [],
+    )
+    for args in [
+        {"id": "--help", "to": "chat"},
+        {"id": "m_abcdefghij", "to": "--help"},
+        {"id": "m_abcdefghij", "to": "t_abcdef", "title": "x"},
+        {"id": "m_abcdefghij", "to": "chat", "by": "agent:x"},
+        {"id": "m_abcdefghij"},
+    ]:
+        with pytest.raises(actions.BadRequest):
+            op(args)
+
+
 def test_chat_new_and_make_ticket_validation():
     assert actions.OPS["chat.say"]({"text": "hi", "new": True}) == (["chat", "say"], ["--new"], ["hi"])
     assert actions.OPS["chat.make_ticket"]({"id": "m_abcdefghij"}) == (
@@ -2326,3 +2350,17 @@ def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
         assert argv[argv.index("t_abcdef") :] == ["t_abcdef", "c1", *(["--"] if marker else []), text]
         ns = cli.build_parser().parse_args(argv)
         assert (ns.id, ns.check, ns.text) == ("t_abcdef", "c1", text)
+
+
+def test_settings_say_what_one_preparation_costs(tmp_path):
+    """ORCH-3411: the fair guess on a new workspace, this workspace's own middle cost after three preparations."""
+    from orch import prepare
+
+    from orch_dashboard.data import load_settings
+
+    ws = tmp_path / "ws"
+    (ws / ".orch").mkdir(parents=True)
+    assert load_settings(ws, None)["prepare_cost"] == "about $0.50"
+    for d in (0.25, 0.3, 0.9):
+        prepare.record_cost(ws, d)
+    assert load_settings(ws, None)["prepare_cost"] == "about $0.30"

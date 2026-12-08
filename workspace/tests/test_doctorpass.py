@@ -265,6 +265,16 @@ def test_a_connection_that_was_not_checked_or_does_not_answer_is_never_a_login_t
     assert "renew" not in text.lower()
 
 
+def test_a_login_that_never_worked_opens_not_signed_in_yet(ws):
+    """ORCH-3402: a login that never passed its check here was never renewed; its ticket says sign in."""
+    never = [{**GH_BAD[0], "kind": "login", "worked": False}]
+    _pass(ws, logins=never)
+    res = _pass(ws, logins=never)
+    assert [o["title"] for o in res["opened"]] == ["GitHub is not signed in yet"]
+    text = json.dumps(tickets.list_all(ws))
+    assert "A person signs in." in text and "renews the login" not in text
+
+
 def test_a_login_ticket_closes_by_itself_when_the_login_works_again(ws):
     _pass(ws, logins=GH_BAD)
     tid = _pass(ws, logins=GH_BAD)["opened"][0]["ticket"]

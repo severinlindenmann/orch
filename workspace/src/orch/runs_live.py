@@ -2060,6 +2060,22 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     return None
 
 
+def tell_discarded(root: Path, tid: str, q: dict, by: str) -> dict:
+    """ORCH-3443 (owner, 8 Dec): a question the person discarded (it no longer matters) never starts a helper.
+    The helper that asked (ORCH-2509: on its own ticket) gets one line: at once when it is working,
+    else it waits in the ticket's input for its next run. Returns the send result."""
+    target = answer_target(root, tid, q)
+    on = "" if target == tid else f" on {ref(root, tid)}"
+    return send(
+        root,
+        target,
+        by,
+        f"The person discarded your question {q['id']}{on} ({q.get('text') or ''}): it no longer matters. "
+        "Do not act on it; go on without it.",
+        "answer",
+    )
+
+
 def answer_target(root: Path, tid: str, q: dict) -> str:
     """The ticket whose helper asked q: its `from_ticket` when that is another ticket that still exists,
     else the ticket it was asked on."""

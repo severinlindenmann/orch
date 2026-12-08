@@ -257,6 +257,36 @@ final class PerfTests: XCTestCase {
         XCTAssertLessThanOrEqual(m.derivedRebuilds, base + 2, "a read-state change is one more rebuild at most")
     }
 
+    /// ORCH-3434: only a workspace whose inputs changed is rebuilt, and the list always equals a full rebuild.
+    func testSummariesRebuildOnlyTheChangedWorkspace() async throws {
+        let m = await loadedModel()
+        XCTAssertEqual(m.workspaceSummaries, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
+        // a read mark in one workspace
+        let before = m.readState
+        m.markRead(.topic(workspace: "ws_perf1", ticket: "t_ws_perf1_1"))
+        XCTAssertEqual(m.workspaceSummaries, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
+        if m.readState != before { XCTAssertEqual(m.lastSummaryBuilds, 1, "a read mark rebuilds only its own workspace") }
+        // a new message in another
+        currentBox!.items.insert(PhoneMessage(message: TextMessage(id: "m_inc", from: "ws_perf2", to: "ph_perf01", type: "text", createdAt: iso(40_000),
+                                                                   ticket: "t_ws_perf2_2", body: TextBody(text: "Fresh")), workspaceName: "Perf workspace 2"), at: 0)
+        await m.reloadMessages()
+        let after = m.workspaceSummaries
+        XCTAssertEqual(m.lastSummaryBuilds, 1)
+        XCTAssertEqual(after, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
+        XCTAssertEqual(after.first?.id, "ws_perf2", "newest activity first, as before")
+        XCTAssertEqual(after.first?.lastAt, iso(40_000))
+    }
+
+    func testChatKeysNameTheirWorkspace() {
+        let k = WorkspaceSummaryKey.workspace(ofChatKey:)
+        XCTAssertEqual(k(ReadState.key(.general(workspace: "ws_a1"))), "ws_a1")
+        XCTAssertEqual(k(ReadState.key(.topic(workspace: "ws_a1", ticket: "t_9"))), "ws_a1")
+        XCTAssertEqual(k(ReadState.key(.starting(workspace: "ws_a1", id: "c|x"))), "ws_a1")
+        XCTAssertEqual(k("seq:" + ReadState.key(.general(workspace: "ws_a1"))), "ws_a1")
+        XCTAssertEqual(k(ReadState.workspaceKey("ws_a1")), "ws_a1")
+        XCTAssertNil(k("nonsense"))
+    }
+
     private func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
 
     /// ORCH-3434: 30 workspaces x 200 chats (6 000 ticket updates, 12 000 messages, 60 questions). Prints
@@ -289,7 +319,7 @@ final class PerfTests: XCTestCase {
         // d) what one change costs: every derived value cold, piece by piece (any new message or answer does this)
         var cold: [String: Double] = [:]
         for _ in 0..<3 {
-            m.invalidateDerivedForTests()
+            m.dropSummaryMemoForTests()
             for (name, read) in [("tickets", { _ = m.tickets }), ("chat_data", { _ = m.chatData }), ("inputs", { _ = m.conversationInputs }),
                                  ("summaries", { _ = m.workspaceSummaries }), ("archived", { _ = m.archivedCount })] as [(String, () -> Void)] {
                 let d = ms(ContinuousClock().measure(read))
@@ -297,6 +327,9 @@ final class PerfTests: XCTestCase {
             }
         }
         for (name, v) in cold.sorted(by: { $0.key < $1.key }) { print(String(format: "PERF many_d_cold_%@ %.2f", name, v)) }
+        _ = m.workspaceSummaries
+        timed("many_d2_summaries_after_a_change_elsewhere") { m.invalidateDerivedForTests(); _ = m.workspaceSummaries }
+        XCTAssertEqual(m.lastSummaryBuilds, 0, "nothing of a workspace changed: no workspace rebuilt")
 
         // e) one new message on a poll of 100: the merge, then what the list reads again
         let box = currentBox!
@@ -310,6 +343,9 @@ final class PerfTests: XCTestCase {
             chatsListBody(m)
             merge = min(merge, ms(t1 - t0)); reads = min(reads, ms(ContinuousClock.now - t1))
         }
+        XCTAssertEqual(m.lastSummaryBuilds, 1, "one new message: one workspace rebuilt")
+        XCTAssertEqual(m.workspaceSummaries, ConversationBuilder.summaries(m.conversationInputs, read: m.readState),
+                       "the reused rows equal a full rebuild")
         print(String(format: "PERF many_e_poll_merge %.2f", merge))
         print(String(format: "PERF many_e_reads_after_new_message %.2f", reads))
         let tq = ContinuousClock.now

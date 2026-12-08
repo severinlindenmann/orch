@@ -1,7 +1,8 @@
-//! Voice transcription: through our own transcription service when the admin set it up
-//! (transcription-api.md), else through Deepgram. Both settings (service address + token, Deepgram key) are set
-//! by the admin and sealed with the master key; they never leave the relay. With our service set up, Deepgram is
-//! never called: when the service is down the caller gets a plain error, audio does not leave our network.
+//! Voice transcription: only through our own transcription service (transcription-api.md). One setting for the
+//! phone app (voice typing, voice memos), the workspaces and orch Companion's meeting transcripts (ORCH-3437): the
+//! shared credential `orch-transcription` (address + key), sealed with the master key. Speech to text never goes to
+//! Deepgram: without the service the caller gets `transcription_off`, when it is down a plain error, and audio does
+//! not leave our network. The Deepgram key below is only for reading aloud (speech.rs).
 use crate::crypto;
 use crate::error::*;
 use crate::state::{App, AppState};
@@ -17,7 +18,6 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub const MAX_AUDIO: usize = 10 * 1024 * 1024;
-const MAX_SECONDS: f64 = 120.0;
 const PER_MINUTE: u32 = 30;
 const AAD: &str = "setting:deepgram";
 const AAD_SERVICE: &str = "setting:transcription_service";
@@ -27,122 +27,6 @@ pub struct Transcript {
     pub text: String,
     pub language: Option<String>,
     pub duration: f64,
-}
-
-/// The Deepgram call, behind a trait so tests never touch the network.
-#[async_trait]
-pub trait Transcriber: Send + Sync {
-    async fn transcribe(
-        &self,
-        api_key: &str,
-        audio: Bytes,
-        content_type: &str,
-        language: Option<&str>,
-    ) -> Result<Transcript, String>;
-}
-
-pub struct Deepgram {
-    client: reqwest::Client,
-}
-
-impl Default for Deepgram {
-    fn default() -> Self {
-        Deepgram {
-            client: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(60))
-                .build()
-                .expect("http client"),
-        }
-    }
-}
-
-#[async_trait]
-impl Transcriber for Deepgram {
-    async fn transcribe(
-        &self,
-        api_key: &str,
-        audio: Bytes,
-        content_type: &str,
-        language: Option<&str>,
-    ) -> Result<Transcript, String> {
-        let mut q = vec![("model", "nova-3"), ("smart_format", "true")];
-        match language {
-            Some(l) => q.push(("language", l)),
-            None => q.push(("detect_language", "true")),
-        }
-        let r = self
-            .client
-            .post("https://api.deepgram.com/v1/listen")
-            .query(&q)
-            .header("Authorization", format!("Token {api_key}"))
-            .header("Content-Type", content_type)
-            .body(audio)
-            .send()
-            .await
-            .map_err(|_| "Could not reach the transcription service.".to_string())?;
-        let status = r.status();
-        let v: Value = r.json().await.unwrap_or(Value::Null);
-        if !status.is_success() {
-            return Err(format!(
-                "The transcription service refused the audio ({}).",
-                status.as_u16()
-            ));
-        }
-        let ch = &v["results"]["channels"][0];
-        Ok(Transcript {
-            text: ch["alternatives"][0]["transcript"]
-                .as_str()
-                .unwrap_or("")
-                .trim()
-                .to_string(),
-            language: ch["detected_language"]
-                .as_str()
-                .or(language)
-                .map(String::from),
-            duration: v["metadata"]["duration"].as_f64().unwrap_or(0.0),
-        })
-    }
-}
-
-/// Test double: records the calls, answers with a fixed result.
-/// (api key, audio bytes, content type, language)
-pub type Call = (String, usize, String, Option<String>);
-
-pub struct FakeTranscriber {
-    pub calls: Mutex<Vec<Call>>,
-    pub result: Mutex<Result<Transcript, String>>,
-}
-
-impl Default for FakeTranscriber {
-    fn default() -> Self {
-        FakeTranscriber {
-            calls: Mutex::new(vec![]),
-            result: Mutex::new(Ok(Transcript {
-                text: "hello world".into(),
-                language: Some("en".into()),
-                duration: 2.5,
-            })),
-        }
-    }
-}
-
-#[async_trait]
-impl Transcriber for FakeTranscriber {
-    async fn transcribe(
-        &self,
-        api_key: &str,
-        audio: Bytes,
-        content_type: &str,
-        language: Option<&str>,
-    ) -> Result<Transcript, String> {
-        self.calls.lock().unwrap().push((
-            api_key.to_string(),
-            audio.len(),
-            content_type.to_string(),
-            language.map(String::from),
-        ));
-        self.result.lock().unwrap().clone()
-    }
 }
 
 // ---------- our own transcription service ----------
@@ -292,21 +176,34 @@ pub fn valid_service_token(t: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-pub fn set_service(
-    c: &Connection,
-    key: &crypto::Key,
-    url: &str,
-    token: &str,
-) -> rusqlite::Result<()> {
-    let v = json!({"url": url, "token": token}).to_string();
-    c.execute(
-        "INSERT INTO settings(k,v) VALUES('transcription_service',?1) ON CONFLICT(k) DO UPDATE SET v=?1",
-        [crypto::seal(key, AAD_SERVICE, v.as_bytes())],
+/// At start: an older relay's own voice memo setting becomes the shared credential `orch-transcription`, given to no
+/// workspace (the admin picks them), unless that credential exists already. An unreadable setting is left as it is
+/// (it still reads as set and down, so the admin replaces it).
+pub fn move_legacy_service(c: &Connection, key: &crypto::Key) -> rusqlite::Result<()> {
+    let has_cred: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM creds WHERE name=?1)",
+        [crate::shared::MEETING_SERVICE],
+        |r| r.get(0),
     )?;
-    Ok(())
+    match legacy_service_setting(c, key) {
+        ServiceSetting::Set(url, token) if !has_cred => {
+            crate::shared::put_item(
+                c,
+                key,
+                "credentials",
+                crate::shared::MEETING_SERVICE,
+                &json!({"url": url, "token": token}),
+            )?;
+            remove_legacy_service(c)
+        }
+        ServiceSetting::Set(..) => remove_legacy_service(c),
+        _ => Ok(()),
+    }
 }
 
-pub fn remove_service(c: &Connection) -> rusqlite::Result<()> {
+/// The relay setting of the first voice memo card (ORCH-2822). Read only while no shared credential exists; saving or
+/// removing the service deletes it, so the shared credential `orch-transcription` is the one place.
+pub fn remove_legacy_service(c: &Connection) -> rusqlite::Result<()> {
     c.execute("DELETE FROM settings WHERE k='transcription_service'", [])?;
     Ok(())
 }
@@ -316,11 +213,33 @@ pub fn remove_service(c: &Connection) -> rusqlite::Result<()> {
 pub enum ServiceSetting {
     NotSet,
     Set(String, String),
-    /// Stored but cannot be read (database, key or content): treated as set and down, never as "use Deepgram".
+    /// Stored but cannot be read (database, key or content): treated as set and down.
     Unreadable,
 }
 
 pub fn service_setting(c: &Connection, key: &crypto::Key) -> ServiceSetting {
+    let cred: Option<Vec<u8>> = match c
+        .query_row(
+            "SELECT value FROM creds WHERE name=?1",
+            [crate::shared::MEETING_SERVICE],
+            |r| r.get(0),
+        )
+        .optional()
+    {
+        Ok(b) => b,
+        Err(_) => return ServiceSetting::Unreadable,
+    };
+    if let Some(blob) = cred {
+        let v = crate::shared::open_item(key, "credentials", crate::shared::MEETING_SERVICE, &blob);
+        return match (v["url"].as_str(), v["token"].as_str()) {
+            (Some(u), Some(t)) => ServiceSetting::Set(u.to_string(), t.to_string()),
+            _ => ServiceSetting::Unreadable,
+        };
+    }
+    legacy_service_setting(c, key)
+}
+
+fn legacy_service_setting(c: &Connection, key: &crypto::Key) -> ServiceSetting {
     let blob: Option<Vec<u8>> = match c
         .query_row(
             "SELECT v FROM settings WHERE k='transcription_service'",
@@ -372,7 +291,7 @@ pub fn service_unavailable() -> ApiError {
     )
 }
 
-// ---------- the stored key ----------
+// ---------- the Deepgram key (reading aloud only, speech.rs) ----------
 
 pub fn set_key(c: &Connection, key: &crypto::Key, value: &str) -> rusqlite::Result<()> {
     c.execute(
@@ -428,7 +347,7 @@ fn rate_ok(app: &App, who: &str) -> bool {
     e.1 <= PER_MINUTE
 }
 
-/// The language sent to Deepgram: an explicit `?language=` wins; else `de-CH` when the phone's `swiss_german`
+/// The language sent to our service: an explicit `?language=` wins; else `de-CH` when the phone's `swiss_german`
 /// setting is on; else none (the language is detected).
 pub fn effective_language(explicit: Option<&str>, swiss_german: bool) -> Option<String> {
     match explicit.filter(|l| !l.is_empty()) {
@@ -483,45 +402,29 @@ async fn run(
             ));
         }
     }
-    let (service, api_key) = {
+    let service = {
         let c = app.db.lock().unwrap();
-        (service_setting(&c, &app.key), get_key(&c, &app.key))
+        service_setting(&c, &app.key)
     };
     if service == ServiceSetting::Unreadable {
         tracing::error!("the transcription service setting cannot be read; set it again");
         return Err(service_unavailable());
     }
-    if let ServiceSetting::Set(url, token) = service {
-        if !rate_ok(app, who) {
-            return Err(rate_limited());
-        }
-        let own = app.own_service.lock().unwrap().clone();
-        let t = own
-            .transcribe(&url, &token, body, &ct, lang)
-            .await
-            .map_err(|e| match e {
-                OwnError::Unavailable => service_unavailable(),
-                OwnError::TooLarge => too_large("The audio is longer than 2 minutes."),
-                OwnError::Unreadable => invalid("The audio could not be read."),
-            })?;
-        return Ok(Json(
-            json!({"text": t.text, "language": t.language, "duration": t.duration}),
-        ));
-    }
-    let Some(api_key) = api_key else {
+    let ServiceSetting::Set(url, token) = service else {
         return Err(transcription_off());
     };
     if !rate_ok(app, who) {
         return Err(rate_limited());
     }
-    let t = app
-        .transcriber
-        .transcribe(&api_key, body, &ct, lang)
+    let own = app.own_service.lock().unwrap().clone();
+    let t = own
+        .transcribe(&url, &token, body, &ct, lang)
         .await
-        .map_err(transcription_failed)?;
-    if t.duration > MAX_SECONDS {
-        return Err(too_large("The audio is longer than 2 minutes."));
-    }
+        .map_err(|e| match e {
+            OwnError::Unavailable => service_unavailable(),
+            OwnError::TooLarge => too_large("The audio is longer than 2 minutes."),
+            OwnError::Unreadable => invalid("The audio could not be read."),
+        })?;
     Ok(Json(
         json!({"text": t.text, "language": t.language, "duration": t.duration}),
     ))

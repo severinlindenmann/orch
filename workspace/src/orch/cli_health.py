@@ -64,6 +64,11 @@ def line(r: dict) -> str:
     on = "; ".join(f"{t['key']} {t['title']}".strip() for t in r["stops"])
     work = f"{n} ticket{'' if n == 1 else 's'}: {on}"
     how = f" {health.how_words(r)}" if health.how_words(r) and not r.get("renew") else ""
+    if health.never_signed_in(r):  # ORCH-3402: it never worked here, so nothing "ran out"
+        text = f"{label} is not signed in yet."
+        text += f" The helper cannot go on with {work}." if n else ""
+        text += " No new work starts until you sign in." if r["chosen"] else "" if how else " Sign in."
+        return text + how
     if r["state"] == "renew":
         text = f"The {label} {kind} ran out {when}." if when else f"The {label} {kind} no longer works."
         text += f" The helper cannot go on with {work}." if n else ""

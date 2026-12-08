@@ -362,3 +362,45 @@ def test_preparing_one_question_keeps_the_ticket_in_backlog(proj, new_ticket):
     other = new_ticket("normal ticket")  # outside Prepare a question still means Waiting
     tickets.ask(proj, other, "Which month?", ["October", "November"], "November", "agent:claude")
     assert tickets.load(proj, other)["status"] == "waiting"
+
+
+# ---- ORCH-3411: what one preparation costs (owner 8 Dec: keep On, show it by the switch and on New ticket)
+
+
+def test_a_new_workspace_shows_the_fair_guess(proj):
+    assert prepare.cost(proj) == {"dollars": prepare.COST_GUESS, "measured": False, "n": 0}
+    assert prepare.cost_words(proj) == "about $0.50"
+
+
+def test_three_finished_preparations_give_their_middle_cost(proj):
+    for d in (0.2, 0.9):
+        prepare.record_cost(proj, d)
+    assert prepare.cost(proj)["measured"] is False  # two are not enough yet
+    prepare.record_cost(proj, 0.31)
+    assert prepare.cost(proj) == {"dollars": 0.31, "measured": True, "n": 3}
+    assert prepare.cost_words(proj) == "about $0.31"
+
+
+def test_an_unknown_or_zero_cost_is_not_kept_and_only_the_last_ones_count(proj):
+    for bad in (None, 0, -1, True, "0.4"):
+        prepare.record_cost(proj, bad)
+    assert prepare.cost(proj)["n"] == 0
+    for _ in range(prepare.COST_KEEP):
+        prepare.record_cost(proj, 5.0)
+    for _ in range(prepare.COST_KEEP):
+        prepare.record_cost(proj, 0.4)
+    assert prepare.cost(proj) == {"dollars": 0.4, "measured": True, "n": prepare.COST_KEEP}
+
+
+def test_a_prepare_run_that_ends_prepared_records_what_it_cost(proj, new_ticket, monkeypatch):
+    from orch import usage
+
+    tid = new_ticket()
+    _complete(proj, tid)
+    tickets.set_prepare(proj, tid, "preparing", "orch", run="r_1")
+    monkeypatch.setattr(usage, "spend", lambda root, items: {items[0]["id"]: {"cost": 0.42, "seconds": 90}})
+    runs._prepare_end(proj, tid, "r_1", 0, "agent:fake")
+    assert tickets.load(proj, tid)["prepare"]["state"] == "prepared"
+    assert prepare._costs(proj) == [0.42]
+    runs._prepare_end(proj, tid, "r_1", 1, "agent:fake")  # an error records nothing
+    assert prepare._costs(proj) == [0.42]

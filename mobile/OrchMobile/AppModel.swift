@@ -35,6 +35,8 @@ final class AppModel {
     var derivedRebuilds: Int { derivedCache.rebuilds }
     /// Perf tests: drop every derived value, as any change of an input does.
     func invalidateDerivedForTests() { revision &+= 1 }
+    /// Perf tests: forget the per-workspace summaries too, so the next read is a full rebuild.
+    func dropSummaryMemoForTests() { summaryMemo = [:]; revision &+= 1 }
     #endif
     private(set) var workspaces: [Workspace] = [] { didSet { revision &+= 1; rebuildGroups() } }
     private(set) var questions: [Question] = [] { didSet { revision &+= 1 } }
@@ -405,6 +407,7 @@ final class AppModel {
         var ticketsByKey: [String: Ticket]?
         var summaries: [WorkspaceSummary]?
         var rooms: [RoomRow]?
+        var archivedCount: Int?
         var items: [ConversationID: [ConvItem]] = [:]
         var resolved: [ConversationID: ConversationID] = [:]
     }
@@ -1083,7 +1086,35 @@ final class AppModel {
     /// The inputs sorted into conversations once per change (ORCH-3276): the list and every open chat read from it.
     private var preparedInputs: ConversationBuilder.Prepared { cached(\.prepared) { ConversationBuilder.prepare(conversationInputs) } }
     var workspaceSummaries: [WorkspaceSummary] {
-        cached(\.summaries) { derivedCache.rebuilds += 1; return ConversationBuilder.summaries(conversationInputs, read: readState, preparedInputs) }
+        cached(\.summaries) { derivedCache.rebuilds += 1; return incrementalSummaries() }
+    }
+    /// Per workspace: the inputs its summary was built from and the summary. Kept across changes (ORCH-3434): with 30
+    /// workspaces x 200 chats a full rebuild took over half a second on every new message.
+    @ObservationIgnored private var summaryMemo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
+    #if DEBUG
+    /// Workspaces rebuilt by the last list rebuild (tests).
+    @ObservationIgnored private(set) var lastSummaryBuilds = 0
+    #endif
+    private func incrementalSummaries() -> [WorkspaceSummary] {
+        let d = conversationInputs, read = readState
+        let keys = WorkspaceSummaryKey.all(d, read: read)
+        var memo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
+        var built = 0
+        let out = d.workspaces.map { w -> WorkspaceSummary in
+            let key = keys[w.id] ?? WorkspaceSummaryKey(workspace: w)
+            if let old = summaryMemo[w.id], old.key == key {
+                let s = old.summary.at(w.presence(now: d.now))
+                memo[w.id] = (key, s); return s
+            }
+            built += 1
+            let s = ConversationBuilder.summary(of: w, d, read: read, preparedInputs)
+            memo[w.id] = (key, s); return s
+        }
+        summaryMemo = memo
+        #if DEBUG
+        lastSummaryBuilds = built
+        #endif
+        return ConversationBuilder.order(out)
     }
     func conversationItems(_ id: ConversationID) -> [ConvItem] {
         let r = resolve(id)
@@ -1115,7 +1146,8 @@ final class AppModel {
     func setAutoArchive(days: Int) { change { $0.autoDays = days } }
     /// What the list of one workspace shows, and what is archived.
     func split(_ summary: WorkspaceSummary) -> (topics: [TopicSummary], general: Bool, archived: [ArchivedChat]) { archive.split(summary) }
-    var archivedCount: Int { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } }
+    /// Read on every Chats list draw: built once per change (the archive and the minute are inputs of the cache too).
+    var archivedCount: Int { cached(\.archivedCount) { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } } }
 
     /// Opening a conversation (or a new message arriving in the open one) marks it read, but only what was seen:
     /// while scrolled up, new messages stay unread. Phone-local.
@@ -1469,7 +1501,7 @@ final class AppModel {
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
-        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil
+        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
