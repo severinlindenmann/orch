@@ -13,7 +13,8 @@ pub struct T {
     pub admin: String,
     pub app: AppState,
     pub push: Arc<FakePusher>,
-    pub dg: Arc<orch_relay::transcribe::FakeTranscriber>,
+    /// Stand-in for our transcription service, already in the app (nothing is set up until a test saves it).
+    pub svc: Arc<orch_relay::transcribe::FakeOwnService>,
     pub http: reqwest::Client,
     pub dir: tempfile::TempDir,
 }
@@ -49,8 +50,9 @@ pub async fn start() -> T {
         update_note: dir.path().join("update-note.json"),
     };
     let push = Arc::new(FakePusher::default());
-    let dg = Arc::new(orch_relay::transcribe::FakeTranscriber::default());
-    let app = App::with_transcriber(cfg, [7u8; 32], push.clone(), dg.clone()).unwrap();
+    let app = App::new(cfg, [7u8; 32], push.clone()).unwrap();
+    let svc = Arc::new(orch_relay::transcribe::FakeOwnService::default());
+    *app.own_service.lock().unwrap() = svc.clone();
     tokio::spawn(
         axum::serve(
             pl,
@@ -65,7 +67,7 @@ pub async fn start() -> T {
         admin,
         app,
         push,
-        dg,
+        svc,
         http: reqwest::Client::new(),
         dir,
     }
@@ -76,6 +78,18 @@ pub fn mid() -> String {
 }
 
 impl T {
+    /// Save our transcription service straight in the database (the shared credential `orch-transcription`).
+    pub fn save_transcription_service(&self) {
+        orch_relay::shared::put_item(
+            &self.app.db.lock().unwrap(),
+            &self.app.key,
+            "credentials",
+            orch_relay::shared::MEETING_SERVICE,
+            &json!({"url": "http://transcription.example:8104", "token": format!("ort_{}", "a".repeat(43))}),
+        )
+        .unwrap();
+    }
+
     pub async fn admin_json(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let mut r = self
