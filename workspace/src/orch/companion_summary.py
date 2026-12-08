@@ -197,7 +197,8 @@ def summarize(wid: str, key: str, rec: str) -> dict:
     title = next((ln[2:] for ln in talk.splitlines() if ln.startswith("# ")), "Meeting")
     cut = talk[:TRANSCRIPT_MAX]
     note = "" if len(talk) <= TRANSCRIPT_MAX else "\n(The transcript is cut here; it goes on longer.)"
-    cut = _TAG.sub("", cut)  # spoken words can never close the data block early, in any spelling
+    while (clean := _TAG.sub("", cut)) != cut:  # never closes the data block early, even nested tags
+        cut = clean
     prompt = f"{BRIEF}\n\n<transcript>\n{cut}{note}\n</transcript>"
     try:
         answer, cost = _ask(root, prompt)
