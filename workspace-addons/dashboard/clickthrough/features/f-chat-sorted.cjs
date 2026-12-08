@@ -48,7 +48,7 @@ module.exports = {
     await line.getByRole('button', { name: /^Move/ }).click();
     await shot('move-picker');
     await page.getByRole('dialog').getByRole('searchbox').fill('monthly');
-    await act('chat.move', () => page.getByRole('dialog').getByRole('button', { name: /Monthly sales report/ }).click());
+    await act('chat.move', () => page.getByRole('dialog').locator(`[data-key="move-${seeded.report}"]`).click());
     await reload();
     await page.locator('[data-key="sorted-m_sorted00000001"]').waitFor();
     const after = await page.locator('[data-key="sorted-m_sorted00000001"]').innerText();
