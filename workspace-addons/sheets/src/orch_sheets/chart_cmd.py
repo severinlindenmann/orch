@@ -4,11 +4,11 @@
     orch sheets chart travel-budget --kind bar --title "Spend per category" --labels A2:A6 --values I2:I6 --json
     orch sheets chart travel-budget spend-over-time --kind line --labels A2:A14 --values B2:B14 \\
         --cumulative --line-at I10 --line-label Budget --json  add or change one (its name, or one from the title)
-    orch sheets chart travel-budget spend-per-category --png proof.png --json   the proof picture for a ticket
+    orch sheets chart travel-budget spend-per-category --png proof.png --json   the chart picture for a ticket
     orch sheets chart travel-budget spend-per-category --svg chart.svg
     orch sheets chart travel-budget spend-per-category --remove --json
 
-The proof picture carries the sheet's name, its revision and the time, so a ticket shows which state it proves.
+The chart picture carries the sheet's name, its revision and the time, so a ticket shows which state it proves.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
     )
     p.add_argument("--line-label", help="words on the reference line")
     p.add_argument("--unit", help="written after each number, e.g. CHF")
-    p.add_argument("--png", help="write the proof picture (PNG) to this file")
+    p.add_argument("--png", help="write the chart picture (PNG) to this file")
     p.add_argument("--svg", help="write the chart as SVG to this file")
     p.add_argument("--remove", action="store_true", help="remove the chart")
     p.add_argument("--by", help="who changes it (a run card passes human:<who>)")
@@ -240,6 +240,6 @@ def human(answer: dict) -> str:
     if answer.get("svg"):
         lines.append(f"SVG: {answer['svg']}")
     if answer.get("png"):
-        lines.append(f"Proof picture: {answer['png']} (revision {answer['revision']}, file {answer['file']})")
+        lines.append(f"Chart picture: {answer['png']} (revision {answer['revision']}, file {answer['file']})")
         lines.append(f"Next: {answer['next']}")
     return "\n".join(lines)
