@@ -93,6 +93,9 @@ async fn relay_reads_every_shared_service_answer() {
     tokio::spawn(axum::serve(l, svc).into_future());
 
     let t = start().await;
+    // the real client, not the stand-in the test relay starts with
+    *t.app.own_service.lock().unwrap() =
+        std::sync::Arc::new(orch_relay::transcribe::SelfHosted::default());
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
     let (s, r) = t

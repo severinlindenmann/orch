@@ -42,6 +42,26 @@ async fn set_key(t: &T) {
     assert_eq!(s, 200, "{v}");
 }
 
+// ---------- our own transcription service (transcription-api.md) ----------
+
+const SVC_TOKEN: &str = "ort_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde";
+
+fn own(t: &T) -> std::sync::Arc<orch_relay::transcribe::FakeOwnService> {
+    t.svc.clone()
+}
+
+async fn set_service(t: &T) {
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/voice/service",
+            Some(json!({"url": "http://transcription.example:8104/", "token": SVC_TOKEN})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+/// The Deepgram key stays for reading aloud only (ORCH-3437).
 #[tokio::test]
 async fn transcribe_admin_set_remove_never_leaks() {
     let t = start().await;
@@ -93,7 +113,7 @@ async fn transcribe_phone_success_and_forwarding() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
-    set_key(&t).await;
+    set_service(&t).await;
     let (s, v) = post_audio(
         &t,
         "/v1/phone/transcribe?language=de",
@@ -105,13 +125,14 @@ async fn transcribe_phone_success_and_forwarding() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(
         v,
-        json!({"text": "hello world", "language": "en", "duration": 2.5})
+        json!({"text": "from our service", "language": "de", "duration": 3.0})
     );
-    let calls = t.dg.calls.lock().unwrap();
+    let calls = t.svc.calls.lock().unwrap();
     assert_eq!(
         calls[0],
         (
-            "dg_secret_key_ABCD1234".to_string(),
+            "http://transcription.example:8104".to_string(),
+            SVC_TOKEN.to_string(),
             100,
             "audio/m4a".to_string(),
             Some("de".to_string())
@@ -134,7 +155,7 @@ async fn transcribe_off_auth_size_type_and_errors() {
     )
     .await;
     assert_eq!((s, v["error"].as_str()), (503, Some("transcription_off")));
-    set_key(&t).await;
+    set_service(&t).await;
     // no auth, workspace token on phone route
     let (s, _) = post_audio(&t, "/v1/phone/transcribe", &[], "audio/wav", vec![1; 10]).await;
     assert_eq!(s, 401);
@@ -174,9 +195,9 @@ async fn transcribe_off_auth_size_type_and_errors() {
     )
     .await;
     assert_eq!((s, v["error"].as_str()), (413, Some("too_large")));
-    assert!(t.dg.calls.lock().unwrap().is_empty());
-    // Deepgram fails -> 502 with plain message
-    *t.dg.result.lock().unwrap() = Err("The transcription service refused the audio (400).".into());
+    assert!(t.svc.calls.lock().unwrap().is_empty());
+    // the service fails -> 502 with plain message
+    *t.svc.result.lock().unwrap() = Err(orch_relay::transcribe::OwnError::Unavailable);
     let (s, v) = post_audio(
         &t,
         "/v1/phone/transcribe",
@@ -189,7 +210,7 @@ async fn transcribe_off_auth_size_type_and_errors() {
         (s, v["error"].as_str()),
         (502, Some("transcription_failed"))
     );
-    assert!(!v.to_string().contains("secret"));
+    assert!(!v.to_string().contains("ort_"));
 }
 
 #[tokio::test]
@@ -198,7 +219,7 @@ async fn transcribe_rate_limit_per_phone() {
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
     let p2 = t.pair_phone(&[&a]).await;
-    set_key(&t).await;
+    set_service(&t).await;
     for _ in 0..30 {
         assert_eq!(
             post_audio(
@@ -246,9 +267,9 @@ async fn transcribe_workspace_endpoint() {
     ];
     let (s, _) = post_audio(&t, "/v1/transcribe", &wsh, "audio/wav", vec![1; 10]).await;
     assert_eq!(s, 503);
-    set_key(&t).await;
+    set_service(&t).await;
     let (s, v) = post_audio(&t, "/v1/transcribe", &wsh, "audio/wav", vec![1; 10]).await;
-    assert_eq!((s, v["text"].as_str()), (200, Some("hello world")));
+    assert_eq!((s, v["text"].as_str()), (200, Some("from our service")));
     let (s, _) = post_audio(&t, "/v1/transcribe", &[], "audio/wav", vec![1; 10]).await;
     assert_eq!(s, 401);
 }
@@ -268,7 +289,7 @@ async fn transcribe_accepts_de_ch_explicitly() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
-    set_key(&t).await;
+    set_service(&t).await;
     let (s, v) = post_audio(
         &t,
         "/v1/phone/transcribe?language=de-CH",
@@ -278,7 +299,7 @@ async fn transcribe_accepts_de_ch_explicitly() {
     )
     .await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(t.dg.calls.lock().unwrap()[0].3.as_deref(), Some("de-CH"));
+    assert_eq!(t.svc.calls.lock().unwrap()[0].4.as_deref(), Some("de-CH"));
 }
 
 #[tokio::test]
@@ -325,27 +346,6 @@ async fn admin_voice_switch_for_reading_aloud() {
     );
 }
 
-// ---------- our own transcription service (transcription-api.md) ----------
-
-const SVC_TOKEN: &str = "ort_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde";
-
-fn own(t: &T) -> std::sync::Arc<orch_relay::transcribe::FakeOwnService> {
-    let f = std::sync::Arc::new(orch_relay::transcribe::FakeOwnService::default());
-    *t.app.own_service.lock().unwrap() = f.clone();
-    f
-}
-
-async fn set_service(t: &T) {
-    let (s, v) = t
-        .admin_json(
-            "PUT",
-            "/admin/api/voice/service",
-            Some(json!({"url": "http://transcription.example:8104/", "token": SVC_TOKEN})),
-        )
-        .await;
-    assert_eq!(s, 200, "{v}");
-}
-
 #[tokio::test]
 async fn service_admin_set_remove_never_shows_the_token() {
     let t = start().await;
@@ -367,18 +367,25 @@ async fn service_admin_set_remove_never_shows_the_token() {
         .lock()
         .unwrap()
         .query_row(
-            "SELECT v FROM settings WHERE k='transcription_service'",
+            "SELECT value FROM creds WHERE name='orch-transcription'",
             [],
             |r| r.get(0),
         )
         .unwrap();
     assert!(!String::from_utf8_lossy(&blob).contains("ort_"));
+    // one place: the same item the meeting transcripts use
+    let (_, sh) = t.admin_json("GET", "/admin/api/shared", None).await;
+    assert_eq!(
+        sh["meeting_service"]["url"],
+        "http://transcription.example:8104"
+    );
     for bad in [
         json!({"url": "ftp://x", "token": SVC_TOKEN}),
         json!({"url": "http://x?y=1", "token": SVC_TOKEN}),
         json!({"url": "http://user@x", "token": SVC_TOKEN}),
         json!({"url": "http://x:8104", "token": "ort_short"}),
         json!({"url": "http://x:8104"}),
+        json!({"url": "http://x:8104/a/path", "token": SVC_TOKEN}),
     ] {
         let (s, _) = t
             .admin_json("PUT", "/admin/api/voice/service", Some(bad.clone()))
@@ -402,12 +409,22 @@ async fn service_admin_set_remove_never_shows_the_token() {
     assert_eq!(r.status(), 401);
 }
 
+/// One service (ORCH-3437): a Deepgram key alone no longer turns speech into text.
 #[tokio::test]
-async fn with_our_service_set_deepgram_is_never_called() {
+async fn a_deepgram_key_alone_is_not_speech_to_text() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
-    set_key(&t).await; // a Deepgram key is set too
+    set_key(&t).await;
+    let (s, v) = post_audio(
+        &t,
+        "/v1/phone/transcribe",
+        &ph(&p),
+        "audio/m4a",
+        vec![1; 100],
+    )
+    .await;
+    assert_eq!((s, v["error"].as_str()), (503, Some("transcription_off")));
     set_service(&t).await;
     let svc = own(&t);
     let (s, v) = post_audio(
@@ -423,17 +440,6 @@ async fn with_our_service_set_deepgram_is_never_called() {
         v,
         json!({"text": "from our service", "language": "de", "duration": 3.0})
     );
-    let calls = svc.calls.lock().unwrap().clone();
-    assert_eq!(
-        calls[0],
-        (
-            "http://transcription.example:8104".to_string(),
-            SVC_TOKEN.to_string(),
-            100,
-            "audio/m4a".to_string(),
-            Some("de-CH".to_string())
-        )
-    );
     // the workspace route too
     let wsh = vec![
         ("X-Orch-Workspace", a.id.clone()),
@@ -442,10 +448,177 @@ async fn with_our_service_set_deepgram_is_never_called() {
     let (s, _) = post_audio(&t, "/v1/transcribe", &wsh, "audio/wav", vec![1; 10]).await;
     assert_eq!(s, 200);
     assert_eq!(svc.calls.lock().unwrap().len(), 2);
-    assert!(
-        t.dg.calls.lock().unwrap().is_empty(),
-        "Deepgram must not be called"
+}
+
+/// Saved once as the meeting transcripts' shared credential: the phone and the workspaces use the same service.
+#[tokio::test]
+async fn the_meeting_service_is_the_phone_service() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let p = t.pair_phone(&[&a]).await;
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            "/admin/api/shared/credentials/orch-transcription",
+            Some(
+                json!({"value": {"url": "http://transcription.example:8104", "token": SVC_TOKEN}}),
+            ),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let (_, st) = t.admin_json("GET", "/admin/api/voice/service", None).await;
+    assert_eq!(
+        st,
+        json!({"set": true, "url": "http://transcription.example:8104"})
     );
+    let (s, _) = post_audio(
+        &t,
+        "/v1/phone/transcribe",
+        &ph(&p),
+        "audio/m4a",
+        vec![1; 10],
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert_eq!(t.svc.calls.lock().unwrap()[0].1, SVC_TOKEN);
+    // removing it from the voice side removes the shared credential and who had it
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO assign(ws,kind,name) VALUES(?1,'credentials','orch-transcription')",
+            [&a.id],
+        )
+        .unwrap();
+    assert_eq!(
+        t.admin_json("DELETE", "/admin/api/voice/service", None)
+            .await
+            .0,
+        204
+    );
+    let (_, sh) = t.admin_json("GET", "/admin/api/shared", None).await;
+    assert_eq!(sh["meeting_service"], serde_json::Value::Null);
+    assert!(!sh["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n == "orch-transcription"));
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM assign WHERE name='orch-transcription'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0);
+    let (s, _) = post_audio(
+        &t,
+        "/v1/phone/transcribe",
+        &ph(&p),
+        "audio/m4a",
+        vec![1; 10],
+    )
+    .await;
+    assert_eq!(s, 503);
+    // a second remove is fine
+    assert_eq!(
+        t.admin_json("DELETE", "/admin/api/voice/service", None)
+            .await
+            .0,
+        204
+    );
+}
+
+/// A relay that had only the old voice memo setting keeps working; saving or removing the service clears it.
+#[tokio::test]
+async fn the_old_voice_memo_setting_is_read_until_replaced() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let p = t.pair_phone(&[&a]).await;
+    let legacy = |t: &T| {
+        use orch_relay::crypto;
+        let v = json!({"url": "http://old.example:8104", "token": SVC_TOKEN}).to_string();
+        t.app.db.lock().unwrap().execute(
+            "INSERT INTO settings(k,v) VALUES('transcription_service',?1) ON CONFLICT(k) DO UPDATE SET v=?1",
+            [crypto::seal(&t.app.key, "setting:transcription_service", v.as_bytes())],
+        ).unwrap();
+    };
+    let has_legacy = |t: &T| -> bool {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE k='transcription_service'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+            == 1
+    };
+    legacy(&t);
+    let (_, st) = t.admin_json("GET", "/admin/api/voice/service", None).await;
+    assert_eq!(st["url"], "http://old.example:8104");
+    let (s, _) = post_audio(
+        &t,
+        "/v1/phone/transcribe",
+        &ph(&p),
+        "audio/m4a",
+        vec![1; 10],
+    )
+    .await;
+    assert_eq!(s, 200);
+    assert_eq!(t.svc.calls.lock().unwrap()[0].0, "http://old.example:8104");
+    set_service(&t).await;
+    assert!(!has_legacy(&t), "saving moves it to the one place");
+    let (_, st) = t.admin_json("GET", "/admin/api/voice/service", None).await;
+    assert_eq!(st["url"], "http://transcription.example:8104");
+    // removing the meeting credential also removes an old setting, so nothing is left behind
+    legacy(&t);
+    assert_eq!(
+        t.admin_json(
+            "DELETE",
+            "/admin/api/shared/credentials/orch-transcription",
+            None
+        )
+        .await
+        .0,
+        204
+    );
+    assert!(!has_legacy(&t));
+    let (_, st) = t.admin_json("GET", "/admin/api/voice/service", None).await;
+    assert_eq!(st["set"], false);
+    // at relay start the old setting moves into the one place, given to no workspace
+    legacy(&t);
+    orch_relay::transcribe::move_legacy_service(&t.app.db.lock().unwrap(), &t.app.key).unwrap();
+    assert!(!has_legacy(&t));
+    let (_, sh) = t.admin_json("GET", "/admin/api/shared", None).await;
+    assert_eq!(sh["meeting_service"]["url"], "http://old.example:8104");
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM assign WHERE name='orch-transcription'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0);
+    // and an old setting next to an existing credential is simply dropped
+    legacy(&t);
+    set_service(&t).await;
+    legacy(&t);
+    orch_relay::transcribe::move_legacy_service(&t.app.db.lock().unwrap(), &t.app.key).unwrap();
+    assert!(!has_legacy(&t));
+    let (_, st) = t.admin_json("GET", "/admin/api/voice/service", None).await;
+    assert_eq!(st["url"], "http://transcription.example:8104");
 }
 
 #[tokio::test]
@@ -477,10 +650,6 @@ async fn our_service_down_gives_a_plain_message_and_no_fallback() {
             .contains("not available right now"),
         "{v}"
     );
-    assert!(
-        t.dg.calls.lock().unwrap().is_empty(),
-        "no Deepgram fallback"
-    );
     *svc.result.lock().unwrap() = Err(OwnError::TooLarge);
     let (s, _) = post_audio(
         &t,
@@ -501,7 +670,7 @@ async fn our_service_down_gives_a_plain_message_and_no_fallback() {
     )
     .await;
     assert_eq!(s, 422);
-    // removing our service: Deepgram again, as before
+    // removing our service: speech to text is off (the phone then uses its own speech recognition)
     assert_eq!(
         t.admin_json("DELETE", "/admin/api/voice/service", None)
             .await
@@ -516,8 +685,7 @@ async fn our_service_down_gives_a_plain_message_and_no_fallback() {
         vec![1; 100],
     )
     .await;
-    assert_eq!((s, v["text"].as_str()), (200, Some("hello world")));
-    assert_eq!(t.dg.calls.lock().unwrap().len(), 1);
+    assert_eq!((s, v["error"].as_str()), (503, Some("transcription_off")));
 }
 
 /// The real client against a stand-in service on a local port: path, token, type, language, answer.
@@ -606,7 +774,7 @@ async fn self_hosted_client_speaks_the_contract() {
 }
 
 #[tokio::test]
-async fn an_unreadable_service_setting_never_falls_back_to_deepgram() {
+async fn an_unreadable_service_setting_is_down_not_off() {
     let t = start().await;
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
@@ -636,10 +804,7 @@ async fn an_unreadable_service_setting_never_falls_back_to_deepgram() {
         (s, v["error"].as_str()),
         (502, Some("transcription_failed"))
     );
-    assert!(
-        t.dg.calls.lock().unwrap().is_empty(),
-        "no Deepgram fallback"
-    );
+    assert!(t.svc.calls.lock().unwrap().is_empty());
     let (_, st) = t.admin_json("GET", "/admin/api/voice/service", None).await;
     assert_eq!(
         (st["set"].as_bool(), st["broken"].as_bool()),
