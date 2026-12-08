@@ -267,6 +267,8 @@ struct ConversationView: View {
                                 headerIcon("info.circle")
                             }.buttonStyle(.plain).accessibilityLabel(isGeneral ? "Chat info" : "Topic info").accessibilityIdentifier("chat-info")
                         }
+                        // Keep each button its own element (otherwise the group reads as one 132 pt element named "chat-history").
+                        .accessibilityElement(children: .contain)
                     }.chatCircleBackground()
                 }
             }
