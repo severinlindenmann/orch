@@ -40,6 +40,48 @@ CACHED_ENV = (
 )
 ID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
 REPO_IN_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/|$)")
+# GitHub's own pages, never an owner: a link to them (account settings, an organization, a user) is no repository
+# (ORCH-3387: github.com/settings/security was read as repository "settings/security")
+NOT_OWNERS = frozenset(
+    [
+        "about",
+        "account",
+        "apps",
+        "codespaces",
+        "collections",
+        "contact",
+        "customer-stories",
+        "dashboard",
+        "enterprise",
+        "enterprises",
+        "explore",
+        "features",
+        "gist",
+        "issues",
+        "join",
+        "login",
+        "logout",
+        "marketplace",
+        "new",
+        "notifications",
+        "organizations",
+        "orgs",
+        "password_reset",
+        "pricing",
+        "pulls",
+        "search",
+        "security",
+        "sessions",
+        "settings",
+        "site",
+        "sponsors",
+        "stars",
+        "team",
+        "topics",
+        "trending",
+        "users",
+    ]
+)
 BY = "agent:pull-requests"
 EXT = "pull-requests"  # ext.<this add-on>
 
@@ -182,7 +224,7 @@ def plan(ts: list[dict]) -> dict[str, list[int]]:
         if open_ticket(t):
             for r in t.get("refs") or []:
                 m = REPO_IN_URL.match(str((r or {}).get("url") or "")) if isinstance(r, dict) else None
-                if m:
+                if m and m[1].split("/")[0].lower() not in NOT_OWNERS:
                     want.setdefault(m[1], set())
         for ln in links(t):
             if ln["status"] not in FINAL:

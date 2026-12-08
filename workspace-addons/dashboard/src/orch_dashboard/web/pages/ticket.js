@@ -3379,7 +3379,7 @@ async function openNeed(row, trigger) {
     const {d, actions} = dialog(row.title, 'dialog', 'needs-you');
     const host = el('div');
     d.append(host, actions);
-    mountQuestion(host, {ticket:row.ticket, id:row.answer.question, digest:row.answer.digest, title:row.title, text:row.text, options:array(row.answer.options).map(o => ({text:o, suggested:o === row.answer.recommended}))}, {dialog:d, row:trigger.closest('[data-need-row]'), lock:'needs-you'});
+    mountQuestion(host, {ticket:row.ticket, id:row.answer.question, digest:row.answer.digest, title:row.title, text:row.text, because:row.answer.because, options:array(row.answer.options).map(o => ({text:o, suggested:o === row.answer.recommended}))}, {dialog:d, row:trigger.closest('[data-need-row]'), lock:'needs-you'});
     window.orch.open(d);
     // "Write your own…" opens the answer box with its Send button at once, not a second page of choices
     if (trigger.dataset?.write === 'own') d.querySelector('.qoptions .quiet')?.click();
@@ -3444,7 +3444,7 @@ async function openEmbedQuestion(req) {
   const host = el('div');
   d.append(host, actions);
   const done = () => { try { req.frame.contentWindow?.postMessage({type:'orch.question.done', ticket:req.ticket, question:req.question}, '*'); } catch (_) { /* The page was left. */ } };
-  mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', kind:q.kind, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))}, {dialog:d, lock:'needs-you', onAnswered:done});
+  mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))}, {dialog:d, lock:'needs-you', onAnswered:done});
   window.orch.open(d);
 }
 addEventListener('message', e => { const req = embedQuestionRequest(e); if (req) openEmbedQuestion(req); });
@@ -3576,6 +3576,14 @@ function embedSaveRequest(e) {
   if (typeof data.text !== 'string' || !data.text || data.text.includes('\u0000')) return null;
   return {...shown, id:data.id, target:data.target, revision:data.revision, text:data.text, clicked:personClicked()};
 }
+// A Save of several changes at once (Usage, ORCH-83): how many were saved, and why the next one was not. Plain
+// numbers and one capped line only; nothing else of the add-on's answer reaches the page.
+function embedSaveCount(a) {
+  const n = x => Number.isInteger(x) && x >= 0 && x <= 1000;
+  if (!n(a.saved) || !n(a.of)) return {};
+  const r = a.refused && typeof a.refused === 'object' && n(a.refused.index) ? {index:a.refused.index, error:String(a.refused.error || '').slice(0, 300)} : null;
+  return {saved:a.saved, of:a.of, refused:r};
+}
 let embedSaveBusy = false;
 async function runEmbedSave(req) {
   const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
@@ -3587,7 +3595,7 @@ async function runEmbedSave(req) {
     const result = await act('addon.act', {addon:req.addon, verb:'save', target:req.target, value:req.revision, text:req.text});
     const answer = result.ok ? result.state?.act_answer : null;
     const a = answer && answer.addon === req.addon && answer.answer && typeof answer.answer === 'object' ? answer.answer : null;
-    if (result.ok && a && typeof a.revision === 'string' && EMBED_SAVE_REV.test(a.revision)) reply({type:'orch.save.done', revision:a.revision, changed:a.changed !== false});
+    if (result.ok && a && typeof a.revision === 'string' && EMBED_SAVE_REV.test(a.revision)) reply({type:'orch.save.done', revision:a.revision, changed:a.changed !== false, ...embedSaveCount(a)});
     else reply({type:'orch.save.failed', error:result.ok ? 'orch did not confirm the save. Open it again to check.' : String(result.text || '').slice(0, 300), stale:result.status === 409});
   } finally { embedSaveBusy = false; }
 }

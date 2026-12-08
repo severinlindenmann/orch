@@ -12,6 +12,10 @@ branch, in line order:
   took the base in: its checked head gets the mark and the core waiter merges it, with no second run. The base
   changed its files: checked once on top of the base as a group of one. The queue never takes the base into a
   helper's branch.
+  Before that merge it reads the head's own pull_request runs (ORCH-3396): a manual run on the same commit can
+  cancel the pull_request run while its own checks look green, and GitHub's required checks count only the
+  pull_request run. Such a run is run again ONCE per head (never a new manual run) and the entry waits in its
+  place; cancelled again or refused, it is checked in a group of its own.
 - the queue sets its mark (commit status `orch/merge-queue`) on every group commit it built and on every head it
   merges alone, so a develop rule that requires the mark lets nothing else in: no merge by hand, no merge ahead
   of the queue.
@@ -83,6 +87,7 @@ from pathlib import Path
 
 from . import blame, broken, localcheck, required_checks, settings, store
 from . import precheck as prechecks
+from .github import MARK
 from .store import FINISHED, MERGED, OUT, RUNNING, WAITING, Refused
 
 MAX_GROUP = settings.DEFAULT_MAX_GROUP  # the setting max_group wins (settings.max_group)
@@ -180,7 +185,7 @@ class Runner:
         self.clock, self.sleep = clock, sleep
         self.waiter = waiter or (
             lambda url, before_merge, merge=True, stop=None: prwait.run_one(
-                url, merge, before_merge=before_merge, queue=True, stop=stop
+                url, merge, before_merge=before_merge, queue=True, stop=stop, own_mark=MARK
             )
         )
         self._take = take
@@ -761,6 +766,12 @@ class Runner:
             # merge_alone off, or its group was red (ORCH-909): its light checks never ran what failed
             self.on_base(e, why)
             return
+        stopped = self.pr_run_stopped(e)
+        if stopped == "on_base":
+            self.on_base(e, why)
+            return
+        if stopped:
+            return
         marked: list[str] = []
         o = None
         try:
@@ -789,6 +800,75 @@ class Runner:
             return
         else:
             self.finish(e, OUT, line, o.status)
+
+    def pr_run_stopped(self, e: dict) -> str:
+        """Before a direct merge (ORCH-3396): the required checks of a pull request count only its own
+        pull_request run. A manual (workflow_dispatch) run of the same workflow on the same commit can replace and
+        cancel that run; its green checks are newer, so the own checks look green, but GitHub never lets the pull
+        request in (#4264). Each such cancelled or timed-out run is run again ONCE per head with `gh run rerun
+        --failed` (never a new dispatch run) and the entry waits in its place, no try used; while it runs (or
+        GitHub still shows the attempt before the rerun), it waits too. Cancelled again, red, or GitHub refused the
+        rerun: "on_base" (checked in a queue group of its own, whose own pull_request run counts). '' = go on with
+        the direct merge (also when GitHub did not answer)."""
+        look = getattr(self.gh, "pr_runs", None)
+        head = str(e.get("head") or "")
+        if look is None or not head:
+            return ""
+        runs = look(e["repo"], head)
+        if not runs:
+            return ""
+        u, req = e["url"], required_checks.ROLLUP
+        row = store.find(store.read(self.root), u) or {}
+        mine = row.get("rerun_head") == head
+        done = set(row.get("rerun_runs") or []) if mine else set()
+        tried = dict(row.get("rerun_attempts") or {}) if mine else {}
+        going, stopped, bad = [], [], []
+        for x in runs:
+            rid, end = str(x.get("id")), x.get("conclusion")
+            if x.get("status") != "completed" or int(x.get("attempt") or 1) <= int(tried.get(rid, 0)):
+                going.append(x)  # running, or GitHub still shows the attempt the queue ran again
+            elif end in ("cancelled", "timed_out") and rid not in done:
+                stopped.append(x)
+            elif end not in ("success", "skipped", "neutral"):
+                bad.append(x)  # red, or cancelled after its one rerun: the newer manual run hides it
+        if bad:
+            names = _names(x.get("workflow") for x in bad)
+            self.log(f"{u}: its pull_request run of {names} did not end green after its one rerun (or GitHub "
+                     "refused it); it is checked in a group of its own.")  # fmt: skip
+            return "on_base"
+        if not going and not stopped:
+            return ""
+        names = _names(x.get("workflow") for x in stopped + going)
+        started: list[str] = []
+        if stopped:
+            fresh = [str(x["id"]) for x in stopped]
+            started, refused = self.rerun_own(e["repo"], u, fresh)
+            if started or refused:
+                at = {str(x["id"]): int(x.get("attempt") or 1) for x in stopped if str(x["id"]) in started}
+                store.set_state(self.root, u, RUNNING, row.get("why") or "", rerun_head=head,
+                                rerun_runs=sorted(done | set(started) | set(refused)),
+                                rerun_attempts={**tried, **at})  # fmt: skip
+            if refused:
+                self.log(f"{u}: GitHub refused to run its cancelled pull_request run again.")
+                return "on_base"
+            if started:
+                why = (
+                    f"its own pull_request run of {names} was cancelled, and only that run counts for the "
+                    f"required check {req} (a manual run on the same commit does not): the merge queue runs it "
+                    "again once and waits for it"
+                )
+            else:
+                why = f"its pull_request run of {names} was cancelled; waits for room in the write limit to run it again"
+        else:
+            why = (
+                f"its own pull_request run of {names} still runs; only that run counts for the required check "
+                f"{req}, so it waits for it"
+            )
+        store.back_to_front(self.root, [u], why, not_before=self.clock() + PAUSE_SECS)
+        self.log(f"{u}: {why}.")
+        if started and e.get("ticket"):  # the ticket says why it waits, once per rerun
+            _tell_ticket(self.root, e["ticket"], u, f"{u}: {why}.", "", merged=False)
+        return "wait"
 
     def before_direct(self, e: dict, base: str, head: str, marked: list[str]) -> str | None:
         """Right before a direct merge: the pull request is still mergeable, then its checked head gets the

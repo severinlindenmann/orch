@@ -15,10 +15,10 @@ const text = n => n == null ? '' : typeof n === 'string' ? n : (n.children || []
 // the Tools card (ORCH-589) sits in the same panel; these tests look at the orch update only
 const all = (n, f) => !n || typeof n !== 'object' || n.attrs?.['data-key'] === 'settings-tools' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
 let companion = {};
-function context(info) {
+function context(info, meetings = false) {
   const posts = [], listeners = {}, store = {};
   const c = vm.createContext({
-    state:{}, settingsTab:'about', h:(tag, attrs, ...kids) => node(tag, attrs || {}, kids), array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), snapshot:false,
+    state:meetings ? {settings:{addons:[{name:'personal', active:true}]}} : {}, settingsTab:'about', h:(tag, attrs, ...kids) => node(tag, attrs || {}, kids), array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), snapshot:false,
     settingsText:(tag, attrs, v) => node(tag, attrs || {}, [v]), render() {}, route:() => ({kind:'settings'}),
     button:(t, cls, fn) => { const b = node('button', {className:'btn ' + cls}, [t]); b.listeners.click = [fn]; return b; },
     sessionStorage:{getItem:k => store[k] ?? null, setItem:(k, v) => { store[k] = v; }},
@@ -136,19 +136,26 @@ test('orch Companion card: newest version and its download, the release list whe
   const card = view => { let hit = null; const walk = n => { if (!n || typeof n !== 'object') return; if (n.attrs?.['data-key'] === 'settings-companion') hit = n; (n.children || []).forEach(walk); }; walk(view); return hit; };
   const link = n => { let a = null; const walk = x => { if (!x || typeof x !== 'object') return; if (x.tag === 'a') a = x; (x.children || []).forEach(walk); }; walk(n); return a; };
   companion = {version:'0.1.1', url:'https://github.com/severinlindenmann/orch/releases/download/companion-v0.1.1/orch-Companion-0.1.1.zip', page:'https://github.com/severinlindenmann/orch/releases/tag/companion-v0.1.1'};
+  // Meetings off (Personal add-on missing or off): no Companion card, and GitHub is not asked for it
   let {c} = context(INFO);
+  c.aboutPanel(); await new Promise(r => setImmediate(r));
+  assert.equal(card(c.aboutPanel()), null);
+  c.state.settings = {addons:[{name:'personal', active:false}, {name:'automation', active:true}]};
+  assert.equal(card(c.aboutPanel()), null);
+  // Meetings on: the card shows
+  ({c} = context(INFO, true));
   assert.match(text(card(c.aboutPanel())), /Looking for the newest version/);
   await new Promise(r => setImmediate(r));
   let k = card(c.aboutPanel());
   assert.match(text(k), /orch Companion Records your calls and adds them to Meetings/); assert.match(text(k), /Version 0\.1\.1 · Mac only for now/);
   assert.equal(text(link(k)), 'Download for Mac'); assert.equal(link(k).attrs.href, companion.url);
   companion = {page:'https://github.com/severinlindenmann/orch/releases?q=companion'};
-  ({c} = context(INFO)); c.aboutPanel(); await new Promise(r => setImmediate(r));
+  ({c} = context(INFO, true)); c.aboutPanel(); await new Promise(r => setImmediate(r));
   k = card(c.aboutPanel());
   assert.doesNotMatch(text(k), /Version/); assert.match(text(k), /Mac only for now/);
   assert.equal(text(link(k)), 'See downloads'); assert.equal(link(k).attrs.href, companion.page);
   companion = {url:'javascript:alert(1)', version:'9', page:'https://evil.example/'};
-  ({c} = context(INFO)); c.aboutPanel(); await new Promise(r => setImmediate(r));
+  ({c} = context(INFO, true)); c.aboutPanel(); await new Promise(r => setImmediate(r));
   assert.equal(link(card(c.aboutPanel())).attrs.href, 'https://github.com/severinlindenmann/orch/releases?q=companion');
   companion = {};
 });

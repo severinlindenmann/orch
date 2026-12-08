@@ -1039,6 +1039,33 @@ def _changed_addons(before, after) -> set[str] | None:
     return changed
 
 
+def _warm_uv_cache(args: list[str], plan: dict | None) -> None:
+    """Fill uv's cache before the update marker is taken (ORCH-3398). With --refresh, uv fetches the
+    repository zip once per package (its cache keys the URL with #subdirectory): orch and 14 add-ons took
+    4 min, and every orch command answered "still updating" all that time. The same install into a throwaway
+    tool folder does that download while orch still runs; the real install then only revalidates the cache.
+    Best effort: when it fails the real install downloads, as before. Only for orch's own tool environment."""
+    if plan is None or run_uv is not _REAL_RUN_UV:
+        return
+    uv = _which_uv()
+    if not uv:
+        return
+    root = home()
+    root.mkdir(parents=True, exist_ok=True)
+    for old in root.glob("update-warm-*"):  # a copy a killed update left (an hour: never one still in use)
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > 3600:
+                shutil.rmtree(old, ignore_errors=True)
+    stage = Path(tempfile.mkdtemp(prefix="update-warm-", dir=root))  # its own: two updates may warm at once
+    env = {**os.environ, "UV_TOOL_DIR": str(stage / "tools"), "UV_TOOL_BIN_DIR": str(stage / "bin")}
+    try:
+        subprocess.run([uv, *args], env=env, capture_output=True, text=True, timeout=1500)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
 def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     from orch import home as orch_home
 
@@ -1047,6 +1074,10 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
         raise Refused("orch is not running from its tool folder, so it does not reinstall it.")
     from orch import winfinish
 
+    if winfinish.updating(home()):  # another reinstall runs: refuse before the long download, not after it
+        raise Refused("orch is still updating. Try again in a moment.")
+    first = _tool_args(entries)
+    _warm_uv_cache(first, plan)  # the slow download, while orch still answers (ORCH-3398)
     with contextlib.ExitStack() as stack:
         try:
             stack.enter_context(winfinish.replacing(home(), why))
@@ -1064,7 +1095,7 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
                 ) from e
         try:
             try:
-                run_uv(_tool_args(entries))
+                run_uv(first)
             except Exception as e:
                 gone = _gone_in_uv_error(str(e), entries)
                 if not gone:

@@ -41,6 +41,9 @@
     root.FileViewer?.linkify?.(card);
     el.replaceChildren(card);
     let phase, undoButton, draft = '';
+    /* ORCH-3400: the helper's reason for its suggested answer (`orch ask --because`), one quiet line under the
+       suggested choice, as Live shows it; never under a choice that is not the suggested one. */
+    const because = typeof question.because === 'string' ? question.because.trim().slice(0, 300) : '';
     function choices() {
       const options = make('div', plain ? 'answer-options' : 'qoptions');
       [...(question.options || [])].sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested)).forEach(option => {
@@ -51,6 +54,7 @@
           words.append(make('strong', '', option.text));
           if (option.suggested) words.append(make('span', 'badge', 'Suggested'));
           tile.append(words);
+          if (option.suggested && because) tile.append(make('small', 'answer-why', because));
           options.append(tile);
           return;
         }
@@ -59,6 +63,7 @@
         const row = make('span', 'qopt');
         row.append(node);
         if (option.suggested) row.append(make('span', 'suggested-label', 'Suggested'));
+        if (option.suggested && because) row.append(make('small', 'muted answer-why', because));
         options.append(row);
       });
       const editor = make('form', 'qeditor');
