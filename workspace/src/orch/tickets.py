@@ -6680,13 +6680,18 @@ def _is_found_copy(root: Path, tid: str, f: Path) -> bool:
     """The found.json Prepare wrote to pipe into `orch ticket found` (ORCH-3488): once the ticket has its
     What I found part, the ticket page shows it as a card, so the raw file is a hand-over copy, not a result.
     Only a file in the What I found shape counts (an object of sources and facts, nothing else)."""
+    cap = 256 * 1024
     try:
-        if f.stat().st_size > 256 * 1024:
+        with f.open("rb") as fh:
+            raw = fh.read(cap + 1)
+        if len(raw) > cap:
             return False
-        data = json.loads(f.read_text(encoding="utf-8"))
-        if not (isinstance(data, dict) and "sources" in data and set(data) <= {"sources", "facts"}):
+        saved = load(root, tid).get("found")
+        if not isinstance(saved, dict):
             return False
-        return isinstance(load(root, tid).get("found"), dict)
+        # only the very copy that was saved: a file that says anything else is a file like any other
+        mine = {k: v for k, v in saved.items() if k in ("sources", "facts")}
+        return clean_found(json.loads(raw.decode("utf-8"))) == mine
     except (OSError, ValueError, Refused):
         return False
 

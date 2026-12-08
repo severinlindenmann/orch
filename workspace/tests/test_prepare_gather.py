@@ -368,6 +368,9 @@ def test_prepares_found_json_is_not_a_file_of_the_ticket_once_saved(proj):
     (d / "sub").mkdir()
     (d / "sub" / "found.json").write_text(json.dumps(FOUND), encoding="utf-8")
     assert "sub/found.json" in names()
+    other = {"sources": [{"name": "Something else", "lines": "Not what the ticket shows."}], "facts": []}
+    (d / "found.json").write_text(json.dumps(other), encoding="utf-8")
+    assert "found.json" in names()  # same shape, other words: not the saved copy, so it stays in sight
     (d / "found.json").write_text(json.dumps({"sources": [], "rows": 3}), encoding="utf-8")
     assert "found.json" in names()
     (d / "found.json").write_text("not json", encoding="utf-8")
