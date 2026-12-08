@@ -163,11 +163,22 @@ struct WorkspaceSummary: Identifiable, Equatable, Sendable {
     let general: ConversationSummary
     let topics: [TopicSummary]
     let openQuestions: Int
+    /// Newest activity in General or any topic. Stored (ORCH-3434): the list sorts and previews by it on every draw,
+    /// and building it from 200 topics per call was O(topics²) per row.
+    let lastAt: String?
+    init(workspace: Workspace, presence: Presence, general: ConversationSummary, topics: [TopicSummary], openQuestions: Int) {
+        self.workspace = workspace; self.presence = presence; self.general = general; self.topics = topics
+        self.openQuestions = openQuestions
+        lastAt = ([general.lastAt] + topics.map(\.lastAt)).compactMap { $0 }.max()
+    }
+    /// The same summary with the presence of `now` (presence moves with the clock; nothing else here does).
+    func at(_ presence: Presence) -> WorkspaceSummary {
+        presence == self.presence ? self
+            : WorkspaceSummary(workspace: workspace, presence: presence, general: general, topics: topics, openQuestions: openQuestions)
+    }
     var id: String { workspace.id }
     var unread: Int { general.unread + topics.reduce(0) { $0 + $1.unread } }
     var isMuted: Bool { workspace.isMuted() }
-    /// Newest activity in General or any topic.
-    var lastAt: String? { ([general.lastAt] + topics.map(\.lastAt)).compactMap { $0 }.max() }
     var lastLine: String { (topics.filter { $0.lastAt != nil && $0.lastAt == lastAt }.first?.lastLine) ?? general.lastLine }
 }
 
@@ -579,11 +590,63 @@ enum ConversationBuilder {
     static func summaries(_ d: ConversationInputs, read: ReadState) -> [WorkspaceSummary] { summaries(d, read: read, prepare(d)) }
     static func summaries(_ d: ConversationInputs, read: ReadState, _ p: Prepared) -> [WorkspaceSummary] {
         let sp = PerfSignpost.begin("ConversationBuilder.summaries"); defer { PerfSignpost.end(sp) }
-        return d.workspaces.map { w in
-            WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read, p),
-                             topics: topics(workspace: w.id, d, read: read, p),
-                             openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
-        }.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") }
+        return order(d.workspaces.map { summary(of: $0, d, read: read, p) })
+    }
+    /// One workspace's row of the list.
+    static func summary(of w: Workspace, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> WorkspaceSummary {
+        WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read, p),
+                         topics: topics(workspace: w.id, d, read: read, p),
+                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
+    }
+    static func order(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] { summaries.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") } }
+}
+
+/// Everything one workspace's summary is built from (ORCH-3434). While a workspace's key is unchanged its summary is
+/// reused, so a new message rebuilds one workspace, not all of them. Pure: the inputs, split by workspace in one pass.
+struct WorkspaceSummaryKey: Equatable {
+    var workspace: Workspace
+    var messages: [PhoneMessage] = []
+    var tickets: [Ticket] = []
+    var questions: [Question] = []
+    var answers: [String: String] = [:]
+    var outbox: [OutboxItem] = []
+    /// Read marks and phone-local deletes whose chat key names this workspace.
+    var read: [String: String] = [:]
+    var erased: [String: String] = [:]
+    var commands: [CommandCard] = []
+    var requests: [RequestCard] = []
+    var notes: [V2Message] = []
+    /// Shared by all: which workspaces are known (V2 placement) and the read-aloud setting.
+    var known: [String] = []
+    var speak: PhoneSettings.Speak = .auto
+
+    static func all(_ d: ConversationInputs, read: ReadState) -> [String: WorkspaceSummaryKey] {
+        let known = d.workspaces.map(\.id), knownSet = Set(known)
+        var keys: [String: WorkspaceSummaryKey] = [:]
+        for w in d.workspaces { keys[w.id] = WorkspaceSummaryKey(workspace: w, known: known, speak: d.speak) }
+        for m in d.messages where keys[m.workspaceId] != nil { keys[m.workspaceId]!.messages.append(m) }
+        for t in d.tickets where keys[t.workspace] != nil { keys[t.workspace]!.tickets.append(t) }
+        for q in d.questions where keys[q.message.from] != nil {
+            keys[q.message.from]!.questions.append(q)
+            if let a = d.answers[q.id] { keys[q.message.from]!.answers[q.id] = a }
+        }
+        for o in d.outbox where keys[o.workspace] != nil { keys[o.workspace]!.outbox.append(o) }
+        for c in d.commands { let ws = V2Place.conversation(c, workspaces: knownSet).workspace; keys[ws]?.commands.append(c) }
+        for r in d.requests { let ws = V2Place.conversation(r.message, workspaces: knownSet).workspace; keys[ws]?.requests.append(r) }
+        for n in d.notes { let ws = V2Place.conversation(n, workspaces: knownSet).workspace; keys[ws]?.notes.append(n) }
+        for (k, v) in read.seen { if let w = workspace(ofChatKey: k) { keys[w]?.read[k] = v } }
+        for (k, v) in d.erased { if let w = workspace(ofChatKey: k) { keys[w]?.erased[k] = v } }
+        return keys
+    }
+
+    /// The workspace a read or delete key names: "ws:<ws>", "g:<ws>", "t:<ws>|<ticket>", "s:<ws>|<id>", "seq:g:<ws>".
+    static func workspace(ofChatKey key: String) -> String? {
+        var rest = Substring(key)
+        if rest.hasPrefix("seq:") { rest = rest.dropFirst(4) }
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        let after = rest[rest.index(after: colon)...]
+        let ws = after.firstIndex(of: "|").map { after[..<$0] } ?? after
+        return ws.isEmpty ? nil : String(ws)
     }
 }
 
