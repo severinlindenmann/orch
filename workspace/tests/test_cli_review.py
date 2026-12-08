@@ -263,6 +263,18 @@ def test_option_picture_by_full_path(tk, run, tmp_path_factory):
     assert len(tickets.load(root, tid)["questions"]) == 1
 
 
+def test_option_splits_title_from_a_windows_full_path(tk):
+    """ORCH-3399: in "A=Title:C:\\x\\a.png" the colon after the drive letter is part of the path, not the
+    title's end (Windows CI got the title "First look:C")."""
+    from orch import cli_review
+
+    root, tid = tk
+    with pytest.raises(review.Refused) as e:
+        cli_review._option(root, "A=First look:C:\\shots\\a.png", tid)
+    assert "'C:\\shots\\a.png' is outside this workspace" in str(e.value)
+    assert cli_review._option(root, "B=Time: 9:30", tid) == {"id": "B", "title": "Time: 9:30"}
+
+
 @pytest.mark.parametrize(
     "src, says",
     [

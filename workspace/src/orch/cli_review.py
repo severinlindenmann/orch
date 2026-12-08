@@ -291,6 +291,9 @@ def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     if not eq or not ident.strip() or not rest.strip():
         raise Refused(f'An option is "ID=Title" or "ID=Title:file", got "{spec[:40]}".')
     title, _, tail = rest.rpartition(":")
+    drive = re.fullmatch(r"(.*):([A-Za-z])", title)
+    if drive and tail[:1] in ("\\", "/"):  # a Windows full path, C:\x\a.png: the colon after C is the path's
+        title, tail = drive.group(1), f"{drive.group(2)}:{tail}"
     if title and Path(tail).suffix.lower() in review.FILE_TYPES and " " not in tail.strip():
         out = {
             "id": ident.strip(),
