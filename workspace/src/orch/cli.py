@@ -1611,8 +1611,9 @@ def run(args: argparse.Namespace) -> None:
             texts = _ticket_texts_stdin()
             title = texts.pop("title")
             fields.update(texts)
-        elif title is None:
-            raise Refused('A ticket needs a title: orch ticket new "<title>"')
+        elif title is None:  # the same usage error as before the title became optional
+            sys.stderr.write(_EXAMPLES["orch ticket new"] + "\n")
+            raise SystemExit(2)
         kept = None
         if args.keep_key is not None:  # ORCH-3022: keep the text's password or token as a key for this ticket
             from orch import keepkey, renew
