@@ -169,19 +169,25 @@ async function refreshRow(id,note,focus,warn){
  renderReviews();updateBanner();
  if(focus){const t=document.querySelector('#reviews [data-ws="'+id+'"] .review-note');if(t)t.focus();else if(w&&!hasChange(w)){const n=document.querySelector('#reviews [data-ws="'+id+'"] .review-note');if(n)n.focus()}}
 }
-function renderReviews(){const box=refreshDraft?refreshDraft.root.querySelector('#reviews'):$('#reviews');if(!box)return;
- const items=workspaces.filter(hasChange),done=Object.keys(reviewNotes).filter(id=>!items.some(w=>w.id===id)&&workspaces.some(w=>w.id===id));
- box.hidden=!(items.length||done.length);
- box.replaceChildren(...(box.hidden?[]:[el('div',{class:'card-h'},el('h2',{tabindex:'-1'},'Needs your OK · '+items.length)),
-  ...items.map(w=>reviewCard(w)),
-  ...done.map(id=>el('div',{class:'review-done','data-ws':id},el('p',{class:'review-note'+(reviewNotes[id].warn?' warn':''),role:'status',tabindex:'-1'},name(id)+': '+reviewNotes[id].text)))]))}
+// ORCH-3500: the change cards live in a panel the Review button opens, so the Overview stays as short as layout A.
+let reviewSheet=null;
+function openReviews(){if(reviewSheet&&reviewSheet.open)return;reviewNotes={};
+ reviewSheet=sheet('Needs your OK',el('div',{id:'reviews',class:'stack'}));
+ reviewSheet.onclosed=()=>{reviewSheet=null;reviewNotes={};updateBanner();(document.querySelector('#needs [data-review]')||document.querySelector('#app h1'))?.focus()};
+ renderReviews();reviewSheet.querySelector('#reviews h3')?.focus()}
+function renderReviews(){const box=reviewSheet&&reviewSheet.isConnected?reviewSheet.querySelector('#reviews'):null;if(!box)return;
+ const items=workspaces.filter(hasChange),note=id=>el('div',{class:'review-done','data-ws':id},el('p',{class:'review-note'+(reviewNotes[id].warn?' warn':''),role:'status',tabindex:'-1'},name(id)+': '+reviewNotes[id].text));
+ reviewSheet.querySelector('h2').textContent='Needs your OK · '+items.length;
+ // A handled change keeps its place in the list, so its result line shows where the card was.
+ box.replaceChildren(...workspaces.filter(w=>hasChange(w)||reviewNotes[w.id]).map(w=>hasChange(w)?reviewCard(w):note(w.id)),
+ items.length?null:el('p',{class:'meta muted'},'Nothing left to review.'))}
 // ORCH-3440 (overview A): one "Needs you" list, one line each with what it is about and one button.
 let newProblems=0,newestProblem='',peopleCount=null;
 function needsRows(){
  const rows=[],few=(list,n=3)=>list.slice(0,n).map(w=>w.name).join(', ')+(list.length>n?' and '+(list.length-n)+' more':'');
  const go=(label,href)=>el('a',{class:'btn outline sm',href},label);
  const changes=workspaces.filter(hasChange);
- if(changes.length)rows.push([changes.length+(changes.length===1?' workspace wants':' workspaces want')+' to change how '+(changes.length===1?'it is':'they are')+' described',few(changes),el('button',{type:'button',class:'btn outline sm',onclick:()=>{const h=document.querySelector('#reviews h2');if(h){h.scrollIntoView({block:'start'});h.focus()}}},'Review')]);
+ if(changes.length)rows.push([changes.length+(changes.length===1?' workspace wants':' workspaces want')+' to change how '+(changes.length===1?'it is':'they are')+' described',few(changes),el('button',{type:'button',class:'btn outline sm','data-review':'',onclick:openReviews},'Review')]);
  if(newProblems)rows.push([newProblems+(newProblems===1?' new problem report':' new problem reports'),newestProblem?'Newest: “'+newestProblem+'”':'',go('Open','#problems')]);
  const old=workspaces.filter(w=>w.phone_outdated);
  if(old.length)rows.push([old.length+(old.length===1?' workspace needs':' workspaces need')+' an orch update for the phones',few(old),go('Show','#workspaces?f=update')]);
@@ -207,7 +213,7 @@ async function overview(v){
  const [recent,r,pr,ppl,top]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),api('/problems').catch(()=>({items:[]})),api('/people?limit=1').catch(()=>null),api('/messages/busiest').catch(()=>({items:[]}))]);if(v!==epoch)return;
  networkRules=r.rules||[];const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
- reviewNotes={};
+ if(!reviewSheet)reviewNotes={};
  const num=n=>Number(n).toLocaleString(),on=workspaces.filter(w=>w.online).length,never=workspaces.filter(w=>!w.online&&!w.last_seen).length;
  const pOn=phoneList.filter(p=>p.online).length,pNew=phoneList.filter(p=>p.paired===false).length,waitWs=workspaces.filter(w=>Number(w.unread)>0),waiting=waitWs.reduce((s,w)=>s+Number(w.unread),0);
  const tile=(label,value,note,href)=>el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},note));
@@ -220,7 +226,7 @@ async function overview(v){
  busiest.append(el('div',{class:'form-body'},link('Who can do what →','#rules')));
  const activity=panel('Recent activity',...(feed.length?feed.map(f=>feedRow(f.m,f.n)):[empty('Nothing yet','Messages between your workspaces show up here.')]),el('div',{class:'form-body'},link('All messages →','#messages')));
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Overview')),updateNote(),
-  workspaces.length||phoneList.length?[tiles,el('section',{class:'card',id:'needs'}),el('section',{class:'card',id:'reviews',hidden:true}),el('div',{class:'overview-cols'},busiest,activity)]
+  workspaces.length||phoneList.length?[tiles,el('section',{class:'card',id:'needs'}),el('div',{class:'overview-cols'},busiest,activity)]
    :[panel('Your network',empty('No workspaces yet','Add one to connect it to this relay.',el('a',{class:'button primary',href:'#add'},'Add workspace'))),activity]);renderReviews();updateBanner();
 }
 // ---------- groups ----------
