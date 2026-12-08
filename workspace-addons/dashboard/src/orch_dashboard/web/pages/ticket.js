@@ -2523,12 +2523,30 @@ function ticketProperties(t, parent) {
       show('due', hasValue(t, 'due')) ? field('Due', inlineField(t, 'due'), 'due') : null,
       show('done_when', hasValue(t, 'done_when')) ? field('Done when', inlineField(t, 'done_when'), 'done-when') : null,
       costValue(t) ? field('Time · cost', costValue(t), 'cost') : null, addonPropertyRows(t),
+      Array.isArray(t.keys) && t.keys.length ? field('Keys', keysField(t), 'keys') : null,
       show('priority', prioritySet(t)) ? field('Priority', priorityField(t), 'priority') : null,
       show('model', !!modelChoice(t)) ? field('Helper strength', modelField(t), 'model') : null,
       show('kind', !!t.kind?.name) ? field('Kind', kindField(t), 'kind') : null),
     propertiesAddMenu(t, parent),
     linksCard(t),
     copyLine(t));
+}
+// ORCH-3022: the keys kept for this ticket (Keep it as a key on New ticket), names only. Remove takes a key away from
+// this ticket (its helper can no longer use it; the key itself stays stored); the toast's Undo keeps it again.
+function keysField(t) {
+  const row = name => h('div', {className:'row', 'data-key':'key-' + name + '-' + t.id},
+    h('span', {className:'chip outline'}, name), h('span', {className:'grow'}),
+    snapshot ? null : ticketButton('Remove', 'ghost xs', () => keyRemove(t, name), {'aria-label':'Remove the key ' + name, 'data-key':'key-remove-' + name + '-' + t.id}));
+  return h('div', {className:'stack-sm', 'data-key':'keys-' + t.id}, ...t.keys.map(row),
+    h('p', {className:'meta'}, (t.keys.length === 1 ? 'This ticket’s helper can use it' : 'This ticket’s helper can use them') + '; every use is listed in Activity.'));
+}
+async function keyRemove(t, name) {
+  const done = await act('ticket.key', {ticket:t.id, name});
+  if (!done.ok) { window.orch.toast(done.text, 'error'); return; }
+  window.orch.toast('Key ' + name + ' removed from this ticket', 'ok', async () => {
+    const back = await act('ticket.key', {ticket:t.id, name, keep:true});
+    if (!back.ok) window.orch.toast(back.text, 'error');
+  });
 }
 // Created and updated (or finished) in one quiet line at the foot of the rail.
 function railStamp(t) {
