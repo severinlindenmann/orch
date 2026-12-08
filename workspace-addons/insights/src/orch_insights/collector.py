@@ -71,13 +71,50 @@ def _result_text(content: Any) -> str:
     return ""
 
 
+# What this collector reports of a run (counts.md: a run without a `sees` line counts with these): every tool
+# call is seen by the hook and the log, so a skill, a connection (mcp__), a built-in tool and a helper start.
+SEES = ("skill", "tool", "mcp", "helper")
+
+# ORCH-3487: a skill is also used by reading its SKILL.md (orch's own blocks say "Read .agents/skills/<name>/
+# SKILL.md"), with the Read tool or a plain read command; only the Skill tool was counted before.
+_SKILL_FILE = re.compile(
+    r"(?:^|[\s/'\"=])((?:[\w.~-]+/)*?)skills/([A-Za-z0-9_.-]{1,128})/SKILL\.md(?=$|[\s'\";|&)])"
+)
+_READ_COMMAND = re.compile(r"^\s*(?:cd\s+\S+\s*&&\s*)?(?:cat|head|tail|sed(?!\s+-i)|less|more|bat)\b")
+
+
+def _skill_read(name: str, inp: dict) -> dict | None:
+    """The skill a Read of its SKILL.md (or a read command naming one) uses; None for any other call."""
+    if name == "Read":
+        text = str(inp.get("file_path") or "")
+    elif name == "Bash" and _READ_COMMAND.match(str(inp.get("command") or "")):
+        text = str(inp.get("command") or "").split("\n", 1)[0]
+    else:
+        return None
+    found = _SKILL_FILE.search(text)
+    if not found:
+        return None
+    source = "workspace" if found.group(1).endswith(".agents/") or found.group(1) == ".agents/" else "harness"
+    return _used("skill", found.group(2), source)
+
+
+def _mcp_server(server: str) -> str:
+    """A plugin's connection is named mcp__plugin_<plugin>_<server>__<tool> by the agent tool: the server's own
+    name is the one in its settings (the inventory), e.g. plugin_playwright_playwright -> playwright."""
+    if server.startswith("plugin_") and "_" in server[7:]:
+        return server[7:].split("_", 1)[1] or server
+    return server
+
+
 def describe_tool(name: str, inp: dict) -> tuple[dict, Any]:
     """(used, text) of one tool call that is not a helper start: the same for the log and the hook, so the
     two lines of one tool call agree."""
     if name.startswith("mcp__") and len(parts := name.split("__", 2)) == 3:
-        used = _used("mcp", parts[1], "harness", _name(parts[2]))
+        used = _used("mcp", _mcp_server(parts[1]), "harness", _name(parts[2]))
     elif name == "Skill":
         used = _used("skill", inp.get("skill"), "harness")
+    elif skill := _skill_read(name, inp):
+        used = skill
     else:
         used = _used("tool", name, "builtin")
     if inp.get("description"):

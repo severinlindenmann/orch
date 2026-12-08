@@ -15,6 +15,8 @@ const MARKS = {working: '✓ ', look: '▲ ', new: '◇ ', idle: '', unknown: ''
 const CANT_TELL = "Can't tell yet";
 const BADGE = {success: 'done', warning: 'attn', info: 'working', '': ''};
 let overview = null, lists = {}, active = 'skills', loading = false;
+const FOLD_AT = 4;  // this many not-used rows or more are folded into one row
+const unfolded = new Set();  // tabs whose not-used rows the person opened
 let weekly = null;  // the last good reading of the last 7 days (a failed read keeps it, ORCH-1860)
 let stuckNow = 0;  // ORCH-476: the core's Stuck count (Stuck now): the health line never says All good beside it
 // ORCH-1860: a failed read keeps the last good reading. readAt: when each part was last read well; failed: the parts
@@ -186,14 +188,77 @@ function fillMetrics() {
     servicesTile(overview));
 }
 
+// Work over time (ORCH-3487): one bar per day from the counts' `days`, the master day-bar chart (widgets.css
+// .chart, the same markup as an add-on view's chart block). Fewer than two days with work: the message stays.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayName = day => `${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1] || ''}`;
+function niceTop(n) {  // the top of the scale: close above the busiest day, its half a whole number
+  if (n <= 2) return 2;
+  const step = 10 ** Math.floor(Math.log10(n));
+  return [1, 1.2, 1.6, 2, 3, 4, 5, 6, 8, 10].map(f => Math.round(f * step)).find(v => v >= n && v % 2 === 0);
+}
+function trendChart(days) {
+  const top = niceTop(Math.max(1, ...days.map(d => d.runs)));
+  const box = node('div', undefined, 'chart dense space-top');
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', 'Times helpers worked, per day');
+  const axis = node('div', undefined, 'chart-axis');
+  axis.setAttribute('aria-hidden', 'true');
+  axis.append(node('span', String(top)), node('span', String(top / 2)), node('span', '0'));
+  const plot = node('div', undefined, 'chart-plot'), tip = node('div', undefined, 'chart-tip');
+  tip.hidden = true;
+  tip.setAttribute('aria-hidden', 'true');
+  days.forEach((d, i) => {
+    const said = `${dayName(d.day)}: helpers worked ${plural(d.runs, 'time')}`;
+    const col = node('div', undefined, 'chart-col');
+    col.tabIndex = 0;
+    col.setAttribute('role', 'img');
+    col.setAttribute('aria-label', said);
+    const bars = node('div', undefined, 'chart-bars');
+    const bar = node('span', undefined, 'chart-bar c-neutral');
+    bar.style.height = `${(100 * d.runs / top).toFixed(1)}%`;
+    bars.append(bar);
+    // a label every 7th day from today backwards, so today and the same weekday before it are named
+    col.append(bars, node('span', dayName(d.day), (days.length - 1 - i) % 7 ? 'chart-label quiet' : 'chart-label'));
+    const show = () => {
+      tip.replaceChildren(node('strong', dayName(d.day)), node('span', plural(d.runs, 'time')));
+      tip.hidden = false;
+      const w = tip.offsetWidth || 0, pw = plot.clientWidth || 0, cx = (col.offsetLeft || 0) + (col.offsetWidth || 0) / 2;
+      tip.style.left = `${Math.max(0, Math.min(pw - w, cx - w / 2))}px`;
+    };
+    col.addEventListener('pointerenter', show);
+    col.addEventListener('focus', show);
+    col.addEventListener('pointerleave', () => { tip.hidden = true; });
+    col.addEventListener('blur', () => { tip.hidden = true; });
+    plot.append(col);
+  });
+  plot.append(tip);
+  box.append(axis, plot);
+  return box;
+}
+
 function fillTrend() {
   const runs = overview.runs;
+  const days = Array.isArray(overview.days) ? overview.days : [];
+  const stage = byId('trend'), drawn = byId('trend-chart');
+  if (days.filter(d => d.runs > 0).length >= 2) {
+    const busiest = days.reduce((a, d) => (d.runs > a.runs ? d : a), days[0]);
+    byId('trend-summary').textContent =
+      `Helpers worked ${plural(runs, 'time')}; the busiest day was ${dayName(busiest.day)} with ${plural(busiest.runs, 'time')}.`;
+    drawn.replaceChildren(trendChart(days));
+    stage.hidden = true; byId('trend-axis').hidden = true; drawn.hidden = false; byId('trend-summary').hidden = false;
+    return;
+  }
+  stage.hidden = false; byId('trend-axis').hidden = false; drawn.hidden = true; byId('trend-summary').hidden = true;
   byId('trend-text').textContent =
     `Helpers worked ${plural(runs, 'time')}. Not enough days of work yet to draw a chart.`;
 }
 
 function fillBars() {
-  const rows = (((lists.skills && lists.skills.rows) || []).filter(row => row.runs_of));
+  // most used first; each bar is scaled to the most used skill, so the bars stay readable when the skills are
+  // out of thousands of runs (ORCH-3487); the numbers beside them keep the real share
+  const rows = (((lists.skills && lists.skills.rows) || []).filter(row => row.runs_of))
+    .sort((a, b) => b.runs_used - a.runs_used);
   const bars = byId('bars');
   bars.replaceChildren();
   // a failed skills read is not "no skill use": say it can't be shown yet; a kept reading says when it was read
@@ -202,6 +267,7 @@ function fillBars() {
   if (!rows.length) { byId('skill-text').textContent = 'No skill use is recorded yet.'; return; }
   const top = rows[0];
   byId('skill-text').textContent = `${top.name} was used ${top.runs_used} of the ${top.runs_of} times helpers worked in the last 30 days.`;
+  const most = Math.max(1, rows[0].runs_used);
   rows.slice(0, 5).forEach((row, index) => {
     const bar = node('div', undefined, index ? 'bar-row secondary' : 'bar-row');
     const head = node('div', undefined, 'row between');
@@ -209,7 +275,7 @@ function fillBars() {
     const meter = node('div', undefined, 'progress');
     meter.setAttribute('aria-label', `${row.name} used ${row.runs_used} of the ${row.runs_of} times helpers worked`);
     const fill = node('span');
-    fill.style.setProperty('--value', `${Math.round(100 * row.runs_used / row.runs_of)}%`);
+    fill.style.setProperty('--value', `${Math.round(100 * row.runs_used / most)}%`);
     meter.append(fill);
     bar.append(head, meter);
     bars.append(bar);
@@ -429,12 +495,30 @@ function renderTable() {
     tr.append(td); body.append(tr);
     return;
   }
+  // Not used in 30 days: folded into one row when there are several and something else is listed (ORCH-3487)
+  const idle = answer.rows.filter(row => row.health === 'idle');
+  const fold = idle.length >= FOLD_AT && idle.length < answer.rows.length && !unfolded.has(active);
   for (const row of answer.rows) {
+    if (fold && row.health === 'idle') continue;
     const tr = node('tr');
     tr.dataset.name = row.name;
     tr.tabIndex = -1;
     tr.append(...rowCells(active, row), (() => { const td = node('td'); td.append(stateBadge(row)); return td; })());
     body.append(tr);
+  }
+  if (fold) {
+    const tr = node('tr'), td = node('td');
+    td.colSpan = tab.columns.length;
+    const button = node('button', `Show ${idle.length} not used in 30 days`, 'btn ghost sm');
+    button.type = 'button';
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => {
+      unfolded.add(active);
+      renderTable();
+      const first = [...byId('rows').children].find(r => r.dataset.name === idle[0].name);
+      if (first) first.focus();
+    });
+    td.append(button); tr.append(td); body.append(tr);
   }
 }
 
@@ -502,13 +586,15 @@ function renderNeeds() {
     needs.append(banner);
   }
   // a stuck ticket needs a look too: the same count as the Stuck now tile (the core's one Stuck rule)
-  const n = overview.needs.length + (retry && retry.tone === 'warn' ? 1 : 0) + stuckNow;
+  // the not-recorded warning makes the counts too low: never "All good" beside it (ORCH-3487)
+  const n = overview.needs.length + (retry && retry.tone === 'warn' ? 1 : 0) + stuckNow + (overview.lost ? 1 : 0);
   const health = byId('health');
   health.className = n ? 'badge attn insights-health' : 'badge done insights-health';
   health.textContent = n ? `▲ ${n} ${n === 1 ? 'needs' : 'need'} a look` : 'All good · nothing needs a look';
 }
 
 async function lookAt(card) {
+  unfolded.add(kinds[card.kind]);
   await selectTab(kinds[card.kind]);
   const row = [...byId('rows').children].find(tr => tr.dataset.name === card.target);
   if (row) { row.scrollIntoView({block: 'center'}); row.focus(); row.setAttribute('data-motion', 'new'); }

@@ -79,6 +79,29 @@
       },
       "description": "Runs whose every step had full coverage vs runs with some partial step."
     },
+    "days": {
+      "type": "array",
+      "maxItems": 3650,
+      "items": {
+        "type": "object",
+        "required": [
+          "day",
+          "runs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "description": "Runs per UTC day of the window, every day listed (0 included), oldest first (ORCH-3487)."
+    },
     "items": {
       "type": "array",
       "items": {
@@ -633,6 +656,16 @@
             "type": "integer",
             "minimum": 0
           }
+        },
+        "first": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The first day with a lost line (ORCH-3487); only when lines > 0."
+        },
+        "last": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "The last day with a lost line (ORCH-3487); only when lines > 0."
         }
       }
     }

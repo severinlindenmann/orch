@@ -2189,6 +2189,12 @@ def test_hider_off_trace_names_the_error_type_never_its_message(proj, monkeypatc
     assert "sk-not-a-key" not in lost_notes(proj)
     day = notes[-1]["at"][:10]
     lost = record.lost_in(proj, day, day)
-    assert lost == {"lines": 1, "reasons": {"hider_off": 1}, "errors": {"Refused": 1}}
+    assert lost == {
+        "lines": 1,
+        "reasons": {"hider_off": 1},
+        "errors": {"Refused": 1},
+        "first": day,
+        "last": day,
+    }
     assert record.lost_in(proj, "2020-01-01", "2020-01-02")["lines"] == 0
     assert record.lost_in(proj, "not a day", day)["lines"] == 0
