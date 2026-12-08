@@ -92,6 +92,40 @@ def test_a_refused_use_is_no_use(monkeypatch):
     assert seen[0][-6:] == ["--ticket", "t_abcdef", "--kind", "key.use", "--limit", "500"]
 
 
+def test_older_pages_are_read_until_every_key_is_found(monkeypatch):
+    from orch import reads
+
+    pages = {
+        None: {"items": [{"at": "2026-12-08T10:00:00Z", "used": {"name": "busy"}, "data": {}}], "next": "c1"},
+        "c1": {
+            "items": [{"at": "2026-12-01T10:00:00Z", "used": {"name": "quiet"}, "data": {}}],
+            "next": "c2",
+        },
+        "c2": {
+            "items": [{"at": "2026-11-01T10:00:00Z", "used": {"name": "quiet"}, "data": {}}],
+            "next": None,
+        },
+    }
+    asked = []
+
+    def query(root, argv):
+        after = argv[argv.index("--after") + 1] if "--after" in argv else None
+        asked.append(after)
+        return pages[after]
+
+    monkeypatch.setattr(reads, "record_query", query)
+    got = keepkey.last_uses("ws", "t_abcdef", ["busy", "quiet"])
+    assert got == {"busy": "2026-12-08T10:00:00Z", "quiet": "2026-12-01T10:00:00Z"} and asked == [None, "c1"]
+
+
+def test_a_damaged_line_is_skipped(monkeypatch):
+    from orch import reads
+
+    rows = ["x", {"at": "t", "used": {"name": ["a"]}, "data": {"profile": {"b": 1}}}, {"at": 5, "used": {}}]
+    monkeypatch.setattr(reads, "record_query", lambda root, argv: {"items": rows})
+    assert keepkey.last_uses("ws", "t_abcdef", ["k"]) == {"k": None}
+
+
 def test_a_record_that_cannot_be_read_says_not_used(ws, monkeypatch):
     from orch import reads
 

@@ -931,7 +931,10 @@ def add_keys(root: Path, tickets: list[dict]) -> None:
         if names:
             t["keys"] = sorted(names)
             # ORCH-3417: when each was last handed to the ticket's helper (None = not used yet), from the record
-            t["key_uses"] = keepkey.last_uses(root, t["id"], t["keys"])
+            try:
+                t["key_uses"] = keepkey.last_uses(root, t["id"], t["keys"])
+            except Exception:  # noqa: BLE001 - the used line is extra: the row shows "Not used yet"
+                t.pop("key_uses", None)
         else:
             t.pop("keys", None)
             t.pop("key_uses", None)

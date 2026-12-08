@@ -221,8 +221,9 @@ def is_markup(name: str | None) -> bool:
 # rule. Only the first window of a file is split, like a page's scripts (a later one may start inside a
 # comment).
 STYLE_SUFFIXES = frozenset(".css .scss .less".split())
-# a declaration in front of a `{` (a missing `;` before a nested rule): a space after `:`, a custom property or
-# SCSS/LESS variable with `:`, or a secret name standing first (not after `.`, `#`, `>`, `]`, ...) before a `:`
+# a declaration in front of a `{` (a missing `;` before a nested rule): a space after `:`, a custom property
+# or SCSS/LESS variable with `:`, or a secret name standing first (not after `.`, `#`, `>`, `]`, ...) before
+# a `:`
 _DECL_IN_SELECTOR = re.compile(r":\s|(?:--|[$@])[\w-]+\s*+:")
 _BARE_NAME = re.compile(r"(?<![\w.#\]\)>+~*&:|-])([A-Za-z_][\w-]*+)\s*+:")
 
@@ -261,6 +262,10 @@ def _style_spans(text: str) -> list[tuple[int, int]]:
             while j < n and text[j] not in (c, "\n"):
                 j += 2 if text[j] == "\\" else 1
             i = j + 1
+            continue
+        if c == "{" and text[i - 1 : i] == "#":  # SCSS `#{$x}`: no rule, skip to its `}`
+            end = text.find("}", i)
+            i = n if end < 0 else end + 1
             continue
         if c == "{":
             pend.append((start, i + 1))

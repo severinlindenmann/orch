@@ -81,12 +81,17 @@ def test_keep_it_as_a_key_with_texts_on_stdin(ws, run):
 @pytest.mark.parametrize(
     "stdin",
     [b"", b"not json", b"[]", _texts(note="no title"), _texts(title=5), _texts(title="T", owner="x"),
-     _texts(title="T", note=["a"]), b"\xff\xfe"],
+     _texts(title="T", note=["a"]), b"\xff\xfe", b"[" * 100_000],
 )  # fmt: skip
 def test_bad_stdin_is_refused(ws, run, stdin):
     code, out, err = run("ticket", "new", "--texts-stdin", stdin=stdin)
     assert code == 2 and "--texts-stdin" in out + err
     assert not list((ws / ".orch" / "tickets").glob("t_*.json"))
+
+
+def test_an_empty_title_is_refused(ws, run):
+    code, out, err = run("ticket", "new", "--texts-stdin", stdin=_texts(title="  ", note="n"))
+    assert code == 2 and not list((ws / ".orch" / "tickets").glob("t_*.json"))
 
 
 def test_too_long_is_refused(ws, run):

@@ -94,6 +94,12 @@ def test_a_url_in_a_declaration_is_no_comment():
     assert not secretscan.find(text, None, strict=False, shape=True, style=True)
 
 
+def test_scss_interpolation_is_no_rule():
+    text = ".icon-#{$name}:focus{outline:none}\n.session-dock-b:focus{outline:none}"
+    assert not secretscan.find(text, None, strict=False, shape=True, style=True)
+    assert secretscan.find(text + "\n$api-token: hunter2;", None, strict=False, shape=True, style=True)
+
+
 def test_selectors_only_in_the_first_window(proj):
     """A later window of a big sheet may start inside a comment: it keeps the text rule (fail closed)."""
     line = ".session-dock-b:focus{outline:none}\n"

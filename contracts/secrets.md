@@ -196,6 +196,11 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   programs. With `--texts-stdin` a title, `--note` or `--done-when` in the arguments is refused. The ticket's Keys row
   says per key "Used <when>" or "Not used yet": the newest `key.use` of the ticket's runs for that key that was not
   refused (`keepkey.last_uses`, the record's own query). A web address that ends in `[key <name>]` is linked whole.
+- **Style sheets (ORCH-3452).** In a `.css`, `.scss` or `.less` file the selector before each `{` is read with the
+  code rule (its `.name:focus`, `[data-key=x]` are no secrets); declarations, comments and a prelude that reads like
+  a declaration (a space after `:`, a `--`/`$`/`@` name, a secret name first) keep the full text rule. Accepted: a
+  short plain word in an attribute selector (`[data-password=hunter2]`) passes like a bare word in code; a quoted or
+  random-looking value and every token pattern are still refused.
 - **The profile's program is a full path.** `profile set` looks the program of `run` up once (the fixed system
   folders and the caller's safe `PATH` entries, never the workspace or cwd) and stores its absolute path; `exec` and the
   agent rule above never search `PATH` and refuse a stored name that is not a full path.

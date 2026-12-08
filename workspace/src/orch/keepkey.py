@@ -210,7 +210,8 @@ def store(root: Path, name: str, value: str, ticket: dict, who: str) -> dict:
     return extra
 
 
-USES_LOOKED_AT = 500  # the newest key uses of a ticket looked at (record query's own most)
+USES_LOOKED_AT = 500  # key uses of a ticket per page (record query's own most)
+PAGES_LOOKED_AT = 20  # at most this many pages; a key not seen in them shows as not used yet
 
 
 def last_uses(root: Path, ticket: str, names: list[str]) -> dict[str, str | None]:
@@ -222,19 +223,25 @@ def last_uses(root: Path, ticket: str, names: list[str]) -> dict[str, str | None
     from orch import reads
 
     out: dict[str, str | None] = dict.fromkeys(names)
-    try:
-        rows = reads.record_query(
-            root,
-            ["record", "query", "--ticket", ticket, "--kind", "key.use", "--limit", str(USES_LOOKED_AT)],
-        ).get("items")
-    except Exception:  # noqa: BLE001 - shown as not used yet; Activity has every use that can be read
-        return out
-    for e in rows if isinstance(rows, list) else []:  # newest first
-        data = e.get("data") if isinstance(e.get("data"), dict) else {}
-        if data.get("refused") or not isinstance(e.get("at"), str):
-            continue
-        used = e.get("used") if isinstance(e.get("used"), dict) else {}
-        for name in {used.get("name"), data.get("profile")}:
-            if name in out and out[name] is None:
-                out[name] = e["at"]
+    after = None
+    for _ in range(PAGES_LOOKED_AT):  # newest first, page by page until every key has its newest use
+        argv = ["record", "query", "--ticket", ticket, "--kind", "key.use", "--limit", str(USES_LOOKED_AT)]
+        try:
+            page = reads.record_query(root, [*argv, *(["--after", after] if after else [])])
+        except Exception:  # noqa: BLE001 - shown as not used yet; Activity has every use that can be read
+            return out
+        rows = page.get("items") if isinstance(page, dict) else None
+        for e in rows if isinstance(rows, list) else []:
+            if not isinstance(e, dict):
+                continue
+            data = e.get("data") if isinstance(e.get("data"), dict) else {}
+            if data.get("refused") or not isinstance(e.get("at"), str):
+                continue
+            used = e.get("used") if isinstance(e.get("used"), dict) else {}
+            for name in (used.get("name"), data.get("profile")):
+                if isinstance(name, str) and name in out and out[name] is None:
+                    out[name] = e["at"]
+        after = page.get("next") if isinstance(page, dict) else None
+        if None not in out.values() or not isinstance(after, str):
+            break
     return out

@@ -675,7 +675,7 @@ def _ticket_texts_stdin() -> dict:
         raise Refused("The texts on stdin are too long.")
     try:
         data = json.loads(raw.decode("utf-8")) if raw.strip() else None
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: `[[[[...` nested too deep
         raise Refused(f"--texts-stdin reads JSON from stdin: {shape}. This was not valid JSON.") from None
     if not isinstance(data, dict) or not isinstance(data.get("title"), str):
         raise Refused(f"--texts-stdin reads JSON with a title from stdin: {shape}")
