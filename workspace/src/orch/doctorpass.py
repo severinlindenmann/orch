@@ -546,6 +546,8 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
         )
     mem["load_high"] = high
 
+    from orch.health import never_signed_in
+
     bad_logins = []  # a status command can fail once (network, a slow night): only two passes in a row count
     for it in p.logins():
         if it.get("state") in ("soon", "renew", "unreachable"):
@@ -565,12 +567,24 @@ def checks(cfg: dict, p: Probes, mem: dict) -> list[dict]:
                 )
                 continue
             conn = it.get("kind") == "connection"
-            title = f"{name} connection needs a new sign-in" if conn else f"{name} login needs renewing"
+            title = (
+                f"{name} connection needs a new sign-in"
+                if conn
+                else f"{name} is not signed in yet"
+                if never_signed_in(it)
+                else f"{name} login needs renewing"
+            )
             add(
                 f"login-{it.get('name')}",
                 title + when,
                 f"orch logins says {it.get('state')} for {name}. Every helper on it stops when it lapses. "
-                + ("A person signs in to the connection again." if conn else "A person renews the login."),
+                + (
+                    "A person signs in to the connection again."
+                    if conn
+                    else "A person signs in."
+                    if never_signed_in(it)
+                    else "A person renews the login."
+                ),
             )
     mem["logins_bad"] = bad_logins
 

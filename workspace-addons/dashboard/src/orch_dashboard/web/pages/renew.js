@@ -51,7 +51,7 @@ function renewFailed(body, actions, text, retry) {
 
 // A tool login: orch starts the tool's own sign-in, the person opens its page and signs in there.
 function renewLogin(item) {
-  const {d, actions} = dialog(`Renew the ${item.label} login`, RENEW_DIALOG);
+  const {d, actions} = dialog(window.DashHelpers?.needNever?.(item) ? `Sign in to ${item.label}` : `Renew the ${item.label} login`, RENEW_DIALOG);
   const body = h('div', {className:'stack'});
   d.append(body, actions);
   let timer = null, opened = false, ended = false, checking = false, took = false, link = '';
@@ -233,10 +233,11 @@ function renewButton(item, opts = {}) {
   }
   const kind = item.key ? 'replace' : item.renew ? 'renew' : null;
   if (!kind) return null;
-  const label = kind === 'replace' ? 'Replace' : 'Renew';
+  const first = kind === 'renew' && !!window.DashHelpers?.needNever?.(item);  // never signed in here (ORCH-3402)
+  const label = kind === 'replace' ? 'Replace' : first ? 'Sign in' : 'Renew';
   const b = button(label, (opts.quiet ? 'ghost' : 'primary') + ' sm', () => (kind === 'replace' ? renewKey : renewLogin)(item));
   b.dataset[kind] = item.name;
   if (opts.key) b.dataset.key = opts.key;
-  b.setAttribute('aria-label', kind === 'replace' ? `Replace the ${item.label}` : `Renew the ${item.label} login`);
+  b.setAttribute('aria-label', kind === 'replace' ? `Replace the ${item.label}` : first ? `Sign in to ${item.label}` : `Renew the ${item.label} login`);
   return b;
 }
