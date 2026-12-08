@@ -770,7 +770,13 @@ def test_the_file_pass_only_reads_its_own_addon_and_the_pass_never_rides_in_an_a
     assert (
         call(base + f"/addon/focus/api/tickets?orch-frame={got['file']}", headers=img)[0] == 401
     )  # files only
-    for other in ("/api/sheet?s=kampagnen", "/api/download?s=kampagnen", "/api/charts", "/api/chart/x", "/api/chartx"):
+    for other in (
+        "/api/sheet?s=kampagnen",
+        "/api/download?s=kampagnen",
+        "/api/charts",
+        "/api/chart/x",
+        "/api/chartx",
+    ):
         sep = "&" if "?" in other else "?"
         assert call(base + f"/addon/focus{other}{sep}orch-frame={got['file']}", headers=img)[0] == 401, other
     assert (
