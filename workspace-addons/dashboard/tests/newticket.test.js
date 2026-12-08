@@ -739,6 +739,12 @@ test('ORCH-1852: with a helper, Start now stays explicit with its cost said; Sav
   const off = pageSetup({prepare:false});
   assert.match(text(whatOf(off)), /^Goes to Tickets as you wrote it\. Nothing starts\./);
 });
+test('ORCH-3411: Save ticket says what one preparation costs while preparing is on, nothing when it is off', () => {
+  const on = pageSetup({settings:{...HELPER, prepare_on_save:true, prepare_cost:'about $0.50'}});
+  assert.equal(text(whatOf(on)), 'Goes to Tickets. Claude may prepare a short plan (about $0.50); no work starts.');
+  const off = pageSetup({settings:{...HELPER, prepare_on_save:false, prepare_cost:'about $0.50'}});
+  assert.doesNotMatch(text(whatOf(off)), /\$/, 'off: nothing is prepared, so no cost');
+});
 test('ORCH-1852: the text box has the focus on the page; restored text is saved as one ticket', async () => {
   const focused = [];
   const s = pageSetup();

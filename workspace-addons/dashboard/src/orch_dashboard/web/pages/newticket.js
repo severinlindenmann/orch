@@ -390,7 +390,9 @@ function ticketForm(t, {host = null} = {}) {
     sayWhat = () => {
       if (!startBtn) return;
       const who = whoName();
-      saveLine.textContent = prepares ? 'Goes to Tickets. ' + who + ' may prepare a short plan; no work starts.' : 'Goes to Tickets as you wrote it. Nothing starts.';
+      // ORCH-3411: what one preparation costs, so Save is not a hidden spend (owner 8 Dec, option A)
+      const cost = typeof state !== 'undefined' && state?.settings?.prepare_cost;
+      saveLine.textContent = prepares ? 'Goes to Tickets. ' + who + ' may prepare a short plan' + (cost ? ' (' + cost + ')' : '') + '; no work starts.' : 'Goes to Tickets as you wrote it. Nothing starts.';
       startLine.textContent = who + ' begins at once. This may cost money.';
       planLabel.children[2].textContent = who + ' waits for your OK before work begins.';
     };
