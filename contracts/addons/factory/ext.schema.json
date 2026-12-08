@@ -36,7 +36,7 @@
           "stage": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
           "stop": { "type": "boolean", "description": "true = the owner decides at the end of this stage." },
           "state": { "enum": ["todo", "doing", "waiting", "done", "skipped"] },
-          "by": { "type": "string", "pattern": "^(human|agent):[A-Za-z0-9._-]{1,64}$", "description": "Who answered the stop (agent:factory only under an autopilot grant)." }
+          "by": { "type": "string", "pattern": "^(human|agent):[A-Za-z0-9._@ -]{1,64}$", "description": "Who answered the stop (agent:factory only under an autopilot grant)." }
         }
       }
     },

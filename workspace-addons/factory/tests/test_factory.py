@@ -61,7 +61,9 @@ def test_idempotent(ws, run, proposal):
     assert len(core(ws, "ticket", "show", order)["questions"]) == 1
 
 
-@pytest.mark.parametrize("by,started", [("human:anna", True), ("agent:factory", False)])
+@pytest.mark.parametrize(
+    "by,started", [("human:anna", True), ("human:Severin Lindenmann", True), ("agent:factory", False)]
+)
 def test_start_authority(ws, run, proposal, by, started):
     order, p = setup(run, proposal)
     core(ws, "answer", order, p["question"], "Start", "--by", by)
@@ -620,3 +622,21 @@ def test_journal_that_was_cut_or_damaged_is_refused_not_overwritten(ws):
         with store.locked(), pytest.raises(Refused, match=text):
             store.journal_append({"type": "proposed", "order": "t_abc123"})
         assert store.read("journal.jsonl") == raw
+
+
+@pytest.mark.parametrize("schema", ["proposal.schema.json", "ext.schema.json"])
+def test_a_person_name_with_a_space_fits_the_schemas(schema):
+    """A relay or password sign-in name may hold spaces (ORCH-3472): the journal and the stage line take it."""
+    assert "^(human|agent):[A-Za-z0-9._@ -]{1,64}$" in (CONTRACTS / "addons/factory" / schema).read_text()
+    from orch_factory.store import validate
+
+    row = {
+        "id": "e_" + "0" * 20,
+        "at": "2026-12-08T12:00:00Z",
+        "type": "started",
+        "order": "t_abcdef",
+        "q": "q1",
+    }
+    validate({**row, "by": "human:Severin Lindenmann"}, "journal_line")
+    with pytest.raises(Refused):
+        validate({**row, "by": "human:<b>"}, "journal_line")
