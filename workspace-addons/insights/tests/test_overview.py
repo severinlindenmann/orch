@@ -535,3 +535,16 @@ def test_names_keep_their_own_casing():
     assert _name(item, {}) == "OpenAI API credit"
     assert _name({**item, "name": "github-links"}, {}) == "GitHub links"
     assert _name({**item, "name": "orch-ux-checklist"}, {}) == "Orch UX checklist"
+
+
+def test_a_bad_lost_day_falls_back_to_the_window(answer):
+    lost = {"lines": 3, "reasons": {}, "errors": {}, "first": "2026-13-01", "last": "2026-11-18"}
+    assert "in the last 30 days" in build_overview({**answer, "lost": lost})["lost"]["text"]
+    lost = {**lost, "first": "2026-11-20", "last": "2026-11-18"}  # reversed
+    assert "in the last 30 days" in build_overview({**answer, "lost": lost})["lost"]["text"]
+
+
+def test_a_name_that_starts_with_a_cased_word_keeps_it():
+    from orch_insights.overview import _name
+
+    assert _name({"kind": "skill", "name": "ios-build"}, {}) == "iOS build"

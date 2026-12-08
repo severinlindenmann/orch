@@ -139,7 +139,7 @@ def _name(item, inventory):
         return inventory["label"]
     words = item["name"].replace("-", " ").replace("_", " ").split(" ")
     name = " ".join(_WORDS.get(w.lower(), w) for w in words)
-    return name[:1].upper() + name[1:]
+    return name if words[0].lower() in _WORDS else name[:1].upper() + name[1:]  # "iOS build", not "IOS build"
 
 
 def _row(item, inventory, generated):
@@ -262,7 +262,7 @@ def lost_view(counts):
     if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
         return None
     first, last = lost.get("first"), lost.get("last")
-    if isinstance(first, str) and isinstance(last, str) and _DAY.fullmatch(first) and _DAY.fullmatch(last):
+    if _real_day(first) and _real_day(last) and first <= last:
         # ORCH-3487: name the days, so an old loss is not read as one still going on
         when = f"on {_day_name(first)}" if first == last else f"from {_day_name(first)} to {_day_name(last)}"
     else:
@@ -274,6 +274,13 @@ def lost_view(counts):
 
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _real_day(day):
+    try:
+        return isinstance(day, str) and bool(_DAY.fullmatch(day)) and bool(datetime.strptime(day, "%Y-%m-%d"))
+    except ValueError:
+        return False
 
 
 def _day_name(day):
