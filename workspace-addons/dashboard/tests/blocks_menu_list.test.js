@@ -67,7 +67,7 @@ test('a menu row: pin button, one visible action, the rest behind "…"', () => 
   const pin = pinned.cls('mrow-pin')[0];
   assert.equal(pin.dataset.native, 'app-unpin');
   assert.equal(pin.attrs['aria-pressed'], 'true');
-  assert.equal(pin.attrs['aria-label'], 'Unpin travel-budget');
+  assert.equal(pin.attrs['aria-label'], 'Pin travel-budget', 'one name; aria-pressed carries the state');
   const visible = pinned.cls('mrow-acts')[0].kids.filter(k => k.tagName === 'BUTTON');
   assert.deepEqual(visible.map(b => b.dataset.native || b.className.includes('mrow-more') && 'more'), ['app-copy', 'more']);
   const f = rows(sections(draw())[1])[0];
@@ -152,4 +152,16 @@ test('kit icons get the svg namespace before they are parsed (else they draw not
   draw();
   assert.match(parsed, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
   delete global.window.icon;
+});
+
+test('typing keeps the same search box (no lost space, letters or focus) and matches every word', () => {
+  const host = draw();
+  const box = () => host.cls('find-box')[0].kids.find(k => k.tagName === 'INPUT');
+  const input = box();
+  input.value = 'file-20 '; input.oninput();
+  assert.equal(box(), input, 'the box is not built again while typing');
+  assert.equal(input.value, 'file-20 ', 'the space stays');
+  input.value = 'file-20 note 201'; input.oninput();
+  assert.deepEqual(rows(sections(host)[0]).map(r => words(r.cls('mrow-title')[0])), ['file-201.pdf']);
+  input.value = ''; input.oninput();
 });

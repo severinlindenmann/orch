@@ -27,13 +27,13 @@ module.exports = {
     // pin the app: the pushpin on its row; after a reload it stands in Pinned with the pin pressed, then unpin it
     const pinBtn = () => page.locator('.mrow-pin[data-app-name="lunch-poll"]').first();
     await act('app.pin', () => pinBtn().click());
-    await page.getByText('Pinned. It stays on top.').first().waitFor({ timeout: 10000 });
+    await page.getByText(/^Pinned .+\. It stays on top\.$/).first().waitFor({ timeout: 10000 });
     await reload();
     await page.locator('.mrow-pin[data-app-name="lunch-poll"][aria-pressed="true"]').waitFor({ timeout: 30000 });
     must(await page.locator('.blk-menu', { hasText: 'Pinned' }).first().locator('.mrow-title', { hasText: 'lunch-poll' }).count(),
       'the pinned app is not in Pinned after a reload');
     await act('app.unpin', () => pinBtn().click());
-    await page.getByText('Unpinned.').first().waitFor({ timeout: 10000 });
+    await page.getByText(/^Unpinned .+\.$/).first().waitFor({ timeout: 10000 });
     await page.locator('.mrow-pin[data-app-name="lunch-poll"][aria-pressed="false"]').waitFor({ timeout: 15000 });
     const openSettings = async () => {
       // the last window closes after its change is shown: wait for it, then press until the new one is there

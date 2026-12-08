@@ -2592,11 +2592,13 @@ async function pinAction(control) {
   if (snapshot || control.disabled) return;
   const [, kind, verb] = PIN_NATIVE.exec(control.dataset.native);
   const args = kind === 'link' ? {id:control.dataset.linkId} : {name:control.dataset.appName};
-  control.disabled = true;
+  // the toast names what was pinned: the row's name (a pushpin), the menu's title (its Pin item), else the id
+  const name = control.closest('.mrow')?.querySelector('.mrow-title')?.textContent || control.closest('dialog')?.getAttribute('aria-label') || args.id || args.name;
+  control.disabled = true; control.setAttribute('aria-busy', 'true');
   const result = await act(kind + '.' + verb, args);
-  window.orch.toast(result.ok ? (verb === 'pin' ? 'Pinned. It stays on top.' : 'Unpinned.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+  window.orch.toast(result.ok ? (verb === 'pin' ? `Pinned ${name}. It stays on top.` : `Unpinned ${name}.`) : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
   await loadAddon(shownAddon());
-  control.disabled = false;
+  control.disabled = false; control.removeAttribute('aria-busy');
 }
 // Rebind after reconciliation: retained DOM nodes must use the current link data.
 function bindAddonControls(host) {

@@ -996,7 +996,8 @@ const OrchBlocks = (() => {
     if (!actionAttrs(b, a.action, a.label)) return null;
     const on = /unpin$/.test(String(a.action.op));
     b.textContent = ''; const i = iconNode('pinned'); if (i) b.append(i);   // the kit's pushpin; filled while pinned (CSS)
-    b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', (on ? 'Unpin ' : 'Pin ') + title); b.title = on ? 'Unpin' : 'Pin';
+    // one fixed name, aria-pressed says whether it is pinned ("Pin x, toggle button, pressed"; never "Unpin" + pressed)
+    b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', 'Pin ' + title); b.title = on ? 'Unpin' : 'Pin';
     b.dataset.fkey = keyOf(b, 'pin');
     b.addEventListener('click', () => { focusKey = b.dataset.fkey; });   // the row moves; its pin keeps the focus
     return b;
@@ -1070,7 +1071,12 @@ const OrchBlocks = (() => {
       d.close();
     }, true);   // capture: the menu closes before the button's own handler runs (it may stop the click, and its
                 // confirm window must not open on top of the still open menu)
-    d.addEventListener('close', () => { d.remove(); if (from && from.isConnected) from.focus(); }, {once: true});
+    d.addEventListener('close', () => {
+      d.remove();
+      // the list may have been drawn again while the menu was open: then the row's new "…" (same key) takes the focus
+      const to = from && from.isConnected ? from : back && [...document.querySelectorAll('[data-fkey]')].find(n => n.dataset.fkey === back);
+      if (to) to.focus();
+    }, {once: true});
     document.body.append(d);
     if (opts.bind) opts.bind(d);
     if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
@@ -1123,28 +1129,38 @@ const OrchBlocks = (() => {
   function repaint() { repaintNow(); }
   const hay = it => [it.title, it.subtitle, ...arr(it.meta), ...arr(it.chips).map(c => c && c.label), ...arr(it.detail).map(f => f && (f.value != null ? f.value : arr(f.lines).join(' ')))].map(x => String(x ?? '')).join(' ').toLowerCase();
   const matches = (it, q, tag) => (!tag || it.tag === tag) && q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay(it).includes(w));
-  function findBar(find, all) {
+  // The search box and its filter are built once per render() and stay in place while typing (no lost letters, spaces,
+  // IME input or focus); a key press draws only the lists again and updates the counts here (`update`).
+  function findBar(find) {
     const bar = el('div', 'find-bar');
     const lab = el('label', 'find-box');
     const input = el('input', 'input'); input.type = 'search'; input.placeholder = String(find.placeholder); input.setAttribute('aria-label', String(find.placeholder));
     input.value = found.q; input.dataset.fkey = 'find';
-    input.oninput = () => { found.q = input.value.trim(); focusKey = 'find'; repaint(); };
-    input.onkeydown = e => { if (e.key === 'Escape' && input.value) { e.preventDefault(); input.value = ''; found.q = ''; focusKey = 'find'; repaint(); } };
+    input.oninput = () => { found.q = input.value; repaint(); };
+    input.onkeydown = e => { if (e.key === 'Escape' && input.value) { e.preventDefault(); input.value = ''; found.q = ''; repaint(); } };
     lab.append(input); bar.append(lab);
     const filters = arr(find.filters).filter(f => f && /^[a-z]{1,12}$/.test(String(f.tag))).slice(0, 4);
+    const counts = [];
     if (filters.length) {
       const seg = el('div', 'segmented'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Show');
-      const hit = all.filter(it => matches(it, found.q, ''));
       for (const [tag, label] of [['', 'All'], ...filters.map(f => [f.tag, f.label])]) {
-        const n = tag ? hit.filter(it => it.tag === tag).length : hit.length;
-        const b = el('button', 'btn'); b.type = 'button'; b.append(el('span', '', label), el('span', 'meta', String(n)));
-        b.setAttribute('aria-pressed', String(found.tag === tag)); b.dataset.fkey = 'tag:' + tag;
-        b.onclick = () => { found.tag = tag; focusKey = 'tag:' + tag; repaint(); };
-        seg.append(b);
+        const n = el('span', 'meta', '0');
+        const b = el('button', 'btn'); b.type = 'button'; b.append(el('span', '', label), n);
+        b.dataset.fkey = 'tag:' + tag;
+        b.onclick = () => { found.tag = tag; repaint(); };
+        counts.push([tag, b, n]); seg.append(b);
       }
       bar.append(seg);
     }
-    return bar;
+    const update = all => {
+      if (input.value !== found.q) input.value = found.q;   // Clear search
+      const hit = all.filter(it => matches(it, found.q, ''));
+      for (const [tag, b, n] of counts) {
+        n.textContent = String(tag ? hit.filter(it => it.tag === tag).length : hit.length);
+        b.setAttribute('aria-pressed', String(found.tag === tag));
+      }
+    };
+    return {bar, update};
   }
 
   function refocus(root) {
@@ -1168,15 +1184,16 @@ const OrchBlocks = (() => {
       } else seq.push({block: b});
     }
     const lists = seq.filter(x => x.list), every = lists.flatMap(x => x.items);
-    if (find) frag.append(findBar(find, every));
+    frag.every = every;
     const rest = seq.filter(x => x.block).map(x => draw[x.block.type](x.block));
-    if (find && found.q) {
+    const q = found.q.trim();
+    if (find && q) {
       const pinnedFirst = it => arr(it.actions).some(a => isPin(a) && /unpin$/.test(a.action.op)) ? 0 : 1;
-      const hits = every.filter(it => matches(it, found.q, found.tag)).map((it, n) => [it, n]).sort((a, b) => pinnedFirst(a[0]) - pinnedFirst(b[0]) || a[1] - b[1]).map(x => x[0]);
+      const hits = every.filter(it => matches(it, q, found.tag)).map((it, n) => [it, n]).sort((a, b) => pinnedFirst(a[0]) - pinnedFirst(b[0]) || a[1] - b[1]).map(x => x[0]);
       if (hits.length) frag.append(menuList({title: 'Found', menu: true}, hits, true));
       else {
         const box = el('section', 'blk card blk-menu');
-        box.append(emptyState({title: `Nothing found for “${found.q}”`, text: 'Try a name, a word from the note or a ticket.'}));
+        box.append(emptyState({title: `Nothing found for “${q}”`, text: 'Try a name, a word from the note or a ticket.'}));
         const c = el('button', 'btn outline sm', 'Clear search'); c.type = 'button'; c.dataset.fkey = 'clear';
         c.onclick = () => { found.q = ''; focusKey = 'find'; repaint(); };
         box.append(c); frag.append(box);
@@ -1240,12 +1257,16 @@ const OrchBlocks = (() => {
     const find = opts.find && typeof opts.find === 'object' && typeof opts.find.placeholder === 'string' ? opts.find : null;
     if (usesMenus(blocks, find)) {   // ORCH-3484: search, menu lists, fold and sort (one live host, drawn again in place)
       const host = el('div', 'blk-menus'); host.dataset.menus = '';
-      host.append(drawMenus(blocks, find));
+      const body = el('div', 'blk-menus-body');
+      const fb = find ? findBar(find) : null;
+      const fill = () => { const f = drawMenus(blocks, find); if (fb) fb.update(f.every || []); body.replaceChildren(f); };
+      fill();
+      if (fb) host.append(fb.bar);
+      host.append(body);
       repaintNow = () => {
-        const live = (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('[data-menus]')) || host;
-        live.replaceChildren(drawMenus(blocks, find));
-        if (opts.bind) opts.bind(live);
-        refocus(live);
+        fill();
+        if (opts.bind) opts.bind(body);
+        refocus(host);
       };
       if (focusKey && typeof setTimeout === 'function') setTimeout(() => refocus(typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' ? document : null), 0);
       const root = document.createDocumentFragment(); root.append(host);

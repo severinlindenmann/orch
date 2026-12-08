@@ -327,12 +327,17 @@ def pins(root: Path) -> list[dict]:
     return out
 
 
+MAX_PINS = 200  # pins of shares that ended stay (the person unpins them); this keeps the file small
+
+
 def pin(root: Path, ident: str, on: bool = True) -> dict:
     """Pin (or unpin) a shared file by id or an app by name. Both are safe to repeat."""
     kind = _pin_kind(ident)
     rows = pins(root)
     was = any(p["kind"] == kind and p["id"] == ident for p in rows)
     if on and not was:
+        if len(rows) >= MAX_PINS:
+            raise Refused(f"{MAX_PINS} things are pinned already. Unpin one first: orch publish pins")
         rows.append({"kind": kind, "id": ident, "at": _now_iso()})
     elif not on and was:
         rows = [p for p in rows if not (p["kind"] == kind and p["id"] == ident)]

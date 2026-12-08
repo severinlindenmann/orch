@@ -3508,6 +3508,7 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
    720 px a row is two lines (name, then end and quiet line) with pin and "…" as 44 px targets. dialog.row-menu: the
    row's facts and actions beside its "…"; .is-sheet: from the bottom on a phone. Gallery: Pinned list. */
 .blk-menus{display:grid;gap:var(--s3);min-width:0;container-type:inline-size}
+.blk-menus-body{display:grid;gap:var(--s3);min-width:0}
 .find-bar{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;min-width:0}
 .find-box{position:relative;display:block;flex:1 1 320px;max-width:640px;min-width:0}
 .find-box .input{width:100%;min-height:var(--s8);padding-inline:var(--s4);font-size:16px;background:var(--surface)}
@@ -3532,7 +3533,7 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .mrow-ico{display:inline-flex;color:var(--text-faint)}
 .mrow-ico .ic{width:16px;height:16px}
 .mrow-acts{display:flex;align-items:center;justify-content:flex-end;gap:var(--s1)}
-.mrow-pin{color:var(--text-faint);opacity:.55}
+.mrow-pin{color:var(--text-faint);opacity:.8}   /* still 3:1 or more on the card: it is a control */
 .mrow-pin .ic,.mrow-more .ic{width:16px;height:16px}
 .mrow:is(:hover,:focus-within) .mrow-pin,.mrow-pin:focus-visible{opacity:1;color:var(--text)}
 .mrow-pin[aria-pressed=true]{opacity:1;color:var(--brand)}

@@ -83,6 +83,17 @@ def test_pin_unpin_and_pins_keep_the_order_and_are_safe_to_repeat(proj):
     assert [p["id"] for p in publish.pins(proj)] == ["travel-budget"]
 
 
+def test_pins_have_a_limit_and_unpin_still_works_at_it(proj, monkeypatch):
+    monkeypatch.setattr(publish, "MAX_PINS", 3)
+    for i in range(3):
+        publish.pin(proj, f"f_lim{i}")
+    with pytest.raises(Refused, match="Unpin one first"):
+        publish.pin(proj, "f_lim9")
+    assert not publish.pin(proj, "f_lim0")["changed"]  # pinned already: no refusal
+    assert publish.pin(proj, "f_lim0", on=False)["changed"]
+    assert publish.pin(proj, "f_lim9")["changed"]
+
+
 def test_pin_refuses_what_is_not_a_file_id_or_app_name(proj):
     for bad in ("", "../x", "F_ABC", "a", "x" * 41, "f_"):
         with pytest.raises(Refused):

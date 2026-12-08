@@ -49,18 +49,20 @@ module.exports = {
     await act('link.extend', () => menu.getByRole('button', { name: 'Extend' }).click());
     await page.getByText('Link extended.').first().waitFor({ timeout: 10000 });
 
-    await act('link.pin', () => page.getByRole('button', { name: 'Pin lunch-menu.txt', exact: true }).first().click());
-    await page.getByText('Pinned. It stays on top.').first().waitFor({ timeout: 10000 });
+    // the pushpin keeps one name; aria-pressed says whether it is pinned
+    const pinBtn = pressed => page.getByRole('button', { name: 'Pin lunch-menu.txt', exact: true, pressed }).first();
+    await act('link.pin', () => pinBtn(false).click());
+    await page.getByText(/^Pinned .+\. It stays on top\.$/).first().waitFor({ timeout: 10000 });
     await reload();
-    await page.getByRole('button', { name: 'Unpin lunch-menu.txt', exact: true }).first().waitFor({ timeout: 30000 });
+    await pinBtn(true).waitFor({ timeout: 30000 });
     must(await page.locator('.blk-menu', { hasText: 'Pinned' }).first().locator('.mrow-title', { hasText: 'lunch-menu.txt' }).count(),
       'the pinned file is not in Pinned after a reload:\n' + (await text()).slice(0, 600));
     await page.getByPlaceholder('Find by name, note or ticket').fill('lunch');
     await page.locator('.blk-menu', { hasText: 'Found' }).first().locator('.mrow-title', { hasText: 'lunch-menu.txt' }).waitFor({ timeout: 10000 });
     await page.getByPlaceholder('Find by name, note or ticket').fill('');
-    await act('link.unpin', () => page.getByRole('button', { name: 'Unpin lunch-menu.txt', exact: true }).first().click());
-    await page.getByText('Unpinned.').first().waitFor({ timeout: 10000 });
-    await page.getByRole('button', { name: 'Pin lunch-menu.txt', exact: true }).first().waitFor({ timeout: 15000 });
+    await act('link.unpin', () => pinBtn(true).click());
+    await page.getByText(/^Unpinned .+\.$/).first().waitFor({ timeout: 10000 });
+    await pinBtn(false).waitFor({ timeout: 15000 });
 
     await more().click();
     await menu.getByRole('button', { name: 'Stop sharing' }).click();
