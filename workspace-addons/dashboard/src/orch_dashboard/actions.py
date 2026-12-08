@@ -1684,6 +1684,24 @@ def _link(a, extend=False):
     )
 
 
+def _pin(kind, on):
+    """Pin or unpin a shared file (by id) or an app (by name) on the Publish page (ORCH-3484). Local only."""
+
+    def build(a):
+        key = "id" if kind == "link" else "name"
+        _only(a, (key,))
+        v = a.get(key)
+        if not isinstance(v, str) or not re.fullmatch(
+            r"f_[a-z0-9]+" if kind == "link" else r"[a-z0-9-]{2,40}", v
+        ):
+            raise BadRequest(
+                "That is not a shared file id." if kind == "link" else "That is not an app name."
+            )
+        return ["publish", "pin" if on else "unpin", v], [], []
+
+    return build
+
+
 def _app(verb):
     """Restart, stop or delete a published app by its name (the Publish page's app settings)."""
 
@@ -1793,6 +1811,10 @@ APP_OPS = (
 OPS = {
     "link.extend": lambda a: _link(a, True),
     "link.stop": _link,
+    "link.pin": _pin("link", True),
+    "link.unpin": _pin("link", False),
+    "app.pin": _pin("app", True),
+    "app.unpin": _pin("app", False),
     "app.restart": _app("restart"),
     "app.stop": _app("stop"),
     "app.delete": _app("delete"),
@@ -2423,6 +2445,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op in (
             "link.extend",
             "link.stop",
+            "link.pin",
+            "link.unpin",
+            "app.pin",
+            "app.unpin",
             *APP_OPS,
             "config.agent.add",
             "addon.set",

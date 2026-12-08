@@ -830,6 +830,12 @@ def test_list_follows_paging_beyond_100_files(proj, run, pub):
     assert len(out["files"]) == 130
 
 
+def rows(v, tag=None):
+    return [
+        i for b in v["blocks"] if b.get("type") == "list" for i in b["items"] if tag in (None, i.get("tag"))
+    ]
+
+
 def test_view_json_lists_files_without_any_key(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("hello report")
@@ -838,18 +844,21 @@ def test_view_json_lists_files_without_any_key(proj, run, pub):
     code, out, _ = run("publish", "view", "--json")
     v = json.loads(out)
     assert code == 0 and v["schema"] == "orch.addon-view/1" and key not in out and "#k=" not in out
-    files = next(b for b in v["blocks"] if b["type"] == "list" and b["title"] == "Shared now")
-    row = files["items"][0]
-    assert files["compact"] is True and files["meta"].startswith("1 link")
-    # one link is "it", not "them" (ORCH-2526)
-    assert files["meta"] == "1 link \u00b7 anyone with the link can open it"
+    (row,) = rows(v, "file")
+    assert all(b["compact"] is True for b in v["blocks"] if b["type"] == "list")
     assert (
         row["title"] == "a.txt" and "link" not in row
     )  # no https link: it is copied by its id, with the key kept here
     # The end is shown once (the fake has none).
-    assert row["subtitle"] == "No note" and row["meta"][-1] == "Kept until you delete it"
+    assert row["subtitle"] == "No note" and row["meta"] == ["Kept"]
     ops = [(a["label"], a["action"]["op"]) for a in row["actions"]]
-    assert ops == [("Copy link", "link.copy"), ("Extend", "link.extend"), ("Stop sharing", "link.stop")]
+    assert ops == [
+        ("Copy link", "link.copy"),
+        ("Extend", "link.extend"),
+        ("Pin", "link.pin"),
+        ("Stop sharing", "link.stop"),
+    ]
+    assert row["actions"][-1]["tone"] == "bad"
     assert re.fullmatch(r"f_[a-z0-9]+", row["actions"][0]["action"]["args"]["id"])
     assert v["header"]["button"] == {"label": "Share a file", "action": {"op": "link.share"}}
     assert v["blocks"][-1]["type"] == "footnote"
@@ -895,19 +904,22 @@ def test_view_counts_apps_and_gives_them_open(proj, run, pub, monkeypatch):
         },
     )
     v = publish.view(proj)
-    files = next(b for b in v["blocks"] if b.get("title") == "Shared now")
-    apps = next(b for b in v["blocks"] if b.get("title") == "Apps")
-    assert "meta" not in files  # the file count only counts files
+    apps = {"items": {i["title"]: i for i in rows(v, "app")}}
+    assert rows(v, "file") == [] and set(apps["items"]) == {"tracker", "old", "napper"}
     assert "ask a helper" not in v["blocks"][-1]["text"] and "portal" not in v["blocks"][-1]["text"]
     copy = {"label": "Copy link", "action": {"op": "app.copy", "args": {"name": "tracker"}}}
     settings = {"label": "Settings", "action": {"op": "app.settings", "args": {"name": "tracker"}}}
     opened = {"label": "Open", "action": {"op": "app.open", "args": {"name": "tracker"}}}
-    assert apps["items"][0]["actions"] == [copy, opened, settings]
-    assert apps["items"][0]["meta"] == ["Running", "Anyone with the link", "Kept until you delete it"]
-    assert apps["items"][0]["subtitle"].startswith("Docker app \u00b7 Published ")
-    assert [a["label"] for a in apps["items"][1]["actions"]] == ["Copy link", "Settings"]  # stopped: no Open
-    assert apps["items"][1]["meta"][1] == "People on your private network"
-    assert apps["items"][2]["meta"][0] == "Sleeping, starts on the next visit"
+    pin = {"label": "Pin", "action": {"op": "app.pin", "args": {"name": "tracker"}}}
+    tracker, old, napper = apps["items"]["tracker"], apps["items"]["old"], apps["items"]["napper"]
+    assert tracker["actions"] == [copy, opened, settings, pin]
+    assert tracker["meta"] == ["Kept"]
+    assert tracker["chips"] == [{"label": "Anyone with the link", "tone": "warn"}]
+    assert tracker["subtitle"].startswith("Running \u00b7 Docker app \u00b7 Published ")
+    # stopped: no Open
+    assert [a["label"] for a in old["actions"]] == ["Copy link", "Settings", "Pin"]
+    assert old["subtitle"].endswith("People on your private network")
+    assert napper["subtitle"].startswith("Sleeping")
     assert "token" not in json.dumps(v)  # the private link's key never enters the view
 
 
@@ -946,9 +958,9 @@ def test_view_keeps_listing_apps_when_publish_cannot_be_reached(proj, run, pub, 
     assert led["apps"][0]["name"] == "rust-test" and "status" not in led["apps"][0]
     v = publish.view(proj)
     assert v.get("notice_tone") == "warn"
-    apps = next(b for b in v["blocks"] if b.get("title") == "Apps")
-    assert apps["items"][0]["title"] == "rust-test"
-    assert apps["items"][0]["meta"][0] == "State unknown right now"
+    (app,) = rows(v, "app")
+    assert app["title"] == "rust-test"
+    assert app["subtitle"].startswith("State unknown right now")
 
 
 def test_publish_view_with_a_running_app_passes_the_view_check(tmp_path, monkeypatch):
@@ -975,15 +987,14 @@ def test_publish_view_with_a_running_app_passes_the_view_check(tmp_path, monkeyp
     (tmp_path / ".orch").mkdir()
     checked = views.check_view(json.loads(json.dumps(publish.view(tmp_path))))
     assert checked is not None
-    apps = next(b for b in checked["blocks"] if b.get("title") == "Apps")
-    assert [a["action"]["op"] for a in apps["items"][0]["actions"]] == [
+    (app_row,) = rows(checked, "app")
+    assert [a["action"]["op"] for a in app_row["actions"]] == [
         "app.copy",
         "app.open",
         "app.settings",
+        "app.pin",
     ]
-    assert (
-        next(b for b in checked["blocks"] if b.get("title") == "Shared now")["items"][0]["title"] == "a.html"
-    )
+    assert [i["title"] for i in rows(checked, "file")] == ["a.html"]
 
 
 def test_app_settings_change_without_upload_and_keep_the_link(proj, run, pub):
@@ -1456,7 +1467,7 @@ def test_publish_with_app_and_long_footnote_stays_visible(tmp_path, monkeypatch,
     footnote["text"] = "x" * length
     out = check_view(original)
     assert out is not None
-    assert any(b.get("title") == "Apps" for b in out["blocks"])
+    assert [i["title"] for i in rows(out, "app")] == ["demo-app"]
     assert out["header"] == original["header"]
     assert len(out["blocks"]) == len(original["blocks"])
     text = next(b["text"] for b in out["blocks"] if b["type"] == "footnote")

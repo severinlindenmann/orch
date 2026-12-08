@@ -142,7 +142,13 @@ def _out(args, data, text: str) -> None:
         data = history.shown_json(history.args_root(args), data)
     nextstep.remember(args, data)
     try:
-        print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+        if not args.json:
+            print(text)
+        elif isinstance(data, dict) and str(data.get("schema", "")).startswith("orch.addon-view/"):
+            # a view is read by the dashboard, which takes at most 256 KB: no indent (halves the size)
+            print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+        else:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
         sys.stdout.flush()
     except (BrokenPipeError, OSError):  # the reader is gone: nobody wants the output; end quietly (ORCH-2927)
         with contextlib.suppress(OSError, ValueError):
