@@ -191,8 +191,14 @@ def test_checks_over_all_skills_can_be_added(tmp_path, monkeypatch):
 # --- orch's own skills (this is what runs in CI) -----------------------------------------------------------
 
 
+def _installed(p: Path) -> bool:
+    """Inside a folder an install made (.venv, node_modules, any dot folder): a package's own SKILL.md, not orch's
+    (ORCH-1124: the merge queue's local check found Playwright's skill in an add-on's .venv in its copy)."""
+    return any(part.startswith(".") or part == "node_modules" for part in p.relative_to(REPO).parts)
+
+
 def shipped_skills() -> list[Path]:
-    return sorted(p.parent for base in SHIPPED for p in (REPO / base).rglob("SKILL.md"))
+    return sorted(p.parent for base in SHIPPED for p in (REPO / base).rglob("SKILL.md") if not _installed(p))
 
 
 def test_orchs_own_skills_pass_the_check():
