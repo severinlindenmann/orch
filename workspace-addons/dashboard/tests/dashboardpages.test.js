@@ -533,8 +533,8 @@ test('phone and zoom layout: nothing pushes the page sideways or hides a menu it
   assert.match(phoneBlock, /\.shell>\.sidebar\[data-open=true\]\{padding-bottom:calc\(var\(--touch\)/);
   assert.match(source, /addEventListener\('hashchange', async (?:\(\)|event) => \{\n  if \(document\.querySelector\('\.sidebar'\)\?\.dataset\.open === 'true'\) setMenu\(false\);/);
   assert.match(source, /closest\?\.\('#tabbar a'\)\) setMenu\(false\)/);
-  // the icon rail scrolls its list only when it does not fit above the foot
-  assert.match(kit, /\.sidebar:has\(\.nav-label\) \.sidebar-scroll\.cramped\{overflow-x:hidden;overflow-y:auto\}/);
+  // the icon rail (closed menu or beside Focus) scrolls its list only when it does not fit above the foot
+  assert.match(kit, /\.shell:is\(\[data-side=rail\],\[data-live-rail\]\) \.sidebar-scroll\.cramped\{overflow-x:hidden;overflow-y:auto\}/);
   assert.match(source, /classList\.toggle\('cramped', sideScroll\.scrollHeight > sideScroll\.clientHeight \+ 1\)/);
   // a long menu on a short screen (12 items at 900 px high, report r-1118-0908-t_oxw444-2): soft edges show it scrolls, the foot gets lower rows
   assert.match(kit, /\.sidebar-scroll\{background:linear-gradient\(var\(--sidebar\) 30%,transparent\) top\/100% 24px no-repeat local/);
