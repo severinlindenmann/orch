@@ -505,37 +505,19 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 /* Breakpoints: rail (new markup only, it has .nav-label) 721-1279 (a phone opens the full menu with words, ORCH-73), 16 px gutter < 900, single column < 600. */
 @media(min-width:1600px){:root{--page-gutter:32px;--panel-width:320px}}
 @media(min-width:721px) and (max-width:1279px){
-.shell:has(.nav-label){--sidebar-width:64px}
-.sidebar:has(.nav-label){padding:16px 8px}
-.sidebar:has(.nav-label) .brand{padding:0 12px}
-.sidebar:has(.nav-label) :is(.brand-word,.ws-text,.ws-chev,.nav-label,.saved-views,.eyebrow,.nav-row-menu){display:none}
-.sidebar:has(.nav-label) .side-head{flex-direction:column;gap:12px}
-.sidebar:has(.nav-label) .ws-switch{padding:8px;justify-content:center}
-.sidebar:has(.nav-label) .nav-item{justify-content:center;padding:8px}
-.sidebar:has(.nav-label) .nav-item .count{position:absolute;top:0;right:0;min-width:16px;min-height:16px;height:16px;padding:0 4px}
-.sidebar:has(.nav-label) .nav-group{position:relative}
-.sidebar:has(.nav-label) .nav-group>summary:after{display:none}
-.sidebar:has(.nav-label) .side-foot{gap:8px}
-.sidebar:has(.nav-label) .side-foot.person-row{flex-direction:column;align-items:stretch;flex-wrap:nowrap}
-/* the person switch keeps only its letter; "Signed in" (the usual case) goes, any other state is a dot with its words on hover;
-   its menu opens beside the rail, so the narrow rail never scrolls sideways (ORCH-1636, ORCH-1638) */
-.sidebar:has(.nav-label) .person-menu>summary>:not(.avatar),.sidebar:has(.nav-label) .session-state[data-state=signed-in],.sidebar:has(.nav-label) .session-state>:not(.chip),.sidebar:has(.nav-label) .session-state:after{display:none}
-.sidebar:has(.nav-label) .session-state{justify-content:center}
-.sidebar:has(.nav-label) .session-state .chip{width:12px;height:12px;padding:0;font-size:0;overflow:hidden}
-.sidebar:has(.nav-label) .person-menu>.menu-pop{position:fixed;top:auto;bottom:16px;left:calc(var(--sidebar-width) + 8px);right:auto;width:216px}
-.sidebar:has(.nav-label) .side-foot .side-settings{flex-direction:column}
-.sidebar:has(.nav-label) .side-foot .side-settings .nav-item.nav-icon-only{width:100%}
-.sidebar:has(.nav-label) .side-foot .side-settings{flex-direction:column}
-.sidebar:has(.nav-label) .side-foot .side-settings .nav-item.nav-icon-only{width:100%}
-.sidebar:has(.nav-label) .workspace .menu{left:48px;top:0}
-.sidebar:has(.nav-label) .sidebar-scroll{overflow:visible}
-/* a short screen (150% zoom): when the list does not fit above the foot it scrolls instead of running under it; the
-   page sets .cramped only then, so the hover labels still stick out wherever it fits (report r-1117-1256-ws-2) */
-.sidebar:has(.nav-label) .sidebar-scroll.cramped{overflow-x:hidden;overflow-y:auto}
-.sidebar:has(.nav-label) .nav-item:focus-visible:after,.sidebar:has(.nav-label) .nav-item:hover:after{content:attr(aria-label);position:absolute;left:52px;top:0;padding:8px 12px;background:var(--surface-3);border:1px solid var(--border-strong);border-radius:8px;white-space:nowrap;z-index:80;font-size:12px;color:var(--text)}
-.sidebar:has(.nav-label) .nav-group[open]>.saved-views{display:grid;position:absolute;left:48px;top:0;margin:0;padding:8px;width:192px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:8px;box-shadow:var(--lift-shadow);z-index:70}
-.sidebar:has(.nav-label) .saved-views .nav-item{justify-content:flex-start}
-.sidebar:has(.nav-label) .saved-views .nav-item:after{display:none}
+/* Never icons only (owner picked draft C, ORCH-3495): from 721 to 1279 px the menu keeps every name in a narrower,
+   denser column; only the Close menu button (from 1280 px) or the Focus panel fold it to the icon rail. */
+.shell:has(.nav-label){--sidebar-width:192px}
+.sidebar:has(.nav-label){padding:12px 8px;gap:12px}
+.sidebar:has(.nav-label) .side-toggle{display:none}
+.sidebar:has(.nav-label) nav{gap:2px}
+.sidebar:has(.nav-label) .sidebar-scroll{gap:8px}
+.sidebar:has(.nav-label) .nav-item{min-height:32px;padding:6px 8px;gap:10px;font-size:13px;line-height:18px}
+@media(pointer:coarse){.sidebar:has(.nav-label) .nav-item{min-height:var(--touch)}}
+.sidebar:has(.nav-label) .nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sidebar:has(.nav-label) .ws-switch{padding:8px;gap:10px}
+.sidebar:has(.nav-label) .ws-text strong{display:block;font-size:13px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sidebar:has(.nav-label) .ws-text .meta{display:none}
 .columns{--panel-width:256px;gap:16px}
 }
 /* The menu closed with its button (ORCH-1184): from 1280 px the same icon rail as 721-1279, until it is opened again. */
@@ -740,11 +722,11 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
    dark strip on the right of every page (bug hunt 17 Nov). */
 @media(min-width:721px){html{scrollbar-gutter:stable}}
 /* The icon rail shows only the logo and the workspace badge: the workspace text hides with more weight than the switcher's
-   own .workspace.ws-switch .ws-text rule (widgets.css, later), or "Workspace" stacks letter by letter in the tile (ORCH-3480). */
-/* Only at the icon rail's width: unscoped it hid the workspace name in the wide menu and on the phone too (ORCH-3495). */
-@media(min-width:721px) and (max-width:1279px){.sidebar:has(.nav-label) .workspace.ws-switch :is(.ws-text,.ws-chev){display:none}}
+   own .workspace.ws-switch .ws-text rule (widgets.css, later), or "Workspace" stacks letter by letter in the tile (ORCH-3480).
+   Only in the rail (from 1280 px, closed or beside Focus): 721-1279 px keeps the names since ORCH-3495. */
 @media(min-width:1280px){.shell:is([data-side=rail],[data-live-rail]) .workspace.ws-switch :is(.ws-text,.ws-chev){display:none}}
-/* No scrollbars on the dashboard (owner 8 Dec, ORCH-3480): everything still scrolls by wheel, touch and keys. */
+/* No scrollbars on the dashboard (owner 8 Dec, ORCH-3480): everything still scrolls by wheel, touch and keys. What is
+   below the edge is said instead (UI.moreBelow, owner picked draft C, ORCH-3495). */
 *{scrollbar-width:none!important}
 *::-webkit-scrollbar{display:none}
 /* A table's owner column never wraps a name ("Be/n", "Marie-/Louise"). */
@@ -834,3 +816,17 @@ a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px
 .compact-list .card-row{min-height:36px;padding:2px 12px;flex-wrap:nowrap}
 .compact-list .card-row>.grow{min-width:0}
 .compact-list .chip{flex:none;white-space:nowrap}
+
+/* More below (UI.moreBelow, owner picked draft C, ORCH-3495): with no scrollbars, a list that goes on below its edge says
+   how many and which: "3 more below · Usage, Skills". In the menu it is its own row under the list, so it never covers a
+   row; on the page a pill at the bottom while the page sits at its top, gone once it moves down or is at its end. */
+.more-below{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:4px 8px;border:0;border-top:1px solid var(--border);border-radius:0;background:none;color:var(--text-muted);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer;flex:none}
+.more-below:hover{color:var(--text)}
+.more-below[hidden]{display:none}
+.more-below .chev{width:14px;height:14px;-webkit-mask-size:14px;mask-size:14px}
+.more-below>span:not(.chev){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more-below>strong{flex:none;font-weight:500}
+.more-below.more-page{position:fixed;left:calc(var(--sidebar-width) + (100% - var(--sidebar-width)) / 2);bottom:16px;transform:translateX(-50%);z-index:15;width:auto;min-height:32px;padding:6px 12px;border:1px solid var(--border-strong);border-radius:99px;background:var(--surface-3);color:var(--text);box-shadow:var(--lift-shadow);font-size:13px;line-height:18px;transition:opacity var(--dur-base) var(--ease-move)}
+.more-below.more-page:hover{border-color:var(--text-muted)}
+@media(max-width:720px){.more-below.more-page{left:50%;bottom:calc(var(--touch) + var(--s5) + env(safe-area-inset-bottom))}}
+@media(min-width:1280px){.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page){justify-content:center}.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page)>:not(.chev){display:none}}

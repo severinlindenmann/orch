@@ -326,3 +326,128 @@ def test_the_safety_refresh_comes_less_often_after_a_costly_build(ws, monkeypatc
         assert len(kicks) == 3
     finally:
         cache.close()
+
+
+def _new_ticket(ws, tid, title):
+    src = json.loads((ws / ".orch" / "tickets" / "t_7k3f9q.json").read_text())
+    src.update(id=tid, title=title)
+    (ws / ".orch" / "tickets" / f"{tid}.json").write_text(json.dumps(src))
+
+
+def _titles(state):
+    return {t.get("title") for t in state["tickets"]}
+
+
+def test_first_request_after_the_warm_build_holds_a_ticket_made_since(ws, counted):
+    """ORCH-3504 (Windows walk R75): `orch init --recommended` started the dashboard, its warm build ran before the
+    first ticket existed, and the first page request got that old copy (No tickets yet for 3-5 s). The first
+    request waits for one build when the files changed since the warm copy."""
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)  # the start's warm build (server.warm)
+        _new_ticket(ws, "t_madelater1", "Made after init")
+        state, _age = cache.get()
+        assert "Made after init" in _titles(state)
+        n = len(counted)
+        cache.get()  # a second request at once: served from the copy, no build waited for
+        assert len(counted) == n
+    finally:
+        revisions.close()
+        cache.close()
+
+
+def test_first_request_after_a_rest_holds_a_ticket_made_while_it_rested(ws, monkeypatch):
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get()
+        cache.requested -= events.ATTENTION + 1  # nobody asked for longer than the watcher's attention
+        _new_ticket(ws, "t_madelater2", "Made while it rested")
+        state, _age = cache.get()
+        assert "Made while it rested" in _titles(state)
+    finally:
+        revisions.close()
+        cache.close()
+
+
+def test_first_request_after_a_rest_with_nothing_changed_waits_for_no_build(ws, counted):
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)
+        n = len(counted)
+        cache.get()
+        assert len(counted) == n
+    finally:
+        revisions.close()
+        cache.close()
+
+
+def test_a_slow_build_after_a_rest_is_waited_for_at_most_rest_wait(ws, monkeypatch):
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)
+        real = state_cache.load_state
+        monkeypatch.setattr(state_cache, "load_state", lambda *a, **kw: (time.sleep(2), real(*a, **kw))[1])
+        monkeypatch.setattr(state_cache, "REST_WAIT", 0.2)
+        _new_ticket(ws, "t_madelater3", "Slow")
+        began = time.monotonic()
+        state, _age = cache.get()
+        assert time.monotonic() - began < 1.5, "the old copy after REST_WAIT, not the whole build"
+        assert "Slow" not in _titles(state)
+    finally:
+        revisions.close()
+        cache.close()
+
+
+def test_both_requests_of_a_loading_page_after_a_rest_hold_the_new_ticket(ws):
+    """A page asks twice as it loads: the second request, a moment after the first, waits for the same build."""
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)
+        _new_ticket(ws, "t_madelater4", "Asked twice")
+        got = []
+        threads = [threading.Thread(target=lambda: got.append(cache.get()[0])) for _ in range(2)]
+        for t in threads:
+            t.start()
+            time.sleep(0.01)
+        for t in threads:
+            t.join(10)
+        assert len(got) == 2 and all("Asked twice" in _titles(s) for s in got)
+    finally:
+        revisions.close()
+        cache.close()
+
+
+def test_a_failed_build_after_a_rest_does_not_hold_the_request(ws, monkeypatch):
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)
+
+        def broken(*a, **kw):
+            raise RuntimeError("build broke")
+
+        monkeypatch.setattr(state_cache, "load_state", broken)
+        _new_ticket(ws, "t_madelater5", "Broken build")
+        began = time.monotonic()
+        cache.get()  # the old copy, as soon as the build failed
+        assert time.monotonic() - began < 5
+    finally:
+        revisions.close()
+        cache.close()
