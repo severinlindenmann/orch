@@ -28,6 +28,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS msg_to ON messages(to_addr, acked_at);
         CREATE INDEX IF NOT EXISTS msg_reply ON messages(reply_to);
         CREATE INDEX IF NOT EXISTS msg_blob ON messages(blob_id);
+        CREATE INDEX IF NOT EXISTS msg_stored ON messages(stored_at);
         DROP INDEX IF EXISTS msg_text_to;
         DROP INDEX IF EXISTS msg_text_from;
         CREATE INDEX IF NOT EXISTS msg_type_to_from ON messages(type, to_addr, from_addr, seq);
