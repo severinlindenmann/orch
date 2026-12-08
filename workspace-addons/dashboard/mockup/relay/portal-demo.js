@@ -4,7 +4,7 @@
  if(options.has('peer'))document.querySelector('meta[name="publish-admin-url"]').content=new URL('../publish/portal.html',location.href).href;
  const stamp='2026-11-28T12:00:00Z';
  const state={
-  workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33'},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[]}],
+  workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33',dashboard_url:'https://marketing.example.com'},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[]}],
   phones:[{id:'ph_demo',name:'Demo phone',kind:'phone',paired:true,online:true,workspaces:['ws_demo_a'],last_seen:stamp,last_contact:stamp,days_left:7,idle_warning:false,orch_version:'iOS 1.4 (212)',person:'rp_anna'}],
   // People who sign in to workspaces with the relay (ORCH-3033, contracts/relay-signin.md)
   people:[{id:'rp_anna',name:'Anna',email:'anna@example.com',created:stamp,set_up:true,workspaces:{ws_demo_a:'owner',ws_demo_b:'member'},links:[],phones:['ph_demo']},{id:'rp_ben',name:'Ben',email:null,created:stamp,set_up:false,workspaces:{ws_demo_a:'member'},links:[],phones:[]}],
@@ -34,6 +34,9 @@
   state.voice={deepgram:{set:true,last4:'4f2a'},tts_enabled:true};
  };
  if(options.has('tools'))state.seedTools();
+ // ?many: 48 workspaces for the Workspaces table's filters and pages (ORCH-3439, layout A of ORCH-3440).
+ if(options.has('many'))state.workspaces.push(...Array.from({length:46},(_,i)=>{const t=['Sales','Support','Finance','Research'][i%4],n=['Backend','Reports','Pricing','Website','Payroll','Newsletter'][i%6];
+  return {...state.workspaces[0],id:'ws_many_'+i,name:t+' · '+n+' '+(1+Math.floor(i/12)),group:i%3?'g_work':'g_private',online:i%5!==2,last_seen:stamp,unread:i%7===3?i:0,orch_version:'33',phone_outdated:i%9===4,dashboard_url:i%4===1?null:'https://ws'+i+'.example.com'}}));
  if(options.has('pending'))state.workspaces[0].pending={description:'Campaigns and customer reports',tags:['team'],rev:1};
  window.portalDemo=state;
  window.fetch=async(url,options={})=>{

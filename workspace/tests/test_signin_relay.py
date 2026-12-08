@@ -438,6 +438,25 @@ def test_unreachable_relay_at_start_says_so(tws):
         signin_relay.start(tws, ORIGIN)
 
 
+def test_an_address_the_relay_refuses_points_to_the_workspaces_tab(tws, monkeypatch):
+    # ORCH-3439: the person learns where the admin sets it (Workspaces tab) and which address to set.
+    f = fake(tws)
+    real = f.call_json
+
+    def refuse(method, url, *a, **k):
+        if url.endswith("/v1/signin/flows"):
+            err = Refused("no_address")
+            err.status = 409
+            raise err
+        return real(method, url, *a, **k)
+
+    monkeypatch.setattr(net, "call_json", refuse)
+    with pytest.raises(Refused) as got:
+        signin_relay.start(tws, ORIGIN)
+    msg = str(got.value)
+    assert "open Workspaces on the relay admin page" in msg and "Dashboard address to " + ORIGIN in msg
+
+
 def test_turning_on_is_refused_under_an_agent_tool(tws, monkeypatch):
     from orch import pagelaunch, tickets
 
