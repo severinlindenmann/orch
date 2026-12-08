@@ -513,6 +513,7 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 .sidebar:has(.nav-label) nav{gap:2px}
 .sidebar:has(.nav-label) .sidebar-scroll{gap:8px}
 .sidebar:has(.nav-label) .nav-item{min-height:32px;padding:6px 8px;gap:10px;font-size:13px;line-height:18px}
+@media(pointer:coarse){.sidebar:has(.nav-label) .nav-item{min-height:var(--touch)}}
 .sidebar:has(.nav-label) .nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sidebar:has(.nav-label) .ws-switch{padding:8px;gap:10px}
 .sidebar:has(.nav-label) .ws-text strong{display:block;font-size:13px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -818,15 +819,14 @@ a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px
 
 /* More below (UI.moreBelow, owner picked draft C, ORCH-3495): with no scrollbars, a list that goes on below its edge says
    how many and which: "3 more below · Usage, Skills". In the menu it is its own row under the list, so it never covers a
-   row; on the page a pill at the bottom while nothing is scrolled yet, gone once the page moves or is at its end. */
+   row; on the page a pill at the bottom while the page sits at its top, gone once it moves down or is at its end. */
 .more-below{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:4px 8px;border:0;border-top:1px solid var(--border);border-radius:0;background:none;color:var(--text-muted);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer;flex:none}
 .more-below:hover{color:var(--text)}
 .more-below[hidden]{display:none}
 .more-below .chev{width:14px;height:14px;-webkit-mask-size:14px;mask-size:14px}
 .more-below>span:not(.chev){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .more-below>strong{flex:none;font-weight:500}
-.more-below.more-page{position:fixed;left:calc(var(--sidebar-width) + (100vw - var(--sidebar-width)) / 2);bottom:16px;transform:translateX(-50%);z-index:15;width:auto;min-height:32px;padding:6px 12px;border:1px solid var(--border-strong);border-radius:99px;background:var(--surface-3);color:var(--text);box-shadow:var(--lift-shadow);font-size:13px;line-height:18px;transition:opacity var(--dur-base) var(--ease-move)}
+.more-below.more-page{position:fixed;left:calc(var(--sidebar-width) + (100% - var(--sidebar-width)) / 2);bottom:16px;transform:translateX(-50%);z-index:15;width:auto;min-height:32px;padding:6px 12px;border:1px solid var(--border-strong);border-radius:99px;background:var(--surface-3);color:var(--text);box-shadow:var(--lift-shadow);font-size:13px;line-height:18px;transition:opacity var(--dur-base) var(--ease-move)}
 .more-below.more-page:hover{border-color:var(--text-muted)}
 @media(max-width:720px){.more-below.more-page{left:50%;bottom:calc(var(--touch) + var(--s5) + env(safe-area-inset-bottom))}}
-.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page){justify-content:center}
-.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page)>:not(.chev){display:none}
+@media(min-width:1280px){.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page){justify-content:center}.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page)>:not(.chev){display:none}}
