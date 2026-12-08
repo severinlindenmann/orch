@@ -630,7 +630,13 @@ def test_a_person_name_with_a_space_fits_the_schemas(schema):
     assert "^(human|agent):[A-Za-z0-9._@ -]{1,64}$" in (CONTRACTS / "addons/factory" / schema).read_text()
     from orch_factory.store import validate
 
-    row = {"id": "e_" + "0" * 20, "at": "2026-12-08T12:00:00Z", "type": "started", "order": "t_abcdef", "q": "q1"}
+    row = {
+        "id": "e_" + "0" * 20,
+        "at": "2026-12-08T12:00:00Z",
+        "type": "started",
+        "order": "t_abcdef",
+        "q": "q1",
+    }
     validate({**row, "by": "human:Severin Lindenmann"}, "journal_line")
     with pytest.raises(Refused):
         validate({**row, "by": "human:<b>"}, "journal_line")
