@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import apikey, computer, gateway, routing, share, spread, store, switching, when
+from . import apikey, batch, computer, gateway, routing, share, spread, store, switching, when
 from .store import PERIOD_WORDS
 
 HISTORY_DAYS = 30
@@ -413,6 +413,8 @@ def build(data: dict, root: Path) -> dict:
         # one money limit over every account of a provider (one row per provider with a money account)
         "together": _together(data, accounts),
         "providers": [{"id": p, "label": store.provider_words(p)} for p in store.PROVIDERS],
+        # ORCH-83: the page's one Save of every change, the item and the revision it must match
+        "rules_save": {"item": batch.item(), "revision": batch.revision(root)},
         # adding a model gateway (ORCH-2795): the dashboard's Save item and the revision it must match
         "gateway_new": {"item": gateway.item(None), "revision": gateway.revision(root)},
         # adding an API credit with its own key (ORCH-2747): the providers a helper tool here can start on

@@ -210,3 +210,12 @@ def test_addon_texts_are_word_checked():
     for rel, p in manifest_files():  # also "remote" (the Sync page says another computer or your own storage)
         for m in MANIFEST_TEXT.finditer(p.read_text(errors="ignore")):
             assert not re.search(r"\bremote\b", m.group(1), re.I), f"{rel}: 'remote' in add-on text"
+
+
+def test_ready_status_is_to_do_in_the_cli_and_the_table():
+    """ORCH-3407: one word for one thing: the dashboard and the CLI both say To do for `ready`."""
+    # brand tests run without the orch package installed: read the word from the source
+    source = (ROOT / "workspace" / "src" / "orch" / "tickets.py").read_text(encoding="utf-8")
+    assert '"ready": "To do",' in source and '"ready": "Ready"' not in source
+    table = (ROOT / "docs" / "wording.md").read_text(encoding="utf-8")
+    assert re.search(r"\| status of a ticket[^|]*\| To do [^|]*\| `ready`", table)

@@ -11,6 +11,7 @@ import contextlib
 import contextvars
 import getpass
 import json
+import math
 import os
 import re
 import shutil
@@ -335,9 +336,12 @@ def _ticket_new(a):
             "epic",
             "steps",
             "human_review",
+            "keep_key",
         ),
     )
     flags = [f"--parent={_tid(a['parent'])}"] if a.get("parent") else []
+    if "keep_key" in a:  # ORCH-3022: Keep it as a key and save; the core finds the value and checks the name
+        flags.append(f"--keep-key={_key_name(a['keep_key'])}")
     # ORCH-424: the Human review needed box; sent only when the person changed it from the workspace default
     if "human_review" in a:
         if not isinstance(a["human_review"], bool):
@@ -362,6 +366,27 @@ def _ticket_new(a):
                 raise BadRequest("The due day must look like 2026-11-30 or 2026-11-30 18:30.")
             flags.append(f"--{k.replace('_', '-')}={v}")
     return ["ticket", "new"], flags, [_text(a.get("title"), "title")]
+
+
+KEY_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")  # keystore.PROFILE_RE: the name of a key kept for a ticket
+
+
+def _key_name(v) -> str:
+    if not isinstance(v, str) or not KEY_NAME.fullmatch(v):
+        raise BadRequest(
+            "A key name has lower-case letters, digits and dashes (at most 32), such as shop-hook."
+        )
+    return v
+
+
+def _ticket_key(a):
+    """Remove on the ticket's Keys row (ORCH-3022): the key is no longer kept for this ticket (the core's lowering,
+    `orch secret profile ticket-remove`); `keep: true` is its Undo, kept for the ticket again (a person only)."""
+    _only(a, ("ticket", "name", "keep"))
+    if a.get("keep") not in (None, True, False):
+        raise BadRequest("keep is true or false.")
+    action = "ticket-add" if a.get("keep") is True else "ticket-remove"
+    return ["secret", "profile", action, _key_name(a.get("name")), _tid(a.get("ticket"))], [], []
 
 
 def attachments(op, args) -> list[tuple[str, bytes]]:
@@ -1790,6 +1815,7 @@ OPS = {
     **LOOK_OPS,
     "ref.add": _ref_add,
     "ref.rm": _ref_rm,
+    "ticket.key": _ticket_key,
     "workflow.set": _workflow_set,
     "reviewer.set": _reviewer_set,
     "reviewer.kinds": _reviewer_kinds,
@@ -2253,6 +2279,11 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return 200, "", None
     if orch_bin == SELF and turns_review_off(op, args) and not session:  # ORCH-424: only the signed-in person
         raise NeedsPerson(SIGNIN)
+    if op == "ticket.new" and isinstance(args, dict) and "keep_key" in args:
+        if not session:  # storing a key is the signed-in person's click, never an add-on page's
+            raise NeedsPerson(SIGNIN)
+        if "steps" in args:
+            raise BadRequest("Keep it as a key works for one ticket at a time. Save the parts without it.")
     if op == "ticket.new" and isinstance(args, dict) and "steps" in args:
         return epic_new(root, orch_bin, args, session)
     argv = build_argv(op, args, root)
@@ -2396,10 +2427,44 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if op == "review.answer":  # JSON the page reads: the code decides what it says (changed = look again)
         return 422, review_error(out, r.stderr, r.returncode), None
     msg = out.get("error") if isinstance(out, dict) else None
+    if op == "ticket.new" and isinstance(out, dict) and out.get("code") == "secret_in_ticket":
+        return secret_refusal(out)
     if not msg:
         msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
     conflict = isinstance(out, dict) and "revision" in out and "changed_by" in out
+    if op == "run.start" and isinstance(out, dict) and (held := held_answer(out.get("held"))):
+        return 422, str(msg)[:500], {"held": held}  # ORCH-3412: the page offers Take over
     return (409 if conflict else 422), str(msg)[:500], out if conflict else None
+
+
+def secret_refusal(out: dict) -> tuple[int, str, dict | None]:
+    """A new ticket refused for a password or token (ORCH-3022): the core's short refusal without the terminal
+    words, and the key name Keep it as a key offers when the one value can be kept (the page reads it from the
+    X-Orch-Keep-Key header). Never the value: the core's answer holds none."""
+    plain = str(out.get("plain") or out.get("error") or "That did not work.")
+    name = out.get("keep_name")
+    if not (isinstance(name, str) and KEY_NAME.fullmatch(name)):
+        return 422, plain[:500], None
+    return 422, plain.removesuffix(" Remove it and try again.")[:500], {"keep_key": name}
+
+
+def held_answer(h) -> dict | None:
+    """ORCH-3412: the few plain facts of a start refused because another session holds the ticket (core
+    holders.held), cleaned for the page: who, last write (unix seconds), minutes quiet, quiet or not."""
+    if not isinstance(h, dict):
+        return None
+    try:
+        at, mins = float(h.get("at") or 0), int(h.get("quiet_minutes") or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(at):
+        return None
+    return {
+        "by": str(h.get("by") or "")[:60],
+        "at": at,
+        "quiet_minutes": max(0, mins),
+        "quiet": h.get("quiet") is True,
+    }
 
 
 # Add-on verbs that only read (ORCH-413). The page reads them with GET /api/addon-read under the same rights as

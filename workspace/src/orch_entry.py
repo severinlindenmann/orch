@@ -238,6 +238,8 @@ def main():
     if argv[:1] == ["work-check"] and "--hook" in argv:  # a tool's reminder hook: silent, never an error
         return 0
     sys.stderr.write("orch is still updating, try again in a moment.\\n")
+    if "--json" in argv:  # a script parses stdout: an error object, never plain text (ORCH-3398)
+        sys.stdout.write('{"error": "orch is still updating, try again in a moment.", "updating": true}\\n')
     return 3
 """
 
@@ -251,7 +253,7 @@ def stand_in_source() -> str:
     return head + inspect.getsource(is_record_hook) + STAND_IN_MAIN
 
 
-STAND_IN_TAG = "orch_entry stand-in v3; no package owns it"
+STAND_IN_TAG = "orch_entry stand-in v4; no package owns it"
 STAND_IN_PTH = "zz-orch-stand-in.pth"
 
 
@@ -280,6 +282,44 @@ def ensure_stand_in() -> None:
         pass
 
 
+# How long a command waits for an update to end before it says "still updating" (ORCH-3398). The package swap
+# itself takes seconds; the download happens before the marker is taken. ORCH_UPDATE_WAIT sets it (0 = none).
+WAIT_S = 90.0
+
+
+def wait_limit() -> float:
+    try:
+        return max(0.0, min(float(os.environ.get("ORCH_UPDATE_WAIT", WAIT_S)), 600.0))
+    except ValueError:
+        return WAIT_S
+
+
+def wait_out(homes: list[Path], limit: float, tell: bool) -> bool:
+    """True once no update holds a marker, polling for at most `limit` seconds. `tell`: one stderr line that
+    it waits (only when a person sees stderr, so a script's output stays as it was)."""
+    deadline = time.monotonic() + limit
+    told = False
+    while any(updating(home) for home in homes):
+        if time.monotonic() >= deadline:
+            return False
+        if tell and not told:
+            print(f"orch is updating, waiting up to {int(limit)} s ...", file=sys.stderr)
+            told = True
+        time.sleep(0.25)
+    return True
+
+
+def refuse_updating(argv: list[str], text: str) -> int:
+    """The answer while orch updates: the words on stderr and, with --json, an error object on stdout (the
+    shape orch.cli prints for a refusal), so a script never reads plain text where it parses JSON."""
+    print(text, file=sys.stderr)
+    if "--json" in argv:
+        import json
+
+        print(json.dumps({"error": text, "updating": True}, ensure_ascii=False))
+    return 3
+
+
 def main():
     ensure_stand_in()
     argv = sys.argv[1:]
@@ -289,8 +329,11 @@ def main():
     if any(updating(home) for home in homes):
         if is_work_check_hook(argv):
             return 0
-        print(still_updating(homes), file=sys.stderr)
-        return 3
+        # a tool's hook never waits (the tool call would hang); everything else waits out the short swap
+        limit = 0.0 if "--hook" in argv else wait_limit()
+        tell = "--json" not in argv and sys.stderr.isatty()
+        if not wait_out(homes, limit, tell):
+            return refuse_updating(argv, still_updating(homes))
     from orch.cli import main as cli_main
 
     return cli_main()

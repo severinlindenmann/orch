@@ -90,6 +90,70 @@ def test_update_carries_the_record_over(tmp_path, monkeypatch):
     assert home_mod.read_install_record() == "dev"
 
 
+def test_download_runs_before_the_update_marker(tmp_path, monkeypatch):
+    """ORCH-3398: the long uv download fills the cache before the marker is taken; the reinstall under the
+    marker gets the same arguments (then only a revalidation)."""
+    import orch_entry
+
+    env = _prefix(tmp_path, monkeypatch, kind="normal")
+    (env / "bin").mkdir()
+    seen = []
+    monkeypatch.setattr(addons, "_tool_args", lambda entries: ["tool", "install", "x"])
+    monkeypatch.setattr(
+        addons,
+        "_warm_uv_cache",
+        lambda args, plan: seen.append(("warm", args, orch_entry.updating(addons.home()))),
+    )
+    monkeypatch.setattr(
+        addons, "run_uv", lambda args: seen.append(("uv", args, orch_entry.updating(addons.home())))
+    )
+    addons._install_tool([])
+    assert seen == [("warm", ["tool", "install", "x"], False), ("uv", ["tool", "install", "x"], True)]
+
+
+def test_a_running_update_refuses_before_the_download(tmp_path, monkeypatch):
+    import orch_entry
+
+    _prefix(tmp_path, monkeypatch, kind="normal")
+    addons.home().mkdir(parents=True, exist_ok=True)
+    orch_entry.marker_path(addons.home()).write_text(str(os.getpid()))
+    warmed = []
+    monkeypatch.setattr(addons, "_warm_uv_cache", lambda args, plan: warmed.append(args))
+    with pytest.raises(Refused, match="still updating"):
+        addons._install_tool([])
+    assert warmed == []
+
+
+def test_warm_cache_installs_into_a_throwaway_folder(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(argv, env=None, **kw):
+        calls.append((argv, env))
+        Path(env["UV_TOOL_DIR"]).mkdir(parents=True)  # what uv leaves there
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(addons, "_which_uv", lambda: "/fake/uv")
+    monkeypatch.setattr(addons.subprocess, "run", fake_run)
+    addons._warm_uv_cache(["tool", "install", "x"], None)  # not orch's tool environment: nothing
+    assert calls == []
+    addons.home().mkdir(parents=True, exist_ok=True)
+    left = addons.home() / "update-warm-old"
+    left.mkdir()
+    os.utime(left, (1, 1))  # a killed update's copy
+    other = addons.home() / "update-warm-busy"
+    other.mkdir()  # another update warming now: kept
+    addons._warm_uv_cache(["tool", "install", "x"], {"kind": "normal"})
+    ((argv, env),) = calls
+    stage = Path(env["UV_TOOL_DIR"]).parent
+    assert argv == ["/fake/uv", "tool", "install", "x"]
+    assert stage.parent == addons.home() and stage.name.startswith("update-warm-")
+    assert env["UV_TOOL_BIN_DIR"] == str(stage / "bin")
+    assert not stage.exists() and not left.exists() and other.exists()
+    monkeypatch.setattr(addons, "run_uv", lambda args: None)  # a test's fake uv: never a real download
+    addons._warm_uv_cache(["tool", "install", "x"], {"kind": "normal"})
+    assert len(calls) == 1
+
+
 # ---------------------------------------------------------------- N6: ORCH_REPO / ORCH_REF
 
 

@@ -458,12 +458,14 @@ def test_the_gateway_card_and_form_never_write_null():
     from pathlib import Path
 
     js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
-    for start, end in (
-        ("function gatewayForm(", "function modelsLine("),
-        ("function gatewayCard(", "function creditLines("),
-    ):
-        part = js[js.index(start) : js.index(end)]
-        assert "].filter(Boolean)" in part, start
+    part = js[js.index("function gatewayForm(") : js.index("function modelsLine(")]
+    assert "].filter(Boolean)" in part
+    # ORCH-83 draft C: the gateway is a tile drawn through h(), which drops null children; its models line and the
+    # Models button (in Change rules) are only added when there is something to show
+    assert "n.append(...kids.flat().filter(x => x != null && x !== false));" in js
+    tile = js[js.index("  function tile(") : js.index("  function editRow(")]
+    assert "const ml = modelsLine(g); if (ml) kids.push(ml);" in tile
+    assert "formIn(modelsForm(model, a, formOut))}, 'Models')" in js
     assert "'Models'" in js and "data-model" in js and "allowed: listed.filter(" in js
 
 
