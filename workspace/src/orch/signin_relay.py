@@ -335,8 +335,8 @@ def _start_refusal(cfg: dict, e: Refused, origin: str = "") -> Refused:
     if st == 409:
         where = f" to {origin}" if origin else ""
         return Refused(
-            f"{host} does not send people back to this address. Ask your relay admin to open Workspaces on the"
-            f" relay admin page, choose this workspace and set its Dashboard address{where}."
+            f"{host} does not send people back to this address. Ask your relay admin to open Workspaces"
+            f" on the relay admin page, choose this workspace and set its Dashboard address{where}."
         )
     return Refused(str(e))
 
