@@ -22,7 +22,7 @@ final class PerfTests: XCTestCase {
         return ISO8601DateFormatter().string(from: d)
     }
 
-    private func synthetic(_ scale: PerfScale = .base) -> (workspaces: [Workspace], messages: [PhoneMessage], questions: [Question]) {
+    private func synthetic(_ scale: PerfScale = .base) -> (workspaces: [Workspace], messages: [PhoneMessage], questions: [Question], updates: [TicketUpdate]) {
         let ws = (0..<scale.workspaces).map {
             Workspace(id: "ws_perf\($0)", name: "Perf workspace \($0)", description: nil, tags: [], online: true, lastSeen: iso(0), openQuestions: 3)
         }
@@ -43,7 +43,14 @@ final class PerfTests: XCTestCase {
                                                                         options: ["A", "B"], recommended: "A"), key: "PF-\(i)"),
                             workspaceName: w.name)
         }
-        return (ws, msgs, qs)
+        // A chat row per ticket needs a ticket update from its workspace (the `base` run keeps its original none).
+        let ups: [TicketUpdate] = scale.messages < 1000 ? [] : ws.flatMap { w in
+            (0..<scale.topics).map { t in
+                TicketUpdate(id: "u_\(w.id)_\(t)", workspace: w.id, workspaceName: w.name, ticket: "t_\(w.id)_\(t)", kind: t % 3 == 0 ? "working" : "result",
+                             title: "Topic \(t) of \(w.name)", text: "Update \(t)", replyTo: nil, at: iso(t), key: "PF-\(t)")
+            }
+        }
+        return (ws, msgs, qs, ups)
     }
 
     private func loadedModel(_ scale: PerfScale = .base) async -> AppModel {
@@ -54,19 +61,25 @@ final class PerfTests: XCTestCase {
         let wsJSON = try! enc.encode(Page(items: s.workspaces, next: nil))
         let qJSON = try! enc.encode(Page(items: s.questions, next: nil))
         let emptyJSON = Data(#"{"items":[]}"#.utf8)
+        let upJSON = try! enc.encode(Page(items: s.updates, next: nil))
         let box = MessageBox(s.messages.sorted { $0.message.createdAt > $1.message.createdAt })
         StubProtocol.handler = { req in
             switch req.url?.path {
             case "/v1/phone/workspaces": return (200, wsJSON)
             case "/v1/phone/questions": return (200, qJSON)
-            case "/v1/phone/messages": return (200, box.json)
+            case "/v1/phone/messages":   // honours `limit` like the relay (the app polls 100 at a time)
+                let limit = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "limit" }?.value.flatMap(Int.init)
+                return (200, box.page(limit))
+            case "/v1/phone/updates": return (200, upJSON)
             case "/v1/phone/settings": return (200, try! enc.encode(PhoneSettings()))
             case "/v1/phone/answer": return (200, Data(#"{"id":"m_answer0001"}"#.utf8))
             default: return (200, emptyJSON)
             }
         }
         UserDefaults.standard.set(false, forKey: AppModel.signedOnlyKey)   // the sample rows carry no envelope (ORCH-2764)
-        let m = AppModel(useMock: false, session: StubProtocol.session())
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("perf-model-\(UUID().uuidString)")
+        stateDirs.append(dir)   // own outbox and snapshot: nothing leaks from one test into the next
+        let m = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir)
         m.pageSize = max(1000, scale.messages)
         await m.refresh()
         currentBox = box
@@ -76,11 +89,18 @@ final class PerfTests: XCTestCase {
         var items: [PhoneMessage] { didSet { json = try! JSONCoding.encoder.encode(Page(items: items, next: nil)) } }
         private(set) var json: Data
         init(_ i: [PhoneMessage]) { items = i; json = try! JSONCoding.encoder.encode(Page(items: i, next: nil)) }
+        func page(_ limit: Int?) -> Data {
+            guard let limit, limit < items.count else { return json }
+            return try! JSONCoding.encoder.encode(Page(items: Array(items.prefix(limit)), next: "c\(limit)"))
+        }
     }
     private var currentBox: MessageBox?
+    private var stateDirs: [URL] = []
 
     override func tearDown() async throws {
         Keychain.delete(); StubProtocol.handler = nil; StubProtocol.latency = 0
+        for d in stateDirs { try? FileManager.default.removeItem(at: d) }
+        stateDirs = []
         UserDefaults.standard.removeObject(forKey: AppModel.signedOnlyKey)
     }
 
@@ -233,15 +253,18 @@ final class PerfTests: XCTestCase {
         XCTAssertLessThanOrEqual(m.derivedRebuilds, base + 2, "a read-state change is one more rebuild at most")
     }
 
-    /// ORCH-3434: 30 workspaces x 200 chats (12 000 messages, 60 questions). Prints "PERF many_<name> <ms>" per step; CI
-    /// logs give the numbers before and after. Asserts only behaviour: the answer path does not wait for a whole refresh.
+    private func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
+
+    /// ORCH-3434: 30 workspaces x 200 chats (6 000 ticket updates, 12 000 messages, 60 questions). Prints
+    /// "PERF many_<name> <ms>" per step; CI logs give the numbers before and after. Asserts only behaviour.
     func testManyWorkspaces() async throws {
         let m = await loadedModel(.many)
         XCTAssertEqual(m.workspaces.count, 30)
         XCTAssertEqual(m.messages.count, PerfScale.many.messages)
         let summaries = m.workspaceSummaries
         XCTAssertEqual(summaries.count, 30)
-        XCTAssertEqual(summaries.map(\.topics.count).max(), 200)
+        XCTAssertGreaterThanOrEqual(summaries.map(\.topics.count).max() ?? 0, 200)
+        m.pageSize = 100   // the app's poll page from here on
 
         timed("many_a_chats_list_body_reads", { chatsListBody(m) })
         timed("many_a2_chats_list_order") { _ = WorkspacesListRules.ordered(m.workspaceSummaries) }
@@ -259,26 +282,46 @@ final class PerfTests: XCTestCase {
             _ = ChatDay.split(m.conversationItems(id), today: ChatDay.key(for: Date()))
         }
 
+        // d) what one change costs: every derived value cold, piece by piece (any new message or answer does this)
+        var cold: [String: Double] = [:]
+        for _ in 0..<3 {
+            m.invalidateDerivedForTests()
+            for (name, read) in [("tickets", { _ = m.tickets }), ("chat_data", { _ = m.chatData }), ("inputs", { _ = m.conversationInputs }),
+                                 ("summaries", { _ = m.workspaceSummaries }), ("archived", { _ = m.archivedCount })] as [(String, () -> Void)] {
+                let d = ms(ContinuousClock().measure(read))
+                cold[name] = min(cold[name] ?? .infinity, d)
+            }
+        }
+        for (name, v) in cold.sorted(by: { $0.key < $1.key }) { print(String(format: "PERF many_d_cold_%@ %.2f", name, v)) }
+
+        // e) one new message on a poll of 100: the merge, then what the list reads again
         let box = currentBox!
-        var best = Double.infinity
+        var merge = Double.infinity, reads = Double.infinity
         for n in 0..<3 {
             box.items.insert(PhoneMessage(message: TextMessage(id: "m_many\(n)", from: "ws_perf0", to: "ph_perf01", type: "text", createdAt: iso(50_000 + n),
                                                                ticket: "t_ws_perf0_0", body: TextBody(text: "New \(n)")), workspaceName: "Perf workspace 0"), at: 0)
             let t0 = ContinuousClock.now
             await m.reloadMessages()
+            let t1 = ContinuousClock.now
             chatsListBody(m)
-            let d = ContinuousClock.now - t0
-            best = min(best, Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15)
+            merge = min(merge, ms(t1 - t0)); reads = min(reads, ms(ContinuousClock.now - t1))
         }
-        print(String(format: "PERF many_d_message_arrives_merge_plus_reads %.2f", best))
+        print(String(format: "PERF many_e_poll_merge %.2f", merge))
+        print(String(format: "PERF many_e_reads_after_new_message %.2f", reads))
+        let tq = ContinuousClock.now
+        await m.refresh(retry: false, quiet: true)
+        print(String(format: "PERF many_e3_quiet_refresh %.2f", ms(ContinuousClock.now - tq)))
 
-        // e) the answer path with 20 ms per request (a phone network): from the end of the undo window to "Sent".
+        // f) the answer path with 20 ms per request (a phone network): from the end of the undo window to "Sent",
+        // and with the check in the back that used to run before "Sent" showed.
         StubProtocol.latency = 0.02
         let q = try XCTUnwrap(m.questions.first)
         let t0 = ContinuousClock.now
         await m.answer(q, with: "A")
-        let d = ContinuousClock.now - t0
-        print(String(format: "PERF many_e_answer_until_sent %.2f", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15))
+        print(String(format: "PERF many_f_answer_until_sent %.2f", ms(ContinuousClock.now - t0)))
         XCTAssertEqual(m.answers[q.id], "A", "the relay's receipt marks it answered")
+        XCTAssertEqual(m.answerStatus(q), .sent)
+        await m.reconcileTask?.value
+        print(String(format: "PERF many_f2_answer_plus_background_check %.2f", ms(ContinuousClock.now - t0)))
     }
 }

@@ -33,6 +33,8 @@ final class AppModel {
     #if DEBUG
     /// How often the workspace summaries (the expensive derived value) were rebuilt (tests: 4 reads without a change = 1 rebuild).
     var derivedRebuilds: Int { derivedCache.rebuilds }
+    /// Perf tests: drop every derived value, as any change of an input does.
+    func invalidateDerivedForTests() { revision &+= 1 }
     #endif
     private(set) var workspaces: [Workspace] = [] { didSet { revision &+= 1; rebuildGroups() } }
     private(set) var questions: [Question] = [] { didSet { revision &+= 1 } }

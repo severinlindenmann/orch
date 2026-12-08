@@ -67,9 +67,7 @@ struct QuestionCard: View {
 
     private func questionText(_ q: Question) -> some View {
         let text = q.message.body.text
-        let attachments = model.tickets.first {
-            $0.workspace == q.message.from && $0.ticket == (q.message.ticket ?? conversationId.ticket)
-        }?.view?.attachments ?? []
+        let attachments = cardTicket(q)?.view?.attachments ?? []
         let attributed = ArtifactMentions.attributed(text, attachments: attachments)
         return Text(attributed).themeFont(17).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("question-artifact-link")
@@ -81,6 +79,10 @@ struct QuestionCard: View {
     }
 
     private func label(_ q: Question, _ option: String) -> String { QuestionCardRules.label(q, option) }
+    /// The card's ticket through the model's index (one lookup, not a scan of every ticket per draw; ORCH-3434).
+    private func cardTicket(_ q: Question) -> Ticket? {
+        (q.message.ticket ?? conversationId.ticket).flatMap { model.ticket(q.message.from, $0) }
+    }
 
     private var undoSeconds: Double {
         Double(model.undoDelay.components.seconds) + Double(model.undoDelay.components.attoseconds) / 1e18
@@ -267,8 +269,7 @@ struct QuestionCard: View {
     }
 
     private func attachment(_ q: Question, id: String) -> TicketSnapshot.Attachment? {
-        model.tickets.first { $0.workspace == q.message.from && $0.ticket == (q.message.ticket ?? conversationId.ticket) }?
-            .view?.attachments.first { $0.id == id }
+        cardTicket(q)?.view?.attachments.first { $0.id == id }
     }
 
     private func preview(_ q: Question, id: String, suggested: Bool) -> some View {

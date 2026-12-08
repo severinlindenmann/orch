@@ -115,3 +115,11 @@ Setup and Add workspace no longer send a recipient to orch on their own computer
 ## 25 Nov voice play button says its next action (ORCH-2064)
 
 The play button on a sent voice memo and on a spoken reply is named for what a tap does and matches its symbol: “Play voice message, 0:18” or “Pause voice message, 0:18”, the length kept in every state. The state (Playing, Paused, Listened, Loading) is a separate value that changes only with the state, never with the time. Starting another message resets the earlier one to Play. The position slider is named “Voice message position”, as in the app. Unavailable audio keeps “Audio not available, try again”.
+
+## 8 Dec answers show at once (ORCH-3434)
+
+A tapped answer shows at once and is checked with the relay in the back. The card says where it is: the undo row
+first, then "Sending…", "✓ Sent" when the relay has it and "✓✓ Accepted" once the workspace wrote in that chat
+again. Offline it reads "Waiting to send"; refused it reads "Not sent" with Retry and Discard (Discard brings the
+choices back). Taps give a light haptic, Sent a success haptic, Not sent a warning. The mockup's answered line shows
+"· Sent".
