@@ -275,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reference_rule_needs_both_signs() {
+    fn the_reference_rule_needs_both_parts() {
         assert!(unsure_silence(0.8, -1.4));
         assert!(!unsure_silence(0.8, -0.3), "sure words stay");
         assert!(!unsure_silence(0.2, -1.4), "speech stays");
