@@ -126,7 +126,9 @@ def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]
         c.add_argument("--json", action="store_true")
         if name == "open":
             c.add_argument("--no-open", action="store_true")
-    sheet_commands.add_parsers(commands)  # list, new, get, set, range, history: what helpers use (ORCH-3170)
+    sheet_commands.add_parsers(
+        commands
+    )  # list, new, get, set, range, history (ORCH-3170); share, unshare, pull (ORCH-3173)
     return parser, commands
 
 

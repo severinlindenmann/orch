@@ -28,11 +28,19 @@ class Refused(Exception):
     pass
 
 
-def call(root: Path, *args: str, by: str | None = BY):
-    """`orch <args> --json [--by]`; the parsed answer, or Refused with orch's own words."""
+def call(root: Path, *args: str, by: str | None = BY, stdin: str | None = None, timeout: float = 60):
+    """`orch <args> --json [--by]`; the parsed answer, or Refused with orch's own words. `stdin` is piped in
+    (a secret value for `orch publish env set`, never on the command line)."""
     cmd = [*_orch_cmd(), *args, "--json"] + (["--by", by] if by else [])
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=60)
+        p = _run(
+            cmd,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            input=stdin if stdin is not None else "",
+        )
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Refused("orch did not answer; try again in a moment.") from e
     try:

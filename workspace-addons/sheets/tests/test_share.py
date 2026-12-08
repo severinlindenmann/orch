@@ -1,0 +1,294 @@
+"""Sheets E (ORCH-3173): share by private link, the partner page's API, --remote, pull, reset, unshare.
+
+The real bundle (`share.build_bundle`) runs behind a stand-in for publish (fakepublish.py) that answers the private
+link with the redirect to the secret address, like the real server."""
+
+import json
+import os
+import stat
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+import fakepublish
+from orch_sheets import share, store
+
+
+@pytest.fixture
+def pub(tmp_path, monkeypatch):
+    fakepublish.env_clear(monkeypatch)
+    fp = fakepublish.FakePublish(tmp_path / "pub", monkeypatch)
+    monkeypatch.setattr("orch_sheets.orchcli._run", fp.run)
+    monkeypatch.setenv("ORCH_AGENT", "claude")
+    yield fp
+    fp.close()
+
+
+@pytest.fixture
+def cli(ws, capsys, monkeypatch):
+    from orch_sheets.cli import main
+
+    monkeypatch.setenv("ORCH_ROOT", str(ws))
+
+    def run(*argv):
+        code = main([*argv, "--json"])
+        return code, json.loads(capsys.readouterr().out)
+
+    return run
+
+
+def call(url, key=None, body=None, method=None):
+    """(status, parsed JSON or bytes) of one request to the app through the fake publish."""
+    headers = {"Authorization": "Bearer " + key} if key else {}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw, code, ctype = r.read(), r.status, r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        raw, code, ctype = e.read(), e.code, e.headers.get("Content-Type", "")
+    return code, (json.loads(raw) if "json" in ctype else raw)
+
+
+def opened(link):
+    """A partner opening the link: follow publish's redirect to the secret address, keep the key from after #."""
+    base, _, frag = link.partition("#k=")
+    with urllib.request.urlopen(base, timeout=30) as r:
+        url = r.geturl()
+    return url, frag
+
+
+def test_share_gives_a_private_link_with_a_key_after_the_hash(ws, pub, cli):
+    code, out = cli("share", "travel-budget")
+    assert code == 0, out
+    assert out["did"] == "shared" and out["can"] == "change"
+    base, _, key = out["link"].partition("#k=")
+    assert "?token=apv_" in base and len(key) >= 40
+    # the keys went to publish through stdin, never on a command line
+    env_calls = [c for c in pub.calls if c[:3] == ["publish", "env", "set"]]
+    assert [c[4] for c in env_calls] == ["SHEET_EDIT_KEY", "SHEET_VIEW_KEY", "SHEET_HELPER_KEY"]
+    assert not any(k in " ".join(c) for c in pub.calls for k in pub.stdin)
+    assert key in pub.stdin
+    # kept here, private, out of the registry the page reads
+    f = ws / ".orch" / "addons" / "sheets" / "shares.json"
+    if os.name != "nt":
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    assert key not in (ws / ".orch" / "addons" / "sheets" / "sheets.json").read_text()
+    assert store.get(ws, "travel-budget")["shared"] is True
+    # the upload holds no key and only this one sheet
+    code_dir = pub.apps[out["app"]]["code"]
+    blob = b"".join(p.read_bytes() for p in code_dir.rglob("*") if p.is_file())
+    assert not any(k.encode() in blob for k in pub.stdin)
+    assert sorted(p.name for p in (code_dir / "seed").iterdir()) == ["sheet.xlsx", "state.json"]
+    assert "auth = true" in (code_dir / "app.toml").read_text()
+
+
+def test_partner_types_with_a_name_and_the_helper_reads_it_with_remote(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    code, sheet = call(url + "api/sheet", key)
+    assert code == 200 and sheet["role"] == "edit" and sheet["title"]
+    assert sheet["rows"][0][0]["v"] == "Country"
+    # no name: refused in plain words
+    code, err = call(url + "api/set", key, {"cells": {"E3": "600"}, "rev": sheet["rev"]})
+    assert code == 400 and "name" in err["error"]
+    code, res = call(url + "api/set", key, {"cells": {"E3": "600"}, "rev": sheet["rev"], "name": " Mara\n"})
+    assert code == 200 and res["changed"] == ["E3"]
+    # a stale revision is refused
+    code, err = call(url + "api/set", key, {"cells": {"E3": "700"}, "rev": sheet["rev"], "name": "Mara"})
+    assert code == 409 and err["rev"] == res["rev"]
+    # the helper reads the partner's change with --remote
+    code, got = cli("get", "travel-budget", "E3", "--remote")
+    assert code == 0, got
+    assert got["value"] == 600 and got["revision"] == res["rev"]
+    code, rng = cli("range", "travel-budget", "A3:E3", "--remote")
+    assert rng["cells"][0][0] == "Peru" and rng["cells"][0][4] == 600
+    # the local file is older; a local read says so
+    code, local = cli("get", "travel-budget", "E3")
+    assert local["value"] == 770 and "--remote" in local["note"]
+    # changes on the page show the typed name, never the helper's own name
+    _, sheet = call(url + "api/sheet", key)
+    assert sheet["changes"][0]["who"] == {"kind": "link", "name": "Mara"}
+    assert "by" not in sheet["changes"][0]
+
+
+def test_a_local_write_is_refused_once_shared_and_remote_set_writes_there(ws, pub, cli):
+    cli("share", "travel-budget")
+    code, err = cli("set", "travel-budget", "E3", "600")
+    assert code == 2 and err["code"] == "shared" and "--remote" in err["error"]
+    with pytest.raises(store.Shared):
+        store.set_cell(ws, "travel-budget", 0, "E3", "600", by="human:dashboard")
+    code, out = cli("set", "travel-budget", "E3", "650", "--remote")
+    assert code == 0, out
+    assert out["changed"] == ["E3"] and out["values"]["E3"] == 650
+    code, out = cli("set", "travel-budget", "E3", "660", "--remote", "--if-revision", "0")
+    assert code == 2 and out["code"] == "conflict"
+
+
+def test_view_only_link_can_look_but_never_write(ws, pub, cli):
+    cli("share", "travel-budget")
+    code, out = cli("share", "travel-budget", "--view-only")
+    assert code == 0 and out["did"] == "kept" and out["can"] == "look"
+    url, key = opened(out["link"])
+    code, sheet = call(url + "api/sheet", key)
+    assert code == 200 and sheet["role"] == "view"
+    code, err = call(url + "api/set", key, {"cells": {"A1": "x"}, "rev": sheet["rev"], "name": "Eve"})
+    assert code == 403 and "only look" in err["error"]
+    code, data = call(url + "api/xlsx", key)
+    assert code == 200 and data[:2] == b"PK"
+
+
+def test_keys_are_checked_on_every_call(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    for path in ("api/sheet", "api/xlsx", "api/changes", "api/state"):
+        assert call(url + path)[0] == 401
+        assert call(url + path, key[:-1] + ("A" if key[-1] != "A" else "B"))[0] == 401
+    assert call(url + "api/set", None, {"cells": {"A1": "x"}, "rev": 0, "name": "x"})[0] == 401
+    # the publish token alone (the link without its key) opens the page but no data
+    assert call(url)[0] == 200
+    # only fixed files are served: nothing of the code, the seed or the data folder
+    for path in (
+        "main.py",
+        "book.py",
+        "seed/sheet.xlsx",
+        "kit/../main.py",
+        "web/partner.js",
+        "state.json",
+        "sheet.xlsx",
+        "app.toml",
+        "%2e%2e/main.py",
+    ):
+        assert call(url + path, key)[0] == 404, path
+
+
+def test_no_keys_on_the_server_means_no_access(ws, pub, cli, monkeypatch):
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    monkeypatch.delenv("SHEET_EDIT_KEY")
+    assert call(url + "api/sheet", key)[0] == 401
+    monkeypatch.setenv("SHEET_EDIT_KEY", "short")
+    assert call(url + "api/sheet", "short")[0] == 401
+
+
+def test_reset_stops_every_old_link(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    old_url, old_key = opened(out["link"])
+    old_link = out["link"]
+    cli("get", "travel-budget", "A1", "--remote")  # the helper knows the secret address now
+    code, new = cli("share", "travel-budget", "--reset")
+    assert code == 0 and new["did"] == "reset" and new["link"] != old_link
+    assert call(old_url + "api/sheet", old_key)[0] == 401  # the old secret address is gone
+    new_url, new_key = opened(new["link"])
+    assert call(new_url + "api/sheet", old_key)[0] == 401  # and the old key too
+    assert call(new_url + "api/sheet", new_key)[0] == 200
+    with pytest.raises(urllib.error.HTTPError):
+        opened(old_link)
+    # the helper finds the new secret address by itself
+    code, got = cli("get", "travel-budget", "A1", "--remote")
+    assert code == 0 and got["value"] == "Country"
+
+
+def test_pull_brings_the_shared_copy_and_who_changed_it(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    _, sheet = call(url + "api/sheet", key)
+    call(url + "api/set", key, {"cells": {"E3": "600"}, "rev": sheet["rev"], "name": "Mara"})
+    cli("set", "travel-budget", "F3", "550", "--remote")
+    code, res = cli("pull", "travel-budget")
+    assert code == 0, res
+    assert res["changes"] == 2 and res["revision"] == sheet["rev"] + 2
+    assert store.get(ws, "travel-budget")["rev"] == res["revision"]
+    _, hist = cli("history", "travel-budget")
+    whos = [c["by"] for c in hist["changes"] if c.get("what") == "cell"]
+    assert "link:Mara" in whos and "agent:claude" in whos
+    # a second pull brings no change twice
+    _, res2 = cli("pull", "travel-budget")
+    assert res2["changes"] == 0
+
+
+def test_unshare_brings_it_back_and_closes_the_link(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    _, sheet = call(url + "api/sheet", key)
+    call(url + "api/set", key, {"cells": {"E3": "600"}, "rev": sheet["rev"], "name": "Mara"})
+    code, res = cli("unshare", "travel-budget")
+    assert code == 0, res
+    assert res["stopped"] and out["app"] not in pub.apps
+    assert store.get(ws, "travel-budget")["shared"] is False
+    assert share.share_of(ws, "travel-budget") is None
+    code, got = cli("get", "travel-budget", "E3")
+    assert got["value"] == 600 and "note" not in got
+    code, done = cli("set", "travel-budget", "E3", "610")
+    assert code == 0, done
+
+
+def test_the_ticket_gets_the_address_without_any_key(ws, pub, cli):
+    reg = store._registry(ws)
+    reg["travel-budget"] = {
+        **reg.get("travel-budget", {}),
+        "path": "sheets/travel-budget.xlsx",
+        "ticket": "t_abc123",
+        "ticket_key": "ORCH-7",
+    }
+    store._write_registry(ws, reg)
+    code, out = cli("share", "travel-budget")
+    assert code == 0 and out["ticket"] == "ORCH-7"
+    ref = pub.refs[0]
+    assert ref[:4] == ["ref", "add", "ORCH-7", ref[3]]
+    assert "token" not in ref[3] and "#" not in ref[3] and ref[3].endswith(f"/a/{out['app']}/")
+
+
+def test_share_refuses_files_orch_cannot_keep_and_big_ones(ws, pub, cli, monkeypatch):
+    monkeypatch.setattr(share, "MAX_SHARE_CELLS", 10)
+    code, err = cli("share", "travel-budget")
+    assert code == 2 and "20,000" in err["error"]
+    assert not pub.apps and not store.get(ws, "travel-budget")["shared"]
+
+
+def test_publish_not_connected_says_so(ws, cli, monkeypatch):
+    import subprocess
+
+    def refuse(argv, **kw):
+        return subprocess.CompletedProcess(
+            argv, 2, json.dumps({"error": "This folder is not connected to a publish server yet."}), ""
+        )
+
+    monkeypatch.setattr("orch_sheets.orchcli._run", refuse)
+    code, err = cli("share", "travel-budget")
+    assert code == 2 and "not connected" in err["error"]
+    assert not store.get(ws, "travel-budget")["shared"]
+
+
+def test_remote_never_follows_a_redirect_to_another_server(ws, pub, cli, monkeypatch):
+    _, out = cli("share", "travel-budget")
+    entry = share.share_of(ws, "travel-budget")
+
+    def evil(req, follow=False):
+        raise urllib.error.HTTPError(
+            req.full_url, 302, "Found", {"Location": "https://evil.example/a/x/~c/"}, None
+        )
+
+    monkeypatch.setattr(share, "_open", evil)
+    with pytest.raises(share.Refused, match="somewhere else"):
+        share._cap(ws, "travel-budget", entry, fresh=True)
+
+
+def test_new_keys_never_hold_what_publish_drops():
+    for _ in range(200):
+        k = share.new_key()
+        assert len(k) >= 40 and "apv_" not in k.lower() and "orp_" not in k.lower()
+    name = share.app_name("a-very-long-sheet-name-that-goes-on-and-on-forever")
+    assert share.NAME_RE.match(name) and len(name) <= 40
+
+
+def test_partner_page_writes_text_only():
+    js = (Path(share.APP) / "web" / "partner.js").read_text()
+    assert "innerHTML" not in js and "localStorage" not in js and "document.cookie" not in js
+    html = (Path(share.APP) / "web" / "partner.html").read_text()
+    assert "<style" not in html and "<script>" not in html
