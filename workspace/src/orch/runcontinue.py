@@ -41,13 +41,23 @@ def last_session(root: Path, tid: str, t: dict) -> dict | None:
     return None
 
 
-def _ids_file(root: Path, tid: str) -> Path:
+def _dir(root: Path) -> Path:
+    """Runtime state of this computer: under .orch/run/, which init keeps out of git (R1.3, R1.4)."""
+    return root / ".orch" / "run" / "continue"
+
+
+def _old_ids_file(root: Path, tid: str) -> Path:
+    """Where older releases kept the ids (.orch/runs/, which git saw): read once, then removed."""
     return root / ".orch" / "runs" / f"{tid}.continue.json"
+
+
+def _ids_file(root: Path, tid: str) -> Path:
+    return _dir(root) / f"{tid}.continue.json"
 
 
 @contextlib.contextmanager
 def _lock(root: Path, tid: str):
-    p = root / ".orch" / "runs" / f"{tid}.continue.lock"
+    p = _dir(root) / f"{tid}.continue.lock"
     p.parent.mkdir(parents=True, exist_ok=True)
     end = time.monotonic() + LOCK_WAIT
     while True:
@@ -70,30 +80,38 @@ def _lock(root: Path, tid: str):
 
 
 def _seen(root: Path, tid: str) -> dict:
-    try:
-        v = json.loads(_ids_file(root, tid).read_text(encoding="utf-8"))
-        return v if isinstance(v, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    for p in (_ids_file(root, tid), _old_ids_file(root, tid)):
+        try:
+            v = json.loads(p.read_text(encoding="utf-8"))
+            return v if isinstance(v, dict) else {}
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def _write(root: Path, tid: str, seen: dict) -> None:
+    p = _ids_file(root, tid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(seen), encoding="utf-8")
+    os.replace(tmp, p)
+    old = _old_ids_file(root, tid)
+    with contextlib.suppress(OSError):
+        old.unlink()
+    with contextlib.suppress(OSError):
+        old.parent.rmdir()  # only when empty: the old folder held nothing else of orch's
 
 
 def _remember(root: Path, tid: str, cid: str, answer: dict) -> None:
     seen = _seen(root, tid)
     seen[cid] = answer
-    keep = dict(list(seen.items())[-IDS_KEPT:])
-    p = _ids_file(root, tid)
-    tmp = p.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(keep), encoding="utf-8")
-    os.replace(tmp, p)
+    _write(root, tid, dict(list(seen.items())[-IDS_KEPT:]))
 
 
 def _forget(root: Path, tid: str, cid: str) -> None:
     seen = _seen(root, tid)
     if seen.pop(cid, None) is not None:
-        p = _ids_file(root, tid)
-        tmp = p.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(seen), encoding="utf-8")
-        os.replace(tmp, p)
+        _write(root, tid, seen)
 
 
 def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:

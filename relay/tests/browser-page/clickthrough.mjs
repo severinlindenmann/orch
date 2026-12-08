@@ -132,6 +132,21 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'draft did not follow into another conversation');
   await page.getByText('Old ticket question?').waitFor();
   must(true, 'question without a listed ticket shown in the workspace conversation');
+  // Opening a long chat from another chat starts at its newest message; a redraw of the same chat keeps the scroll (ORCH-3424).
+  for (let i = 1; i <= 30; i++) await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_dddddd', key: 'ORCH-60', body: { text: 'Long chat line ' + i + ': ' + 'a note with enough words to take up a line or two in the thread. '.repeat(3), update: { kind: 'note', title: 'Long chat' }, ticket_view: view('Long chat', 'active', 1, 2) } });
+  await page.getByText('Long chat', { exact: true }).first().waitFor({ timeout: 20000 });
+  await page.getByText('Spring newsletter').first().click();
+  await page.locator('.b-thread-h h1', { hasText: 'Spring newsletter' }).waitFor();
+  await page.getByText('Long chat', { exact: true }).first().click();
+  await page.locator('.b-thread .msg p', { hasText: 'Long chat line 30:' }).waitFor();
+  const atEnd = () => page.locator('.b-scroll').evaluate((e) => ({ top: Math.round(e.scrollTop), max: e.scrollHeight - e.clientHeight }));
+  const sw = await atEnd();
+  must(sw.max > 500 && sw.top >= sw.max - 2, 'a chat opened from another chat shows its newest message (top ' + sw.top + ' of ' + sw.max + ')');
+  await page.locator('.b-scroll').evaluate((e) => { e.scrollTop = 100; });
+  await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_eeeeee', key: 'ORCH-61', body: { text: 'Another chat moved.', update: { kind: 'note', title: 'Redraw marker' }, ticket_view: view('Redraw marker', 'active', 0, 1) } });
+  await page.getByText('Redraw marker', { exact: true }).first().waitFor({ timeout: 20000 });
+  const rd = await atEnd();
+  must((await page.locator('.b-thread-h h1').innerText()) === 'Long chat' && Math.abs(rd.top - 100) <= 2, 'a redraw of the same chat keeps the scroll (top ' + rd.top + ')');
   // A second invitation while signed in adds its workspace.
   const b2 = await admin('POST', '/admin/api/workspaces', { name: 'Marketing', description: 'd', tags: ['x'] });
   const ws2 = { id: b2.j.id || b2.j.workspace?.id, token: b2.j.token };
