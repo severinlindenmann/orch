@@ -739,6 +739,13 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
    short one. At phone width it is not: phones draw the scrollbar over the page, and a kept gutter showed as an empty
    dark strip on the right of every page (bug hunt 17 Nov). */
 @media(min-width:721px){html{scrollbar-gutter:stable}}
+/* The icon rail shows only the logo and the workspace badge: the workspace text hides with more weight than the switcher's
+   own .workspace.ws-switch .ws-text rule (widgets.css, later), or "Workspace" stacks letter by letter in the tile (ORCH-3480). */
+.sidebar:has(.nav-label) .workspace.ws-switch :is(.ws-text,.ws-chev){display:none}
+@media(min-width:1280px){.shell:is([data-side=rail],[data-live-rail]) .workspace.ws-switch :is(.ws-text,.ws-chev){display:none}}
+/* No scrollbars on the dashboard (owner 8 Dec, ORCH-3480): everything still scrolls by wheel, touch and keys. */
+*{scrollbar-width:none!important}
+*::-webkit-scrollbar{display:none}
 /* A table's owner column never wraps a name ("Be/n", "Marie-/Louise"). */
 .ticket-table .who,.ticket-table .due-cell,.ticket-table .spend-cell{white-space:nowrap}.ticket-table td:nth-child(3 of :not(.pick-cell)){min-width:112px}
 /* A quiet ticket's "No news since Friday 14:32" wraps in its own column: as one line it stretched Last change until the table was wider than the page and the Answer buttons were cut off at 1280 px (ORCH-1464). */
