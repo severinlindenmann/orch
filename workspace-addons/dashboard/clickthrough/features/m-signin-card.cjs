@@ -3,6 +3,8 @@
 //    sign-in link and names no token (the command for the person who runs the workspace comes last).
 // 2. A browser that logged in with a token before the update (its record written as an older orch left it) still
 //    acts as the profile it picked, cannot pick another one, and logs out from the "You:" menu.
+// 3. ORCH-3438: signed out, no part of the dashboard shows, not even for a moment: the server sends the sign-in page
+//    alone, and a sign-in that ends while the dashboard is open hides it (nothing behind can be seen, clicked or tabbed).
 // a page call that a navigation still going on can destroy: wait for that page to load and try again
 async function settled(page, call, tries = 5) {
   for (let i = 1; ; i++) {
@@ -47,6 +49,17 @@ module.exports = {
       await ctx.clearCookies();
       signedOut(true);  // every read is refused until a sign-in (ORCH-481): those 401s are no error
       await page.evaluate(() => { localStorage.removeItem('orch_page_secret'); sessionStorage.removeItem('orch_page_secret'); });
+      // 3a. the sign-in ended while the dashboard was open: the sign-in covers it, the dashboard behind is hidden and inert
+      await page.evaluate(() => window.orchLogin.showLogin());
+      await page.locator('[data-testid="login-door"]').waitFor({ timeout: 20000 });
+      const behind = await page.evaluate(() => { const s = document.querySelector('body > .shell'); return s && { hidden: s.hidden, inert: s.hasAttribute('inert') }; });
+      must(behind && behind.hidden && behind.inert, `the dashboard stays usable behind the sign-in: ${JSON.stringify(behind)}`);
+      // 3b. a fresh signed-out load: the page the server sends has no menu, page or button of the dashboard
+      const sent = await (await ctx.request.get(`${base}/`, { headers: { Accept: 'text/html' } })).text();
+      must(/data-signin-only/.test(sent) && !/id="side-nav"|class="shell"|New ticket|app\.js/.test(sent), 'a signed-out browser gets the dashboard page');
+      await page.goto(`${base}/index.html#tickets`);  // another path: a fresh load, not only a new hash
+      await page.locator('[data-testid="login-door"]').waitFor({ timeout: 20000 });
+      must(!(await page.locator('.shell, #side-nav, .topbar').count()), 'the dashboard is in the signed-out page');
       // 1. an old bookmark
       await page.goto(`${base}/go/${'b'.repeat(43)}`);
       const door = page.locator('[data-testid="login-door"]');

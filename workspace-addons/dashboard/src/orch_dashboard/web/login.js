@@ -21,7 +21,13 @@
   const post = (path, body) => fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
   const textOf = async r => { try { return (await r.text()).trim(); } catch (_) { return ''; } };
 
-  function close() { if (door) door.remove(); door = null; kind = null; }
+  // ORCH-3438: while a sign-in is up, nothing of the dashboard behind it can be seen, clicked or reached by Tab
+  // (a sign-in that ended while the page was open); signin.html has no dashboard at all
+  const behind = () => document.querySelectorAll('body > .shell, body > .skip-link');
+  function cover(on) {
+    behind().forEach(n => { n.hidden = on; if (on) n.setAttribute('inert', ''); else n.removeAttribute('inert'); });
+  }
+  function close() { if (door) door.remove(); door = null; kind = null; cover(false); }
   function setPerson(p) {
     window.orchBrowserPerson = p || null;
     window.dispatchEvent(new CustomEvent('orch:person', {detail: window.orchBrowserPerson}));
@@ -46,6 +52,7 @@
     document.getElementById('orch-signin')?.remove();
     door = node; kind = k; door.dataset.testid = k === 'login' ? 'login-door' : k + '-door';
     document.body.append(door);
+    cover(true);
   }
 
   // the password door (ORCH-3035): name + password, then the code or a recovery code

@@ -572,6 +572,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith((*STATIC_EXT, ".html"))
         )
 
+    def _signin_only(self) -> bool:
+        """ORCH-3438: a browser that is not signed in gets the sign-in page alone (signin.html), never the dashboard's
+        markup, menu or buttons with the sign-in laid over them a moment later. A server where nobody signs in (a
+        stand-alone dashboard that reads files only) keeps the one page."""
+        return getattr(self, "session", None) is not None and not self._signed_in()
+
     def _signin_tag(self) -> str:
         """What ties a ticket page's key to the current sign-in: a new or ended sign-in changes it."""
         session = getattr(self, "session", None)
@@ -1556,6 +1562,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "apple-touch-icon.png",
         ):
             if name == "index.html":  # the page itself is never kept: it is where the sign-in starts
+                if self._signin_only():  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
+                    return self._send(200, web_file("signin.html"), TYPES[".html"])
                 return self._send(200, web_file(name), TYPES[".html"])
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
         # Browsers still ask for favicon.ico on some pages; a 404 there is a page error in the console.

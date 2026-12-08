@@ -132,6 +132,50 @@ def test_the_page_shell_and_its_files_open_without_the_sign_in(live):
     assert call(port, "GET", "/", h)[0] == 200
 
 
+# what only the dashboard page has: its menu, its top bar, its page area, its New ticket button, its page scripts
+DASHBOARD_MARKS = ('class="shell"', 'id="side-nav"', 'class="topbar"', 'id="content"', "New ticket", "app.js", "pages/")
+
+
+@pytest.mark.parametrize("path", ["/", "/index.html"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "ws-team.example.org"])
+def test_a_browser_that_is_not_signed_in_gets_the_sign_in_page_alone(live, path, host):
+    """ORCH-3438: no part of the dashboard before the sign-in, not even for a moment. The dashboard page used to
+    come to anyone and the sign-in was laid over it a moment later, so its menu and buttons flashed first."""
+    _root, port = live
+    st, _, body = call(port, "GET", path, {"Host": f"{host}:{port}", "Accept": "text/html"})
+    page = body.decode()
+    assert st == 200 and "data-signin-only" in page and "<title>orch · Sign in</title>" in page
+    for mark in DASHBOARD_MARKS:
+        assert mark not in page, mark
+    # it brings what every sign-in needs (a sign-in link, the relay, password and setup doors) and nothing more
+    scripts = re.findall(r'<script src="([^"]+)"', page)
+    assert scripts[0] == "session.js" and "login.js" in scripts and "kit/widgets.js" in scripts
+    assert not [s for s in scripts if not (s.startswith("kit/") or s in ("session.js", "login.js"))]
+
+
+def test_the_dashboard_page_comes_only_with_the_sign_in(live):
+    root, port = live
+    ck = sign_in(root, port)
+    for path in ("/", "/index.html"):
+        st, _, body = call(port, "GET", path, {"Host": f"127.0.0.1:{port}", "Cookie": ck})
+        page = body.decode()
+        assert st == 200 and 'id="side-nav"' in page and "data-signin-only" not in page, path
+    # a wrong or old cookie is no sign-in: the sign-in page again
+    bad = {"Host": f"127.0.0.1:{port}", "Cookie": ck.split("=", 1)[0] + "=" + "x" * 43}
+    page = call(port, "GET", "/", bad)[2].decode()
+    assert "data-signin-only" in page and 'id="side-nav"' not in page
+
+
+def test_the_sign_in_page_is_never_kept_by_the_browser(live):
+    """Kept, a browser would show the sign-in page again after the sign-in instead of the dashboard."""
+    _root, port = live
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("GET", "/", headers={"Host": f"127.0.0.1:{port}"})
+    r = c.getresponse()
+    r.read()
+    assert r.getheader("Cache-Control") == "no-store"
+
+
 def test_no_frame_pass_without_the_sign_in(live):
     """The frame pass used to be handed out read-only to any page on this computer: no more."""
     _root, port = live
