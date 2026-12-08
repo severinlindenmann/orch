@@ -832,20 +832,20 @@ function wsCells(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
   w.dashboard_url?el('span',{title:w.dashboard_url},'Set'):el('span',{class:'chip warning'},'Not set'),u?String(u):'–']}
 const WS_COLS=[['Workspace','title-cell'],['Group'],['Status'],['orch'],['Dashboard address'],['Waiting','numeric']];
 async function workspacesPage(v){
- const P=()=>hashState().params,set=patch=>{setParams(patch);draw()},on=workspaces.filter(w=>w.online).length;
+ const P=()=>hashState().params,set=patch=>{if(v!==epoch||hashState().key!=='workspaces')return;setParams(patch);draw()},on=workspaces.filter(w=>w.online).length;
  const seg=el('div',{class:'segmented',role:'group','aria-label':'Show'}),grp=el('select',{'aria-label':'Group'},el('option',{value:''},'All groups'),groupList.map(g=>el('option',{value:g.id},g.name)),workspaces.some(w=>!groupById(w.group))?el('option',{value:'none'},'No group'):null);
  const q=input('wsSearch','',{type:'search',placeholder:'Find a workspace','aria-label':'Find a workspace',autocomplete:'off'});
  const body=el('div'),foot=el('div',{class:'row card-row'});
  const order=[...workspaces].sort((a,b)=>{const ga=groupList.findIndex(g=>g.id===a.group),gb=groupList.findIndex(g=>g.id===b.group);return (ga<0?999:ga)-(gb<0?999:gb)||a.name.localeCompare(b.name)});
- function state(){const p=P(),f=WS_FILTERS.some(([k])=>k===p.get('f'))?p.get('f'):'',g=p.get('g')||'';return {f,g:g==='none'||groupById(g)?g:'',q:(p.get('q')||'').trim(),page:Math.max(1,parseInt(p.get('p')||'1',10)||1)}}
+ function state(){const p=P(),f=WS_FILTERS.some(([k])=>k===p.get('f'))?p.get('f'):'',g=p.get('g')||'';return {f,g:(g==='none'&&grp.querySelector('option[value=none]'))||groupById(g)?g:'',q:(p.get('q')||'').trim(),page:Math.max(1,parseInt(p.get('p')||'1',10)||1)}}
  function draw(){const s=state();grp.value=s.g;if(document.activeElement!==q)q.value=s.q;
   const inGroup=order.filter(w=>!s.g||(s.g==='none'?!groupById(w.group):w.group===s.g)).filter(w=>!s.q||w.name.toLowerCase().includes(s.q.toLowerCase()));
   seg.replaceChildren(...WS_FILTERS.map(([k,l,fn])=>el('button',{type:'button',class:'btn','aria-pressed':String(k===s.f),onclick:()=>{set({f:k,p:''});seg.querySelector('[aria-pressed=true]')?.focus()}},l+' '+inGroup.filter(fn).length)));
   const rows=inGroup.filter(WS_FILTERS.find(([k])=>k===s.f)[2]),pages=Math.max(1,Math.ceil(rows.length/WS_PAGE)),page=Math.min(s.page,pages),shown=rows.slice((page-1)*WS_PAGE,page*WS_PAGE);
-  if(!rows.length){body.replaceChildren(empty(workspaces.length?'No workspace matches':'No workspaces yet',workspaces.length?'Change the filter or the search.':'Add one to connect it to this relay.',workspaces.length?button('Show all',()=>set({f:'',g:'',q:'',p:''}),'outline'):el('a',{class:'button primary',href:'#add'},'Add workspace')));foot.hidden=true;return}
+  if(!rows.length){body.replaceChildren(empty(workspaces.length?'No workspace matches':'No workspaces yet',workspaces.length?'Change the filter or the search.':'Add one to connect it to this relay.',workspaces.length?button('Show all',()=>{set({f:'',g:'',q:'',p:''});focusSoon(q)},'outline'):el('a',{class:'button primary',href:'#add'},'Add workspace')));foot.hidden=true;return}
   body.replaceChildren(el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':'Workspaces'},
-   el('thead',{},el('tr',{},WS_COLS.map(([t,c])=>el('th',{scope:'col',class:c||null},t)))),
-   el('tbody',{},shown.map(w=>el('tr',{'data-ws-row':w.id,tabindex:'0','aria-label':'Open '+w.name,onclick:()=>setParams({open:w.id},true),onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setParams({open:w.id},true)}}},wsCells(w).map((c,i)=>el('td',{class:WS_COLS[i][1]||null,'data-label':i?WS_COLS[i][0]:null},c))))))));
+   el('thead',{},el('tr',{},WS_COLS.map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
+   el('tbody',{},shown.map(w=>el('tr',{'data-ws-row':w.id,tabindex:'0',title:'Open '+w.name,onclick:()=>setParams({open:w.id},true),onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setParams({open:w.id},true)}}},wsCells(w).map((c,i)=>el('td',Object.assign({},WS_COLS[i][1]?{class:WS_COLS[i][1]}:{},i?{'data-label':WS_COLS[i][0]}:{}),c))))))));
   foot.hidden=rows.length<=WS_PAGE;
   foot.replaceChildren(el('span',{class:'meta grow'},((page-1)*WS_PAGE+1)+'–'+((page-1)*WS_PAGE+shown.length)+' of '+rows.length+' workspaces'),
    button('Previous',()=>{set({p:page-1>1?page-1:''});focusSoon(foot.querySelector('button:not(:disabled)'))},'ghost sm'),el('span',{class:'meta'},'Page '+page+' of '+pages),button('Next',()=>{set({p:page+1});focusSoon(foot.querySelector('button:not(:disabled)'))},'outline sm'));
@@ -857,7 +857,7 @@ async function workspacesPage(v){
  function sync(params){draw();const id=params.get('open')||'';if(id===openId)return;openId=id;
   document.querySelectorAll('dialog.sheet[open]').forEach(d=>orch.close(d));if(!id)return;
   const w=workspaces.find(x=>x.id===id);if(!w){openId='';setParams({open:''});return}
-  const d=workspaceSheet(w);d.onclosed=()=>{if(hashState().key==='workspaces'&&hashState().params.get('open')===id){openId='';closeOpen()}else if(openId===id)openId='';document.querySelector('[data-ws-row="'+CSS.escape(id)+'"]')?.focus()}}
+  const d=workspaceSheet(w);d.onclosed=()=>{if(hashState().key==='workspaces'&&hashState().params.get('open')===id){openId='';closeOpen()}else if(openId===id)openId='';if(v===epoch&&hashState().key==='workspaces')draw();document.querySelector('[data-ws-row="'+CSS.escape(id)+'"]')?.focus()}}
  pageParams(sync);sync(hashState().params);
 }
 async function peoplePage(v){

@@ -243,6 +243,9 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('ORCH-3439 a row opens the workspace panel with the Dashboard address',()=>{const s=d.querySelector('dialog.sheet[open]');assert.ok(s);assert.match(s.textContent,/Studio/);assert.ok(s.querySelector('[name=dashboard]'));assert.match(w.location.hash,/open=ws_demo_b/)});
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());await new Promise(r=>setTimeout(r,20));w.history.replaceState(null,'','#workspaces?open=ws_demo_a');await api.route();await settle();
  check('ORCH-3439 a link with open= opens that workspace',()=>{const s=d.querySelector('dialog.sheet[open]');assert.ok(s);assert.equal(s.querySelector('[name=dashboard]').value,'https://marketing.example.com')});
+ {const f=[...d.querySelectorAll('dialog.sheet[open][aria-label=Marketing] form')].find(f=>f.elements.dashboard);f.elements.dashboard.value='';f.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,20));d.querySelector('dialog.sheet[open][aria-label=Marketing]').close();await new Promise(r=>setTimeout(r,20))}
+ check('ORCH-3439 a changed address shows in the table when a linked panel closes',()=>{assert.equal(w.portalDemo.workspaces[0].dashboard_url,null);assert.match(d.querySelector('[data-ws-row=ws_demo_a]').textContent,/Not set/)});
+ w.portalDemo.workspaces[0].dashboard_url='https://marketing.example.com';
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());w.history.replaceState(null,'','#overview?sel=ws_demo_a');await api.route();await settle();
  check('ORCH-3439 the network table links to the picked workspace',()=>assert.ok(d.querySelector('#app a[href="#workspaces?open=ws_demo_a"]')));
  check('ORCH-3439 the table sheets are off on other pages',()=>assert.ok([...d.querySelectorAll('link.list-css')].every(l=>l.media==='not all')));

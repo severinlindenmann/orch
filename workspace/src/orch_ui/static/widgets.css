@@ -3494,10 +3494,10 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
  .usage-bar .bulk-actions .btn{min-height:36px}
 }
 /* ORCH-3439: the table block carries its own base, so a page that loads widgets.css without components.css (the relay
-   admin page) still gets left headings and row lines. :where() keeps it at the bare th/td weight with the same values,
-   so pages with components.css look the same. */
+   admin page) still gets left headings and row lines. Wholly inside :where() (no weight), so any other rule wins and
+   pages with components.css look the same. */
 :where(.blk-table){width:100%;border-collapse:collapse;font-size:14px;line-height:18px}
-:where(.blk-table) :is(th,td){height:var(--row-height);padding:4px 12px;text-align:left;border-bottom:1px solid var(--border)}
-:where(.blk-table) th{font-size:12px;line-height:16px;color:var(--text-muted);font-weight:500;background:var(--surface)}
-:where(.blk-table) tbody tr:last-child td{border-bottom:0}
-:where(.blk-table) tbody tr[tabindex]{cursor:pointer}
+:where(.blk-table th,.blk-table td){height:var(--row-height);padding:4px 12px;text-align:left;border-bottom:1px solid var(--border)}
+:where(.blk-table th){font-size:12px;line-height:16px;color:var(--text-muted);font-weight:500;background:var(--surface)}
+:where(.blk-table tbody tr:last-child td){border-bottom:0}
+:where(.blk-table tbody tr[tabindex]){cursor:pointer}
