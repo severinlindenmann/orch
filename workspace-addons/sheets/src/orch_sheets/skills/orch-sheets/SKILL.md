@@ -29,11 +29,21 @@ Every command takes `--json` (exit 0 ok, 2 refused with `{"error", "code"}`). Ce
 - Put a sheet on its ticket, so the ticket shows an Open sheet button: `orch sheets link <ticket> <sheet>`.
 - See whether the page runs: `orch sheets status --json`.
 
+## Charts
+orch draws the charts itself (kept next to the sheet, never inside the .xlsx): bars by category or a line over time.
+- Add one: `orch sheets chart travel-budget --kind bar --title "Cost by city" --labels A2:A6 --values I2:I6
+  --unit CHF --json`; a line over time with a budget line: `--kind line --cumulative --line-at I8`.
+- See the charts of a sheet: `orch sheets chart travel-budget --json`.
+- The picture for the ticket: `orch sheets chart travel-budget cost-by-city --png cost.png` (shows the revision and
+  the time, so it is evidence of that state), then attach it with `orch check done ... --file cost.png`.
+- Remove one: `orch sheets chart travel-budget cost-by-city --remove`.
+
 ## Shared by link
 Only when the person asks to share (it makes the sheet visible outside this workspace; needs a connected publish
 server):
 - Share: `orch sheets share travel-budget --json` prints the link for the person to send (they can change cells and
-  type their name once); `--view-only` for a link that can only look, `--days <n>` for how long it works.
+  type their name once); `--view-only` for a link that can only look, `--days <n>` for how long it works
+  (1-90, default 7), `--private-network` for a link that opens only on the private network.
 - From then on the shared copy counts: read and write it with `--remote`
   (`orch sheets range travel-budget A1:I9 --remote --json`, `orch sheets set ... --remote`). A local `set` is
   refused with code `shared`.
