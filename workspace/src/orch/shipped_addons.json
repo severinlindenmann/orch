@@ -1477,12 +1477,14 @@
    {
     "good": [
      "The file stays a normal .xlsx: open it in Excel or download it from the page any time.",
-     "No AI call: the page and the formulas run on this computer."
+     "No AI call: the page and the formulas run on this computer.",
+     "Charts are drawn by orch next to the sheet: bars by category or a line over time, as a picture for the ticket."
     ],
     "icon": "box",
     "id": "sheets",
     "one": "Excel files you and the helpers work on together: see every sheet, type into cells, see who changed what.",
     "related": [
+     "sheets-share",
      "files"
     ],
     "steps": [
@@ -1513,6 +1515,10 @@
        "start the page and open it"
       ],
       [
+       "orch sheets chart <sheet> <chart> --png cost.png",
+       "the chart picture for a ticket"
+      ],
+      [
        "orch sheets link <ticket> <sheet>",
        "put a sheet on a ticket"
       ],
@@ -1536,6 +1542,86 @@
      ]
     },
     "title": "Sheets"
+   },
+   {
+    "good": [
+     "Links end after 7 days unless you choose another time (1 to 90 days). New links close every old one.",
+     "The keys stay on this computer and on the server; they are never written on a ticket."
+    ],
+    "icon": "share",
+    "id": "sheets-share",
+    "one": "Send a sheet to someone outside: they open the link, type their name once and change cells; the shared copy counts until you stop sharing.",
+    "related": [
+     "sheets",
+     "publish-links"
+    ],
+    "steps": [
+     {
+      "detail": "Sharing needs a connected publish server. Nothing is shared without your ask.",
+      "text": "You ask to share a sheet",
+      "who": "you"
+     },
+     {
+      "detail": "One app per sheet, so a link never reaches another sheet. Hidden tabs and parts orch cannot keep are refused first.",
+      "text": "Puts a small app with only this sheet on the publish server",
+      "who": "orch"
+     },
+     {
+      "detail": "The ticket gets the address without the key. A view-only link can only look.",
+      "text": "Prints the link for you to send",
+      "who": "orch"
+     },
+     {
+      "detail": "Every change on the link is kept with the typed name.",
+      "text": "Your partner opens the link, types a name once and changes cells",
+      "who": "other"
+     },
+     {
+      "detail": "A write from an older look at the sheet is refused, so nobody writes over a newer change.",
+      "text": "A helper reads and writes the shared copy, never the file here",
+      "who": "helper"
+     },
+     {
+      "detail": "When you or a helper ask for it. The file here is backed up first.",
+      "text": "Brings the shared copy and who changed what back here",
+      "who": "orch"
+     },
+     {
+      "end": true,
+      "text": "You stop sharing: the shared copy comes back first, then every link closes",
+      "who": "you"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch sheets share <sheet>",
+       "share it and print the link"
+      ],
+      [
+       "orch sheets range <sheet> A1:I9 --remote",
+       "read the shared copy"
+      ],
+      [
+       "orch sheets pull <sheet>",
+       "bring the shared copy here"
+      ],
+      [
+       "orch sheets unshare <sheet>",
+       "stop sharing, links closed"
+      ]
+     ],
+     "files": [
+      [
+       ".orch/addons/sheets/shares.json",
+       "the links and keys (this computer only)"
+      ]
+     ],
+     "live": [
+      "publish"
+     ]
+    },
+    "title": "Sheets: share by private link"
    }
   ],
   "gitignore": [
