@@ -277,6 +277,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('ORCH-3500 with no Review button left, closing goes to the page heading',()=>assert.equal(d.activeElement,d.querySelector('#app h1')));
  await go('workspaces');
  check('ORCH-3439 Workspaces tab: a table of every workspace with its dashboard address state',()=>{assert.ok([...d.querySelectorAll('#nav a')].some(a=>a.hash==='#workspaces'&&a.textContent.trim()==='Workspaces'));const rows=[...d.querySelectorAll('tr[data-ws-row]')];assert.equal(rows.length,w.portalDemo.workspaces.length);assert.match(d.querySelector('[data-ws-row=ws_demo_a]').textContent,/Marketing.*Work.*Online.*33.*Set/);assert.match(d.querySelector('[data-ws-row=ws_demo_b]').textContent,/Studio.*Private.*Not set/);assert.ok([...d.querySelectorAll('link.list-css')].every(l=>l.media==='all'))});
+ check('ORCH-3501 Workspaces tab has Add workspace as its top button, like Overview',()=>{const b=d.querySelector('#top-add');assert.equal(b.hidden,false);assert.equal(b.textContent,'Add workspace');assert.equal(b.getAttribute('href'),'#add');assert.equal(b.onclick,null)});
  click([...d.querySelectorAll('.segmented button')].find(b=>/^No dashboard address/.test(b.textContent)));
  check('ORCH-3439 the No dashboard address filter is one click',()=>{assert.deepEqual([...d.querySelectorAll('tr[data-ws-row]')].map(r=>r.dataset.wsRow),['ws_demo_b']);assert.match(w.location.hash,/f=noaddr/)});
  click(d.querySelector('[data-ws-row=ws_demo_b]'));await new Promise(r=>setTimeout(r,10));

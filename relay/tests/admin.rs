@@ -654,6 +654,13 @@ fn portal_long_lists_come_in_pages() {
 }
 
 #[test]
+fn portal_workspaces_tab_has_add_workspace_top_button() {
+    // ORCH-3501: the Workspaces tab (ORCH-3439, layout A) shows Add workspace in the topbar, like Overview.
+    let page = include_str!("../web/portal.html");
+    assert!(page.contains("TOP_ACTIONS.workspaces=TOP_ACTIONS.overview;"));
+}
+
+#[test]
 fn portal_has_no_inline_styles() {
     let page = include_str!("../web/portal.html");
     assert!(!page.to_lowercase().contains("style="));
