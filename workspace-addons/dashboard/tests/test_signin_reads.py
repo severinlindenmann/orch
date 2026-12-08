@@ -133,7 +133,15 @@ def test_the_page_shell_and_its_files_open_without_the_sign_in(live):
 
 
 # what only the dashboard page has: its menu, its top bar, its page area, its New ticket button, its page scripts
-DASHBOARD_MARKS = ('class="shell"', 'id="side-nav"', 'class="topbar"', 'id="content"', "New ticket", "app.js", "pages/")
+DASHBOARD_MARKS = (
+    'class="shell"',
+    'id="side-nav"',
+    'class="topbar"',
+    'id="content"',
+    "New ticket",
+    "app.js",
+    "pages/",
+)
 
 
 @pytest.mark.parametrize("path", ["/", "/index.html"])

@@ -1562,7 +1562,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "apple-touch-icon.png",
         ):
             if name == "index.html":  # the page itself is never kept: it is where the sign-in starts
-                if self._signin_only():  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
+                if (
+                    self._signin_only()
+                ):  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
                     return self._send(200, web_file("signin.html"), TYPES[".html"])
                 return self._send(200, web_file(name), TYPES[".html"])
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
