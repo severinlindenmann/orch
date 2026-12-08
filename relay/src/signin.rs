@@ -12,7 +12,7 @@ use crate::state::AppState;
 use crate::util::*;
 use crate::{auth, store};
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -21,9 +21,10 @@ use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use hmac::{Hmac, Mac};
 use rand::{Rng, RngCore};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
 /// A flow is open this long (contract: 10 min).
@@ -75,7 +76,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             provider TEXT NOT NULL, nonce TEXT NOT NULL, verifier BLOB NOT NULL, browser_hash TEXT NOT NULL,
             expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS signin_failures(k TEXT NOT NULL, at INTEGER NOT NULL);
-        CREATE INDEX IF NOT EXISTS signin_failures_k ON signin_failures(k, at);",
+        CREATE INDEX IF NOT EXISTS signin_failures_k ON signin_failures(k, at);
+        CREATE INDEX IF NOT EXISTS person_rights_ws ON person_rights(workspace);",
     )?;
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
@@ -789,7 +791,7 @@ pub fn admin_router() -> Router<AppState> {
         .route("/admin/api/people", get(list_people).post(add_person))
         .route(
             "/admin/api/people/:id",
-            axum::routing::patch(edit_person).delete(del_person),
+            get(get_person).patch(edit_person).delete(del_person),
         )
         .route("/admin/api/people/:id/reset", post(reset_person))
         .route("/admin/api/phones/:id/person", put(phone_person))
@@ -887,18 +889,104 @@ fn new_setup(app: &AppState, c: &Connection, id: &str) -> rusqlite::Result<Strin
     Ok(format!("{}/signin/setup#{token}", app.cfg.public_url))
 }
 
-async fn list_people(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+/// One page of an admin list (ORCH-3440): `limit` 1-100 (asked for, else the whole list), `offset` from 0.
+pub fn page_of(q: &HashMap<String, String>) -> Option<(i64, i64)> {
+    let limit = q.get("limit")?.parse::<i64>().unwrap_or(15).clamp(1, 100);
+    let offset = q
+        .get("offset")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0)
+        .clamp(0, i64::MAX / 2);
+    Some((limit, offset))
+}
+
+/// A search word for `LIKE … ESCAPE '\'`: the person's own `%`, `_` and `\` match only themselves.
+pub fn like_word(q: &str) -> String {
+    let t: String = q.trim().chars().take(100).collect();
+    let mut out = String::from("%");
+    for ch in t.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out.push('%');
+    out
+}
+
+/// The admin People list. Without `limit` it is every person (the old answer, a list). With `limit` it is one
+/// page, searched and filtered by the relay (ORCH-3440): `q` (name or e-mail), `state` (`set_up` | `waiting`),
+/// `ws` (people who can open that workspace), `offset`; answer `{items, total, offset, limit, counts}` with
+/// `counts` = `{all, set_up, waiting}` under the same `q` and `ws`.
+async fn list_people(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Res<Json<Value>> {
     auth::admin(&app, &h)?;
     let c = app.db.lock().unwrap();
+    let Some((limit, offset)) = page_of(&q) else {
+        let ids: Vec<String> = c
+            .prepare("SELECT id FROM people ORDER BY name COLLATE NOCASE")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let out: Vec<Value> = ids
+            .iter()
+            .map(|id| person_json(&c, id))
+            .collect::<Res<_>>()?;
+        return Ok(Json(Value::Array(out)));
+    };
+    let mut wh = String::from(" WHERE 1=1");
+    let mut args: Vec<String> = vec![];
+    if let Some(t) = q.get("q").map(|t| t.trim()).filter(|t| !t.is_empty()) {
+        args.push(like_word(t));
+        wh += &format!(
+            " AND (p.name LIKE ?{n} ESCAPE '\\' OR IFNULL(p.email,'') LIKE ?{n} ESCAPE '\\')",
+            n = args.len()
+        );
+    }
+    if let Some(w) = q.get("ws").filter(|w| !w.is_empty()) {
+        args.push(w.clone());
+        wh += &format!(
+            " AND EXISTS(SELECT 1 FROM person_rights r WHERE r.person=p.id AND r.workspace=?{})",
+            args.len()
+        );
+    }
+    const SET_UP: &str = "(p.pw_hash IS NOT NULL AND p.totp IS NOT NULL)";
+    let (all, set_up): (i64, i64) = c.query_row(
+        &format!("SELECT COUNT(*), IFNULL(SUM({SET_UP}),0) FROM people p{wh}"),
+        params_from_iter(args.iter()),
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (state, total) = match q.get("state").map(String::as_str) {
+        Some("set_up") => (format!(" AND {SET_UP}"), set_up),
+        Some("waiting") => (format!(" AND NOT {SET_UP}"), all - set_up),
+        _ => (String::new(), all),
+    };
     let ids: Vec<String> = c
-        .prepare("SELECT id FROM people ORDER BY name COLLATE NOCASE")?
-        .query_map([], |r| r.get(0))?
+        .prepare(&format!(
+            "SELECT p.id FROM people p{wh}{state} ORDER BY p.name COLLATE NOCASE, p.id LIMIT {limit} OFFSET {offset}"
+        ))?
+        .query_map(params_from_iter(args.iter()), |r| r.get(0))?
         .collect::<Result<_, _>>()?;
-    let out: Vec<Value> = ids
+    let items: Vec<Value> = ids
         .iter()
         .map(|id| person_json(&c, id))
         .collect::<Res<_>>()?;
-    Ok(Json(Value::Array(out)))
+    Ok(Json(
+        json!({"items": items, "total": total, "offset": offset, "limit": limit,
+        "counts": {"all": all, "set_up": set_up, "waiting": all - set_up}}),
+    ))
+}
+
+async fn get_person(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Res<Json<Value>> {
+    auth::admin(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    Ok(Json(person_json(&c, &id)?))
 }
 
 async fn add_person(
