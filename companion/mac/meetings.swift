@@ -132,6 +132,9 @@ final class Meetings {
                 let ws = readPick(dir) ?? []
                 let choice = readTicketChoice(dir)
                 let done = readObject(dir.appendingPathComponent("delivered.json"), max: 4096)
+                    ?? readObject(dir.appendingPathComponent("delivery-problem.json"), max: 4096).map { o -> [String: Any] in
+                        var p = o; p.removeValue(forKey: "ticket"); return p
+                    }
                 // The calendar is looked at once per recording; a transcript not on a ticket yet is written again
                 // with the meeting's name and people.
                 if let secs = info["seconds"] as? Double, secs > 0,
@@ -206,6 +209,10 @@ final class Meetings {
                     let a = runOrch(orch, ["new-ticket", ws, "--title=\(title)", "--recording", m.id], timeout: 20)
                     ticket = a.json?["ok"] as? Bool == true ? a.json?["key"] as? String : nil
                     if ticket == nil { problem = (a.json?["message"] as? String) ?? "orch did not answer" }
+                    // kept at once: a later try puts the transcript on this ticket, never makes a second one
+                    else if let t = ticket {
+                        _ = writeTicketChoice(m.dir, CardChoice(workspace: nil, remote: m.remote, ticket: t, newTicket: false))
+                    }
                 }
                 if let t = ticket {
                     let a = runOrch(orch, ["deliver", ws, "--ticket", t, "--file", md.path, "--recording", m.id], timeout: 20)
@@ -215,7 +222,14 @@ final class Meetings {
                 if let p = problem { o["problem"] = String(p.prefix(200)) } else if let t = ticket { o["ticket"] = t }
                 if problem == nil, let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
                     _ = writePrivate(m.dir, "delivered.json", d)
-                } else { bad.append("d" + m.id) }
+                    try? FileManager.default.removeItem(at: m.dir.appendingPathComponent("delivery-problem.json"))
+                } else {
+                    // the reason shows in Recordings until a later try goes through (ORCH-3432)
+                    if let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) {
+                        _ = writePrivate(m.dir, "delivery-problem.json", d)
+                    }
+                    bad.append("d" + m.id)
+                }
             }
             DispatchQueue.main.async {
                 self.delivering = false

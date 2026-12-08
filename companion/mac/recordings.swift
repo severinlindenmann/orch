@@ -29,6 +29,10 @@ func recordingStateLines(_ m: Meeting, names: [String: String], problem: String?
     let sharing: String
     if let remote = m.sentTo { sharing = "Sent to \(remote)" }
     else if let ticket = m.delivered { sharing = "On \(ticket)" }
+    else if let id = m.workspaces.first, m.transcript == "done", let p = m.problem, !p.isEmpty {
+        // a failed delivery says why until a later try goes through (ORCH-3432)
+        sharing = "Not on \(names[id] ?? m.remote ?? "the workspace") yet: " + String(p.prefix(70)) + (p.count > 70 ? "…" : "")
+    }
     else if let id = m.workspaces.first { sharing = "Goes to \(names[id] ?? m.remote ?? "workspace")" }
     else { sharing = "Only on this Mac" }
     return ["Saved · \(m.minutes) min", transcript, sharing]
@@ -317,6 +321,8 @@ func recordingsSelftest() -> Int {
     check(recordingStateLines(waiting, names: [:])[1] == "Transcript in progress", "recordings: delivery problem is not transcript problem")
     let bad = Meeting(id: "bad", dir: m.dir, app: "Teams", started: m.started, minutes: 1, transcript: "failed", workspaces: [], ticket: "ORCH-1", newTicket: false, delivered: "ORCH-1", problem: nil)
     check(recordingStateLines(bad, names: [:])[1...] == ["No transcript could be made", "On ORCH-1"], "recordings: failed and delivered")
+    let stuck = Meeting(id: "stuck", dir: m.dir, app: "Teams", started: m.started, minutes: 5, transcript: "done", workspaces: ["a"], ticket: "PIL-9", newTicket: false, delivered: nil, problem: "There is no ticket PIL-9.")
+    check(recordingStateLines(stuck, names: ["a": "Pilatus"])[2] == "Not on Pilatus yet: There is no ticket PIL-9.", "recordings: a failed delivery says why")
     let none = Meeting(id: "none", dir: m.dir, app: "Teams", started: m.started, minutes: 0, transcript: "none", workspaces: [], ticket: nil, newTicket: false, delivered: nil, problem: nil)
     check(recordingStateLines(none, names: [:])[1] == "No transcript yet", "recordings: no transcript")
     check(recordingStateLines(waiting, names: [:], problem: String(repeating: "x", count: 100))[1].hasSuffix("…"), "recordings: long wait reason shortened")

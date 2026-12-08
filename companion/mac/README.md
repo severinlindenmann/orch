@@ -61,6 +61,10 @@ meetings; `--check-connection [out.png]` prints them (and draws the card).
 A paired workspace on another computer (relay, chosen on the card as "<name> (via <workspace here>)") gets the
 transcript through `orch workspace companion send` once (`sent.json`). A failed delivery or send waits 1 min, 5 min,
 30 min, then an hour before the next try.
+A new ticket orch made is kept in `ticket.json` at once, so a later try after a failed delivery puts the transcript
+on it and never makes a second one; the reason of a failed delivery is kept in `delivery-problem.json` and shown in
+Recordings ("Not on Pilatus yet: …") until a try goes through (ORCH-3432). A call picked for several workspaces
+waits while one of them is not running, rather than going to another one's transcription service.
 `--deliver-once` runs one such round and prints each meeting (tests and support).
 
 Step 3 job: everyone agrees. When a call starts it asks "Record this call in Teams?" (a small window at the top
