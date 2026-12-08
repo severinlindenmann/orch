@@ -57,3 +57,9 @@ test('ORCH-2501: the dot between helpers and blocked on Home sits on the line of
   const home = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/home.css'), 'utf8');
   assert.match(home, /\.home-numbers \.row\{align-items:baseline\}/);
 });
+
+// ORCH-3495: ORCH-3480 hid the workspace name with a rule that had no width limit, so the wide menu lost it too.
+test('ORCH-3495: the workspace name hides only in the icon rail (721-1279 px or the closed rail), never in the wide menu', () => {
+  assert.match(kit, /@media\(min-width:721px\) and \(max-width:1279px\)\{\.sidebar:has\(\.nav-label\) \.workspace\.ws-switch :is\(\.ws-text,\.ws-chev\)\{display:none\}\}/);
+  assert.doesNotMatch(kit, /\n\.sidebar:has\(\.nav-label\) \.workspace\.ws-switch :is\(\.ws-text,\.ws-chev\)\{display:none\}/);
+});
