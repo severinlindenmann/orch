@@ -1018,6 +1018,21 @@ def several_projects(root: Path) -> list[str]:
         return []
 
 
+def copies_possible(root: Path) -> bool:
+    """ORCH-3405: True when a helper can get its own copy here: the folder is a git project with a commit, or
+    git projects sit one folder down. False: every helper works in the folder itself (Settings says so).
+    No `.git` in the folder, above it or one folder down: False without starting git."""
+    try:
+        here = root.resolve()
+        if not any((d / ".git").exists() for d in (here, *here.parents)) and not any(
+            e.is_dir(follow_symlinks=False) and (Path(e.path) / ".git").is_dir() for e in os.scandir(here)
+        ):
+            return False
+        return _repo(root) is not None or bool(several_projects(root))
+    except (OSError, Refused):
+        return False
+
+
 def _group(root: Path, ticket: str) -> tuple[Path | None, str]:
     """The copy folder of `ticket` in a several-projects workspace, made empty when it is not there (lock held
     by the caller): (folder, "") or (None, why)."""

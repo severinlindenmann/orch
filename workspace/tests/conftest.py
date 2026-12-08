@@ -321,6 +321,7 @@ def _strict_orch_home(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(addons, "real_home", lambda: fake)
     monkeypatch.setenv("ORCH_HOME", str(fake / "toolhome"))
     monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    monkeypatch.setenv("ORCH_UPDATE_WAIT", "0")  # a live update marker refuses at once (ORCH-3398)
     # a busy test machine never decides whether background work starts (procs.bg_busy; test_power_limit.py
     # checks the back-off with a faked load). Not ORCH_NO_LOAD_HOLD: test_busy_check.py needs that one unset.
     from orch import procs

@@ -116,6 +116,47 @@ def test_an_outside_agent_write_notes_its_session_and_a_start_is_refused(
     assert holders.holder(proj, tid) is None  # the session ended: the ticket is free again
 
 
+def test_a_refused_start_says_how_old_the_last_write_is_and_hands_the_page_the_holder(
+    proj, run, new_ticket, outside, monkeypatch
+):
+    """ORCH-3412: the page offers Take over from these facts; quiet after holders.QUIET_MINUTES."""
+    tid = new_ticket()
+    assert run("check", "add", tid, "Upload the build", "--by", "agent:copilot")[0] == 0
+    _person(monkeypatch)
+    with pytest.raises(Refused) as e:
+        runs.refuse_if_held(proj, tid)
+    assert "min ago)" in str(e.value) or "just now)" in str(e.value)
+    held = e.value.extra["held"]
+    assert held["by"] == "agent:copilot" and held["quiet"] is False and held["quiet_minutes"] < 2
+    data = json.loads((proj / ".orch" / "run" / "holders.json").read_text())
+    data[tid]["at"] -= 85 * 60  # the owner's case: last write 85 min before the click
+    (proj / ".orch" / "run" / "holders.json").write_text(json.dumps(data))
+    with pytest.raises(Refused) as e:
+        runs.refuse_if_held(proj, tid)
+    assert "85 min ago" in str(e.value)
+    assert e.value.extra["held"]["quiet"] is True and e.value.extra["held"]["quiet_minutes"] == 85
+    code, out, err = run("run", "start", tid, "--json")  # the JSON a page reads carries it too
+    assert code == 2 and json.loads(out)["held"]["by"] == "agent:copilot"
+
+
+def test_a_start_after_the_holding_session_ended_goes_on_and_says_so(
+    proj, run, new_ticket, outside, monkeypatch
+):
+    """ORCH-3412: a session whose process is gone is detected; the start says it ended and drops its note."""
+    tid = new_ticket()
+    assert run("check", "add", tid, "Upload the build", "--by", "agent:copilot")[0] == 0
+    _person(monkeypatch)
+    outside.kill()
+    outside.wait()
+    assert holders.holder(proj, tid) is None
+    gone = holders.ended(proj, tid)
+    assert gone and gone["by"] == "agent:copilot"
+    said = runs.refuse_if_held(proj, tid)
+    assert said and said.startswith("The earlier session of agent:copilot on this ticket has ended")
+    assert holders.ended(proj, tid) is None  # said once: the note is gone
+    assert runs.refuse_if_held(proj, tid) is None
+
+
 def test_the_session_itself_may_hand_its_ticket_to_a_helper(proj, run, new_ticket, outside):
     tid = new_ticket()
     assert run("check", "add", tid, "Write the page", "--by", "agent:copilot")[0] == 0

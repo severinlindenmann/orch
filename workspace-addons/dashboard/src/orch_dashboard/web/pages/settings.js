@@ -513,7 +513,7 @@ function copiesDiskText(d) {
 }
 function copiesCard(settings) {
   const mode = copiesModeOf(settings), on = mode !== 'off', busy = settingsBusy.has('copies');
-  const disk = settings.copies_disk, off = snapshot || busy;
+  const disk = settings.copies_disk, off = snapshot || busy, noCopies = settings.copies_possible === false;
   const cap = h('select', {className:'input copies-max', 'aria-label':'Most copies at the same time', 'data-key':'settings-copies-max', disabled:off},
     [1, 2, 3, 4, 5, 6, 8, 10, 20].map(n => h('option', {value:String(n)}, String(n))));
   cap.value = String(settings.copies_max || 3);
@@ -528,7 +528,9 @@ function copiesCard(settings) {
     h('div', {className:'card'},
       h('div', {className:'card-row'}, h('div', {className:'grow'}, settingsText('h3', {}, 'Several helpers at once'),
         settingsText('p', {}, 'Each helper works in its own copy of your folder, so two helpers never change the same file.'),
-        settingsText('p', {className:'meta'}, 'Example: one helper writes the newsletter while another fixes the website.')),
+        settingsText('p', {className:'meta'}, 'Example: one helper writes the newsletter while another fixes the website.'),
+        // ORCH-3405 (R1.3): a folder with no saved earlier versions gets no copies; say what happens instead
+        noCopies ? settingsText('p', {className:'meta', 'data-key':'settings-copies-none'}, 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.') : null),
         h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Several helpers at once', 'data-key':'settings-switch-copies', 'data-action':'copies-switch', 'data-mode':on ? 'off' : 'together', disabled:off})),
       reviewPanel('copies-switch', settings),
       !on ? null : h('div', {className:'copies-details', 'data-key':'settings-copies-details'},
@@ -543,7 +545,7 @@ function copiesCard(settings) {
               h('button', {type:'button', className:'btn sm outline', 'data-key':'settings-copies-clean', 'data-action':'copies-clean', disabled:off || settingsBusy.has('copies-clean')}, 'Clean up now')),
             reviewPanel('copies-clean', settings)),
           row('Get each working copy ready with', 'Runs once in each new copy, for example to install what the project needs.', setup),
-          settingsText('p', {className:'meta'}, 'Needs saved earlier versions in this folder. When a copy is removed, its saved changes stay in the saved earlier versions.')))));
+          noCopies ? null : settingsText('p', {className:'meta'}, 'Needs saved earlier versions in this folder. When a copy is removed, its saved changes stay in the saved earlier versions.')))));
 }
 // Sync (draft sync-card.html, Variant A): on the add-on's own Settings page (W-058d, W-059: one place to edit). Every fact and change goes through
 // the sync add-on's own verbs on the ONE generic op: `orch sync act status|check|set|now|use-public -- <target>`.
@@ -1186,7 +1188,7 @@ function aboutPanel() {
     line(phase === 'idle' || phase === 'failed' ? 'Newest' : 'Update', h('div', {className:'stack'}, body))),
     autoUpdateCard(info),
     toolsCard(),
-    snapshot ? null : companionCard(),
+    snapshot || !meetingsOn() ? null : companionCard(),
     // About sits with the version (ORCH-89: it was under General)
     snapshot ? null : h('div', {className:'stack', 'data-key':'settings-about-orch'}, h('h2', {className:'set-sub'}, 'About'), h('div', {className:'card'},
       h('div', {className:'card-row name-row'}, h('span', {className:'set-label'}, 'Style guide'), h('div', {className:'grow set-ctl'}, h('a', {className:'btn outline sm', href:'/styleguide', target:'_blank', rel:'noopener', 'data-key':'settings-style-guide'}, 'Open the style guide'))))));
@@ -1256,6 +1258,8 @@ function toolsCard() {
 }
 // orch Companion (ORCH-1721): the Mac app that records calls for Meetings. Newest release and its download from
 // GET /api/companion (orch asks GitHub at most every 6 hours); without an answer the button opens the release list.
+// Shown only while the Personal add-on (it holds Meetings, which receives the recordings) is on (R1.1, ORCH-3408).
+const meetingsOn = () => array(state.settings?.addons).some(a => a && a.name === 'personal' && a.active === true);
 const compUi = {data:null, loading:false, at:0};
 function companionLoad() {
   if (compUi.loading || (compUi.data && Date.now() - compUi.at < 600000)) return;  // asks again after 10 minutes

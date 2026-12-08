@@ -36,13 +36,14 @@ def _state():
         _t(
             2, questions=[{"id": "q1", "text": "Keep  the old name?", "answer": None}], model={"name": "opus"}
         ),
-        _t(3),
+        _t(3, sessions=[{"agent": "generic", "id": "s3", "host": "h", "last_used": "2026-11-17T19:00:00Z"}]),
         _t(4),
         _t(5, status="done"),  # done, nothing runs: not a session
         _t(6, status="dropped"),
         _t(7),
         _t(8),
         _t(9),  # never had a helper: its status row says nothing ran, so it is no session
+        _t(10),  # ORCH-3406: only a helper elsewhere wrote on it (a chat helper, a script): no session either
     ]
     runs = {
         "t_sess0001": _run(
@@ -50,8 +51,9 @@ def _state():
             detail="Running pytest",
         ),
         "t_sess0002": _run("you", "Needs you", "Your answer"),
-        # ran before, closed now: a helper wrote to it (kept conversation)
+        # ran before, closed now: the ticket keeps its helper session (kept conversation)
         "t_sess0003": {"running": False, "pending": 0, "last_activity": {"at": "2026-11-17T19:00:00Z"}},
+        "t_sess0010": {"running": False, "pending": 0, "last_activity": {"at": "2026-11-17T19:00:00Z"}},
         "t_sess0004": _run("idle", "Idle", "Nothing running for 5 min", idle_seconds=300),
         "t_sess0005": {"running": False},
         "t_sess0009": {"running": False, "pending": 0, "last_activity": None, "claim": None},
@@ -96,9 +98,11 @@ def test_every_session_with_status_waits_lines_tool_model_and_open_time(tmp_path
     assert line["status"] == "in-line" and line["word"] == "In line"
     assert idle["status"] == "idle" and idle["idle_seconds"] == 300
     assert closed["status"] == "closed" and closed["tool"] is None and closed["open_seconds"] is None
+    assert closed["word"] == "No session" and closed["started"] is True
+    assert all(got[k]["started"] is True for k in got)
     assert (
-        "ORCH-9" not in got
-    )  # ORCH-701: a ticket that never ran is no session and claims no kept conversation
+        "ORCH-9" not in got and "ORCH-10" not in got
+    )  # ORCH-701/3406: a ticket that never had a session is none, also when a helper elsewhere wrote on it
     # one screen read for every live session, never for a oneshot or a closed one
     assert (
         len(screens) == 1
@@ -381,3 +385,17 @@ def test_the_session_names_the_model_an_addon_set_for_its_start():
     assert sessions.model_label(t, {}) == "Sonnet"
     assert sessions.model_label(t, {"claim": {"model": "haiku"}}) == "Haiku"  # a switch in this run wins
     assert sessions.model_label({"model": {"name": "opus", "by": "orch"}}, {}) == "Opus"
+
+
+def test_a_ticket_no_session_was_ever_on_reads_not_started(tmp_path):
+    """ORCH-3406: the persona walk's MKU-2 (a helper's shell wrote on it, nothing ran) is no closed session to
+    continue later: built on its own it says Not started; the wall leaves it out."""
+    t = _t(11)
+    run = {"running": False, "pending": 0, "last_activity": {"at": "2026-12-07T10:00:00Z"}}
+    s = sessions.session(t, run, False, None)
+    assert s["status"] == "closed" and s["started"] is False and s["word"] == "Not started"
+    kept = sessions.session({**_t(12), "sessions": [{"agent": "generic", "id": "x1"}]}, run, False, None)
+    assert kept["started"] is True and kept["word"] == "No session"
+    assert sessions.session(_t(13), None, True, None)["started"] is True  # in line: its start is on the way
+    state = {"tickets": [t], "runs": {t["id"]: run}}
+    assert sessions.build(tmp_path, "orch", state) == []
