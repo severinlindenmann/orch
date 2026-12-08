@@ -200,8 +200,13 @@ def test_answer_is_a_small_gzipped_delta_when_the_page_holds_a_revision(srv, mad
 
 def test_a_slow_reader_gets_the_whole_answer(monkeypatch, srv, made_orch):
     """The socket timeout once bounded the whole write of the answer: a big answer to a slow link was cut while the
-    header kept the full length (ERR_CONTENT_LENGTH_MISMATCH). Now it bounds each slice only."""
-    monkeypatch.setattr(server_mod.Handler, "timeout", 0.3)
+    header kept the full length (ERR_CONTENT_LENGTH_MISMATCH). Now it bounds each slice only.
+    The reader pauses after every 256 KB, not after every read (ORCH-3433): on a busy Mac (or under background
+    priority) a 10 ms sleep takes about 100 ms, and a pause per read then held one 64 KB slice longer than the
+    timeout, so the server cut the answer as it should. Now no slice waits longer than one pause, and the whole
+    answer still takes several times the timeout."""
+    timeout = 1.0
+    monkeypatch.setattr(server_mod.Handler, "timeout", timeout)
     port = srv.server_address[1]
     body = json.dumps({"op": "ticket.new", "args": {"title": "One line"}}).encode()
     s = socket.socket()
@@ -215,12 +220,17 @@ def test_a_slow_reader_gets_the_whole_answer(monkeypatch, srv, made_orch):
     )
     data = b""
     started = time.monotonic()
+    paused_at = 0
     while True:
         chunk = s.recv(32 * 1024)
         if not chunk:
             break
         data += chunk
-        time.sleep(0.01)  # a slow link: steady, but the whole answer takes longer than the timeout
+        if (
+            len(data) - paused_at >= 256 * 1024
+        ):  # a slow link: steady, but the whole answer outlasts the timeout
+            paused_at = len(data)
+            time.sleep(0.1)
     s.close()
     head, _, rest = data.partition(b"\r\n\r\n")
     length = int(
@@ -229,7 +239,7 @@ def test_a_slow_reader_gets_the_whole_answer(monkeypatch, srv, made_orch):
         )
     )
     assert length > 3_000_000
-    assert time.monotonic() - started > 0.3
+    assert time.monotonic() - started > timeout  # 4 MB in 256 KB steps: at least 15 pauses of 0.1 s
     assert len(rest) == length
     assert json.loads(rest)["created"] == {"id": "t_made0001"}
 
