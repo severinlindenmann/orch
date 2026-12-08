@@ -181,13 +181,21 @@ struct ArtifactViewer: View {
         case .publish(.page), .publish(.bundle): return true
         case .data(_, _, let mime): return mime == "application/pdf" || mime.hasPrefix("image/")
         case .publish(.file(let file)): return file.type == "application/pdf" || file.type.hasPrefix("image/")
-        case .quickLook, .shareOnly, .link: return false
+        case .quickLook, .shareOnly, .link, .text: return false
         }
     }
 
     @ViewBuilder private var preview: some View {
         switch loadState {
-        case .loading: ProgressView().tint(Theme.brand).accessibilityLabel("Loading preview")
+        case .loading:
+            VStack(spacing: 12) {
+                ProgressView().tint(Theme.brand)
+                // a file from the relay shows how far it is (ORCH-3434)
+                if let id = item.blobId, let f = TransferProgress.shared.fraction(id) {
+                    ProgressView(value: f).tint(Theme.brand).frame(maxWidth: 220)
+                    Text(TransferMath.percent(f)).themeFont(13).foregroundStyle(Theme.muted).monospacedDigit()
+                }
+            }.accessibilityElement(children: .ignore).accessibilityLabel("Loading preview")
         case .failed(let message):
             VStack(spacing: 16) {
                 Text(message).themeFont(16).multilineTextAlignment(.center)
@@ -208,6 +216,7 @@ struct ArtifactViewer: View {
             if file.type == "application/pdf" { PDFSurface(data: file.bytes, commentMode: commentMode, store: store) }
             else if file.type.hasPrefix("image/") { ImageSurface(data: file.bytes, commentMode: commentMode, store: store) }
         case .quickLook(let url): QuickLookPreview(url: url)
+        case .text(let text, _): TextFileSurface(text: text)
         case .shareOnly(let url, let name, let size):
             VStack(spacing: 14) {
                 Image(systemName: "doc").themeFont(40).foregroundStyle(Theme.muted)
@@ -275,6 +284,7 @@ struct ArtifactViewer: View {
             return .data(bytes, name: name, mime: mime)
         }
         if mime.hasPrefix("image/") { return .data(bytes, name: name, mime: mime) }
+        if FileFace.opensAsText(name: safe, mime: mime), let text = FileFace.text(of: bytes) { return .text(text, name: name) }
         return ArtifactItem.canPreview(fileName: url.lastPathComponent) ? .quickLook(url) : .shareOnly(url, name: name, size: bytes.count)
     }
 

@@ -10,6 +10,29 @@ enum ArtifactSurfaceContent {
     case quickLook(URL)
     case shareOnly(URL, name: String, size: Int)
     case link(URL)
+    /// A code or text file, shown as text in the app (ORCH-3434): nothing in it runs.
+    case text(String, name: String)
+}
+
+/// A code or text file as plain monospaced lines: scrolls both ways, selectable; very long files show their start.
+struct TextFileSurface: View {
+    let text: String
+    static let maxLines = 20_000
+    var body: some View {
+        let all = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = all.prefix(Self.maxLines)
+        ScrollView([.vertical, .horizontal]) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line.isEmpty ? " " : String(line)).font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.text)
+                        .fixedSize().textSelection(.enabled)
+                }
+                if all.count > lines.count {
+                    Text("Showing the first \(Self.maxLines) lines. Share the file to see all of it.").themeFont(13).foregroundStyle(Theme.muted).padding(.top, 12)
+                }
+            }.padding(12)
+        }.background(Theme.surface).accessibilityIdentifier("artifact-text")
+    }
 }
 
 /// Serves the decrypted files of one published page under `orch-page://page/<path>`. A single page is a bundle of one file.

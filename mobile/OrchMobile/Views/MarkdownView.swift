@@ -99,14 +99,41 @@ enum MarkdownBlocks {
         return s.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
+    /// Text a helper wrote that needs blocks (a list, code, a heading, a quote or a table), not one run of text.
+    static func isRich(_ text: String) -> Bool {
+        guard text.contains("\n") || text.hasPrefix("#") || text.hasPrefix(">") || text.hasPrefix("```") || bulletItem(text) != nil || numberedItem(text) != nil else { return false }
+        return parse(text).contains { if case .paragraph = $0 { false } else { true } }
+    }
+
     /// Bold, italics, inline code and links of one line; plain text when the markdown does not parse. HTML stays text.
-    static func inline(_ s: String) -> AttributedString {
+    /// A bare web address becomes a link too (ORCH-3434); a ticket file named in the text opens in the viewer.
+    static func inline(_ s: String, attachments: [TicketSnapshot.Attachment] = []) -> AttributedString {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard var out = try? AttributedString(markdown: s, options: opts) else { return AttributedString(s) }
+        guard var out = try? AttributedString(markdown: s, options: opts) else {
+            return ArtifactMentions.attributed(s, attachments: attachments)
+        }
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].font = .system(.body, design: .monospaced)
+            out[run.range].backgroundColor = Theme.surface3
         }
-        return safeLinks(out)
+        out = safeLinks(linkified(out))
+        ArtifactMentions.mark(&out, attachments: attachments)
+        return out
+    }
+
+    nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    /// Bare web addresses ("pages.example.com/p/8fk2", "https://…") become links; code and existing links stay as they are.
+    static func linkified(_ text: AttributedString) -> AttributedString {
+        let plain = String(text.characters)
+        guard plain.contains("."), plain.utf8.count <= 20_000, let detector else { return text }
+        var out = text
+        for match in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+            guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let r = Range(match.range, in: plain), let ar = Range(r, in: out) else { continue }
+            if out[ar].runs.contains(where: { $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true }) { continue }
+            out[ar].link = url
+        }
+        return out
     }
 
     /// Helper text is untrusted (R3.2): a link may only open a web page (http or https), never an app address such as
@@ -148,6 +175,9 @@ enum MarkdownBlocks {
 struct MarkdownView: View {
     let text: String
     var size: CGFloat = 17
+    /// Ticket files a name in the text may point at (opens the viewer).
+    var attachments: [TicketSnapshot.Attachment] = []
+    private func inline(_ s: String) -> AttributedString { MarkdownBlocks.inline(s, attachments: attachments) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -158,16 +188,16 @@ struct MarkdownView: View {
     @ViewBuilder private func view(_ block: MarkdownBlocks.Block) -> some View {
         switch block {
         case .heading(let s, let level):
-            Text(MarkdownBlocks.inline(s)).themeFont(level <= 2 ? size + 3 : size, .bold).accessibilityAddTraits(.isHeader)
+            Text(inline(s)).themeFont(level <= 2 ? size + 3 : size, .bold).accessibilityAddTraits(.isHeader)
                 .fixedSize(horizontal: false, vertical: true)
         case .paragraph(let s):
-            Text(MarkdownBlocks.inline(s)).themeFont(size).fixedSize(horizontal: false, vertical: true)
+            Text(inline(s)).themeFont(size).fixedSize(horizontal: false, vertical: true)
         case .bullet(let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("•").themeFont(size).foregroundStyle(Theme.muted).accessibilityHidden(true)
-                        Text(MarkdownBlocks.inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
+                        Text(inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -176,14 +206,14 @@ struct MarkdownView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { n, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(n + 1).").themeFont(size).foregroundStyle(Theme.muted).monospacedDigit()
-                        Text(MarkdownBlocks.inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
+                        Text(inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
         case .quote(let s):
             HStack(spacing: 10) {
                 Rectangle().fill(Theme.borderStrong).frame(width: 3)
-                Text(MarkdownBlocks.inline(s)).themeFont(size).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                Text(inline(s)).themeFont(size).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }.fixedSize(horizontal: false, vertical: true)
         case .code(let s):
             ScrollView(.horizontal, showsIndicators: true) {
@@ -201,7 +231,7 @@ struct MarkdownView: View {
                                 if c < header.count, !header[c].isEmpty {
                                     Text(header[c]).themeFont(size - 3, .semibold).foregroundStyle(Theme.muted)
                                 }
-                                Text(MarkdownBlocks.inline(cell)).themeFont(size - 1).fixedSize(horizontal: false, vertical: true)
+                                Text(inline(cell)).themeFont(size - 1).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }.padding(10).frame(maxWidth: .infinity, alignment: .leading)

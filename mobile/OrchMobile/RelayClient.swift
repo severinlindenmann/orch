@@ -160,7 +160,10 @@ struct URLSessionRelayClient: RelayAPI {
         do {
             if let file {
                 req.setValue(file.type, forHTTPHeaderField: "Content-Type"); req.timeoutInterval = 120
-                (data, resp) = try await session.upload(for: req, fromFile: file.url, delegate: RelayRedirects.guardian)
+                // UploadWatch: the ring on a sending picture or file shows how far it is; a tap on it cancels (ORCH-3434)
+                let key = file.url.path
+                defer { Task { @MainActor in TransferProgress.shared.end(key) } }
+                (data, resp) = try await session.upload(for: req, fromFile: file.url, delegate: UploadWatch(key: key))
             } else { (data, resp) = try await session.data(for: req, delegate: RelayRedirects.guardian) }
         }
         catch let e as URLError where keepURLError { throw e }   // the Outbox tells "never reached" from "maybe stored" (ORCH-2126)
@@ -323,10 +326,20 @@ struct URLSessionRelayClient: RelayAPI {
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw RelayError.api(status: status, code: "error", message: "Image not available.") }
         if resp.expectedContentLength > Int64(BlobID.maxBytes) { throw RelayError.api(status: 413, code: "too_large", message: "Image too large.") }
+        // The file card shows how far a download is (ORCH-3434): every 256 KB, keyed by the blob id.
+        let expected = resp.expectedContentLength
+        defer { if expected > 0 { Task { @MainActor in TransferProgress.shared.end(id) } } }
         var d = Data()
+        if expected > 0 { d.reserveCapacity(Int(expected)) }
+        var nextReport = 256 * 1024
         for try await b in bytes {
             d.append(b)
             if d.count > BlobID.maxBytes { throw RelayError.api(status: 413, code: "too_large", message: "Image too large.") }   // stop reading
+            if expected > 0, d.count >= nextReport {
+                nextReport += 256 * 1024
+                let f = Double(d.count) / Double(expected)
+                Task { @MainActor in TransferProgress.shared.set(id, f) }
+            }
         }
         return d
     }
