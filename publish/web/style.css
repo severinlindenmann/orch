@@ -354,9 +354,12 @@ body.pf-body{font-size:14px;background:var(--bg)}
 .pf-note summary::-webkit-details-marker{display:none}
 .pf-note[open] summary{white-space:normal}
 .pf-viewer{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--surface-2);overflow:hidden}
-.pf.full{position:fixed;inset:0;z-index:60;background:var(--bg)}
-.pf:fullscreen{background:var(--bg)}
-.pf.full .pf-note{display:none}
+.pf-viewer.full{position:fixed;inset:0;z-index:60}
+.pf-viewer:fullscreen{background:var(--surface-2)}
+.pf-viewer.full>.viewer-bar{display:none}
+.pf-leave{display:none}
+.pf-viewer.own-layer>.pf-leave{display:inline-flex;position:absolute;top:8px;right:8px;z-index:1;opacity:.7;background:var(--surface-3);border:1px solid var(--border);box-shadow:0 8px 30px rgb(0 0 0 / .33)}
+.pf-viewer.own-layer>.pf-leave:hover,.pf-viewer.own-layer>.pf-leave:focus-visible{opacity:1}
 .pf-viewer>iframe{flex:1;min-height:0;width:100%;border:0;background:var(--paper);display:block}
 .pf-viewer.pf-other{overflow:auto;justify-content:center}
 .pf-foot{flex:none;display:flex;justify-content:space-between;gap:12px;padding:4px 16px;font-size:11px;color:var(--text-faint);border-top:1px solid var(--border)}
