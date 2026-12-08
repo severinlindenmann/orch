@@ -37,7 +37,8 @@ final class RecordHotkey {
                 return noErr
             }, 1, &spec, me, &handler)
         }
-        let id = EventHotKeyID(signature: OSType(0x6F726368), id: 1)  // "orch"
+        var id = EventHotKeyID()  // one hot key only: its tag stays 0, its number 1
+        id.id = 1
         let status = RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(controlKey | optionKey), id,
                                          GetApplicationEventTarget(), 0, &ref)
         registered = status == noErr && ref != nil

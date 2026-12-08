@@ -26,7 +26,7 @@ func companionBarIcon(recording: Bool, paused: Bool = false, size: CGFloat = 18)
         ring.lineWidth = 6.5
         ring.stroke()
         ctx.restoreGState()
-        // the sound wave (paused: two bars, the pause sign)
+        // the sound wave (paused: two bars, the pause symbol)
         let wave = NSBezierPath()
         wave.lineWidth = 6.5
         wave.lineCapStyle = .round
