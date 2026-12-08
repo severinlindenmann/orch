@@ -37,6 +37,11 @@ class Conflict(Exception):
     """The sheet changed since the page loaded it."""
 
 
+class Shared(ValueError):
+    """The sheet is shared by link (ORCH-3173): the shared copy counts, a write here is refused in plain words (a
+    ValueError, so the page answers it as a refusal with these words)."""
+
+
 def _state(root: Path) -> Path:
     """.orch/addons/sheets/ (0700 when made here). Refused when any of its folders is a link."""
     orch = root / ".orch"
@@ -240,6 +245,11 @@ def set_cells(
         meta = get(root, sid)
         if meta is None:
             raise FileNotFoundError(sid)
+        if meta.get("shared"):
+            raise Shared(
+                f"{sid} is shared by link: the shared copy counts now. Write there with "
+                f"orch sheets set {sid} <cell> <value> --remote, or bring it back here with orch sheets unshare {sid}."
+            )
         path = _inside(root, meta["path"])
         if path is None:
             raise FileNotFoundError(sid)

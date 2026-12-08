@@ -11,7 +11,7 @@ function run(status, text, opts = {}, made = []) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'orch_dashboard', 'web', 'session.js'), 'utf8');
   const added = [];
   const el = (tag) => { const e = { tag, style: {}, setAttribute() {}, appendChild() {}, remove() {}, set textContent(v) { this.text = v; }, get textContent() { return this.text; } }; made.push(e); return e; };
-  const body = { firstChild: null, insertBefore(b) { added.push(b); } };
+  const body = { firstChild: null, insertBefore(b) { added.push(b); }, hasAttribute: (n) => !!opts.signinOnly && n === 'data-signin-only' };
   const document = { getElementById: () => null, createElement: el, querySelectorAll: () => [], body, documentElement: body };
   const listeners = {}, posted = [], stopped = [], saved = {}, sent = [];
   const window = {
@@ -138,4 +138,20 @@ test('a watch-only page keeps its own words, not the login screen', async () => 
   const out = await run(403, 'A helper started this page, so it is watch-only. Run orch start in your own terminal, then open it again.', opts);
   assert.strictEqual(opts.shown.length, 0);
   assert.strictEqual(out.added.length, 1);
+});
+
+// ORCH-3438: signed out, the server sends the sign-in page alone (signin.html, <html data-signin-only>). A sign-in link
+// opened there has no dashboard to start after it: the page reloads once and the server sends the dashboard.
+test('a sign-in link on the sign-in page reloads into the dashboard once', async () => {
+  const out = await run(200, '{}', { signinOnly: true, full: true });
+  assert.strictEqual(out.posted.length, 1);
+  assert.strictEqual(out.saved.orch_page_secret, 's3');  // kept before the reload
+  assert.strictEqual(out.loc.reloaded, 1);
+  assert.strictEqual(out.stopped.length, 0);
+});
+
+test('a refused sign-in link on the sign-in page does not reload', async () => {
+  const shown = [];
+  const out = await run(403, 'Someone else tried to use this sign-in link.', { signinOnly: true, full: true, login: true, shown });
+  assert.strictEqual(out.loc.reloaded, 0);
 });

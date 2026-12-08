@@ -83,9 +83,8 @@ module.exports = {
     // 6. the plan: Add note keeps the card, Send back answers it with the words
     await show(plan);
     // the Comment sheet (widgets.js): its words box is named "What should change"
-    // R4 A (ORCH-2316): Comment turns on pointing first; "Whole card" opens the words box
-    const comment = async () => { await button(/^\s*Comment/).click(); const whole = host().getByRole('button', { name: 'Whole card' });
-      if (await whole.count()) { must(/Comment is on\./.test(await host().locator('.swipe-commenting').innerText()), 'Comment did not turn on pointing'); if (shot) await shot('comment-on'); await whole.first().click(); } };
+    // ORCH-3443: Comment opens the words box at once (no "Comment is on" pointing step)
+    const comment = async () => { await button(/^\s*Comment/).click(); must(!(await host().locator('.swipe-commenting').count()), 'Comment still turned on pointing'); if (shot) await shot('comment-on'); };
     const words = () => page.getByRole('textbox', { name: 'What should change' }).last();
     await comment();
     await words().fill('Ask the bakery for the cake too.');

@@ -31,7 +31,9 @@ A recipe says which command to run and how to read its answer:
 
 States: works | soon (runs out within WARN_DAYS) | renew (stopped working, a person renews it) |
 unreachable (the command could not run or gave no readable answer) | unchecked (a connection the helper
-tool did not test or did not name: nobody knows, so it is never a warning). Nothing else the command prints is
+tool did not test or did not name: nobody knows, so it is never a warning). A login row also keeps `worked`:
+whether its check ever passed here (ORCH-3402). A login that never worked is "Not signed in yet", never
+"stopped working" (worked_once). Nothing else the command prints is
 kept, shown or logged, so no key and no account detail can leave through here (R5.2). The last result
 is kept in the guarded orch home (key folder, health.json) for the dashboard and the phone, never in .orch/run
 where a helper could write it; it holds the same few facts.
@@ -484,7 +486,7 @@ def overview(
         chosen = adapters.load(adapters.chosen(root), root)["adapter"]
     except Exception:  # noqa: BLE001  no agent chosen or found: nothing is "the helper here"
         chosen = None
-    before = last(root) if (due_only or only) else None
+    before = last(root)  # also read for a full run: a login keeps whether it ever worked (worked_once)
     old = {x.get("name"): x for x in (before or {}).get("items") or [] if isinstance(x, dict)}
     rows = []
     found = recipes(root)
@@ -508,12 +510,14 @@ def overview(
         if r["helper"] and not shutil.which(r["command"][0]):
             continue
         works, ends_at, _ = run_one(root, r)
+        now_state = state(works, ends_at, now)
         rows.append(
             {
                 "name": r["name"],
                 "label": r["label"],
                 "kind": r["kind"],
-                "state": state(works, ends_at, now),
+                "state": now_state,
+                **({"worked": worked_once(prev, now_state)} if r["kind"] == "login" else {}),
                 "ends_at": ends_at,
                 "helper": r["helper"],
                 "chosen": bool(r["helper"]) and r["helper"] == chosen,
@@ -534,6 +538,27 @@ def overview(
     if only or (due_only and conn_at and now < conn_at + timedelta(seconds=CHECK_EVERY)):
         return rows + [x for x in old.values() if x.get("kind") == "connection" and x.get("conn")]
     return rows + [{**x, "conn": True, "checked_at": _stamp(now)} for x in connection_rows(root, chosen, now)]
+
+
+def worked_once(prev: dict | None, now_state: str) -> bool:
+    """Whether a login's check ever passed here: it passes now, or the last row says it did. A row saved
+    before ORCH-3402 has no `worked`: it counts as worked, so a login people already saw stop keeps its words.
+    No row at all (a first check) counts as never worked."""
+    if now_state in ("works", "soon"):
+        return True
+    if not isinstance(prev, dict):
+        return False
+    return bool(prev["worked"]) if "worked" in prev else True
+
+
+def never_signed_in(row: dict | None) -> bool:
+    """A login that fails and never passed its check here: "Not signed in yet", never "stopped working"."""
+    return (
+        isinstance(row, dict)
+        and row.get("state") == "renew"
+        and (row.get("kind") or "login") == "login"
+        and row.get("worked") is False
+    )
 
 
 def _used_here(root: Path, r: dict, chosen: str | None) -> bool:

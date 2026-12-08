@@ -1,7 +1,8 @@
 // Renew a helper login, with the stand-in agent program of server.py (its login check says signed out; its sign-in
 // prints a link and waits for one code). The person presses Renew, the window shows the sign-in link, the person
 // "opens" it (the page is never really loaded: the click-through blocks it), pastes the code, and the login is
-// renewed. After a reload the login no longer says it needs renewing.
+// renewed. After a reload the login no longer says it needs renewing. ORCH-3402: the stand-in was never signed in
+// here, so before that it says "Not signed in yet" and its button "Sign in to <tool>", never "Needs renewing".
 module.exports = {
   name: 'Logins: renew a helper login with a code',
   covers: ['logins.status', 'logins.code', 'page:settings/agent'],
@@ -16,9 +17,11 @@ module.exports = {
       throw new Error(`${e.message}; the logins it shows: ${JSON.stringify((st.logins?.items || []).map(x => [x.name, x.state, x.renew]))}`);
     }));
     await reload();
-    const renew = page.getByRole('button', { name: `Renew the ${item.label} login` }).first();
-    await renew.waitFor({ timeout: 20000 }).catch(async () => { throw new Error('no Renew button:\n' + (await text()).slice(0, 600)); });
-    must(/Needs renewing/.test(await text()), 'the login does not say Needs renewing before Renew');
+    const never = item.state === 'renew' && item.worked === false;
+    const renew = page.getByRole('button', { name: never ? `Sign in to ${item.label}` : `Renew the ${item.label} login` }).first();
+    await renew.waitFor({ timeout: 20000 }).catch(async () => { throw new Error('no Renew or Sign in button:\n' + (await text()).slice(0, 600)); });
+    if (never) must(/Not signed in yet/.test(await text()) && !/Needs renewing/.test(await text()), 'a login never signed in does not say Not signed in yet');
+    else must(/Needs renewing/.test(await text()), 'the login does not say Needs renewing before Renew');
     await act('logins.renew', () => renew.click());
     const dlg = page.locator('dialog[open]');
     const link = dlg.getByRole('link', { name: 'Open the sign-in page' });
@@ -34,6 +37,6 @@ module.exports = {
     orch('logins');
     await until(s => !(s.logins?.items || []).some(x => x.name === item.name && /renew|unreachable/.test(x.state || '')), 'the login renewed');
     await reload();
-    must(!/Needs renewing/.test(await text()), 'the login still says Needs renewing after a reload');
+    must(!/Needs renewing|Not signed in yet/.test(await text()), 'the login still says it needs a sign-in after a reload');
   },
 };

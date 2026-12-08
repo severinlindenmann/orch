@@ -437,6 +437,17 @@ function reviewApi() {
     typing: row => runCardTyping(row, {node:null}),
     hold: (it, verdict) => { reviewHold(it); acceptHold(it, verdict); },
     release: it => { reviewUnhold(it, true); acceptRelease(it, false); },
+    // ORCH-3443 (owner, 8 Dec): Discard on a question card closes a question that no longer matters (superseded, old)
+    // through the one Discard of ORCH-3069; no helper starts for it. Not on a ticket's Review card or a page's own card.
+    canDiscard: it => !snapshot && !!REVIEW_ID.exec(String(it?.id || ''))?.[2],
+    discard: async ({id}) => {
+      const m = REVIEW_ID.exec(String(id || ''));
+      if (!m || !m[2]) return {ok:false, error:{code:'not_found', message:'That card is not here any more.'}};
+      const r = await act('question.discard', {ticket:m[1], question:m[2]});
+      if (r.ok) { reviewUnhold({id}, false); acceptRelease({id}, true); return {ok:true}; }
+      if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
+      return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not discard this question.').slice(0, 300)}};
+    },
     answer: async ({id, digest, verdict, picked, note}) => {
       if (STUCK_CARD.test(String(id || ''))) return snapshot ? {ok:false, error:{code:'refused', message:'Nothing can be changed here.'}} : reviewStuckAnswer(id, digest, picked);
       const draft = REVIEW_DRAFT_ID.exec(String(id || ''));

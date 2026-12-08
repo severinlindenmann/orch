@@ -1,4 +1,4 @@
-"""orch sheets list|new|get|set|range|history: how helpers read and write a sheet (ORCH-3170).
+"""orch sheets list|new|get|set|range|history (ORCH-3170) and share|unshare|pull, --remote (ORCH-3173).
 
 Every command takes --json; exit 0 ok (one JSON value on stdout), 2 refused ({"error", "code"} with --json, else
 "Refused: ..." on stderr), 1 bug. Writes go through store.set_cells (one revision per command, lock, fingerprint,
@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import book, safety, store
+from . import book, orchcli, safety, share, store
 
 BIG_SHEET = 200_000  # filled cells: a local sheet above this still works but is slow (ORCH-3169)
 MAX_RANGE = 100_000  # cells one range/set may cover
@@ -55,6 +55,22 @@ def _load(root: Path, meta: dict):
                 "invalid",
             ) from None
         raise Refused(f"orch cannot open {path.name}: {str(e)[:200]}", "invalid") from None
+
+
+def _source(root: Path, meta: dict, args) -> tuple[object, int, str | None]:
+    """(model, revision, note): the shared copy with --remote (ORCH-3173), else the file here. Reading the file
+    here of a shared sheet says that the shared copy may be newer."""
+    if getattr(args, "remote", False):
+        from . import share
+
+        model, rev = share.remote_model(root, meta["id"])
+        return model, rev, None
+    note = (
+        f"{meta['id']} is shared by link; the shared copy may be newer. Add --remote to read it."
+        if meta.get("shared")
+        else None
+    )
+    return _load(root, meta), meta["rev"], note
 
 
 def _tabs(model) -> list[str]:
@@ -223,7 +239,7 @@ def cmd_new(root: Path, args) -> tuple[dict, str]:
 
 def cmd_get(root: Path, args) -> tuple[dict, str]:
     meta = _sid(root, args.sheet)
-    model = _load(root, meta)
+    model, rev, note = _source(root, meta, args)
     tabname, ref = _split(args.ref, args.tab)
     tab = _tab(model, tabname)
     r, c, r2, c2 = _cells(ref)
@@ -237,18 +253,20 @@ def cmd_get(root: Path, args) -> tuple[dict, str]:
         "ref": ref,
         "value": _value(model, tab, r, c),
         "shown": model.get_formatted_cell_value(tab, r, c),
-        "revision": meta["rev"],
+        "revision": rev,
     }
     if typed.startswith("="):
         out["formula"] = typed
+    if note:
+        out["note"] = note
     return out, f"{ref} = {out['shown']}" + (
         f"  ({typed})" if "formula" in out else ""
-    ) + f"  revision {meta['rev']}"
+    ) + f"  revision {rev}" + (f"\n{note}" if note else "")
 
 
 def cmd_range(root: Path, args) -> tuple[dict, str]:
     meta = _sid(root, args.sheet)
-    model = _load(root, meta)
+    model, rev, note = _source(root, meta, args)
     tabname, ref = _split(args.ref, args.tab)
     tab = _tab(model, tabname)
     r1, c1, r2, c2 = _cells(ref)
@@ -258,7 +276,7 @@ def cmd_range(root: Path, args) -> tuple[dict, str]:
         "tab": _tabs(model)[tab],
         "range": f"{book.col_name(c1)}{r1}:{book.col_name(c2)}{r2}",
         "cells": cells,
-        "revision": meta["rev"],
+        "revision": rev,
     }
     if args.formulas:
         out["formulas"] = [
@@ -274,11 +292,13 @@ def cmd_range(root: Path, args) -> tuple[dict, str]:
         ]
     filled = sum(1 for _ in model.get_all_cells())
     if filled > BIG_SHEET:
-        out["note"] = f"This file has {filled:,} filled cells; orch gets slow above {BIG_SHEET:,}."
+        note = f"This file has {filled:,} filled cells; orch gets slow above {BIG_SHEET:,}."
+    if note:
+        out["note"] = note
     text = "\n".join(
         "\t".join("" if v is None else str(v) for v in row) for row in (out.get("shown") or cells)
     )
-    return out, text + f"\nrevision {meta['rev']}"
+    return out, text + f"\nrevision {rev}" + (f"\n{note}" if note else "")
 
 
 def _typed(v) -> str:
@@ -331,7 +351,12 @@ def cmd_set(root: Path, args) -> tuple[dict, str]:
                 )
             grid = [[text]]
     cells = {f"{book.col_name(c1 + j)}{r1 + i}": grid[i][j] for i in range(rows) for j in range(cols)}
-    res = store.set_cells(root, meta["id"], tabname, cells, _actor(args.by), args.if_revision)
+    if getattr(args, "remote", False):
+        from . import share
+
+        res = share.remote_set(root, meta["id"], tabname, cells, _actor(args.by), args.if_revision)
+    else:
+        res = store.set_cells(root, meta["id"], tabname, cells, _actor(args.by), args.if_revision)
     values = res["values"]
     errors = {
         k: v
@@ -359,7 +384,8 @@ def cmd_set(root: Path, args) -> tuple[dict, str]:
         text += "\nCareful: " + ", ".join(f"{k} shows {v}" for k, v in errors.items())
     if res.get("note"):
         text += "\n" + res["note"]
-    return out, text + f"\nNext: orch sheets range {meta['id']} {ref}"
+    remote = " --remote" if getattr(args, "remote", False) else ""
+    return out, text + f"\nNext: orch sheets range {meta['id']} {ref}{remote}"
 
 
 def cmd_history(root: Path, args) -> tuple[dict, str]:
@@ -382,6 +408,57 @@ def cmd_history(root: Path, args) -> tuple[dict, str]:
     return {"changes": items}, text
 
 
+def _until(iso) -> str:
+    return f" until {str(iso)[:10]}" if iso else ""
+
+
+def cmd_share(root: Path, args) -> tuple[dict, str]:
+    meta = _sid(root, args.sheet)
+    can = "look" if args.view_only else "change"
+    out = share.share(root, meta["id"], can, args.days, args.private_network, args.reset)
+    who = "can look and change cells (they type their name once)" if can == "change" else "can only look"
+    head = {
+        "shared": f"Shared {meta['id']}. The copy behind this link counts from now on.",
+        "kept": f"{meta['id']} is shared already; same link.",
+        "reset": f"Made new links for {meta['id']}; every old link stopped working.",
+    }[out["did"]]
+    text = (
+        f"{head}\nAnyone with this link {who}{_until(out.get('expires_at'))}:\n{out['link']}"
+        + (
+            f"\nThe sheet's address (without its key) is on {out['ticket']} under References."
+            if out.get("ticket")
+            else ""
+        )
+        + f"\nNext: send the link yourself; helpers use orch sheets range {meta['id']} A1:J20 --remote"
+        + (
+            f"; a link that can only look: orch sheets share {meta['id']} --view-only"
+            if can == "change"
+            else ""
+        )
+    )
+    return out, text
+
+
+def cmd_unshare(root: Path, args) -> tuple[dict, str]:
+    meta = _sid(root, args.sheet)
+    out = share.unshare(root, meta["id"], args.discard)
+    rev = f" at revision {out['revision']}" if out.get("revision") is not None else ""
+    return (
+        out,
+        f"Stopped sharing {meta['id']}; every link to it stopped. The sheet is only here now{rev}."
+        + (f"\nNext: orch sheets range {meta['id']} A1:J20"),
+    )
+
+
+def cmd_pull(root: Path, args) -> tuple[dict, str]:
+    meta = _sid(root, args.sheet)
+    out = share.pull(root, meta["id"])
+    return out, (
+        f"Brought the shared copy of {meta['id']} here (revision {out['revision']}, {out['changes']} new change(s))."
+        f"\nNext: orch sheets history {meta['id']}"
+    )
+
+
 COMMANDS = {
     "list": cmd_list,
     "new": cmd_new,
@@ -389,6 +466,9 @@ COMMANDS = {
     "set": cmd_set,
     "range": cmd_range,
     "history": cmd_history,
+    "share": cmd_share,
+    "unshare": cmd_unshare,
+    "pull": cmd_pull,
 }
 
 
@@ -410,6 +490,7 @@ def add_parsers(sub) -> None:
     ):
         p = sub.add_parser(name, help=help_)
         p.add_argument("--tab")
+        p.add_argument("--remote", action="store_true", help="the shared copy (a sheet shared by link)")
         p.add_argument("--json", action="store_true")
         if name == "range":
             p.add_argument("--formulas", action="store_true", help="also the formulas")
@@ -421,11 +502,28 @@ def add_parsers(sub) -> None:
     p.add_argument("--values")
     p.add_argument("--formula")
     p.add_argument("--if-revision", type=int)
+    p.add_argument("--remote", action="store_true", help="write the shared copy (a sheet shared by link)")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
     p.add_argument("sheet")
     p.add_argument("ref")
     p.add_argument("value", nargs="?")
+    p = sub.add_parser("share", help="Share a sheet by private link (needs a connected publish server).")
+    p.add_argument("--view-only", action="store_true", help="a link that can only look")
+    p.add_argument("--days", type=int, help="how long the link works (1-90, default 7)")
+    p.add_argument(
+        "--private-network", action="store_true", help="the link opens only on the private network"
+    )
+    p.add_argument("--reset", action="store_true", help="new links; every old link stops working")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("sheet")
+    p = sub.add_parser("unshare", help="Stop sharing: bring the shared copy back here and close every link.")
+    p.add_argument("--discard", action="store_true", help="stop without bringing the shared copy back")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("sheet")
+    p = sub.add_parser("pull", help="Bring the shared copy of a sheet here (with who changed what).")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("sheet")
     p = sub.add_parser("history", help="Who changed which cells, newest first.")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--json", action="store_true")
@@ -440,6 +538,12 @@ def run(root: Path, args) -> int:
             raise Refused(str(e), "refused") from None
         except store.Conflict as e:
             raise Refused(str(e), "conflict") from None
+        except store.Shared as e:
+            raise Refused(str(e), "shared") from None
+        except share.Refused as e:
+            raise Refused(str(e), e.code) from None
+        except orchcli.Refused as e:  # orch's own words (publish not connected, a name taken, ...)
+            raise Refused(str(e), "refused") from None
         except TimeoutError as e:
             raise Refused(str(e), "busy") from None
         except FileNotFoundError:
