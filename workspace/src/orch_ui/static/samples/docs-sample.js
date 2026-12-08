@@ -1353,7 +1353,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones."
+    "Small web apps go online too: the server tests and starts the new version and keeps the old one running if it fails. Apps are not locked: they are private by link unless the admin allows public ones.",
+    "Pin the files and apps you open often: they stay on top of the Publish page. Pins are kept on this computer only, so they work while the server can't be reached; stopping a share takes its pin away."
    ],
    "related": [
     "safety"
@@ -1371,6 +1372,10 @@ window.DOCS_SAMPLE = {
      [
       "orch publish list",
       "links and end dates"
+     ],
+     [
+      "orch publish pin <f_id or app>",
+      "keep it on top (unpin, pins)"
      ],
      [
       "orch publish delete <f_id or app>",
