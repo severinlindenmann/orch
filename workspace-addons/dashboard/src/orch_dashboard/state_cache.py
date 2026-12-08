@@ -34,6 +34,11 @@ MIN_GAP = 0.5
 # (A build that lands seconds late redraws the page under the person's next click; a click-through failed on that.)
 BUILD_SHARE = 0.25
 BUILD_BURST = 10.0
+# The first request after a rest (ORCH-3504): nobody asked for ATTENTION seconds (or never, the copy is the warm
+# one built at start), so no watcher looked at the files meanwhile and the copy may be minutes old. When the files
+# changed, that request waits for one build begun after it, at most this long, instead of showing the old copy
+# (Windows walk R75: a ticket made after `orch init --recommended` started the dashboard was missing for seconds).
+REST_WAIT = 15.0
 
 
 class StateCache:
@@ -59,6 +64,13 @@ class StateCache:
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
         self.prints: OrderedDict[str, dict] = OrderedDict()
         self.prints_lock = threading.Lock()
+        self.stored = threading.Condition(self.lock)  # told whenever a copy is stored (see _wait_build)
+        self.built_began = 0.0  # when the last stored full build began (a quick copy leaves it)
+        self.requested: float | None = None  # the last page request (get/fresh), not the start's warm build
+        self.tried_began = 0.0  # when the last background build that ended (stored or failed) began
+        self.rest_since: float | None = (
+            None  # a first request after a rest waits for a build begun after this
+        )
         if revisions is not None:
             revisions.on_change = self._changed
 
@@ -97,19 +109,22 @@ class StateCache:
         began = time.monotonic()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
         self.took = time.monotonic() - began
-        return state, sig
+        return state, sig, began
 
     def _safety_age(self):
         """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
         return max(SAFETY_AGE, SAFETY_COST * self.took)
 
-    def _store(self, state, sig, gen=None):
+    def _store(self, state, sig, began=None, gen=None):
         with self.lock:
             if gen is not None and gen != self.gen:
                 return
             self.gen += 1
             self.state, self.at, self.sig = state, time.monotonic(), sig
+            if began is not None:
+                self.built_began = began
             gen = self.gen
+            self.stored.notify_all()
         if self.revisions is not None and hasattr(self.revisions, "publish"):
             self.revisions.publish(f"s{gen}-{sig or ''}")  # the pages fetch now, and get this copy
 
@@ -143,12 +158,52 @@ class StateCache:
         if touch is not None:
             touch()
 
-    def get(self) -> tuple[dict, float]:
+    def _rested(self, now) -> float | None:
+        """Nobody asked for a while (or never): the watcher did not look at the files since the copy was made.
+        Gives the time a build must have begun after for this request, also for a second request at the same
+        moment (a page asks twice as it loads) while the first one waits; None: serve the copy."""
+        from .events import ATTENTION
+
+        with self.lock:
+            last, self.requested = self.requested, now
+            if self.revisions is not None and (last is None or now - last > ATTENTION):
+                self.rest_since = now
+            return self.rest_since
+
+    def _built_since(self, since: float) -> bool:
+        """(with the lock held) a full build begun after `since` was stored, or ended without a copy"""
+        return self.closed or self.tried_began >= since or self.built_began >= since
+
+    def _wait_build(self, since: float):
+        """Start a build and wait (at most REST_WAIT) until a full build begun after `since` has ended."""
+        self.kick(urgent=True)
+        with self.lock:
+            self.stored.wait_for(lambda: self._built_since(since), REST_WAIT)
+            if self.rest_since == since:
+                self.rest_since = None
+
+    def get(self, request: bool = True) -> tuple[dict, float]:
+        """The copy for a page. request=False: the start's warm build, which does not count as somebody asking."""
         self._asked()
+        since = self._rested(time.monotonic()) if request else None
         if self.state is None:
             with self.first:
                 if self.state is None:
                     self._store(*self._build())
+            with self.lock:  # this build is the one a request after a rest waits for
+                if self.rest_since == since:
+                    self.rest_since = None
+        elif since is not None:
+            # the first request after a rest (ORCH-3504): a new look at the files, not the watcher's last one (it
+            # has not looked while it rested); once per rest
+            with self.lock:
+                done = self._built_since(since)
+            if done or self._signature() == self.sig:
+                with self.lock:
+                    if self.rest_since == since:
+                        self.rest_since = None
+            else:
+                self._wait_build(since)
         with self.lock:
             served = self._served()
             stale = served[1] >= (MAX_AGE if self.revisions is None else self._safety_age())
@@ -166,6 +221,8 @@ class StateCache:
         """Rebuild now (single flight) unless a build that started after this call began has just finished."""
         self._asked()
         began = time.monotonic()
+        with self.lock:
+            self.requested = began
         with self.rebuild:
             with self.lock:
                 done = self.at >= began and self.sig == self._signature()
@@ -241,6 +298,8 @@ class StateCache:
                 with self.lock:
                     self.ended = time.monotonic()
                     self.credit = self._credit() - (self.ended - began)
+                    self.tried_began = began  # a request waiting after a rest goes on, also when this failed
+                    self.stored.notify_all()
 
     def _credit(self):
         """The budget now (with the lock held): it fills up by BUILD_SHARE of the time that passed."""
@@ -293,3 +352,4 @@ class StateCache:
         with self.lock:
             self.closed = True
             self.wake.set()
+            self.stored.notify_all()
