@@ -1,0 +1,232 @@
+import XCTest
+@testable import OrchMobile
+
+/// ORCH-3434 part 2, the owner's phone picks of 8 Dec: answers show at once with Undo (A), haptics on actions only,
+/// the next message right after Send, voice bubble at once, bell and switches change on the tap, filters for many
+/// workspaces (B).
+@MainActor
+final class PhonePicksTests: XCTestCase {
+    private func ready() async -> AppModel {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("phone-picks-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let model = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir)
+        model.openSampleInvite(); await model.connect(phoneName: "Test phone"); await model.finishSetup(allowNotifications: false)
+        return model
+    }
+
+    private func until(_ timeout: Double = 3, _ done: () -> Bool) async {
+        let end = Date().addingTimeInterval(timeout)
+        while !done(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    // MARK: Answers, pick A
+
+    func testTheCardShowsTheTappedAnswerAndNoneAfterARefusal() {
+        typealias R = QuestionCardRules
+        XCTAssertEqual(R.shownAnswer(pending: "DATE", queued: nil, refused: false), "DATE", "Answered on the tap, in the undo window")
+        XCTAssertEqual(R.shownAnswer(pending: nil, queued: "DATE", refused: false), "DATE", "on its way")
+        XCTAssertNil(R.shownAnswer(pending: nil, queued: "DATE", refused: true), "refused: the card is open again")
+        XCTAssertNil(R.shownAnswer(pending: nil, queued: nil, refused: false))
+        XCTAssertEqual(R.notSent + " · " + R.tryAgain, "Not sent · Try again")
+    }
+
+    func testLeavingTheAppSendsAChosenAnswerAtOnce() async throws {
+        let model = await ready()
+        model.undoDelay = .seconds(600)   // only leaving the app can send it in this test
+        let q = try XCTUnwrap(model.questions.first { !$0.isAllow && !$0.message.body.options.isEmpty })
+        let option = q.message.body.options[0]
+        model.chooseAnswer(q, option)
+        XCTAssertEqual(model.answerStatus(q), .undo)
+        model.sendChosenAnswersNow()
+        await until { model.answers[q.id] != nil }
+        XCTAssertEqual(model.answers[q.id], option, "sent without waiting for the undo window")
+        XCTAssertNil(model.pendingAnswers[q.id])
+        model.sendChosenAnswersNow()   // nothing left: a second call sends nothing twice
+        XCTAssertEqual(model.outbox.items.filter { $0.kind == .answer && $0.questionMessageId == q.id && $0.isWaiting }.count, 0)
+    }
+
+    func testAPermissionKeepsItsUndoWindowWhenTheAppLeaves() async throws {
+        let model = await ready()
+        model.undoDelay = .seconds(600)
+        guard let q = model.questions.first(where: { $0.isAllow }) else { return }   // the sample has none: nothing to check
+        model.chooseAnswer(q, q.message.body.options[0])
+        model.sendChosenAnswersNow()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertNotNil(model.pendingAnswers[q.id], "Face ID cannot show while the app is away")
+    }
+
+    func testChoosingAgainAfterARefusalDropsTheRefusedAnswer() async throws {
+        let model = await ready()
+        let q = MockRelayTestsFixtures.question   // not on the relay: refused
+        await model.answer(q, with: "DATE")
+        guard case .failed? = model.answerStatus(q) else { return XCTFail("expected Not sent") }
+        XCTAssertNil(model.queuedAnswers[q.id], "a refused answer is not 'on its way': the card is open again")
+        model.chooseAnswer(q, "TIMESTAMP")
+        XCTAssertEqual(model.pendingAnswers[q.id], "TIMESTAMP")
+        XCTAssertFalse(model.outbox.items.contains { $0.questionMessageId == q.id && $0.failure != nil }, "the refused copy is gone")
+        model.undoAnswer(q)
+    }
+
+    // MARK: Haptics, actions only
+
+    func testHapticsFollowTheOwnersList() async throws {
+        let model = await ready()
+        let q = try XCTUnwrap(model.questions.first { !$0.isAllow && !$0.message.body.options.isEmpty })
+        let ws = try XCTUnwrap(model.workspaces.first).id
+        func counts() -> [Haptic: Int] { Dictionary(uniqueKeysWithValues: Haptic.allCases.map { ($0, model.hapticCount($0)) }) }
+
+        var before = counts()
+        model.markRead(.general(workspace: ws))
+        XCTAssertEqual(counts(), before, "opening a chat stays silent")
+
+        model.chooseAnswer(q, q.message.body.options[0])
+        XCTAssertEqual(model.hapticCount(.light), before[.light]! + 1, "an answer: light")
+        model.undoAnswer(q)
+        XCTAssertEqual(model.hapticCount(.light), before[.light]! + 2, "Undo: light")
+
+        before = counts()
+        await model.setMute(ws, .forever)
+        XCTAssertEqual(model.hapticCount(.tick), before[.tick]! + 1, "the bell: tick")
+        await model.setMute(ws, .off)
+
+        before = counts()
+        model.archiveChat(.general(workspace: ws))
+        XCTAssertEqual(model.hapticCount(.firm), before[.firm]! + 1, "Archive: firm")
+        model.moveBack(.general(workspace: ws))
+
+        XCTAssertEqual(Haptic.allCases.count, 5, "five fixed haptics")
+    }
+
+    // MARK: Bell and switches change on the tap
+
+    func testTheBellChangesOnTheTapAndGoesBackWhenTheServerSaysNo() async throws {
+        let model = await ready()
+        let ws = try XCTUnwrap(model.workspaces.first).id
+        let mock = try XCTUnwrap(model.mock)
+        await mock.setOffline(true)
+        let task = Task { await model.setMute(ws, .forever) }
+        await until(1) { model.workspace(ws)?.mutedUntil == "forever" }
+        XCTAssertEqual(model.workspace(ws)?.mutedUntil, "forever", "muted on the tap, before the server answered")
+        let errors = model.hapticCount(.error)
+        await task.value
+        XCTAssertNil(model.workspace(ws)?.mutedUntil, "back, the server could not take it")
+        XCTAssertEqual(model.tapProblem?.text, TapRules.muteNotSaved)
+        XCTAssertEqual(model.hapticCount(.error), errors + 1)
+
+        await mock.setOffline(false)
+        await model.tapProblem?.retry()
+        XCTAssertEqual(model.workspace(ws)?.mutedUntil, "forever", "Try again sends the same change")
+        XCTAssertNil(model.tapProblem)
+    }
+
+    func testASwitchChangesOnTheTapAndGoesBackWhenTheServerSaysNo() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let was = model.settings.swissGerman
+        await mock.setOffline(true)
+        let task = Task { await model.updateSettings(SettingsPatch(swissGerman: !was)) }
+        await until(1) { model.settings.swissGerman != was }
+        XCTAssertEqual(model.settings.swissGerman, !was, "the switch moves on the tap")
+        await task.value
+        XCTAssertEqual(model.settings.swissGerman, was, "and goes back on a no")
+        XCTAssertEqual(model.tapProblem?.text, TapRules.settingNotSaved)
+    }
+
+    func testTapRulesApplyAPatchAndAGroupMute() {
+        var s = PhoneSettings(); s.speak = .auto
+        let out = TapRules.applied(SettingsPatch(speak: .never, ttsCapUsd: 20), to: s)
+        XCTAssertEqual(out.speak, .never); XCTAssertEqual(out.ttsCapUsd, 20); XCTAssertEqual(out.swissGerman, s.swissGerman)
+        let key = GroupKey(host: "ws_a", id: "grp_1")
+        let muted = TapRules.groupMutes([], key: key, mute: .forever)
+        XCTAssertEqual(muted.map(\.key), [key])
+        XCTAssertEqual(TapRules.groupMutes(muted, key: key, mute: .off), [], "unmute removes it")
+    }
+
+    // MARK: Send: the field is free on the tap; voice shows at once
+
+    func testAPlainMessageFreesTheFieldButAnAnswerOrANewTopicWaits() {
+        XCTAssertTrue(ComposerRules.freesFieldOnSend(target: .general(workspace: "ws_a"), answering: false))
+        XCTAssertTrue(ComposerRules.freesFieldOnSend(target: .topic(workspace: "ws_a", ticket: "t_1"), answering: false))
+        XCTAssertFalse(ComposerRules.freesFieldOnSend(target: .topic(workspace: "ws_a", ticket: "t_1"), answering: true))
+        XCTAssertFalse(ComposerRules.freesFieldOnSend(target: .newTopic(workspace: "ws_a"), answering: false))
+    }
+
+    func testAVoiceMemoShowsAtOnceAndItsWordsFillIn() async throws {
+        let model = await ready()
+        let ws = try XCTUnwrap(model.workspaces.first).id
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("memo-\(UUID().uuidString).m4a")
+        try Data("scripted-audio".utf8).write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let mock = try XCTUnwrap(model.mock)
+        await mock.setOffline(true)   // writing it down waits: the bubble must already be there
+        let item = try await model.sendVoiceAtOnce(VoiceSegment(url: file, duration: 2.5), replyTo: nil, to: .general(workspace: ws))
+        let queued = try XCTUnwrap(model.outbox.item(clientId: item.clientId))
+        XCTAssertTrue(queued.isWritingDown, "shown at once, not sent before its words are in")
+        let bubble = model.conversationItems(.general(workspace: ws)).first { $0.clientId == item.clientId }
+        XCTAssertEqual(bubble?.writingDown, true, "the bubble says it is being written down")
+
+        await mock.setOffline(false)
+        await model.writeDown(item.clientId)
+        await until { model.outbox.item(clientId: item.clientId)?.isWritingDown != true }
+        XCTAssertNotEqual(model.outbox.item(clientId: item.clientId)?.isWritingDown, true, "the words filled in")
+    }
+
+    func testAFlushSkipsAMemoWhoseWordsAreNotInYet() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-writing-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("in.m4a")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("scripted-audio".utf8).write(to: file)
+        let outbox = Outbox(directory: dir.appendingPathComponent("box"), phone: "ph_iphone0001")
+        let voice = DraftVoice(url: file, duration: 2, transcript: "", lang: "en", langSource: .setting, writing: true)
+        let item = try outbox.enqueue(MessageDraft(voice: voice), to: .general(workspace: "ws_pilatus001"))
+        XCTAssertEqual(outbox.item(clientId: item.clientId)?.voice?.writing, true)
+        let events = await outbox.flush(using: MockRelay())
+        XCTAssertTrue(events.isEmpty, "nothing sent while the words are being written down")
+        XCTAssertTrue(outbox.fillTranscript(item.clientId, transcript: "Hello", lang: "en", langSource: .detected))
+        XCTAssertNil(outbox.item(clientId: item.clientId)?.voice?.writing)
+        XCTAssertEqual(outbox.item(clientId: item.clientId)?.voice?.transcript, "Hello")
+    }
+
+    // MARK: Many workspaces, pick B
+
+    private func summary(_ id: String, name: String? = nil, unread: Int = 0, open: Int = 0, at: String) -> WorkspaceSummary {
+        WorkspaceSummary(workspace: Workspace(id: id, name: name ?? id, description: nil, tags: [], online: true, lastSeen: nil, openQuestions: open),
+                         presence: .unknown,
+                         general: ConversationSummary(id: .general(workspace: id), lastLine: "hi", lastAt: at, unread: unread),
+                         topics: [], openQuestions: open)
+    }
+
+    func testFiltersAndSlimRowsFromSixWorkspaces() {
+        XCTAssertFalse(WorkspacesListRules.isMany(5), "five or fewer: the list looks as before")
+        XCTAssertTrue(WorkspacesListRules.isMany(6))
+        let all = [summary("ws_a", unread: 2, at: "2026-12-08T10:00:00Z"), summary("ws_b", open: 1, at: "2026-12-08T11:00:00Z"),
+                   summary("ws_c", unread: 1, open: 2, at: "2026-12-08T09:00:00Z"), summary("ws_d", at: "2026-12-08T12:00:00Z")]
+        XCTAssertEqual(WorkspacesListRules.filtered(all, .all).count, 4)
+        XCTAssertEqual(WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, .needsYou)).map(\.id), ["ws_b", "ws_c"],
+                       "one list by time, only those that wait for an OK")
+        XCTAssertEqual(WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, .unread)).map(\.id), ["ws_a", "ws_c"])
+        XCTAssertEqual(WorkspacesListRules.filterLabel(.all, count: 20), "All 20")
+        XCTAssertEqual(WorkspacesListRules.filterLabel(.needsYou, count: 2), "Needs your OK 2")
+        XCTAssertEqual(WorkspacesListRules.filterLabel(.unread, count: 3), "Unread 3")
+        XCTAssertEqual(WorkspaceFilter.allCases, [.all, .needsYou, .unread])
+        XCTAssertFalse(WorkspacesListRules.emptyText(.needsYou).isEmpty)
+    }
+
+    func testSearchFindsWorkspacesByTheNameTheListShows() {
+        let all = [summary("ws_a", name: "Zürich Büro", at: "2026-12-08T10:00:00Z"), summary("ws_b", name: "Marketing", at: "2026-12-08T11:00:00Z")]
+        let alias = ["ws_b": "Sales DACH"]
+        func name(_ s: WorkspaceSummary) -> String { alias[s.id] ?? s.workspace.name }
+        XCTAssertEqual(WorkspacesListRules.named("zurich", all, name: name).map(\.id), ["ws_a"], "case and accent blind")
+        XCTAssertEqual(WorkspacesListRules.named("sales", all, name: name).map(\.id), ["ws_b"], "the phone's own name for it")
+        XCTAssertEqual(WorkspacesListRules.named("  ", all, name: name), [])
+        XCTAssertEqual(WorkspacesListRules.searchPlaceholder, "Search workspaces, chats, messages")
+    }
+
+    // MARK: Top bar, pick A
+
+    func testHeaderActionsSit44PointsApart() {
+        XCTAssertEqual(HeaderGroup.pitch, 44)
+        XCTAssertGreaterThanOrEqual(HeaderGroup.buttonSize, 44, "each stays a full finger target")
+    }
+}

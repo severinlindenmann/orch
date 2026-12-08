@@ -1,3 +1,12 @@
+# 8 Dec the owner's phone picks (ORCH-3434 part 2)
+- Answer card (pick A): on the tap the card reads "Answered <time>" with the chosen answer and "Sending in N s · Undo"; it is sent when the 5 s end, or at once when the app leaves the screen (a permission keeps its window: Face ID needs the app on screen). Then Sending… → Sent → Accepted. A refused answer opens the card again with its options and "Not sent · Try again"; choosing another option drops the refused one. The review bar's Accept and Make topic work the same way.
+- Haptics, actions only: light for an answer and Undo, firmer for Send, Archive and start recording, a tick for the bell, switches and filters, a warning for Discard and Delete, an error for Not sent. Nothing when a row, chat or sheet opens, and nothing when the server answers.
+- Top bar (pick A): bell, info and + of a workspace (and Earlier, bell, info of a chat) sit in one tight group, 44 pt apart.
+- Send: the field is empty and free on the tap; the bubble carries the marks (clock, Sent, Delivered) and a refused one says "Not sent" with Retry. A voice memo shows its bubble at once with "Writing it down…", the words fill in, then it is sent.
+- Bell, settings switches and menus change on the tap; only when the server says no (or cannot be reached) they go back and one line says so with "Try again".
+- Workspaces list (pick B), from six workspaces on: slim one-line rows (40 pt badges), "Needs your OK: " in amber on rows that wait, filters "All n · Needs your OK n · Unread n" above one list by time, an empty filter says so with "Show all". The search field reads "Search workspaces, chats, messages" and also finds a workspace by the name this phone gives it. Five or fewer: as before.
+- Pictures: the decision page drafts (answer-after-a, haptic-after, topbar-after-a, send-after, taps-after, list-after-b).
+
 # 7 Dec Discard on the question card (ORCH-3336)
 - `phone/`: an open question card of a ticket has a muted **Discard** under its buttons (the dashboard's word, docs/wording.md). It closes the question without an answer ("You discarded this question", with Undo); the workspace reads it as "Taken back: Discarded by the person" and tells the helper. Not on permissions, ticket proposals, review cards or a Finished card.
 

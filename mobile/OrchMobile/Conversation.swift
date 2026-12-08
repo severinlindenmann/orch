@@ -113,6 +113,8 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     var answer: String? = nil
     /// Files still on the phone (queued uploads): show them from disk.
     var queuedFiles: [PendingFile] = []
+    /// A voice memo of this phone whose words are still being written down (ORCH-3434): the bubble says so.
+    var writingDown = false
     /// What a RESULT update delivered (page, picture, file, pull request): tappable cards in the bubble.
     var artifacts: [TicketSnapshot.Attachment] = []
     /// General feed notes without a host sequence are display-only (§12.11).
@@ -415,6 +417,7 @@ enum ConversationBuilder {
         item.clientId = o.clientId; item.replyTo = o.replyTo
         item.queuedFiles = o.files + (o.voice.map { [$0.file] } ?? [])
         if let v = o.voice { item.voice = VoiceMemo(blobId: v.file.blobId ?? "", transcript: v.transcript, lang: v.lang, langSource: v.langSource) }
+        item.writingDown = o.isWritingDown
         if let f = o.feedback { item.feedback = Feedback(artifactId: f.artifactId, artifactRev: f.artifactRev, verdict: f.verdict) }
         item.receipt = o.failure != nil ? .failed(NotSentNote.text(for: o)) : (o.sentMessageId != nil ? .sent : .queued)
         return item

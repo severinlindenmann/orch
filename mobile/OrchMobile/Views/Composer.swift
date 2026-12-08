@@ -123,7 +123,7 @@ struct Composer: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 0.5) }
             .accessibilityElement(children: .contain).accessibilityIdentifier("composer")
             .foregroundStyle(Theme.text).tint(Theme.brand)
-            .sensoryFeedback(.success, trigger: success).sensoryFeedback(.warning, trigger: cancellation)
+            .onChange(of: cancellation) { _, _ in model.haptic(.warning) }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: hasAudio)
             .task { text = target.flatMap { Self.drafts[draftKey($0)] } ?? ""; if autoFocus && target != nil { focused = true } }
             .onChange(of: reply?.answering?.id) { _, id in
@@ -287,6 +287,8 @@ struct Composer: View {
         guard let target, !busy else { return }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
+        if ComposerRules.freesFieldOnSend(target: target, answering: reply?.answering != nil) { await sendFreely(target); return }
+        model.haptic(reply?.answering != nil ? .light : .firm)
         busy = true; error = nil; micError = false
         defer { busy = false }
         do {
@@ -326,6 +328,26 @@ struct Composer: View {
             success += 1; onSent?()
         } catch { self.error = error.localizedDescription }
     }
+    /// Type the next message right after Send (ORCH-3434): the field is empty and free on the tap, the bubble shows at
+    /// once with its marks (Sending, Sent, Delivered; a refused one says "Not sent · Try again" on the bubble). Only a
+    /// draft the phone could not even keep comes back into the field (when nothing new was typed meanwhile).
+    private func sendFreely(_ target: SendTarget) async {
+        error = nil; micError = false
+        let sent = text
+        let replyTo = reply?.messageId, quoted = reply
+        text = ""; Self.drafts[draftKey(target)] = nil; reply = nil
+        var draft = MessageDraft(text: sent, replyTo: replyTo)
+        let wasTagged = tagged
+        draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
+        tagged = []
+        model.haptic(.firm); onSent?()
+        do { try await dispatch(draft, to: target) }
+        catch {
+            if tagged.isEmpty { tagged = wasTagged }
+            if text.isEmpty { text = sent; Self.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
+            self.error = error.localizedDescription
+        }
+    }
     /// A free-text answer goes only to a question that is still open: listed by the relay and not answered on this phone.
     static func isOpen(_ q: Question, in model: AppModel) -> Bool {
         model.answers[q.id] == nil && model.questions.contains { $0.id == q.id }
@@ -355,12 +377,14 @@ struct Composer: View {
         case .files(let files, let caption): draft = MessageDraft(text: caption, files: files, replyTo: reply?.messageId)
         case .location(let place): draft = MessageDraft(location: place, replyTo: reply?.messageId)
         }
+        model.haptic(.firm)
         do { try await dispatch(draft, to: target); reply = nil; success += 1; onSent?() }
         catch { self.error = error.localizedDescription; micError = false }
     }
     private func startRecording(lock: Bool) async {
         guard reply?.answering == nil, target != nil, !recording, !starting, !busy else { return }
         stopPlayback(); error = nil; micError = false; starting = true; locked = lock
+        model.haptic(.firm)
         let generation = UUID(); recordingGeneration = generation
         let r = model.makeVoiceRecorder(); recorder = r
         do {
@@ -388,10 +412,16 @@ struct Composer: View {
         stopPlayback(); busy = true; error = nil; micError = false
         defer { busy = false }
         let replyId = reply?.messageId
+        model.haptic(.firm)
         do {
             while let segment = segments.first {
-                let draft = await model.voiceDraft(for: segment)
-                try await dispatch(MessageDraft(voice: draft, replyTo: replyId), to: target)
+                if groupKey == nil {
+                    // ORCH-3434: the bubble shows at once, its words fill in once written down (the outbox keeps a copy)
+                    try await model.sendVoiceAtOnce(segment, replyTo: replyId, to: target)
+                } else {
+                    let draft = await model.voiceDraft(for: segment)
+                    try await dispatch(MessageDraft(voice: draft, replyTo: replyId), to: target)
+                }
                 segments.removeFirst(); try? FileManager.default.removeItem(at: segment.url)
             }
             locked = false; reply = nil; success += 1; onSent?()
@@ -424,6 +454,17 @@ struct Composer: View {
                 }
             }
         } catch { self.error = "Could not play the recording." }
+    }
+}
+
+/// What the composer does on Send (ORCH-3434).
+enum ComposerRules {
+    /// A plain message in an open chat leaves the field free at once. An answer to a question waits for its outcome (it
+    /// may close the question); a new topic opens its chat once the workspace took it.
+    static func freesFieldOnSend(target: SendTarget, answering: Bool) -> Bool {
+        if answering { return false }
+        if case .newTopic = target { return false }
+        return true
     }
 }
 
