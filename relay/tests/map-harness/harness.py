@@ -110,7 +110,56 @@ SCENARIOS = {
         messages=10000, days=6, problems=(3, 9, 24), legacy_readers=[0, 1], phone_messages=4,
         signed=list(range(0, 34)), blocked=[7],
     ),
+    # ORCH-3440 (8 Dec): the owner's scale challenge. 100 workspaces in 8 groups, 10,000 people (written straight
+    # into SQLite, each with rights on 1-3 workspaces), 300 phones and browsers (half paired, most linked to a
+    # person), ~450 rules, 40 workspaces with messages waiting, 25 subscribers, problem reports.
+    "s7": dict(
+        title="S7 scale: 100 workspaces, 10,000 people, 300 phones, many waiting messages", n=100, names="scale",
+        rules=[r(i, (i + 1) % 100, tasks=i % 4 == 0) for i in range(100)] + [r((i + 1) % 100, i) for i in range(0, 100, 2)]
+        + [r(0, i, tasks=True) for i in range(2, 60)] + [r(i, 0) for i in range(60, 100)]
+        + [r(i, (i + 7) % 100, mf=i % 5 != 0, tasks=i % 3 == 0, start=i % 11 == 0) for i in range(100)]
+        + [r(i, (i + 31) % 100) for i in range(0, 100, 3)] + [r(i, (i + 50) % 100, tasks=True) for i in range(0, 100, 5)],
+        phones="scale", offline={i: (i * 7) % 90 + 1 for i in range(0, 100, 4)}, never=[97, 98, 99],
+        unread={i: (i * 13) % 40 + 1 for i in range(1, 100, 5)} | {i: (i * 13) % 40 + 1 for i in range(3, 100, 6)},
+        pending=[6, 33, 71],
+        groups=[(g, list(range(k * 12, min(100, k * 12 + 12))), k % 2 == 0) for k, g in enumerate(
+            ["Sales", "Marketing", "Finance", "Engineering", "Support", "Operations", "Legal and HR", "Research"])],
+        messages=3000, days=4, problems=(12, 20, 40), phone_messages=12, people=10000, subscribers=25,
+    ),
 }
+# The same network with 300 people: the People page at 10,000 does not finish drawing, this one shows its rows.
+SCENARIOS["s7p"] = {**SCENARIOS["s7"], "title": "S7 with 300 people (the People page rows)", "people": 300}
+
+FIRST = ["Anna", "Ben", "Clara", "David", "Elena", "Felix", "Greta", "Hannah", "Ivan", "Julia", "Karl", "Lena",
+         "Marco", "Nina", "Oscar", "Paula", "Quentin", "Rosa", "Simon", "Tina", "Urs", "Vera", "Walter", "Yara", "Zoe",
+         "Luca", "Mia", "Noah", "Sofia", "Leon", "Emma", "Jonas", "Lea", "Finn", "Laura", "Elias", "Sara", "Nico",
+         "Lara", "Tim", "Jana", "Matteo", "Alina", "Samuel", "Nora", "Fabio", "Livia", "Andrin", "Selina", "Reto"]
+LAST = ["Meier", "Müller", "Schmid", "Keller", "Weber", "Huber", "Schneider", "Steiner", "Fischer", "Gerber",
+        "Brunner", "Baumann", "Frei", "Zimmermann", "Moser", "Widmer", "Wyss", "Graf", "Roth", "Suter", "Bachmann",
+        "Kaufmann", "Bühler", "Lüthi", "Marti", "Hofmann", "Lehmann", "Studer", "Kunz", "Bosshard", "Odermatt",
+        "Arnold", "Wenger", "Hess", "Kälin", "Bieri", "Egli", "Ammann", "Imhof", "Vogel", "Ziegler", "Rüegg",
+        "Sutter", "Thalmann", "Ott", "Hauser", "Frey", "Koch", "Fuchs", "Berger"]
+
+
+def scale_ws_names(n):
+    """Realistic names for the scale scenario: team + job, e.g. "Sales · Offers DACH"."""
+    teams = ["Sales", "Marketing", "Finance", "Engineering", "Support", "Operations", "Legal and HR", "Research"]
+    jobs = ["Offers DACH", "Key accounts", "Newsletter", "Website", "Monthly close", "Payroll", "Mobile app",
+            "Backend", "Tickets EU", "Onboarding", "Contracts", "Lab notes", "Events", "Invoices", "Data team",
+            "Partners", "Pricing", "Social media", "Recruiting", "Reports"]
+    return [f"{teams[min(i // 12, 7)]} · {jobs[i % len(jobs)]} {i // len(jobs) + 1}" for i in range(n)]
+
+
+def person_names(n):
+    out, seen = [], set()
+    for i in range(n):
+        name = f"{FIRST[i % len(FIRST)]} {LAST[(i // len(FIRST)) % len(LAST)]}"
+        if i >= len(FIRST) * len(LAST):
+            name += f" {i // (len(FIRST) * len(LAST)) + 1}"
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(name)
+    return out
 
 
 def free_port():
@@ -174,7 +223,7 @@ class Relay:
     def seed(self):
         s = self.spec
         ws = [call(self.admin, "POST", "/admin/api/workspaces", {"name": n, "description": "", "tags": []})
-              for n in ws_names(s["n"])]
+              for n in (scale_ws_names(s["n"]) if s.get("names") == "scale" else ws_names(s["n"]))]
         rules = [{"from": ws[a]["id"], "to": ws[b]["id"], "text": mf, "files": mf, "delegate": t, "start": st}
                  for a, b, mf, t, st in s["rules"]]
         if rules:
@@ -201,9 +250,18 @@ class Relay:
                 call(f"http://127.0.0.1:{self.pub}", "POST", "/v1/messages", m, token=ws[src]["token"], ws=ws[src]["id"])
         self.seed_messages(ws)
         self.seed_problems(ws)
+        if s["phones"] == "scale":  # 300 phones and browsers: 1-4 workspaces each; half paired, a third seen days ago
+            kinds = ["iPhone", "iPad", "Browser", "iPhone", "Work phone"]
+            s["phones"] = [(f"{FIRST[k % len(FIRST)]}'s {kinds[k % len(kinds)]}",
+                            sorted({(k * 3 + j * 17) % 100 for j in range(k % 4 + 1)}),
+                            True if k % 2 == 0 else ("offline" if k % 3 == 0 else False)) for k in range(300)]
         phones = [(call(self.admin, "POST", "/admin/api/phones",
                         {"name": n, "workspaces": [ws[i]["id"] for i in idx]})["phone_id"], paired)
                   for n, idx, paired in s["phones"]]
+        for k in range(s.get("subscribers", 0)):
+            call(self.admin, "POST", "/admin/api/subscribers",
+                 {"name": f"{['Dashboard wall', 'Slack bridge', 'BI export', 'Status board', 'Alert bot'][k % 5]} {k + 1}",
+                  "workspaces": [ws[(k * 4 + j) % len(ws)]["id"] for j in range(k % 3 + 1)]})
         # c304 P-002: a few texts to the phones (a phone never confirms pickup, so they read "Sent to phone").
         for i in range(s.get("phone_messages", 0)):
             src = s["phones"][0][1][i % len(s["phones"][0][1])]
@@ -240,6 +298,20 @@ class Relay:
                 kid = hashlib.sha256(key.encode()).hexdigest()[:16]
                 c.execute("INSERT OR IGNORE INTO sign_key_ended(ws, public_key, key_id, state, at) VALUES(?,?,?,?,?)",
                           (ws[i]["id"], key, kid, "blocked", now - 3600))
+        if s.get("people"):  # people straight into SQLite (the API takes one per call): rights on 1-3 workspaces
+            names = person_names(s["people"])
+            rows, rights = [], []
+            for k, name in enumerate(names):
+                pid = f"rp_{k:016x}"
+                email = name.lower().replace(" ", ".").replace("ü", "ue").replace("ä", "ae").replace("ö", "oe") + "@example.com"
+                rows.append((pid, name, email, now - 86400 * (k % 200), "x" if k % 3 else None, b"x" if k % 3 else None))
+                for j in range(k % 3 + 1):
+                    rights.append((pid, ws[(k * 7 + j * 29) % len(ws)]["id"], "member" if j else "owner"))
+            c.executemany("INSERT INTO people(id,name,email,created_at,pw_hash,totp) VALUES(?,?,?,?,?,?)", rows)
+            c.executemany("INSERT OR IGNORE INTO person_rights(person,workspace,access) VALUES(?,?,?)", rights)
+            for n, (pid, _) in enumerate(phones):
+                if n % 5:
+                    c.execute("UPDATE phones SET person_id=? WHERE id=?", (rows[n * 31 % len(rows)][0], pid))
         if s.get("legacy_readers"):  # a reader list from before the one-receiver rule (O-33): written straight in
             for i in s["legacy_readers"]:
                 c.execute("INSERT OR IGNORE INTO problem_readers(ws) VALUES(?)", (ws[i]["id"],))
