@@ -30,6 +30,7 @@ THROUGH_THE_DOOR = {
     ("pull-requests/src/orch_pull_requests/cli.py", "start_runner"),
     ("pull-requests/src/orch_pull_requests/service.py", "start"),
     ("services/src/orch_services/service.py", "start"),
+    ("sheets/src/orch_sheets/service.py", "start"),
     ("skills/src/orch_skills/service.py", "start"),
     ("sync/src/orch_sync/orchcli.py", "spawn"),
     ("usage/src/orch_usage/service.py", "start"),
