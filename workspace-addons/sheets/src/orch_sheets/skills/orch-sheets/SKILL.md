@@ -1,0 +1,38 @@
+---
+name: orch-sheets
+description: Use when a ticket needs an Excel sheet (a budget, a list, a plan with numbers) that the person and the helpers both work on, or when the person asks for the Sheets page. Not for sharing a sheet by link outside this workspace (that comes later) and not for files that are not .xlsx.
+metadata:
+  owner: "orch"
+  status: "active"
+---
+# orch sheets (Preview)
+
+Sheets are the `.xlsx` files in the workspace's `sheets/` folder. The Sheets page in the dashboard lists them with
+the recent changes, opens one sheet and lets the person type into its cells; every change is kept with who made it.
+
+## When to use
+- A ticket needs a sheet the person also looks at or changes (a budget, a list, a plan with numbers).
+- The person asks where a sheet is or wants the Sheets page.
+
+## Recipes
+Every command takes `--json` (exit 0 ok, 2 refused with `{"error", "code"}`). Cells are `B3`, ranges `A1:I9`, a tab
+`Plan!B3` or `--tab Plan`.
+- See the sheets: `orch sheets list --json`.
+- Make one: `orch sheets new travel-budget --ticket <ticket> --json` (an existing workspace file: `--from <file>`).
+- Read: `orch sheets range travel-budget A1:I9 --json` (`--formulas`, `--shown` for what the cells show),
+  one cell: `orch sheets get travel-budget I7 --json`.
+- Write: `orch sheets set travel-budget B2 4`, several: `--values '[4, "COP", 4700]'`, a formula:
+  `--formula "=SUM(E2:H2)"`. Pass `--if-revision <n>` with the revision you read, so you never write over a newer
+  change. One command = one new revision.
+- Who changed what: `orch sheets history travel-budget --json`.
+- Open the page: `orch sheets open` (or the Sheets tab in the dashboard).
+- Put a sheet on its ticket, so the ticket shows an Open sheet button: `orch sheets link <ticket> <sheet>`.
+- See whether the page runs: `orch sheets status --json`.
+
+## Rules
+- Keep sheets in the `sheets/` folder with a plain name (`travel-budget.xlsx`).
+- orch refuses to write a file with charts, pictures, comments, dropdown lists, tables, pivot tables or macros (it
+  would lose them); say so to the person, do not work around it. Reading still works.
+- An edit made in Excel is kept as its own revision; orch backs the file up before its first write and after an
+  outside edit (`.orch/addons/sheets/backups/`).
+- A refusal with code `conflict`: read the sheet again, then write.
