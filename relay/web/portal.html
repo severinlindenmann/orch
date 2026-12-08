@@ -262,7 +262,7 @@ async function groupsPage(v){
   el('div',{class:'page-intro'},sub('Put workspaces together, like Private, Work or Marketing team. Members get the group’s shared tools. Tasks and Start work stay under Who can do what.'),
    el('p',{class:'meta muted'},'A tool you add later goes to every member when its kind is ticked. Leaving a group takes nothing away.'+(groupList.some(g=>Object.values(g.gives||{}).some(n=>Number(n)>0))?'':' No shared tools yet.'))),
   el('section',{class:'card'},host));
- const sync=openSync('groups',v,id=>id==='none'?(loose.length||workspaces.some(w=>!groupById(w.group))?{none:true}:null):groupById(id),x=>groupSheet(x.none?null:x),drawTable);pageParams(sync);await sync(hashState().params);
+ const sync=openSync(v,id=>id==='none'?(loose.length||workspaces.some(w=>!groupById(w.group))?{none:true}:null):groupById(id),x=>groupSheet(x.none?null:x),drawTable);pageParams(sync);await sync(hashState().params);
 }
 function newGroupSheet(){let d;const f=form(async f=>{const n=f.elements.groupName.value.trim();if(!n)throw new FieldError('Give the group a name.','groupName');const g=await api('/groups','POST',{name:n});await orch.close(d);toast('Group created');await route();if(g?.id&&hashState().key==='groups')setParams({open:g.id},true)},
   field('Group name',chk(input('groupName','',{maxLength:40,placeholder:'e.g. Work',autocomplete:'off'}),needs('Give the group a name.'))),el('div',{class:'actions'},submit('Create group')));d=sheet('New group',f);f.elements.groupName.focus()}
@@ -320,7 +320,7 @@ async function rules(v){
    const list=[...networkRules.filter(y=>!(y.from===x.from&&y.to===x.to)),...(ruleOn(next)?[next]:[])];kept.set(x.from+' '+x.to,x);
    try{const res=await api('/rules','PUT',{rules:list});networkRules=res.rules||list;toastUndo(name(x.from)+' → '+name(x.to)+': '+RULE_WORD[k]+(c.checked?' on.':' off.'),()=>api('/rules','PUT',{rules:before}))}catch(e){c.checked=!c.checked;showError(null,e)}finally{c.disabled=false}};
   return el('label',{class:'switch-label list-switch'},c,el('span',{class:'list-switch-word'},RULE_WORD[k]))}
- const lv=listView({key:'rules',label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
+ const lv=listView({label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
   cols:[['From','title-cell'],['To'],['Messages and files','cell-toggle'],['Give tasks','cell-toggle'],['Start work','cell-toggle']],id:x=>x.from+' '+x.to,open:id=>{const [a,b]=id.split(' ');edgeSheet(a,b)},
   load:s=>{const t=s.q.toLowerCase(),base=lines().filter(x=>(!s.ws||x.from===s.ws||x.to===s.ws)&&(!t||(name(x.from)+' '+name(x.to)).toLowerCase().includes(t))).sort((a,b)=>byName(nm(a.from),nm(b.from))||byName(nm(a.to),nm(b.to)));return localPage(base,RULE_FILTERS.map(([k])=>[k,FN[k]]),s)},
   cells:x=>[el('strong',{},name(x.from)),'→ '+name(x.to),ruleSwitch(x,'mf'),ruleSwitch(x,'delegate'),ruleSwitch(x,'start')],
@@ -587,7 +587,7 @@ async function signaturesPage(v){
  const openSig=w=>{const k=w.key;return sheet(w.name,el('div',{class:'row'},k?sigChip(k.state):el('span',{class:'chip outline'},unsignedLabel)),k?el('pre',{class:'copy-box full'},k.fingerprint||'—'):sub('No signature yet: this workspace has not updated orch.'),k?sub('Since '+time(k.registered_at)):null,
    ...(w.ended||[]).map(e=>el('div',{},sub('Earlier · '+(SIG_STATE[e.state]||[e.state])[0]+' · '+time(e.at)),el('pre',{class:'copy-box full'},e.fingerprint||'—'))),
    k&&k.state==='active'?el('div',{class:'actions'},button('Block this signature',async()=>{if(!await confirmDialog('Block the signature of '+w.name+'?','Its messages are refused until you approve a new signature. Use this when its computer is lost or taken over.','Block'))return;await api('/signing-keys/'+enc(w.workspace)+'/block','POST',{key_id:k.key_id});toast('Signature blocked');await route();focusMain()},'danger')):null)};
- const lv=listView({key:'signatures',label:'Workspaces',search:'signatureSearch',find:'Workspace name',filters:VALID.map(([k,l])=>[k,l]),more:12,noun:['workspace','workspaces'],cols:[['Workspace','title-cell'],['State']],id:w=>w.workspace,
+ const lv=listView({label:'Workspaces',search:'signatureSearch',find:'Workspace name',filters:VALID.map(([k,l])=>[k,l]),more:12,noun:['workspace','workspaces'],cols:[['Workspace','title-cell'],['State']],id:w=>w.workspace,
   load:(s,offset,limit)=>{const t=s.q.toLocaleLowerCase(),base=rows.filter(w=>w.name.toLocaleLowerCase().includes(t)).sort((a,b)=>Number(a.key?.state==='active')-Number(b.key?.state==='active')||byName(a,b));return localPage(base,VALID.map(([k,,fn])=>[k,fn]),s,offset,limit)},
   cells:w=>[el('strong',{},w.name),w.key?sigChip(w.key.state):el('span',{class:'chip outline'},unsignedLabel)],none:()=>empty('No workspaces yet','Add a workspace first.',el('a',{href:'#add',class:'quiet-link'},'Add workspace'))});
  await lv.draw();if(v!==epoch)return;
@@ -598,7 +598,7 @@ async function signaturesPage(v){
  show(el('header',{class:'page-heading'},el('h1',{tabindex:-1},'Signatures'),el('p',{class:'muted'},'Each workspace signs what it sends. The relay passes on only messages that match the workspace’s signature.')),
   pend.length?panel('Waiting for your approval · '+pend.length,...pend):null,
   panel('Workspaces · '+rows.length,lv.node),sw);
- const sync=openSync('signatures',v,id=>rows.find(w=>w.workspace===id),openSig,()=>lv.draw());pageParams(sync);await sync(hashState().params);
+ const sync=openSync(v,id=>rows.find(w=>w.workspace===id),openSig,()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
 // ---------- subscribers ----------
 const subscriberKinds=[['updates','Updates','Started, working, notes — can be a lot'],['questions','Questions','Asked by helpers'],['results','Results','Done, failed, stopped'],['files','Files','Evidence files attached to results']];
@@ -692,7 +692,7 @@ function subscriberSheet(s){let d;const activity=el('div'),warn=s.push&&s.push.s
    button('Remove',async()=>{if(!await confirmDialog('Remove '+s.name+'?','Its link stops working at once.','Remove'))return;await api(subscriberPath(s),'DELETE');subList=subList.filter(x=>x.id!==s.id);await close();subscribersPage();toast('Subscriber removed')},'ghost danger')),activity);
  return d}
 async function subscribersPage(v=epoch){
- const lv=listView({key:'subscribers',label:'Subscribers',search:'subscriberSearch',find:'Find a subscriber or workspace',filters:SUB_FILTERS.map(([k,l])=>[k,l]),more:12,noun:['subscriber','subscribers'],
+ const lv=listView({label:'Subscribers',search:'subscriberSearch',find:'Find a subscriber or workspace',filters:SUB_FILTERS.map(([k,l])=>[k,l]),more:12,noun:['subscriber','subscribers'],
   cols:[['Name','title-cell'],['Can see'],['Receives'],['Last used']],id:s=>s.id,
   load:(st,offset,limit)=>{const t=st.q.toLowerCase(),base=subList.filter(s=>!t||[s.name,...(s.workspaces||[]).map(name),...(s.groups||[]).map(id=>groupById(id)?.name||'')].some(x=>String(x).toLowerCase().includes(t))).sort(byName);return localPage(base,SUB_FILTERS.map(([k,,fn])=>[k,fn]),st,offset,limit)},
   cells:s=>[el('strong',{},s.name),scopeText(s),subscriberKindsText(s),s.push&&s.push.state!=='ok'?el('span',{class:'chip warning'},subscriberStatus(s)):subscriberStatus(s)],
@@ -702,7 +702,7 @@ async function subscribersPage(v=epoch){
  const doc=el('div',{class:'row'},el('p',{class:'meta muted grow'},'A short guide another tool can read to use a subscriber link.'),button('Copy doc',()=>copy(subscriberDoc()),'outline'));
  $('#top-add').hidden=!subList.length;
  show(el('header',{class:'page-heading'},el('h1',{tabindex:-1},'Subscribers'),el('p',{class:'muted'},'Let another app or tool get a copy of your workspace messages.')),lv.node,doc,curl);
- const sync=openSync('subscribers',v,id=>subList.find(s=>s.id===id),subscriberSheet,()=>lv.draw());pageParams(sync);await sync(hashState().params);
+ const sync=openSync(v,id=>subList.find(s=>s.id===id),subscriberSheet,()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
 async function subscriberActivity(s,host){
  const v=epoch,card=panel('Activity · '+s.name),content=el('div'),filters=el('div',{class:'row'});let revision=0;
@@ -743,7 +743,7 @@ function newPhoneSheet(){const reach=accessPicker([],false,'Can reach'),result=e
  d=sheet('New code or link',f,result);f.elements.name.focus()}
 async function phones(v){
  const kind=el('select',{'aria-label':'Kind'},el('option',{value:''},'Phones and browsers'),el('option',{value:'phone'},'Phones'),el('option',{value:'browser'},'Browsers'));
- const lv=listView({key:'phones',label:'Phones and browsers',search:'phoneSearch',find:'Find by name or person',server:true,filters:PHONE_FILTERS,extras:[{param:'kind',node:kind}],noun:['phone or browser','phones and browsers'],
+ const lv=listView({label:'Phones and browsers',search:'phoneSearch',find:'Find by name or person',server:true,filters:PHONE_FILTERS,extras:[{param:'kind',node:kind}],noun:['phone or browser','phones and browsers'],
   cols:[['Name','title-cell'],['Belongs to'],['Can reach'],['Status']],id:p=>p.id,
   load:async(s,offset,limit)=>{const q=new URLSearchParams({limit,offset});if(s.q)q.set('q',s.q);if(s.f)q.set('state',s.f);if(s.kind)q.set('kind',s.kind);const r=await api('/phones?'+q);return {items:r.items||[],total:Number(r.total)||0,counts:{...(r.counts||{}),'':r.counts?.all}}},
   cells:p=>[el('span',{class:'row'},el('span',{class:'dot '+(p.paired===false?'idle':p.online?'live':'needs'),'aria-hidden':'true'}),el('strong',{},p.name),el('span',{class:'meta muted'},p.kind==='browser'?'Browser':'Phone')),p.person_name||'Nobody yet',reachText(p.workspaces),p.idle_warning?el('span',{class:'chip warning'},'Removed soon'):phoneStatus(p)],
@@ -752,7 +752,7 @@ async function phones(v){
  const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and must be paired again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save'))))):null;
  const on=phoneList.filter(p=>p.online).length;
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Phones and browsers'),el('p',{class:'meta muted'},phoneList.length.toLocaleString()+' · '+on+' online')),lv.node,limCard);
- const sync=openSync('phones',v,id=>lv.find(id)||phoneList.find(p=>p.id===id),p=>phoneSheet(p,()=>lv.draw()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
+ const sync=openSync(v,id=>lv.find(id)||phoneList.find(p=>p.id===id),p=>phoneSheet(p,()=>lv.draw()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
 // ---------- problems (reports other workspaces shared) ----------
 function problemState(p){return p.status==='done'?'Done':p.status==='taken'?'Taken by '+(p.taken_by_name||'the admin'):'New'}
@@ -798,7 +798,7 @@ async function problemsPage(v){
  async function load(){const r=await api('/problems');items=r.items||[];readers=r.readers||[]}
  await load();if(v!==epoch)return;
  const host=el('div');
- const lv=listView({key:'problems',label:'Problem reports',search:'problemSearch',find:'Find a report or workspace',filters:PROBLEM_FILTERS.map(([k,l])=>[k,l]),more:12,noun:['report','reports'],
+ const lv=listView({label:'Problem reports',search:'problemSearch',find:'Find a report or workspace',filters:PROBLEM_FILTERS.map(([k,l])=>[k,l]),more:12,noun:['report','reports'],
   cols:[['Report','title-cell cell-long'],['From'],['Shared'],['State']],id:p=>p.id,
   load:(s,offset,limit)=>{const t=s.q.toLowerCase(),base=items.filter(p=>!t||[p.note,p.from_name].some(x=>String(x||'').toLowerCase().includes(t))).sort((a,b)=>(PROBLEM_ORDER[a.status]??3)-(PROBLEM_ORDER[b.status]??3)||String(b.shared_at).localeCompare(String(a.shared_at)));return localPage(base,PROBLEM_FILTERS.map(([k,,fn])=>[k,fn]),s,offset,limit)},
   cells:p=>[el('span',{},el('strong',{},p.note||'No description'),p.about==='feature'?el('span',{class:'chip'},FEATURE_LABEL):null),p.from_name,time(p.shared_at),el('span',{class:'chip'+(p.status==='new'?' active':'')},problemState(p))],
@@ -807,7 +807,7 @@ async function problemsPage(v){
  const redrawReceiver=r=>{readers=r;host.replaceChildren(receiverLine(readers,redrawReceiver));host.querySelector('button')?.focus()};
  host.replaceChildren(receiverLine(readers,redrawReceiver));
  show(...head('',PROBLEMS_LABEL),lv.node,host);
- const sync=openSync('problems',v,id=>items.find(x=>x.id===id),p=>problemSheet(p,async()=>{await load();await lv.draw()}),()=>lv.draw());pageParams(sync);await sync(hashState().params);
+ const sync=openSync(v,id=>items.find(x=>x.id===id),p=>problemSheet(p,async()=>{await load();await lv.draw()}),()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
 // Direct controls shared by the route views and network sheets.
 function enhance(root){
@@ -876,7 +876,8 @@ function personField(p,after){const box=el('div',{class:'stack person-pick'});
 function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.value.trim();const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{url:url||null});w.dashboard_url=r.dashboard_url;f.elements.dashboard.value=r.dashboard_url||'';toast('Saved')},field('Dashboard address',input('dashboard',w.dashboard_url||'',{type:'url',placeholder:'https://…',autocomplete:'off'}),'Where people go back to after they sign in with this relay. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save address')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
 // ---------- workspaces (ORCH-3439, layout A of ORCH-3440): one table with filters, group, search and pages; a row opens its panel ----------
 // The master widgets sheet (data-table, list-tools) is on only for list pages that use it, so no other page changes look.
-const WIDGET_PAGES=['overview','workspaces','people','phones','rules','groups','subscribers','signatures','problems'],WS_PAGE=15;
+// Every page but these four is a list page (ORCH-3440).
+const WIDGET_PAGES=screens.map(([k])=>k).filter(k=>!['messages','config','webhooks','add'].includes(k)),WS_PAGE=15;
 const WS_FILTERS=[['','All',()=>true],['offline','Offline',w=>!w.online],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated]];
 function wsCells(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
  return [el('span',{class:'row'},el('span',{class:'dot '+(on?'live':w.unlinked_at||w.idle_warning?'needs':'idle'),'aria-hidden':'true'}),el('strong',{},w.name)),
@@ -925,14 +926,14 @@ function addPersonSheet(){const pick=accessPicker({},true),result=el('div',{clas
  d=sheet('Add person',f,result);f.elements.name.focus()}
 async function peoplePage(v){
  const wsSel=el('select',{'aria-label':'Workspace'},el('option',{value:''},'Any workspace'),[...workspaces].sort(byName).map(w=>el('option',{value:w.id},w.name)));
- const lv=listView({key:'people',label:'People',search:'peopleSearch',find:'Find by name or e-mail',server:true,filters:PEOPLE_FILTERS,extras:[{param:'ws',node:wsSel}],noun:['person','people'],
+ const lv=listView({label:'People',search:'peopleSearch',find:'Find by name or e-mail',server:true,filters:PEOPLE_FILTERS,extras:[{param:'ws',node:wsSel}],noun:['person','people'],
   cols:[['Name','title-cell'],['E-mail'],['Can open'],['Sign-in']],id:p=>p.id,
   load:async(s,offset,limit)=>{const q=new URLSearchParams({limit,offset});if(s.q)q.set('q',s.q);if(s.f)q.set('state',s.f);if(s.ws)q.set('ws',s.ws);const r=await api('/people?'+q);return {items:r.items||[],total:Number(r.total)||0,counts:{'':r.counts?.all,set_up:r.counts?.set_up,waiting:r.counts?.waiting}}},
   cells:p=>[el('strong',{},p.name),p.email||'–',canOpenText(p),p.set_up?'Set up':el('span',{class:'chip warning'},'Waiting for setup')],
   none:()=>empty('No people yet','Add a person: they get a setup link to choose a password.',button('Add person',()=>addPersonSheet(),'primary'))});
  const [top]=await Promise.all([api('/people?limit=1'),lv.draw()]);if(v!==epoch)return;
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'People'),el('p',{class:'meta muted'},Number(top.counts?.all||0).toLocaleString()+' · '+Number(top.counts?.set_up||0).toLocaleString()+' set up')),lv.node);
- const sync=openSync('people',v,id=>lv.find(id)||api('/people/'+enc(id)).catch(e=>{if(e.status===404)return null;throw e}),p=>personSheet(p,()=>lv.draw()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
+ const sync=openSync(v,id=>lv.find(id)||api('/people/'+enc(id)).catch(e=>{if(e.status===404)return null;throw e}),p=>personSheet(p,()=>lv.draw()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
 async function removePhone(p){if(!await confirmDialog('Remove '+p.name+'?','It will be signed out.',p.kind==='browser'?'Remove browser':'Remove phone'))return;await api('/phones/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
 function phoneEditor(p,after){const reach=accessPicker(p.workspaces||[],false,'Can reach');const f=form(async f=>{const ws=reach.value();await api('/phones/'+enc(p.id),'PATCH',{workspaces:ws});p.workspaces=ws;toast('Saved');if(after)await after()},reach.node,el('div',{class:'actions'},submit('Save access')));return dirtySave(f,()=>JSON.stringify(reach.value().sort()))}
@@ -954,7 +955,7 @@ const LIST_PAGE=15;
 const byName=(a,b)=>String(a.name).localeCompare(String(b.name),undefined,{numeric:true,sensitivity:'base'});
 function localPage(base,filters,s,offset=(s.page-1)*LIST_PAGE,limit=LIST_PAGE){const counts={};for(const [k,fn] of filters)counts[k]=base.filter(fn).length;const rows=base.filter((filters.find(([k])=>k===s.f)||filters[0])[1]);return {items:rows.slice(offset,offset+limit),total:rows.length,counts}}
 function listView(o){
- const v=epoch,seg=el('div',{class:'segmented',role:'group','aria-label':'Show'}),q=input(o.search,'',{type:'search',placeholder:o.find,'aria-label':o.find,autocomplete:'off'});
+ o.key=lastRoute;const v=epoch,seg=el('div',{class:'segmented',role:'group','aria-label':'Show'}),q=input(o.search,'',{type:'search',placeholder:o.find,'aria-label':o.find,autocomplete:'off'});
  const body=el('div'),foot=el('div',{class:'row card-row list-foot'});let rev=0,more=o.more||0,last=[];
  const here=()=>v===epoch&&hashState().key===o.key,set=patch=>{if(!here())return;setParams(patch);return draw()};
  const openRow=id=>o.open?o.open(id):setParams({open:id},true);
@@ -984,7 +985,7 @@ function listView(o){
  return {node,draw,find:id=>last.find(it=>o.id(it)===id)};
 }
 // The open= part of the address opens a row's panel; Back closes it. Changed filters draw the list again.
-function openSync(key,v,find,open,redraw){let openId='',filters=hashState().params;const fk=p=>{const x=new URLSearchParams(p);x.delete('open');return x.toString()};let lastKey=fk(filters);
+function openSync(v,find,open,redraw){const key=lastRoute;let openId='',filters=hashState().params;const fk=p=>{const x=new URLSearchParams(p);x.delete('open');return x.toString()};let lastKey=fk(filters);
  return async params=>{const k=fk(params);if(k!==lastKey){lastKey=k;await redraw()}const id=params.get('open')||'';if(id===openId)return;openId=id;
   document.querySelectorAll('dialog.sheet[open]').forEach(d=>orch.close(d));if(!id)return;
   let it=null;try{it=await find(id)}catch(e){showError(null,e)}if(openId!==id||v!==epoch)return;if(!it){openId='';setParams({open:''});toast('This is no longer here.','error');return}
