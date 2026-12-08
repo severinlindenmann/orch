@@ -468,7 +468,9 @@ if (typeof document !== "undefined") {
           mark(false);
         }
       };
-      document.addEventListener("fullscreenchange", function () { if (!document.fullscreenElement) mark(false); });
+      document.addEventListener("fullscreenchange", function () {
+        if (!document.fullscreenElement && pane.classList.contains("full")) { mark(false); b.focus(); }
+      });
       b.addEventListener("click", function () { set(!pane.classList.contains("full")); });
       leave.addEventListener("click", function () { set(false); b.focus(); });
       document.addEventListener("keydown", function (e) {
