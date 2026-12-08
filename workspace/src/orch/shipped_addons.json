@@ -1458,6 +1458,126 @@
   "ticket_view": [],
   "version": "0.1.0"
  },
+ "sheets": {
+  "acts": {},
+  "agents_block": "skills/orch-sheets/AGENTS-block.md",
+  "background": true,
+  "before_start": false,
+  "chat_notes": [],
+  "checks_own_stop": false,
+  "dashboard": {
+   "icon": "list",
+   "label": "Sheets",
+   "order": 16,
+   "stage": "preview"
+  },
+  "description": "Excel files you and the helpers work on together: see every sheet, type into cells, see who changed what.",
+  "docs": "docs.json",
+  "docs_pages": [
+   {
+    "good": [
+     "The file stays a normal .xlsx: open it in Excel or download it from the page any time.",
+     "No AI call: the page and the formulas run on this computer."
+    ],
+    "icon": "box",
+    "id": "sheets",
+    "one": "Excel files you and the helpers work on together: see every sheet, type into cells, see who changed what.",
+    "related": [
+     "files"
+    ],
+    "steps": [
+     {
+      "detail": "The sheet is an .xlsx file in the sheets folder of the workspace. The ticket gets an Open sheet button.",
+      "text": "A helper makes or fills a sheet for a ticket",
+      "who": "helper"
+     },
+     {
+      "text": "You open it on the Sheets page and type into a cell",
+      "who": "you"
+     },
+     {
+      "detail": "A change made from an older look at the sheet is refused, so nobody writes over a newer change; the page then shows the newest.",
+      "text": "Saves the file, works out the formulas again and notes who changed what",
+      "who": "orch"
+     },
+     {
+      "end": true,
+      "text": "You see the helper's changes marked in the grid and listed beside it",
+      "who": "you"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch sheets open",
+       "start the page and open it"
+      ],
+      [
+       "orch sheets link <ticket> <sheet>",
+       "put a sheet on a ticket"
+      ],
+      [
+       "orch sheets status --json",
+       "is the page running"
+      ]
+     ],
+     "files": [
+      [
+       "sheets/",
+       "the sheets of this workspace"
+      ],
+      [
+       ".orch/addons/sheets/changes.jsonl",
+       "who changed what"
+      ]
+     ],
+     "live": [
+      "self"
+     ]
+    },
+    "title": "Sheets"
+   }
+  ],
+  "gitignore": [
+   ".orch/addons/sheets/"
+  ],
+  "name": "sheets",
+  "needs": false,
+  "orch_api": 1,
+  "page": {
+   "label": "Open Sheets",
+   "path": "/"
+  },
+  "recommended": false,
+  "requires": [],
+  "run": "orch_sheets",
+  "run_card": [],
+  "runs_agents": false,
+  "schema": "orch.addon/1",
+  "selfcheck": [
+   {
+    "args": [
+     "list",
+     "--json"
+    ],
+    "fails": "Sheets does not answer. Turn the Sheets add-on off and on again.",
+    "label": "Sheets answer"
+   }
+  ],
+  "skill": "skills/orch-sheets",
+  "ticket_ext": "ext.schema.json",
+  "ticket_ext_inert": false,
+  "ticket_fields_section": null,
+  "ticket_links": [],
+  "ticket_view": [
+   {
+    "field": "sheet",
+    "format": "open-page",
+    "label": "Open sheet"
+   }
+  ],
+  "version": "0.1.0"
+ },
  "skills": {
   "acts": {
    "check": {
