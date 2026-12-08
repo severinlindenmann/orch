@@ -816,7 +816,7 @@
     .filter(c => /^[a-z][a-z0-9._-]{0,31}( [A-Za-z0-9._:=\/@,'"+-]+)+$/.test(c)))].slice(0, 2);
   /* The question as shown: the backticks around those commands dropped (the command itself stays in the words). */
   const questionWords = text => { const cmds = questionCommands(text); return cmds.reduce((t, c) => t.split('`' + c + '`').join(c), String(text ?? '')); };
-  /* The whole red-banner sentence: "Codex is not signed in yet." or "The Codex login stopped working." */
+  /* The whole red-banner sentence: "Azure is not signed in yet." or "The Azure login stopped working." */
   const needStoppedLine = item => needNever(item) ? String(item.label || item.name || '').trim() + ' is not signed in yet.' : 'The ' + needName(item) + needStoppedWord(item) + '.';
   const needOwnStep = item => item && item.state !== 'works' && !item.renew && !item.key && !needApprove(item);
   /* The terminal command that signs in again (ORCH-218: 'az login'), shown with a Copy button under the words. */
@@ -824,7 +824,7 @@
   /* What the person does to renew when orch cannot start it (ORCH-48): the check's own plain step, else the lead line of
      its sign-in command; none when a Renew or Replace button is there or it works. */
   const needHow = item => !needOwnStep(item) ? '' : typeof item.how === 'string' && item.how ? item.how : needSignIn(item) ? 'Open a terminal and run:' : '';
-  /* The same step as one sentence for a line without a Copy button ("Open a terminal and run codex login."); '' when a
+  /* The same step as one sentence for a line without a Copy button ("Open a terminal and run az login."); '' when a
      Renew or Replace button does it, or there is no step. */
   const needFix = item => { const how = needHow(item), cmd = needSignIn(item); return cmd ? how.replace(/:$/, '') + ' ' + cmd + '.' : how ? how.replace(/[.:]?$/, '.') : ''; };
   /* The rows of the last check, cleaned: [{name, label, kind, state, ends_at, chosen, stops:[{id, key, title}]}]. */
