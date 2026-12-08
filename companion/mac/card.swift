@@ -16,6 +16,7 @@ let cardKeepYes = "Record and keep it on this Mac"
 let cardYes = "Record - everyone agreed"
 let cardNo = "Not this time"
 let onlyThisMac = "Only this Mac"
+let cardAlways = "Always for this meeting"
 
 /// A workspace that takes meetings (its wanted file is fresh): the wanted id and its name. A workspace on another
 /// computer, paired over the relay with one on this Mac (owner, q7 on ORCH-1722), has the id
@@ -38,6 +39,7 @@ struct CardChoice: Equatable {
     var remote: String? = nil  // the paired workspace on another computer that gets the transcript
     var ticket: String?  // "ORCH-1688"
     var newTicket = false  // "Make a new ticket after the call"
+    var byRule = false  // it goes there because of "Always for this meeting" (feature 6)
 }
 
 /// One row of the ticket search: only the key and the title (orch decides what leaves it, companion_ws.tickets).
@@ -68,6 +70,13 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
     /// Looks up open tickets of a workspace (its name, the search words) and answers on the main queue.
     var tickets: ((String, String, @escaping ([TicketRow]?) -> Void) -> Void)?
     var onChoice: ((CardChoice) -> Void)?
+    /// The calendar meeting running now and its rule, if any (feature 6); set before show().
+    var meetingNow: CalendarEvent?
+    var rule: MeetingRule?
+    /// Yes was said with "Always for this meeting" ticked (true) or not (false): keep or drop the rule.
+    var onAlways: ((CalendarEvent, CardChoice, Bool) -> Void)?
+    private(set) var always = false
+    private var ruleShown = false  // the card started on the rule: only then may unticking drop it
     var onNotToday: (() -> Void)?
     var onTurnOn: (() -> Void)?
     private(set) var choice = CardChoice()
@@ -111,6 +120,14 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
             let pick: String? = lastWorkspace == "" ? nil
                 : workspaces.first(where: { $0.id == lastWorkspace })?.id ?? workspaces.first?.id
             choice = CardChoice(workspace: pick)
+            always = false
+            ruleShown = false
+            // a rule for this meeting whose workspace takes meetings now: its workspace and ticket, ticked
+            if let r = rule, meetingNow != nil, workspaces.contains(where: { $0.id == r.workspace }) {
+                choice = r.choice
+                always = true
+                ruleShown = true
+            }
         }
         let p = CardWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 200),
                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -259,13 +276,23 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
         func row(_ label: String, _ control: NSView) -> NSView {
             let l = NSTextField(labelWithString: label)
             l.textColor = .secondaryLabelColor
+            l.setContentCompressionResistancePriority(.required, for: .horizontal)  // a long name never hides "For"
+            control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let spacer = NSView()
             spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
             let r = NSStackView(views: [l, spacer, control])
             r.distribution = .fill
             return r
         }
-        let box = vstack([row("For", forPop), row("Ticket", ticket)], spacing: 6)
+        var rows = [row("For", forPop), row("Ticket", ticket)]
+        if meetingNow != nil {  // only a meeting from the calendar can be told apart next time
+            let box = NSButton(checkboxWithTitle: cardAlways, target: self, action: #selector(alwaysChanged(_:)))
+            box.state = always && choice.workspace != nil ? .on : .off
+            box.isEnabled = choice.workspace != nil
+            box.toolTip = "The next time this meeting starts, it goes here without asking where. Everyone still has to agree."
+            rows.append(box)
+        }
+        let box = vstack(rows, spacing: 6)
         box.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         box.wantsLayer = true
         box.layer?.cornerRadius = 10
@@ -346,6 +373,8 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
 
     // MARK: actions
 
+    @objc private func alwaysChanged(_ b: NSButton) { always = b.state == .on }
+
     @objc private func forChanged(_ s: NSPopUpButton) {
         let i = s.indexOfSelectedItem
         choice = CardChoice(workspace: i < workspaces.count ? workspaces[i].id : nil)
@@ -376,7 +405,16 @@ final class AskPanel: NSObject, NSSearchFieldDelegate {
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(searchNow), object: nil)
         panel?.close(); panel = nil; page = nil; search = nil; results = nil
     }
-    @objc func saidYes() { let c = choice; close(); onChoice?(c); onAnswer(true) }
+    @objc func saidYes() {
+        var c = choice
+        if let m = meetingNow, !joined, !workspaces.isEmpty {
+            let keep = always && c.workspace != nil
+            c.byRule = keep
+            // a rule not shown on this card (its workspace is not running now) is never dropped by this answer
+            if keep || ruleShown { onAlways?(m, c, keep) }
+        }
+        close(); onChoice?(c); onAnswer(true)
+    }
     @objc func saidNo() { close(); onAnswer(false) }
 }
 
@@ -477,7 +515,7 @@ final class ReadyCard: NSObject, NSSearchFieldDelegate {
         let head = NSTextField(labelWithString: "ORCH COMPANION")
         head.font = .systemFont(ofSize: 10, weight: .semibold)
         head.textColor = .secondaryLabelColor
-        let title = NSTextField(wrappingLabelWithString: "Transcript ready: \(recordingTitle(m.app)), \(m.minutes) min")
+        let title = NSTextField(wrappingLabelWithString: "Transcript ready: \(meetingTitle(m)), \(m.minutes) min")
         title.font = .boldSystemFont(ofSize: 14)
         let whereWords = workspace.map { "Kept on this Mac and in \($0)." } ?? "Kept on this Mac only."
         let more = m.ticket == nil && !m.newTicket && workspace != nil ? " No ticket yet." : ""

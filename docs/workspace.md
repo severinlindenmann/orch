@@ -73,8 +73,9 @@ $ orch needs
 ```
 
 A question that no longer matters (it was answered another way, or the work was done elsewhere) is discarded by
-the person: `orch answer <id> q1 --discard`, or Discard on the question card. It closes without an answer, the helper
-is told and the ticket can move on. A helper takes back its own question instead: `orch ask <id> --take-back q1 "why"`.
+the person: `orch answer <id> q1 --discard`, or Discard on the question card (also on Review, where it waits a few
+seconds for Undo). It closes without an answer and no helper is started for it: a working helper is told at once,
+otherwise one line waits for the helper's next run. The ticket can move on. A helper takes back its own question instead: `orch ask <id> --take-back q1 "why"`.
 
 `orch needs` is one list of everything that waits for a person: open questions first, then failed runs and add-on
 rows (for example "automation is not running"). The same list is on the dashboard and the phone.

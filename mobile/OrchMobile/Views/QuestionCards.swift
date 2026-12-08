@@ -14,12 +14,18 @@ struct QuestionCard: View {
 
     var body: some View {
         if let q = item.question {
+            // Owner pick A (8 Dec): the card reads Answered on the tap; Undo for 5 s, then Sending… -> Sent -> Accepted.
+            // A refused answer reopens the card with "Not sent · Try again".
+            let status = model.answerStatus(q)
+            let refused: String? = { if case .failed(let id)? = status { id } else { nil } }()
+            let chosen = item.answer ?? QuestionCardRules.shownAnswer(pending: model.pendingAnswers[q.id], queued: model.queuedAnswers[q.id],
+                                                                      refused: refused != nil)
             VStack(alignment: .leading, spacing: 12) {
-                if item.answer != nil {
+                if chosen != nil {
                     HStack(spacing: 4) {
                         Text("Answered")
-                        if let at = model.answerTime(for: q.id) { Text(at.formatted(date: .omitted, time: .shortened)) }
-                    }.themeFont(13).foregroundStyle(Theme.muted)
+                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                    }.themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("question-answered-\(q.id)")
                 } else {
                     HStack(spacing: 6) {
                         if q.isAllow {
@@ -38,27 +44,26 @@ struct QuestionCard: View {
                     Text("This question is no longer open.").themeFont(13).foregroundStyle(Theme.muted)
                 } else if let answer = item.answer {
                     answered(q, answer: answer)
-                } else if model.sendingAnswers.contains(q.id) || model.queuedAnswers[q.id] != nil {
-                    sending(q)
+                    if let status, status == .sent || status == .accepted { AnswerStatusLine(status: status) }
+                } else if let answer = model.pendingAnswers[q.id], !model.sendingAnswers.contains(q.id) {
+                    selectedChip(q, answer: answer)
+                    UndoCountdown(answer: label(q, answer), seconds: undoSeconds, start: model.pendingAnswerAt[q.id] ?? Date(),
+                                  undoId: "undo-\(q.id)") { model.undoAnswer(q) }.id(answer)
+                } else if let answer = chosen {
+                    selectedChip(q, answer: answer)
+                    sendingLine(status ?? .sending)
                 } else {
-                    if q.message.body.options.isEmpty, let answer = model.pendingAnswers[q.id] {
-                        selectedChip(q, answer: answer)
-                    } else {
-                        options(q)
-                    }
-                    if let answer = model.pendingAnswers[q.id] {
-                        UndoCountdown(answer: label(q, answer), seconds: undoSeconds, start: model.pendingAnswerAt[q.id] ?? Date(),
-                                      undoId: "undo-\(q.id)") { model.undoAnswer(q) }.id(answer)
-                    }
+                    options(q)
+                    if let refused { notSentLine(refused) }
                 }
-                if item.answer == nil {
+                if chosen == nil {
                     Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .foregroundStyle(isStale ? Theme.muted : Theme.text)
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(item.answer != nil || isStale ? Theme.border : Theme.warn.opacity(0.35)))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(chosen != nil || isStale ? Theme.border : Theme.warn.opacity(0.35)))
                 .buttonStyle(PressStyle()).accessibilityElement(children: .contain)
                 .accessibilityIdentifier("question-\(q.id)")
         }
@@ -66,9 +71,7 @@ struct QuestionCard: View {
 
     private func questionText(_ q: Question) -> some View {
         let text = q.message.body.text
-        let attachments = model.tickets.first {
-            $0.workspace == q.message.from && $0.ticket == (q.message.ticket ?? conversationId.ticket)
-        }?.view?.attachments ?? []
+        let attachments = cardTicket(q)?.view?.attachments ?? []
         let attributed = ArtifactMentions.attributed(text, attachments: attachments)
         return Text(attributed).themeFont(17).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("question-artifact-link")
@@ -80,6 +83,10 @@ struct QuestionCard: View {
     }
 
     private func label(_ q: Question, _ option: String) -> String { QuestionCardRules.label(q, option) }
+    /// The card's ticket through the model's index (one lookup, not a scan of every ticket per draw; ORCH-3434).
+    private func cardTicket(_ q: Question) -> Ticket? {
+        (q.message.ticket ?? conversationId.ticket).flatMap { model.ticket(q.message.from, $0) }
+    }
 
     private var undoSeconds: Double {
         Double(model.undoDelay.components.seconds) + Double(model.undoDelay.components.attoseconds) / 1e18
@@ -236,21 +243,18 @@ struct QuestionCard: View {
             .accessibilityAction(named: showOther ? "Hide other options" : "Show other options") { if hasOptions { showOther.toggle() } }
     }
 
-    private func sending(_ q: Question) -> some View {
-        let queued = model.queuedAnswers[q.id]
-        let answer = queued ?? model.pendingAnswers[q.id]
-        return VStack(alignment: .leading, spacing: 12) {
-            if let answer { selectedChip(q, answer: answer) }
-            HStack(spacing: 8) {
-                if queued != nil { Image(systemName: "clock") } else { ProgressView().tint(Theme.muted) }
-                Text(queued != nil ? "Waiting to send" : "Sending…")
-            }.themeFont(13).foregroundStyle(Theme.muted)
-        }
+    /// Under the chosen answer while it travels: Sending… or Waiting to send (offline; it goes when the phone is back).
+    private func sendingLine(_ status: AnswerStatus) -> some View {
+        HStack(spacing: 8) {
+            if status == .waiting { Image(systemName: "clock") } else { ProgressView().tint(Theme.muted) }
+            Text(status == .waiting ? "Waiting to send" : "Sending…")
+        }.themeFont(13).foregroundStyle(Theme.muted)
     }
 
+    private func notSentLine(_ clientId: String) -> some View { NotSentRetryLine(clientId: clientId) }
+
     private func attachment(_ q: Question, id: String) -> TicketSnapshot.Attachment? {
-        model.tickets.first { $0.workspace == q.message.from && $0.ticket == (q.message.ticket ?? conversationId.ticket) }?
-            .view?.attachments.first { $0.id == id }
+        cardTicket(q)?.view?.attachments.first { $0.id == id }
     }
 
     private func preview(_ q: Question, id: String, suggested: Bool) -> some View {
@@ -277,11 +281,39 @@ struct QuestionCard: View {
     }
 }
 
+/// A refused answer (ORCH-3434): the card or bar is open again with "Not sent · Try again". Try again sends the same
+/// answer again (same client_id, so the relay never takes it twice); choosing another option drops the refused one.
+struct NotSentRetryLine: View {
+    let clientId: String
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.danger).accessibilityHidden(true)
+            Text(QuestionCardRules.notSent).foregroundStyle(Theme.danger).accessibilityIdentifier("answer-failed")
+            Spacer(minLength: 0)
+            Button { model.haptic(.light); Task { await model.retryAnswer(clientId) } } label: {
+                Text(QuestionCardRules.tryAgain).themeFont(15, .medium).foregroundStyle(Theme.brand)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.accessibilityIdentifier("answer-retry")
+        }.themeFont(13).buttonStyle(PressStyle()).accessibilityElement(children: .contain)
+    }
+}
+
 /// Pure display rules for question cards (unit tested).
 enum QuestionCardRules {
     /// Acronyms that keep their capitals even on a fully shouted card.
     static let acronyms: Set<String> = ["JSON", "HTML", "UUID", "CSV", "API", "URL", "PDF", "XML", "SQL", "HTTP", "HTTPS",
                                         "YAML", "UTC", "ISO", "ID", "UI", "CSS", "SVG", "PNG", "JPEG", "JPG", "GIF", "ZIP", "TXT", "AI", "OK"]
+
+    static let notSent = "Not sent"
+    static let tryAgain = "Try again"
+
+    /// The answer the card shows as chosen before the relay has it: the tapped one (undo window), else the one on its way.
+    /// A refused one shows none: the card is open again (ORCH-3434).
+    static func shownAnswer(pending: String?, queued: String?, refused: Bool) -> String? {
+        if let pending { return pending }
+        return refused ? nil : queued
+    }
 
     /// The plain answer line a Discard sends (contracts phone-discard-v1.json); old workspaces keep it as the answer text.
     static let discarded = "Discarded"
@@ -344,6 +376,29 @@ enum QuestionCardRules {
 }
 
 /// "Sending in 5 s · Undo": a text countdown (also with Reduce Motion), the ring as an extra cue, and a VoiceOver announcement.
+/// "✓ Sent" once the relay has this phone's answer, "✓✓ Accepted" once the workspace has written in the chat since (ORCH-3434).
+private struct AnswerStatusLine: View {
+    let status: AnswerStatus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        HStack(spacing: 4) {
+            if status == .accepted {
+                HStack(spacing: 0) {
+                    Image(systemName: "checkmark")
+                    Image(systemName: "checkmark").offset(x: -5).padding(.trailing, -5)
+                }.foregroundStyle(Theme.brand)
+            } else {
+                Image(systemName: "checkmark")
+            }
+            Text(status.text ?? "")
+        }.themeFont(13).foregroundStyle(Theme.muted)
+            .id(status.text).transition(reduceMotion ? .identity : .opacity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: status)
+            .accessibilityElement(children: .ignore).accessibilityLabel(status.text ?? "")
+            .accessibilityIdentifier(status == .accepted ? "answer-accepted" : "answer-sent")
+    }
+}
+
 private struct UndoCountdown: View {
     let answer: String
     let seconds: Double

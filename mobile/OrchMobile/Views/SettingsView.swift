@@ -254,9 +254,9 @@ struct WorkspaceSettingsView: View {
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Its chats disappear from this phone. You can add it again with a new invitation.") }
     }
+    /// ORCH-3434: the value changes on the tap; only a "no" from the server takes it back (with Try again).
     private func changeMute(_ mute: Mute) {
-        busy = true
-        Task { await model.setMute(workspaceId, mute); busy = false }
+        Task { await model.setMute(workspaceId, mute) }
     }
 }
 
@@ -282,7 +282,6 @@ struct AutoArchiveDaysView: View {
 struct VoiceSettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(NewTopicRules.autoMicKey) private var autoMic = false
-    @State private var saving = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -303,10 +302,11 @@ struct VoiceSettingsView: View {
                         ShellDivider().padding(.leading, 16)
                         VStack(alignment: .leading, spacing: 4) {
                             Toggle("Start recording right away", isOn: $autoMic).themeFont(17).tint(Theme.brand)
+                                .onChange(of: autoMic) { _, _ in model.haptic(.tick) }
                                 .accessibilityIdentifier("auto-mic")
                             Text("New topic opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
                         }.padding(16).frame(minHeight: 52)
-                    }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)).disabled(saving)
+                    }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                     Text("Defaults for all chats").themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 16)
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -317,7 +317,7 @@ struct VoiceSettingsView: View {
                                 Text("$\(amount)").tag(Double(amount)).accessibilityIdentifier("limit-\(amount)")
                             }
                         }.accessibilityIdentifier("voice-limit-menu")
-                    }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)).disabled(saving)
+                    }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                     Text(String(format: "Used this month US$%.2f · left US$%.2f", model.settings.ttsUsedUsdMonth, model.settings.ttsLeftUsd))
                         .themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 16)
                 }
@@ -334,8 +334,8 @@ struct VoiceSettingsView: View {
             control().pickerStyle(.menu).tint(Theme.muted).labelsHidden()
         }.padding(.horizontal, 16).frame(minHeight: 52).accessibilityElement(children: .combine)
     }
+    /// ORCH-3434: the switch or menu changes on the tap; only a "no" from the server takes it back (with Try again).
     private func update(_ patch: SettingsPatch) {
-        saving = true
-        Task { await model.updateSettings(patch); saving = false }
+        Task { await model.updateSettings(patch) }
     }
 }

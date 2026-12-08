@@ -25,14 +25,14 @@ def add_parsers(sub, common) -> None:
         "action",
         nargs="?",
         default="",
-        help="list, start, switch, at-login, tickets, deliver, new-ticket, remotes or send",
+        help="list, start, switch, at-login, tickets, deliver, new-ticket, remotes, send, summary or todos",
     )
     c.add_argument("id", nargs="?", help="the workspace id from the list (start, switch)")
     c.add_argument("state", nargs="?", help="switch: on or off")
     c.add_argument("--q", default="", help="tickets: words in the title or key")
-    c.add_argument("--ticket", default="", help="deliver: the ticket key")
+    c.add_argument("--ticket", default="", help="deliver, summary, todos: the ticket key")
     c.add_argument("--file", default="", help="deliver: the transcript file")
-    c.add_argument("--recording", default="", help="deliver, new-ticket: the recording id")
+    c.add_argument("--recording", default="", help="deliver, new-ticket, summary, todos: the recording id")
     c.add_argument("--to", default="", help="send: the name of the workspace on the other computer")
     c.add_argument("--title", default="", help="new-ticket: the title")
 
@@ -88,12 +88,17 @@ def _companion_do(args, cw) -> dict:
         "new-ticket",
         "remotes",
         "send",
+        "summary",
+        "todos",
     ):
         return {
             "v": cw.V,
             "ok": False,
             "error": "wrong_call",
-            "message": "Say list, start, switch, at-login, tickets, deliver, new-ticket, remotes or send.",
+            "message": (
+                "Say list, start, switch, at-login, tickets, deliver, new-ticket, remotes, send, "
+                "summary or todos."
+            ),
         }
     if args.action == "list":
         return cw.listing()
@@ -112,6 +117,11 @@ def _companion_do(args, cw) -> dict:
             getattr(args, "file", ""),
             getattr(args, "recording", ""),
         )
+    if args.action in ("summary", "todos"):  # ORCH-3432 feature 5: notes of a meeting on its ticket
+        from orch import companion_summary as cs
+
+        do = cs.summarize if args.action == "summary" else cs.add_todos
+        return do(args.id, getattr(args, "ticket", ""), getattr(args, "recording", ""))
     if args.action == "remotes":
         return cw.remotes(args.id)
     if args.action == "send":

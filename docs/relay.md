@@ -147,17 +147,19 @@ relay/
 `contracts/relay-api.md`. Messages: `contracts/message.schema.json`. Keys: `contracts/crypto.md`.
 
 ## Voice transcription
-The admin stores one Deepgram API key (portal: Shared config > Voice; `PUT /admin/api/voice`). It is sealed with the master key and never returned in full
-(only "set" and the last 4 characters) or sent to phones and workspaces. `POST /v1/phone/transcribe` (phone token) and `POST /v1/transcribe` (workspace token)
-take audio bytes (m4a, wav, webm; 10 MB / 2 min), call Deepgram (`nova-3`, smart format, language detected unless `?language=`) and return `{text, language, duration}`.
-No key = `503 transcription_off`. 30 calls a minute per phone or workspace (in memory). The Deepgram call sits behind the `Transcriber` trait; tests use a fake.
+One service turns speech into text (ORCH-3437): our own transcription service (`docs/transcription.md`). `POST /v1/phone/transcribe`
+(phone token: voice typing and voice memos) and `POST /v1/transcribe` (workspace token) take audio bytes (m4a, wav, webm; 10 MB / 2 min),
+send them to it and return `{text, language, duration}`. Not set up = `503 transcription_off` (the phone then uses its own speech
+recognition). 30 calls a minute per phone or workspace (in memory). The Deepgram key (`PUT /admin/api/voice`, sealed, only "set" and the last 4
+characters shown) is only for reading aloud.
 
-**Our own transcription service** (`docs/transcription.md`): when the admin sets its address and token
-(`PUT /admin/api/voice/service`, sealed with the master key like the Deepgram key, the token never returned), both
-transcribe endpoints send the audio there instead, and Deepgram is never called for transcription. When the service
-is down or busy the caller gets `502 transcription_failed` "The transcription service is not available right now. Try
-again in a few minutes." (no fallback to Deepgram: voice stays in our network). `DELETE /admin/api/voice/service`
-goes back to Deepgram. Reading aloud stays on Deepgram. The call sits behind the `OwnService` trait; tests use a fake.
+**Our own transcription service**: the admin sets its address and key once, in the Transcription card of the admin
+page (Shared tools; `PUT /admin/api/voice/service`). It is stored as the shared credential `orch-transcription`, so the
+same entry serves the phone app and the workspaces picked there for meeting transcripts (orch Companion); the key is
+never returned or sent to phones. When the service is down or busy the caller gets `502 transcription_failed` "The
+transcription service is not available right now. Try again in a few minutes." (no fallback: voice stays in our
+network). `DELETE /admin/api/voice/service` turns transcription off. The call sits behind the `OwnService` trait;
+tests use a fake.
 
 ## How a message flows
 Sender `POST /v1/messages` → relay checks the schema and the pair rule → stores (body encrypted with the master key)

@@ -643,7 +643,62 @@ def test_a_finished_meeting_lands_on_the_chosen_ticket_once(tmp_path, companion_
         f"deliver {wid} --ticket PIL-1 --file {chosen / 'transcript.md'} --recording rec1" in c for c in calls
     )
     new = next(c for c in calls if " new-ticket " in c)
-    assert "--title Teams call 30 Nov 2026" in new and "Today" not in new
+    assert (
+        "--title=Teams call 30 Nov 2026" in new and "Today" not in new
+    )  # one argument: an invite title may start with --
+
+
+@MAC
+def test_a_new_ticket_whose_delivery_failed_is_used_on_the_next_try_not_made_again(tmp_path, companion_exe):
+    """ORCH-3432 routing challenge: orch made the new ticket but putting the transcript on it failed; the next try
+    puts it on that ticket (no second, empty ticket) and Recordings said why in between."""
+    home = tmp_path / "chome"
+    (home / "wanted").mkdir(parents=True)
+    (home / "wanted" / "abc.json").write_text(json.dumps({"v": 1, "jobs": ["calls"], "name": "Pilatus"}))
+    fresh = _meeting(home, "rec2", {"v": 1, "new_ticket": True})
+    log = tmp_path / "calls.txt"
+    once = tmp_path / "failed-once"
+    wid = "9" * 32
+    fake = tmp_path / "orch"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{log}"\n'
+        'case "$3" in\n'
+        f'  list) echo \'{{"v":1,"ok":true,"workspaces":[{{"id":"{wid}","name":"Pilatus","state":"running"}}]}}\';;\n'
+        '  new-ticket) echo \'{"v":1,"ok":true,"key":"PIL-2"}\';;\n'
+        f'  deliver) if [ -e "{once}" ]; then echo \'{{"v":1,"ok":true}}\'; '
+        f'else : > "{once}"; echo \'{{"v":1,"ok":false,"message":"The workspace is busy."}}\'; fi;;\n'
+        "esac\n"
+    )
+    fake.chmod(0o755)
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "ORCH_COMPANION_HOME": str(home),
+        "ORCH_COMPANION_ORCH": str(fake),
+    }
+
+    def round_():
+        r = subprocess.run(
+            [str(companion_exe), "--deliver-once"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    round_()
+    assert not (fresh / "delivered.json").exists()
+    assert json.loads((fresh / "ticket.json").read_text())["ticket"] == "PIL-2"  # kept at once
+    assert "busy" in json.loads((fresh / "delivery-problem.json").read_text())["problem"]
+    round_()
+    assert json.loads((fresh / "delivered.json").read_text())["ticket"] == "PIL-2"
+    assert not (fresh / "delivery-problem.json").exists()
+    calls = log.read_text().splitlines()
+    assert sum(" new-ticket " in c for c in calls) == 1
+    assert sum(" deliver " in c for c in calls) == 2
 
 
 @MAC

@@ -110,27 +110,44 @@ def test_without_a_state_cache_the_watcher_keeps_looking(tmp_path, monkeypatch):
 
 def test_the_watcher_looks_less_often_while_nothing_changes(tmp_path, monkeypatch):
     """One look costs 20 ms here (a big workspace): after a change the watcher rests 8 times that, after a few
-    looks that found nothing 24 times that, so quiet looks stay a few percent of a processor."""
+    looks that found nothing 24 times that, so quiet looks stay a few percent of a processor.
+    Every rest is checked against what that look really cost (ORCH-3433): on a busy Mac (or under background
+    priority) the 20 ms sleep takes about 100 ms, the watcher rightly rests 24 times that, and fixed numbers
+    failed although the watcher did what it should."""
 
     class Slow(Counted):
+        def __init__(self, root):
+            super().__init__(root)
+            self.took = []
+
         def fingerprint(self, ticket_files=None):
+            began = time.monotonic()
             time.sleep(0.02)
-            return super().fingerprint(ticket_files)
+            try:
+                return super().fingerprint(ticket_files)
+            finally:
+                self.took.append(time.monotonic() - began)
 
     monkeypatch.setattr(events, "ATTENTION", 60)
     rev = Slow(_ws(tmp_path))
     rev.on_change = lambda _tid: None
     assert rev.join()
     try:
-        assert _until(lambda: len(rev.looks) >= events.QUIET_LOOKS + 4, 10)
-        gaps = [b - a for a, b in itertools.pairwise(rev.looks[-3:])]
-        assert min(gaps) >= events.QUIET_FACTOR * 0.02, f"quiet looks {gaps} apart"
+        # about 3 s when a 20 ms sleep takes 20 ms; the deadline only stops a watcher that never rests short
+        assert _until(lambda: len(rev.looks) >= events.QUIET_LOOKS + 4, 60)
+        last = len(rev.looks) - 1
+        for i in (last - 2, last - 1):  # each quiet rest is at least 24 times what the look before it cost
+            gap = rev.looks[i + 1] - rev.looks[i]
+            assert gap >= events.QUIET_FACTOR * rev.took[i], (
+                f"quiet look {gap:.2f} s after one of {rev.took[i]:.3f} s"
+            )
         (rev.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
         n = len(rev.looks)
-        assert _until(lambda: len(rev.looks) >= n + 3, 10)
+        assert _until(lambda: len(rev.looks) >= n + 3, 60)
         after = rev.looks[n + 2] - rev.looks[n + 1]  # the look after the one that saw the change
-        assert after < events.QUIET_FACTOR * 0.02, (
-            f"after a change the next look comes sooner ({after:.2f} s)"
+        cost = rev.took[n + 1]
+        assert after < events.QUIET_FACTOR * cost, (
+            f"after a change the next look comes sooner ({after:.2f} s after a look of {cost:.3f} s)"
         )
     finally:
         rev.leave()

@@ -250,7 +250,7 @@ extension AppModel {
     /// until the workspace says what became of it; a refusal brings the buttons back with the reason.
     func decide(_ card: CommandCard, choice: String, scope: AlwaysScope? = nil) async {
         guard v2Pending[card.id] == nil, card.isOpen, let phone = phoneId else { return }
-        setV2Pending(card.id, choice)
+        setV2Pending(card.id, choice); haptic(.light)
         let key = card.id + "|" + choice + "|" + (scope?.rawValue ?? "")
         let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
         v2ClientIds[key] = cid
@@ -261,7 +261,7 @@ extension AppModel {
             announceV2(choice == "no" ? "Not allowed. \(senderName(card.target)) is told." : "Allowed. \(senderName(card.target)) is told.")
             await loadItems()
         } catch {
-            setV2Pending(card.id, nil)
+            setV2Pending(card.id, nil); haptic(.error)
             showProblem(Self.v2Problem(error, workspace: senderName(card.target)))
             if case RelayError.api(409, _, _) = error { await loadItems() }   // shows where it was settled
         }
@@ -272,7 +272,7 @@ extension AppModel {
     func answerRequest(_ card: RequestCard, option: RequestCard.Option) async {
         guard v2Pending[card.id] == nil, card.isOpen, let phone = phoneId else { return }
         guard signsWrites else { showProblem("Pair this phone again to answer here."); return }
-        setV2Pending(card.id, option.id)
+        setV2Pending(card.id, option.id); haptic(.light)
         let key = "answer|" + card.id + "|" + option.id
         let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
         v2ClientIds[key] = cid
@@ -282,7 +282,7 @@ extension AppModel {
             announceV2("Answered. \(senderName(card.owner)) is told.")
             await loadItems()
         } catch {
-            setV2Pending(card.id, nil)
+            setV2Pending(card.id, nil); haptic(.error)
             showProblem(Self.v2Problem(error, workspace: senderName(card.owner)))
             if case RelayError.api(409, _, _) = error { await loadItems() }
         }

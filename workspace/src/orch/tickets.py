@@ -5312,6 +5312,27 @@ def take_back(
     return t, q, True
 
 
+def reopen_question(root: Path, tid: str, qid: str, by: str, line: str) -> bool:
+    """ORCH-3470: Undo of the person's discard that came with a Chat move off the ticket made for an item: the
+    question is open again, unanswered, and the ticket waits on it. Returns False when there was nothing to
+    undo (not settled that way, or gone)."""
+
+    def op(ticket):
+        q = next((x for x in ticket["questions"] if x["id"] == qid), None)
+        if q is None or q.get("taken_back") is None and q.get("answer") is not None:
+            return NO_WRITE  # gone, or answered by a person: nothing to undo
+        q.pop("taken_back", None)
+        ticket.get("ext", {}).get("relay", {}).pop("moved_off", None)
+        q["answer"], q["answered_by"], q["via"] = None, None, None
+        ticket["status"] = "waiting"
+        ticket["waiting_on"] = {"kind": "question", "ref": qid}
+        add_history(ticket, by, line)
+        return q
+
+    _, q = apply_op(root, tid, op, by=by)
+    return q is not None
+
+
 DISCARDED = "Discarded by the person"
 QUESTION_CHANGED = "{qid} changed after it was shown. Look at the question again, then answer."
 

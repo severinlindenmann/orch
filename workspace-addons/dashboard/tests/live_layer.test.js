@@ -673,6 +673,30 @@ test('in the Terminal view the card stays, without Open terminal (ORCH-2197)', a
   assert.equal(findKey(c.box, 'live-ok-here').textContent, 'Answer it in the terminal.');
 });
 
+// ORCH-3454: a helper stopped at a hook's OK while its ticket has an open ask got only a line pointing to the terminal;
+// the whole OK card (Allow once / Don't allow) now shows on top of the asks, and updates when the prompt is read.
+test('beside open asks the OK card still shows with Allow once, on top (ORCH-3454)', async () => {
+  const c = okCard({prompt:{question:'Do you want to proceed?', options:['Yes', 'No'], yes:'1', no:'2', digest:'d1',
+    command:'databricks jobs run-now 8981', reason:'Guard: starts a job run.'}});
+  const fill = source.slice(source.indexOf('function liveAskFill'), source.indexOf('// One ask of the stack'));
+  const ask = {id:'q1', digest:'x', text:'Which profile?', options:['sandbox', 'prod']};
+  Object.assign(c.ctx, {snapshot:false, liveAskPending:new Map(), liveAskSaid:new Map(), ticketOf:() => ({questions:[]}),
+    liveAskModel:() => ask, liveLayerPhone:() => false,
+    liveAskItem:(box, id, q) => c.ctx.h('div', {'data-key':'ask-' + q.id}, q.text)});
+  c.ctx.window.LiveSessions = {get:() => ({status:'needs-you', detail:c.live.detail})};
+  vm.runInContext(fill + '\nthis.api.liveAskFill = liveAskFill;', c.ctx);
+  c.box.closest = () => null;  // the Chat view, not the dock
+  c.ctx.api.liveAskFill(c.box, 't_1');
+  await new Promise(r => setImmediate(r));  // the prompt arrives
+  c.ctx.api.liveAskFill(c.box, 't_1');
+  assert.equal(c.box.hidden, false);
+  assert.equal(c.box.kids[0].attrs['data-key'], 'live-pin-ok', 'the OK card comes first');
+  assert.equal(findKey(c.box, 'live-ok-allow').textContent, 'Allow once', 'the card answers, not only Open terminal');
+  assert.equal(findKey(c.box, 'live-ok-command').textContent, 'databricks jobs run-now 8981');
+  assert.ok(findKey(c.box, 'ask-q1'), 'the open ask stays below');
+  assert.doesNotMatch(source, /also waits for your OK on its screen/, 'no pointer line instead of the card');
+});
+
 test('ORCH-2314: Focus beside a ticket at 1280 (a 615 px pane) keeps every header button in the pane', () => {
   const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
   // Pin and Split fold into More under 720 px, so Close and More stay in reach in Terminal view with typing off

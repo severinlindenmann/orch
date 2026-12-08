@@ -2998,6 +2998,10 @@ button.status-row-none{color:var(--text-muted)}
 .files-name .tag{margin-left:var(--s2)}
 .files-name .sub{grid-column:2;font-size:var(--fs-meta);line-height:16px;color:var(--text-faint)}
 .files-name .sub.phone{display:none}
+/* ORCH-3461: a sub-ticket's file on its parent: "From <sub-ticket> ›" links to it, a 24 px target (WCAG 2.5.8) */
+.files-name .sub>a.files-from{display:inline-block;min-height:24px;line-height:24px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top;color:var(--text-muted);text-decoration:none}
+.files-name .sub>a.files-from:hover{color:var(--text);text-decoration:underline}
+.files-name .sub>a.files-from:focus-visible{outline-offset:-2px}  /* the line cuts what reaches past it: the ring sits inside */
 .files-name .hit{color:var(--text-muted)}
 .files-name .sub.hit{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
 .files-mid.searching .files-head,
@@ -3312,15 +3316,9 @@ tr.is-picked>td,tr.is-picked:hover>td{background:var(--brand-soft)}
    dashed outline (a paragraph takes a comment, a picture a numbered spot); words never zoom (.no-zoom). R6 A: a result's
    steps fold under "What the helper did". */
 .swipe-preview.no-zoom{cursor:default}
-.swipe-commenting{margin:0 var(--s4) var(--s3);flex-shrink:0}
-.swipe-commenting .grow{min-width:0}
-.swipe-card.commenting .swipe-preview:not(.plain):not(.no-zoom){outline:1px dashed var(--border-strong);outline-offset:2px;cursor:crosshair}
-.swipe-card.commenting .swipe-point{outline:1px dashed var(--border-strong);outline-offset:var(--s1);border-radius:var(--radius);cursor:pointer}
-.swipe-card.commenting .swipe-point:hover,.swipe-card.commenting .swipe-point:focus-visible{outline:1px solid var(--warning)}
 .doc details.doc-steps{margin-top:var(--s2)}
 .doc details.doc-steps>summary{min-height:32px;display:flex;align-items:center}
 .doc details.doc-steps ol{margin:var(--s1) 0 0}
-@media (max-width:720px){.swipe-commenting{order:-1;flex-wrap:wrap;align-items:flex-start;margin:0 var(--s4) var(--s3);padding:var(--s2) var(--s3)}.swipe-commenting>.grow{flex:1 1 calc(100% - 32px)}.swipe-commenting>.btn{margin-left:auto}.swipe-commenting>.btn+.btn{margin-left:0}}
 /* W-042 A (owner, 28 Nov; takes the place of the ORCH-2316 phone order, which put the card's foot under or above its
    title): a phone card reads as on the desk: the question, the evidence, the explanation with the card's links, then the
    answers. The answer bar is pinned but stands in the page after the card, so the foot scrolls clear of it. */
@@ -3362,6 +3360,58 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .swipe-later-pick:not([hidden]){display:flex;align-items:center}
 .swipe-later-pick>summary{min-height:var(--touch)}
 .swipe-later-pick>.menu{top:auto;right:auto;left:0;bottom:calc(100% + 4px);min-width:200px}
+/* ---- Sheets page (ORCH-3172, owner approved draft ORCH-3163): the Sheets tab (stat tiles, the sheet list, recent
+   changes) and one sheet (sheet tabs, formula bar, the grid you type into, the changes beside it, its ticket).
+   Used by the Sheets add-on page and mockup/sheets. */
+.sheet-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:var(--s4);align-items:start}
+.sheet-split>*{min-width:0}
+.sheet-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.sheet-list{width:100%;border-collapse:collapse;font-size:13px}
+.sheet-list th{text-align:left;font-weight:500;color:var(--text-faint);font-size:12px;padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
+.sheet-list td{padding:10px var(--s3);border-bottom:1px solid var(--border);vertical-align:middle}
+.sheet-list tr:last-child td{border-bottom:0}.sheet-list th,.sheet-list td:not(:first-child){white-space:nowrap;word-break:normal}.sheet-list td:first-child{overflow-wrap:anywhere}  /* only the name may wrap; a word never breaks in the middle at 320 */
+.sheet-list a{color:var(--text);text-decoration:none;font-weight:500}
+.sheet-list a:hover{text-decoration:underline}
+.sheet-list .sheet-name{display:flex;align-items:center;gap:var(--s2);min-width:0}
+.file-badge{flex:none;display:inline-grid;place-items:center;width:26px;height:26px;border-radius:5px;background:var(--success-soft);color:var(--success);font-size:10px;font-weight:700}
+.change-list{list-style:none;margin:0;padding:0;display:grid}
+.change-list li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:var(--s2);padding:var(--s2) 0;border-top:1px solid var(--border);font-size:13px}
+.change-list li:first-child{border-top:0}
+.change-list .meta{font-size:12px;margin:0}
+.change-who{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;background:var(--surface-2);color:var(--text-muted)}
+.change-who.helper{background:var(--brand-soft);color:var(--brand)}
+.sheet-legend{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted)}
+.sheet-legend i{width:10px;height:10px;border-radius:2px;background:var(--brand-soft);box-shadow:inset 3px 0 0 var(--brand)}
+.sheet-fbar{display:flex;align-items:center;gap:var(--s2);border:1px solid var(--border);border-radius:6px;padding:2px var(--s2);background:var(--bg);font-family:var(--font-mono);font-size:12px;min-width:0}
+.sheet-fbar:focus-within{border-color:var(--brand)}
+.sheet-fbar .sheet-ref{color:var(--text-faint);min-width:40px;border-right:1px solid var(--border);padding-right:var(--s2)}
+.sheet-fbar input{flex:1;min-width:0;min-height:28px;background:transparent;border:0;color:var(--text);font:inherit;padding:0}
+.sheet-fbar input:focus{outline:none}
+.sheet-gridwrap{overflow:auto;max-height:min(70vh,720px);border:1px solid var(--border);border-radius:6px;background:var(--bg)}
+.sheet-grid{border-collapse:separate;border-spacing:0;font-size:12px;min-width:100%;font-variant-numeric:tabular-nums}
+.sheet-grid th,.sheet-grid td{border-right:1px solid var(--border);border-bottom:1px solid var(--border);padding:0 var(--s2);height:26px;white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.sheet-grid thead th{position:sticky;top:0;z-index:2}
+.sheet-grid thead th,.sheet-grid .sheet-rn{background:var(--surface-2);color:var(--text-faint);font-weight:500;text-align:center}
+.sheet-grid .sheet-rn{position:sticky;left:0;z-index:1;width:36px;min-width:36px}
+.sheet-grid thead .sheet-rn{z-index:3}
+.sheet-grid td{cursor:cell;color:var(--text);background:var(--bg)}
+.sheet-grid td.num{text-align:right}
+.sheet-grid td.is-bold{font-weight:600}
+.sheet-grid td.is-err{color:var(--danger)}
+.sheet-grid td.is-changed{box-shadow:inset 3px 0 0 var(--brand);background:var(--brand-soft)}
+.sheet-grid td.is-sel{outline:2px solid var(--brand);outline-offset:-2px}
+.sheet-grid td.is-saving{color:var(--text-muted)}
+.sheet-grid td.is-editing{padding:0;overflow:visible}
+.sheet-grid td.is-editing input{width:100%;min-width:120px;height:26px;border:0;padding:0 var(--s2);background:var(--surface);color:var(--text);font:inherit;outline:2px solid var(--brand);outline-offset:-2px}
+.sheet-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}
+.sheet-charts img{display:block;width:100%;height:auto}
+/* by the room the page really has (W-001): the dashboard frame and the mockup page break at the same width */
+.sheets-page{container-type:inline-size}
+@container (max-width:1150px){.sheet-split.wide{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:800px){.sheet-split{grid-template-columns:minmax(0,1fr)}.sheet-charts{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:560px){.sheet-list .hide-s{display:none}.stat-row.sheet-stats{grid-template-columns:minmax(0,1fr)}.sheet-list th,.sheet-list td{padding-left:var(--s2);padding-right:var(--s2)}}
+.sheets-page .card h2{font-size:16px;line-height:24px;margin:0}
+
 
 /* Usage, overview first and one Save (ORCH-83, owner picked draft C, 6 Dec). The overview: every account as a short tile
    (.usage-tile; a subscription with a ring at the window nearest its limit, .usage-ring, warning colour from 2 points
@@ -3441,3 +3491,11 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
  .usage-bar .bulk-actions{margin-left:auto}
  .usage-bar .bulk-actions .btn{min-height:36px}
 }
+/* ORCH-3439: the table block carries its own base, so a page that loads widgets.css without components.css (the relay
+   admin page) still gets left headings and row lines. Wholly inside :where() (no weight), so any other rule wins and
+   pages with components.css look the same. */
+:where(.blk-table){width:100%;border-collapse:collapse;font-size:14px;line-height:18px}
+:where(.blk-table th,.blk-table td){height:var(--row-height);padding:4px 12px;text-align:left;border-bottom:1px solid var(--border)}
+:where(.blk-table th){font-size:12px;line-height:16px;color:var(--text-muted);font-weight:500;background:var(--surface)}
+:where(.blk-table tbody tr:last-child td){border-bottom:0}
+:where(.blk-table tbody tr[tabindex]){cursor:pointer}

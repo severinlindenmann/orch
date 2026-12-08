@@ -12,6 +12,8 @@ struct ChatsListView: View {
     @State private var query = ""
     @State private var sheet: ShellSheet?
     @State private var showSettings = false
+    /// Many workspaces (ORCH-3434 pick B): All / Needs your OK / Unread above the one list by time.
+    @State private var filter: WorkspaceFilter = .all
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -87,7 +89,7 @@ struct ChatsListView: View {
     private var searchField: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).accessibilityHidden(true)
-            TextField("Search chats and messages", text: $query).themeFont(15)
+            TextField(WorkspacesListRules.searchPlaceholder, text: $query).themeFont(15)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("chat-search")
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
@@ -117,11 +119,20 @@ struct ChatsListView: View {
                 Button("Add a workspace") { sheet = .addWorkspace }.buttonStyle(PrimaryButtonStyle())
             }.frame(maxWidth: .infinity).padding(.vertical, 50).accessibilityIdentifier("chats-empty")
         } else {
-            let shown = WorkspacesListRules.ordered(model.workspaceSummaries)
-            VStack(spacing: 0) {
-                ForEach(shown) { summary in
-                    workspaceRow(summary)
-                    if summary.id != shown.last?.id { ShellDivider().padding(.leading, 76) }
+            let all = model.workspaceSummaries
+            let slim = WorkspacesListRules.isMany(all.count)
+            let active = slim ? filter : .all
+            let shown = WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, active))
+            if slim { filterBar(all) }
+            if shown.isEmpty {
+                filterEmpty(active)
+            } else {
+                // Lazy (ORCH-3434): with 30 workspaces only the rows on screen are built and redrawn
+                LazyVStack(spacing: 0) {
+                    ForEach(shown) { summary in
+                        workspaceRow(summary, slim: slim)
+                        if summary.id != shown.last?.id { ShellDivider().padding(.leading, slim ? 64 : 76) }
+                    }
                 }
             }
             otherGroups
@@ -155,7 +166,43 @@ struct ChatsListView: View {
         }
     }
 
-    private func workspaceRow(_ summary: WorkspaceSummary) -> some View {
+    /// All 20 · Needs your OK 2 · Unread 3 (ORCH-3434 pick B): one tap filters the list, the count says what each holds.
+    private func filterBar(_ all: [WorkspaceSummary]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(WorkspaceFilter.allCases) { f in
+                    let on = filter == f
+                    Button {
+                        guard filter != f else { return }
+                        model.haptic(.tick); filter = f
+                    } label: {
+                        Text(WorkspacesListRules.filterLabel(f, count: WorkspacesListRules.filtered(all, f).count))
+                            .themeFont(15, on ? .semibold : .regular).lineLimit(1)
+                            .foregroundStyle(on ? Theme.onBrand : Theme.text)
+                            .padding(.horizontal, 14).frame(minHeight: 36)
+                            .background(on ? Theme.brand : Color.clear, in: Capsule())
+                            .overlay(Capsule().stroke(on ? Color.clear : Theme.borderStrong))
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle())
+                        .accessibilityLabel(WorkspacesListRules.filterLabel(f, count: WorkspacesListRules.filtered(all, f).count))
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("workspace-filter-\(f.rawValue)")
+                }
+            }
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-filters")
+    }
+
+    /// A filter with nothing in it: one line and the way back to all (no dead end).
+    private func filterEmpty(_ f: WorkspaceFilter) -> some View {
+        VStack(spacing: 12) {
+            Text(WorkspacesListRules.emptyText(f)).themeFont(15).foregroundStyle(Theme.muted)
+            Button("Show all") { model.haptic(.tick); filter = .all }.themeFont(15, .semibold).frame(minHeight: 44)
+                .accessibilityIdentifier("workspace-filter-show-all")
+        }.frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityElement(children: .contain)
+            .accessibilityIdentifier("workspace-filter-empty")
+    }
+
+    private func workspaceRow(_ summary: WorkspaceSummary, slim: Bool = false) -> some View {
         let name = WorkspaceAlias.name(for: summary.workspace)
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
         let line = WorkspacesListRules.preview(summary)
@@ -163,7 +210,7 @@ struct ChatsListView: View {
         let muted = model.notificationsMuted(workspace: summary.id, now: now)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {
-                WorkspaceBadge(name: name, icon: summary.workspace.icon, color: summary.workspace.color, size: 52, lastSeen: .some(summary.workspace.lastSeen), id: summary.id)
+                WorkspaceBadge(name: name, icon: summary.workspace.icon, color: summary.workspace.color, size: slim ? 40 : 52, lastSeen: .some(summary.workspace.lastSeen), id: summary.id)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(name).themeFont(17, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize))
@@ -178,36 +225,38 @@ struct ChatsListView: View {
                                 Label("Computer not reachable", systemImage: "wifi.slash").themeFont(15).foregroundStyle(Theme.warn)
                                     .labelStyle(.titleAndIcon).accessibilityElement(children: .combine).accessibilityIdentifier("unreachable-\(summary.id)")
                             }
-                            previewText(line)
-                                .lineLimit(unreachable ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))
+                            previewText(line, needsYou: slim && summary.openQuestions > 0)
+                                .lineLimit(unreachable || slim ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         ShellBadge(count: summary.unread, muted: muted).padding(.top, 2)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
-            }.padding(.vertical, 12).contentShape(Rectangle())
+            }.padding(.vertical, slim ? 8 : 12).contentShape(Rectangle())
         }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("room-\(summary.id)")
             .contextMenu {
                 MuteMenu(muted: summary.workspace.isMuted(now: now)) { mute in
                     Task { await model.setMute(summary.id, mute) }
                 }
             }
+            .accessibilityValue(slim && summary.openQuestions > 0 ? (ChatsRowRules.needsYouSpoken(summary.openQuestions) ?? "") : "")
     }
 
     /// "Mini GPS: App Store release: working…": the chat title bright, the line muted, "working…" in the brand colour.
-    private func previewText(_ line: WorkspacesListRules.Preview) -> Text {
-        var out = Text("")
+    private func previewText(_ line: WorkspacesListRules.Preview, needsYou: Bool = false) -> Text {
+        var out = needsYou ? Text(WorkspacesListRules.needsYouPrefix).foregroundColor(Theme.warn) : Text("")
         if let title = line.title { out = Text(title + ": ").foregroundColor(Theme.text) }
         if line.working { return out + Text("working…").foregroundColor(Theme.brand) }
         return out + Text(line.text).foregroundColor(Theme.muted)
     }
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {
-        if result.isEmpty { Text("No match on this phone.").themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
-        if !result.rooms.isEmpty {
+        // Workspaces by the name shown here (the phone's own name for it, else the workspace's), ORCH-3434
+        let named = WorkspacesListRules.named(query, model.workspaceSummaries) { WorkspaceAlias.name(for: $0.workspace) }
+        let rooms = named + model.workspaceSummaries.filter { s in result.rooms.contains { $0.id == s.id } && !named.contains { $0.id == s.id } }
+        if result.isEmpty && rooms.isEmpty { Text("No match on this phone.").themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
+        if !rooms.isEmpty {
             Eyebrow(text: "Workspaces")
-            ForEach(result.rooms) { row in
-                if let summary = model.workspaceSummaries.first(where: { $0.id == row.id }) { workspaceRow(summary) }
-            }
+            ForEach(rooms) { summary in workspaceRow(summary, slim: WorkspacesListRules.isMany(model.workspaceSummaries.count)) }
         }
         if !result.chats.isEmpty {
             Eyebrow(text: "Topics")
@@ -280,10 +329,49 @@ enum ChatsRowRules {
     }
 }
 
+/// The filters above a long Workspaces list (ORCH-3434 pick B, owner 8 Dec): one list by time, narrowed with one tap.
+enum WorkspaceFilter: String, CaseIterable, Identifiable {
+    case all, needsYou = "needs", unread
+    var id: String { rawValue }
+    var title: String {
+        switch self { case .all: "All"; case .needsYou: "Needs your OK"; case .unread: "Unread" }
+    }
+}
+
 /// The Workspaces list (draft A, owner 29 Nov): one row per workspace, newest activity first; the chats sit one tap
-/// further, under the workspace. No filters, no Review rows, no ticket list here.
+/// further, under the workspace. No Review rows, no ticket list here. From six workspaces on: slim rows and the
+/// filters All / Needs your OK / Unread (ORCH-3434 pick B, owner 8 Dec).
 enum WorkspacesListRules {
     struct Preview: Equatable { let title: String?; let text: String; let working: Bool }
+
+    /// More than this many workspaces: slim one-line rows (10 fit on a screen) and the filters (ORCH-3434 pick B).
+    /// With five or fewer the list looks as before.
+    static let manyFrom = 6
+    static func isMany(_ count: Int) -> Bool { count >= manyFrom }
+    static let searchPlaceholder = "Search workspaces, chats, messages"
+    static let needsYouPrefix = "Needs your OK: "
+
+    static func filtered(_ summaries: [WorkspaceSummary], _ filter: WorkspaceFilter) -> [WorkspaceSummary] {
+        switch filter {
+        case .all: summaries
+        case .needsYou: summaries.filter { $0.openQuestions > 0 }
+        case .unread: summaries.filter { $0.unread > 0 }
+        }
+    }
+    static func filterLabel(_ filter: WorkspaceFilter, count: Int) -> String { "\(filter.title) \(count)" }
+    static func emptyText(_ filter: WorkspaceFilter) -> String {
+        switch filter {
+        case .all: "No workspaces yet."
+        case .needsYou: "Nothing needs your OK."
+        case .unread: "Everything is read."
+        }
+    }
+    /// Search by the name the list shows (`name`), case and accent blind.
+    static func named(_ query: String, _ summaries: [WorkspaceSummary], name: (WorkspaceSummary) -> String) -> [WorkspaceSummary] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        return summaries.filter { name($0).range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+    }
 
     static func ordered(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] {
         summaries.enumerated().sorted { a, b in

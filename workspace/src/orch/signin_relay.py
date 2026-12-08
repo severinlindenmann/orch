@@ -290,7 +290,7 @@ def start(root: Path, origin: str) -> tuple[str, str]:
             retry=False,
         )
     except Refused as e:
-        raise _start_refusal(cfg, e) from None
+        raise _start_refusal(cfg, e, clean) from None
     url = got.get("url") if isinstance(got, dict) else None
     iss = origin_of(url)
     if (
@@ -322,7 +322,7 @@ def _fresh(f: dict, now: int) -> bool:
     return isinstance(f.get("created"), int) and 0 <= now - f["created"] < FLOW_LIFE
 
 
-def _start_refusal(cfg: dict, e: Refused) -> Refused:
+def _start_refusal(cfg: dict, e: Refused, origin: str = "") -> Refused:
     host = net.shown_host(cfg["url"])
     st = getattr(e, "status", None)
     if st is None or st >= 500:
@@ -333,9 +333,10 @@ def _start_refusal(cfg: dict, e: Refused) -> Refused:
     if st == 429:
         return Refused("Too many sign-in attempts were started. Wait a minute, then try again.")
     if st == 409:
+        where = f" to {origin}" if origin else ""
         return Refused(
-            f"{host} does not send people back to this address. Ask your relay admin to set this dashboard's"
-            " address on the relay admin page."
+            f"{host} does not send people back to this address. Ask your relay admin to open Workspaces"
+            f" on the relay admin page, choose this workspace and set its Dashboard address{where}."
         )
     return Refused(str(e))
 

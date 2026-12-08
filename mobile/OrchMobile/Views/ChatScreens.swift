@@ -251,24 +251,25 @@ struct ConversationView: View {
                     // The toolbar slot has a fixed height: two title lines fit up to AX2, larger sizes would clip.
                     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 }
-                if isGeneral && historyDay == nil {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { historyShown = true } label: {
-                            headerIcon("clock")
-                        }.buttonStyle(.plain).accessibilityLabel("Earlier").accessibilityIdentifier("chat-history")
-                    }.chatCircleBackground()
-                }
+                // ORCH-3434 pick A (8 Dec): Earlier, bell and info in one tight group, 44 pt apart (one toolbar item, no gaps).
                 if historyDay == nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    HeaderMuteButton(name: workspaceName, muted: model.workspace(resolved.workspace)?.isMuted(now: now) ?? false) { mute in
-                        Task { await model.setMute(resolved.workspace, mute) }
-                    }
-                }.chatCircleBackground()
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
-                        headerIcon("info.circle")
-                    }.buttonStyle(.plain).accessibilityLabel(isGeneral ? "Chat info" : "Topic info").accessibilityIdentifier("chat-info")
-                }.chatCircleBackground()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        HStack(spacing: HeaderGroup.spacing) {
+                            if isGeneral {
+                                Button { historyShown = true } label: {
+                                    headerIcon("clock")
+                                }.buttonStyle(.plain).accessibilityLabel("Earlier").accessibilityIdentifier("chat-history")
+                            }
+                            HeaderMuteButton(name: workspaceName, muted: model.workspace(resolved.workspace)?.isMuted(now: now) ?? false) { mute in
+                                Task { await model.setMute(resolved.workspace, mute) }
+                            }
+                            NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
+                                headerIcon("info.circle")
+                            }.buttonStyle(.plain).accessibilityLabel(isGeneral ? "Chat info" : "Topic info").accessibilityIdentifier("chat-info")
+                        }
+                        // Keep each button its own element (otherwise the group reads as one 132 pt element named "chat-history").
+                        .accessibilityElement(children: .contain)
+                    }.chatCircleBackground()
                 }
             }
             .navigationBarTitleDisplayMode(.inline).toolbarColorScheme(.dark, for: .navigationBar)
@@ -285,6 +286,7 @@ struct ConversationView: View {
                         }.buttonStyle(WideButtonStyle(color: Theme.brand))
                     } else {
                     if working(items, now: now) { StatusLine(isGeneral ? "\(workspaceName) is thinking…" : "\(workspaceName) is working…") }
+                    TapProblemLine().padding(.horizontal, 16)
                     let reviewQuestion = resolved.ticket.flatMap { ticketId in
                         ReviewRules.reviewQuestion(ticket: ticket, workspaceId: resolved.workspace, ticketId: ticketId, questions: model.questions, answers: model.answers)
                     }
@@ -795,6 +797,14 @@ struct HeaderMuteButton: View {
                 Button("Cancel", role: .cancel) {}
             }
     }
+}
+
+/// The header actions of a chat or workspace (ORCH-3434 pick A): one group, each 44 pt wide, no gap between them.
+enum HeaderGroup {
+    static let spacing: CGFloat = 0
+    static let buttonSize: CGFloat = 44
+    /// Centre to centre of two neighbours (the owner's pick: 44 pt, the smallest size a finger hits well).
+    static var pitch: CGFloat { buttonSize + spacing }
 }
 
 // iOS 26 otherwise joins adjacent toolbar actions in one glass pill.

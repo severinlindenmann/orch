@@ -745,6 +745,17 @@ async fn admin_kit_served() {
     let css = r.text().await.unwrap();
     assert!(css.contains("--brand:var(--chart-4)"), "violet accent");
     assert!(css.contains("--chart-4:"), "master tokens are served first");
+    // ORCH-3439: the master widgets sheet for the Workspaces table, served as is
+    let r = t
+        .http
+        .get(format!("{}/admin/widgets.css", t.admin))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "text/css; charset=utf-8");
+    let css = r.text().await.unwrap();
+    assert!(css.contains(".list-tools") && css.contains(":where(.blk-table)"));
 }
 
 #[test]

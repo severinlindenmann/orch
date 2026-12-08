@@ -12,6 +12,7 @@ from pathlib import Path
 from orch import (
     chat,
     history,
+    inbox_chat,
     inbox_daily,
     inbox_place,
     inbox_points,
@@ -77,6 +78,14 @@ def add_parsers(sub, common) -> None:
     x = s.add_parser("put", parents=[common], help="put an item from orch chat sorted on a ticket")
     x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
     x.add_argument("ticket", help="the ticket's key or id")
+    x = s.add_parser(
+        "move", parents=[common], help="move an item that came in to another ticket (Undo: move it back)"
+    )
+    x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
+    x.add_argument("to", help="a ticket's key or id, chat (keep it in Chat) or new (a new ticket)")
+    x.add_argument(
+        "--title", default="", help="with new: the new ticket's title (default: the item's summary)"
+    )
     x = s.add_parser(
         "points", parents=[common], help="split a call transcript into points, each to its ticket"
     )
@@ -147,6 +156,18 @@ def dispatch(args, root: Path) -> bool:
             root, args.id, tickets.resolve_cli(root, args.ticket, json_output=args.json), how=how, by=who
         )
         _out(args, r, inbox_place.text(r))
+    elif args.sub == "move":
+        # ORCH-3060: Move and Undo under an item in Chat, and the answers of its "Where does this go?" card
+        who = tickets.acting_by(args)
+        to = (
+            args.to
+            if args.to in ("chat", "new")
+            else tickets.resolve_cli(root, args.to, json_output=args.json)
+        )
+        if args.title and args.to != "new":
+            raise Refused("--title goes with new.")
+        r = inbox_chat.move(root, args.id, to, by=who, title=args.title)
+        _out(args, r, inbox_chat.text(r))
     elif args.sub == "points":
         # ORCH-3062: any tool hands a call in; suggest only unless a person put "call" in workflow.sort_on
         try:

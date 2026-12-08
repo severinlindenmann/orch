@@ -1,3 +1,12 @@
+# 8 Dec the owner's phone picks (ORCH-3434 part 2)
+- Answer card (pick A): on the tap the card reads "Answered <time>" with the chosen answer and "Sending in N s · Undo"; it is sent when the 5 s end, or at once when the app leaves the screen (a permission keeps its window: Face ID needs the app on screen). Then Sending… → Sent → Accepted. A refused answer opens the card again with its options and "Not sent · Try again"; choosing another option drops the refused one. The review bar's Accept and Make topic work the same way.
+- Haptics, actions only: light for an answer and Undo, firmer for Send, Archive and start recording, a tick for the bell, switches and filters, a warning for Discard and Delete, an error for Not sent. Nothing when a row, chat or sheet opens, and nothing when the server answers.
+- Top bar (pick A): bell, info and + of a workspace (and Earlier, bell, info of a chat) sit in one tight group, 44 pt apart.
+- Send: the field is empty and free on the tap; the bubble carries the marks (clock, Sent, Delivered) and a refused one says "Not sent" with Retry. A voice memo shows its bubble at once with "Writing it down…", the words fill in, then it is sent.
+- Bell, settings switches and menus change on the tap; only when the server says no (or cannot be reached) they go back and one line says so with "Try again".
+- Workspaces list (pick B), from six workspaces on: slim one-line rows (40 pt badges), "Needs your OK: " in amber on rows that wait, filters "All n · Needs your OK n · Unread n" above one list by time, an empty filter says so with "Show all". The search field reads "Search workspaces, chats, messages" and also finds a workspace by the name this phone gives it. Five or fewer: as before.
+- Pictures: the decision page drafts (answer-after-a, haptic-after, topbar-after-a, send-after, taps-after, list-after-b).
+
 # 7 Dec Discard on the question card (ORCH-3336)
 - `phone/`: an open question card of a ticket has a muted **Discard** under its buttons (the dashboard's word, docs/wording.md). It closes the question without an answer ("You discarded this question", with Undo); the workspace reads it as "Taken back: Discarded by the person" and tells the helper. Not on permissions, ticket proposals, review cards or a Finished card.
 
@@ -115,3 +124,15 @@ Setup and Add workspace no longer send a recipient to orch on their own computer
 ## 25 Nov voice play button says its next action (ORCH-2064)
 
 The play button on a sent voice memo and on a spoken reply is named for what a tap does and matches its symbol: “Play voice message, 0:18” or “Pause voice message, 0:18”, the length kept in every state. The state (Playing, Paused, Listened, Loading) is a separate value that changes only with the state, never with the time. Starting another message resets the earlier one to Play. The position slider is named “Voice message position”, as in the app. Unavailable audio keeps “Audio not available, try again”.
+
+## 8 Dec answers show at once (ORCH-3434)
+
+A tapped answer shows at once and is checked with the relay in the back. The card says where it is: the undo row
+first, then "Sending…", "✓ Sent" when the relay has it and "✓✓ Accepted" once the workspace wrote in that chat
+again. Offline it reads "Waiting to send"; refused it reads "Not sent" with Retry and Discard (Discard brings the
+choices back). Taps give a light haptic, Sent a success haptic, Not sent a warning. The mockup's answered line shows
+"· Sent".
+
+## 8 Dec chat media and helper text (ORCH-3434, accepted on the decision page)
+
+The app now draws what `phone/` already shows: pictures of one message in a grid (1 large, 2 side by side, 3 as one over two, 4 as two by two, "+N" on the fourth from 5 on); a tap opens a full-screen viewer that swipes through all of them ("2 of 6", Share, Close). File cards say what a file is before the tap: the extension in the tile (PY, PDF, ZIP) and "Code · 4 KB · opens in the app" / "PDF · 1.8 MB"; a tap loads with a bar ("38 MB · Downloading 40%", a second tap stops) and opens it. Code and text files open as text in the app. New, drawn in the decision-page drafts (`media-after`, `files-after`, `text-after`) and not in `phone/` yet: a video plays in the chat (poster with play and its length, a ring while it loads) and can be sent from Photos or filmed with the camera; a picture or file that is uploading shows a ring with its percent, a tap on the ring stops it and the message is not sent; a voice note or audio file from the workspace plays like your own recordings; every helper message is formatted like the workspace chat (bold, lists, code) and a bare web address is a link.

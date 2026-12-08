@@ -156,3 +156,19 @@ def test_approve_runs_the_cli_s_own_approve_with_the_hash_shown():
     ):
         with pytest.raises(BadRequest):
             build_argv("checks.approve", bad)
+
+
+def test_whether_a_login_ever_worked_reaches_the_page_only_as_true_or_false(ws):
+    """ORCH-3402: the page says "Not signed in yet" for a login that never worked; only a real true/false passes."""
+    health.save(
+        ws,
+        [
+            {**ROW, "state": "renew", "worked": False},
+            {**ROW, "name": "b", "state": "renew", "worked": True},
+            {**ROW, "name": "c", "state": "renew", "worked": "no"},
+            {**ROW, "name": "d", "state": "renew"},
+        ],
+    )
+    rows = load_logins(ws)["items"]
+    assert [r.get("worked") for r in rows] == [False, True, None, None]
+    assert "worked" not in rows[2] and "worked" not in rows[3]

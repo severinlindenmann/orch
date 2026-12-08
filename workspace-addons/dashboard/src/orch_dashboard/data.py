@@ -2386,6 +2386,9 @@ def load_logins(root: Path) -> dict | None:
         # the renew step (ORCH-46) adds these two: orch can start the tool's own sign-in / the key's name to replace
         if r.get("renew") is True:
             row["renew"] = True
+        # ORCH-3402: whether a login ever passed its check here (false: "Not signed in yet", never "stopped working")
+        if isinstance(r.get("worked"), bool):
+            row["worked"] = r["worked"]
         if isinstance(r.get("key"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", r["key"]):
             row["key"] = r["key"]
         # ORCH-48: what the person does to renew when orch cannot start the sign-in (plain text, one line)

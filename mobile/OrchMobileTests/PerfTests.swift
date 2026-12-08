@@ -3,6 +3,14 @@ import XCTest
 
 /// Tap-lag measurements (phone-perf, owner point C). Each measurement prints one line "PERF <name> <ms>" (best of 5);
 /// nothing asserts a timing (CI machines vary). The only assertions are the rebuild-count invariants of the derived-data cache.
+/// Workspaces x chats x messages of one run; `base` is the original 6 x 25 x 600, `many` the ORCH-3434 fixture
+/// (30 workspaces with 200 chats each).
+struct PerfScale: Sendable {
+    var workspaces: Int, topics: Int, messages: Int, questions: Int
+    static let base = PerfScale(workspaces: 6, topics: 25, messages: 600, questions: 20)
+    static let many = PerfScale(workspaces: 30, topics: 200, messages: 12_000, questions: 60)
+}
+
 @MainActor
 final class PerfTests: XCTestCase {
     private struct Page<T: Encodable>: Encodable { let items: [T]; let next: String? }
@@ -14,51 +22,65 @@ final class PerfTests: XCTestCase {
         return ISO8601DateFormatter().string(from: d)
     }
 
-    private func synthetic() -> (workspaces: [Workspace], messages: [PhoneMessage], questions: [Question]) {
-        let ws = (0..<Self.workspaceCount).map {
+    private func synthetic(_ scale: PerfScale = .base) -> (workspaces: [Workspace], messages: [PhoneMessage], questions: [Question], updates: [TicketUpdate]) {
+        let ws = (0..<scale.workspaces).map {
             Workspace(id: "ws_perf\($0)", name: "Perf workspace \($0)", description: nil, tags: [], online: true, lastSeen: iso(0), openQuestions: 3)
         }
         var msgs: [PhoneMessage] = []
-        for n in 0..<Self.messageCount {
-            let w = ws[n % ws.count], ticket = "t_\(w.id)_\((n / ws.count) % Self.topicsPerWorkspace)"
+        for n in 0..<scale.messages {
+            let w = ws[n % ws.count], ticket = "t_\(w.id)_\((n / ws.count) % scale.topics)"
             let fromPhone = n % 5 == 0
             let body = TextBody(text: "Message \(n) about the quarterly numbers and the board deck", clientId: fromPhone ? "c\(n)" : nil)
             msgs.append(PhoneMessage(message: TextMessage(id: "m_perf\(n)", from: fromPhone ? "ph_perf01" : w.id, to: fromPhone ? w.id : "ph_perf01",
                                                           type: "text", createdAt: iso(n), ticket: ticket, body: body, key: "PF-\(n % 90)"),
                                      workspaceName: w.name, deliveredAt: fromPhone ? iso(n) : nil, clientId: fromPhone ? "c\(n)" : nil))
         }
-        let qs = (0..<Self.questionCount).map { i -> Question in
+        let qs = (0..<scale.questions).map { i -> Question in
             let w = ws[i % ws.count]
             return Question(message: QuestionMessage(schema: "orch.msg/1", id: "m_perfq\(i)", from: w.id, to: "phones", type: "question",
-                                                     createdAt: iso(Self.messageCount + i), ticket: "t_\(w.id)_\(i % Self.topicsPerWorkspace)",
+                                                     createdAt: iso(scale.messages + i), ticket: "t_\(w.id)_\(i % scale.topics)",
                                                      body: QuestionBody(questionId: "q\(i)", title: "Question \(i)", text: "Which one?",
                                                                         options: ["A", "B"], recommended: "A"), key: "PF-\(i)"),
                             workspaceName: w.name)
         }
-        return (ws, msgs, qs)
+        // A chat row per ticket needs a ticket update from its workspace (the `base` run keeps its original none).
+        let ups: [TicketUpdate] = scale.messages < 1000 ? [] : ws.flatMap { w in
+            (0..<scale.topics).map { t in
+                TicketUpdate(id: "u_\(w.id)_\(t)", workspace: w.id, workspaceName: w.name, ticket: "t_\(w.id)_\(t)", kind: t % 3 == 0 ? "working" : "result",
+                             title: "Topic \(t) of \(w.name)", text: "Update \(t)", replyTo: nil, at: iso(t), key: "PF-\(t)")
+            }
+        }
+        return (ws, msgs, qs, ups)
     }
 
-    private func loadedModel() async -> AppModel {
+    private func loadedModel(_ scale: PerfScale = .base) async -> AppModel {
         let c = Credentials(relay: URL(string: "https://relay.test")!, phoneId: "ph_perf01", token: "orn_perf", phoneName: "Test")
         Keychain.save(c)
-        let s = synthetic()
+        let s = synthetic(scale)
         let enc = JSONCoding.encoder
         let wsJSON = try! enc.encode(Page(items: s.workspaces, next: nil))
         let qJSON = try! enc.encode(Page(items: s.questions, next: nil))
         let emptyJSON = Data(#"{"items":[]}"#.utf8)
+        let upJSON = try! enc.encode(Page(items: s.updates, next: nil))
         let box = MessageBox(s.messages.sorted { $0.message.createdAt > $1.message.createdAt })
         StubProtocol.handler = { req in
             switch req.url?.path {
             case "/v1/phone/workspaces": return (200, wsJSON)
             case "/v1/phone/questions": return (200, qJSON)
-            case "/v1/phone/messages": return (200, box.json)
+            case "/v1/phone/messages": return (200, box.page(for: req))   // honours `limit` like the relay (the app polls 100)
+            case "/v1/phone/updates": return (200, upJSON)
             case "/v1/phone/settings": return (200, try! enc.encode(PhoneSettings()))
+            case "/v1/phone/answer": return (200, Data(#"{"id":"m_answer0001"}"#.utf8))
             default: return (200, emptyJSON)
             }
         }
         UserDefaults.standard.set(false, forKey: AppModel.signedOnlyKey)   // the sample rows carry no envelope (ORCH-2764)
-        let m = AppModel(useMock: false, session: StubProtocol.session())
-        m.pageSize = 1000
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("perf-model-\(UUID().uuidString)")
+        stateDirs.append(dir)   // own outbox and snapshot: nothing leaks from one test into the next
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let m = AppModel(useMock: false, session: StubProtocol.session(), outboxDirectory: dir,
+                         speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
+        m.pageSize = max(1000, scale.messages)
         await m.refresh()
         currentBox = box
         return m
@@ -67,11 +89,22 @@ final class PerfTests: XCTestCase {
         var items: [PhoneMessage] { didSet { json = try! JSONCoding.encoder.encode(Page(items: items, next: nil)) } }
         private(set) var json: Data
         init(_ i: [PhoneMessage]) { items = i; json = try! JSONCoding.encoder.encode(Page(items: i, next: nil)) }
+        /// Runs on the URL loading thread: no closure of the main-actor test may run here (Swift 6 traps).
+        func page(for req: URLRequest) -> Data {
+            let query = req.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+            var limit: Int?
+            for q in query where q.name == "limit" { limit = q.value.flatMap(Int.init) }
+            guard let limit, limit < items.count else { return json }
+            return try! JSONCoding.encoder.encode(Page(items: Array(items.prefix(limit)), next: "c\(limit)"))
+        }
     }
     private var currentBox: MessageBox?
+    private var stateDirs: [URL] = []
 
     override func tearDown() async throws {
-        Keychain.delete(); StubProtocol.handler = nil
+        Keychain.delete(); StubProtocol.handler = nil; StubProtocol.latency = 0
+        for d in stateDirs { try? FileManager.default.removeItem(at: d) }
+        stateDirs = []
         UserDefaults.standard.removeObject(forKey: AppModel.signedOnlyKey)
     }
 
@@ -222,5 +255,113 @@ final class PerfTests: XCTestCase {
         m.markRead(.general(workspace: "ws_perf0"))
         _ = m.workspaceSummaries; _ = m.workspaceSummaries
         XCTAssertLessThanOrEqual(m.derivedRebuilds, base + 2, "a read-state change is one more rebuild at most")
+    }
+
+    /// ORCH-3434: only a workspace whose inputs changed is rebuilt, and the list always equals a full rebuild.
+    func testSummariesRebuildOnlyTheChangedWorkspace() async throws {
+        let m = await loadedModel()
+        XCTAssertEqual(m.workspaceSummaries, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
+        // a read mark in one workspace
+        let before = m.readState
+        m.markRead(.topic(workspace: "ws_perf1", ticket: "t_ws_perf1_1"))
+        XCTAssertEqual(m.workspaceSummaries, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
+        if m.readState != before { XCTAssertEqual(m.lastSummaryBuilds, 1, "a read mark rebuilds only its own workspace") }
+        // a new message in another
+        currentBox!.items.insert(PhoneMessage(message: TextMessage(id: "m_inc", from: "ws_perf2", to: "ph_perf01", type: "text", createdAt: iso(40_000),
+                                                                   ticket: "t_ws_perf2_2", body: TextBody(text: "Fresh")), workspaceName: "Perf workspace 2"), at: 0)
+        await m.reloadMessages()
+        let after = m.workspaceSummaries
+        XCTAssertEqual(m.lastSummaryBuilds, 1)
+        XCTAssertEqual(after, ConversationBuilder.summaries(m.conversationInputs, read: m.readState))
+        XCTAssertEqual(after.first?.id, "ws_perf2", "newest activity first, as before")
+        XCTAssertEqual(after.first?.lastAt, iso(40_000))
+    }
+
+    func testChatKeysNameTheirWorkspace() {
+        let k = WorkspaceSummaryKey.workspace(ofChatKey:)
+        XCTAssertEqual(k(ReadState.key(.general(workspace: "ws_a1"))), "ws_a1")
+        XCTAssertEqual(k(ReadState.key(.topic(workspace: "ws_a1", ticket: "t_9"))), "ws_a1")
+        XCTAssertEqual(k(ReadState.key(.starting(workspace: "ws_a1", id: "c|x"))), "ws_a1")
+        XCTAssertEqual(k("seq:" + ReadState.key(.general(workspace: "ws_a1"))), "ws_a1")
+        XCTAssertEqual(k(ReadState.workspaceKey("ws_a1")), "ws_a1")
+        XCTAssertNil(k("nonsense"))
+    }
+
+    private func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
+
+    /// ORCH-3434: 30 workspaces x 200 chats (6 000 ticket updates, 12 000 messages, 60 questions). Prints
+    /// "PERF many_<name> <ms>" per step; CI logs give the numbers before and after. Asserts only behaviour.
+    func testManyWorkspaces() async throws {
+        let m = await loadedModel(.many)
+        XCTAssertEqual(m.workspaces.count, 30)
+        XCTAssertEqual(m.messages.count, PerfScale.many.messages)
+        let summaries = m.workspaceSummaries
+        XCTAssertEqual(summaries.count, 30)
+        XCTAssertGreaterThanOrEqual(summaries.map(\.topics.count).max() ?? 0, 200)
+        m.pageSize = 100   // the app's poll page from here on
+
+        timed("many_a_chats_list_body_reads", { chatsListBody(m) })
+        timed("many_a2_chats_list_order") { _ = WorkspacesListRules.ordered(m.workspaceSummaries) }
+        let busiest = summaries.max { $0.topics.count < $1.topics.count }!
+        timed("many_b_open_workspace_body") {   // what one WorkspaceView body computes
+            let parts = m.split(busiest)
+            _ = WorkspaceChatsRules.ordered(parts.topics)
+            _ = GroupRoomRules.rows(m.groups).filter { $0.key.host == busiest.id }
+            _ = WorkspaceChatsRules.questionsWithoutRow(m.questions, answers: m.answers, workspace: busiest.id,
+                                                        rows: Set(busiest.topics.compactMap { $0.id.ticket }))
+        }
+        let topic = busiest.topics.max { $0.lastAt ?? "" < $1.lastAt ?? "" }!.id
+        timed("many_c_open_topic_resolve_items_split") {
+            let id = m.resolve(topic)
+            _ = ChatDay.split(m.conversationItems(id), today: ChatDay.key(for: Date()))
+        }
+
+        // d) what one change costs: every derived value cold, piece by piece (any new message or answer does this)
+        var cold: [String: Double] = [:]
+        for _ in 0..<3 {
+            m.dropSummaryMemoForTests()
+            for (name, read) in [("tickets", { _ = m.tickets }), ("chat_data", { _ = m.chatData }), ("inputs", { _ = m.conversationInputs }),
+                                 ("summaries", { _ = m.workspaceSummaries }), ("archived", { _ = m.archivedCount })] as [(String, () -> Void)] {
+                let d = ms(ContinuousClock().measure(read))
+                cold[name] = min(cold[name] ?? .infinity, d)
+            }
+        }
+        for (name, v) in cold.sorted(by: { $0.key < $1.key }) { print(String(format: "PERF many_d_cold_%@ %.2f", name, v)) }
+        _ = m.workspaceSummaries
+        timed("many_d2_summaries_after_a_change_elsewhere") { m.invalidateDerivedForTests(); _ = m.workspaceSummaries }
+        XCTAssertEqual(m.lastSummaryBuilds, 0, "nothing of a workspace changed: no workspace rebuilt")
+
+        // e) one new message on a poll of 100: the merge, then what the list reads again
+        let box = currentBox!
+        var merge = Double.infinity, reads = Double.infinity
+        for n in 0..<3 {
+            box.items.insert(PhoneMessage(message: TextMessage(id: "m_many\(n)", from: "ws_perf0", to: "ph_perf01", type: "text", createdAt: iso(50_000 + n),
+                                                               ticket: "t_ws_perf0_0", body: TextBody(text: "New \(n)")), workspaceName: "Perf workspace 0"), at: 0)
+            let t0 = ContinuousClock.now
+            await m.reloadMessages()
+            let t1 = ContinuousClock.now
+            chatsListBody(m)
+            merge = min(merge, ms(t1 - t0)); reads = min(reads, ms(ContinuousClock.now - t1))
+        }
+        XCTAssertEqual(m.lastSummaryBuilds, 1, "one new message: one workspace rebuilt")
+        XCTAssertEqual(m.workspaceSummaries, ConversationBuilder.summaries(m.conversationInputs, read: m.readState),
+                       "the reused rows equal a full rebuild")
+        print(String(format: "PERF many_e_poll_merge %.2f", merge))
+        print(String(format: "PERF many_e_reads_after_new_message %.2f", reads))
+        let tq = ContinuousClock.now
+        await m.refresh(retry: false, quiet: true)
+        print(String(format: "PERF many_e3_quiet_refresh %.2f", ms(ContinuousClock.now - tq)))
+
+        // f) the answer path with 20 ms per request (a phone network): from the end of the undo window to "Sent",
+        // and with the check in the back that used to run before "Sent" showed.
+        StubProtocol.latency = 0.02
+        let q = try XCTUnwrap(m.questions.first)
+        let t0 = ContinuousClock.now
+        await m.answer(q, with: "A")
+        print(String(format: "PERF many_f_answer_until_sent %.2f", ms(ContinuousClock.now - t0)))
+        XCTAssertEqual(m.answers[q.id], "A", "the relay's receipt marks it answered")
+        XCTAssertEqual(m.answerStatus(q), .sent)
+        await m.reconcileTask?.value
+        print(String(format: "PERF many_f2_answer_plus_background_check %.2f", ms(ContinuousClock.now - t0)))
     }
 }

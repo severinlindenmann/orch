@@ -33,6 +33,10 @@ final class AppModel {
     #if DEBUG
     /// How often the workspace summaries (the expensive derived value) were rebuilt (tests: 4 reads without a change = 1 rebuild).
     var derivedRebuilds: Int { derivedCache.rebuilds }
+    /// Perf tests: drop every derived value, as any change of an input does.
+    func invalidateDerivedForTests() { revision &+= 1 }
+    /// Perf tests: forget the per-workspace summaries too, so the next read is a full rebuild.
+    func dropSummaryMemoForTests() { summaryMemo = [:]; revision &+= 1 }
     #endif
     private(set) var workspaces: [Workspace] = [] { didSet { revision &+= 1; rebuildGroups() } }
     private(set) var questions: [Question] = [] { didSet { revision &+= 1 } }
@@ -65,6 +69,13 @@ final class AppModel {
     private(set) var noticeTick = 0
     private(set) var sendTick = 0
     private(set) var errorTick = 0
+    /// Haptics (ORCH-3434, owner pick 8 Dec: actions only), played by RootView at the touch, never after the server answered.
+    /// Only "Not sent" comes later, as it is the server's no. Opening a row stays silent.
+    private(set) var hapticTicks: [Haptic: Int] = [:]
+    func haptic(_ kind: Haptic) { hapticTicks[kind, default: 0] &+= 1 }
+    func hapticCount(_ kind: Haptic) -> Int { hapticTicks[kind, default: 0] }
+    /// The lists are checked in the back after an answer; the card never waits for it (one at a time).
+    @ObservationIgnored var reconcileTask: Task<Void, Never>?
     var message: String?            // plain error / info line
     /// Transport health, separate from `message`: only a network failure marks the link down; a failed action does not.
     private(set) var transportDown = false
@@ -396,6 +407,7 @@ final class AppModel {
         var ticketsByKey: [String: Ticket]?
         var summaries: [WorkspaceSummary]?
         var rooms: [RoomRow]?
+        var archivedCount: Int?
         var items: [ConversationID: [ConvItem]] = [:]
         var resolved: [ConversationID: ConversationID] = [:]
     }
@@ -453,21 +465,54 @@ final class AppModel {
 
     // MARK: Answer with undo
 
-    /// Tap = start the undo window; the answer is sent when it ends.
+    /// Tap = the card shows Answered at once (owner pick A, 8 Dec) and the undo window starts; the answer is sent when it
+    /// ends, or at once when the app leaves the screen (`sendChosenAnswersNow`). A refused one reopens the card: choosing
+    /// again drops the refused copy first.
     func chooseAnswer(_ q: Question, _ option: String, discard: Bool = false) {
-        guard answers[q.id] == nil, pendingAnswers[q.id] == nil else { return }
-        pendingAnswers[q.id] = option; pendingAnswerAt[q.id] = Date()
-        undoTimers[q.id] = Task { [undoDelay] in
+        guard answers[q.id] == nil, pendingAnswers[q.id] == nil, !sendingAnswers.contains(q.id) else { return }
+        if let refused = outbox.items.first(where: { $0.kind == .answer && $0.questionMessageId == q.id && $0.failure != nil }) {
+            outbox.discard(refused.clientId)
+        }
+        guard queuedAnswers[q.id] == nil else { return }   // still on its way: one answer per question
+        pendingAnswers[q.id] = option; pendingAnswerAt[q.id] = Date(); chosenAnswers[q.id] = (q, discard); haptic(.light)
+        undoTimers[q.id] = Task { [weak self, undoDelay] in
             try? await Task.sleep(for: undoDelay)
             guard !Task.isCancelled else { return }
-            sendingAnswers.insert(q.id)
-            await answer(q, with: option, discard: discard)
-            sendingAnswers.remove(q.id); pendingAnswers[q.id] = nil; pendingAnswerAt[q.id] = nil; undoTimers[q.id] = nil
+            await self?.sendChosenAnswer(q.id)
         }
     }
     func undoAnswer(_ q: Question) {
-        guard !sendingAnswers.contains(q.id) else { return }
+        guard !sendingAnswers.contains(q.id), pendingAnswers[q.id] != nil else { return }
         undoTimers[q.id]?.cancel(); undoTimers[q.id] = nil; pendingAnswers[q.id] = nil; pendingAnswerAt[q.id] = nil
+        chosenAnswers[q.id] = nil
+        haptic(.light)
+    }
+    /// The question and Discard flag of each answer in its undo window.
+    @ObservationIgnored private var chosenAnswers: [String: (question: Question, discard: Bool)] = [:]
+    /// Ends the undo window of one answer and sends it (a second call for the same answer does nothing).
+    func sendChosenAnswer(_ qid: String) async {
+        guard let chosen = chosenAnswers.removeValue(forKey: qid), let option = pendingAnswers[qid] else { return }
+        sendingAnswers.insert(qid)
+        await answer(chosen.question, with: option, discard: chosen.discard)
+        sendingAnswers.remove(qid); pendingAnswers[qid] = nil; pendingAnswerAt[qid] = nil; undoTimers[qid] = nil
+    }
+    /// The app leaves the screen: answers in their undo window go now (owner pick A: "leaving the app sends at once"),
+    /// inside a background task so iOS lets the request finish. A permission (Allow) keeps its window: it needs Face ID,
+    /// which cannot show while the app is away; it goes when the person is back.
+    func sendChosenAnswersNow() {
+        let due = chosenAnswers.filter { !$0.value.question.isAllow }.map(\.key)
+        guard !due.isEmpty else { return }
+        #if canImport(UIKit)
+        let holder = BackgroundTaskHolder()
+        holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-answer") { MainActor.assumeIsolated { holder.end() } }
+        #endif
+        for qid in due { undoTimers[qid]?.cancel() }
+        Task { [weak self] in
+            for qid in due { await self?.sendChosenAnswer(qid) }
+            #if canImport(UIKit)
+            holder.end()
+            #endif
+        }
     }
     /// The "Got it" line the workspace sent for a text of this phone.
     func ack(for messageId: String) -> TicketUpdate? { updates.first { $0.replyTo == messageId && $0.kind == "ack" } }
@@ -716,6 +761,7 @@ final class AppModel {
     /// envelope goes away at once, and the next refresh counts it as not shown.
     func setSignedOnly(_ on: Bool) {
         guard on != signedOnly else { return }
+        haptic(.tick)
         signedOnly = on
         defaults.set(on, forKey: AppModel.signedOnlyKey)
         if on {
@@ -847,7 +893,17 @@ final class AppModel {
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
         await handle(events)
-        if events.contains(where: { if case .answered = $0 { true } else { false } }) { await refresh() }
+        // ORCH-3434: the card shows Sent now; the lists are checked in the back (a full refresh took seconds with many workspaces)
+        if events.contains(where: { if case .answered = $0 { true } else { false } }) { reconcileSoon() }
+    }
+
+    /// One quiet refresh in the back after the relay took an answer; a second call while one runs adds nothing.
+    func reconcileSoon() {
+        guard reconcileTask == nil else { return }
+        reconcileTask = Task { [weak self] in
+            await self?.refresh(retry: false, quiet: true)
+            self?.reconcileTask = nil
+        }
     }
 
     // MARK: Review stack (P4)
@@ -890,9 +946,10 @@ final class AppModel {
         if events.contains(where: { if case .answered = $0 { true } else { false } }) { await refresh() }
     }
 
-    /// Answers waiting on this phone (question id -> option), shown as "sending" until the relay has them.
+    /// Answers waiting on this phone (question id -> option), shown as "sending" until the relay has them. A refused one
+    /// is not in here: its card is open again with "Not sent · Try again" (ORCH-3434).
     var queuedAnswers: [String: String] {
-        Dictionary(outbox.items.compactMap { i in i.kind == .answer && i.sentMessageId == nil ? i.questionMessageId.map { ($0, i.answer ?? "") } : nil }, uniquingKeysWith: { a, _ in a })
+        Dictionary(outbox.items.compactMap { i in i.kind == .answer && i.isWaiting ? i.questionMessageId.map { ($0, i.answer ?? "") } : nil }, uniquingKeysWith: { a, _ in a })
     }
 
     private func markAnsweredElsewhere(_ qid: String) {
@@ -925,7 +982,7 @@ final class AppModel {
             case .failed(let cid, let status, _):
                 // ORCH-1942: never the relay's own text; the bubble keeps the sentence after this goes.
                 let item = outbox.item(clientId: cid)
-                if item?.kind == .answer { message = NotSentNote.answer; announcement = NotSentNote.answer }
+                if item?.kind == .answer { message = NotSentNote.answer; announcement = NotSentNote.answer; haptic(.error) }
                 else {
                     message = NotSentNote.banner(workspace: item.flatMap { workspace($0.workspace) }.map { displayName($0.name) })
                     announcement = NotSentNote.spoken(NotSentNote.text(status: status))
@@ -1003,6 +1060,9 @@ final class AppModel {
     func flushOutbox() async {
         let me = credentials?.phoneId
         guard !outbox.items.isEmpty, credentials != nil || useMock else { return }
+        if outbox.items.contains(where: { $0.isWritingDown && !writingDown.contains($0.clientId) }) {
+            Task { [weak self] in await self?.writeDownWaitingVoices() }   // left from before a relaunch
+        }
         let events = await outbox.flush(using: client)
         guard credentials?.phoneId == me else { return }
         if events.contains(.offline) {
@@ -1026,7 +1086,35 @@ final class AppModel {
     /// The inputs sorted into conversations once per change (ORCH-3276): the list and every open chat read from it.
     private var preparedInputs: ConversationBuilder.Prepared { cached(\.prepared) { ConversationBuilder.prepare(conversationInputs) } }
     var workspaceSummaries: [WorkspaceSummary] {
-        cached(\.summaries) { derivedCache.rebuilds += 1; return ConversationBuilder.summaries(conversationInputs, read: readState, preparedInputs) }
+        cached(\.summaries) { derivedCache.rebuilds += 1; return incrementalSummaries() }
+    }
+    /// Per workspace: the inputs its summary was built from and the summary. Kept across changes (ORCH-3434): with 30
+    /// workspaces x 200 chats a full rebuild took over half a second on every new message.
+    @ObservationIgnored private var summaryMemo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
+    #if DEBUG
+    /// Workspaces rebuilt by the last list rebuild (tests).
+    @ObservationIgnored private(set) var lastSummaryBuilds = 0
+    #endif
+    private func incrementalSummaries() -> [WorkspaceSummary] {
+        let d = conversationInputs, read = readState
+        let keys = WorkspaceSummaryKey.all(d, read: read)
+        var memo: [String: (key: WorkspaceSummaryKey, summary: WorkspaceSummary)] = [:]
+        var built = 0
+        let out = d.workspaces.map { w -> WorkspaceSummary in
+            let key = keys[w.id] ?? WorkspaceSummaryKey(workspace: w)
+            if let old = summaryMemo[w.id], old.key == key {
+                let s = old.summary.at(w.presence(now: d.now))
+                memo[w.id] = (key, s); return s
+            }
+            built += 1
+            let s = ConversationBuilder.summary(of: w, d, read: read, preparedInputs)
+            memo[w.id] = (key, s); return s
+        }
+        summaryMemo = memo
+        #if DEBUG
+        lastSummaryBuilds = built
+        #endif
+        return ConversationBuilder.order(out)
     }
     func conversationItems(_ id: ConversationID) -> [ConvItem] {
         let r = resolve(id)
@@ -1047,17 +1135,19 @@ final class AppModel {
         return summary?.topics.first { $0.id == id }?.lastAt
     }
     private func change(_ edit: (inout ArchiveStore) -> Void) { var a = archive; edit(&a); archive = a; a.save() }
-    func archiveChat(_ id: ConversationID) { let at = lastAt(id); change { $0.archive(ReadState.key(id), lastAt: at) } }
+    func archiveChat(_ id: ConversationID) { haptic(.firm); let at = lastAt(id); change { $0.archive(ReadState.key(id), lastAt: at) } }
     func moveBack(_ id: ConversationID) { let at = lastAt(id); change { $0.moveBack(ReadState.key(id), lastAt: at) } }
     /// Delete = this phone's copy only; the ticket and the workspace are untouched.
     func deleteChat(_ id: ConversationID) {
         guard let last = conversationItems(id).map(\.at).max() else { return }
+        haptic(.warning)
         change { $0.erase(ReadState.key(id), upTo: last) }
     }
     func setAutoArchive(days: Int) { change { $0.autoDays = days } }
     /// What the list of one workspace shows, and what is archived.
     func split(_ summary: WorkspaceSummary) -> (topics: [TopicSummary], general: Bool, archived: [ArchivedChat]) { archive.split(summary) }
-    var archivedCount: Int { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } }
+    /// Read on every Chats list draw: built once per change (the archive and the minute are inputs of the cache too).
+    var archivedCount: Int { cached(\.archivedCount) { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } } }
 
     /// Opening a conversation (or a new message arriving in the open one) marks it read, but only what was seen:
     /// while scrolled up, new messages stay unread. Phone-local.
@@ -1088,21 +1178,59 @@ final class AppModel {
 
     // Settings, mute, remove, invitations
 
+    // ORCH-3434: the bell and the switches change on the tap and are sent behind; only when the server says no (or
+    // cannot be reached) the control goes back and one line says so with Try again (`tapProblem`).
     func updateSettings(_ patch: SettingsPatch) async {
         guard patch.isValid else { return }
-        do { settings = try await client.updateSettings(patch); message = nil } catch { handle(error) }
+        haptic(.tick)
+        let before = settings
+        settings = TapRules.applied(patch, to: settings)
+        do { settings = try await client.updateSettings(patch); message = nil; tapProblem = nil }
+        catch {
+            settings = before
+            tapFailed(error, TapRules.settingNotSaved) { [weak self] in await self?.updateSettings(patch) }
+        }
     }
     func muteAll(_ mute: Mute) async {
-        do { settings = try await client.muteAll(mute); message = nil } catch { handle(error) }
+        haptic(.tick)
+        let before = settings
+        settings.muteAllUntil = mute.wire
+        do { settings = try await client.muteAll(mute); message = nil; tapProblem = nil }
+        catch {
+            settings = before
+            tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.muteAll(mute) }
+        }
     }
     func setGroupMute(_ key: GroupKey, _ mute: Mute) async {
+        haptic(.tick)
+        let before = settings.groupMutes
+        settings.groupMutes = TapRules.groupMutes(settings.groupMutes ?? [], key: key, mute: mute)
         do {
             let result = try await client.setGroupMute(key, mute: mute)
             var groups = (settings.groupMutes ?? []).filter { $0.key != key }
             if MuteRules.isMuted(result.mutedUntil) { groups.append(result) }
             settings.groupMutes = groups
-            message = nil
-        } catch { handle(error) }
+            message = nil; tapProblem = nil
+        } catch {
+            settings.groupMutes = before
+            tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.setGroupMute(key, mute) }
+        }
+    }
+
+    /// A control that changed on the tap and went back (ORCH-3434): what to say, and the same change again.
+    struct TapProblem: Identifiable {
+        let id = UUID()
+        let text: String
+        let retry: @MainActor () async -> Void
+    }
+    private(set) var tapProblem: TapProblem?
+    func dismissTapProblem() { tapProblem = nil }
+    /// The server said no: the control is back, one line with Try again, the error haptic. A lost sign-in still signs out.
+    private func tapFailed(_ error: Error, _ text: String, retry: @escaping @MainActor () async -> Void) {
+        if case RelayError.unauthorized = error { handle(error); return }
+        if Self.isOffline(error) { transportDown = true }
+        tapProblem = TapProblem(text: text, retry: retry)
+        haptic(.error); errorTick += 1; announcement = text
     }
     func isMutedAll(now: Date = Date()) -> Bool { MuteRules.isMuted(settings.muteAllUntil, now: now) }
     func isGroupMuted(_ key: GroupKey, now: Date = Date()) -> Bool {
@@ -1113,11 +1241,21 @@ final class AppModel {
                           group: group, groups: settings.groupMutes ?? [], now: now)
     }
     func setMute(_ workspaceId: String, _ mute: Mute) async {
+        haptic(.tick)
+        let before = workspace(workspaceId)?.mutedUntil
+        setLocalMute(workspaceId, mute.wire)
         do {
             let w = try await client.setMute(workspace: workspaceId, mute: mute)
             if let i = workspaces.firstIndex(where: { $0.id == w.id }) { workspaces[i] = w }
-            message = nil
-        } catch { handle(error) }
+            message = nil; tapProblem = nil
+        } catch {
+            setLocalMute(workspaceId, before)
+            tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.setMute(workspaceId, mute) }
+        }
+    }
+    private func setLocalMute(_ workspaceId: String, _ until: String?) {
+        guard let i = workspaces.firstIndex(where: { $0.id == workspaceId }), workspaces[i].mutedUntil != until else { return }
+        workspaces[i].mutedUntil = until
     }
     /// Team chat step 2 (ORCH-1175): workspaces the person asked to add, per ticket chat, until the host lists them.
     /// When each was asked; an ask counts for `TeamChatRules.askWindow`, so a refused Add can be tried again.
@@ -1219,6 +1357,34 @@ final class AppModel {
         return VoiceTranscriber(relay: { audio, lang in try await c.transcribe(audio: audio, language: lang) })
     }
     func makeVoiceRecorder() -> VoiceRecorder { VoiceRecorder(mode: voiceMode == .live ? .live : .scripted) }
+    /// Voice in a chat (ORCH-3434): the bubble shows at once and the words fill in. The memo is queued with
+    /// `writing: true` (kept on the phone, not sent), written down in the back, then sent. A relaunch in between writes
+    /// it down again (`writeDownWaitingVoices`).
+    @discardableResult
+    func sendVoiceAtOnce(_ segment: VoiceSegment, replyTo: String?, to target: SendTarget) async throws -> OutboxItem {
+        let placeholder = DraftVoice(url: segment.url, duration: segment.duration, transcript: "", lang: settings.swissGerman ? "de-CH" : "en",
+                                     langSource: .setting, writing: true)
+        let item = try outbox.enqueue(MessageDraft(voice: placeholder, replyTo: replyTo), to: target)
+        _ = await outbox.waitUntilSaved(item.clientId)
+        Task { [weak self] in await self?.writeDown(item.clientId) }
+        return item
+    }
+    /// Voice memos being written down right now (so a second call does not start the same one twice).
+    @ObservationIgnored private var writingDown: Set<String> = []
+    /// Writes down one queued memo from its copy in the outbox, fills its words in and sends it.
+    func writeDown(_ clientId: String) async {
+        guard !writingDown.contains(clientId), let item = outbox.item(clientId: clientId), item.isWritingDown, let v = item.voice else { return }
+        writingDown.insert(clientId); defer { writingDown.remove(clientId) }
+        let url = outbox.fileURL(item, v.file)
+        let t = await voiceTranscriber().transcribe(file: url, swissGerman: settings.swissGerman, corrected: nil)
+        guard outbox.fillTranscript(clientId, transcript: t.text, lang: t.lang, langSource: t.langSource) else { return }   // discarded meanwhile
+        await flushOutbox()
+    }
+    /// After a relaunch: memos that were still being written down are written down again.
+    func writeDownWaitingVoices() async {
+        for id in outbox.items.filter({ $0.isWritingDown && !writingDown.contains($0.clientId) }).map(\.clientId) { await writeDown(id) }
+    }
+
     /// Record -> transcribe -> a draft ready for `send`. `corrected` = the language picked in the long-press menu.
     func voiceDraft(for segment: VoiceSegment, corrected: String? = nil) async -> DraftVoice {
         let t = await voiceTranscriber().transcribe(file: segment.url, swissGerman: settings.swissGerman, corrected: corrected)
@@ -1335,7 +1501,7 @@ final class AppModel {
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
-        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; sendingAnswers = []
+        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]

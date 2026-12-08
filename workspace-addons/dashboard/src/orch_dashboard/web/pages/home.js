@@ -540,15 +540,17 @@ function loginSoonRow(item) {
 }
 // W-017 (28 Nov): a sign-in or tool that stopped is one line with one button in Blocked now. A helper tool's own
 // sign-in shows only for the tool chosen in Settings (a workspace never hears about a tool it does not run); the line
-// never names a terminal: orch renews it where it can (Renew), else Sign in opens the tool's step in Settings.
+// never names a terminal: orch renews it where it can (Renew), else Sign in opens the tool's step in Settings. One that
+// never worked here says "<tool> is not signed in yet." with its sign-in step (ORCH-3402).
 const blockedLogins = stopped => stopped.filter(i => !i.helper || i.chosen);
 function loginStoppedRow(item) {
-  const key = 'login-stopped-' + item.name, n = item.stops.length, name = clean(window.DashHelpers.needName(item));
+  const key = 'login-stopped-' + item.name, n = item.stops.length;
   const noNew = item.chosen && item.state === 'renew';
-  const why = n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '';
+  const never = window.DashHelpers.needNever(item), fix = never ? window.DashHelpers.needFix(item) : '';
+  const why = [n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '', fix].filter(Boolean).join(' ');
   const own = snapshot || typeof renewButton !== 'function' ? null : renewButton(item, {key});
   const action = snapshot ? null : own || (item.state === 'renew' ? h('a', {className:'btn outline sm', href:'#settings/agent', 'data-key':key + '-sign-in'}, 'Sign in') : loginAction(item, key));
-  return blockedRow(key, 'login', h('strong', {}, 'The ' + name + window.DashHelpers.needStoppedWord(item) + '.'), why, action, {'data-login':'stopped'});
+  return blockedRow(key, 'login', h('strong', {}, clean(window.DashHelpers.needStoppedLine(item))), why, action, {'data-login':'stopped', 'data-never':never ? 'yes' : null});
 }
 // Tickets waiting in line for a helper, and why none starts now (ORCH-266: the computer looked busy and nothing said so).
 // One short line, never the list of waiting tickets (ORCH-1100: 112 links filled the screen; owner picked design B).
