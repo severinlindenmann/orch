@@ -98,6 +98,12 @@ def test_scss_interpolation_is_no_rule():
     text = ".icon-#{$name}:focus{outline:none}\n.session-dock-b:focus{outline:none}"
     assert not secretscan.find(text, None, strict=False, shape=True, style=True)
     assert secretscan.find(text + "\n$api-token: hunter2;", None, strict=False, shape=True, style=True)
+    for bad in (
+        ".x#{$token:hunter2}{color:red}",
+        ".x#{ ; } token:hunter2 .a{color:red}",
+        ".x#{\ntoken:hunter2\n.a{}",
+    ):
+        assert secretscan.find(bad, None, strict=False, shape=True, style=True), bad
 
 
 def test_selectors_only_in_the_first_window(proj):

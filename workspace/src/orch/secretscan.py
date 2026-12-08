@@ -225,6 +225,7 @@ STYLE_SUFFIXES = frozenset(".css .scss .less".split())
 # or SCSS/LESS variable with `:`, or a secret name standing first (not after `.`, `#`, `>`, `]`, ...) before
 # a `:`
 _DECL_IN_SELECTOR = re.compile(r":\s|(?:--|[$@])[\w-]+\s*+:")
+_INTERPOLATION = re.compile(r"\{[^{};\n]{0,200}+\}")  # SCSS `#{...}`: one line, no braces or `;`
 _BARE_NAME = re.compile(r"(?<![\w.#\]\)>+~*&:|-])([A-Za-z_][\w-]*+)\s*+:")
 
 
@@ -263,9 +264,8 @@ def _style_spans(text: str) -> list[tuple[int, int]]:
                 j += 2 if text[j] == "\\" else 1
             i = j + 1
             continue
-        if c == "{" and text[i - 1 : i] == "#":  # SCSS `#{$x}`: no rule, skip to its `}`
-            end = text.find("}", i)
-            i = n if end < 0 else end + 1
+        if c == "{" and text[i - 1 : i] == "#" and (m := _INTERPOLATION.match(text, i)) is not None:
+            i = m.end()  # SCSS `#{$x}`: no rule; it stays in the piece, read by _declaration_like
             continue
         if c == "{":
             pend.append((start, i + 1))
