@@ -171,6 +171,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('P-020 compact rows, nonvalid first, full code hidden until open',()=>{
   const rows=d.querySelectorAll('table.compact tr[data-list-row]');assert.equal(rows.length,2,'rows live in the compact table');assert.match(rows[0].textContent,/Studio/);assert.doesNotMatch(text(),/DEMO DEMO/);
  });
+ check('ORCH-3502 the workspace list sits in one frame, like Subscribers and Problems',()=>assert.equal(app().querySelectorAll('.card .card').length,0));
  click(d.querySelector('tr[data-list-row=ws_demo_a] td'));await new Promise(r=>setTimeout(r,10));
  check('P-020 opening exposes full code without changing policy',()=>{assert.match(d.querySelector('dialog[open]').textContent,/DEMO DEMO DEMO/);assert.ok(d.querySelector('dialog[open] .row > .chip'),'state chip keeps its own width');assert.equal(w.portalDemo.require_signed,false)});
  await go('signatures');const search=d.querySelector('[name=signatureSearch]');search.value='marketing';search.dispatchEvent(new w.Event('input',{bubbles:true}));
