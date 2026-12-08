@@ -98,7 +98,17 @@ struct AttachmentTile: View {
         case "link":
             linkCard
         default:
-            row(symbol: "doc", title: attachment.label ?? "File", sub: attachment.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "")
+            // what the file is before the tap (ORCH-3434): "PY" in the tile, "Code · 4 KB · opens in the app"
+            let name = attachment.name ?? attachment.label ?? "File"
+            HStack(spacing: 10) {
+                FileBadge(name: name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(attachment.label ?? "File").themeFont(14, .semibold).lineLimit(1)
+                    Text(attachment.size.map { FileFace.subtitle(name: name, size: $0) } ?? FileFace.word(FileFace.kind(name: name)))
+                        .themeFont(12).foregroundStyle(Theme.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }.foregroundStyle(Theme.text)
         }
     }
     /// A link card: the site or link-type tile (GH, Fg …), title, what it is, and the add-on's status.

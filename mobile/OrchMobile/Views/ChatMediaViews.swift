@@ -185,6 +185,8 @@ struct InlineVideo: View {
     @State private var player: AVPlayer?
     @State private var job: Task<Void, Never>?
     @State private var failed = false
+    /// The played copy: a temp file of this bubble only, removed when the bubble goes (never kept across sessions).
+    @State private var played: URL?
 
     var body: some View {
         ZStack {
@@ -198,7 +200,10 @@ struct InlineVideo: View {
             }
         }.frame(maxWidth: .infinity).frame(height: 200)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
-            .onDisappear { player?.pause(); job?.cancel(); job = nil }
+            .onDisappear {
+                player?.pause(); player = nil; job?.cancel(); job = nil
+                if let played { try? FileManager.default.removeItem(at: played.deletingLastPathComponent()); self.played = nil }
+            }
     }
 
     private var poster: some View {
@@ -241,19 +246,20 @@ struct InlineVideo: View {
         }
     }
 
-    /// The video on disk: Caches/orch-video/<blob id>.<mp4|mov|m4v> (FileFace.videoFileName), loaded once.
+    /// The video on disk to play: tmp/orch-video-<uuid>/<blob id>.<mp4|mov|m4v> (FileFace.videoFileName: the name from
+    /// the workspace never picks the folder or the type). Removed when the bubble goes.
     private func file() async -> URL? {
+        if let played, FileManager.default.fileExists(atPath: played.path) { return played }
         guard let fileName = FileFace.videoFileName(blobId: blobId, name: name),
-              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let folder = caches.appendingPathComponent("orch-video", isDirectory: true)
+              let data = await model.blob(blobId), !Task.isCancelled else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orch-video-\(UUID().uuidString)", isDirectory: true)
         let url = folder.appendingPathComponent(fileName)
-        if FileManager.default.fileExists(atPath: url.path) { return url }
-        guard let data = await model.blob(blobId), !Task.isCancelled else { return nil }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(to: url, options: [.atomic, .completeFileProtection])
+            played = url
             return url
-        } catch { return nil }
+        } catch { try? FileManager.default.removeItem(at: folder); return nil }
     }
 }
 

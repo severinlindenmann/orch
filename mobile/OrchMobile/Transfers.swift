@@ -37,7 +37,7 @@ final class UploadWatch: NSObject, URLSessionTaskDelegate, Sendable {
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
         let key = key
-        nonisolated(unsafe) let task = task
+        let task = task
         Task { @MainActor in TransferProgress.shared.attach(key, task: task) }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,

@@ -121,7 +121,7 @@ enum MarkdownBlocks {
         return out
     }
 
-    nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     /// Bare web addresses ("pages.example.com/p/8fk2", "https://…") become links; code and existing links stay as they are.
     static func linkified(_ text: AttributedString) -> AttributedString {
         let plain = String(text.characters)
