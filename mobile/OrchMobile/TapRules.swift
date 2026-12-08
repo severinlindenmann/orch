@@ -2,7 +2,7 @@ import Foundation
 
 /// Controls that change on the tap (ORCH-3434, owner 8 Dec): the bell, the switches and the review buttons show the new
 /// state at once and are sent behind. Only a "no" from the server takes the change back, with one line and Try again.
-/// Adding or removing a workspace and signing out keep their short wait: they cannot be shown as done before they are.
+/// Adding or removing a workspace and leaving the account keep their short wait: they cannot be shown as done before they are.
 enum TapRules {
     static let muteNotSaved = "Mute did not change."
     static let settingNotSaved = "That setting did not change."
