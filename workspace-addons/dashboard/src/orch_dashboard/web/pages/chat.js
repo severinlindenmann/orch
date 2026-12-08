@@ -441,7 +441,7 @@ function chatSorted(m, readOnly) {
     const opts = chatObjects(s.unsure.options).slice(0, 3);
     const pick = (o, i) => h('button', {type:'button', className:'btn sm ' + (i === 0 && s.why !== 'orch is not sure' ? 'primary' : 'outline'), 'data-chat-action':'move', 'data-id':s.id, 'data-to':o.id, 'data-label':chatPlace(o), 'data-key':key + '-' + o.id, disabled:readOnly || busy},
       chatPlainTitle(o.title, o.key) || o.key, o.key ? chatText('span', 'meta', ' · ' + o.key) : null);
-    return h('article', {className:'chat-card chat-approval chat-unsure', 'data-key':key, 'data-unsure':s.id, tabindex:'-1'},
+    return h('article', {className:'chat-card chat-unsure', 'data-key':key, 'data-unsure':s.id, tabindex:'-1'},
       h('div', {className:'chat-ticket-top'}, chatText('strong', '', 'Where does this go?')),
       chatText('p', 'meta', [s.why === 'orch is not sure' ? 'orch is not sure' : 'Best guess first', clean(s.unsure.guess_why)].filter(Boolean).join(' · ')),
       h('div', {className:'chat-actions'}, opts.map(pick),
