@@ -76,17 +76,34 @@ pub use whisper::WhisperEngine;
 #[cfg(feature = "whisper")]
 mod whisper {
     use super::{Engine, Segment, Transcript};
+    use crate::clean;
     use std::path::{Path, PathBuf};
-    use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
-
-    /// A segment the model itself rates as probably not speech is dropped (made-up text on noise).
-    const NO_SPEECH_MAX: f32 = 0.6;
+    use std::sync::Mutex;
+    use whisper_rs::{
+        FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperVadContext,
+        WhisperVadContextParams, WhisperVadParams,
+    };
 
     pub struct WhisperEngine {
         ctx: WhisperContext,
-        vad: Option<String>,
+        /// Silero voice detection. We run it ourselves: whisper-rs's `state.full()` calls
+        /// `whisper_full_with_state`, which ignores `params.vad` (only `whisper_full` runs it), so turning it
+        /// on in the parameters never did anything and silence reached the model (ORCH-3485).
+        vad: Option<Mutex<WhisperVadContext>>,
         threads: i32,
         name: String,
+    }
+
+    /// Voice detection settings, written out. A lower threshold than whisper.cpp's 0.5 (0.35): at 0.5 a quiet
+    /// "ask not" under room noise was missed (tests/whisper.rs); room noise alone still gives no part. More
+    /// padding and a longer pause than the defaults, so a word's start is not cut.
+    fn vad_params() -> WhisperVadParams {
+        let mut v = WhisperVadParams::new();
+        v.set_threshold(0.35);
+        v.set_min_speech_duration(250);
+        v.set_min_silence_duration(500);
+        v.set_speech_pad(200);
+        v
     }
 
     impl WhisperEngine {
@@ -102,9 +119,20 @@ mod whisper {
                     model.display()
                 ));
             }
+            let vad = match vad {
+                Some(p) => {
+                    let mut cp = WhisperVadContextParams::new();
+                    cp.set_n_threads(threads.clamp(1, 4));
+                    let v = WhisperVadContext::new(&p.to_string_lossy(), cp).map_err(|e| {
+                        format!("cannot load the voice detection model {}: {e}", p.display())
+                    })?;
+                    Some(Mutex::new(v))
+                }
+                None => None,
+            };
             Ok(WhisperEngine {
                 ctx,
-                vad: vad.map(|p| p.to_string_lossy().into_owned()),
+                vad,
                 threads,
                 name: model
                     .file_name()
@@ -112,15 +140,30 @@ mod whisper {
                     .unwrap_or_default(),
             })
         }
-    }
 
-    impl Engine for WhisperEngine {
-        fn transcribe(
+        /// The speech parts as sample ranges; the whole piece when there is no voice detection model.
+        fn speech_parts(&self, samples: &[f32]) -> Result<Vec<(usize, usize)>, String> {
+            let Some(v) = &self.vad else {
+                return Ok(vec![(0, samples.len())]);
+            };
+            let mut v = v
+                .lock()
+                .map_err(|_| "voice detection is broken".to_string())?;
+            let segs = v
+                .segments_from_samples(vad_params(), samples)
+                .map_err(|e| format!("voice detection failed: {e}"))?;
+            // centiseconds to samples
+            let at = |cs: f32| ((cs.max(0.0) as f64) * 160.0).round() as usize;
+            Ok(segs.map(|s| (at(s.start), at(s.end))).collect())
+        }
+
+        /// Decode one chunk of real audio; times are seconds from the chunk's start.
+        fn decode(
             &self,
+            st: &mut whisper_rs::WhisperState,
             samples: &[f32],
             language: Option<&str>,
-        ) -> Result<Transcript, String> {
-            let mut st = self.ctx.create_state().map_err(|e| e.to_string())?;
+        ) -> Result<(Vec<Segment>, Option<String>), String> {
             let mut p = FullParams::new(SamplingStrategy::BeamSearch {
                 beam_size: 5,
                 patience: -1.0,
@@ -135,27 +178,30 @@ mod whisper {
             p.set_print_progress(false);
             p.set_print_realtime(false);
             p.set_print_timestamps(false);
-            if let Some(v) = &self.vad {
-                p.set_vad_model_path(Some(v));
-                p.enable_vad(true);
-            }
             st.full(p, samples).map_err(|e| e.to_string())?;
-            let mut text = String::new();
+            let eot = self.ctx.token_eot();
             let mut segments = vec![];
             for i in 0..st.full_n_segments() {
                 let Some(seg) = st.get_segment(i) else {
                     continue;
                 };
-                if seg.no_speech_probability() > NO_SPEECH_MAX {
+                // average log probability of the text tokens (special tokens have ids from eot on)
+                let (mut sum, mut n) = (0f32, 0u32);
+                for k in 0..seg.n_tokens() {
+                    if let Some(t) = seg.get_token(k) {
+                        if t.token_id() < eot {
+                            sum += t.token_probability().max(1e-10).ln();
+                            n += 1;
+                        }
+                    }
+                }
+                let avg = if n == 0 { 0.0 } else { sum / n as f32 };
+                if clean::unsure_silence(seg.no_speech_probability(), avg) {
                     continue;
                 }
                 if let Ok(s) = seg.to_str_lossy() {
                     let s = s.trim();
                     if !s.is_empty() {
-                        if !text.is_empty() {
-                            text.push(' ');
-                        }
-                        text.push_str(s);
                         // whisper.cpp times are in hundredths of a second
                         segments.push(Segment {
                             start: seg.start_timestamp() as f64 / 100.0,
@@ -166,6 +212,54 @@ mod whisper {
                 }
             }
             let heard = whisper_rs::get_lang_str(st.full_lang_id_from_state()).map(String::from);
+            Ok((segments, heard))
+        }
+    }
+
+    impl Engine for WhisperEngine {
+        fn transcribe(
+            &self,
+            samples: &[f32],
+            language: Option<&str>,
+        ) -> Result<Transcript, String> {
+            let none = || Transcript {
+                text: String::new(),
+                language: language.map(String::from),
+                segments: vec![],
+            };
+            if clean::digital_silence(samples) {
+                return Ok(none());
+            }
+            let parts = self.speech_parts(samples)?;
+            let mut segments = vec![];
+            let mut heard: Option<String> = None;
+            let chunks = clean::chunks(&parts, samples.len());
+            if chunks.is_empty() {
+                return Ok(none());
+            }
+            // one state for every chunk of this piece (it holds a few hundred MB on large models)
+            let mut st = self.ctx.create_state().map_err(|e| e.to_string())?;
+            for (a, b) in chunks {
+                // the first chunk's language holds for the rest of this piece
+                let lang = language.or(heard.as_deref());
+                let (segs, l) = self.decode(&mut st, &samples[a..b], lang)?;
+                let segs = clean::clean_chunk(segs);
+                if heard.is_none() && !segs.is_empty() {
+                    heard = l;
+                }
+                let off = a as f64 / 16_000.0;
+                segments.extend(segs.into_iter().map(|mut s| {
+                    s.start += off;
+                    s.end += off;
+                    s
+                }));
+            }
+            let segments = clean::drop_repeats(segments);
+            let text = segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             Ok(Transcript {
                 text,
                 language: language.map(String::from).or(heard),
