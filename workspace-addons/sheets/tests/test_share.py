@@ -429,3 +429,19 @@ def test_remote_sends_its_key_only_over_https(ws, pub, cli):
     entry["link"] = entry["link"].replace("http://127.0.0.1", "http://sheets.example.org")
     with pytest.raises(share.Refused, match="https"):
         share._cap(ws, "travel-budget", entry, fresh=True)
+
+
+def test_the_change_list_stays_small(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    mod = pub.apps[out["app"]]["mod"]
+    mod.LOG_BYTES = 20_000
+    rev = call(url + "api/sheet", key)[1]["rev"]
+    for n in range(4):
+        cells = {f"K{i}": f"{n}" + "x" * 3000 for i in range(1, 30)}
+        code, res = call(url + "api/set", key, {"cells": cells, "rev": rev, "name": "M"})
+        assert code == 200, res
+        rev = res["rev"]
+    log = pub.apps[out["app"]]["data"] / "changes.jsonl"
+    assert log.stat().st_size <= 20_000
+    assert all(len(json.loads(x)["new"]) <= 201 for x in log.read_text().splitlines())

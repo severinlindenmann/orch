@@ -40,7 +40,9 @@ MAX_FILE = 8 * 1024 * 1024  # bytes of the shared copy after a write
 MAX_TEXT = 4000  # characters typed into one cell
 MAX_NAME = 40
 MIN_KEY = 24
-KEEP_CHANGES = 20_000  # 20 writes of the most cells each before the oldest lines go
+KEEP_CHANGES = 20_000  # lines of the change list ...
+LOG_BYTES = 4 * 1024 * 1024  # ... and bytes, whichever is reached first
+LOG_TEXT = 200  # characters of a typed text kept in one change line
 FILES = {
     "": ("partner.html", "text/html; charset=utf-8"),
     "index.html": ("partner.html", "text/html; charset=utf-8"),
@@ -138,12 +140,22 @@ def changes(limit: int = 30) -> list[dict]:
 
 
 def _record(items: list[dict]) -> None:
+    """Append to the change list, kept to KEEP_CHANGES lines and LOG_BYTES (the oldest go first); a long typed text
+    is kept short there (the sheet holds the whole text)."""
     path = DATA / "changes.jsonl"
     try:
         old = path.read_text(encoding="utf-8").splitlines()[-KEEP_CHANGES:]
     except OSError:
         old = []
-    _write(path, ("\n".join(old + [json.dumps(i, ensure_ascii=False) for i in items]) + "\n").encode())
+    for i in items:
+        for k in ("old", "new"):
+            if isinstance(i.get(k), str) and len(i[k]) > LOG_TEXT:
+                i[k] = i[k][:LOG_TEXT] + "…"
+    lines = old + [json.dumps(i, ensure_ascii=False) for i in items]
+    size = sum(len(x) + 1 for x in lines)
+    while lines and size > LOG_BYTES:
+        size -= len(lines.pop(0)) + 1
+    _write(path, ("\n".join(lines) + "\n").encode())
 
 
 def _load():
