@@ -86,8 +86,11 @@ def test_start_status_stop_in_a_folder_with_spaces_and_umlauts(spaced, capsys):
 def test_start_refuses_a_port_that_answers_with_another_nonce(spaced, monkeypatch):
     monkeypatch.setattr(service, "ident", lambda port, c: {"mac": "0" * 64, "pid": 4242})
     monkeypatch.setattr(service, "ANSWER_WAIT", 0.5)
+    # no fixed port: another test worker can take a just-freed port before the child binds it, and a child with a
+    # fixed port then exits ("did not start"); the auto-port start falls back to any free port (ORCH-3510)
+    monkeypatch.setattr(service, "DEFAULT_PORT", _free_port())
     with pytest.raises(RuntimeError, match="Something else answers"):
-        service.start(spaced, port=_free_port())
+        service.start(spaced)
     monkeypatch.undo()
     assert service.running(spaced) is None
     assert not list(_rundir(spaced).glob("ready-*")) and not (_rundir(spaced) / "server.json").exists()
