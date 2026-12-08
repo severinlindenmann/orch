@@ -145,8 +145,20 @@ enum TitleTags {
     private static let head = try! NSRegularExpression(pattern: #"^(?:\s*\[[^\]\n]{1,24}\]\s*)+"#)
     private static let tail = try! NSRegularExpression(pattern: #"(?:\s*\[(?:\d{4,}|\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+)?(?:Z|[+-]\d{2}:?\d{2})?|\d{8}T?\d{0,6}Z?)\])+\s*$"#)
     static func clean(_ title: String) -> String {
+        // Both patterns need a "[": without one the regexes change nothing (ORCH-3434: two regex runs per chat title on
+        // every list rebuild were most of a second with 6 000 chats).
+        guard title.contains("[") else {
+            let out = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return out.isEmpty ? title : out
+        }
+        cacheLock.lock(); let hit = cache[title]; cacheLock.unlock()
+        if let hit { return hit }
         func strip(_ r: NSRegularExpression, _ s: String) -> String { r.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "") }
         let out = strip(tail, strip(head, title)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return out.isEmpty ? title : out
+        let result = out.isEmpty ? title : out
+        cacheLock.lock(); if cache.count > 2000 { cache.removeAll() }; cache[title] = result; cacheLock.unlock()
+        return result
     }
+    nonisolated(unsafe) private static var cache: [String: String] = [:]
+    private static let cacheLock = NSLock()
 }
