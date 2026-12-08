@@ -19,7 +19,7 @@ also send long recordings (meetings) as encrypted jobs. API: `contracts/transcri
   dropped when the model says "probably no speech" and was unsure of its words (OpenAI's reference rule); subtitle
   credits Whisper learnt from TV ("Untertitelung des ZDF", "Die Sendung wurde vom NDR live untertitelt", Amara)
   and music marks are dropped; a phrase looping 5 or more times is cut to once; the same segment 3 or more times in
-  a row keeps the first. "Danke fürs Zuschauen" and the like are dropped only when they are all a chunk heard.
+  a row (3 or more words) keeps the first. "Danke fürs Zuschauen" and the like are dropped only when they are all a chunk heard.
 - Any multilingual Whisper ggml file works (`ORCH_TRANSCRIPTION_MODEL`); plain `large-v3-turbo` is the fallback
   choice when Swiss German does not matter.
 

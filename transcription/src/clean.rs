@@ -15,6 +15,8 @@ pub const SILENT_PEAK: f32 = 0.001;
 pub const MAX_GAP: usize = 2 * RATE;
 /// A chunk of joined speech parts stays at most this long (Whisper's window is 30 s).
 pub const MAX_SPAN: usize = 28 * RATE;
+/// A shorter chunk is widened with the real audio around it: Whisper does badly on tiny clips.
+pub const MIN_SPAN: usize = RATE;
 
 /// The reference rule (OpenAI's Whisper, faster-whisper): a segment the model says is probably not speech
 /// AND whose words it was unsure of is dropped. A sure segment stays even when "no speech" is high.
@@ -49,6 +51,14 @@ pub fn chunks(parts: &[(usize, usize)], len: usize) -> Vec<(usize, usize)> {
             _ => out.push((a, b)),
         }
     }
+    for c in out.iter_mut() {
+        if c.1 - c.0 < MIN_SPAN {
+            let more = MIN_SPAN - (c.1 - c.0);
+            let a = c.0.saturating_sub(more / 2);
+            let b = (a + MIN_SPAN).min(len);
+            *c = (b.saturating_sub(MIN_SPAN), b);
+        }
+    }
     out
 }
 
@@ -74,7 +84,8 @@ fn plain(s: &str) -> String {
 }
 
 /// Subtitle credits and slogans Whisper learnt from TV subtitles; nobody says them in a meeting.
-/// A segment that contains all words of one entry is dropped.
+/// A short segment (at most [`CREDIT_WORDS`] words) that contains all words of one entry is dropped.
+const CREDIT_WORDS: usize = 12;
 const ALWAYS: &[&[&str]] = &[
     &["untertitel", "zdf"],
     &["untertitelung", "zdf"],
@@ -108,9 +119,10 @@ const ALONE: &[&str] = &[
 
 fn always_wrong(p: &str) -> bool {
     let words: Vec<&str> = p.split(' ').collect();
-    ALWAYS
-        .iter()
-        .any(|need| need.iter().all(|w| words.contains(w)))
+    words.len() <= CREDIT_WORDS
+        && ALWAYS
+            .iter()
+            .any(|need| need.iter().all(|w| words.contains(w)))
 }
 
 /// A note in brackets or stars only ("[Musik]", "*Applaus*", "(lacht)") or no letters at all ("♪", "...").
@@ -121,7 +133,9 @@ fn only_marks(s: &str) -> bool {
     }
     let pairs = [('[', ']'), ('(', ')'), ('*', '*'), ('♪', '♪')];
     pairs.iter().any(|(a, b)| {
-        t.len() >= 2 && t.starts_with(*a) && t.ends_with(*b) && !t[1..t.len() - 1].contains(*b)
+        t.strip_prefix(*a)
+            .and_then(|r| r.strip_suffix(*b))
+            .is_some_and(|inner| !inner.contains(*b))
     })
 }
 
@@ -172,7 +186,8 @@ pub fn clean_chunk(segments: Vec<Segment>) -> Vec<Segment> {
     kept
 }
 
-/// The same text 3 or more times in a row (across chunks too): keep the first, drop the rest.
+/// The same text of 3 or more words, 3 or more times in a row (across chunks too): keep the first. Short
+/// answers ("Ja.") said again and again are real.
 pub fn drop_repeats(segments: Vec<Segment>) -> Vec<Segment> {
     let keys: Vec<String> = segments.iter().map(|s| plain(&s.text)).collect();
     let mut out = vec![];
@@ -182,7 +197,8 @@ pub fn drop_repeats(segments: Vec<Segment>) -> Vec<Segment> {
         while j < segments.len() && keys[j] == keys[i] {
             j += 1;
         }
-        let run = if j - i >= SAME_MIN { 1 } else { j - i };
+        let long = keys[i].split(' ').filter(|w| !w.is_empty()).count() >= 3;
+        let run = if long && j - i >= SAME_MIN { 1 } else { j - i };
         out.extend_from_slice(&segments[i..i + run]);
         i = j;
     }
@@ -235,6 +251,22 @@ mod tests {
     }
 
     #[test]
+    fn a_tiny_part_is_widened_with_real_audio() {
+        let s = RATE;
+        // a 0.4 s "Nein" at 5 s: one second around it
+        let c = chunks(&[(5 * s, 5 * s + 6_400)], 10 * s);
+        assert_eq!(c[0].1 - c[0].0, MIN_SPAN);
+        assert!(c[0].0 <= 5 * s && 5 * s + 6_400 <= c[0].1);
+        // at the very start and end, and a piece shorter than a second
+        assert_eq!(chunks(&[(0, 3_000)], 10 * s), vec![(0, s)]);
+        assert_eq!(
+            chunks(&[(10 * s - 3_000, 10 * s)], 10 * s),
+            vec![(9 * s, 10 * s)]
+        );
+        assert_eq!(chunks(&[(100, 3_000)], 8_000), vec![(0, 8_000)]);
+    }
+
+    #[test]
     fn one_long_part_is_one_chunk_and_parts_past_the_end_are_cut() {
         let s = RATE;
         assert_eq!(chunks(&[(0, 50 * s)], 50 * s), vec![(0, 50 * s)]);
@@ -262,6 +294,7 @@ mod tests {
             "[Musik]",
             "*Applaus*",
             "♪",
+            "♪ la la la ♪",
             "...",
         ] {
             assert!(clean_chunk(vec![seg(t)]).is_empty(), "{t}");
@@ -276,6 +309,8 @@ mod tests {
             "Ja, genau.",
             "Thank you, Anna, for the numbers.",
             "Wir glauben, dass das funktioniert.",
+            "Can you check the subtitles, I wrote them by hand last week for the new video?",
+            "♪ Happy birthday",
         ] {
             assert_eq!(texts(&clean_chunk(vec![seg(t)])), vec![t], "{t}");
         }
@@ -318,12 +353,13 @@ mod tests {
             seg("Alle ignorieren dich."),
             seg("Alle ignorieren dich."),
             seg("Alle ignorieren dich."),
-            seg("Okay."),
-            seg("Okay."),
+            seg("Ja."),
+            seg("Ja."),
+            seg("Ja."),
         ]);
         assert_eq!(
             texts(&v),
-            vec!["Hallo.", "Alle ignorieren dich.", "Okay.", "Okay."]
+            vec!["Hallo.", "Alle ignorieren dich.", "Ja.", "Ja.", "Ja."]
         );
     }
 }

@@ -160,10 +160,10 @@ mod whisper {
         /// Decode one chunk of real audio; times are seconds from the chunk's start.
         fn decode(
             &self,
+            st: &mut whisper_rs::WhisperState,
             samples: &[f32],
             language: Option<&str>,
         ) -> Result<(Vec<Segment>, Option<String>), String> {
-            let mut st = self.ctx.create_state().map_err(|e| e.to_string())?;
             let mut p = FullParams::new(SamplingStrategy::BeamSearch {
                 beam_size: 5,
                 patience: -1.0,
@@ -233,10 +233,16 @@ mod whisper {
             let parts = self.speech_parts(samples)?;
             let mut segments = vec![];
             let mut heard: Option<String> = None;
-            for (a, b) in clean::chunks(&parts, samples.len()) {
+            let chunks = clean::chunks(&parts, samples.len());
+            if chunks.is_empty() {
+                return Ok(none());
+            }
+            // one state for every chunk of this piece (it holds a few hundred MB on large models)
+            let mut st = self.ctx.create_state().map_err(|e| e.to_string())?;
+            for (a, b) in chunks {
                 // the first chunk's language holds for the rest of this piece
                 let lang = language.or(heard.as_deref());
-                let (segs, l) = self.decode(&samples[a..b], lang)?;
+                let (segs, l) = self.decode(&mut st, &samples[a..b], lang)?;
                 let segs = clean::clean_chunk(segs);
                 if heard.is_none() && !segs.is_empty() {
                     heard = l;
