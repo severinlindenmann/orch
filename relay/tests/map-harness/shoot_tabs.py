@@ -8,6 +8,7 @@ build can show the numbers going down. Default scenario: s7 (100 workspaces, 10,
 """
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,9 @@ TAG = sys.argv[4] if len(sys.argv) > 4 else "now"
 OUT.mkdir(parents=True, exist_ok=True)
 TABS = ["overview", "messages", "problems", "groups", "rules", "phones", "people", "config", "webhooks",
         "subscribers", "signatures", "add"]
+if os.environ.get("TABS"):  # e.g. TABS=people for one tab; SKIP=people leaves a tab out (a page that freezes)
+    TABS = os.environ["TABS"].split(",")
+TABS = [t for t in TABS if t not in os.environ.get("SKIP", "").split(",")]
 MAX_H = 16000
 
 metrics = {}
@@ -53,8 +57,7 @@ with sync_playwright() as p:
                     page.screenshot(path=OUT / f"{name}.png", timeout=15000)
                 except Exception:
                     pass
-                page.close()
-                continue
+                continue  # a frozen page is left open (closing it can hang); browser.close() ends it
             took = round(time.monotonic() - t0, 2)
             m = page.evaluate("""() => ({h: document.documentElement.scrollHeight,
                 sw: document.documentElement.scrollWidth, iw: innerWidth,
@@ -63,10 +66,13 @@ with sync_playwright() as p:
                 search: !!document.querySelector('#app input[type=search], #app input[placeholder*=earch]')})""")
             m["seconds"] = took
             metrics[f"{tab}-{width}"] = m
-            page.screenshot(path=OUT / f"{name}.png")
-            if m["h"] > height:
-                page.screenshot(path=OUT / f"{name}-full.png", full_page=True,
-                                clip=None if m["h"] <= MAX_H else {"x": 0, "y": 0, "width": width, "height": MAX_H})
+            try:
+                page.screenshot(path=OUT / f"{name}.png", timeout=90000)
+                if m["h"] > height:
+                    page.screenshot(path=OUT / f"{name}-full.png", full_page=True, timeout=90000,
+                                    clip=None if m["h"] <= MAX_H else {"x": 0, "y": 0, "width": width, "height": MAX_H})
+            except Exception:
+                m["note"] = "the picture took over 90 s"
             print(name, m, flush=True)
             page.close()
         ctx.close()

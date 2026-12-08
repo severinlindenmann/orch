@@ -1,0 +1,200 @@
+{
+ "overview-1280": {
+  "h": 2292,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 20733,
+  "rows": 106,
+  "search": false,
+  "seconds": 0.92
+ },
+ "messages-1280": {
+  "h": 2179,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 419,
+  "rows": 0,
+  "search": true,
+  "seconds": 1.17
+ },
+ "problems-1280": {
+  "h": 1116,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 93,
+  "rows": 13,
+  "search": false,
+  "seconds": 1.16
+ },
+ "groups-1280": {
+  "h": 6049,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 2466,
+  "rows": 4,
+  "search": false,
+  "seconds": 1.15
+ },
+ "rules-1280": {
+  "h": 84297,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 9198,
+  "rows": 0,
+  "search": true,
+  "seconds": 1.16
+ },
+ "phones-1280": {
+  "h": 273450,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 3066237,
+  "rows": 300,
+  "search": false,
+  "seconds": 38.68
+ },
+ "config-1280": {
+  "h": 1590,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 263,
+  "rows": 1,
+  "search": false,
+  "seconds": 1.15
+ },
+ "webhooks-1280": {
+  "h": 900,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 114,
+  "rows": 0,
+  "search": false,
+  "seconds": 1.16
+ },
+ "subscribers-1280": {
+  "h": 4217,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 742,
+  "rows": 0,
+  "search": false,
+  "seconds": 1.15
+ },
+ "signatures-1280": {
+  "h": 4204,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 419,
+  "rows": 200,
+  "search": true,
+  "seconds": 1.14
+ },
+ "add-1280": {
+  "h": 900,
+  "sw": 1280,
+  "iw": 1280,
+  "nodes": 36,
+  "rows": 0,
+  "search": false,
+  "seconds": 1.16
+ },
+ "overview-390": {
+  "h": 2907,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 20733,
+  "rows": 106,
+  "search": false,
+  "seconds": 0.88
+ },
+ "messages-390": {
+  "h": 3134,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 419,
+  "rows": 0,
+  "search": true,
+  "seconds": 1.18
+ },
+ "problems-390": {
+  "h": 1402,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 93,
+  "rows": 13,
+  "search": false,
+  "seconds": 1.16
+ },
+ "groups-390": {
+  "h": 8595,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 2466,
+  "rows": 4,
+  "search": false,
+  "seconds": 1.2
+ },
+ "rules-390": {
+  "h": 163989,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 9198,
+  "rows": 0,
+  "search": true,
+  "seconds": 1.15
+ },
+ "phones-390": {
+  "h": 1348277,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 3066237,
+  "rows": 300,
+  "search": false,
+  "seconds": 37.67
+ },
+ "config-390": {
+  "h": 3140,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 263,
+  "rows": 1,
+  "search": false,
+  "seconds": 1.15
+ },
+ "webhooks-390": {
+  "h": 844,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 114,
+  "rows": 0,
+  "search": false,
+  "seconds": 1.15
+ },
+ "subscribers-390": {
+  "h": 6324,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 742,
+  "rows": 0,
+  "search": false,
+  "seconds": 1.14
+ },
+ "signatures-390": {
+  "h": 5537,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 419,
+  "rows": 200,
+  "search": true,
+  "seconds": 1.15
+ },
+ "add-390": {
+  "h": 844,
+  "sw": 390,
+  "iw": 390,
+  "nodes": 36,
+  "rows": 0,
+  "search": false,
+  "seconds": 1.15
+ }
+}
