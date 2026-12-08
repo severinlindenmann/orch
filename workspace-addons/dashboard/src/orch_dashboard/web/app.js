@@ -905,7 +905,11 @@ async function act(op, args, opts = {}) {
       const res = await fetch('/api/act', {method:'POST', ...(body.length < 60000 ? {keepalive:true} : {}), headers, body});
       sent = true;
       noteBoot(res);
-      if (res.status !== 200) { const text = window.DashHelpers.answerText(res.status, await res.text()); queued = op === 'run.start' && /waits in line/i.test(text); return {ok:false, status:res.status, text, queued, ...heldOf(op, res)}; }
+      if (res.status !== 200) {
+        const text = window.DashHelpers.answerText(res.status, await res.text()); queued = op === 'run.start' && /waits in line/i.test(text);
+        const keepKey = res.headers?.get?.('X-Orch-Keep-Key') || '';  // ORCH-3022: the name Keep it as a key offers
+        return {ok:false, status:res.status, text, queued, ...heldOf(op, res), ...(keepKey ? {keepKey} : {})};
+      }
       next = await actAnswer(await res.json());
     } catch (err) {
       // No answer, or a cut one (ERR_CONTENT_LENGTH_MISMATCH): did the click go through?

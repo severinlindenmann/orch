@@ -2307,6 +2307,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 extra.get("held"), dict
             ):  # ORCH-3412: a refused start the page can take over
                 hdr = {"X-Orch-Held": json.dumps(extra["held"], ensure_ascii=True)}
+            elif extra and extra.get(
+                "keep_key"
+            ):  # Keep it as a key (ORCH-3022): the name offered, never a value
+                hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):

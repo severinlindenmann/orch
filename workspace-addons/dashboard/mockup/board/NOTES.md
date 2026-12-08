@@ -226,3 +226,14 @@ window with the name and the line before and after, `c.html` offered while writi
 files. All three end on `ticket.html`, the ticket with a Keys row (names only, Remove). Drafts only: `new.html` and the
 product are unchanged until the owner picks; the pages are copies of `new.html` and `../ticket/ticket-idle.html` with
 `draft.js` / `ticket.js` on top, and go away when the pick is built.
+
+## ORCH-3022 (7 Dec): Keep it as a key, built (the owner picked A)
+
+`new.html` now carries draft A through `new-key.js` (open `new.html?key` to start with a text that holds a token):
+Save ticket or Start now is refused, and the refusal itself carries "Keep it as a key and save" (or "and start"),
+"Remove it myself" and "Change name". One click keeps the value as a key for this ticket, the text says
+[key shop-hook], and the ticket opens as `../ticket/ticket-keys.html` with its Keys row (names only, Remove with Undo).
+The product: `pages/newticket.js` (the offer), `pages/ticket.js` (`keysField`), the core's `orch ticket new
+--keep-key` (`workspace/src/orch/keepkey.py`). The three drafts (`draft-3022/`) are gone now that A is built.
+The headline is the core's own refusal sentence ("The ticket has … in its note on line 2, so nothing was saved."),
+so the CLI, the page and the phone say the same thing.
