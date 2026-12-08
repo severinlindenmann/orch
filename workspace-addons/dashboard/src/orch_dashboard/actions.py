@@ -1086,6 +1086,22 @@ def _chat_make_ticket(a):
     return ["chat", "make-ticket", mid], [], []
 
 
+def _chat_move(a):
+    """ORCH-3060: Move / Undo under an item in Chat and the answers of its "Where does this go?" card: to a
+    ticket (id), "chat" (Keep in Chat) or "new" (a new ticket, `title` or the item's summary)."""
+    _only(a, ("id", "to", "title"))
+    mid, to = a.get("id"), a.get("to")
+    if not isinstance(mid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", mid):
+        raise BadRequest("That is not an item id.")
+    where = to if to in ("chat", "new") else _tid(to)
+    flags = []
+    if a.get("title") is not None:
+        if where != "new":
+            raise BadRequest("A title goes with a new ticket.")
+        flags = ["--title", _text(a.get("title"), "title", limit=200)]
+    return ["chat", "move", mid, where], flags, []
+
+
 def _run_start(a):
     """Start a helper on the ticket: continue its last conversation, or fresh; the Start choice (ORCH-362) can
     name the tool (`--agent`, a name from `orch agents`); orch refuses a tool it does not know.
@@ -1776,6 +1792,7 @@ OPS = {
     "chat.say": _chat_say,
     "chat.read": _chat_read,
     "chat.make_ticket": _chat_make_ticket,
+    "chat.move": _chat_move,
     "check.add": _check_add,
     "check.set": _check_set,
     "check.wont_do": _check_wont_do,

@@ -1,0 +1,196 @@
+"""ORCH-3060: Sorted for you in Chat (draft A): the line under each item, Move with Undo, the unsure card.
+
+The line says where the item went and why (best guess only for a model's guess) and which helper read it;
+Move puts it elsewhere once and tells the old helper (not read = taken back, read = told to ignore it);
+Undo is a move back; an item still in Chat with an unanswered guess has exactly one card with the 2-3 best
+tickets.
+"""
+
+from __future__ import annotations
+
+import pytest
+from test_inbox_place import _item, _ticket
+from test_relay_client import PEER
+
+from orch import chat, inbox_chat, inbox_sorted, runs, tickets
+from orch.errors import Refused
+
+YOU = "human:tester"
+
+
+def _row(proj, mid):
+    return next(e for e in inbox_sorted.items(proj) if e["id"] == mid)
+
+
+def _view(proj, mid):
+    return inbox_chat.view(proj, _row(proj, mid), gid=tickets.general_id(proj))
+
+
+def _guess(proj, mid, tid, score=60, by="model", why="the file mentions the Linde"):
+    t = {"id": tid, "key": tickets.load(proj, tid).get("key")} if tid else None
+    inbox_sorted.guess(proj, _row(proj, mid), t, score, why, by=by)
+
+
+# ---- the line ----------------------------------------------------------------------------------------------
+
+
+def test_an_item_only_in_chat_with_no_guess_has_no_line(proj):
+    _item(proj, "m_chat0000000000001", "hello there")
+    assert _view(proj, "m_chat0000000000001") is None
+
+
+def test_a_named_item_says_where_and_why_without_best_guess(proj):
+    tid = _ticket(proj, "Team lunch at the Linde")
+    _item(proj, "m_chat0000000000002", "book the Linde", reason="named", ticket=tid)
+    v = _view(proj, "m_chat0000000000002")
+    assert v["where"]["kind"] == "ticket" and v["where"]["id"] == tid
+    assert v["where"]["title"] == "Team lunch at the Linde"
+    assert v["why"] == "you named it" and v["best_guess"] is False and v["read_by"] == []
+
+
+def test_a_model_guess_put_there_is_a_best_guess_with_its_why(proj):
+    tid = _ticket(proj, "Team lunch at the Linde")
+    _item(proj, "m_chat0000000000003", "menu attached")
+    _guess(proj, "m_chat0000000000003", tid, score=90)
+    from orch import inbox_place
+
+    inbox_place.put(proj, "m_chat0000000000003", tid, how="guess", by="orch")
+    v = _view(proj, "m_chat0000000000003")
+    assert v["where"]["id"] == tid and v["best_guess"] is True
+    assert v["why"] == "the file mentions the Linde"
+
+
+def test_a_program_guess_is_not_marked_best_guess(proj):
+    tid = _ticket(proj, "Budget")
+    _item(proj, "m_chat0000000000004", "about the budget")
+    _guess(proj, "m_chat0000000000004", tid, score=100, by="orch", why="names it")
+    from orch import inbox_place
+
+    inbox_place.put(proj, "m_chat0000000000004", tid, how="guess", by="orch")
+    assert _view(proj, "m_chat0000000000004")["best_guess"] is False
+
+
+def test_the_line_names_the_helper_that_read_it(proj):
+    tid = _ticket(proj, "Team lunch at the Linde")
+    _item(proj, "m_chat0000000000005", "book it", reason="named", ticket=tid)
+    runs.pending_add(proj, tid, YOU, "message", "book it", "phone", "p_chat0000000000005")
+    assert _view(proj, "m_chat0000000000005")["read_by"] == []
+    runs.mark_delivered(proj, tid, ["p_chat0000000000005"])
+    rb = _view(proj, "m_chat0000000000005")["read_by"]
+    assert [r["id"] for r in rb] == [tid]
+
+
+def test_chat_status_carries_the_line_and_the_needs_you_count(proj):
+    gid = tickets.ensure_general(proj, YOU)
+    a, b = _ticket(proj, "Budget for next year"), _ticket(proj, "Monthly sales report")
+    for mid, words in (("m_chat0000000000006", "budget next year"), ("m_chat0000000000007", "lunch")):
+        chat.record(proj, mid, "you", "phone", words)
+        _item(proj, mid, words, ticket=gid)
+    _guess(proj, "m_chat0000000000006", a, score=55)
+    st = chat.status(proj)
+    by_id = {m["id"]: m for m in st["messages"]}
+    card = by_id["m_chat0000000000006"]["sorted"]["unsure"]
+    assert card["options"][0]["id"] == a and b in {o["id"] for o in card["options"]}
+    assert "sorted" not in by_id["m_chat0000000000007"]
+    assert st["needs_you"] == 1
+    assert chat.read_day(proj, st["day"])["messages"][0]["sorted"]["unsure"]
+
+
+# ---- the unsure card -------------------------------------------------------------------------------------
+
+
+def test_the_card_has_at_most_three_tickets_guess_first(proj):
+    ids = [_ticket(proj, f"Budget plan {n}") for n in range(5)]
+    _item(proj, "m_card0000000000001", "budget plan")
+    _guess(proj, "m_card0000000000001", ids[3], score=40)
+    v = _view(proj, "m_card0000000000001")
+    opts = v["unsure"]["options"]
+    assert len(opts) == 3 and opts[0]["id"] == ids[3]
+    assert v["why"] == "orch is not sure"
+
+
+def test_no_card_for_a_sender_that_may_reach_no_ticket(proj):
+    _ticket(proj, "Budget")
+    _item(proj, "m_card0000000000002", "budget", frm=PEER)  # another workspace linked to nothing
+    _guess(proj, "m_card0000000000002", None, score=100, by="orch", why="no open ticket")
+    assert _view(proj, "m_card0000000000002") is None
+
+
+def test_the_card_goes_away_once_a_person_answered(proj):
+    a = _ticket(proj, "Budget")
+    _item(proj, "m_card0000000000003", "budget")
+    _guess(proj, "m_card0000000000003", a)
+    inbox_chat.move(proj, "m_card0000000000003", "chat", by=YOU)  # Keep in Chat
+    v = _view(proj, "m_card0000000000003")
+    assert "unsure" not in v and v["where"]["kind"] == "chat" and v["why"] == "kept in Chat by you"
+    assert _row(proj, "m_card0000000000003")["guess"]["right"] is False  # the guess counts wrong
+
+
+# ---- move and undo ---------------------------------------------------------------------------------------
+
+
+def test_move_from_chat_puts_it_on_the_ticket_once_and_undo_brings_it_back(proj):
+    gid = tickets.ensure_general(proj, YOU)
+    a = _ticket(proj, "Budget")
+    _item(proj, "m_move0000000000001", "the budget file", ticket=gid)
+    r = inbox_chat.move(proj, "m_move0000000000001", a, by=YOU)
+    assert r["changed"] and r["to"]["id"] == a and r["from"] == {"kind": "chat"}
+    v = _view(proj, "m_move0000000000001")
+    assert v["where"]["id"] == a and v["why"] == "moved by you" and v["back"] == {"kind": "chat"}
+    again = inbox_chat.move(proj, "m_move0000000000001", a, by=YOU)
+    assert again["changed"] is False
+    inbox_chat.move(proj, "m_move0000000000001", "chat", by=YOU)  # Undo
+    assert _view(proj, "m_move0000000000001")["where"] == {"kind": "chat"}
+
+
+def test_move_takes_back_what_the_old_helper_did_not_read(proj):
+    a, b = _ticket(proj, "Lunch"), _ticket(proj, "Budget")
+    _item(proj, "m_move0000000000002", "budget", reason="named", ticket=a)
+    runs.pending_add(proj, a, YOU, "message", "budget", "phone", "p_move0000000000002")
+    r = inbox_chat.move(proj, "m_move0000000000002", b, by=YOU)
+    assert r["old_helper"] == "taken back"
+    assert runs.undelivered(proj, a) == []
+
+
+def test_move_tells_the_old_helper_that_read_it_to_ignore_it(proj):
+    a, b = _ticket(proj, "Lunch"), _ticket(proj, "Budget")
+    _item(proj, "m_move0000000000003", "budget", reason="named", ticket=a)
+    t = tickets.load(proj, a)
+    t.setdefault("ext", {})["relay"] = {"messages": ["m_move0000000000003"]}  # as the router keeps it
+    tickets.save(proj, t)
+    runs.pending_add(proj, a, YOU, "message", "budget", "phone", "p_move0000000000003")
+    runs.mark_delivered(proj, a, ["p_move0000000000003"])
+    r = inbox_chat.move(proj, "m_move0000000000003", b, by=YOU)
+    assert r["old_helper"] == "told"
+    told = runs.undelivered(proj, a)
+    assert len(told) == 1 and "Ignore it here" in told[0]["text"] and "Budget" in told[0]["text"]
+    assert any("moved to" in h.get("text", "") for h in tickets.load(proj, a)["history"])
+    # moved back: its helper gets it again, the list says where it is
+    inbox_chat.move(proj, "m_move0000000000003", a, by=YOU)
+    assert _view(proj, "m_move0000000000003")["where"]["id"] == a
+    assert any("back here" in i["text"] for i in runs.undelivered(proj, a))
+
+
+def test_move_to_a_new_ticket_uses_the_summary(proj):
+    _item(proj, "m_move0000000000004", "Fernscout wants a demo in January")
+    r = inbox_chat.move(proj, "m_move0000000000004", "new", by=YOU)
+    assert r["changed"] and tickets.load(proj, r["to"]["id"])["title"] == "Fernscout wants a demo in January"
+
+
+def test_only_a_person_moves(proj):
+    a = _ticket(proj, "Lunch")
+    _item(proj, "m_move0000000000005", "lunch")
+    with pytest.raises(Refused):
+        inbox_chat.move(proj, "m_move0000000000005", a, by="agent:standin")
+
+
+def test_the_command_moves_and_says_how_to_undo(proj, run):
+    a = _ticket(proj, "Lunch")
+    _item(proj, "m_move0000000000006", "lunch")
+    key = tickets.load(proj, a)["key"]
+    code, out, _ = run("chat", "move", "m_move0000000000006", key, "--by", YOU)
+    assert (
+        code == 0
+        and f"Moved m_move0000000000006 to {key}" in out
+        and "Undo: orch chat move m_move0000000000006 chat" in out
+    )

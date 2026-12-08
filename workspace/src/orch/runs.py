@@ -507,6 +507,13 @@ def _pending_write(root: Path, tid: str, items: list[dict]) -> None:
     _atomic(pending_path(root, tid), "".join(json.dumps(i, ensure_ascii=False) + "\n" for i in keep))
 
 
+def read_state(root: Path, tid: str, ids) -> dict[str, bool]:
+    """ORCH-3060: of these input ids queued for the ticket, which its helper read (True) or not yet (False).
+    Ids never queued there are left out."""
+    want = set(ids)
+    return {i["id"]: bool(i.get("delivered_at")) for i in _pending_read(root, tid) if i["id"] in want}
+
+
 def undelivered(root: Path, tid: str) -> list[dict]:
     return [i for i in _pending_read(root, tid) if not i.get("delivered_at")]
 

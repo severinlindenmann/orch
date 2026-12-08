@@ -191,6 +191,10 @@ def test_argv_snapshot_per_op(act_server, act_orch):
             ["chat", "make-ticket", "m_abcdefghij", *common],
         ),
         (
+            {"op": "chat.move", "args": {"id": "m_abcdefghij", "to": "t_abcdef"}},
+            ["chat", "move", "m_abcdefghij", "t_abcdef", *common],
+        ),
+        (
             {
                 "op": "answer",
                 "args": {"ticket": "t_abcdef", "question": "q1", "digest": "a" * 64, "answer": "Yes"},
@@ -1435,6 +1439,26 @@ def test_link_actions_are_audited(ws, monkeypatch):
         ("link.extend", "f_a", 7),
         ("link.stop", "f_a", None),
     ]
+
+
+def test_chat_move_validation():
+    """ORCH-3060: Move, Undo and the card's answers: a ticket id, chat or new (a title only with new)."""
+    op = actions.OPS["chat.move"]
+    assert op({"id": "m_abcdefghij", "to": "chat"}) == (["chat", "move", "m_abcdefghij", "chat"], [], [])
+    assert op({"id": "m_abcdefghij", "to": "new", "title": "Demo"}) == (
+        ["chat", "move", "m_abcdefghij", "new"],
+        ["--title", "Demo"],
+        [],
+    )
+    for args in [
+        {"id": "--help", "to": "chat"},
+        {"id": "m_abcdefghij", "to": "--help"},
+        {"id": "m_abcdefghij", "to": "t_abcdef", "title": "x"},
+        {"id": "m_abcdefghij", "to": "chat", "by": "agent:x"},
+        {"id": "m_abcdefghij"},
+    ]:
+        with pytest.raises(actions.BadRequest):
+            op(args)
 
 
 def test_chat_new_and_make_ticket_validation():
