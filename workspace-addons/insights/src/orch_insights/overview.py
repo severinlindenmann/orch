@@ -92,7 +92,9 @@ def validated(counts):
     allowed = SCHEMA["properties"]["items"]["items"]["properties"]
     if not all(isinstance(item, dict) for item in counts["items"]):
         return None
-    clean = {**counts, "items": _keep(counts["items"], allowed)}
+    # a field a newer orch added is left out, never a reason to show nothing (ORCH-3487); known ones stay strict
+    clean = {k: v for k, v in counts.items() if k in SCHEMA["properties"]}
+    clean["items"] = _keep(counts["items"], allowed)
     if "inventory" in counts:
         clean["inventory"] = _clean_inventory(counts["inventory"])
     if not VALIDATOR.is_valid(clean):
@@ -262,6 +264,31 @@ def _started(counts):
     return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
 
 
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def days_view(counts):
+    """ORCH-3487: runs per day for the Work over time chart, oldest first; [] when the answer has none (an older
+    orch) or any entry is not a plain day and count, so the page says it cannot draw it rather than a wrong bar."""
+    days = counts.get("days") if isinstance(counts, dict) else None
+    if not isinstance(days, list):
+        return []
+    out = []
+    for d in days[-366:]:
+        if not isinstance(d, dict):
+            return []
+        n = d.get("runs")
+        if (
+            not (isinstance(d.get("day"), str) and _DAY.fullmatch(d["day"]))
+            or not isinstance(n, int)
+            or isinstance(n, bool)
+            or n < 0
+        ):
+            return []
+        out.append({"day": d["day"], "runs": n})
+    return out
+
+
 def build_overview(counts) -> dict:
     """Fail closed: unavailable and partial answers contain no apparent zero totals or rows."""
     ready = prepare(counts)
@@ -278,6 +305,7 @@ def build_overview(counts) -> dict:
     return {
         "window": "last 30 days",
         "runs": counts["runs"],
+        "days": days_view(counts),
         "started": _started(counts),
         "tickets": counts["tickets"],
         "complete": True,

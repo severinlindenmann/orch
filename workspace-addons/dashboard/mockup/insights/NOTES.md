@@ -69,3 +69,6 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 ## By person fits a narrow page area (ORCH-3010)
 
 - insights.html: "By person" is the master's table block (`blk-table data-table`, `data-label` on each number cell). Up to 720 px (a phone, the frame beside the panel at 1440) a person is one name with "Finished: 5" lines under it; no column is cut or off screen. Same markup as the product.
+
+## 8 Dec 2026 (ORCH-3487)
+- insights.html: Work over time draws one bar per day of the last 30 days (master day-bar chart `.chart`, the same as an add-on view's chart block), with one line above it naming the total and the busiest day; a label every 7th day back from today, each bar says its day and number on hover or focus. The "Daily history isn't available yet" message stays only while fewer than two days have work. Master design system: no change.

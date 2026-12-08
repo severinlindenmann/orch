@@ -493,3 +493,20 @@ def test_overview_route_carries_the_retries(server, fake_orch, answer):
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview", timeout=5) as r:
         data = json.loads(r.read())
     assert data["retries"]["tone"] == "info" and "t was run again 2 times" in data["retries"]["text"]
+
+
+def test_overview_carries_days_for_the_chart(answer):
+    """ORCH-3487: the Work over time chart draws the counts' runs per day."""
+    from orch_insights.overview import build_overview
+
+    answer["days"] = [{"day": "2026-11-15", "runs": 0}, {"day": "2026-11-16", "runs": 3}]
+    assert build_overview(answer)["days"] == answer["days"]
+    answer["days"] = [{"day": "16 Nov", "runs": 3}]  # not a plain day: no chart rather than a wrong bar
+    assert build_overview(answer).get("days", []) == []  # refused by the schema, or dropped
+
+
+def test_a_field_a_newer_orch_adds_never_blanks_the_page(answer):
+    from orch_insights.overview import build_overview
+
+    answer["something_new"] = {"x": 1}
+    assert "error" not in build_overview(answer)

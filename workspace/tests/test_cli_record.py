@@ -963,3 +963,73 @@ def test_a_folder_swapped_for_a_link_is_never_answered_from_memory(ws, monkeypat
     runs.symlink_to(aside, target_is_directory=True)
     assert record._quick_dirs(ws) is None
     assert record.read_run_for(ws, RUN_B, TICKET_B).status != "ok"
+
+
+def _step(run, n, used_kind, name, harness="claude"):
+    return {
+        "kind": "step",
+        "id": f"{run}:{n}",
+        "at": "2026-11-16T09:00:00Z",
+        "ticket": "t_aaaaaa",
+        "harness": harness,
+        "used": {"kind": used_kind, "name": name, "source": "builtin", "action": None, "version": None},
+        "outcome": {"ok": True, "error": None, "ms": 1},
+    }
+
+
+def test_run_without_sees_line_counts_what_its_tool_reports():
+    """ORCH-3487: no run writes `run.state starting` with `sees`; a Claude run that used only Bash still could
+    have seen a skill, so it is in the skill's denominator, never 'Can't tell'."""
+    claude = cli_record.run_model("r_aaaaaaaa", [_step("r_aaaaaaaa", 1, "tool", "Bash")])
+    assert claude["sees"] == ["helper", "key", "mcp", "skill", "tool"]
+    other = cli_record.run_model("r_bbbbbbbb", [_step("r_bbbbbbbb", 1, "tool", "Bash", harness="other")])
+    assert other["sees"] == ["key", "tool"]  # unknown tool: what it used, and the keys orch itself records
+    items = {
+        i["name"]: i
+        for i in cli_record.count_items(
+            [claude, other], [{"kind": "skill", "name": "notes", "source": "workspace", "action": None}]
+        )
+    }
+    assert (
+        items["notes"]["runs"] == {"used": 0, "of": 1, "unseen": 1} and items["notes"]["seen"] == "not_seen"
+    )
+
+
+def test_per_day_lists_every_day_of_the_window():
+    runs = [{"day": "2026-11-02"}, {"day": "2026-11-02"}, {"day": "2026-11-04"}]
+    assert cli_record._per_day(runs, "2026-11-01", "2026-11-04") == [
+        {"day": "2026-11-01", "runs": 0},
+        {"day": "2026-11-02", "runs": 2},
+        {"day": "2026-11-03", "runs": 0},
+        {"day": "2026-11-04", "runs": 1},
+    ]
+
+
+def test_skill_use_counts_for_the_skill_the_inventory_shows():
+    """The agent tool names a linked workspace skill as its own: the use goes to the shown one."""
+    run = {
+        "uses": [
+            {"kind": "skill", "name": "notes", "source": "harness"},
+            {"kind": "skill", "name": "x", "source": "harness"},
+        ]
+    }
+    inv = {
+        "skills": [
+            {"name": "notes", "source": "workspace", "shadowed": False},
+            {"name": "notes", "source": "harness", "shadowed": True},
+        ]
+    }
+    cli_record._skill_sources([run], inv)
+    assert [u["source"] for u in run["uses"]] == ["workspace", "harness"]
+
+
+def test_counts_answer_has_days(proj, capsys):
+    code, (ans,) = cli_lines(capsys, "counts")
+    assert code == 0 and len(ans["days"]) == 30 and all(d["runs"] == 0 for d in ans["days"])
+    check(validator("counts", "answer"), ans, "counts")
+
+
+def test_a_workspace_tagged_skill_use_keeps_its_source():
+    run = {"uses": [{"kind": "skill", "name": "notes", "source": "workspace"}]}
+    cli_record._skill_sources([run], {"skills": [{"name": "notes", "source": "harness", "shadowed": False}]})
+    assert run["uses"][0]["source"] == "workspace"

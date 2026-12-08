@@ -44,6 +44,12 @@ _KINDS = (
     "session.input",
 )
 _USED_KINDS = ("skill", "tool", "mcp", "key", "helper")
+# ORCH-3487: what a run of each agent tool can report when its run wrote no `run.state starting` line
+# with `data.sees` (no writer sends it yet). Claude's hook and log see every tool call: a skill, a
+# connection (mcp__), a built-in tool and a helper start. A key use is written by orch itself
+# (secretrun), whatever the tool.
+_HARNESS_SEES = {"claude": ("skill", "tool", "mcp", "helper")}
+_ORCH_SEES = ("key",)
 _PREFIX = "rc1."
 _MAX_CURSOR = 4096
 POLL_SECONDS = 1.0
@@ -973,8 +979,10 @@ def run_model(run: str, events: list[dict], *, root=None, problem: bool = False)
         else:
             result = "unknown"
         items.append({**e["used"], "result": result, "at": e["at"]})
-    if sees is None:  # no capability list was written: only what the run actually used is known to be seen
-        sees = sorted({i["kind"] for i in items})
+    if sees is None:  # no capability list was written: what its agent tool reports, and what it used
+        harness = next((e.get("harness") for e in events if e.get("harness")), None)
+        known = _HARNESS_SEES.get(harness, ()) + _ORCH_SEES if harness else ()
+        sees = sorted(set(known) | {i["kind"] for i in items})
     first = events[0]["at"] if events else None
     return {
         "run": run,
@@ -1095,6 +1103,30 @@ def _runs_started(root: Path, day_from: str, day_to: str) -> int:
     return sum(day_from <= str(r.get("started_at") or "")[:10] <= day_to for r in recs)
 
 
+def _skill_sources(runs: list[dict], inv: dict) -> None:
+    """ORCH-3487: the agent tool names every skill it loads as its own ("harness"), also one of this workspace
+    linked into its folder; a use counts for the skill the inventory shows (the one not shadowed), so a used
+    workspace skill is not listed as unused next to a "harness" twin."""
+    shown = {s["name"]: s["source"] for s in inv.get("skills") or [] if not s.get("shadowed")}
+    for m in runs:
+        for u in m["uses"]:
+            if u["kind"] == "skill" and u["source"] == "harness" and u["name"] in shown:
+                u["source"] = shown[u["name"]]
+
+
+def _per_day(runs: list[dict], day_from: str, day_to: str) -> list[dict]:
+    """ORCH-3487: runs per UTC day of the window, every day listed (0 included), for the Insights chart."""
+    per: dict[str, int] = {}
+    for m in runs:
+        per[m["day"]] = per.get(m["day"], 0) + 1
+    out, day, end = [], datetime.fromisoformat(day_from), datetime.fromisoformat(day_to)
+    while day <= end and len(out) < 3650:
+        key = day.strftime("%Y-%m-%d")
+        out.append({"day": key, "runs": per.get(key, 0)})
+        day += timedelta(days=1)
+    return out
+
+
 def counts(root: Path, args) -> dict:
     from orch import config
 
@@ -1123,6 +1155,7 @@ def counts(root: Path, args) -> dict:
             m["uses"] = [u for u in m["uses"] if u["kind"] in kinds]
     stamp = _today().strftime("%Y-%m-%dT%H:%M:%SZ")
     inv = inventory.document(root, stamp)
+    _skill_sources(runs, inv)
     return {
         "schema": "orch.counts/1",
         "started": _runs_started(root, day_from, day_to),
@@ -1133,6 +1166,7 @@ def counts(root: Path, args) -> dict:
         "runs": len(runs),
         "tickets": len({m["ticket"] for m in runs}),
         "coverage": {"full": sum(not m["partial"] for m in runs), "partial": sum(m["partial"] for m in runs)},
+        "days": _per_day(runs, day_from, day_to),
         "items": count_items(runs, _unused(inv, runs, kinds)),
         "inventory": inv,
         "sharing": {
