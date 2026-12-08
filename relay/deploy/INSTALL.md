@@ -11,7 +11,7 @@ do not open TCP 8412 to the internet.
    exact tag and CPU below, then download and verify the matching files:
 
    ```sh
-   tag=relay-v0.2.0  # choose a published relay tag from Releases
+   tag=relay-v0.3.0  # choose a published relay tag from Releases
    arch=x86_64     # or aarch64, matching uname -m
    base="https://github.com/severinlindenmann/orch/releases/download/$tag"
    for file in "orch-relay-linux-$arch" "orch-relay-linux-$arch.sha256" \
