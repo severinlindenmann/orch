@@ -124,12 +124,21 @@ def _health(item, generated):
     return "working"
 
 
+# ORCH-3487: words a name writes in its own way ("openai-api-credit" is "OpenAI API credit", not "Openai api credit")
+_WORDS = {
+    "api": "API", "openai": "OpenAI", "github": "GitHub", "gitlab": "GitLab", "ux": "UX", "ui": "UI", "vm": "VM",
+    "mcp": "MCP", "ai": "AI", "pdf": "PDF", "csv": "CSV", "json": "JSON", "url": "URL", "ios": "iOS", "sql": "SQL",
+    "html": "HTML", "css": "CSS", "llm": "LLM", "ci": "CI", "pr": "PR", "aws": "AWS", "gcp": "GCP", "macos": "macOS",
+}  # fmt: skip
+
+
 def _name(item, inventory):
     if item["kind"] == "key":
         return item["name"]
     if item["kind"] == "mcp" and inventory.get("label"):
         return inventory["label"]
-    name = item["name"].replace("-", " ").replace("_", " ")
+    words = item["name"].replace("-", " ").replace("_", " ").split(" ")
+    name = " ".join(_WORDS.get(w.lower(), w) for w in words)
     return name[:1].upper() + name[1:]
 
 
@@ -252,10 +261,23 @@ def lost_view(counts):
     n = lost.get("lines") if isinstance(lost, dict) else 0
     if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
         return None
+    first, last = lost.get("first"), lost.get("last")
+    if isinstance(first, str) and isinstance(last, str) and _DAY.fullmatch(first) and _DAY.fullmatch(last):
+        # ORCH-3487: name the days, so an old loss is not read as one still going on
+        when = f"on {_day_name(first)}" if first == last else f"from {_day_name(first)} to {_day_name(last)}"
+    else:
+        when = "in the last 30 days"
     return {
         "lines": n,
-        "text": f"{n:,} helper actions in the last 30 days were not recorded, so the counts on this page are too low. They cannot be added back. If the number keeps growing, press Report a problem.",
+        "text": f"{n:,} helper actions {when} were not recorded, so the counts on this page are too low. They cannot be added back. If the number keeps growing, press Report a problem.",
     }
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _day_name(day):
+    return f"{int(day[8:10])} {_MONTHS[int(day[5:7]) - 1]}"
 
 
 def _started(counts):

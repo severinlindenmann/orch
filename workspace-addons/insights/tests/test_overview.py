@@ -510,3 +510,28 @@ def test_a_field_a_newer_orch_adds_never_blanks_the_page(answer):
 
     answer["something_new"] = {"x": 1}
     assert "error" not in build_overview(answer)
+
+
+def test_lost_helper_actions_name_their_days(answer):
+    """ORCH-3487: an old loss says when, so it is not read as one still going on."""
+    lost = {
+        "lines": 5212,
+        "reasons": {"hider_off": 5212},
+        "errors": {},
+        "first": "2026-11-16",
+        "last": "2026-11-18",
+    }
+    assert build_overview({**answer, "lost": lost})["lost"]["text"].startswith(
+        "5,212 helper actions from 16 Nov to 18 Nov were not recorded"
+    )
+    one = {**lost, "first": "2026-11-16", "last": "2026-11-16"}
+    assert "actions on 16 Nov were" in build_overview({**answer, "lost": one})["lost"]["text"]
+
+
+def test_names_keep_their_own_casing():
+    from orch_insights.overview import _name
+
+    item = {"kind": "skill", "name": "openai-api-credit"}
+    assert _name(item, {}) == "OpenAI API credit"
+    assert _name({**item, "name": "github-links"}, {}) == "GitHub links"
+    assert _name({**item, "name": "orch-ux-checklist"}, {}) == "Orch UX checklist"
