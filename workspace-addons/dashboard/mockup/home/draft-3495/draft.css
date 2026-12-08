@@ -1,0 +1,134 @@
+/* ORCH-3495 menu drafts A, B, C: names in the narrow menu and how scrolling shows.
+   The one draft sheet (DESIGN.md rule 3): tokens from the master only, every look scoped by body[data-draft]. */
+
+/* ---------- shared: the page around the menu (same in all three) ---------- */
+.d3495-note { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 12px; border: 1px dashed var(--border-strong); border-radius: 8px; font-size: 13px; line-height: 18px; color: var(--text-muted); }
+.d3495-note .chip { flex: none; }
+.d3495-note .grow { flex: 1 1 240px; }
+.d3495-note a { color: var(--text-muted); }
+.d3495-index { max-width: 880px; margin: 0 auto; }
+.d3495-index .list-row { text-decoration: none; color: var(--text); flex-wrap: wrap; }
+.d3495-who { display: inline-flex; align-items: center; gap: 8px; flex: none; width: 96px; font-size: 13px; color: var(--text-muted); }
+.d3495-when { flex: none; width: 96px; text-align: right; white-space: nowrap; }
+.d3495-state { width: 104px; }
+.d3495-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--text-faint)); flex: none; margin-left: 2px; }
+#rows .list-row { text-decoration: none; color: var(--text); }
+#rows .list-row:hover { background: var(--surface-2); }
+.d3495-chev { display: block; flex: none; width: 16px; height: 16px; background: currentColor; -webkit-mask: var(--chev) center/16px no-repeat; mask: var(--chev) center/16px no-repeat; }
+.d3495-footname { display: none; }
+@media (max-width: 720px) {
+  .d3495-when, .d3495-whoname { display: none; }
+  .d3495-who { width: auto; }
+  .d3495-state { width: auto; }
+  /* the phone keeps the menu behind the top button, as today */
+  .sidebar:not([data-open=true]) .d3495-wrap { display: none; }
+  .d3495-wrap > :is(.d3495-arrow, .d3495-more) { display: none; }
+}
+
+/* the menu's scrolling part sits in a frame, so a cue can stay at its edge while the list moves */
+@media (min-width: 721px) {
+  .d3495-wrap { position: relative; display: flex; flex-direction: column; min-height: 0; }
+  .d3495-wrap > .sidebar-scroll { flex: 0 1 auto; min-height: 0; background: none; }
+}
+
+/* ================= Draft A: names under icons, fade + arrow, bar on hover ================= */
+@media (min-width: 721px) and (max-width: 1279px) {
+  body[data-draft=A] .shell:has(.nav-label) { --sidebar-width: 84px; }
+  body[data-draft=A] .sidebar:has(.nav-label) { padding: 16px 4px 8px; gap: 12px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .brand { padding: 0; justify-content: center; }
+  body[data-draft=A] .sidebar:has(.nav-label) .nav-label { display: block; max-width: 100%; font-size: 11px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body[data-draft=A] .sidebar:has(.nav-label) .nav-item { flex-direction: column; gap: 2px; min-height: 48px; padding: 6px 2px 5px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .nav-item:is(:hover, :focus-visible):after { content: none; }
+  body[data-draft=A] .sidebar:has(.nav-label) .nav-item .count { top: 2px; right: 14px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .sidebar-scroll { overflow-x: hidden; overflow-y: auto; gap: 8px; margin: 0; padding: 0 4px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .nav-group > summary { color: var(--text-faint); }
+  /* workspace: its badge and the start of its name */
+  body[data-draft=A] .sidebar:has(.nav-label) .workspace { margin: 0 4px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .ws-switch { flex-direction: column; gap: 4px; padding: 6px 4px 5px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .ws-text { display: block; flex: none; width: 100%; }
+  body[data-draft=A] .sidebar:has(.nav-label) .ws-text strong { display: block; font-size: 11px; line-height: 14px; font-weight: 500; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  body[data-draft=A] .sidebar:has(.nav-label) .ws-text .meta { display: none; }
+  /* foot: the person and the two pages keep their names too */
+  body[data-draft=A] .sidebar:has(.nav-label) .side-foot.person-row { gap: 0; padding: 2px 0; margin: 0 -2px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .person-menu > summary > .nav-label { display: block; }
+  body[data-draft=A] .sidebar:has(.nav-label) .side-foot .nav-item { min-height: 44px; padding: 5px 0 4px; }
+  body[data-draft=A] .sidebar:has(.nav-label) .d3495-footname { display: block; max-width: 100%; font-size: 10px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (min-width: 721px) {
+  /* soft fade at the edge that has more, and the round arrow at the bottom of the menu */
+  body[data-draft=A] .d3495-wrap:before, body[data-draft=A] .d3495-wrap:after { content: ''; position: absolute; left: 0; right: 0; height: 40px; pointer-events: none; opacity: 0; transition: opacity var(--dur-base) var(--ease-move); z-index: 2; }
+  body[data-draft=A] .d3495-wrap:before { top: 0; background: linear-gradient(var(--sidebar), transparent); }
+  body[data-draft=A] .d3495-wrap:after { bottom: 0; height: 56px; background: linear-gradient(transparent, var(--sidebar) 80%); }
+  body[data-draft=A] .d3495-wrap[data-up]:before, body[data-draft=A] .d3495-wrap[data-down]:after { opacity: 1; }
+  body[data-draft=A] .d3495-arrow { position: absolute; left: 50%; bottom: 2px; z-index: 3; width: 28px; height: 28px; min-height: 28px; padding: 0; margin-left: -14px; display: grid; place-items: center; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface-3); color: var(--text); box-shadow: var(--lift-shadow); opacity: 0; pointer-events: none; transition: opacity var(--dur-base) var(--ease-move); }
+  body[data-draft=A] .d3495-wrap[data-down] .d3495-arrow { opacity: 1; pointer-events: auto; }
+  body[data-draft=A] .d3495-arrow:hover { background: var(--surface-2); border-color: var(--text-muted); }
+}
+/* the page: the same fade under the top bar and at the bottom edge of the window */
+body[data-draft=A] .topbar:after, body[data-draft=A] .shell-body:after { content: ''; pointer-events: none; opacity: 0; transition: opacity var(--dur-base) var(--ease-move); }
+body[data-draft=A] .topbar:after { position: absolute; left: 0; right: 0; top: 100%; height: 24px; margin-top: 1px; background: linear-gradient(var(--bg), transparent); }
+body[data-draft=A] .shell-body:after { position: fixed; left: var(--sidebar-width); right: 0; bottom: 0; height: 64px; z-index: 15; background: linear-gradient(transparent, var(--bg) 85%); }
+@media (max-width: 720px) { body[data-draft=A] .shell-body:after { left: 0; } }
+body[data-draft=A][data-page-up] .topbar:after, body[data-draft=A][data-page-down] .shell-body:after { opacity: 1; }
+/* a thin quiet bar, only while pointing at the area or scrolling it (the page's own bar is drawn by draft.js:
+   the browser does not repaint the window's bar when its colour changes) */
+@supports selector(::-webkit-scrollbar) {
+  body[data-draft=A] .sidebar-scroll { scrollbar-width: auto !important; }
+  body[data-draft=A] .sidebar-scroll::-webkit-scrollbar { display: block; width: 4px; height: 4px; background: transparent; }
+  body[data-draft=A] .sidebar-scroll::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  body[data-draft=A] .sidebar-scroll:is(:hover, .is-scrolling)::-webkit-scrollbar-thumb { background: var(--border-strong); }
+}
+body[data-draft=A] .d3495-pagebar { position: fixed; right: 2px; top: 0; z-index: 25; width: 4px; border-radius: 99px; background: var(--border-strong); opacity: 0; pointer-events: none; transition: opacity var(--dur-slow) var(--ease-move); }
+html.is-scrolling body[data-draft=A] .d3495-pagebar { opacity: 1; transition-duration: var(--dur-fast); }
+
+/* ================= Draft B: names on hover, a slim bar that is always there ================= */
+@media (min-width: 721px) and (max-width: 1279px) {
+  body[data-draft=B] .sidebar:has(.nav-label) .sidebar-scroll { overflow-x: hidden; overflow-y: auto; margin: -4px -8px -4px -4px; padding: 4px 2px 4px 4px; }
+  body[data-draft=B] .sidebar:has(.nav-label) .nav-item:is(:hover, :focus-visible):after { content: none; }
+  /* the add-ons start after a thin line */
+  body[data-draft=B] .sidebar:has(.nav-label) .nav-group > summary { min-height: 0; height: 1px; padding: 0; margin: 0 10px 8px; background: var(--border-strong); pointer-events: none; }
+  body[data-draft=B] .sidebar:has(.nav-label) .nav-group > summary > * { display: none; }
+  body[data-draft=B] .sidebar:has(.nav-label) .sidebar-scroll { gap: 12px; }
+}
+@media (min-width: 1280px) {
+  body[data-draft=B] .sidebar-scroll { margin-right: -10px; padding-right: 4px; }
+}
+body[data-draft=B] .d3495-fly { position: fixed; z-index: 90; display: grid; gap: 2px; padding: 6px 12px; background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--lift-shadow); font-size: 13px; line-height: 18px; color: var(--text); white-space: nowrap; pointer-events: none; transform: translateY(-50%); }
+body[data-draft=B] .d3495-fly[hidden] { display: none; }
+body[data-draft=B] .d3495-fly span { font-size: 12px; line-height: 16px; color: var(--text-muted); }
+@supports selector(::-webkit-scrollbar) {
+  body[data-draft=B] .sidebar-scroll, html:has(body[data-draft=B]) { scrollbar-width: auto !important; }
+  body[data-draft=B] .sidebar-scroll::-webkit-scrollbar, html:has(body[data-draft=B])::-webkit-scrollbar { display: block; width: 6px; height: 6px; background: transparent; }
+  body[data-draft=B] .sidebar-scroll::-webkit-scrollbar-thumb, html:has(body[data-draft=B])::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+  body[data-draft=B] .sidebar-scroll::-webkit-scrollbar-thumb:hover, html:has(body[data-draft=B])::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+}
+@supports not selector(::-webkit-scrollbar) {
+  body[data-draft=B] .sidebar-scroll, html:has(body[data-draft=B]) { scrollbar-width: thin !important; scrollbar-color: var(--border-strong) transparent; }
+}
+
+/* ================= Draft C: never icons only, the menu fits, lists say how many more ================= */
+/* This page names its menu words .nav-name, not .nav-label: the kit turns the menu into the icon rail wherever it
+   finds .nav-label between 721 and 1279 px, and this draft is the menu without that rail. */
+body[data-draft=C] .nav-item[hidden] { display: none; }
+body[data-draft=C] .nav-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-draft=C] .nav-more { color: var(--text-faint); }
+body[data-draft=C] .nav-more .d3495-chev { width: 18px; height: 18px; transition: transform var(--dur-base) var(--ease-move); }
+body[data-draft=C] .nav-more[aria-expanded=true] .d3495-chev { transform: rotate(180deg); }
+body[data-draft=C] .person-menu > summary .nav-name { flex: 1; }
+@media (min-width: 721px) and (max-width: 1279px) {
+  body[data-draft=C] .shell { --sidebar-width: 192px; }
+  body[data-draft=C] .sidebar { padding: 12px 8px; gap: 12px; }
+  body[data-draft=C] .sidebar nav { gap: 2px; }
+  body[data-draft=C] .sidebar-scroll { gap: 8px; }
+  body[data-draft=C] .sidebar .nav-item { min-height: 32px; padding: 6px 8px; gap: 10px; font-size: 13px; line-height: 18px; }
+  body[data-draft=C] .nav-group > summary { padding: 6px 8px; }
+  body[data-draft=C] .ws-switch { padding: 8px; gap: 10px; }
+  body[data-draft=C] .ws-text strong { display: block; font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+body[data-draft=C] .d3495-more { gap: 6px; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--surface-3); color: var(--text); box-shadow: var(--lift-shadow); white-space: nowrap; }
+body[data-draft=C] .d3495-more[hidden] { display: none; }
+body[data-draft=C] .d3495-more:hover { border-color: var(--text-muted); }
+body[data-draft=C] main > .d3495-more { position: sticky; bottom: 16px; align-self: center; z-index: 15; margin-top: -8px; }
+@media (min-width: 721px) {
+  body[data-draft=C] .d3495-wrap > .d3495-more { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); z-index: 3; }
+}
