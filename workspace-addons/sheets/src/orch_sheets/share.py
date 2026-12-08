@@ -19,6 +19,7 @@ How it works (owner-approved plan, 5 Dec 2026):
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -196,6 +197,13 @@ def build_bundle(root: Path, meta: dict, name: str, dest: Path) -> Path:
             safety.refusal(path, found).replace("Nothing was changed. ", "Nothing was shared. "), "refused"
         )
     model = book.load_bytes(data, store._state(root))
+    hidden = [n for n in book.all_tabs(model) if n not in book.tab_names(model)]
+    if hidden:
+        raise Refused(
+            f"{path.name} has hidden tabs ({', '.join(hidden)}); anyone with the link could read them. "
+            "Show or delete them in Excel, then share again.",
+            "refused",
+        )
     filled = sum(1 for _ in model.get_all_cells())
     if filled > MAX_SHARE_CELLS:
         raise Refused(
@@ -212,7 +220,9 @@ def build_bundle(root: Path, meta: dict, name: str, dest: Path) -> Path:
     for f in KIT:
         css = (kit / f).read_text(encoding="utf-8")
         (dest / "kit" / f).write_text(css if f == "tokens.css" else subset_css(css), encoding="utf-8")
-    (dest / "seed" / "sheet.xlsx").write_bytes(data)
+    # the shared copy is the workbook as the engine writes it: cells, formulas and formats only (no author names,
+    # file properties or other parts of the original travel to the server)
+    (dest / "seed" / "sheet.xlsx").write_bytes(bytes(model.to_xlsx()))
     seed = {
         "rev": int(meta.get("rev") or 0),
         "title": meta.get("title") or meta["id"],
@@ -229,11 +239,6 @@ def build_bundle(root: Path, meta: dict, name: str, dest: Path) -> Path:
 
 
 # ---------- share, reset, unshare ----------
-
-
-def _set_keys(root: Path, app: str, keys: dict) -> None:
-    for role, var in KEYS.items():
-        orchcli.call(root, "publish", "env", "set", app, var, stdin=keys[role], timeout=TIMEOUT)
 
 
 def _mark(root: Path, sid: str, shared: bool, app: str | None) -> None:
@@ -262,6 +267,29 @@ def _on_ticket(root: Path, meta: dict, url: str) -> str | None:
     return t
 
 
+def _keys_for(can: str) -> dict:
+    """A share that only looks has no edit key at all: the app then refuses every partner write (ORCH-3173 review)."""
+    return {r: new_key() for r in KEYS if not (r == "edit" and can == "look")}
+
+
+def _set_keys(root: Path, app: str, keys: dict) -> None:
+    for role, var in KEYS.items():
+        if role in keys:
+            orchcli.call(root, "publish", "env", "set", app, var, stdin=keys[role], timeout=TIMEOUT)
+        else:
+            orchcli.call(root, "publish", "env", "unset", app, var, timeout=TIMEOUT)
+
+
+@contextlib.contextmanager
+def _sharing(root: Path):
+    """One share, reset or unshare at a time in this workspace (a deploy takes a while): two at once would make
+    two apps, and the one not kept here could never be closed."""
+    d = store._state(root) / "sharing"
+    runfiles.mkdir_private(d, root)
+    with safety.write_lock(d, timeout=600):
+        yield
+
+
 def share(
     root: Path,
     sid: str,
@@ -273,15 +301,47 @@ def share(
     meta = store.get(root, sid)
     if meta is None:
         raise Refused(f"There is no sheet called {sid}. See the sheets with orch sheets list.", "not_found")
-    cur = share_of(root, sid)
-    if cur and reset:
-        keys = {r: new_key() for r in KEYS}
-        _set_keys(root, cur["app"], keys)  # the app restarts with them: old keys stop now
-        res = orchcli.call(root, "publish", "settings", cur["app"], "--new-token", timeout=TIMEOUT)
-        cur.update(keys=keys, link=res.get("link") or cur["link"], cap=None, reset_at=int(time.time()))
-        if res.get("expires_at") is not None:
-            cur["expires_at"] = res.get("expires_at")
+    with _sharing(root):
+        cur = share_of(root, sid)
+        if cur:
+            return _change_share(root, sid, cur, can, days, private, reset)
+        if reset:
+            raise Refused(f"{sid} is not shared. Share it with orch sheets share {sid}.", "not_found")
+        return _new_share(root, sid, meta, can, days, private)
+
+
+def _change_share(
+    root: Path, sid: str, cur: dict, can: str, days: int | None, private: bool, reset: bool
+) -> dict:
+    """An existing share: the same link, or with --reset new keys and a new private link (the old ones stop).
+    Settings given (--days, --private-network) are applied, never silently dropped."""
+    shared_can = cur.get("can", "change")
+    if can == "change" and shared_can == "look" and not reset:
+        raise Refused(
+            f"{sid} is shared to look only. For a link that can change cells, make new links (the old ones stop): "
+            f"orch sheets share {sid} --reset",
+            "refused",
+        )
+    settings = []
+    if days:
+        settings += ["--days", str(days)]
+    if private and not cur.get("private"):
+        settings += ["--private"]  # publish gives a new private link when the reach changes
+    if reset:
+        keys = _keys_for(can)
+        _set_keys(root, cur["app"], keys)  # the app restarts with them: the old keys stop now
+        cur.update(keys=keys, can=can, cap=None, reset_at=int(time.time()))
+        _store_share(root, sid, cur)  # kept at once: a failure below never leaves the old keys here
+        settings += ["--new-token"]
+    if settings:
+        res = orchcli.call(root, "publish", "settings", cur["app"], *settings, timeout=TIMEOUT)
+        if isinstance(res, dict):
+            if res.get("link") and "token=" in res["link"]:
+                cur.update(link=res["link"], url=plain_url(res["link"]), cap=None)
+            cur["expires_at"] = res.get("expires_at", cur.get("expires_at"))
+        cur["private"] = bool(cur.get("private") or private)
         _store_share(root, sid, cur)
+    if reset:
         store.record(
             root,
             {
@@ -291,15 +351,16 @@ def share(
                 "text": "made new links (old ones stopped)",
             },
         )
-        return _answer(sid, cur, can, "reset", None)
-    if cur:
-        if days:
-            res = orchcli.call(root, "publish", "settings", cur["app"], "--days", str(days), timeout=TIMEOUT)
-            cur["expires_at"] = res.get("expires_at", cur.get("expires_at"))
-            _store_share(root, sid, cur)
-        return _answer(sid, cur, can, "kept", None)
-    if reset:
-        raise Refused(f"{sid} is not shared. Share it with orch sheets share {sid}.", "not_found")
+    return _answer(
+        sid,
+        cur,
+        can if reset else ("look" if shared_can == "look" else can),
+        "reset" if reset else "kept",
+        None,
+    )
+
+
+def _new_share(root: Path, sid: str, meta: dict, can: str, days: int | None, private: bool) -> dict:
     name = app_name(sid)
     tmp = Path(tempfile.mkdtemp(prefix="orch-sheet-share-"))
     try:
@@ -315,7 +376,7 @@ def share(
         raise Refused(
             "Publish did not give the sheet a private link. Nothing was shared; try again.", "refused"
         )
-    keys = {r: new_key() for r in KEYS}
+    keys = _keys_for(can)
     try:
         _set_keys(root, name, keys)
     except orchcli.Refused as e:
@@ -326,6 +387,7 @@ def share(
         "link": res["link"],
         "url": plain_url(res["link"]),
         "keys": keys,
+        "can": can,
         "expires_at": res.get("expires_at"),
         "shared_at": int(time.time()),
         "private": bool(private),
@@ -385,6 +447,11 @@ def _answer(sid: str, entry: dict, can: str, did: str, ticket: str | None) -> di
 
 
 def unshare(root: Path, sid: str, discard: bool = False) -> dict:
+    with _sharing(root):
+        return _unshare(root, sid, discard)
+
+
+def _unshare(root: Path, sid: str, discard: bool) -> dict:
     cur = share_of(root, sid)
     if cur is None:
         raise Refused(f"{sid} is not shared.", "not_found")
@@ -436,6 +503,12 @@ def _cap(root: Path, sid: str, share_: dict, fresh: bool = False) -> str:
     if share_.get("cap") and not fresh:
         return share_["cap"]
     link = urllib.parse.urlsplit(share_["link"])
+    if (
+        link.scheme != "https"
+        and not share_.get("private")
+        and link.hostname not in ("127.0.0.1", "localhost")
+    ):
+        raise Refused("The shared sheet's link is not https; orch sends its key only over https.", "refused")
     try:
         resp = _open(urllib.request.Request(share_["link"], method="GET"))
         loc = None
@@ -454,7 +527,15 @@ def _cap(root: Path, sid: str, share_: dict, fresh: bool = False) -> str:
         )
     cap = urllib.parse.urlsplit(urllib.parse.urljoin(share_["link"], loc))
     prefix = f"/a/{share_['app']}/~"
-    if (cap.scheme, cap.netloc) != (link.scheme, link.netloc) or not cap.path.startswith(prefix):
+    segments = cap.path.split("/")
+    if (
+        (cap.scheme, cap.netloc) != (link.scheme, link.netloc)
+        or not cap.path.startswith(prefix)
+        or "%" in cap.path
+        or "." in segments
+        or ".." in segments
+        or cap.path.count("/") != 4
+    ):
         raise Refused("The shared sheet sent orch somewhere else. Nothing was sent.", "refused")
     base = urllib.parse.urlunsplit(
         (cap.scheme, cap.netloc, cap.path if cap.path.endswith("/") else cap.path + "/", "", "")

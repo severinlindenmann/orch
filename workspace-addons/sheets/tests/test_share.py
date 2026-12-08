@@ -333,3 +333,99 @@ def test_the_upload_passes_publishs_secret_check_and_keeps_the_page_style(ws, tm
     assert len(css) < 60_000
     comp = (d / "kit" / "components.css").read_text()
     assert ".btn" in comp and ".card" in comp and "body" in comp
+
+
+# ---- what the adversarial review found (ORCH-3173) ----
+
+
+def test_a_look_only_share_has_no_edit_key_until_reset(ws, pub, cli):
+    code, out = cli("share", "travel-budget", "--view-only")
+    assert code == 0 and out["can"] == "look"
+    assert "SHEET_EDIT_KEY" not in pub.apps[out["app"]]["env"]
+    assert "edit" not in share.share_of(ws, "travel-budget")["keys"]
+    url, key = opened(out["link"])
+    assert call(url + "api/sheet", key)[1]["role"] == "view"
+    # asking for a link that can change never hands out one silently
+    code, err = cli("share", "travel-budget")
+    assert code == 2 and "--reset" in err["error"]
+    code, out2 = cli("share", "travel-budget", "--reset")
+    assert code == 0 and out2["can"] == "change"
+    url2, key2 = opened(out2["link"])
+    assert call(url2 + "api/sheet", key2)[1]["role"] == "edit"
+    assert call(url2 + "api/sheet", key)[0] == 401
+    # and back to look only: the edit key is taken off the server
+    code, out3 = cli("share", "travel-budget", "--reset", "--view-only")
+    assert code == 0 and "SHEET_EDIT_KEY" not in pub.apps[out["app"]]["env"]
+    url3, _ = opened(out3["link"])
+    assert call(url3 + "api/sheet", key2)[0] == 401
+
+
+def test_settings_on_a_shared_sheet_are_applied_not_dropped(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    code, again = cli("share", "travel-budget", "--private-network", "--days", "3")
+    assert code == 0
+    settings = [c for c in pub.calls if c[:2] == ["publish", "settings"]][-1]
+    assert "--private" in settings and settings[settings.index("--days") + 1] == "3"
+    assert again["link"] != out["link"]  # a new reach is a new private link
+    assert share.share_of(ws, "travel-budget")["private"] is True
+
+
+def test_hidden_tabs_are_never_shared(ws, pub, cli):
+    from orch_sheets import book
+
+    path = ws / "sheets" / "travel-budget.xlsx"
+    m = book.load(path)
+    m.new_sheet()
+    m.set_user_input(2, 1, 1, "salaries")
+    m.hide_sheet(2) if hasattr(m, "hide_sheet") else m.set_sheet_state(2, "hidden")
+    book.write_bytes(bytes(m.to_xlsx()), path)
+    code, err = cli("share", "travel-budget")
+    assert code == 2 and "hidden tabs" in err["error"]
+    assert not pub.apps
+
+
+def test_the_shared_copy_is_the_engines_file_not_the_original(ws, tmp_path):
+    import zipfile
+
+    path = ws / "sheets" / "travel-budget.xlsx"
+    with zipfile.ZipFile(path, "a") as z:  # a part orch does not know, e.g. a property with the author's name
+        z.writestr("customXml/item9.xml", "<x>Severin private note</x>")
+    d = share.build_bundle(ws, store.get(ws, "travel-budget"), "sheet-x-abc123", tmp_path / "b")
+    seed = zipfile.ZipFile(d / "seed" / "sheet.xlsx")
+    assert "customXml/item9.xml" not in seed.namelist()
+    assert not any(b"private note" in seed.read(n) for n in seed.namelist())
+
+
+def test_partner_writes_have_limits(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    _, sheet = call(url + "api/sheet", key)
+    code, err = call(url + "api/set", key, {"cells": {"ZZZ9999999": "x"}, "rev": sheet["rev"], "name": "M"})
+    assert code == 400
+    many = {f"A{i}": "x" for i in range(1, 1002)}
+    assert call(url + "api/set", key, {"cells": many, "rev": sheet["rev"], "name": "M"})[0] == 400
+    pub.apps[out["app"]]["mod"].MAX_FILLED = 10
+    code, err = call(url + "api/set", key, {"cells": {"K1": "x"}, "rev": sheet["rev"], "name": "M"})
+    assert code == 413 and "full" in err["error"]
+
+
+def test_remote_refuses_odd_secret_addresses(ws, pub, cli, monkeypatch):
+    cli("share", "travel-budget")
+    entry = share.share_of(ws, "travel-budget")
+    app = entry["app"]
+    for loc in (f"/a/{app}/~c/../../other/", f"/a/{app}/~c%2f..%2fx/", f"/a/{app}/~c/x/y/"):
+
+        def moved(req, follow=False, loc=loc):
+            raise urllib.error.HTTPError(req.full_url, 302, "Found", {"Location": loc}, None)
+
+        monkeypatch.setattr(share, "_open", moved)
+        with pytest.raises(share.Refused, match="somewhere else"):
+            share._cap(ws, "travel-budget", entry, fresh=True)
+
+
+def test_remote_sends_its_key_only_over_https(ws, pub, cli):
+    cli("share", "travel-budget")
+    entry = dict(share.share_of(ws, "travel-budget"))
+    entry["link"] = entry["link"].replace("http://127.0.0.1", "http://sheets.example.org")
+    with pytest.raises(share.Refused, match="https"):
+        share._cap(ws, "travel-budget", entry, fresh=True)

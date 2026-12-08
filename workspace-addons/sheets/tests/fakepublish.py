@@ -69,6 +69,10 @@ class FakePublish:
             app = self.apps.get(args[3])
             if app is None:
                 raise LookupError("No app with that name here.")
+            if args[2] == "unset":
+                app["env"].pop(args[4], None)
+                self.mp.delenv(args[4], raising=False)
+                return {"name": args[3], "vars": [{"name": n} for n in app["env"]]}
             app["env"][args[4]] = stdin
             self.mp.setenv(args[4], stdin)  # the app (in this process) reads its variables per request
             return {"name": args[3], "vars": [{"name": n} for n in app["env"]], "status": "running"}
@@ -76,7 +80,7 @@ class FakePublish:
             app = self.apps.get(args[2])
             if app is None:
                 raise LookupError("No app with that name here.")
-            if "--new-token" in args:
+            if "--new-token" in args or "--private" in args:
                 app["token"], app["cap"] = "apv_" + secrets.token_urlsafe(24), secrets.token_hex(16)
             return {"name": args[2], "link": self._link(args[2]), "expires_at": "2027-03-05T00:00:00Z"}
         if sub == "list":

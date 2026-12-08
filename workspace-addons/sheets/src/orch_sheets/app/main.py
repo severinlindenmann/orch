@@ -34,11 +34,13 @@ import book
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("DATA_DIR") or HERE / "data")
 MAX_BODY = 256 * 1024
-MAX_CELLS = 5000  # cells one write may change
+MAX_CELLS = 1000  # cells one write may change
+MAX_FILLED = 40_000  # filled cells the shared copy may grow to (it starts at 20,000 at most)
+MAX_FILE = 8 * 1024 * 1024  # bytes of the shared copy after a write
 MAX_TEXT = 4000  # characters typed into one cell
 MAX_NAME = 40
 MIN_KEY = 24
-KEEP_CHANGES = 2000
+KEEP_CHANGES = 20_000  # 20 writes of the most cells each before the oldest lines go
 FILES = {
     "": ("partner.html", "text/html; charset=utf-8"),
     "index.html": ("partner.html", "text/html; charset=utf-8"),
@@ -202,7 +204,10 @@ def set_cells(role: str, body: dict) -> dict:
             index = book.resolve_tab(model, tab)
         except LookupError as e:
             raise Refused(404, str(e).strip("'\"")) from None
-        old = {ref.upper(): book.type_into(model, index, ref, text) for ref, text in cells.items()}
+        try:
+            old = {ref.upper(): book.type_into(model, index, ref, text) for ref, text in cells.items()}
+        except ValueError as e:
+            raise Refused(400, str(e).strip("'\"")) from None
         model.evaluate()
         new = {ref: model.get_cell_content(index, *book.parse_ref(ref)) for ref in old}
         values = {ref: book.value(model, index, *book.parse_ref(ref)) for ref in old}
@@ -217,7 +222,11 @@ def set_cells(role: str, body: dict) -> dict:
         }
         if not changed:
             return out
+        if sum(1 for _ in model.get_all_cells()) > MAX_FILLED:
+            raise Refused(413, "The shared sheet is full. Clear some cells or ask the person who shared it.")
         result = bytes(model.to_xlsx())
+        if len(result) > MAX_FILE:
+            raise Refused(413, "The shared sheet is full. Clear some cells or ask the person who shared it.")
         _write(DATA / "sheet.xlsx", result)
         st.update(rev=cur + 1, sha=_sha(result))
         _write(DATA / "state.json", json.dumps(st).encode())
