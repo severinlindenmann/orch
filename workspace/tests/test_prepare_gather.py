@@ -350,3 +350,28 @@ def test_a_list_of_one_says_no_position():
         secretscan.refuse_if_secret_in(
             None, {"sources": [{"lines": "password=hunter2hunter2"}]}, "What I found part", verb="saved"
         )
+
+
+def test_prepares_found_json_is_not_a_file_of_the_ticket_once_saved(proj):
+    """ORCH-3488: Prepare writes found.json in the ticket's files to pipe it in; the ticket page shows it as
+    the What I found card, so the raw file is left out of the Files list once the part is on the ticket."""
+    t = tickets.create(proj, "Sign-in fails on Safari", "human:t")
+    d = tickets.artifacts_path(proj, t["id"])
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "found.json").write_text(json.dumps(FOUND), encoding="utf-8")
+    (d / "report.md").write_text("# Report", encoding="utf-8")
+    names = lambda: [r["name"] for r in tickets.artifacts_list(proj, t["id"])]  # noqa: E731
+    assert names() == ["found.json", "report.md"]  # not saved yet: still a file like any other
+    tickets.set_found(proj, t["id"], FOUND, "agent:claude")
+    assert names() == ["report.md"]
+    # a found.json of another shape, or in a sub-folder, is a real file and stays listed
+    (d / "sub").mkdir()
+    (d / "sub" / "found.json").write_text(json.dumps(FOUND), encoding="utf-8")
+    assert "sub/found.json" in names()
+    other = {"sources": [{"name": "Something else", "lines": "Not what the ticket shows."}], "facts": []}
+    (d / "found.json").write_text(json.dumps(other), encoding="utf-8")
+    assert "found.json" in names()  # same shape, other words: not the saved copy, so it stays in sight
+    (d / "found.json").write_text(json.dumps({"sources": [], "rows": 3}), encoding="utf-8")
+    assert "found.json" in names()
+    (d / "found.json").write_text("not json", encoding="utf-8")
+    assert "found.json" in names()
