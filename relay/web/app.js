@@ -447,7 +447,10 @@
     $('#b-reach').innerHTML = off.length === 1 ? `<span class="badge">${reachDot(off[0])} ${esc(off[0].name)} is not reachable</span>` : off.length > 1 ? `<span class="badge"><span class="dot idle" aria-hidden="true"></span> ${off.length} workspaces are not reachable</span>` : '';
     connRender();
     const t = tById(V.id), w = wsById(V.id) || wsById(t && t.ws);
-    const scroll = $('.b-scroll'), keep = scroll ? scroll.scrollTop : null;
+    // The scroll is kept only when the same chat is drawn again and the person scrolled up in it; another chat, and
+    // a chat whose messages arrive after it opened, starts at its newest message (ORCH-3424).
+    const scroll = V.shown === V.id ? $('.b-scroll') : null;
+    const keep = scroll && scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 4 ? scroll.scrollTop : null;
     const draft = V.shown === V.id ? $('[data-composer] [name=text]') : null, draftText = draft ? draft.value : '', hadFocus = draft && document.activeElement === draft;
     // The open More… comes from the page too: its toggle event arrives a moment after the click, and a redraw in
     // between would close the menu again (ORCH-3195).
