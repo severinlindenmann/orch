@@ -305,6 +305,41 @@ def test_a_lost_answer_after_queueing_never_queues_twice(proj, new_ticket, start
     assert again["again"] is True and _waiting(proj, tid) == ["Go on"]
 
 
+def _git_orch_files(proj):
+    import subprocess as sp
+
+    out = sp.run(
+        ["git", "status", "--short", "-uall", ".orch"], cwd=proj, capture_output=True, text=True, check=True
+    )
+    return [line for line in out.stdout.splitlines() if line.strip()]
+
+
+@pytest.mark.skipif(__import__("shutil").which("git") is None, reason="needs git")
+def test_continue_leaves_git_status_clean(proj, new_ticket, started):
+    """t_wwwdpe: the client ids and the lock are this computer's state, kept where init's exclude list covers
+    them (R1.3, R1.4). An ids file an older release left in .orch/runs/ is read once and moved."""
+    import subprocess as sp
+
+    from orch import skills
+
+    sp.run(["git", "init", "-q", str(proj)], check=True)
+    skills.ensure_gitignore(proj)
+    tid = new_ticket()
+    _with_session(proj, tid)
+    before = set(_git_orch_files(proj))
+    old = proj / ".orch" / "runs" / f"{tid}.continue.json"
+    old.parent.mkdir(parents=True)
+    old.write_text(
+        json.dumps({"c-oldoldold": {"ticket": tid, "id": "x", "state": "queued"}}), encoding="utf-8"
+    )
+    assert runcontinue.run(proj, tid, ME, "Old one", "c-oldoldold")["again"] is True  # still known
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678")
+    assert not old.exists() and not old.parent.exists()
+    assert runcontinue.run(proj, tid, ME, "Old one", "c-oldoldold")["again"] is True  # carried over
+    assert set(_git_orch_files(proj)) == before
+    assert not [f for f in _git_orch_files(proj) if "continue" in f]
+
+
 def test_the_watcher_is_a_detached_isolated_process(proj, monkeypatch):
     """The real spawn: `python -I -P -m orch.localrun` (no code from the workspace folder), its own session,
     no input or output of ours."""
