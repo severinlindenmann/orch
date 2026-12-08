@@ -118,14 +118,14 @@ def _kit_dir() -> Path:
 # The partner page uses these master classes and plain elements only; the bundle carries just their rules (the
 # whole master is 400 KB, and parts of it, such as the sign-in menu, read like secrets to publish's upload check).
 _USED_CLASS = re.compile(
-    r"\.(sheet-|change-|card\b|btn\b|chip\b|page\b|page-header|meta\b|stack\b|tabs\b|field\b|input\b|grow\b|"
+    r"\.(sheet-|sheets-page\b|change-|card\b|btn\b|chip\b|page\b|page-header|meta\b|stack\b|tabs\b|field\b|input\b|grow\b|"
     r"pad\b|wide\b|num\b|is-)"
 )
 _ELEMENT = re.compile(
     r"^(:root|html|body|\*|main|header|aside|section|form|label|h[1-3]|p|b|a|button|input|table|"
     r"thead|tbody|tr|th|td|ul|li|::selection|:focus-visible)([\s:.\[>+~,]|$)"
 )
-_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 
 
 def _keep(selector: str) -> bool:
@@ -165,9 +165,7 @@ def subset_css(css: str) -> str:
             inner = subset_css(body)
             if inner:
                 out.append(f"{head}{{{inner}}}")
-        elif head.startswith(("@keyframes", "@property")):
-            out.append(f"{head}{{{body}}}")
-        elif not head.startswith("@") and _keep(head):
+        elif head.startswith(("@keyframes", "@property")) or not head.startswith("@") and _keep(head):
             out.append(f"{head}{{{body}}}")
         i = k + 1
     return "\n".join(out)

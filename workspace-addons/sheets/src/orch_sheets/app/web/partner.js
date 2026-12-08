@@ -262,5 +262,6 @@
     const start = () => { draw(); setInterval(() => { if (!document.hidden && !S.editing && !S.saving) reload(false).catch(() => {}); }, POLL_MS); };
     if (canEdit() && !S.name) askName(start); else start();
   }
+  window.addEventListener('hashchange', () => location.reload());  // a new key or name: start again
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
