@@ -55,7 +55,7 @@ CSP = (
 )
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 REF_RE = re.compile(r"^[A-Za-z]{1,3}[1-9][0-9]{0,6}$")
-BY_RE = re.compile(r"^(agent|human):[A-Za-z0-9_.@ -]{1,64}$")
+BY_RE = re.compile(r"^[a-z]{3,8}:[A-Za-z0-9_.@ -]{1,64}$")  # who the helper's CLI says made it (never link:)
 _lock = threading.Lock()
 
 
@@ -203,7 +203,9 @@ def set_cells(role: str, body: dict) -> dict:
             raise Refused(400, "Type your name first: each change shows who made it.")
         by = "link:" + name
     else:
-        by = body.get("by") if isinstance(body.get("by"), str) and BY_RE.match(body["by"]) else "agent:helper"
+        by = body.get("by")
+        if not (isinstance(by, str) and BY_RE.match(by)) or by.startswith("link:"):
+            by = "helper"
     with _lock:
         st = state()
         cur = int(st.get("rev") or 0)

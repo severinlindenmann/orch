@@ -1,6 +1,6 @@
 ---
 name: orch-sheets
-description: Use when a ticket needs an Excel sheet (a budget, a list, a plan with numbers) that the person and the helpers both work on, or when the person asks for the Sheets page. Not for sharing a sheet by link outside this workspace (that comes later) and not for files that are not .xlsx.
+description: Use when a ticket needs an Excel sheet (a budget, a list, a plan with numbers) that the person and the helpers both work on, or when the person asks for the Sheets page. Also for sharing a sheet by private link when the person asks. Not for files that are not .xlsx.
 metadata:
   owner: "orch"
   status: "active"
@@ -28,6 +28,19 @@ Every command takes `--json` (exit 0 ok, 2 refused with `{"error", "code"}`). Ce
 - Open the page: `orch sheets open` (or the Sheets tab in the dashboard).
 - Put a sheet on its ticket, so the ticket shows an Open sheet button: `orch sheets link <ticket> <sheet>`.
 - See whether the page runs: `orch sheets status --json`.
+
+## Shared by link
+Only when the person asks to share (it makes the sheet visible outside this workspace; needs a connected publish
+server):
+- Share: `orch sheets share travel-budget --json` prints the link for the person to send (they can change cells and
+  type their name once); `--view-only` for a link that can only look, `--days <n>` for how long it works.
+- From then on the shared copy counts: read and write it with `--remote`
+  (`orch sheets range travel-budget A1:I9 --remote --json`, `orch sheets set ... --remote`). A local `set` is
+  refused with code `shared`.
+- Bring the partner's changes here: `orch sheets pull travel-budget`.
+- New links (every old one stops): `orch sheets share travel-budget --reset`. Stop sharing (brings the shared copy
+  back first): `orch sheets unshare travel-budget`.
+- Never put the link itself on a ticket or in a note: it holds the key. The ticket gets the address without it.
 
 ## Rules
 - Keep sheets in the `sheets/` folder with a plain name (`travel-budget.xlsx`).
