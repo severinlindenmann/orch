@@ -34,6 +34,9 @@
   state.voice={deepgram:{set:true,last4:'4f2a'},tts_enabled:true};
  };
  if(options.has('tools'))state.seedTools();
+ // ?many: 48 workspaces for the Workspaces table's filters and pages (ORCH-3439, layout A of ORCH-3440).
+ if(options.has('many'))state.workspaces.push(...Array.from({length:46},(_,i)=>{const t=['Sales','Support','Finance','Research'][i%4],n=['Backend','Reports','Pricing','Website','Payroll','Newsletter'][i%6];
+  return {...state.workspaces[0],id:'ws_many_'+i,name:t+' · '+n+' '+(1+Math.floor(i/12)),group:i%3?'g_work':'g_private',online:i%5!==2,last_seen:stamp,unread:i%7===3?i:0,orch_version:'33',phone_outdated:i%9===4,dashboard_url:i%4===1?null:'https://ws'+i+'.example.com'}}));
  if(options.has('pending'))state.workspaces[0].pending={description:'Campaigns and customer reports',tags:['team'],rev:1};
  window.portalDemo=state;
  window.fetch=async(url,options={})=>{

@@ -322,7 +322,10 @@ async fn flow_creation_rules() {
         assert_eq!(s, 409, "{back}: {v}");
         assert_eq!(v["error"], "no_address");
         let m = v["message"].as_str().unwrap();
-        assert!(m.contains("Dashboard address") && m.contains("open Workspaces"), "{m}");
+        assert!(
+            m.contains("Dashboard address") && m.contains("open Workspaces"),
+            "{m}"
+        );
     }
     // the admin sets the dashboard address: https only, origin only
     let (s, _) = t

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta name="publish-admin-url" content=""><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
+<head><meta name="publish-admin-url" content=""><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>orch relay · Admin</title><meta name="color-scheme" content="dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/admin/widgets.css" class="list-css" media="not all"><link rel="stylesheet" href="/admin/style.css"><link rel="stylesheet" href="/admin/look.css"><script src="/admin/look.js"></script></head>
 <body class="has-shell">
 <a class="skip-link btn primary sm" href="#app" id="skip-link">Skip to content</a>
 <div class="shell"><aside class="sidebar">
@@ -822,20 +822,39 @@ async function resetPerson(p){if(!await confirmDialog('Make a new setup link for
 async function removePerson(p){const n=(p.phones||[]).length;if(!await confirmDialog('Remove '+p.name+'?','They can no longer sign in to any workspace with this relay'+(n?', and their '+(n===1?'phone or browser is':n+' phones and browsers are')+' signed out':'')+'. This cannot be undone.','Remove person'))return;await api('/people/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
 function personPick(p){if(!peopleList.length)return null;const s=el('select',{onchange:async()=>{try{await api('/phones/'+enc(p.id)+'/person','PUT',{person:s.value||null});p.person=s.value||null;toast('Saved')}catch(e){showError(null,e)}}},el('option',{value:''},'Nobody yet'),peopleList.map(x=>el('option',{value:x.id,selected:x.id===p.person},x.name)));return field('Belongs to',s)}
 function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.value.trim();const r=await api('/workspaces/'+enc(w.id)+'/dashboard','PUT',{url:url||null});w.dashboard_url=r.dashboard_url;f.elements.dashboard.value=r.dashboard_url||'';toast('Saved')},field('Dashboard address',input('dashboard',w.dashboard_url||'',{type:'url',placeholder:'https://…',autocomplete:'off'}),'Where people go back to after they sign in with this relay. Leave it empty when they only use the dashboard on their own computer.'),el('div',{class:'actions'},submit('Save address')));return dirtySave(f,()=>f.elements.dashboard.value.trim())}
-// ---------- workspaces (ORCH-3439): every workspace in one list; a row opens its panel (Dashboard address, access key) ----------
-function dashboardChip(w){return w.dashboard_url?el('span',{class:'chip',title:w.dashboard_url},'Dashboard address set'):el('span',{class:'chip outline'},'No dashboard address')}
-function workspaceRow(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
- return el('a',{class:'card-row row-link',href:'#workspaces?open='+enc(w.id),'data-row':'','data-ws-row':w.id,onclick:e=>{e.preventDefault();setParams({open:w.id},true)}},
-  el('div',{class:'grow'},el('h3',{},w.name),el('p',{class:'meta muted'},gChip(w.group),' ',el('span',{class:'status'+(on?' running':'')},el('span',{class:'dot '+(on?'live':w.unlinked_at||w.idle_warning?'needs':'idle')}),networkStatus(w)),' · Version '+(w.orch_version||'not known yet'),u?' · '+u+(u===1?' message waiting':' messages waiting'):'')),
-  dashboardChip(w))}
+// ---------- workspaces (ORCH-3439, layout A of ORCH-3440): one table with filters, group, search and pages; a row opens its panel ----------
+// The master widgets sheet (data-table, list-tools) is on only for list pages that use it, so no other page changes look.
+const WIDGET_PAGES=['workspaces'],WS_PAGE=15;
+const WS_FILTERS=[['','All',()=>true],['offline','Offline',w=>!w.online],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated]];
+function wsCells(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
+ return [el('span',{class:'row'},el('span',{class:'dot '+(on?'live':w.unlinked_at||w.idle_warning?'needs':'idle'),'aria-hidden':'true'}),el('strong',{},w.name)),
+  groupById(w.group)?.name||'No group',networkStatus(w),w.phone_outdated?el('span',{class:'chip attn'},'Needs update'):(w.orch_version||'–'),
+  w.dashboard_url?el('span',{title:w.dashboard_url},'Set'):el('span',{class:'chip warning'},'Not set'),u?String(u):'–']}
+const WS_COLS=[['Workspace','title-cell'],['Group'],['Status'],['orch'],['Dashboard address'],['Waiting','numeric']];
 async function workspacesPage(v){
+ const P=()=>hashState().params,set=patch=>{setParams(patch);draw()},on=workspaces.filter(w=>w.online).length;
+ const seg=el('div',{class:'segmented',role:'group','aria-label':'Show'}),grp=el('select',{'aria-label':'Group'},el('option',{value:''},'All groups'),groupList.map(g=>el('option',{value:g.id},g.name)),workspaces.some(w=>!groupById(w.group))?el('option',{value:'none'},'No group'):null);
+ const q=input('wsSearch','',{type:'search',placeholder:'Find a workspace','aria-label':'Find a workspace',autocomplete:'off'});
+ const body=el('div'),foot=el('div',{class:'row card-row'});
  const order=[...workspaces].sort((a,b)=>{const ga=groupList.findIndex(g=>g.id===a.group),gb=groupList.findIndex(g=>g.id===b.group);return (ga<0?999:ga)-(gb<0?999:gb)||a.name.localeCompare(b.name)});
- const on=workspaces.filter(w=>w.online).length;
- const list=panel('Workspaces · '+workspaces.length,...(order.length?order.map(workspaceRow):[empty('No workspaces yet','Add one to connect it to this relay.',el('a',{class:'button primary',href:'#add'},'Add workspace'))]));
- if(order.length)list.firstChild.append(el('span',{class:'meta muted'},on+' online'));
- show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Workspaces'),el('p',{class:'muted'},'Choose a workspace to see its connections, set its dashboard address, replace its access key or remove it.')),list);
+ function state(){const p=P(),f=WS_FILTERS.some(([k])=>k===p.get('f'))?p.get('f'):'',g=p.get('g')||'';return {f,g:g==='none'||groupById(g)?g:'',q:(p.get('q')||'').trim(),page:Math.max(1,parseInt(p.get('p')||'1',10)||1)}}
+ function draw(){const s=state();grp.value=s.g;if(document.activeElement!==q)q.value=s.q;
+  const inGroup=order.filter(w=>!s.g||(s.g==='none'?!groupById(w.group):w.group===s.g)).filter(w=>!s.q||w.name.toLowerCase().includes(s.q.toLowerCase()));
+  seg.replaceChildren(...WS_FILTERS.map(([k,l,fn])=>el('button',{type:'button',class:'btn','aria-pressed':String(k===s.f),onclick:()=>{set({f:k,p:''});seg.querySelector('[aria-pressed=true]')?.focus()}},l+' '+inGroup.filter(fn).length)));
+  const rows=inGroup.filter(WS_FILTERS.find(([k])=>k===s.f)[2]),pages=Math.max(1,Math.ceil(rows.length/WS_PAGE)),page=Math.min(s.page,pages),shown=rows.slice((page-1)*WS_PAGE,page*WS_PAGE);
+  if(!rows.length){body.replaceChildren(empty(workspaces.length?'No workspace matches':'No workspaces yet',workspaces.length?'Change the filter or the search.':'Add one to connect it to this relay.',workspaces.length?button('Show all',()=>set({f:'',g:'',q:'',p:''}),'outline'):el('a',{class:'button primary',href:'#add'},'Add workspace')));foot.hidden=true;return}
+  body.replaceChildren(el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':'Workspaces'},
+   el('thead',{},el('tr',{},WS_COLS.map(([t,c])=>el('th',{scope:'col',class:c||null},t)))),
+   el('tbody',{},shown.map(w=>el('tr',{'data-ws-row':w.id,tabindex:'0','aria-label':'Open '+w.name,onclick:()=>setParams({open:w.id},true),onkeydown:e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setParams({open:w.id},true)}}},wsCells(w).map((c,i)=>el('td',{class:WS_COLS[i][1]||null,'data-label':i?WS_COLS[i][0]:null},c))))))));
+  foot.hidden=rows.length<=WS_PAGE;
+  foot.replaceChildren(el('span',{class:'meta grow'},((page-1)*WS_PAGE+1)+'–'+((page-1)*WS_PAGE+shown.length)+' of '+rows.length+' workspaces'),
+   button('Previous',()=>{set({p:page-1>1?page-1:''});focusSoon(foot.querySelector('button:not(:disabled)'))},'ghost sm'),el('span',{class:'meta'},'Page '+page+' of '+pages),button('Next',()=>{set({p:page+1});focusSoon(foot.querySelector('button:not(:disabled)'))},'outline sm'));
+  foot.querySelectorAll('button')[0].disabled=page<=1;foot.querySelectorAll('button')[1].disabled=page>=pages}
+ grp.onchange=()=>set({g:grp.value,p:''});let typing;q.oninput=()=>{clearTimeout(typing);typing=setTimeout(()=>set({q:q.value.trim(),p:''}),150)};
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Workspaces'),el('p',{class:'meta muted'},workspaces.length+' · '+on+' online')),
+  el('section',{class:'card'},workspaces.length?el('div',{class:'pad'},el('div',{class:'list-tools'},seg,el('div',{class:'row'},grp,q))):null,body,foot));
  let openId='';
- function sync(params){const id=params.get('open')||'';if(id===openId)return;openId=id;
+ function sync(params){draw();const id=params.get('open')||'';if(id===openId)return;openId=id;
   document.querySelectorAll('dialog.sheet[open]').forEach(d=>orch.close(d));if(!id)return;
   const w=workspaces.find(x=>x.id===id);if(!w){openId='';setParams({open:''});return}
   const d=workspaceSheet(w);d.onclosed=()=>{if(hashState().key==='workspaces'&&hashState().params.get('open')===id){openId='';closeOpen()}else if(openId===id)openId='';document.querySelector('[data-ws-row="'+CSS.escape(id)+'"]')?.focus()}}
@@ -915,7 +934,7 @@ async function route(){
  refreshDraft=null;
 document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');
  onParams=null;const hk=hashState().key,key=screens.some(([k])=>k===hk)?hk:'overview',title=screens.find(([k])=>k===key)[1];
- document.title='orch relay · '+title;$('#crumb').textContent=title;for(const a of $('#nav').children){a.classList.toggle('active',a.hash==='#'+key);if(a.hash==='#'+key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
+ for(const l of document.querySelectorAll('link.list-css'))l.media=WIDGET_PAGES.includes(key)?'all':'not all';document.title='orch relay · '+title;$('#crumb').textContent=title;for(const a of $('#nav').children){a.classList.toggle('active',a.hash==='#'+key);if(a.hash==='#'+key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  if(!token){auth();return}document.body.classList.remove('signedout');const v=++epoch;
  const topAdd=$('#top-add');topAdd.hidden=!['overview','subscribers'].includes(key);topAdd.textContent=key==='subscribers'?'Add subscriber':'Add workspace';topAdd.href=key==='subscribers'?'#subscribers':'#add';topAdd.onclick=key==='subscribers'?e=>{e.preventDefault();subscriberDialog()}:null;document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
  pageLoading=true;const slow=loadingTimer=setTimeout(()=>{if(v===epoch)app.replaceChildren(skeleton())},300);
