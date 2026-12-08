@@ -32,6 +32,8 @@ struct DraftVoice: Sendable, Equatable {
     var transcript: String
     var lang: String
     var langSource: VoiceMemo.LangSource
+    /// The words are still being written down (ORCH-3434): the bubble shows at once, the item waits until they are in.
+    var writing: Bool = false
 }
 struct DraftPin: Sendable, Equatable {
     var n: Int
@@ -80,6 +82,8 @@ struct PendingVoice: Codable, Sendable, Equatable {
     var transcript: String
     var lang: String
     var langSource: VoiceMemo.LangSource
+    /// true while the words are being written down (ORCH-3434): not sent until `fillTranscript`; nil once they are in.
+    var writing: Bool? = nil
 }
 struct PendingPin: Codable, Sendable, Equatable {
     var n: Int
@@ -147,6 +151,8 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
 
     var id: String { clientId }
     var isNewTopic: Bool { kind == .send && ticket == nil && !general && joinAfter == nil }
+    /// A voice memo whose words are still being written down: shown, not sent yet (ORCH-3434).
+    var isWritingDown: Bool { voice?.writing == true }
     var isWaiting: Bool { sentMessageId == nil && failure == nil }
     /// A review verdict can still be changed while it only lives on this phone (M4): not stored by the relay yet, and no
     /// request that may have been stored is on its way or unanswered (ORCH-2126).
@@ -356,7 +362,7 @@ final class Outbox {
             item.files = try draft.files.map { try copy($0.url, kind: $0.kind, name: $0.name, mime: $0.mime, duration: $0.duration) }
             if let v = draft.voice {
                 item.voice = PendingVoice(file: try copy(v.url, kind: .voice, name: "voice.m4a", mime: "audio/m4a", duration: v.duration),
-                                          transcript: v.transcript, lang: v.lang, langSource: v.langSource)
+                                          transcript: v.transcript, lang: v.lang, langSource: v.langSource, writing: v.writing ? true : nil)
             }
             if let f = draft.feedback {
                 item.feedback = PendingFeedback(artifactId: f.artifactId, artifactRev: f.artifactRev, verdict: f.verdict, pins: try f.pins.map { p in
@@ -508,6 +514,15 @@ final class Outbox {
     // MARK: Manage
 
     func item(clientId: String) -> OutboxItem? { items.first { $0.clientId == clientId } }
+
+    /// The words of a voice memo that was shown at once (ORCH-3434): the item can go now. Returns false when it is gone.
+    @discardableResult
+    func fillTranscript(_ clientId: String, transcript: String, lang: String, langSource: VoiceMemo.LangSource) -> Bool {
+        guard let i = items.firstIndex(where: { $0.clientId == clientId }), items[i].voice != nil else { return false }
+        items[i].voice?.transcript = transcript; items[i].voice?.lang = lang; items[i].voice?.langSource = langSource
+        items[i].voice?.writing = nil
+        save(); return true
+    }
     func discard(_ clientId: String) { items.removeAll { $0.clientId == clientId }; removeFolder(clientId); save() }
     /// Try a refused message again (same client_id).
     func retry(_ clientId: String) {
@@ -590,6 +605,7 @@ final class Outbox {
             flushAgain = false
             for id in items.filter(\.isWaiting).map(\.clientId) {
                 guard let item = self.item(clientId: id), item.isWaiting, item.joinAfter == nil else { continue }   // waits for its topic's ack
+                if item.isWritingDown { continue }   // its words are still being written down (ORCH-3434)
                 if !item.isDue(now: now()) { return events }      // backing off: later items wait too (order is kept)
                 do { events.append(try await deliver(item, client)) }
                 catch let e as RelayError {

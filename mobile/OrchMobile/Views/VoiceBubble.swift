@@ -215,8 +215,12 @@ struct OwnVoiceBubble: View {
                 Circle().fill(Theme.brand).frame(width: 10, height: 10).accessibilityHidden(true)
                 Text("Voice memo").foregroundStyle(Theme.brand)
             }.themeFont(13).padding(.leading, 52)
-            Text(item.voice?.transcript ?? item.text).themeFont(17).textSelection(.enabled)
-                .accessibilityIdentifier("voice-transcript")
+            if item.writingDown {
+                Text("Writing it down…").themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("voice-writing")
+            } else {
+                Text(item.voice?.transcript ?? item.text).themeFont(17).textSelection(.enabled)
+                    .accessibilityIdentifier("voice-transcript")
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .bottom, spacing: 5) { language; receipt }
                 VStack(alignment: .trailing, spacing: 4) { language; receipt }

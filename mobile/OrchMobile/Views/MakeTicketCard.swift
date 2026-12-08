@@ -44,6 +44,7 @@ struct MakeTicketCard: View {
                 if let date = Self.dateLabel(question.message.body.when) {
                     Text(date).themeFont(13).foregroundStyle(Theme.muted)
                 }
+                if case .failed(let id)? = model.answerStatus(question) { NotSentRetryLine(clientId: id) }
                 HStack(spacing: 10) {
                     option("make", title: "Make topic", primary: true, id: "make-ticket")
                     option("not_now", title: "Not now", primary: false, id: "make-ticket-not-now")
@@ -69,7 +70,8 @@ struct MakeTicketCard: View {
         Button {
             guard !busy else { return }
             answeredAt = Date()
-            tapped = value
+            tapped = value; model.haptic(.light)
+            if case .failed(let id)? = model.answerStatus(question) { model.discardAnswer(id) }
             Task {
                 await model.answer(question, with: value)
                 tapped = nil
