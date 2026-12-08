@@ -1,0 +1,192 @@
+/* ORCH-3484 drafts A, B, C: a compact Publish page with pins. The one draft sheet (DESIGN.md rule 3):
+   tokens from the master only, every rule under the drafts' own body class. Product pages never link it. */
+
+/* ---------- shared ---------- */
+body.pp-draft .pp { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); min-width: 0; }
+body.pp-draft .pp > *, body.pp-draft .pp-pins > * { min-width: 0; }
+body.pp-draft .pp-headrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+body.pp-draft .pp-draftnote { margin: 0; }
+body.pp-draft .pp-n { color: var(--text-faint); font-size: var(--fs-meta); font-weight: 400; font-variant-numeric: tabular-nums; }
+body.pp-draft .pp mark, body.pp-draft .pp-menu mark { background: var(--brand-soft); color: var(--text); border-radius: 2px; }
+body.pp-draft .pp-tools { margin: 0; }
+body.pp-draft .pp-tools-r { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+body.pp-draft .pp-sort select { width: 160px; }
+body.pp-draft .pp-find { position: relative; display: block; min-width: 0; }
+body.pp-draft .pp-find > .ic { position: absolute; left: var(--s3); top: 0; bottom: 0; margin-block: auto; width: 16px; height: 16px; color: var(--text-faint); pointer-events: none; }
+body.pp-draft .pp-find .input { width: 280px; padding-left: var(--s6); }
+body.pp-draft .pp-card { overflow: hidden; }
+body.pp-draft .pp-scroll { position: relative; overflow: auto; max-height: max(320px, calc(100dvh - var(--pp-top, 320px) - var(--pp-below, 64px))); overscroll-behavior: contain; }
+
+/* one row = one line: pin, kind of thing, name, about, state, end, actions */
+body.pp-draft .pp-row { display: grid; grid-template-columns: 24px 20px minmax(150px, 1.1fr) minmax(0, 2.2fr) 96px 132px var(--pp-acts, 112px); align-items: center; column-gap: var(--s3); min-height: var(--control-height); padding: 0 var(--s3); border-top: 1px solid var(--border); font-size: var(--fs-body); line-height: 20px; }
+body.pp-draft [role=list] > .pp-row:first-child { border-top: 0; }
+body.pp-draft .pp-row:hover, body.pp-draft .pp-row:focus-within { background: var(--surface-2); }
+body.pp-draft .pp-head { position: sticky; top: 0; z-index: 2; min-height: var(--s6); border-top: 0; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: var(--fs-meta); font-weight: 500; }
+body.pp-draft .pp-head:hover { background: var(--surface); }
+body.pp-a .pp-head { position: static; }  /* the page scrolls, not a box inside it */
+body.pp-draft .pp-any { flex: none; vertical-align: middle; }
+body.pp-draft .pp-ico { position: relative; display: inline-flex; color: var(--text-faint); }  /* holds its hidden word, so that never widens the page */
+body.pp-draft .pp-ico .ic { width: 16px; height: 16px; }
+body.pp-draft .pp-name { color: var(--text); font-weight: 500; text-decoration: none; }
+body.pp-draft .pp-name:hover, body.pp-draft .pp-name:focus-visible { text-decoration: underline; }
+body.pp-draft .pp-about { color: var(--text-muted); font-size: 13px; }
+body.pp-draft .pp-none, body.pp-draft .pp-kept { color: var(--text-faint); }
+body.pp-draft .pp-tk { font-family: var(--font-mono); font-size: var(--fs-meta); color: var(--text-faint); }
+body.pp-draft .pp-state, body.pp-draft .pp-ends { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
+body.pp-draft .pp-st { display: inline-flex; align-items: center; gap: var(--s2); }
+body.pp-draft .pp-dot-running { background: var(--success); }
+body.pp-draft .pp-dot-sleeping { background: var(--text-faint); }
+body.pp-draft .pp-dot-stopped { background: transparent; box-shadow: inset 0 0 0 2px var(--text-faint); }
+body.pp-draft .pp-warn { color: var(--warning); }
+body.pp-draft .pp-acts { display: flex; align-items: center; justify-content: flex-end; gap: var(--s1); }
+body.pp-draft .pp-sub { display: none; }
+body.pp-draft .pp-showmore { width: 100%; justify-content: center; border-top: 1px solid var(--border); border-radius: 0; }
+
+/* the pin: quiet until the row is pointed at, filled mint while pinned (the look of the old sidebar pin) */
+body.pp-draft .pp-pin { color: var(--text-faint); opacity: .55; }
+body.pp-draft .pp-pin .ic { width: 16px; height: 16px; }
+body.pp-draft :is(.pp-row, .pp-tr, .pp-tile):is(:hover, :focus-within) .pp-pin, body.pp-draft .pp-pin:focus-visible { opacity: 1; color: var(--text); }
+body.pp-draft .pp-pin[aria-pressed=true] { opacity: 1; color: var(--brand); }
+body.pp-draft .pp-pin[aria-pressed=true] .ic, body.pp-draft .menu-item.is-pinned .ic { fill: currentColor; }
+body.pp-draft .pp-more .ic { fill: currentColor; }
+
+/* the row menu: a small panel beside the button; a sheet from the bottom on a phone */
+body.pp-draft dialog.pp-menu { position: fixed; inset: auto; left: var(--pp-x, var(--s4)); top: var(--pp-y, var(--s4)); margin: 0; width: 336px; max-width: calc(100vw - var(--s6)); max-height: calc(100dvh - var(--s4)); overflow: auto; padding: var(--s1); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); color: var(--text); box-shadow: var(--lift-shadow); }
+body.pp-draft dialog.pp-menu::backdrop { background: transparent; }
+body.pp-draft .pp-menu-h { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s1) var(--s1) var(--s3); min-width: 0; }
+body.pp-draft .pp-menu-h strong { flex: 1; }
+body.pp-draft .pp-facts { grid-template-columns: 112px minmax(0, 1fr); gap: var(--s1) var(--s3); padding: var(--s1) var(--s3) var(--s3); font-size: 13px; line-height: 18px; border-bottom: 1px solid var(--border); margin-bottom: var(--s1); }
+body.pp-draft .pp-menu .menu-item .ic { width: 16px; height: 16px; color: var(--text-muted); }
+body.pp-draft .pp-menu .menu-item.danger .ic { color: var(--danger); }
+body.pp-draft .pp-menu .menu-item.is-pinned .ic { color: var(--brand); }
+body.pp-draft .pp-sep { border: 0; border-top: 1px solid var(--border); margin: var(--s1) 0; }
+
+/* ---------- A: pinned tiles on top, one list ---------- */
+body.pp-a .pp-pins { display: grid; gap: var(--s2); }
+body.pp-draft .pp-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: var(--s2); }
+body.pp-draft .pp-tile { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "ico name name" "ico meta acts"; align-items: center; column-gap: var(--s2); padding: var(--s2) var(--s1) var(--s1) var(--s3); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); min-width: 0; margin: 0; }
+body.pp-draft .pp-tile:hover, body.pp-draft .pp-tile:focus-within { border-color: var(--border-strong); }
+body.pp-draft .pp-tile > .pp-ico { grid-area: ico; align-self: start; margin-top: 2px; }
+body.pp-draft .pp-tile > .pp-name { grid-area: name; padding-right: var(--s2); }
+body.pp-draft .pp-tile-meta { grid-area: meta; color: var(--text-muted); font-size: var(--fs-meta); line-height: 16px; }
+body.pp-draft .pp-tile-meta .pp-st { gap: 6px; }
+body.pp-draft .pp-tile-acts { grid-area: acts; display: flex; }
+body.pp-draft .pp-tile-acts .ic { width: 16px; height: 16px; }
+body.pp-draft .pp-tile-hint { display: flex; grid-column: 1 / -1; align-items: center; gap: var(--s2); padding: var(--s3); border-style: dashed; background: none; color: var(--text-muted); font-size: 13px; }
+body.pp-draft .pp-tile-hint .ic { width: 16px; height: 16px; color: var(--text-faint); }
+
+/* ---------- B: two tabs, a dense table, pinned rows stay on top ---------- */
+body.pp-b .pp { gap: var(--s3); }
+body.pp-b .pp-chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+body.pp-b .pp-chips .chip-btn { min-height: var(--s6); cursor: pointer; }
+body.pp-b .pp-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+body.pp-b .pp-table th { position: sticky; top: 0; z-index: 3; height: var(--s6); white-space: nowrap; }
+body.pp-b .pp-table td { height: var(--control-height); padding-block: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); font-size: 13px; }
+body.pp-b .pp-table :is(th, td):first-child { padding-inline: var(--s2) 0; }
+body.pp-b .pp-table td.pp-c-acts { overflow: visible; padding-left: 0; }
+body.pp-b .pp-namecell { display: grid; grid-template-columns: minmax(0, 1fr); }
+body.pp-b .pp-name { font-size: var(--fs-body); }
+body.pp-b .pp-th { display: inline-flex; align-items: center; gap: var(--s1); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+body.pp-b .pp-th:hover { color: var(--text); }
+body.pp-b th[aria-sort=none] .chev { opacity: .35; }
+body.pp-b th[aria-sort=ascending] .chev { transform: rotate(180deg); }
+body.pp-b .pp-w-pin { width: 36px; }
+body.pp-b .pp-w-name { width: 23%; }
+body.pp-b .pp-w-ticket { width: 21%; }
+body.pp-b .pp-w-when { width: 100px; }
+body.pp-b .pp-w-when2 { width: 144px; }
+body.pp-b .pp-table-apps .pp-w-name { width: 20%; }
+body.pp-b .pp-w-kind { width: 96px; }
+body.pp-b .pp-w-state { width: 96px; }
+body.pp-b .pp-w-ends { width: 140px; }
+body.pp-b .pp-w-acts { width: 116px; }
+body.pp-b .pp-tr.is-pinned td { background: var(--surface-2); }
+body.pp-b .pp-tr.is-sticky td { position: sticky; top: var(--pp-t, 0); z-index: 2; }
+body.pp-b .pp-tr.is-last-pin td { border-bottom-color: var(--border-strong); }
+body.pp-b .pp-tr:hover td { background: var(--surface-2); }
+body.pp-b .pp-tr.is-pinned:hover td { background: var(--surface-3); }
+
+/* ---------- C: search first, grouped ---------- */
+body.pp-c .pp-row { grid-template-columns: 24px 20px minmax(190px, 1.2fr) minmax(0, 2.6fr) 140px var(--pp-acts, 112px); }
+body.pp-c .pp-row > .pp-state { display: none; }
+body.pp-c .pp-about .pp-st { gap: 6px; }
+body.pp-c .pp-top { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+body.pp-c .pp-find-lg { flex: 1 1 320px; max-width: 640px; }
+body.pp-c .pp-find-lg > .ic { left: var(--s4); width: 20px; height: 20px; }
+body.pp-c .pp-find-lg .input { width: 100%; min-height: var(--s8); padding-left: var(--s8); font-size: 16px; background: var(--surface); }
+body.pp-c .pp-groups { display: grid; gap: var(--s3); }
+body.pp-c .pp-group > .card-h { min-height: var(--row-height); padding-block: var(--s1); flex-wrap: nowrap; }
+body.pp-c .pp-group > .card-h:last-child { border-bottom: 0; }
+body.pp-c .pp-group > .card-h h2 { white-space: nowrap; }
+body.pp-c .pp-group .pp-sort select { width: 152px; min-height: var(--s6); padding-block: var(--s1); }
+
+/* ---------- wide screens: the room goes to the words ---------- */
+@media (min-width: 1600px) {
+  body.pp-a .pp-row { grid-template-columns: 24px 20px minmax(200px, 1fr) minmax(0, 2.4fr) 120px 160px var(--pp-acts, 112px); }
+}
+
+/* ---------- phone: two short lines per row, pin and "more" on the right for the thumb ---------- */
+@media (max-width: 720px) {
+  body.pp-draft .pp-desk, body.pp-draft .pp-head, body.pp-draft .pp-about, body.pp-draft .pp-row > .pp-state, body.pp-draft .pp-row > .pp-ends { display: none; }
+  body.pp-draft .pp-scroll { max-height: none; overflow: visible; }
+  body.pp-draft .pp-row { grid-template-columns: 16px minmax(0, 1fr) 44px 44px; grid-template-areas: "ico name pin more" "ico sub pin more"; column-gap: var(--s2); row-gap: 0; padding: var(--s1) 0 var(--s1) var(--s3); min-height: 56px; cursor: pointer; }
+  body.pp-draft .pp-row > .pp-ico { grid-area: ico; align-self: start; margin-top: 10px; }
+  body.pp-draft .pp-row > .pp-name { grid-area: name; align-self: end; }
+  body.pp-draft .pp-row > .pp-pin { grid-area: pin; opacity: 1; }
+  body.pp-draft .pp-row > .pp-acts { grid-area: more; }
+  body.pp-draft .pp-sub { display: block; grid-area: sub; align-self: start; color: var(--text-muted); font-size: var(--fs-meta); line-height: 16px; }
+  body.pp-draft .pp-sub .pp-st { gap: 6px; }
+  body.pp-draft .pp-sub-wrap { white-space: normal; padding-bottom: var(--s1); }
+  body.pp-draft .pp-sub-wrap .pp-any { margin-top: 2px; }
+  body.pp-draft .pp-pin { opacity: 1; }
+  body.pp-draft .pp-tools { flex-direction: column; align-items: stretch; }
+  body.pp-draft .pp-tools-r { flex-wrap: nowrap; }
+  body.pp-draft .pp-find { flex: 1; }
+  body.pp-draft .pp-find .input { width: 100%; }
+  body.pp-draft .pp-sort select { width: 136px; }
+  body.pp-draft .segmented { width: 100%; flex-wrap: nowrap; }
+  body.pp-draft .segmented .btn { flex: 1; justify-content: center; }
+  body.pp-draft .pp-headrow .btn { flex: none; }
+  body.pp-draft .page-foot { flex-wrap: wrap; gap: var(--s2); }
+  body.pp-draft .page-foot .row { flex-wrap: nowrap; }
+
+  body.pp-draft dialog.pp-menu { left: 0; right: 0; top: auto; bottom: 0; width: 100%; max-width: none; max-height: 86dvh; border-width: 1px 0 0; border-radius: var(--radius-card) var(--radius-card) 0 0; padding: var(--s2) var(--s2) max(var(--s3), env(safe-area-inset-bottom)); }
+  body.pp-draft dialog.pp-menu::backdrop { background: var(--scrim); }
+  body.pp-draft .pp-facts { grid-template-columns: 104px minmax(0, 1fr); }
+
+  body.pp-draft .pp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.pp-draft .pp-tile { grid-template-columns: 16px minmax(0, 1fr) 44px; grid-template-areas: "ico name name" "meta meta acts"; padding: var(--s2) 0 0 var(--s3); cursor: pointer; }
+  body.pp-draft .pp-tile > .pp-ico { margin-top: 2px; }
+  body.pp-draft .pp-tile > .pp-name { padding-right: var(--s2); }
+  body.pp-draft .pp-tile-hint { padding: var(--s3); cursor: default; }
+
+  /* the quick filters scroll sideways; the last one in sight fades out at the edge, so it reads as "more this way" */
+  body.pp-b .pp-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: calc(var(--page-gutter) * -1); padding-right: var(--s7); -webkit-mask-image: linear-gradient(to right, black calc(100% - var(--s7)), transparent); mask-image: linear-gradient(to right, black calc(100% - var(--s7)), transparent); }
+  body.pp-b .pp-chips .chip-btn { flex: none; min-height: var(--control-height); }
+  body.pp-b .table-wrap .pp-table { display: block; min-width: 0; }
+  body.pp-b .pp-table thead, body.pp-b .pp-table colgroup, body.pp-b .pp-table td { display: none; }
+  body.pp-b .pp-table tbody { display: block; }
+  body.pp-b .pp-table tr { display: grid; grid-template-columns: minmax(0, 1fr) 44px 44px; align-items: center; column-gap: var(--s2); min-height: 56px; padding-left: var(--s3); border-bottom: 1px solid var(--border); cursor: pointer; }
+  body.pp-b .pp-table tr:last-child { border-bottom: 0; }
+  body.pp-b .pp-table td:is(.pp-c-pin, .pp-c-name, .pp-c-acts) { display: block; height: auto; padding: 0; border: 0; background: none; }
+  body.pp-b .pp-table td.pp-c-name { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; }
+  body.pp-b .pp-table td.pp-c-pin { grid-column: 2; grid-row: 1; }
+  body.pp-b .pp-table td.pp-c-acts { grid-column: 3; grid-row: 1; }
+  body.pp-b .pp-sub { grid-area: auto; }
+  body.pp-b .pp-table td.pp-c-name { padding-block: var(--s2); }
+  body.pp-b .pp-tr.is-pinned { background: var(--surface-2); }
+  body.pp-b .pp-tr.is-last-pin { border-bottom-color: var(--border-strong); }
+
+  body.pp-c .pp-top { gap: var(--s2); }
+  body.pp-c .pp-find-lg { flex-basis: 100%; }
+  body.pp-c .pp-group > .card-h { flex-wrap: wrap; }
+}
+
+/* ---------- index: the three drafts side by side ---------- */
+body.pp-index { padding: var(--s6) var(--page-gutter); }
+body.pp-index main { max-width: var(--content-width); margin: 0 auto; display: grid; gap: var(--s5); }
+body.pp-index .pp-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--s4); }
+body.pp-index .pp-pick { display: grid; gap: var(--s2); align-content: start; color: var(--text); text-decoration: none; }
+body.pp-index .pp-pick:hover { border-color: var(--border-strong); }
+body.pp-index .pp-pick h2 { font-size: 16px; line-height: 24px; }
+body.pp-index .pp-pick ul { margin: 0; padding-left: var(--s4); color: var(--text-muted); display: grid; gap: var(--s1); }
