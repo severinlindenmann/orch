@@ -88,7 +88,7 @@ class StateCache:
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
 
-    def _signature(self):
+    def _files_look(self):
         try:
             return self.revisions.fingerprint() if self.revisions is not None else None
         except OSError:
@@ -98,14 +98,14 @@ class StateCache:
         """For a page request: the watcher's last look when it runs (no folder walk per request), else a new one."""
         look = getattr(self.revisions, "current", None)
         if look is None:
-            return self._signature()
+            return self._files_look()
         try:
             return look()
         except OSError:
             return None
 
     def _build(self):
-        sig = self._signature()  # taken before the read: a change during the build makes the copy stale
+        sig = self._files_look()  # taken before the read: a change during the build makes the copy stale
         began = time.monotonic()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
         self.took = time.monotonic() - began
@@ -198,7 +198,7 @@ class StateCache:
             # has not looked while it rested); once per rest
             with self.lock:
                 done = self._built_since(since)
-            if done or self._signature() == self.sig:
+            if done or self._files_look() == self.sig:
                 with self.lock:
                     if self.rest_since == since:
                         self.rest_since = None
@@ -225,7 +225,7 @@ class StateCache:
             self.requested = began
         with self.rebuild:
             with self.lock:
-                done = self.at >= began and self.sig == self._signature()
+                done = self.at >= began and self.sig == self._files_look()
             if not done:
                 try:
                     self._store(*self._build())
@@ -345,7 +345,7 @@ class StateCache:
     def invalidate(self, state: dict):
         """After a change: `state` (the fresh answer of that change) replaces the copy; a rebuild already running
         cannot overwrite it with older data. A shallow copy: the caller may add its own keys to its dict."""
-        self._store(dict(state), self._signature())
+        self._store(dict(state), self._files_look())
         self._print(state)
 
     def close(self):

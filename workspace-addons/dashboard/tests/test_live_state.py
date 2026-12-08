@@ -306,7 +306,7 @@ def test_the_ticket_list_warms_after_the_first_state(monkeypatch):
     order, done = [], threading.Event()
 
     class Cache:
-        def get(self):
+        def get(self, request=True):
             order.append("state")
 
     class Srv:
