@@ -229,6 +229,71 @@ def _words_for(t: dict | None) -> str:
     return "Chat" if t is None else f"{t.get('key') or t['id']} ({_title(t)})"
 
 
+MOVED_OFF = "the item it was made for moved to "
+
+
+def _request_q(t: dict, mid: str) -> dict | None:
+    """The 'Work on it?' question of the ticket orch made only for item `mid` (a workspace's new request)."""
+    r = (t.get("ext") or {}).get("relay") or {}
+    if r.get("request_message") != mid:
+        return None
+    return next((q for q in t.get("questions") or [] if q.get("kind") == "relay:request"), None)
+
+
+def _close_request(root: Path, old: dict, mid: str, to_words: str, by: str) -> str:
+    """ORCH-3470: the person moved the item off the ticket orch made only for it. Its open 'Work on it?'
+    question is discarded (the person's own settle) and the ticket dropped, so no Yes there starts a helper on
+    an item that now lives elsewhere. Returns the question id ("" when there was nothing open)."""
+    q = _request_q(old, mid)
+    if q is None or q.get("answer") is not None or old.get("status") in tickets.CLOSED:
+        return ""
+    tickets.discard(root, old["id"], q["id"], by, VIA)
+
+    def drop(tk):
+        tk.setdefault("ext", {}).setdefault("relay", {})["moved_off"] = q["id"]  # Undo knows it by this
+        if tk["status"] not in tickets.CLOSED:
+            tk["status"], tk["waiting_on"] = "dropped", None
+        tickets.add_history(tk, by, f"Dropped: {MOVED_OFF}{to_words}. Undo brings it back.")
+
+    tickets.apply_op(root, old["id"], drop, by=by)
+    return q["id"]
+
+
+def _reopen_request(root: Path, t: dict, mid: str, by: str) -> str:
+    """ORCH-3470: Undo of _close_request (the item moved back): the question is open again, the ticket waits
+    for the person's OK, and the held pickup holds again. Returns the question id ("" when not ours)."""
+    from orch import relay  # relay imports inbox_sorted
+
+    q = _request_q(t, mid)
+    r = (t.get("ext") or {}).get("relay") or {}
+    if q is None or r.get("moved_off") != q["id"] or not q.get("taken_back"):
+        return ""
+    if not tickets.reopen_question(root, t["id"], q["id"], by, f"Undo: {q['id']} is open again"):
+        return ""
+
+    def unmark(tk):
+        ((tk.get("ext") or {}).get("relay") or {}).pop("moved_off", None)
+
+    tickets.apply_op(root, t["id"], unmark, by=by)
+
+    def hold(data):
+        rec = data.get(mid)
+        if not isinstance(rec, dict):
+            rec = data[mid] = {
+                "from": r.get("from"),
+                "ticket": t["id"],
+                "general": False,
+                "at": tickets.now(),
+                "new": True,
+            }
+        rec.pop("not_started", None)
+        rec["hold"] = q["id"]
+
+    with contextlib.suppress(Refused, OSError), relay.locked(root):
+        relay._pickups_edit(root, hold)
+    return q["id"]
+
+
 def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
     """A person moves item `mid` to a ticket (key or id), to "chat" (Keep in Chat) or to "new" (a new ticket
     named `title`, else the item's summary). Returns {id, from, to, changed, old_helper, started, why_not}."""
@@ -259,6 +324,7 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
         "changed": False,
         "old_helper": "",
         "started": "",
+        "request": "",
     }
     same = (old or {}).get("id") == (target or {}).get("id")
     if same and not (target is None and item.get("guess") and not _decided(item)):
@@ -272,6 +338,8 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
             # moved back to where it was: the list says so, its helper gets it again (a short note when it had
             # read it before, else the whole item: its queued input was taken back on the way out)
             inbox_sorted.place(root, item, {"id": target["id"], "key": target.get("key")}, "put", by=by)
+            if _reopen_request(root, target, mid, by):
+                res["request"] = "open again"
             moves = len(item.get("earlier") or [])
             if any(runs.read_state(root, target["id"], _pids(mid, target["id"], moves)).values()):
                 what = inbox_sorted._line(item.get("summary"), 120)
@@ -297,6 +365,10 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "") -> dict:
         if old is not None:
             with contextlib.suppress(Refused, OSError, ValueError):
                 tickets.log(root, old["id"], f"An inbox item moved to {_words_for(target)} ({mid}).", by)
+            with contextlib.suppress(Refused, OSError, ValueError):
+                if _close_request(root, tickets.load(root, old["id"]), mid, _words_for(target), by):
+                    res["request"] = "closed"
+                    res["request_ticket"] = old.get("key") or old["id"]
     return res
 
 
@@ -311,6 +383,11 @@ def text(res: dict) -> str:
         out += " The helper that read it was told to ignore it."
     elif res["old_helper"] == "taken back":
         out += " Its helper had not read it yet: taken back."
+    if res.get("request") == "closed":
+        key = res["request_ticket"]
+        out += f" {key} was made only for it: its Work on it question is closed and it is dropped."
+    elif res.get("request") == "open again":
+        out += " Its Work on it question is open again."
     if res.get("why_not"):
         out += f" No helper started: {res['why_not']}."
     back = res["from"]
