@@ -74,7 +74,8 @@ def test_refusals(tk, run):
 
 
 def test_a_discard_starts_no_helper_and_leaves_one_line_for_its_next_run(tk, run, monkeypatch):
-    """ORCH-3443 (owner, 8 Dec): a discarded question starts no helper; the helper finds one line in its input."""
+    """ORCH-3443 (owner, 8 Dec): a discarded question starts no helper; the helper finds one line in
+    its input."""
     from orch import runs
 
     root, tid, qid = tk
