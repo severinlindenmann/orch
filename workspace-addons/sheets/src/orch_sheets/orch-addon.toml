@@ -1,0 +1,33 @@
+# Sheets: Excel files the person and the helpers work on together; the page shows them and takes typing (Preview).
+schema = "orch.addon/1"
+orch_api = 1
+name = "sheets"
+version = "0.1.0"
+description = "Excel files you and the helpers work on together: see every sheet, type into cells, see who changed what."
+docs = "docs.json"                         # its pages on the Documentation page (contracts/docs-pages.md)
+run = "orch_sheets"                        # orch sheets <args>  ->  python -m orch_sheets <args>
+skill = "skills/orch-sheets"
+agents_block = "skills/orch-sheets/AGENTS-block.md"
+ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/addons/sheets/ext.schema.json
+background = true                          # orch sheets start|stop|status --json (orch start / orch stop): the page
+gitignore = [".orch/addons/sheets/"]
+
+[[selfcheck]]
+label = "Sheets answer"
+fails = "Sheets does not answer. Turn the Sheets add-on off and on again."
+args = ["list", "--json"]
+
+[dashboard]
+label = "Sheets"
+icon = "list"
+order = 16
+stage = "preview"
+
+[page]
+path = "/"
+label = "Open Sheets"
+
+[[ticket_view]]
+field = "sheet"
+label = "Open sheet"
+format = "open-page"

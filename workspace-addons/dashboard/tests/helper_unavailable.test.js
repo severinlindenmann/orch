@@ -26,3 +26,11 @@ test('the Start choice greys the start with the reason, but not the model pick',
   assert.notEqual(S.why('model', {unavailable:reason}), reason);
   assert.notEqual(S.why('main', {}), reason);
 });
+
+// ORCH-3402: the ticket's Start and Chat say a login that never worked is not signed in yet, with its sign-in step.
+test('a helper login that never worked says not signed in yet with its step, never stopped working', () => {
+  const never = {...claude('renew'), label:'Codex', name:'codex', helper:'codex', worked:false, sign_in:'codex login'};
+  assert.equal(helpers.helperStartReason(logins([never])), 'Codex is not signed in yet. Open a terminal and run codex login.');
+  assert.equal(helpers.helperStartReason(logins([{...never, renew:true}])), 'Codex is not signed in yet.');  // its Sign in button does it
+  assert.match(helpers.helperStartReason(logins([{...never, worked:true}])), /^The Codex login stopped working\.$/);
+});

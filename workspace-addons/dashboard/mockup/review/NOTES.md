@@ -193,8 +193,10 @@ The Fable walk of PR #3204 compared the build with the owner's picks of 25 Nov (
 M hold up work now.", the groups Holds up work now / Put it live / Try it yourself / Look at the result (Run it sits
 with Try it yourself), and every row has a second line (why it waits · ticket). Old and new wording side by side is
 **Changed words** and never zooms. A release says **Put it live** with **See the changes**. **Comment** is on every
-card (results and Try it yourself too) and turns on pointing: "Comment is on. Click a picture or a paragraph, or write
-about the whole card." with Whole card and Done. A finished result says "Everything you asked for is done and tested."
+card (results and Try it yourself too) and opens the comment box at once (ORCH-3443, owner 8 Dec: the pointing step
+"Comment is on. Click a paragraph…" with Whole card and Done is gone; a spot on a picture is marked in the large
+view). A question card has **Discard** in its foot beside Open ticket: it closes a question that no longer matters,
+waits for Undo like an answer, and starts no helper. A finished result says "Everything you asked for is done and tested."
 and folds the steps under "What the helper did: N steps, each with its evidence"; a part still open reads "You asked
 for: … You got: …" on top.
 

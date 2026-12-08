@@ -273,6 +273,9 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - 5 Dec 2026 (ORCH-3154): a connection the helper tool did not test says `Not checked` (plain chip, no colour) with
   one line why and `Check again`. It is never a warning: nothing on Home, no ticket, nothing on the phone. A tool on
   this computer (no login) that does not start says `Cannot be reached` / `Try again`, never `Needs renewing`.
+- 7 Dec 2026 (ORCH-3402, persona walk): a login whose check never passed here (a helper tool found but never signed in)
+  says `Not signed in yet` (amber chip, tone needs) with its sign-in step ("Open a terminal and run:" + the command and
+  Copy), never `Needs renewing`; a Renew button reads `Sign in` for it. `Needs renewing` only after a login that once worked.
 
 - Helper tab, last card: "Prepare tickets when I save" (ORCH-741), one switch, on by default; saves at once. Off: Save ticket keeps the ticket as written until Start. Only a person turns it on. The daily limit (30 by default) is named in the text and shown in Usage.
 - 19 Nov (ORCH-971): "Accept small finished work for me" and "Merge releases without my click" show only where the workspace has pull requests (a github.com remote on its folder, or the Pull requests add-on is on). A switch that is already on still shows so it can be turned off. The mockup shows a workspace with pull requests.

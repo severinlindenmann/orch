@@ -73,6 +73,9 @@ Home: the question is body text; answering moves the card out, the next one in, 
   tickets and start no new work: <links>" ("and start no new work" only for the main helper). `?login=several`: one
   banner "N things stopped working", the names, `See what to fix` (Settings › Helper, the list). Each thing that
   stopped counts in the title ("N things need you", manager 17 Nov), not in the Needs you badge. Nothing shows when all works or nothing was checked yet; a shared copy shows none of it.
+- 7 Dec 2026 (ORCH-3402): a helper login that never passed its check here is the same Blocked now row, but says
+  "<tool> is not signed in yet." and, under it, "Helpers start no new work. Open a terminal and run <command>." with
+  `Sign in`; the ticket's Start reason and Chat say the same sentence, Chat's status line "Not signed in yet".
 - `?login=approve` (#1549): a workspace check file that is new or changed waits for the person: the red banner says
   "The <name> waits for you to approve it" and its one button is `Approve`. The window shows what the check runs in
   full (with Copy) and Approve sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page

@@ -1646,6 +1646,16 @@ def person_names(root: Path) -> dict:
     return orch_people.names(root)
 
 
+def _prepare_cost(root: Path) -> str:
+    """What one preparation costs in words ("about $0.50"); "" with an older orch core that cannot say."""
+    try:
+        from orch import prepare
+
+        return prepare.cost_words(root)
+    except Exception:  # noqa: BLE001 - the switch still shows without the cost
+        return ""
+
+
 def load_settings(root: Path, orch_bin: str | None) -> dict:
     """What the Settings page shows: agents and the full add-on installation catalog."""
     # the four `orch ... --json` reads side by side (one after the other they took seconds with helpers running)
@@ -1723,6 +1733,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
         "prepare_on_save": prepare_on_save_on(root),  # Settings: "Prepare tickets when I save" (ORCH-741)
         "prepare_daily_limit": prepare_daily_limit(root),
+        "prepare_cost": _prepare_cost(root),  # ORCH-3411: "about $0.50", next to the switch and on New ticket
         "auto_reviewer_on": auto_reviewer_on(root),  # ORCH-424: new tickets start without human review
         "reviewer_kinds": reviewer_kinds(root),  # ORCH-645: the kinds it accepts by itself
         "away_on": away_on(root),  # ORCH-425: Away mode, the Review page's second switch
@@ -2375,6 +2386,9 @@ def load_logins(root: Path) -> dict | None:
         # the renew step (ORCH-46) adds these two: orch can start the tool's own sign-in / the key's name to replace
         if r.get("renew") is True:
             row["renew"] = True
+        # ORCH-3402: whether a login ever passed its check here (false: "Not signed in yet", never "stopped working")
+        if isinstance(r.get("worked"), bool):
+            row["worked"] = r["worked"]
         if isinstance(r.get("key"), str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", r["key"]):
             row["key"] = r["key"]
         # ORCH-48: what the person does to renew when orch cannot start the sign-in (plain text, one line)

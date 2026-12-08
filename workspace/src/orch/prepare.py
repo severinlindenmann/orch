@@ -116,3 +116,53 @@ def running_prepare(root: Path, tid: str) -> bool:
         return bool(rec and rec.get("prepare") and runs.running(root, tid))
     except Exception:  # noqa: BLE001 - a guard reader never fails the caller
         return False
+
+
+# ---- What one preparation costs (ORCH-3411, owner 8 Dec: keep Prepare on, show its cost next to the
+# switch and on New ticket). Each prepare run that ends Prepared records what its conversation cost at list
+# price; the shown cost is the middle of this workspace's last COST_KEEP of them. Until MIN_MEASURED exist
+# (a new workspace) it is COST_GUESS, a fair guess from measured prepare conversations ($0.30-$0.80).
+COST_GUESS = 0.50
+COST_KEEP = 20
+MIN_MEASURED = 3
+
+
+def _cost_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "prepare-costs.json"
+
+
+def _costs(root: Path) -> list[float]:
+    try:
+        data = json.loads(_cost_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    raw = data.get("costs") if isinstance(data, dict) else None
+    return [float(x) for x in raw or [] if isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0]
+
+
+def record_cost(root: Path, dollars: object) -> None:
+    """Keep what one finished preparation cost (dollars at list price); nothing for an unknown or zero
+    cost."""
+    from orch import runs
+
+    if isinstance(dollars, bool) or not isinstance(dollars, (int, float)) or not dollars > 0:
+        return
+    with runs.locked(root, "prepare-costs"):
+        keep = [*_costs(root), round(float(dollars), 4)][-COST_KEEP:]
+        runs._atomic(_cost_path(root), json.dumps({"costs": keep}) + "\n")
+
+
+def cost(root: Path) -> dict:
+    """{"dollars": what one preparation costs, "measured": True when it comes from this workspace's own
+    preparations, "n": how many}. A program's answer, no AI call."""
+    vals = sorted(_costs(root))
+    if len(vals) < MIN_MEASURED:
+        return {"dollars": COST_GUESS, "measured": False, "n": len(vals)}
+    mid = len(vals) // 2
+    median = vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+    return {"dollars": round(median, 2), "measured": True, "n": len(vals)}
+
+
+def cost_words(root: Path) -> str:
+    """ "about $0.50" for one preparation (never less than a cent)."""
+    return f"about ${max(cost(root)['dollars'], 0.01):,.2f}"

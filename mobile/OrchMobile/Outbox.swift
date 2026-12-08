@@ -592,6 +592,9 @@ final class Outbox {
                 guard let item = self.item(clientId: id), item.isWaiting, item.joinAfter == nil else { continue }   // waits for its topic's ack
                 if !item.isDue(now: now()) { return events }      // backing off: later items wait too (order is kept)
                 do { events.append(try await deliver(item, client)) }
+                catch let error where self.item(clientId: id) == nil {
+                    _ = error; continue   // discarded while it was sending (a tap on the upload ring, ORCH-3434): nothing to report
+                }
                 catch let e as RelayError {
                     switch e {
                     case .unauthorized: events.append(.unauthorized); return events

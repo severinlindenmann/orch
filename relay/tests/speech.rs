@@ -435,12 +435,7 @@ async fn swiss_german_setting_sends_de_ch_to_transcription() {
     let t = start().await;
     let ws = t.add_ws("Alpha").await;
     let p = t.pair_phone(&[&ws]).await;
-    orch_relay::transcribe::set_key(
-        &t.app.db.lock().unwrap(),
-        &t.app.key,
-        "dg_secret_key_ABCD1234",
-    )
-    .unwrap();
+    t.save_transcription_service();
     let post = |q: &'static str| {
         let (t, p) = (&t, &p);
         async move {
@@ -466,9 +461,9 @@ async fn swiss_german_setting_sends_de_ch_to_transcription() {
     .await;
     assert_eq!(post("").await, 200);
     assert_eq!(post("?language=en").await, 200);
-    let calls = t.dg.calls.lock().unwrap();
-    assert_eq!(calls[0].3.as_deref(), Some("de-CH"));
-    assert_eq!(calls[1].3.as_deref(), Some("en"));
+    let calls = t.svc.calls.lock().unwrap();
+    assert_eq!(calls[0].4.as_deref(), Some("de-CH"));
+    assert_eq!(calls[1].4.as_deref(), Some("en"));
 }
 
 #[tokio::test]

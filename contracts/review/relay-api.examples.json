@@ -1426,7 +1426,7 @@
     }
   },
   {
-    "_note": "Admin: set or replace the Deepgram voice key.",
+    "_note": "Admin: set or replace the Deepgram key (reading aloud only).",
     "request": {
       "method": "PUT",
       "path": "/admin/api/voice",
@@ -1504,7 +1504,7 @@
     }
   },
   {
-    "_note": "Phone: no Deepgram key set, the app falls back to on-device speech.",
+    "_note": "Phone: no transcription service set up, the app falls back to on-device speech.",
     "request": {
       "method": "POST",
       "path": "/v1/phone/transcribe",
@@ -2360,7 +2360,7 @@
     }
   },
   {
-    "_note": "Phone v3: transcribe with Swiss German on and no ?language: Deepgram nova-3 de-CH.",
+    "_note": "Phone v3: transcribe with Swiss German on and no ?language: our service gets de-CH.",
     "request": {
       "method": "POST",
       "path": "/v1/phone/transcribe",
