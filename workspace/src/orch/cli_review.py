@@ -255,7 +255,15 @@ def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> d
     ext = Path(src).suffix.lower()
     kind = review.FILE_TYPES.get(ext)
     if kind in ("img", "page"):
-        return {"type": kind, "src": _card_path(root, tid, src)}
+        path = _card_path(root, tid, src)
+        if os.path.isabs(path) or re.match(r"[A-Za-z]:/", path):
+            # ORCH-3399: a full path outside the workspace; a card shows only files the workspace holds
+            raise Refused(
+                f"{where}: '{src.strip()[:200]}' is outside this workspace, and a card shows only files"
+                f" in it. Copy it into the ticket's files (orch ticket artifacts-dir {tid or '<ticket>'})"
+                " and give artifacts/<name>."
+            )
+        return {"type": kind, "src": path}
     if ext in (".md", ".txt"):
         data = _read_small(root, tid, src, where)
         # a file saved on Windows (CRLF) reads like any other: its line ends are no control characters
@@ -283,6 +291,9 @@ def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     if not eq or not ident.strip() or not rest.strip():
         raise Refused(f'An option is "ID=Title" or "ID=Title:file", got "{spec[:40]}".')
     title, _, tail = rest.rpartition(":")
+    drive = re.fullmatch(r"(.*):([A-Za-z])", title)
+    if drive and tail[:1] in ("\\", "/"):  # a Windows full path, C:\x\a.png: the colon after C is the path's
+        title, tail = drive.group(1), f"{drive.group(2)}:{tail}"
     if title and Path(tail).suffix.lower() in review.FILE_TYPES and " " not in tail.strip():
         out = {
             "id": ident.strip(),
