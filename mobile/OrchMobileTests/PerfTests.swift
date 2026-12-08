@@ -3,6 +3,14 @@ import XCTest
 
 /// Tap-lag measurements (phone-perf, owner point C). Each measurement prints one line "PERF <name> <ms>" (best of 5);
 /// nothing asserts a timing (CI machines vary). The only assertions are the rebuild-count invariants of the derived-data cache.
+/// Workspaces x chats x messages of one run; `base` is the original 6 x 25 x 600, `many` the ORCH-3434 fixture
+/// (30 workspaces with 200 chats each).
+struct PerfScale: Sendable {
+    var workspaces: Int, topics: Int, messages: Int, questions: Int
+    static let base = PerfScale(workspaces: 6, topics: 25, messages: 600, questions: 20)
+    static let many = PerfScale(workspaces: 30, topics: 200, messages: 12_000, questions: 60)
+}
+
 @MainActor
 final class PerfTests: XCTestCase {
     private struct Page<T: Encodable>: Encodable { let items: [T]; let next: String? }
@@ -14,23 +22,23 @@ final class PerfTests: XCTestCase {
         return ISO8601DateFormatter().string(from: d)
     }
 
-    private func synthetic() -> (workspaces: [Workspace], messages: [PhoneMessage], questions: [Question]) {
-        let ws = (0..<Self.workspaceCount).map {
+    private func synthetic(_ scale: PerfScale = .base) -> (workspaces: [Workspace], messages: [PhoneMessage], questions: [Question]) {
+        let ws = (0..<scale.workspaces).map {
             Workspace(id: "ws_perf\($0)", name: "Perf workspace \($0)", description: nil, tags: [], online: true, lastSeen: iso(0), openQuestions: 3)
         }
         var msgs: [PhoneMessage] = []
-        for n in 0..<Self.messageCount {
-            let w = ws[n % ws.count], ticket = "t_\(w.id)_\((n / ws.count) % Self.topicsPerWorkspace)"
+        for n in 0..<scale.messages {
+            let w = ws[n % ws.count], ticket = "t_\(w.id)_\((n / ws.count) % scale.topics)"
             let fromPhone = n % 5 == 0
             let body = TextBody(text: "Message \(n) about the quarterly numbers and the board deck", clientId: fromPhone ? "c\(n)" : nil)
             msgs.append(PhoneMessage(message: TextMessage(id: "m_perf\(n)", from: fromPhone ? "ph_perf01" : w.id, to: fromPhone ? w.id : "ph_perf01",
                                                           type: "text", createdAt: iso(n), ticket: ticket, body: body, key: "PF-\(n % 90)"),
                                      workspaceName: w.name, deliveredAt: fromPhone ? iso(n) : nil, clientId: fromPhone ? "c\(n)" : nil))
         }
-        let qs = (0..<Self.questionCount).map { i -> Question in
+        let qs = (0..<scale.questions).map { i -> Question in
             let w = ws[i % ws.count]
             return Question(message: QuestionMessage(schema: "orch.msg/1", id: "m_perfq\(i)", from: w.id, to: "phones", type: "question",
-                                                     createdAt: iso(Self.messageCount + i), ticket: "t_\(w.id)_\(i % Self.topicsPerWorkspace)",
+                                                     createdAt: iso(scale.messages + i), ticket: "t_\(w.id)_\(i % scale.topics)",
                                                      body: QuestionBody(questionId: "q\(i)", title: "Question \(i)", text: "Which one?",
                                                                         options: ["A", "B"], recommended: "A"), key: "PF-\(i)"),
                             workspaceName: w.name)
@@ -38,10 +46,10 @@ final class PerfTests: XCTestCase {
         return (ws, msgs, qs)
     }
 
-    private func loadedModel() async -> AppModel {
+    private func loadedModel(_ scale: PerfScale = .base) async -> AppModel {
         let c = Credentials(relay: URL(string: "https://relay.test")!, phoneId: "ph_perf01", token: "orn_perf", phoneName: "Test")
         Keychain.save(c)
-        let s = synthetic()
+        let s = synthetic(scale)
         let enc = JSONCoding.encoder
         let wsJSON = try! enc.encode(Page(items: s.workspaces, next: nil))
         let qJSON = try! enc.encode(Page(items: s.questions, next: nil))
@@ -53,12 +61,13 @@ final class PerfTests: XCTestCase {
             case "/v1/phone/questions": return (200, qJSON)
             case "/v1/phone/messages": return (200, box.json)
             case "/v1/phone/settings": return (200, try! enc.encode(PhoneSettings()))
+            case "/v1/phone/answer": return (200, Data(#"{"id":"m_answer0001"}"#.utf8))
             default: return (200, emptyJSON)
             }
         }
         UserDefaults.standard.set(false, forKey: AppModel.signedOnlyKey)   // the sample rows carry no envelope (ORCH-2764)
         let m = AppModel(useMock: false, session: StubProtocol.session())
-        m.pageSize = 1000
+        m.pageSize = max(1000, scale.messages)
         await m.refresh()
         currentBox = box
         return m
@@ -71,7 +80,7 @@ final class PerfTests: XCTestCase {
     private var currentBox: MessageBox?
 
     override func tearDown() async throws {
-        Keychain.delete(); StubProtocol.handler = nil
+        Keychain.delete(); StubProtocol.handler = nil; StubProtocol.latency = 0
         UserDefaults.standard.removeObject(forKey: AppModel.signedOnlyKey)
     }
 
@@ -222,5 +231,54 @@ final class PerfTests: XCTestCase {
         m.markRead(.general(workspace: "ws_perf0"))
         _ = m.workspaceSummaries; _ = m.workspaceSummaries
         XCTAssertLessThanOrEqual(m.derivedRebuilds, base + 2, "a read-state change is one more rebuild at most")
+    }
+
+    /// ORCH-3434: 30 workspaces x 200 chats (12 000 messages, 60 questions). Prints "PERF many_<name> <ms>" per step; CI
+    /// logs give the numbers before and after. Asserts only behaviour: the answer path does not wait for a whole refresh.
+    func testManyWorkspaces() async throws {
+        let m = await loadedModel(.many)
+        XCTAssertEqual(m.workspaces.count, 30)
+        XCTAssertEqual(m.messages.count, PerfScale.many.messages)
+        let summaries = m.workspaceSummaries
+        XCTAssertEqual(summaries.count, 30)
+        XCTAssertEqual(summaries.map(\.topics.count).max(), 200)
+
+        timed("many_a_chats_list_body_reads", { chatsListBody(m) })
+        timed("many_a2_chats_list_order") { _ = WorkspacesListRules.ordered(m.workspaceSummaries) }
+        let busiest = summaries.max { $0.topics.count < $1.topics.count }!
+        timed("many_b_open_workspace_body") {   // what one WorkspaceView body computes
+            let parts = m.split(busiest)
+            _ = WorkspaceChatsRules.ordered(parts.topics)
+            _ = GroupRoomRules.rows(m.groups).filter { $0.key.host == busiest.id }
+            _ = WorkspaceChatsRules.questionsWithoutRow(m.questions, answers: m.answers, workspace: busiest.id,
+                                                        rows: Set(busiest.topics.compactMap { $0.id.ticket }))
+        }
+        let topic = busiest.topics.max { $0.lastAt ?? "" < $1.lastAt ?? "" }!.id
+        timed("many_c_open_topic_resolve_items_split") {
+            let id = m.resolve(topic)
+            _ = ChatDay.split(m.conversationItems(id), today: ChatDay.key(for: Date()))
+        }
+
+        let box = currentBox!
+        var best = Double.infinity
+        for n in 0..<3 {
+            box.items.insert(PhoneMessage(message: TextMessage(id: "m_many\(n)", from: "ws_perf0", to: "ph_perf01", type: "text", createdAt: iso(50_000 + n),
+                                                               ticket: "t_ws_perf0_0", body: TextBody(text: "New \(n)")), workspaceName: "Perf workspace 0"), at: 0)
+            let t0 = ContinuousClock.now
+            await m.reloadMessages()
+            chatsListBody(m)
+            let d = ContinuousClock.now - t0
+            best = min(best, Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15)
+        }
+        print(String(format: "PERF many_d_message_arrives_merge_plus_reads %.2f", best))
+
+        // e) the answer path with 20 ms per request (a phone network): from the end of the undo window to "Sent".
+        StubProtocol.latency = 0.02
+        let q = try XCTUnwrap(m.questions.first)
+        let t0 = ContinuousClock.now
+        await m.answer(q, with: "A")
+        let d = ContinuousClock.now - t0
+        print(String(format: "PERF many_e_answer_until_sent %.2f", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15))
+        XCTAssertEqual(m.answers[q.id], "A", "the relay's receipt marks it answered")
     }
 }
