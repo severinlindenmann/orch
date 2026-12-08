@@ -2450,6 +2450,10 @@ def _prepare_end(root: Path, tid: str, run: str, rc: int, by: str) -> None:
         filled = bool(t.get("description") and t.get("done_when") and t.get("estimate"))
         if rc == 0 and filled:
             tickets.set_prepare(root, tid, "prepared", by, run=run)
+            with contextlib.suppress(Exception):  # what it cost, for the line next to the switch (ORCH-3411)
+                from orch import prepare, usage
+
+                prepare.record_cost(root, usage.spend(root, [t]).get(tid, {}).get("cost"))
         else:
             why = (
                 "the helper stopped with an error"

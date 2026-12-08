@@ -374,7 +374,7 @@ function skillMeta(item){const m=item&&item.header&&item.header.metadata;return 
 function skillStatus(item){const s=SKILL_STATUS[String(skillMeta(item).status||'').trim().toLowerCase()];return s?el('span',{class:'badge '+s[1]},s[0]):null}
 function skillFacts(item){const m=skillMeta(item),v=item.shown_version??item.version,parts=[];if(v!==undefined&&v!=='')parts.push('Version '+v);if(m.owner)parts.push('Owner: '+m.owner);const p=String(m.platforms||'').split(',').map(x=>x.trim()).filter(Boolean);if(p.length)parts.push(p.map(x=>PLATFORM_NAMES[x.toLowerCase()]||x).join(', '));return parts.join(' · ')}
 // Shared tools (ORCH-3148: draft A of ORCH-3064, picked by the owner). One calm list per kind with who gets each tool,
-// one Add button, a side panel per tool; voice typing and meeting transcripts in their own section.
+// one Add button, a side panel per tool; transcription and reading aloud in their own section.
 const MEET='orch-transcription';
 const TOOL_KINDS={credentials:{one:'secret',many:'secrets',title:'Secrets',label:'Secret',icon:'lock',say:'Private values, such as a password or a key.'},
  mcp:{one:'connection',many:'connections',title:'Connections',label:'Connection',icon:'link',say:'Ways for helpers to reach a tool or service.'},
@@ -473,49 +473,40 @@ async function config(v){
    if(fk)d.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})};
   sheetDraw()}
  // ---------- services the relay runs ----------
+ // One transcription service (ORCH-3437, owner 8 Dec): our own service turns speech into text for the phone app (voice
+ // typing, voice memos) and for orch Companion's meeting transcripts in the workspaces picked here. It is saved once, as
+ // the shared item orch-transcription; the relay keeps the key sealed and this page shows the address only. The speech
+ // key below is only for reading aloud.
  function voiceKeyDialog(){const first=!voice.set;let d;
-  const f=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Paste the speech key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});await refresh();await orch.close(d);toast(first?'Voice typing is on':'Replaced the speech key')},
-   secretField('Speech key','deepgramKey','From your speech service account. One key for the phone app; this page then shows only its last four characters.'));
-  d=dialogBox(first?'Turn on voice typing':'Replace the speech key',f);f.append(el('div',{class:'actions'},cancel(d),submit(first?'Turn on voice typing':'Replace key')));f.elements.deepgramKey.focus()}
- async function removeVoice(){if(!await confirmDialog('Remove the speech key?','Voice typing and reading aloud in the phone app go back to the phone’s own speech.','Remove key','Keep it'))return;
-  try{await api('/voice','DELETE');await refresh();toast('Voice typing is off')}catch(e){showError(null,e)}}
+  const f=form(async f=>{const k=f.elements.deepgramKey.value.trim();if(!k)throw new FieldError('Paste the speech key.','deepgramKey');await api('/voice','PUT',{deepgram_key:k});await refresh();await orch.close(d);toast(first?'Reading aloud is on':'Replaced the speech key')},
+   secretField('Speech key','deepgramKey','From your speech service account. Only for reading answers aloud in the phone app; this page then shows only its last four characters.'));
+  d=dialogBox(first?'Turn on reading aloud':'Replace the speech key',f);f.append(el('div',{class:'actions'},cancel(d),submit(first?'Turn on reading aloud':'Replace key')));f.elements.deepgramKey.focus()}
+ async function removeVoice(){if(!await confirmDialog('Remove the speech key?','The phone app no longer reads answers aloud.','Remove key','Keep it'))return;
+  try{await api('/voice','DELETE');await refresh();toast('Reading aloud is off')}catch(e){showError(null,e)}}
  const setAloud=on=>change(on?'The phone app reads answers aloud':'Reading aloud is off',()=>api('/voice','PUT',{tts_enabled:on}),()=>api('/voice','PUT',{tts_enabled:!on}));
- const meet=()=>data.meeting_service;
- function meetDialog(){const first=!meet();let d;const pick=first?picker([]):null;
-  const f=form(async f=>{const url=f.elements.meetUrl.value.trim(),k=f.elements.meetKey.value.trim();if(!url)throw new FieldError('Enter the service address.','meetUrl');if(!k)throw new FieldError('Paste the key.','meetKey');
-   await api('/shared/credentials/'+MEET,'PUT',{value:{url,token:k}});if(pick){await load();for(const w of pick.value())if(!has('credentials',MEET,w))await give('credentials',MEET,w,true)}await refresh();await orch.close(d);toast(first?'Meeting transcripts are on':'Recordings now go to the new service')},
-   field('Service address',input('meetUrl',first?'':meet().url||'',{type:'url',placeholder:'http://transcription.example:8104',autocomplete:'off'}),'The address of your transcription service on your private network, for example http://transcription.example:8104'),
-   secretField('Key','meetKey','From the transcription service. Workspaces use it to reach the service.'),
-   pick?el('fieldset',{class:'tool-fieldset'},el('legend',{},'Used by'),pick.node):null);
-  d=dialogBox(first?'Set up meeting transcripts':'Replace the transcription service',f);f.append(el('div',{class:'actions'},cancel(d),submit(first?'Turn on':'Replace service')));f.elements.meetUrl.focus()}
- async function removeMeet(){const u=users('credentials',MEET).map(w=>w.name);
-  if(!await confirmDialog('Remove meeting transcripts?',(u.length?listAnd(u)+' can':'Workspaces can')+' no longer turn recordings into text. New recordings stay on the Mac until a service is set again.','Remove service','Keep it'))return;
-  try{await api('/shared/credentials/'+MEET,'DELETE');await refresh();toast('Meeting transcripts are off')}catch(e){showError(null,e)}}
- // Voice memos (ORCH-2822): our own transcription service for the phone app's voice memos (/admin/api/voice/service).
- // The relay keeps the key sealed and never shows it; this card shows the address only.
- function memoDialog(){const first=!memo.set;let d;
-  const f=form(async f=>{const url=f.elements.memoUrl.value.trim(),k=f.elements.memoKey.value.trim();if(!url)throw new FieldError('Enter the service address.','memoUrl');if(!k)throw new FieldError('Paste the key.','memoKey');
-   await api('/voice/service','PUT',{url,token:k});await refresh();await orch.close(d);toast(first?'Voice memos are on':'Voice memos now go to the new service')},
-   field('Service address',input('memoUrl',first?'':memo.url||'',{type:'url',placeholder:'http://transcription.example:8104',autocomplete:'off'}),'The address of your transcription service on your private network, for example http://transcription.example:8104'),
-   secretField('Key','memoKey','From the transcription service. Only the relay uses it; phones never get it.'));
-  d=dialogBox(first?'Set up voice memos':'Replace the transcription service',f);f.append(el('div',{class:'actions'},cancel(d),submit(first?'Turn on':'Replace service')));f.elements.memoUrl.focus()}
- async function removeMemo(){
-  // No fallback when our service is down (owner, ORCH-2813). Without it the relay uses the speech key of Voice typing, if one is set.
-  if(!await confirmDialog('Remove the voice memo service?',voice.set?'Voice memos from the phone app then go to the speech service of Voice typing instead.':'Voice memos from the phone app stop working: they are no longer turned into text until a service is set again.','Remove service','Keep it'))return;
-  try{await api('/voice/service','DELETE');await refresh();toast('Voice memos are off')}catch(e){showError(null,e)}}
+ function transDialog(){const first=!memo.set;let d;const pick=first?picker([]):null;
+  const f=form(async f=>{const url=f.elements.transUrl.value.trim(),k=f.elements.transKey.value.trim();if(!url)throw new FieldError('Enter the service address.','transUrl');if(!k)throw new FieldError('Paste the key.','transKey');
+   await api('/voice/service','PUT',{url,token:k});if(pick){await load();for(const w of pick.value())if(!has('credentials',MEET,w))await give('credentials',MEET,w,true)}await refresh();await orch.close(d);toast(first?'Transcription is on':'Transcription now goes to the new service')},
+   field('Service address',input('transUrl',first?'':memo.url||'',{type:'url',placeholder:'http://transcription.example:8104',autocomplete:'off'}),'The address of your transcription service on your private network, for example http://transcription.example:8104'),
+   secretField('Key','transKey','From the transcription service. The relay and the workspaces you pick use it; phones never get it.'),
+   pick?el('fieldset',{class:'tool-fieldset'},el('legend',{},'Meeting transcripts in'),pick.node):null);
+  d=dialogBox(first?'Set up transcription':'Replace the transcription service',f);f.append(el('div',{class:'actions'},cancel(d),submit(first?'Turn on':'Replace service')));f.elements.transUrl.focus()}
+ async function removeTrans(){const u=users('credentials',MEET).map(w=>w.name);
+  // No fallback to another service (owner, ORCH-2813): without ours the phone uses its own speech recognition.
+  if(!await confirmDialog('Remove the transcription service?','Voice typing and voice memos in the phone app then use the phone’s own speech recognition. '+(u.length?listAnd(u)+' can':'Workspaces can')+' no longer turn recordings into text; new recordings stay on the Mac until a service is set again.','Remove service','Keep it'))return;
+  try{await api('/voice/service','DELETE');await refresh();toast('Transcription is off')}catch(e){showError(null,e)}}
  function meetGive(w,on){const snap=snapshot([w]);change(on?w.name+' now uses meeting transcripts':w.name+' no longer uses meeting transcripts',()=>give('credentials',MEET,w,on),restore(snap))}
- const SERVICES={voice:{title:'Voice typing',icon:'mic',say:'Speak instead of typing in the phone app.'},memo:{title:'Voice memos',icon:'message',say:'Turns voice memos from the phone app into text.'},meet:{title:'Meeting transcripts',icon:'text',say:'Turns calls recorded with orch Companion into text, in the workspaces you pick.'}};
+ const SERVICES={trans:{title:'Transcription',icon:'mic',say:'Turns speech into text: voice typing and voice memos in the phone app, and calls recorded with orch Companion.'},aloud:{title:'Reading aloud',icon:'play',say:'The phone app reads answers aloud.'}};
  const settingRow=(label,value,actions)=>el('div',{class:'setting-row'},el('div',{class:'row-label'},label),el('div',{class:'row-value'},value),actions?el('div',{class:'row-action'},actions):null);
  function serviceBody(which){const s=SERVICES[which];
-  if(which==='voice'){if(!voice.set)return el('div',{class:'tool-off'},el('p',{},s.say+' It needs one speech key.'),el('button',{type:'button',class:'outline','data-fk':'svc:voice:on',onclick:voiceKeyDialog},'Add speech key'));
-   return el('div',{},settingRow('Speech key',[el('span',{class:'mono'},'•••• '+(voice.last4||'')),el('div',{class:'meta'},'For the phone app')],[el('button',{type:'button',class:'outline','data-fk':'svc:voice:replace',onclick:voiceKeyDialog},'Replace key'),el('button',{type:'button',class:'ghost',onclick:removeVoice},'Remove key')]),
-    el('label',{class:'card-row tool-switch tool-aloud'},el('span',{class:'grow tool-name'},el('span',{},'Reading aloud'),el('span',{class:'meta'},voice.tts_enabled===false?'Answers are not read aloud':'The phone app reads answers aloud')),sw(voice.tts_enabled!==false,'Reading aloud',setAloud,'svc:voice:aloud')))}
-  if(which==='memo'){if(!memo.set)return el('div',{class:'tool-off'},el('p',{},s.say+' It needs the address and key of your transcription service.'),el('button',{type:'button',class:'outline','data-fk':'svc:memo:on',onclick:memoDialog},'Set up voice memos'));
-   return el('div',{},settingRow('Memos go to',[el('span',{class:'mono'},memo.url||'Address unreadable: replace the service'),el('div',{class:'meta'},'Key saved')],[el('button',{type:'button',class:'outline','data-fk':'svc:memo:replace',onclick:memoDialog},'Replace service'),el('button',{type:'button',class:'ghost',onclick:removeMemo},'Remove service')]))}
-  const m=meet();if(!m)return el('div',{class:'tool-off'},el('p',{},s.say+' It needs the address and key of your transcription service.'),el('button',{type:'button',class:'outline','data-fk':'svc:meet:on',onclick:meetDialog},'Set up meeting transcripts'));
-  return el('div',{},settingRow('Recordings go to',[el('span',{class:'mono'},m.url||'Address unreadable: replace the service'),el('div',{class:'meta'},'Key saved')],[el('button',{type:'button',class:'outline','data-fk':'svc:meet:replace',onclick:meetDialog},'Replace service'),el('button',{type:'button',class:'ghost',onclick:removeMeet},'Remove service')]),
-   settingRow('Used by',workspaces.length?el('div',{class:'tool-wsgrid'},blocks().map(b=>el('div',{class:'tool-wsgroup'},el('span',{class:'meta'},b.g?b.g.name:'No group'),el('div',{class:'tool-wsrow'},b.ws.map(w=>el('label',{class:'tool-switch'},sw(has('credentials',MEET,w),w.name,on=>meetGive(w,on),'svc:meet:'+w.id),w.name)))))):el('span',{class:'muted'},'No workspaces yet.')))}
- function serviceCard(which){const s=SERVICES[which],on=which==='voice'?!!voice.set:which==='memo'?!!memo.set:!!meet();
+  if(which==='aloud'){if(!voice.set)return el('div',{class:'tool-off'},el('p',{},s.say+' It needs one speech key.'),el('button',{type:'button',class:'outline','data-fk':'svc:aloud:on',onclick:voiceKeyDialog},'Add speech key'));
+   return el('div',{},settingRow('Speech key',[el('span',{class:'mono'},'•••• '+(voice.last4||'')),el('div',{class:'meta'},'Only for reading aloud')],[el('button',{type:'button',class:'outline','data-fk':'svc:aloud:replace',onclick:voiceKeyDialog},'Replace key'),el('button',{type:'button',class:'ghost',onclick:removeVoice},'Remove key')]),
+    el('label',{class:'card-row tool-switch tool-aloud'},el('span',{class:'grow tool-name'},el('span',{},'Read answers aloud'),el('span',{class:'meta'},voice.tts_enabled===false?'Off for every phone':'On for every paired phone')),sw(voice.tts_enabled!==false,'Read answers aloud',setAloud,'svc:aloud:switch')))}
+  if(!memo.set)return el('div',{class:'tool-off'},el('p',{},s.say+' It needs the address and key of your transcription service. Until then the phone app uses the phone’s own speech recognition.'),el('button',{type:'button',class:'outline','data-fk':'svc:trans:on',onclick:transDialog},'Set up transcription'));
+  return el('div',{},settingRow('Service',[el('span',{class:'mono'},memo.url||'Address unreadable: replace the service'),el('div',{class:'meta'},'Key saved')],[el('button',{type:'button',class:'outline','data-fk':'svc:trans:replace',onclick:transDialog},'Replace service'),el('button',{type:'button',class:'ghost',onclick:removeTrans},'Remove service')]),
+   settingRow('Phone app',[el('span',{},'Voice typing and voice memos'),el('div',{class:'meta'},'On every paired phone')]),
+   settingRow('Meeting transcripts in',workspaces.length?el('div',{class:'tool-wsgrid'},blocks().map(b=>el('div',{class:'tool-wsgroup'},el('span',{class:'meta'},b.g?b.g.name:'No group'),el('div',{class:'tool-wsrow'},b.ws.map(w=>el('label',{class:'tool-switch'},sw(has('credentials',MEET,w),w.name,on=>meetGive(w,on),'svc:meet:'+w.id),w.name)))))):el('span',{class:'muted'},'No workspaces yet.')))}
+ function serviceCard(which){const s=SERVICES[which],on=which==='aloud'?!!voice.set:!!memo.set;
   return el('section',{class:'card','aria-label':s.title},el('div',{class:'card-h'},uiIcon(s.icon),el('h2',{},s.title),el('span',{class:'badge'+(on?' success':' neutral')},on?el('span',{class:'dot live','aria-hidden':'true'}):null,on?'On':'Off'),el('span',{class:'grow'}),on?el('span',{class:'tools-say'},s.say):null),serviceBody(which))}
  // ---------- the page ----------
  function kindCard(kind){const k=TOOL_KINDS[kind],list=itemsOf(kind),gs=blocks().filter(b=>b.g).map(b=>b.g);
@@ -530,8 +521,8 @@ async function config(v){
   show(el('header',{class:'page-heading tools-head'},el('div',{},el('h1',{tabindex:'-1'},'Shared tools'),el('p',{class:'muted'},summaryLine())),none?null:addBtn()),
    el('section',{class:'stack','aria-labelledby':'tools-for'},el('div',{class:'tools-sec'},el('h2',{id:'tools-for'},'For your workspaces'),el('p',{class:'muted'},'Add a tool once, then pick who gets it.')),
     none?el('section',{class:'card'},empty('Nothing shared yet','Add a secret, connection or skill and choose who gets it.',addBtn())):TOOL_KIND_IDS.map(kindCard)),
-   el('section',{class:'stack','aria-labelledby':'tools-services'},el('div',{class:'tools-sec'},el('h2',{id:'tools-services'},'Voice typing, voice memos and meeting transcripts'),el('p',{class:'muted'},'For the phone app, and for orch Companion in the workspaces you pick.')),
-    el('div',{class:'stack'},serviceCard('voice'),serviceCard('memo'),serviceCard('meet'))));
+   el('section',{class:'stack','aria-labelledby':'tools-services'},el('div',{class:'tools-sec'},el('h2',{id:'tools-services'},'Transcription and reading aloud'),el('p',{class:'muted'},'For the phone app, and for orch Companion in the workspaces you pick.')),
+    el('div',{class:'stack'},serviceCard('trans'),serviceCard('aloud'))));
   if(fk){window.scrollTo(0,y);app.querySelector('[data-fk="'+CSS.escape(fk)+'"]')?.focus({preventScroll:true})}}
  draw();
 }

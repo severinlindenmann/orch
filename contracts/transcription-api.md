@@ -1,7 +1,7 @@
 # orch-transcription API (v1)
 
 Speech to text with a self-hosted Whisper model (whisper.cpp). Runs on our own machine, reached over the private
-network; the relay uses it in place of Deepgram when it is set up (relay-api.md `/v1/phone/transcribe`).
+network; the relay's only speech to text, for the phone app and the workspaces (relay-api.md `/v1/phone/transcribe`).
 Base: `http://<private-network name>:8104`, or behind a TLS reverse proxy. JSON in, JSON out; errors as `common.md`:
 `{"error": "<code>", "message"}`, and every message says what to do next.
 
