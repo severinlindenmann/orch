@@ -63,18 +63,18 @@ final class AnswerStatusTests: XCTestCase {
     func testAnAnswerIsSentWithoutWaitingForAFullRefresh() async throws {
         let model = await ready()
         let q = try XCTUnwrap(model.questions.first { !$0.isAllow && !$0.message.body.options.isEmpty })
-        let (tap, done) = (model.tapTick, model.doneTick)
+        let tap = model.hapticCount(.light)
         model.chooseAnswer(q, q.message.body.options[0])
-        XCTAssertEqual(model.tapTick, tap + 1, "the tap is felt at once")
+        XCTAssertEqual(model.hapticCount(.light), tap + 1, "the tap is felt at once")
         XCTAssertEqual(model.answerStatus(q), .undo)
         model.undoAnswer(q)
-        XCTAssertEqual(model.tapTick, tap + 2, "Undo is felt too")
+        XCTAssertEqual(model.hapticCount(.light), tap + 2, "Undo is felt too")
         XCTAssertNil(model.answerStatus(q))
 
         await model.answer(q, with: q.message.body.options[0])
         XCTAssertEqual(model.answers[q.id], q.message.body.options[0])
         XCTAssertEqual(model.answerStatus(q), .sent, "Sent as soon as the relay has it")
-        XCTAssertEqual(model.doneTick, done + 1, "success haptic")
+        XCTAssertEqual(model.hapticCount(.light), tap + 2, "no haptic when the server answered (owner pick: at the touch only)")
         let reconcile = try XCTUnwrap(model.reconcileTask, "the lists are checked in the back, not before Sent shows")
         await reconcile.value
         XCTAssertNil(model.reconcileTask)
@@ -83,11 +83,11 @@ final class AnswerStatusTests: XCTestCase {
     func testARefusedAnswerShowsNotSentWithRetryAndDiscard() async throws {
         let model = await ready()
         let q = MockRelayTestsFixtures.question   // not on the relay: refused with 404
-        let fail = model.failTick
+        let fail = model.hapticCount(.error)
         await model.answer(q, with: "DATE")
         XCTAssertNil(model.answers[q.id])
         guard case .failed(let cid)? = model.answerStatus(q) else { return XCTFail("expected Not sent, got \(String(describing: model.answerStatus(q)))") }
-        XCTAssertEqual(model.failTick, fail + 1, "warning haptic")
+        XCTAssertEqual(model.hapticCount(.error), fail + 1, "error haptic for Not sent")
         XCTAssertNil(model.reconcileTask, "nothing to check after a refusal")
 
         await model.retryAnswer(cid)

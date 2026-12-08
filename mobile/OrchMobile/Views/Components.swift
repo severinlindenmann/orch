@@ -187,10 +187,38 @@ struct StatusBarCover: View {
     }
 }
 
+/// A control that went back because the server said no (ORCH-3434): one line and Try again, which sends the same
+/// change again. Shown where the control was (lists, settings, a chat).
+struct TapProblemLine: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if let problem = model.tapProblem {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.danger).accessibilityHidden(true)
+                Text(problem.text).themeFont(13).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button {
+                    model.dismissTapProblem()
+                    Task { await problem.retry() }
+                } label: {
+                    Text("Try again").themeFont(13, .semibold).foregroundStyle(Theme.brand)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(PressStyle()).accessibilityIdentifier("tap-problem-retry")
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("tap-problem")
+                .transition(.opacity)
+        }
+    }
+}
+
 struct ModelMessage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicType
     var body: some View {
+        TapProblemLine()
+        modelMessage
+    }
+    @ViewBuilder private var modelMessage: some View {
         let _ = dynamicType
         if let message = model.message {
             VStack(alignment: .leading, spacing: 6) {

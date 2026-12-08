@@ -6,9 +6,11 @@ waits for the person's OK on one card. Only a person answers that card. The send
 
 from __future__ import annotations
 
+import pytest
 from test_relay_client import PEER, connect, msg
 
 from orch import relay, runs, tickets
+from orch.errors import Refused
 
 
 def _may_give_tasks(proj, peer=PEER) -> None:
@@ -153,3 +155,56 @@ def test_a_crash_before_the_card_asks_on_the_retry(proj, run, rel):
     (row,) = relay.pickups(proj)
     assert row.get("hold") and relay.pickups(proj, waiting=True) == []
     assert [q["kind"] for q in tickets.load(proj, row["ticket"])["questions"]] == ["relay:request"]
+
+
+def test_moving_the_item_off_its_request_ticket_closes_the_question_and_undo_brings_it_back(proj, run, rel):
+    """ORCH-3470: the ticket orch made only for a workspace's request stops asking 'Work on it?' once the
+    person moves the item to another ticket (no double work, no stale Review card); Undo asks again."""
+    from orch import inbox_chat
+
+    connect(run, rel)
+    _request(rel, "m_reqs000000000010", text="Kurze Frage zum Quartalsbericht Q4")
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    made = tickets.load(proj, row["ticket"])
+    (q,) = made["questions"]
+    other = tickets.create(proj, "Quartalsbericht Q4", "human:me")
+
+    code, out, _ = run("chat", "move", "m_reqs000000000010", other["key"])
+    assert code == 0
+    assert f"{made['key']} was made only for it: its Work on it question is closed and it is dropped." in out
+    t = tickets.load(proj, made["id"])
+    assert t["status"] == "dropped" and t["waiting_on"] is None
+    assert t["questions"][0]["answer"] == tickets.TAKEN_BACK + tickets.DISCARDED
+    assert any(inbox_chat.MOVED_OFF in h["text"] for h in t["history"])
+    with pytest.raises(Refused):
+        tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert relay.pickups(proj, waiting=True) == [], "no helper starts on the moved item"
+
+    code, out, _ = run("chat", "move", "m_reqs000000000010", made["key"])  # the Undo the line gave
+    assert code == 0 and "Its Work on it question is open again." in out
+    t = tickets.load(proj, made["id"])
+    assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "question", "ref": q["id"]}
+    back = t["questions"][0]
+    assert back["answer"] is None and "taken_back" not in back and "moved_off" not in t["ext"]["relay"]
+    assert next(r for r in relay.pickups(proj) if r["id"] == row["id"])["hold"] == q["id"]
+
+    tickets.answer(proj, made["id"], q["id"], relay.REQUEST_YES, "human:me", "dashboard")
+    relay.apply_request_answers(proj)
+    assert [r["id"] for r in relay.pickups(proj, waiting=True)] == [row["id"]], "the person's Yes starts it"
+
+
+def test_moving_an_item_off_an_ordinary_ticket_touches_no_question(proj, run, rel):
+    """Only the ticket made for that very item loses its question: a follow-up moved off it keeps it."""
+    connect(run, rel)
+    _request(rel, "m_reqs000000000011", ticket="t_theirs02")
+    run("relay", "inbox")
+    _request(rel, "m_reqs000000000012", text="More on it", ticket="t_theirs02")
+    run("relay", "inbox")
+    (row, _) = relay.pickups(proj)
+    other = tickets.create(proj, "Elsewhere", "human:me")
+    code, out, _ = run("chat", "move", "m_reqs000000000012", other["key"])
+    assert code == 0 and "made only for it" not in out
+    t = tickets.load(proj, row["ticket"])
+    assert t["status"] == "waiting" and t["questions"][0]["answer"] is None
