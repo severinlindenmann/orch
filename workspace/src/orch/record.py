@@ -1118,9 +1118,9 @@ def note_lost(ws, run, reason, *, now=None, error=None):
 def lost_in(ws, day_from: str, day_to: str) -> dict:
     """ORCH-189: how many hook lines of proven runs were lost between two days (YYYY-MM-DD, both included), by
     reason, from alerts/hook-lost-<day>.jsonl. Insights shows it, so a record that counts nothing is
-    never read as "nothing was used".
+    never read as "nothing was used". `first` / `last`: the days with a lost line (ORCH-3487), only when any.
     {"lines": n, "reasons": {reason: n}, "errors": {type name: n}}; never raises."""
-    lines, reasons, errors = 0, {}, {}
+    lines, reasons, errors, first, last = 0, {}, {}, None, None
     try:
         start, end = datetime.fromisoformat(day_from), datetime.fromisoformat(day_to)
     except (TypeError, ValueError):
@@ -1150,12 +1150,14 @@ def lost_in(ws, day_from: str, day_to: str) -> dict:
             if not isinstance(reason, str) or reason == "trimmed" or reason not in LOST_REASONS:
                 continue
             lines += 1
+            first, last = first or str(day)[:10], str(day)[:10]
             reasons[reason] = 1 + (reasons[reason] if reason in reasons else 0)
             err = r.get("error")
             if isinstance(err, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", err):
                 errors[err] = 1 + (errors[err] if err in errors else 0)
         day += timedelta(days=1)
-    return {"lines": lines, "reasons": reasons, "errors": errors}
+    days = {"first": first, "last": last} if first else {}
+    return {"lines": lines, "reasons": reasons, "errors": errors, **days}
 
 
 def note_unattributed(ws, reason, *, now=None):

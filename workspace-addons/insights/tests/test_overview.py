@@ -493,3 +493,58 @@ def test_overview_route_carries_the_retries(server, fake_orch, answer):
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/overview", timeout=5) as r:
         data = json.loads(r.read())
     assert data["retries"]["tone"] == "info" and "t was run again 2 times" in data["retries"]["text"]
+
+
+def test_overview_carries_days_for_the_chart(answer):
+    """ORCH-3487: the Work over time chart draws the counts' runs per day."""
+    from orch_insights.overview import build_overview
+
+    answer["days"] = [{"day": "2026-11-15", "runs": 0}, {"day": "2026-11-16", "runs": 3}]
+    assert build_overview(answer)["days"] == answer["days"]
+    answer["days"] = [{"day": "16 Nov", "runs": 3}]  # not a plain day: no chart rather than a wrong bar
+    assert build_overview(answer).get("days", []) == []  # refused by the schema, or dropped
+
+
+def test_a_field_a_newer_orch_adds_never_blanks_the_page(answer):
+    from orch_insights.overview import build_overview
+
+    answer["something_new"] = {"x": 1}
+    assert "error" not in build_overview(answer)
+
+
+def test_lost_helper_actions_name_their_days(answer):
+    """ORCH-3487: an old loss says when, so it is not read as one still going on."""
+    lost = {
+        "lines": 5212,
+        "reasons": {"hider_off": 5212},
+        "errors": {},
+        "first": "2026-11-16",
+        "last": "2026-11-18",
+    }
+    assert build_overview({**answer, "lost": lost})["lost"]["text"].startswith(
+        "5,212 helper actions from 16 Nov to 18 Nov were not recorded"
+    )
+    one = {**lost, "first": "2026-11-16", "last": "2026-11-16"}
+    assert "actions on 16 Nov were" in build_overview({**answer, "lost": one})["lost"]["text"]
+
+
+def test_names_keep_their_own_casing():
+    from orch_insights.overview import _name
+
+    item = {"kind": "skill", "name": "openai-api-credit"}
+    assert _name(item, {}) == "OpenAI API credit"
+    assert _name({**item, "name": "github-links"}, {}) == "GitHub links"
+    assert _name({**item, "name": "orch-ux-checklist"}, {}) == "Orch UX checklist"
+
+
+def test_a_bad_lost_day_falls_back_to_the_window(answer):
+    lost = {"lines": 3, "reasons": {}, "errors": {}, "first": "2026-13-01", "last": "2026-11-18"}
+    assert "in the last 30 days" in build_overview({**answer, "lost": lost})["lost"]["text"]
+    lost = {**lost, "first": "2026-11-20", "last": "2026-11-18"}  # reversed
+    assert "in the last 30 days" in build_overview({**answer, "lost": lost})["lost"]["text"]
+
+
+def test_a_name_that_starts_with_a_cased_word_keeps_it():
+    from orch_insights.overview import _name
+
+    assert _name({"kind": "skill", "name": "ios-build"}, {}) == "iOS build"
