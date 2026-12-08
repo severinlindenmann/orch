@@ -175,3 +175,13 @@ def test_invalid_actor_in_act_is_refused(cli, ws):
     _, a = jrun(cli, "add", "One.")
     code, raw, _ = cli("act", "edit", "--by", "nobody", "--value", "Two.", "--json", "--", a["lesson"]["id"])
     assert code == 2 and "agent:<tool>" in json.loads(raw)["error"]
+
+
+def test_a_person_name_with_a_space_can_edit(cli, ws):
+    """The dashboard acts as human:<sign-in name>, and a name may hold a space (ORCH-3472)."""
+    _, a = jrun(cli, "add", "One.")
+    code, e = jrun(cli, "edit", a["lesson"]["id"], "Two.", "--by", "human:Severin Lindenmann")
+    assert code == 0, e
+    assert e["lesson"]["changed_by"] == "human:Severin Lindenmann"
+    assert store.valid_actor("human:Severin Lindenmann")
+    assert not store.valid_actor("human: x") and not store.valid_actor("human:a\tb")
