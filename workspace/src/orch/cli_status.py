@@ -573,7 +573,17 @@ def _login(args, root: Path) -> None:
         )
     url = services.local_url(row.get("url"))
     if not pagelaunch.open_browser(pagelaunch.launch_url(root, row["addon"], url)):
-        raise Refused("No browser could be opened here. To sign in from another device: orch login --status")
+        if pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0]) or _relay_door(root):
+            raise Refused(
+                "No browser could be opened here. To sign in from another device: orch login --status"
+            )
+        # ORCH-3393: a session with no screen (SSH, a background job), no network address and no relay door:
+        # --status has no other way in to offer, so name the step that makes one
+        raise Refused(
+            "No browser could be opened here (a session without a screen), and only this computer can reach"
+            " the dashboard. To open it from another device, let other computers in first:"
+            " orch dashboard remote on --port 8791 --name <this computer's name>, then orch login --status"
+        )
     _out(args, {"opened": url}, f"Opened the dashboard, signed in: {url}")
 
 

@@ -215,12 +215,17 @@ def _wid(tmp_path, fake):
     return root, cw.listing()["workspaces"][0]["id"]
 
 
-def test_ticket_list_filters_limits_and_leaks_only_key_and_title(tmp_path, fake):
+def test_ticket_list_filters_limits_and_leaks_only_key_and_title(tmp_path, fake, monkeypatch):
     root, wid = _wid(tmp_path, fake)
+    monkeypatch.setattr(
+        tickets, "agent_tool", lambda: None
+    )  # a person finishes it, also inside a helper session
     done = tickets.create(root, "Old finished work", "human:x")
     tickets.create(root, "Plan the offsite " + "x" * 100, "human:x", fields={"note": "canary-note-1"})
     for i in range(32):
         tickets.create(root, f"Filler {i}", "human:x")
+    # a finished ticket has its summary first (the summary rule)
+    tickets.patch(root, done["id"], None, json.dumps({"summary": "Finished."}), "human:x")
     tickets.patch(root, done["id"], None, json.dumps({"status": "done"}), "human:x")
     out = cw.ticket_list(wid)
     assert out["ok"] and len(out["tickets"]) == 30
