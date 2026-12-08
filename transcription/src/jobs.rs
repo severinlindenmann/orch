@@ -379,23 +379,29 @@ impl Jobs {
     }
 }
 
-/// Cut points of about `PIECE_SECS`, each moved to the quietest 0.1 s within 10 s of the target.
 /// A segment's times on the whole audio's timeline, kept inside its piece (ORCH-3432): whisper can stamp the last
 /// segment of a short piece up to the end of its 30 s window, past the audio. A time past the piece's end would make
-/// a client that checks the times refuse the whole transcript.
-pub fn piece_times(start: f64, end: f64, off: f64, len: f64) -> (f64, f64) {
-    let fit = |v: f64| {
-        if v.is_finite() {
-            v.clamp(0.0, len)
-        } else {
-            0.0
-        }
+/// a client that checks the times refuse the whole transcript. A segment that starts at or after the piece's end is
+/// text on the padding (often made up, "Danke."), not speech: None, left out.
+pub fn piece_times(start: f64, end: f64, off: f64, len: f64) -> Option<(f64, f64)> {
+    let a = if start.is_finite() {
+        start.max(0.0)
+    } else {
+        0.0
     };
-    let (a, e) = (fit(start), fit(end));
+    if a >= len {
+        return None;
+    }
+    let e = if end.is_finite() {
+        end.clamp(a, len)
+    } else {
+        a
+    };
     let round = |v: f64| ((v + off) * 100.0).round() / 100.0;
-    (round(a), round(e.max(a)))
+    Some((round(a), round(e)))
 }
 
+/// Cut points of about `PIECE_SECS`, each moved to the quietest 0.1 s within 10 s of the target.
 pub fn pieces(samples: &[f32]) -> Vec<(usize, usize)> {
     let rate = audio::RATE as usize;
     let piece = PIECE_SECS * rate;
@@ -486,7 +492,9 @@ async fn run_one(app: &Arc<App>, m: &Meta, key: [u8; 32]) -> Result<(Vec<u8>, f6
         let off = a as f64 / audio::RATE as f64;
         let len = (b - a) as f64 / audio::RATE as f64;
         for s in t.segments {
-            let (start, end) = piece_times(s.start, s.end, off, len);
+            let Some((start, end)) = piece_times(s.start, s.end, off, len) else {
+                continue;
+            };
             segments.push(Segment {
                 start,
                 end,
@@ -567,12 +575,16 @@ mod tests {
     #[test]
     fn segment_times_stay_inside_their_piece() {
         // a 12 s last piece at 300 s: whisper says the last words end at 30 s (its window)
-        assert_eq!(piece_times(10.0, 30.0, 300.0, 12.0), (310.0, 312.0));
-        assert_eq!(piece_times(13.0, 29.0, 300.0, 12.0), (312.0, 312.0));
-        assert_eq!(piece_times(-1.0, 2.5, 0.0, 12.0), (0.0, 2.5));
-        assert_eq!(piece_times(5.0, 4.0, 0.0, 12.0), (5.0, 5.0));
-        assert_eq!(piece_times(f64::NAN, 3.0, 60.0, 12.0), (60.0, 63.0));
-        assert_eq!(piece_times(1.234, 2.345, 300.0, 12.0), (301.23, 302.35));
+        assert_eq!(piece_times(10.0, 30.0, 300.0, 12.0), Some((310.0, 312.0)));
+        assert_eq!(piece_times(13.0, 29.0, 300.0, 12.0), None); // only padding: left out
+        assert_eq!(piece_times(12.0, 14.0, 300.0, 12.0), None);
+        assert_eq!(piece_times(-1.0, 2.5, 0.0, 12.0), Some((0.0, 2.5)));
+        assert_eq!(piece_times(5.0, 4.0, 0.0, 12.0), Some((5.0, 5.0)));
+        assert_eq!(piece_times(f64::NAN, 3.0, 60.0, 12.0), Some((60.0, 63.0)));
+        assert_eq!(
+            piece_times(1.234, 2.345, 300.0, 12.0),
+            Some((301.23, 302.35))
+        );
     }
 
     #[test]

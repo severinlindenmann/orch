@@ -42,7 +42,7 @@ func calendarWords(on: Bool, refused: Bool) -> String {
     if on && refused {
         return "The Mac does not let orch Companion read your calendar. Turn it on in System Settings, Privacy & Security, Calendars."
     }
-    return "A recording gets the title of the calendar event at its time and the names of the people invited, never their addresses."
+    return "A recording gets the title of the event at its time in your Mac's calendars and the names of the people invited, never their addresses."
 }
 
 /// The workspaces line: which workspaces on this Mac and on other computers get calls.

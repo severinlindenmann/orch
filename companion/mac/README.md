@@ -36,7 +36,8 @@ event's title and the names of the people invited (organizer first; never addres
 most 50 names). The menu, Recordings, the Transcript ready card, a new ticket and `transcript.md` ("People
 invited: …") then use that title instead of "Teams call". A transcript not yet on a ticket is written again with
 the name; one already delivered stays as it is. Without a match only `{"looked": true}` is kept, so it is not
-looked for again.
+looked for again. Canceled and declined events, rooms, resources and groups are left out. Turning the switch on
+names the recordings already on this Mac the same way (each once).
 
 The menu (ORCH-3045, draft A picked by the owner on 4 Dec 2026, "a little menu, a place for everything"): only
 during a call a line about it and its answers (Yes, everyone agreed / Don't record / Someone joined / Stop

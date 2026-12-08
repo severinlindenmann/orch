@@ -25,20 +25,18 @@ struct CalendarEvent {
 }
 
 /// The event a recording from `start` to `end` belongs to: not all-day, overlapping the recording by at least
-/// 5 minutes or half of it (a short call), the one with the most overlap; on a tie the one with people.
+/// 5 minutes or half of it (a short call), the one with the most overlap (in whole minutes); on a tie the one with
+/// people, then the earlier one. (Canceled and declined events never reach this list.)
 func matchEvent(_ events: [CalendarEvent], start: Date, end: Date) -> CalendarEvent? {
     let length = max(end.timeIntervalSince(start), 1)
     let need = min(300, length / 2)
     func overlap(_ e: CalendarEvent) -> Double {
         max(0, min(e.end, end).timeIntervalSince(max(e.start, start)))
     }
-    return events
-        .filter { !$0.allDay && overlap($0) >= need }
-        .max { a, b in
-            let oa = overlap(a), ob = overlap(b)
-            if abs(oa - ob) > 60 { return oa < ob }
-            return a.people.isEmpty && !b.people.isEmpty
-        }
+    func rank(_ e: CalendarEvent) -> (Int, Int, Double) {
+        (Int(overlap(e) / 60), e.people.isEmpty ? 0 : 1, -e.start.timeIntervalSince1970)
+    }
+    return events.filter { !$0.allDay && overlap($0) >= need }.max { rank($0) < rank($1) }
 }
 
 /// Text from an invite (written by whoever sent it) on one line: every line or paragraph break and control
@@ -98,10 +96,16 @@ final class CalendarNames {
         guard allowed else { return [] }
         let pred = store.predicateForEvents(withStart: start.addingTimeInterval(-3600), end: end.addingTimeInterval(3600),
                                             calendars: nil)
-        return store.events(matching: pred).map { e in
-            let others = (e.attendees ?? []).filter { !$0.isCurrentUser }
+        return store.events(matching: pred).compactMap { e in
+            let all = e.attendees ?? []
+            if e.status == .canceled || all.first(where: { $0.isCurrentUser })?.participantStatus == .declined { return nil }
+            // people only: no rooms, resources or groups; the organizer first
+            let others = all.filter { !$0.isCurrentUser && [EKParticipantType.person, .unknown].contains($0.participantType) }
             var people = others.compactMap { $0.name }
-            if let o = e.organizer, !o.isCurrentUser, let n = o.name, !people.contains(n) { people.insert(n, at: 0) }
+            if let o = e.organizer, !o.isCurrentUser, let n = o.name {
+                people.removeAll { $0 == n }
+                people.insert(n, at: 0)
+            }
             return CalendarEvent(title: e.title ?? "", start: e.startDate, end: e.endDate, allDay: e.isAllDay,
                                  people: people)
         }
@@ -133,7 +137,8 @@ func calendarSelftest() -> Int {
     check(matchEvent([standup, review, holiday], start: at(14), end: at(70))?.title == "Sprint review",
           "the event with the most overlap")
     check(matchEvent([holiday], start: at(14), end: at(70)) == nil, "an all-day event never names a call")
-    check(matchEvent([block, review], start: at(16), end: at(70))?.title == "Sprint review", "on a tie the one with people")
+    check(matchEvent([block, review], start: at(16), end: at(70))?.title == "Sprint review"
+          && matchEvent([review, block], start: at(16), end: at(70))?.title == "Sprint review", "on a tie the one with people, in any order")
     check(matchEvent([standup], start: at(13), end: at(60)) == nil, "two minutes of overlap is not the meeting")
     check(matchEvent([standup], start: at(2), end: at(6))?.title == "Standup", "a short call inside its event")
     check(matchEvent([], start: at(0), end: at(10)) == nil, "no events, no name")

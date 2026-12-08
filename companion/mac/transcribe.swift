@@ -91,9 +91,10 @@ func pieceLines(_ json: Data, offset: Double, seconds: Double, who: String) -> (
               let e = (s["end"] as? NSNumber)?.doubleValue, let t = s["text"] as? String,
               a.isFinite, e.isFinite, a >= 0, e >= a else { return nil }
         let text = String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
-        if text.isEmpty { continue }
-        // A time past the piece's end is moved onto its end (ORCH-3432): whisper stamps the last words of a short
-        // piece up to the end of its 30 s window. Refusing them made a long call fail three times the same way.
+        // Whisper stamps the last words of a short piece up to the end of its 30 s window (ORCH-3432): an end past
+        // the piece moves onto its end (refusing it made a long call fail three times the same way); a line that
+        // starts at or after the end is text on the padding, not speech, and is left out.
+        if text.isEmpty || a >= seconds { continue }
         out.append(Line(start: offset + min(a, seconds), end: offset + min(e, seconds), who: who, text: text))
     }
     return ((obj["language"] as? String).map { String($0.prefix(16)) } ?? "", out)
@@ -676,8 +677,8 @@ func transcribeSelftest() -> Int {
           && pieceLines(Data(#"{"segments":[{"start":-1,"end":4,"text":"x"}]}"#.utf8), offset: 0, seconds: 10, who: "me") == nil,
           "reversed or negative times are refused")
     let over = pieceLines(Data(#"{"segments":[{"start":12,"end":13,"text":"x"}]}"#.utf8), offset: 0, seconds: 10, who: "me")
-    check(over?.1.first.map { $0.start == 10 && $0.end == 10 } == true, "a little past the piece end moves onto its end")
-    let window = pieceLines(Data(#"{"segments":[{"start":1500,"end":1510,"text":"a"},{"start":1555,"end":1590,"text":"Danke."}]}"#.utf8),
+    check(over?.1.isEmpty == true, "a line that starts after the piece end (padding) is left out")
+    let window = pieceLines(Data(#"{"segments":[{"start":1500,"end":1510,"text":"a"},{"start":1555,"end":1590,"text":"Danke."},{"start":1561,"end":1590,"text":"pad"}]}"#.utf8),
                             offset: 1800, seconds: 1560.4, who: "others")
     check(window?.1.count == 2 && window?.1.last?.end == 3360.4, "whisper's 30 s window past the piece end is kept, on its end")
     check(failedWords(nil).hasSuffix("The recording is kept.") && failedWords("the service lost a part").contains("lost a part"),

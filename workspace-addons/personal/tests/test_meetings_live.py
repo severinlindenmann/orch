@@ -643,7 +643,7 @@ def test_a_finished_meeting_lands_on_the_chosen_ticket_once(tmp_path, companion_
         f"deliver {wid} --ticket PIL-1 --file {chosen / 'transcript.md'} --recording rec1" in c for c in calls
     )
     new = next(c for c in calls if " new-ticket " in c)
-    assert "--title Teams call 30 Nov 2026" in new and "Today" not in new
+    assert "--title=Teams call 30 Nov 2026" in new and "Today" not in new  # one argument: an invite title may start with --
 
 
 @MAC

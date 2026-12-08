@@ -1236,7 +1236,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         joinedItem.isHidden = !(watcher.inCall && watcher.consent == .agreed)
         let tp = watcher.transcriber.problem
         // a long reason would stretch the whole menu: its first sentence here, all of it on hover and in Recordings
-        transcriptItem.title = tp.map { $0.count <= 100 ? $0 : String($0.split(separator: ".", maxSplits: 1).first ?? "") + "." } ?? ""
+        transcriptItem.title = tp.map { $0.count <= 100 ? $0 : shortTitle(String($0.split(separator: ".", maxSplits: 1).first ?? "") + ".", 100) } ?? ""
         transcriptItem.toolTip = tp
         transcriptItem.isHidden = tp == nil
         let waiting = watcher.home.unpicked().first

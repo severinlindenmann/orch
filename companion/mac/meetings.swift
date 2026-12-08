@@ -134,7 +134,8 @@ final class Meetings {
                 let done = readObject(dir.appendingPathComponent("delivered.json"), max: 4096)
                 // The calendar is looked at once per recording; a transcript not on a ticket yet is written again
                 // with the meeting's name and people.
-                if self.calendar?.look(dir, start: started, seconds: (info["seconds"] as? Double) ?? 0) == true,
+                if let secs = info["seconds"] as? Double, secs > 0,
+                   self.calendar?.look(dir, start: started, seconds: secs) == true,
                    done == nil, (readObject(dir.appendingPathComponent("sent.json"), max: 4096)) == nil {
                     try? FileManager.default.removeItem(at: dir.appendingPathComponent("transcript.md"))
                 }
@@ -202,7 +203,7 @@ final class Meetings {
                     let f = DateFormatter()
                     f.dateFormat = "d MMM yyyy HH:mm"
                     let title = "\(meetingTitle(m)) \(f.string(from: m.started))"
-                    let a = runOrch(orch, ["new-ticket", ws, "--title", title, "--recording", m.id], timeout: 20)
+                    let a = runOrch(orch, ["new-ticket", ws, "--title=\(title)", "--recording", m.id], timeout: 20)
                     ticket = a.json?["ok"] as? Bool == true ? a.json?["key"] as? String : nil
                     if ticket == nil { problem = (a.json?["message"] as? String) ?? "orch did not answer" }
                 }
