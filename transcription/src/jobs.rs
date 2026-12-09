@@ -274,6 +274,13 @@ impl Jobs {
         Ok(m)
     }
 
+    /// A job waits or runs: it keeps the model in memory.
+    pub fn has_work(&self) -> bool {
+        self.all()
+            .iter()
+            .any(|m| matches!(m.status, Status::Waiting | Status::Running))
+    }
+
     /// Send the key again after a restart (`needs_key` only).
     pub fn resupply(&self, owner: &str, id: &str, key: Option<&str>) -> Result<Meta, JobError> {
         let key = key.and_then(opf1::key_from_b64).ok_or(JobError::BadKey)?;
@@ -541,6 +548,23 @@ pub async fn sweeper(app: Arc<App>) {
             .unwrap_or(0);
         if n > 0 {
             tracing::info!("deleted {n} expired or orphaned jobs");
+        }
+    }
+}
+
+/// Scale to zero (ORCH-2644): drop the model after `idle` with no work. The next call or job loads it again.
+pub async fn unloader(app: Arc<App>, idle: Duration) {
+    let every = (idle / 4).clamp(Duration::from_secs(1), Duration::from_secs(30));
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let a = app.clone();
+        if tokio::task::spawn_blocking(move || a.unload_if_idle(idle))
+            .await
+            .unwrap_or(false)
+        {
+            tracing::info!("speech model unloaded after {} s idle", idle.as_secs());
         }
     }
 }

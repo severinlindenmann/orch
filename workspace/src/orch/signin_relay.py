@@ -486,12 +486,15 @@ def _clean_name(value) -> str:
 
 
 def name_taken(root: Path, name: str) -> bool:
-    """`name` is a password person's name here or one of the owner's names at this computer (casefolded)."""
-    from orch import signin
+    """`name` is a password person's name here, one of the owner's names at this computer or a name of the
+    dashboard's people lists, compared on orch.personid.name_key: a look-alike (other script, fullwidth,
+    accents, case) counts as taken (security review ORCH-3473: names may hold any letters now)."""
+    from orch import personid, signin
 
-    key = name.strip().casefold()
-    names = {str(p.get("name") or "").strip().casefold() for p in signin.people(root)}
-    return key in names or key in signin._owner_names(root)
+    key = personid.name_key(name)
+    names = {str(p.get("name") or "") for p in signin.people(root)}
+    names |= signin._owner_names(root) | signin._profile_names(root)
+    return bool(key) and key in {personid.name_key(n) for n in names}
 
 
 def _name_guard(root: Path, name: str, right: str) -> None:

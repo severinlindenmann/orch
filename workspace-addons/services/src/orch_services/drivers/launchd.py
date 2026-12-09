@@ -45,7 +45,8 @@ def render(spec: Spec) -> bytes:
         "StandardErrorPath": str(spec.log),
         "RunAtLoad": bool(spec.auto),
         "KeepAlive": {"SuccessfulExit": False},  # True also starts a job that ended on its own (ORCH-1844)
-        "ProcessType": "Background",
+        # no ProcessType: launchd's default. Background put a person's preview or local server in the background
+        # band, where every file write waited on a busy disk (ORCH-3569).
     }
     if spec.env:
         data["EnvironmentVariables"] = dict(spec.env)

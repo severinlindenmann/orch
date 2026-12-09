@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
+import re
 from pathlib import Path
 
 from orch import history, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
@@ -389,3 +391,68 @@ def text(res: dict) -> str:
     back = res["from"]
     undo = "chat" if back["kind"] == "chat" else back["key"] or back["id"]
     return out + f" Undo: orch chat move {res['id']} {undo}"
+
+
+# ------------------------------------------------------------------ the phone (ORCH-3430)
+
+PHONE_SORTED_MAX = 2048  # bytes of compact UTF-8 JSON (message.schema.json `sorted`, the relay's cap)
+PHONE_LINE = 120  # characters of a title or why on the wire
+_KEY = re.compile(r"[A-Z0-9]{2,4}-[1-9][0-9]{0,8}")
+
+
+def _wire_place(p: dict, line, fallback: bool = False) -> dict | None:
+    """A `place` for the phone. `line` makes one plain line of a title (or None when it cannot be cleared: the
+    option is left out; the place the item is on falls back to its key)."""
+    if (p or {}).get("kind") != "ticket" or not p.get("id"):
+        return {"kind": "chat"}
+    key = str(p.get("key") or "")
+    key = key if _KEY.fullmatch(key) else ""
+    title = line(str(p.get("title") or "")) or (fallback and (key or "a ticket")) or None
+    if not title:
+        return None
+    out = {"kind": "ticket", "ticket": p["id"], "title": title[:PHONE_LINE]}
+    if key:
+        out["key"] = key
+    return out
+
+
+def phone_sorted(view: dict | None, line, *, sent_before: bool = False) -> tuple[str, dict] | None:
+    """What the phone that wrote an item gets for the Chat line `view` (relay-api.md "Sorted for you on the
+    phone"): (body.text, body.sorted), or None when there is nothing to send. A line that had something to
+    say once and has nothing now becomes "In Chat" with no why, so the phone takes its line away."""
+    if view is None:
+        return ("In Chat", {"where": {"kind": "chat"}}) if sent_before else None
+    where = _wire_place(view.get("where") or {}, line, fallback=True)
+    out: dict = {"where": where}
+    if why := line(str(view.get("why") or "")):
+        out["why"] = why[:PHONE_LINE]
+    out["best_guess"] = bool(view.get("best_guess"))
+    raw = view.get("options") or []
+    if view.get("unsure"):
+        out["unsure"] = True
+        raw = (view["unsure"].get("options") if isinstance(view["unsure"], dict) else None) or []
+    opts = [
+        o
+        for o in (_wire_place(p, line) for p in raw if isinstance(p, dict))
+        if o and o.get("kind") == "ticket"
+    ]
+    if opts:
+        out["options"] = opts[:OPTIONS_MAX]
+
+    def size() -> int:
+        return len(json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode())
+
+    while size() > PHONE_SORTED_MAX and out.get("options"):
+        out["options"].pop()
+        if not out["options"]:
+            del out["options"]
+    if size() > PHONE_SORTED_MAX:
+        out.pop("why", None)
+        out["where"] = _wire_place(view.get("where") or {}, lambda t: None, fallback=True)
+    if out.get("unsure"):
+        text = "Where does this go?"
+    elif where["kind"] == "ticket":
+        text = f"Added to {where.get('key') or where['title']}"[:200]
+    else:
+        text = "Kept in Chat" if out.get("why") else "In Chat"
+    return text, out

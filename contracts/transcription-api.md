@@ -18,7 +18,7 @@ limits), and a workspace that sends recordings itself (its own token). Phones ne
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| GET | `/v1/health` | – | `200 {ok: true, version}` (no auth, no model or token details) |
+| GET | `/v1/health` | – | `200 {ok: true, version, model_loaded}` (no auth, no model or token details). `model_loaded` (since 0.2.0, older services leave it out): whether the speech model is in memory; false = the next call first waits for it to load (a few seconds). Health never loads it |
 | POST | `/v1/transcribe` | body = audio bytes, `Content-Type` `audio/m4a` (`audio/x-m4a`, `audio/mp4`), `audio/aac` (raw ADTS), `audio/wav` (`audio/x-wav`), `audio/webm` (Opus), `audio/ogg`, `audio/mpeg`, `audio/flac`; parameters after `;` are ignored. Max 10 MB, 2 minutes; the upload must finish within 60 s. Optional `?language=de` (`de-CH` → `de`; any Whisper language code); left out = detected | `200 {text, language, duration}`: `duration` in seconds (2 decimals), `language` the code heard or given. Silence or noise → `text: ""` (never made-up text). `415 unsupported_audio` (type unknown or audio unreadable), `413 too_large` (over 10 MB or 2 minutes), `422 invalid` (empty, bad language), `503 busy` (one runs and 4 wait; try again later), `500 transcription_failed` |
 
 Audio and text exist only in memory for the length of the call. Nothing about the content is logged.

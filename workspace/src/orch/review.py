@@ -1334,6 +1334,22 @@ def _review_ask(ticket: dict, root: Path | None) -> tuple[str, str]:
     return reviewer.ask_left(left), reviewer.plain_left(left)
 
 
+READY_ASK = "Ready for you to accept: Close it if it looks right, or press Keep working."
+
+
+def _review_ready(ticket: dict, root: Path | None) -> str:
+    """ORCH-3520: what the Reviewer checked on a draft ticket it found ready for the person ("" when not)."""
+    if root is None:
+        return ""
+    from orch import reviewer
+
+    try:
+        ready = (reviewer._read_state(root).get(ticket.get("id")) or {}).get("ready")
+    except (OSError, ValueError, AttributeError):
+        ready = None
+    return " ".join(ready.split()) if isinstance(ready, str) and ready.strip() else ""
+
+
 def _check_why(
     problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool, ask: str = ""
 ) -> str:
@@ -1374,6 +1390,10 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     summary_text = str(ticket.get("summary") or "").strip()
     problem = _review_problem(ticket, root)
     ask, left_why = ("", "") if problem else _review_ask(ticket, root)
+    ready = "" if problem or ask else _review_ready(ticket, root)
+    if ready and all(st != "Open" for st, _, _ in rows) and not tickets.proof_state(ticket)["uncovered"]:
+        # ORCH-3520: a draft the Reviewer checked: the title says it is ready, the line what was checked
+        ask, left_why = READY_ASK, f"The Reviewer checked: {ready[:1].upper()}{ready[1:]}"
     paras = [_clip(f"In short: {summary_text}", 1200)] if summary_text else []
     lead = _short(summary_text, 200) if summary_text else ""
     if lead and not problem and not ask and not lead.endswith("…"):
@@ -1768,7 +1788,9 @@ def answered_elsewhere(root: Path, ticket: dict, q: dict, me: str = "") -> str:
     elif by.startswith("agent:"):
         who = "a helper"
     else:
-        who = by.removeprefix("human:") or "someone"
+        from orch import people
+
+        who = people.show(root, by).removeprefix("human:") or "someone"  # a person or sign-in id: the name
     at = now.get("answered_at") or now.get("at")
     said = " ".join(str(now.get("answer") or "").split())
     said = said if len(said) <= 120 else said[:119] + "…"
@@ -1936,6 +1958,21 @@ def run_last(t: dict, q: dict, card: dict, root: Path | None = None) -> dict:
     return out
 
 
+def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
+    """ORCH-3545: a card asked before `orch ask` read a path given as the card's name as its file: when that
+    name is the path of a plain text file (.md, .txt) and the card shows nothing, the file's words go on the
+    card as paragraphs and the question becomes its name. Only on the way out; the stored card stays as it
+    was asked."""
+    if card.get("kind") not in ("draft", "plan", "link") or card.get("preview") or card.get("open"):
+        return card
+    from orch import cli_review  # cli_review imports review
+
+    pv = cli_review.path_title_preview(root, tid, card.get("title"), text_only=True)
+    if pv is None:
+        return card
+    return {**card, "title": cli_review.plain_title(q.get("text"), card["title"]), "preview": pv}
+
+
 def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
@@ -1979,6 +2016,7 @@ def stack(root: Path) -> list[dict]:
                 if q.get("answer") is not None:
                     continue  # every open question is a card, an add-on's own too (Factory's Start?, ORCH-63)
                 card = q["card"] if isinstance(q.get("card"), dict) else _card_of(q)
+                card = _path_title_card(root, t["id"], q, card)
                 if "card" not in q:
                     if every is None and str(q.get("text", "")).startswith(runs.PLAN_READY):
                         every = {}  # parent id -> its parts, worked out once for every card

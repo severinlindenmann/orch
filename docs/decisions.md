@@ -294,3 +294,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   kind.** It goes out as `kind: file`, `mime: video/mp4` with `duration`, made smaller on the phone (medium quality,
   no location metadata) and kept under the relay's 25 MB phone upload limit, which stays as it is. The phone plays a
   `video/*` or `.mp4/.mov/.m4v` file and an audio file or `voice` attachment in the chat; older workspaces see a file.
+- 2026-12-09 (ORCH-3473, from ORCH-3472, owner's answer of 8 Dec): **people are stored by a stable sign-in id and
+  shown by their current name.** A password sign-in acts as `human:pw.p_<id>`, a relay sign-in as
+  `human:relay.rp_<id>` (the id comes from the server's session record, never from the request); pages and the
+  terminal show the name from one core list (`orch.personid`, `.orch/local/person-names.json`
+  plus the password list). Old `human:<name>` entries stay as written; no file is rewritten. One rule for names and
+  `by` fields in the core and every add-on: letters of any language, digits, space and `. _ @ ' -`, never the
+  shape of an id. `agent:<tool>` and the person list's `pr_` ids are unchanged.
+- 2026-12-09 (ORCH-3540, owner pick C on ORCH-3522): **fast capture changes the flow, not the screens.** The phone
+  outbox sends per ticket in order, but tickets never wait for each other: a big upload (over 1 MB) runs beside the
+  rest, every new topic is its own line. A new topic is handed over once it is saved on the phone (placeholder at once,
+  upload in the back, retry as before). No relay or workspace change; extra takes of a new topic still wait for its ack.

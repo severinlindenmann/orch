@@ -1372,16 +1372,31 @@ DRAFTS_MIN = 3
 def _drafts_plan(ticket: dict, root: Path) -> list[str]:
     """A ticket on Fable works the drafts way (owner 17 Nov, ORCH-257): at least three clearly different,
     clickable drafts with realistic data from the person's own words, each challenged by an Opus helper,
-    then ONE card with the drafts side by side for the person to pick. Fixed words: no ticket text in them."""
+    then ONE card with the drafts side by side for the person to pick. A ticket of kind draft on another
+    model gets the short way (pick_card_text, ORCH-3548). Fixed words: no ticket text in them."""
     from orch import modelpick
 
     try:
         cur = modelpick.chosen(tickets.load(root, ticket["id"])) or modelpick.chosen(ticket)
     except Exception:  # the start goes on without the drafts block rather than failing
         cur = modelpick.chosen(ticket)
-    if (cur or {}).get("name") != "fable":
-        return []
-    return [drafts_text(ticket["id"])]
+    if (cur or {}).get("name") == "fable":
+        return [drafts_text(ticket["id"])]
+    if tickets.kind(ticket) == "draft":  # ORCH-3548: orch picks only Sonnet or Opus for a draft ticket
+        return [pick_card_text(ticket["id"])]
+    return []
+
+
+def pick_card_text(tid: str) -> str:
+    """The short drafts way for a ticket of kind draft on any model but Fable (ORCH-3548). Fixed words."""
+    return (
+        "This ticket is of kind draft (a look, words or a design the person decides). Put the drafts or "
+        "options on ONE card for the person, with before and after pictures where the look changes: "
+        f'orch ask {tid} "<question>" --choose "<title>" --option "A=<name>:artifacts/<a>.png" '
+        '--option "B=<name>:artifacts/<b>.png" --before artifacts/<today>.png --suggest <letter> '
+        '--then "<what you build after the pick>" (one way only: --draft "<title>" --before F --after F). '
+        "Never only a file or a plain question. Build after the pick."
+    )
 
 
 def drafts_text(tid: str) -> str:
@@ -1423,6 +1438,9 @@ def prepare_text(tid: str) -> str:
         "names or that is plainly related (orch ticket show), and the workspace files it names. "
         "A source you cannot open (no connection set up, a private link, a file that is missing) you do not "
         "guess: list it as could_not_open with the reason in plain words. "
+        "A ticket of another workspace (its key came in a message from it) is not one: orch ticket show "
+        "<key> prints the copy that came with the message; write that as the source, and when it is not "
+        "enough ask that workspace (orch relay send), not the person. "
         "Then write the What I found part, one line or two per source with its link, and the key facts (who "
         f"asked, what for, by when, numbers) as JSON piped in: orch ticket found {tid} < found.json with "
         '{"sources": [{"name": "<source>", "link": "<link>", "lines": "<what it says>"}, '

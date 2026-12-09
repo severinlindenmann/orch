@@ -20,7 +20,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import config, diag, history, net, ownerpick, people, procs, saferead, syncgate, term
+from orch import config, diag, history, net, ownerpick, people, personid, procs, saferead, syncgate, term
 from orch.errors import Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
@@ -176,8 +176,9 @@ def current_actor(explicit: str | None = None) -> str:
             user = getpass.getuser()
         except Exception:
             user = "user"
-        who = "human:" + re.sub(r"[^A-Za-z0-9_.@ -]", "_", user)[:64]
-    if not re.fullmatch(r"(agent|human):[A-Za-z0-9_.@ -]{1,64}", who):
+        who = personid.login_actor(user)
+    who = unicodedata.normalize("NFC", who)
+    if not personid.valid_actor(who):  # the one rule for a by field (ORCH-3473): any letters, never <>
         raise Refused(f"'{who}' is not a valid actor. Use agent:<tool> or human:<name>.")
     if history.is_reserved_label(who):
         raise Refused(f"'{who}' is reserved for orch's sync. Use agent:<tool> or human:<name>.")
@@ -3273,6 +3274,30 @@ def kind(ticket: dict) -> str | None:
     k = ticket.get("kind") if isinstance(ticket, dict) else None
     name = k.get("name") if isinstance(k, dict) else None
     return name if name in KINDS else None
+
+
+# ORCH-3548: a draft ticket that goes to Review or waiting with no card for the person. Warned, never
+# refused: a small look fix of kind draft still goes through.
+PICK_CARD_KINDS = ("draft", "choice", "plan")
+DRAFT_NO_CARD = (
+    "This draft ticket has no card for the person: put the drafts or options on one card, "
+    'orch ask <id> "<question>" --choose "<title>" --option "A=<name>:artifacts/<a>.png" '
+    '--option "B=<name>:artifacts/<b>.png" --suggest A --then "<what you build after the pick>" '
+    '(one way only: --draft "<title>" --before F --after F).'
+)
+
+
+def draft_without_card(ticket: dict) -> bool:
+    """A ticket of kind draft with no draft, choice or plan card, open or answered (a card taken back does
+    not count)."""
+    if kind(ticket) != "draft":
+        return False
+    return not any(
+        isinstance(q.get("card"), dict)
+        and q["card"].get("kind") in PICK_CARD_KINDS
+        and q.get("taken_back") is None
+        for q in ticket.get("questions") or []
+    )
 
 
 def kind_by_person(ticket: dict) -> bool:

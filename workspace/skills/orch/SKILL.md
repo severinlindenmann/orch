@@ -20,7 +20,7 @@ You can only use orch tools and the files in this workspace. Never offer, sugges
 
 ## When to use
 - Any request, even a small one: find or make its ticket first.
-- Ask a person only for what the ask list says (see "When to ask" below). Never ask "may I do this step". Every question has options and a recommended answer: `orch ask`, then keep working on what does not depend on the answer. For something they must see to decide (a draft, options A/B/C, before/after, a plan, a link before it goes public), put a card on the question (`--choose`, `--draft`, see below) so it shows as a card.
+- Ask a person only for what the ask list says (see "When to ask" below). Never ask "may I do this step". Every question has options and a recommended answer: `orch ask`, then keep working on what does not depend on the answer. For something they must see to decide (a draft, options A/B/C, before/after, a plan, a link before it goes public), put a card on the question (`--choose`, `--draft`, see below) so it shows as a card. Options explained in a file are a card too (`--choose` with a file per option, or `--plan` with the file), never a plain question that points at the file: the person sees only its text.
 - You are blocked (a tool or permission is refused): `orch ask`, then go on with the other steps.
 - You are about to say "done": every step needs evidence first.
 - The work is big: split it into sub-tickets.
@@ -185,7 +185,10 @@ Tokens per model and per ticket, and how many tickets moved up: `orch tokens`.
 Haiku (fastest) and Fable (drafts) are only ever a person's choice: orch and helpers never pick them. A
 ticket a person put on Fable works the drafts way (its start text says how): at least three clearly different,
 clickable drafts with realistic data from the person's own words, each challenged by a subagent on Opus, then
-ONE `--choose` card with the drafts side by side to pick from. `up` never changes Fable. A person picks the
+ONE `--choose` card with the drafts side by side to pick from. `up` never changes Fable. A ticket of kind draft on
+any other model gets the short way in its start text: the drafts or options on ONE `--choose` or `--draft` card,
+with before and after pictures, and build only after the pick. `orch ticket status <id> done` or `waiting` on a
+draft ticket with no draft, choice or plan card warns (it still goes through, for small look fixes). A person picks the
 model on the ticket page or with `orch ticket model <id> haiku|sonnet|opus|fable|auto`; a running helper
 switches when its turn ends.
 
