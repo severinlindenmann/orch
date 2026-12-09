@@ -3276,6 +3276,30 @@ def kind(ticket: dict) -> str | None:
     return name if name in KINDS else None
 
 
+# ORCH-3548: a draft ticket that goes to Review or waiting with no card for the person. Warned, never
+# refused: a small look fix of kind draft still goes through.
+PICK_CARD_KINDS = ("draft", "choice", "plan")
+DRAFT_NO_CARD = (
+    "This draft ticket has no card for the person: put the drafts or options on one card, "
+    'orch ask <id> "<question>" --choose "<title>" --option "A=<name>:artifacts/<a>.png" '
+    '--option "B=<name>:artifacts/<b>.png" --suggest A --then "<what you build after the pick>" '
+    '(one way only: --draft "<title>" --before F --after F).'
+)
+
+
+def draft_without_card(ticket: dict) -> bool:
+    """A ticket of kind draft with no draft, choice or plan card, open or answered (a card taken back does
+    not count)."""
+    if kind(ticket) != "draft":
+        return False
+    return not any(
+        isinstance(q.get("card"), dict)
+        and q["card"].get("kind") in PICK_CARD_KINDS
+        and q.get("taken_back") is None
+        for q in ticket.get("questions") or []
+    )
+
+
 def kind_by_person(ticket: dict) -> bool:
     k = ticket.get("kind")
     return kind(ticket) is not None and str(k.get("by") or "").startswith("human:")
