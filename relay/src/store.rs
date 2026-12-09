@@ -112,6 +112,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     // the sealed skill header (shared::skill_header); NULL for skills saved before it, read from the files then
     let _ = c.execute("ALTER TABLE skills ADD COLUMN head BLOB", []);
     crate::phonekeys::init(c);
+    crate::pins::init(c);
     crate::phonegate::init(c);
     crate::groups::init(c)?;
     crate::subs::init(c)?;
