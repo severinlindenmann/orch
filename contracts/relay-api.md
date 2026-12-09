@@ -24,6 +24,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.review_result` | as text, plus the rules in "Review cards on the phone" (a workspace result for a phone verdict; the relay checks `reply_to`, `to`, `ticket` and the fixed text) |
 | text with `body.taken_back` | as text, plus the rules in "Question taken back" (a workspace tells the phones one of its questions was taken back; the relay checks `reply_to`, `to`, `ticket`, the fixed text and that no answer exists; never from a group, a phone or another workspace) |
 | text with `body.sorted` / `body.move` | as text, plus the rules in "Sorted for you on the phone" (`sorted`: a workspace tells the phone that wrote a General text where it went; the relay checks `to`, `reply_to` (a text of that phone to the sender) and the size. `move`: only a phone sends it, through `POST /v1/phone/send`, for one of its own General texts; a workspace message with it → `422 invalid`) |
+| text with `body.load` | only a phone sends it, through `POST /v1/phone/send`, with `ticket` and nothing else (rules in "Load on open"); a workspace message with it → `422 invalid` |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
 | text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
@@ -642,6 +643,23 @@ files, ticket, reply_to, team or human_review): `item` = one of this phone's own
 that workspace, `chat` (Keep in Chat) or `new` (a new ticket named after the item). The relay stores the body `{client_id,
 general, move}` (with the phone's envelope like any send, the `move` key included). The app waits 5 seconds with Undo
 before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves the screen.
+
+*Load on open (ORCH-3541, B1; message.schema.json `load`, ticket_view `away`, `files_total`; vectors/phone-v3-v1.json).*
+Titles first: the phone gets a light row per open ticket (`ticket_view.light`: title, status, last line); the full page and
+its files come when the person opens the ticket. Phone → workspace: `POST /v1/phone/send` with `{to, client_id, ticket,
+load: true}` and nothing else (no text, files, voice, location, feedback, general, reply_to, team, human_review or move;
+`422 invalid` otherwise). The relay copies `{load}` (and `client_id`) into the body, signed by the phone like every send; a
+workspace message with `load` → `422 invalid`. Never a bubble, never pushed. The workspace answers at most 5 loads per pull
+(one per ticket and phone, oldest first; one older than 2 minutes is dropped), only for a ticket it already listed on that
+phone or that the phones follow, with the ticket's full `ticket_view` as a quiet `note`
+to that phone, which with §12 is the ticket's newest snapshot for all of the person's devices (Newest ticket snapshot
+only). The full page lists every file of the ticket: the ones it may send as attachments (a PNG without its extra chunks,
+a plain JPEG photo, text and html that pass the secret check; uploaded once, cached 30 days), every other one in `away`
+(`{name, size?, at?, why}`; `why` = `kind` PDF/Office/zip, `unreadable` the secret check cannot read it, `secret`, `size`
+over the 20 MB budget, `count` over 50), and `files_total`. The phone shows an `away` row as On the computer only and never
+downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
+list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
+seconds, and asks again at most once a minute per ticket.
 
 *Relay rules* (`422 invalid` unless noted; every entry of vectors/sorted-phone-v1.json `relay` is replayed against the
 relay): `sorted`: the schema shape; `to` a `ph_…`; `reply_to` a `text` that phone (`to`) sent to THIS sender (`404

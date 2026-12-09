@@ -1,0 +1,155 @@
+"""Load on open (ORCH-3541, B1): the phone gets light rows (titles first); when the person opens a ticket the
+phone sends body.load and the workspace answers with the full page: every file it may send, the rest listed
+as On the computer only (ticket_view.away)."""
+
+import json
+import struct
+import time
+import zlib
+
+import pytest
+from fakes import WS
+from test_ticket_view import CHART, PHONE, _second_phone, assert_valid
+
+from orch import phone_view, tickets
+
+M_LOAD = "m_l0adt1cket000a01"
+
+
+@pytest.fixture
+def conn(proj, run, rel):
+    rel.snapshot["workspaces"]["phones"] = [
+        {"id": PHONE, "name": "iPhone", "online": True, "last_seen": None}
+    ]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+    return rel
+
+
+def load_msg(tid, mid=M_LOAD, **kw):
+    return {
+        "schema": "orch.msg/1",
+        "id": mid,
+        "from": PHONE,
+        "to": WS,
+        "type": "text",
+        "ticket": tid,
+        "created_at": "2026-12-09T10:00:00Z",
+        "body": {"load": True, "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d"},
+        **kw,
+    }
+
+
+def artifact(proj, tid, name, data: bytes):
+    p = proj / ".orch" / "tickets" / tid / "artifacts" / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data)
+
+
+def png_with_text() -> bytes:
+    """A 2x1 PNG (another picture than CHART) with a tEXt chunk (what screenshot tools write): not clean as it is."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    ihdr = struct.pack(">IIBBBBB", 2, 1, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"tEXt", b"Software\x00shot")
+        + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00"))
+        + chunk(b"IEND", b"")
+    )
+
+
+def views_for(conn, tid):
+    return [
+        m["body"]["ticket_view"] for m in conn.sent if m.get("ticket") == tid and "ticket_view" in m["body"]
+    ]
+
+
+def test_open_tickets_reach_the_phone_as_light_rows_first(proj, new_ticket, conn):
+    tid = new_ticket("Plan the spring fair")
+    artifact(proj, tid, "chart.png", CHART)
+    assert tid in phone_view.sync_open(proj)
+    (tv,) = views_for(conn, tid)
+    assert tv["light"] is True and tv["title"] == "Plan the spring fair"
+    assert "attachments" not in tv and "checklist" not in tv, "titles first: no page, no files"
+    assert_valid(tv)
+
+
+def test_load_sends_the_full_page_with_every_file(proj, run, new_ticket, conn):
+    tid = new_ticket("Quarterly numbers")
+    artifact(proj, tid, "chart.png", CHART)  # not named anywhere: only a full view carries it
+    artifact(proj, tid, "shot.png", png_with_text())  # sent as a copy without the text chunk
+    artifact(proj, tid, "page.html", b"<html><body>Report</body></html>")
+    artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n1 0 obj\n")  # stays on the computer
+    conn.inbox.append(load_msg(tid))
+    assert run("relay", "inbox")[0] == 0
+    full = [v for v in views_for(conn, tid) if not v.get("light")]
+    assert full, "the load is answered with the full page in the same pull"
+    tv = full[-1]
+    assert_valid(tv)
+    names = {a["name"] for a in tv["attachments"] if a["kind"] in ("image", "file")}
+    assert {"chart.png", "shot.png", "page.html"} <= names
+    assert tv["away"] == [{"name": "offer.pdf", "size": 17, "at": tv["away"][0]["at"], "why": "kind"}]
+    assert tv["files_total"] == 4
+    shot = next(a for a in tv["attachments"] if a["name"] == "shot.png")
+    assert b"tEXt" not in conn.blobs[shot["blob_id"]], "the phone gets the PNG without its extra chunks"
+    # never a chat line, never an ack, no ticket made
+    assert not [m for m in conn.sent if m.get("reply_to") == M_LOAD]
+    assert len(tickets.list_all(proj)) == 1
+    assert "load" not in json.dumps(tickets.load(proj, tid).get("history", []))
+
+
+def test_load_of_an_unknown_ticket_or_from_an_unpaired_phone_sends_nothing(proj, run, new_ticket, conn):
+    conn.inbox.append(load_msg("t_n0suchtk"))
+    run("relay", "inbox")
+    assert not [m for m in conn.sent if m.get("ticket") == "t_n0suchtk"]
+    tid = new_ticket("Mine")
+    phone_view.queue_load(proj, tid, "ph_strangr001", "m_x")
+    assert phone_view.sync_loads(proj) == []
+    hidden = tickets.create(proj, "Never listed on the phone", "human:t")["id"]
+    phone_view.queue_load(proj, hidden, PHONE, "m_y")
+    assert phone_view.sync_loads(proj) == [], "only a ticket this workspace already listed on that phone"
+    assert phone_view.load_state(proj).get("loads") == [], "answered or dropped, never kept"
+
+
+def test_loads_are_capped_per_pull_and_old_ones_dropped(proj, new_ticket, conn, monkeypatch):
+    monkeypatch.setattr(phone_view, "LOAD_MAX", 2)
+    ids = [new_ticket(f"T{i}") for i in range(3)]
+    phone_view.sync_open(proj)  # listed on the phone: only those may be loaded
+    for i, tid in enumerate(ids):
+        phone_view.queue_load(proj, tid, PHONE, f"m_{i}")
+    assert len(phone_view.sync_loads(proj)) == 2
+    assert [x["ticket"] for x in phone_view.load_state(proj)["loads"]] == [ids[2]]
+    assert phone_view.sync_loads(proj, now=time.time() + phone_view.LOAD_AGE + 5) == []
+    assert phone_view.load_state(proj)["loads"] == []
+
+
+def test_two_phones_asking_for_one_ticket_both_get_it(proj, new_ticket, conn):
+    other = "ph_zother0002"
+    _second_phone(proj, conn, other)
+    tid = new_ticket("Shared")
+    phone_view.sync_open(proj)
+    phone_view.queue_load(proj, tid, PHONE, "m_1")
+    phone_view.queue_load(proj, tid, other, "m_2")
+    assert phone_view.sync_loads(proj) == [tid, tid]
+
+
+def test_the_same_ticket_asked_twice_is_answered_once(proj, new_ticket, conn):
+    tid = new_ticket("Twice")
+    phone_view.sync_open(proj)
+    phone_view.queue_load(proj, tid, PHONE, "m_1")
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj) == [tid]
+
+
+def test_away_rows_go_before_the_page_when_it_is_too_big(proj, new_ticket, monkeypatch):
+    monkeypatch.setattr(phone_view, "BUDGET", 4000)
+    tid = new_ticket("Many files")
+    t = tickets.load(proj, tid)
+    away = [{"name": f"file-{i:03d}-{'x' * 200}.pdf", "why": "kind"} for i in range(50)]
+    view = phone_view.build(proj, t, [], extra={"away": away, "files_total": 50})
+    assert phone_view.size_of(view) <= phone_view.BUDGET
+    assert view["files_total"] == 50 and len(view["away"]) < 50
+    assert_valid(view)

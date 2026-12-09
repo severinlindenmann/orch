@@ -1039,6 +1039,7 @@ async fn send(
             "location",
             "feedback",
             "move",
+            "load",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
