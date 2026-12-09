@@ -1423,6 +1423,9 @@ def prepare_text(tid: str) -> str:
         "names or that is plainly related (orch ticket show), and the workspace files it names. "
         "A source you cannot open (no connection set up, a private link, a file that is missing) you do not "
         "guess: list it as could_not_open with the reason in plain words. "
+        "A ticket of another workspace (its key came in a message from it) is not one: orch ticket show "
+        "<key> prints the copy that came with the message; write that as the source, and when it is not "
+        "enough ask that workspace (orch relay send), not the person. "
         "Then write the What I found part, one line or two per source with its link, and the key facts (who "
         f"asked, what for, by when, numbers) as JSON piped in: orch ticket found {tid} < found.json with "
         '{"sources": [{"name": "<source>", "link": "<link>", "lines": "<what it says>"}, '

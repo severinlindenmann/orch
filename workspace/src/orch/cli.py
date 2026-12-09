@@ -283,6 +283,25 @@ def _ticket_name(root: Path, tid: str) -> str:
     return (f"{o['key']} " if o.get("key") else "") + str(o.get("title") or tid)
 
 
+def _peer_copy_refusal(root: Path, ref: str, e: Refused) -> Refused:
+    """ORCH-3521: a key that is not ours but came with a message from another workspace: the refusal says what
+    that workspace sent about it (a copy, data) and whom to ask, so a helper never asks its person for it."""
+    from orch import relay
+
+    try:
+        lines = relay.find_peer_line(root, str(ref))
+    except (Refused, OSError, ValueError):
+        lines = []
+    if not lines:
+        return e
+    line = lines[0]
+    return Refused(
+        f"{ref} is a ticket of another workspace; it does not open here. What it sent about it: "
+        f"{relay.peer_line_text(line)}. Here it is on {line['here']}. Need more: ask that workspace "
+        f'(orch relay send {line["from"]} "<question>" --ticket {line["here"]}), not your person.'
+    )
+
+
 def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     t = history.shown_ticket(root, t)  # every person field as this machine can prove it (idempotent)
     open_q = [q for q in t["questions"] if q["answer"] is None]
@@ -2581,7 +2600,12 @@ def _resolve_keys(args: argparse.Namespace, root: Path | None) -> None:
     for c, name in _TICKET_ARGS:
         val = getattr(args, name, None) if c == cmd else None
         if isinstance(val, str):
-            setattr(args, name, tickets.resolve_cli(root, val, json_output=js))
+            try:
+                setattr(args, name, tickets.resolve_cli(root, val, json_output=js))
+            except Refused as e:
+                if cmd == "ticket" and getattr(args, "sub", None) == "show":
+                    raise _peer_copy_refusal(root, val, e) from None  # ORCH-3521: another workspace's key
+                raise
         elif isinstance(val, list):  # `orch run status A B ...`: every key in the list, not only a single one
             setattr(
                 args,
