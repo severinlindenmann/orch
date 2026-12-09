@@ -80,5 +80,5 @@ pub fn idle_unload(raw: Option<String>) -> Option<std::time::Duration> {
     let m = raw
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(IDLE_MINUTES);
-    (m > 0).then(|| std::time::Duration::from_secs(m * 60))
+    (m > 0).then(|| std::time::Duration::from_secs(m.saturating_mul(60)))
 }

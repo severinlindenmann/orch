@@ -1,5 +1,6 @@
 //! The speech engine: 16 kHz mono samples in, text out. Behind a trait so tests run without a model.
 //! Calls block (seconds of CPU or graphics chip work); the API runs them on the blocking pool.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,6 +47,8 @@ pub struct OnDemand {
     knows: fn(&str) -> bool,
     name: String,
     current: Mutex<Option<Arc<dyn Engine>>>,
+    /// Mirrors `current` without its lock: health must not wait while a load holds it (seconds).
+    is_loaded: AtomicBool,
     last_used: Mutex<Instant>,
 }
 
@@ -56,6 +59,7 @@ impl OnDemand {
             knows,
             name,
             current: Mutex::new(None),
+            is_loaded: AtomicBool::new(false),
             last_used: Mutex::new(Instant::now()),
         }
     }
@@ -67,12 +71,13 @@ impl OnDemand {
             return Ok(e.clone());
         }
         let started = Instant::now();
-        let e = (self.load)()?;
+        let e = (self.load)().inspect_err(|e| tracing::warn!("speech model did not load: {e}"))?;
         tracing::info!(
             "speech model loaded in {:.1} s",
             started.elapsed().as_secs_f64()
         );
         *cur = Some(e.clone());
+        self.is_loaded.store(true, Ordering::SeqCst);
         Ok(e)
     }
 
@@ -97,13 +102,18 @@ impl Engine for OnDemand {
         self.name.clone()
     }
     fn loaded(&self) -> bool {
-        self.current.lock().unwrap().is_some()
+        self.is_loaded.load(Ordering::SeqCst)
     }
     fn unload_if_idle(&self, idle: Duration) -> bool {
         if self.last_used.lock().unwrap().elapsed() < idle {
             return false;
         }
-        let dropped = self.current.lock().unwrap().take();
+        let dropped = {
+            let mut cur = self.current.lock().unwrap();
+            self.is_loaded.store(false, Ordering::SeqCst);
+            cur.take()
+        };
+        // the model's memory is freed here, after the lock is released
         dropped.is_some()
     }
 }

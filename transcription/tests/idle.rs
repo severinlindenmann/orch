@@ -191,6 +191,38 @@ fn idle_minutes_setting() {
         idle_unload(Some("12".into())),
         Some(Duration::from_secs(720))
     );
+    // a huge number keeps the model (no overflow to a short time)
+    assert!(idle_unload(Some(u64::MAX.to_string())).unwrap() > Duration::from_secs(365 * 86_400));
+}
+
+/// Health asks `loaded()` while a slow load holds the engine: it answers at once (false), never waits.
+#[test]
+fn loaded_answers_at_once_while_a_load_runs() {
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    let e = Arc::new(OnDemand::new(
+        "model.bin".into(),
+        |_| true,
+        Box::new(move || {
+            started_tx.send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+            Ok(Arc::new(FakeEngine::default()) as Arc<dyn Engine>)
+        }),
+    ));
+    let loader = {
+        let e = e.clone();
+        std::thread::spawn(move || e.engine().map(|_| ()))
+    };
+    started_rx.recv().unwrap();
+    let t = std::time::Instant::now();
+    assert!(!e.loaded());
+    assert!(t.elapsed() < Duration::from_secs(1));
+    release_tx.send(()).unwrap();
+    loader.join().unwrap().unwrap();
+    assert!(e.loaded());
+    assert!(e.unload_if_idle(Duration::ZERO));
+    assert!(!e.loaded());
 }
 
 #[test]
