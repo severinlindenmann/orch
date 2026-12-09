@@ -90,8 +90,8 @@ final class ConversationUITests: XCTestCase {
         move.tap()
         must(app, el(app, "move-to-t_9m2x4b"), "the Move sheet")
         el(app, "move-to-t_9m2x4b").tap()
-        let moved = NSPredicate(format: "label CONTAINS 'Website launch' AND label CONTAINS 'moved by you'")
-        XCTAssertTrue(app.staticTexts.matching(moved).firstMatch.waitForExistence(timeout: 20), "the workspace's new line after the window")
+        let moved = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Website launch' AND label CONTAINS 'moved by you'")).firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 20), "the workspace's new line after the window")
 
         field.tap(); field.typeText("Unsure about the offsite")
         el(app, "composer-send").tap()
