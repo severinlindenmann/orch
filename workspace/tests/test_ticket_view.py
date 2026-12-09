@@ -189,14 +189,30 @@ def test_refused_snapshot_never_blocks_the_text(proj, run, new_ticket, conn):
     assert texts(conn) == ["Done"] and not views(conn)
 
 
-def test_task_changes_go_quietly_debounced(proj, run, new_ticket, conn):
+def _chat_line(proj, tid, text="Any news?"):
+    """A new chat line on the ticket (what a helper's answer or the person's message writes)."""
+    mid = tickets.chat_line_id()
+    tickets.apply_op(
+        proj,
+        tid,
+        lambda tk: tickets.add_history(tk, "human:t", text, tickets.PERSON_VIA, chat=True, mid=mid),
+        by="human:t",
+    )
+
+
+def test_task_changes_alone_send_no_copy_a_chat_line_does_debounced(proj, run, new_ticket, conn):
+    """ORCH-3535 (B2): a change of steps sends no quiet full copy any more (the light update tells status); a new
+    chat line still does, at most once per DEBOUNCE seconds."""
     tid = new_ticket("Follow me")
     run("check", "add", tid, "one")
     run("relay", "send", "phones", "On it", "--ticket", tid, "--update", "ack")  # the phone follows it now
     st = phone_view.load_state(proj)["tickets"][tid]
     assert st["to"] == "phones"
     assert phone_view.sync(proj, now=st["at"] + 100) == [], "nothing changed"
+    n = len(conn.sent)
     run("check", "add", tid, "two")
+    assert phone_view.sync(proj, now=st["at"] + 100) == [] and len(conn.sent) == n, "steps alone: no copy"
+    _chat_line(proj, tid)
     assert phone_view.sync(proj, now=st["at"] + 1) == [], "too soon: waits for the next pull"
     assert phone_view.sync(proj, now=st["at"] + 100) == [tid]
     m = conn.sent[-1]
@@ -206,10 +222,21 @@ def test_task_changes_go_quietly_debounced(proj, run, new_ticket, conn):
     assert phone_view.sync(proj, now=st["at"] + 1000) == [] and len(conn.sent) == n, "sent once per change"
 
 
+def test_a_finished_ticket_still_sends_its_result(proj, run, new_ticket, conn):
+    """ORCH-3535: done, failed and asking still reach the phone; only the in-between copies stopped."""
+    tid = new_ticket("Finish me")
+    run("relay", "send", "phones", "On it", "--ticket", tid, "--update", "ack")
+    st = phone_view.load_state(proj)["tickets"][tid]
+    tickets.set_status(proj, tid, "review", "human:t")
+    assert phone_view.sync(proj, now=st["at"] + 100) == [tid]
+    assert conn.sent[-1]["body"]["update"]["kind"] == "result"
+
+
 def test_inbox_pull_runs_the_sync(proj, run, new_ticket, conn, monkeypatch):
     tid = new_ticket("Pulled")
     run("relay", "send", "phones", "On it", "--ticket", tid, "--update", "ack")
     run("check", "add", tid, "new task")
+    _chat_line(proj, tid)
     monkeypatch.setattr(phone_view, "DEBOUNCE", 0)
     run("relay", "inbox")
     assert conn.sent[-1]["body"]["text"] == "Tasks: 0 of 1 done"
