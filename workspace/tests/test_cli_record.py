@@ -1076,4 +1076,4 @@ def test_a_full_run_memory_forgets_the_oldest_run_not_all(ws, monkeypatch):
 def test_the_run_memory_holds_a_90_day_record():
     from orch import record
 
-    assert record._RUN_SEEN_MAX >= 20000  # more runs than a busy workspace makes in the 90 days the record keeps
+    assert record._RUN_SEEN_MAX >= 20000  # more runs than a busy workspace makes in the record's 90 days

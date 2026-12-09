@@ -1408,14 +1408,15 @@ def read_run(workspace, run, *, seen_by="reader") -> RunRead:
 # the run file and its pending folder when it was read, the pending writes then). Only tickets someone asked
 # for keep their lines, so a reader that asks about a few tickets does not hold the whole record.
 _RUN_SEEN: dict = {}
-# Runs remembered per process; past it the oldest is forgotten (a fresh read is always right). It must hold every run
-# a reader goes through: at 4,096 a workspace with 4,400 runs started over in every pass, so the Factory page read
-# every run file again on each answer (17-22 s instead of under 1 s, ORCH-3584). The record keeps 90 days.
+# Runs remembered per process; past it the oldest is forgotten (a fresh read is always right). It must hold
+# every run a reader goes through: at 4,096 a workspace with 4,400 runs started over in every pass, so the
+# Factory page read every run file again on each answer (17-22 s, not under 1 s; ORCH-3584). The record
+# keeps 90 days.
 _RUN_SEEN_MAX = 32768
 
 
 def _remember(key, value) -> None:
-    """Keep one run's answer in _RUN_SEEN; when full, the run remembered first makes room (never all of them)."""
+    """Keep one run's answer in _RUN_SEEN; when full, the run remembered first makes room (never all)."""
     if key not in _RUN_SEEN:
         while len(_RUN_SEEN) >= _RUN_SEEN_MAX:
             _RUN_SEEN.pop(next(iter(_RUN_SEEN)))
