@@ -220,7 +220,7 @@ struct NewTopicVoiceView: View {
         // One New topic is exactly one topic: only the first memo starts it; the others join once the workspace has acked it.
         guard let first = drafts.first else { return }
         let item: OutboxItem
-        do { item = try await model.send(MessageDraft(voice: first, replyTo: nil, humanReview: humanReview), to: target) }
+        do { item = try await model.send(MessageDraft(voice: first, replyTo: nil, humanReview: humanReview), to: target, wait: false) }   // ORCH-3540: leaves in the back
         catch { self.error = error.localizedDescription; flow.sendFailed(); return }
         try? FileManager.default.removeItem(at: first.url)
         let extras = NewTopicVoiceFlow.restDrafts(drafts)

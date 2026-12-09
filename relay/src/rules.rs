@@ -99,6 +99,12 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             "`team` is set only by the relay on a phone's text. Send the text without it.",
         ));
     }
+    // ORCH-3430: a Move is the person's, sent only by a phone (POST /v1/phone/send).
+    if msg["body"].get("move").is_some() {
+        return Err(invalid(
+            "`move` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
+        ));
+    }
     if msg["body"].get("proposal_result").is_some() {
         if typ != "text" {
             return Err(invalid("Invalid proposal result."));
@@ -155,6 +161,7 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
         }
         if typ == "text" {
             check_ticket_view(c, sender, &msg)?;
+            check_sorted(c, sender, &msg)?;
         }
         if typ == "question" {
             check_review_question(&msg)?;
@@ -692,6 +699,31 @@ fn check_ticket_view(c: &Connection, sender: &str, msg: &Value) -> Res<()> {
             }
             None => return Err(not_found("Upload the attachment first (POST /v1/blobs).")),
         }
+    }
+    Ok(())
+}
+
+/// Largest `body.sorted`: compact UTF-8 JSON bytes (message.schema.json `sorted`, ORCH-3430).
+pub const MAX_SORTED: usize = 2048;
+
+/// `body.sorted` (relay-api.md "Sorted for you on the phone"; the schema checked its shape, `to` a `ph_…` and the
+/// General note around it): at most 2 KB, and `reply_to` is a text that phone sent to THIS sender. Any other id answers
+/// like an unknown one (no existence oracle).
+fn check_sorted(c: &Connection, sender: &str, msg: &Value) -> Res<()> {
+    let s = &msg["body"]["sorted"];
+    if s.is_null() {
+        return Ok(());
+    }
+    if compact_len(s) > MAX_SORTED {
+        return Err(invalid(
+            "sorted is bigger than 2 KB. Send fewer options or shorter titles.",
+        ));
+    }
+    let to = msg["to"].as_str().unwrap_or("");
+    let rid = msg["reply_to"].as_str().unwrap_or("");
+    let own = get_msg(c, rid)?.is_some_and(|m| m.typ == "text" && m.from == to && m.to == sender);
+    if !own {
+        return Err(not_found("The message you reply to does not exist."));
     }
     Ok(())
 }

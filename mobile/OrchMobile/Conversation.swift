@@ -117,6 +117,10 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     var writingDown = false
     /// What a RESULT update delivered (page, picture, file, pull request): tappable cards in the bubble.
     var artifacts: [TicketSnapshot.Attachment] = []
+    /// This phone's General text: where it went and why (ORCH-3430, the workspace's newest `sorted` line about it).
+    var sorted: SortedLine? = nil
+    /// When the workspace sent `sorted` (a Move waits for a newer one).
+    var sortedAt: String? = nil
     /// General feed notes without a host sequence are display-only (§12.11).
     var unreadEligible: Bool = true
     var seq: Int? = nil
@@ -248,6 +252,8 @@ enum ConversationBuilder {
         /// "<workspace>|<phone text id>" -> the day of its latest receipt that carries one (General chat bubbles), so a
         /// bubble needs no scan of every message.
         var receiptDay: [String: (at: String, day: String)] = [:]
+        /// "<workspace>|<phone text id>" -> the workspace's newest "Sorted for you" line about it (ORCH-3430).
+        var sorted: [String: (at: String, line: SortedLine)] = [:]
     }
 
     /// Everything one conversation draws from, sorted into conversations in one pass over the inputs (ORCH-3276): the
@@ -317,6 +323,13 @@ enum ConversationBuilder {
         var ix = Index()
         for pm in d.messages where !pm.fromPhone {
             let m = pm.message
+            if m.body.isSorting {   // a malformed line is ignored, never indexed as a receipt
+                if let line = m.body.sorted, let r = m.replyTo {
+                    let k = pm.workspaceId + "|" + r
+                    if ix.sorted[k].map({ m.createdAt > $0.at }) ?? true { ix.sorted[k] = (m.createdAt, line) }
+                }
+                continue
+            }
             if let t = m.ticket, ends(m) {
                 let k = "\(pm.workspaceId)|\(t)"
                 if m.createdAt > (ix.endedAt[k] ?? "") { ix.endedAt[k] = m.createdAt }
@@ -406,6 +419,7 @@ enum ConversationBuilder {
         if !pm.fromPhone, b.update?.kind == "result" { item.artifacts = b.ticketView?.attachments ?? [] }
         if !pm.fromPhone { item.canPlay = d.speak == .always || (b.speak != nil && d.speak != .never) }
         if pm.fromPhone {
+            if let s = ix.sorted[pm.workspaceId + "|" + pm.id] { item.sorted = s.line; item.sortedAt = s.at }
             item.receipt = receipt(pm, ix); item.clientId = pendingKey(pm)
             if item.receipt == .started { item.workingSince = ix.startedAt[pm.id] }
         }
