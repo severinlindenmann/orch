@@ -6,8 +6,11 @@ blobs, URLs and PRs become links), artifacts named in questions, options, summar
 ticket's refs. Secrets are cut from display text before it leaves.
 
 It rides on update texts to phones (result, failure, stopped, question) and, quietly (kind note,
-never pushed), when the tasks of a ticket the phone follows change: `sync` runs on every relay
-inbox pull, at most once per DEBOUNCE seconds per ticket. State: .orch/secrets/phone-views.json.
+never pushed), when a ticket the phone follows gets a new chat line or a new What I found: `sync` runs on
+every relay inbox pull, at most once per DEBOUNCE seconds per ticket. A change of steps, status or the
+running agent alone sends no full copy (ORCH-3535, B2): the light update (`sync_light`) tells status and
+running, and the relay keeps only the newest quiet copy per ticket for the phone.
+State: .orch/secrets/phone-views.json.
 """
 
 from __future__ import annotations
@@ -2087,6 +2090,20 @@ def _tasks_sig(ticket: dict, root: Path | None = None) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
+def _quiet_sig(ticket: dict) -> str:
+    """What sends a quiet full copy (ORCH-3535, B2): the newest chat line (a helper's answer in the
+    ticket's chat reaches the phone at once) and Preparing / What I found. Steps, status and the running
+    agent are left out: the light update carries status and running; results, failures and questions bring
+    their own copy."""
+    prep, found = ticket.get("prepare"), ticket.get("found")
+    data = [
+        history.last_chat_id(ticket),
+        prep.get("state") if isinstance(prep, dict) else None,
+        found if isinstance(found, dict) else None,
+    ]
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
 def remember(root: Path, tid: str, to: str) -> None:
     """The phone follows this ticket now: later task changes go to `to` quietly."""
     if not (to == "phones" or to.startswith("ph_")):
@@ -2095,14 +2112,15 @@ def remember(root: Path, tid: str, to: str) -> None:
         ticket = tickets.load(root, tid)
     except (Refused, ValueError, KeyError, OSError):
         return
-    sig, status = _tasks_sig(ticket, root), ticket.get("status")
+    sig, status, quiet = _tasks_sig(ticket, root), ticket.get("status"), _quiet_sig(ticket)
+    running = _agent(root, ticket)[1]
 
     phones = _paired(root) if to == "phones" else [to]
 
     def put(state):
-        state["tickets"][tid] = {"to": to, "sig": sig, "at": time.time(), "status": status}
+        state["tickets"][tid] = {"to": to, "sig": sig, "at": time.time(), "status": status, "quiet": quiet}
         for ph in phones:  # the phone has a chat for the ticket now: sync_open skips it, light updates follow
-            _listed_now(state, ticket, ph, time.time())
+            _listed_now(state, ticket, ph, time.time(), running)
 
     with contextlib.suppress(Refused):  # the message went out already: a busy state file never makes it fail
         update_state(root, put)
@@ -2111,7 +2129,9 @@ def remember(root: Path, tid: str, to: str) -> None:
 LIGHT_DEBOUNCE = 5  # seconds between two light updates of one ticket
 
 
-def _light_sig(ticket: dict) -> str:
+def _light_sig(ticket: dict, running: bool | None = None) -> str:
+    """What a light update carries. `running` (an agent works on it now) counts since ORCH-3535: a full copy
+    no longer goes when the agent starts or stops, so "<agent> is working" ends through the light update."""
     data = [
         ticket.get("status"),
         ticket.get("title"),
@@ -2119,6 +2139,8 @@ def _light_sig(ticket: dict) -> str:
         ticket.get("started") is True,
         bool(ticket.get("waiting_on")),
     ]
+    if running is not None:
+        data.append(bool(running))
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:16]
 
 
@@ -2163,7 +2185,7 @@ def _paired(root: Path) -> list[str]:
     return [p["id"] for p in phones if str(p.get("id", "")).startswith("ph_")]
 
 
-def _listed_now(state: dict, ticket: dict, ph: str, now: float) -> None:
+def _listed_now(state: dict, ticket: dict, ph: str, now: float, running: bool | None = None) -> None:
     """A message with this ticket reached phone `ph`: the phone lists it now (its list is the newest update
     per ticket), so it gets light updates from here on. The relay took a message for `ph`, so a light backoff
     of that phone ends too (a passing refusal must not keep a phone's list stale for long)."""
@@ -2173,15 +2195,17 @@ def _listed_now(state: dict, ticket: dict, ph: str, now: float) -> None:
     if ticket["id"] not in got:
         got.append(ticket["id"])
         got.sort()
-    _set_light_baseline(state, ticket, ph, now)
+    _set_light_baseline(state, ticket, ph, now, running)
     state.setdefault("light_phone", {}).pop(ph, None)
 
 
-def _set_light_baseline(state: dict, ticket: dict, ph: str | None, now: float) -> None:
+def _set_light_baseline(
+    state: dict, ticket: dict, ph: str | None, now: float, running: bool | None = None
+) -> None:
     """The phone got a full view of this ticket now: what it carried is the baseline for light updates."""
     if ph and ph.startswith("ph_"):
         state.setdefault("light", {}).setdefault(ticket["id"], {})[ph] = {
-            "sig": _light_sig(ticket),
+            "sig": _light_sig(ticket, running),
             "at": now,
         }
 
@@ -2204,6 +2228,7 @@ def sync_light(root: Path, now: float | None = None) -> list[tuple[str, str]]:
     before = load_state(root)
     listed_ids = {tid for ph, ids in before.get("synced", {}).items() if ph in paired for tid in ids}
     all_ = ticketindex.load(root, sorted(listed_ids & known))
+    running = {tid: _agent(root, t)[1] for tid, t in all_.items()}  # read before the lock
     due: list[tuple[str, str, dict, str]] = []
 
     def claim(state):
@@ -2223,7 +2248,7 @@ def sync_light(root: Path, now: float | None = None) -> list[tuple[str, str]]:
             t = all_.get(tid)
             if t is None or len(due) >= LIGHT_MAX or now < backoff.get(ph, {}).get("retry", 0):
                 continue
-            sig, rec = _light_sig(t), light.setdefault(tid, {}).get(ph)
+            sig, rec = _light_sig(t, running.get(tid)), light.setdefault(tid, {}).get(ph)
             if rec is None:  # first sight: what the listing carried is the baseline
                 light[tid][ph] = {"sig": sig, "at": now}
             elif (
@@ -2341,12 +2366,13 @@ def _definite_refusal(e: Refused) -> bool:
 
 
 def sync(root: Path, now: float | None = None) -> list[str]:
-    """Snapshots for followed tickets whose tasks, status or running agent changed, at most one per ticket
-    every DEBOUNCE seconds (a change in between waits for the next pull). Quiet (kind note, never pushed),
-    except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless the agent sent
-    one itself (remember() then already saw the new status). A ticket nobody follows yet that moves to Review
-    or Done sends its result to the person's devices too (D3, ORCH-2833: always all devices, no Mobile mode;
-    the person mutes on the phone). Returns the ticket ids sent."""
+    """Snapshots for followed tickets that got a new chat line or What I found (_quiet_sig), at most one per
+    ticket every DEBOUNCE seconds (a change in between waits for the next pull). A change of steps, status or
+    the running agent alone sends nothing here (ORCH-3535, B2: sync_light tells status). Quiet (kind note,
+    never pushed), except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless
+    the agent sent one itself (remember() then already saw the new status). A ticket nobody follows yet
+    that moves to Review or Done sends its result to the person's devices too (D3, ORCH-2833: always all
+    devices, no Mobile mode; the person mutes on the phone). Returns the ticket ids sent."""
     from orch import relay
 
     now = time.time() if now is None else now
@@ -2374,8 +2400,12 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             if sig == rec.get("sig") or now - rec.get("at", 0) < DEBOUNCE:
                 continue
             fin = _claim_result(state, tid, rec["to"]) if _just_finished(rec.get("status"), t) else None
+            quiet = _quiet_sig(t)
+            if fin is None and quiet == rec.get("quiet"):
+                rec.update(sig=sig, status=t.get("status"))  # steps or status only: no full copy (B2)
+                continue
             due.append((tid, rec["to"], t, fin, rec.get("status"), sig))
-            rec.update(sig=sig, at=now, status=t.get("status"))
+            rec.update(sig=sig, at=now, status=t.get("status"), quiet=quiet)
         # one status per ticket: the whole ticket where it was read (it may be newer than its index row)
         current = [full.get(r["id"], r) for r in all_]
         for t in current:
@@ -2411,7 +2441,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                 if claimed is not None:
                     if rec is None or rec.get("sig") != claimed:
                         return
-                    rec.update(sig=None, at=0)  # no debounce for the retry
+                    rec.update(sig=None, at=0, quiet=None)  # no debounce for the retry
                     if before is None:
                         rec.pop("status", None)
                     else:
@@ -2829,8 +2859,10 @@ def sync_open(root: Path, now: float | None = None) -> list[str]:
                 break  # the relay is away or refuses this phone: the next pull tries again
             have.add(t["id"])
 
-            def mark(st, ph=ph, t=t):
-                _listed_now(st, t, ph, time.time())
+            running = _agent(root, t)[1]
+
+            def mark(st, ph=ph, t=t, running=running):
+                _listed_now(st, t, ph, time.time(), running)
 
             update_state(root, mark)
             if t["id"] not in sent:

@@ -68,13 +68,20 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS item_state(item TEXT PRIMARY KEY, owner TEXT NOT NULL, value TEXT NOT NULL,
             rev INTEGER NOT NULL, place TEXT, by TEXT, at TEXT, by_relay INTEGER NOT NULL DEFAULT 0);
          CREATE TABLE IF NOT EXISTS read_marks(reader TEXT NOT NULL, chat TEXT NOT NULL, read_up_to INTEGER NOT NULL,
-            at INTEGER NOT NULL, PRIMARY KEY(reader, chat));",
+            at INTEGER NOT NULL, PRIMARY KEY(reader, chat));
+         CREATE TABLE IF NOT EXISTS ticket_snaps(seq INTEGER PRIMARY KEY, ws TEXT NOT NULL, ticket TEXT NOT NULL,
+            to_addr TEXT NOT NULL, rev INTEGER NOT NULL, light INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS ticket_snaps_ws ON ticket_snaps(ws, ticket, to_addr, rev);",
     )
 }
 
 /// Index lines of purged messages go with them (the item state and read marks are kept: they are small and
 /// a late write must still find the settled value).
 pub fn purge(c: &Connection) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM ticket_snaps WHERE seq NOT IN (SELECT seq FROM messages)",
+        [],
+    )?;
     c.execute(
         "DELETE FROM fan_rows WHERE seq NOT IN (SELECT seq FROM messages)",
         [],
@@ -268,6 +275,53 @@ fn index(
                 t.subscribers.contains(w) as i64
             ],
         )?;
+    }
+    if !t.devices.is_empty() {
+        newest_snapshot_only(c, seq, m)?;
+    }
+    Ok(())
+}
+
+/// ORCH-3535 (B2): a device reads only the newest quiet snapshot of a ticket (`state` `ticket` from the ticket's own
+/// workspace), so a phone that missed a busy day catches up with one row per ticket. Order is the snapshot's ticket
+/// revision (`state.rev`, the workspace counts it up per ticket), never the arrival: an older revision that comes late
+/// is hidden itself. A full snapshot covers every older one; a light one (`ticket_view.light`, an overlay on the last
+/// full page) covers only older light ones. Hidden = the row's device line is cleared (`dev = 0`): the row itself, its
+/// signed bytes, the inbox and subscriber lines stay. Questions, results and failures are messages and requests, never
+/// `state` `ticket`, so they are never hidden. A snapshot without a revision is left alone. Only snapshots to the same
+/// address count (`person`, or one group chat): those reach the same devices, so none loses a page another did not get.
+fn newest_snapshot_only(c: &Connection, seq: i64, m: &Value) -> rusqlite::Result<()> {
+    if s(m, "kind") != "state" || s(m, "subtype") != "ticket" {
+        return Ok(());
+    }
+    let (ws, ticket) = (s(m, "from"), s(&m["ticket"], "id"));
+    let Some(rev) = m["state"]["rev"].as_i64() else {
+        return Ok(());
+    };
+    if !fanout::is_ws(ws) || ticket.is_empty() || s(&m["ticket"], "owner") != ws {
+        return Ok(());
+    }
+    let light = (m["state"]["ticket_view"]["light"] == json!(true)) as i64;
+    let to = s(m, "to");
+    c.execute(
+        "INSERT OR IGNORE INTO ticket_snaps(seq,ws,ticket,to_addr,rev,light) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![seq, ws, ticket, to, rev, light],
+    )?;
+    // the older ones this one covers
+    c.execute(
+        "UPDATE fan_rows SET dev=0 WHERE dev=1 AND seq IN (SELECT seq FROM ticket_snaps
+           WHERE ws=?1 AND ticket=?2 AND to_addr=?6 AND seq<>?3 AND rev<?4 AND (?5=0 OR light=1))",
+        params![ws, ticket, seq, rev, light, to],
+    )?;
+    // a newer one that covers this one: this one is old news
+    let newer: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ticket_snaps WHERE ws=?1 AND ticket=?2 AND to_addr=?6 AND seq<>?3 AND rev>?4
+           AND (light=0 OR ?5=1))",
+        params![ws, ticket, seq, rev, light, to],
+        |r| r.get(0),
+    )?;
+    if newer {
+        c.execute("UPDATE fan_rows SET dev=0 WHERE seq=?1", [seq])?;
     }
     Ok(())
 }

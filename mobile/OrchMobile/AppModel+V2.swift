@@ -107,6 +107,9 @@ extension AppModel {
             guard feedState == true else {
                 try? await Task.sleep(for: .seconds(10)); failures += 1; continue   // the first pull decides
             }
+            // ORCH-3535 (issue 4459): a pull still running sets the cursor at its end; the stream goes on from there
+            // instead of reading the same rows a second time
+            if feedPulling { try? await Task.sleep(for: .seconds(1)); continue }
             do {
                 flushLive()
                 let stream = try await relayClient.feedLive(after: feedCursor)
