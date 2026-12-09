@@ -129,7 +129,9 @@ def test_an_older_answer_is_served_at_once_while_it_is_read_again(ws, monkeypatc
 
 def test_warm_reads_every_page_answer_once(ws, monkeypatch):
     calls = []
-    monkeypatch.setattr(server, "read_json", lambda root, orch_bin, argv, timeout=10: calls.append(argv) or {})
+    monkeypatch.setattr(
+        server, "read_json", lambda root, orch_bin, argv, timeout=10: calls.append(argv) or {}
+    )
     server.warm(ws).join(5)
     assert calls == [list(argv) for argv in server.WARM]
     calls.clear()

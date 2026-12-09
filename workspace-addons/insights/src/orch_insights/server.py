@@ -337,7 +337,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/") and not self._may_read():
             return self._send(401, SIGNIN.encode(), extra={"WWW-Authenticate": 'OrchPage realm="orch"'})
         if path == "/api/overview":
-            kept_read(self.root, self.orch_bin, RETRIES, wait=0)  # both reads on their way side by side (ORCH-1621)
+            kept_read(
+                self.root, self.orch_bin, RETRIES, wait=0
+            )  # both reads on their way side by side (ORCH-1621)
             view = build_overview(read_counts(self.root, self.orch_bin))
             if "error" not in view:
                 view["retries"] = retries_view(self._kept(*RETRIES))
