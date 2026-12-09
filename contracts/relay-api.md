@@ -23,6 +23,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.proposal_result` | as text, plus the rules in "Ticket proposal result" (a workspace result for a proposal answer; the relay checks `reply_to`, `to` and the shape) |
 | text with `body.review_result` | as text, plus the rules in "Review cards on the phone" (a workspace result for a phone verdict; the relay checks `reply_to`, `to`, `ticket` and the fixed text) |
 | text with `body.taken_back` | as text, plus the rules in "Question taken back" (a workspace tells the phones one of its questions was taken back; the relay checks `reply_to`, `to`, `ticket`, the fixed text and that no answer exists; never from a group, a phone or another workspace) |
+| text with `body.sorted` / `body.move` | as text, plus the rules in "Sorted for you on the phone" (`sorted`: a workspace tells the phone that wrote a General text where it went; the relay checks `to`, `reply_to` (a text of that phone to the sender) and the size. `move`: only a phone sends it, through `POST /v1/phone/send`, for one of its own General texts; a workspace message with it → `422 invalid`) |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
 | text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
@@ -620,6 +621,35 @@ question without it); `ticket` equals that question's `ticket`; `to` is the phon
 (`403 not_allowed` otherwise, also when no answer is stored); at most one `review_result` per `reply_to` (another id `409
 conflict`, the same id `200 duplicate`). A phone cannot send the field. Never pushed, never in the text push budget, never
 unread; the phone shows it as the card's Received state, an old phone the plain line in the ticket chat.
+
+*Sorted for you on the phone (ORCH-3430; message.schema.json `sorted`, `move`, `place`; vectors/sorted-phone-v1.json).*
+Under each General text the phone sent, the app shows where it went and why (the dashboard's Chat line, ORCH-3060), with
+**Move** and, when orch is not sure, one **Where does this go?** card. Workspace → phone: ONE `text` per change, to the phone
+that wrote the text (`ph_…`, never `phones`), `reply_to` = that text, no `ticket`/`key`, body only `{text, general: true,
+day?, update: {kind: note}, sorted}`. `sorted.where` is a `place` (`{kind: ticket, ticket, key?, title}` or `{kind: chat}`),
+`why` one plain line (absent = nothing to say), `best_guess` the small model decided, `options` up to 3 other tickets for
+Move, `unsure: true` = the card. Titles and `why` are one line of at most 120 characters with no control, line separator,
+zero-width or bidi character; the workspace hides secrets and stored values in them like an update title (fail closed: a
+title it cannot clear is left out with its option) and keeps the whole `sorted` under 2048 bytes as compact UTF-8 JSON.
+`text` is a short plain line for readers that know nothing of `sorted` (`Added to <key or title>`, `Where does this go?`,
+`Kept in Chat`, `In Chat`); the app never shows it. A General `note` is never a bubble, never pushed and never unread, so an
+old phone shows nothing. The newest one per phone text wins. The workspace sends one only when the line it would show
+changed (the dashboard's `orch chat status` line, mapped by `inbox_chat.phone_sorted`), for the phone's General texts of the
+last 3 days; when a line it sent before has nothing to say any more it sends `{where: {kind: chat}}` once.
+
+Phone → workspace: `POST /v1/phone/send` with `{to, client_id, general: true, move: {item, to}}` and nothing else (no text,
+files, ticket, reply_to, team or human_review): `item` = one of this phone's own General texts, `move.to` = a ticket id of
+that workspace, `chat` (Keep in Chat) or `new` (a new ticket named after the item). The relay stores the body `{client_id,
+general, move}` (signed like any send when the phone signs, the `move` key included). The app waits 5 seconds with Undo
+before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves the screen.
+
+*Relay rules* (`422 invalid` unless noted; every entry of vectors/sorted-phone-v1.json `relay` is replayed against the
+relay): `sorted`: the schema shape; `to` a `ph_…`; `reply_to` a `text` that phone (`to`) sent to THIS sender (`404
+not_found` for any other id, unknown included, so no id is confirmed); `sorted` at most 2048 bytes as compact UTF-8 JSON.
+`move`: only on a phone send (a workspace message with it → `422`); the schema shape; `move.item` a `text` this phone sent to
+`to` (`404 not_found` otherwise). The workspace checks again: it moves only a General item this phone wrote, as that phone's
+person (`orch chat move`, R2: a person's move), and answers with a new `sorted` line; anything else is dropped with a note in
+its relay log.
 
 *Question taken back (workspace → phones).* A helper can take back its own question that no longer matters
 (`orch ask <ticket> --take-back q3 "<reason>"`). When that question was sent to the phones, the workspace sends ONE `text`
