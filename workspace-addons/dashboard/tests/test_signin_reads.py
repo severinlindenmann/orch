@@ -156,7 +156,8 @@ def test_a_browser_that_is_not_signed_in_gets_the_sign_in_page_alone(live, path,
     for mark in DASHBOARD_MARKS:
         assert mark not in page, mark
     # it brings what every sign-in needs (a sign-in link, the relay, password and setup doors) and nothing more
-    scripts = re.findall(r'<script src="([^"]+)"', page)
+    # ORCH-3569: each file is linked with its content version (`?v=`)
+    scripts = [s.split("?v=")[0] for s in re.findall(r'<script src="([^"]+)"', page)]
     assert scripts[0] == "session.js" and "login.js" in scripts and "kit/widgets.js" in scripts
     assert not [s for s in scripts if not (s.startswith("kit/") or s in ("session.js", "login.js"))]
 
