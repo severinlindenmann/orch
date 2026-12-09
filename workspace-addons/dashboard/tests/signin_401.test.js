@@ -6,7 +6,9 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const app = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/app.js'), 'utf8');
-const part = app.slice(app.indexOf('function toSignIn('), app.indexOf('function dialog('));
+const from = app.indexOf('function toSignIn('), to = app.indexOf('function dialog(');
+assert.ok(from >= 0 && to > from, 'the slice of app.js this test runs is still there');
+const part = app.slice(from, to);
 
 function context(answers, {state = null} = {}) {
   const calls = [], timers = [];
@@ -68,4 +70,27 @@ test('a late state for a browser that is still signed in keeps waiting (no sign-
   done({status:200, ok:true, headers:{get:() => null}, json:async () => ({rev:'r1', tickets:[]})});
   await pending;
   assert.ok(ctx.calls.includes('accepted'));
+});
+
+test('a late check and then the refused state open the sign-in once', async () => {
+  let refuse;
+  const ctx = context({'/api/state': new Promise(r => { refuse = r; }), '/session/me': {status:401, ok:false}});
+  const pending = ctx.refresh();
+  ctx.timers.find(t => t.ms === 4000).fn();
+  await new Promise(r => setImmediate(r));
+  refuse({status:401, ok:false, text:async () => 'Sign in to do this'});
+  await pending;
+  assert.equal(ctx.calls.filter(c => c === 'sign-in').length, 1);
+});
+
+test('no late check where nobody signs in', async () => {
+  let done;
+  const ctx = context({'/api/state': new Promise(r => { done = r; }), '/session/me': {status:401, ok:false}});
+  ctx.window.orchLogin.available = () => false;
+  const pending = ctx.refresh();
+  ctx.timers.find(t => t.ms === 4000).fn();
+  await new Promise(r => setImmediate(r));
+  assert.ok(!ctx.calls.includes('fetch:/session/me') && !ctx.calls.includes('sign-in'));
+  done({status:200, ok:true, headers:{get:() => null}, json:async () => ({rev:'r1', tickets:[]})});
+  await pending;
 });

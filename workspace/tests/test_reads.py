@@ -290,8 +290,11 @@ def test_every_waiting_card_of_a_ticket_is_in_the_dashboard_read(proj, run):
     for a in asks:
         code, out, err = run("ask", tid, *a, "--json", "--by", "agent:x")
         assert code == 0, out + err
-        keys.append(json.loads(out).get("key") or json.loads(out).get("id"))
-    assert run("answer", tid, keys[-1], "Yes", "--by", "human:Owner")[0] in (0, 2)
+        key = json.loads(out).get("key") or json.loads(out).get("id")
+        assert key, out
+        keys.append(key)
+    code, out, err = run("answer", tid, keys[-1], "Yes", "--by", "human:Owner")
+    assert code == 0, out + err
     code, out, _ = run("review", "list", "--json")
     assert code == 0
     cli = json.loads(out)

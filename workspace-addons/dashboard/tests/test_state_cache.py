@@ -496,3 +496,22 @@ def test_a_snapshot_never_reads_the_pause_line(ws):
     brake.pause(ws, "human:Owner", "x")
     out, _ = cache._served()
     assert out["paused"] is None
+
+
+def test_a_poll_that_holds_the_paused_copy_gets_the_resume_in_its_delta(ws):
+    """The served copy adds `-p...` to the revision; a delta is made against the stored one (base_rev), so the
+    pause line must be sent with every delta (state_delta.VOLATILE), or the page keeps the old line."""
+    from orch import brake
+
+    cache = state_cache.StateCache(ws, None, revisions=None)
+    cache._store(load_state(ws, with_settings=True), "sig")
+    first, _ = cache._served()
+    cache.answer(first, "")  # the page got the whole copy (not paused)
+    brake.pause(ws, "human:Owner", "Disk almost full")
+    paused, _ = cache._served()
+    d = cache.answer(paused, first["rev"])
+    assert d.get("delta") and d["set"]["paused"] == {"reason": "Disk almost full"}
+    brake.resume(ws, "human:Owner")
+    resumed, _ = cache._served()
+    d = cache.answer(resumed, paused["rev"])
+    assert d.get("delta") and "paused" in d["set"] and d["set"]["paused"] is None

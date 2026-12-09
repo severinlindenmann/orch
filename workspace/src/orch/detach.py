@@ -102,12 +102,12 @@ def _launchd(argv: list[str], cwd: Path, env: dict[str, str], timeout: float) ->
             "RunAtLoad": True,
             "KeepAlive": False,
             "AbandonProcessGroup": True,  # what the start leaves running is not ended with the job
-            # ORCH-3569: what this starts is what a person waits on (the dashboard, a helper's page).
-            # "Background" put it in macOS's background band: every file read and write was throttled
-            # behind other disk work (0.5 s per dashboard request, a Review click 10 minutes on a busy
-            # computer). Its children inherit the band, and a process cannot leave it by itself
-            # (setpriority and setiopolicy_np are ignored under launchd's clamp).
-            "ProcessType": "Interactive",
+            # ORCH-3569: "Background" put what this starts (the dashboard a person waits on, and every
+            # helper it starts) in macOS's background band: every file write waited behind other disk work
+            # (0.5-1 s per dashboard request, a Review click 10 minutes on a busy computer), and a process
+            # cannot raise itself out of it. "Standard" (as if started by hand) measured 0.1 ms for the same
+            # write; "Interactive" would add an app's priority the helpers do not need.
+            "ProcessType": "Standard",
         }
         fd = os.open(plist, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:

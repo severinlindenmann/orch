@@ -202,7 +202,8 @@ def test_the_page_files_write_no_debug_line_each(server, monkeypatch):
             seen.append((ev, kv.get("path")))
 
     monkeypatch.setattr(srv_mod, "diag", Diag())
-    for path in ("/app.js", "/kit/components.js", "/style.css", "/logo.svg", "/pages/review.js"):
+    versioned = "/app.js?v=" + srv_mod.content_tag(web_file("app.js"))[: srv_mod.VERSION_LEN]
+    for path in ("/app.js", versioned, "/kit/components.js", "/style.css", "/logo.svg", "/pages/review.js"):
         assert _get(server, path)[0] == 200
     assert [s for s in seen if s[0] == "dashboard.request"] == []
     _get(server, "/api/state")  # data is still logged

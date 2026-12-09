@@ -1023,6 +1023,7 @@ function toSignIn() {
 // The state is late ("Still loading"): is this browser still signed in? A 401 there opens the sign-in now, instead
 // of waiting for a state that will be refused (or never comes).
 function lateSignInCheck() {
+  if (window.orchLogin?.available?.() === false) return Promise.resolve();  // a dashboard where nobody signs in
   return fetch('/session/me', {cache:'no-store'}).then(r => { if (r.status === 401 && !signedOut) toSignIn(); }, () => {});
 }
 async function refresh() {
@@ -1041,7 +1042,7 @@ async function refresh() {
     const have = state?.rev && !wantFull ? '?have=' + encodeURIComponent(state.rev) : '';
     wantFull = false;
     const res = await fetch('/api/state' + have, {cache:'no-store'});
-    if (res.status === 401) { toSignIn(); return; }  // no sign-in: not a lost connection, no shapes that never fill
+    if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
     noteBoot(res);

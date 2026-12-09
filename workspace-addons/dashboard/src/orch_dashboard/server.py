@@ -280,8 +280,8 @@ def versioned_page(html: bytes) -> bytes:
     def one(m):
         try:
             body = page_asset(m.group(2).decode())
-        except (OSError, ValueError):
-            return m.group(0)  # a file that is not there: the plain address (it answers 404 as before)
+        except Exception:  # noqa: BLE001 - a file that is not there (or a kit being reinstalled): the plain
+            return m.group(0)  # address, checked as before; the page itself never fails for one file
         return m.group(1) + m.group(2) + b"?v=" + content_tag(body)[:VERSION_LEN].encode() + m.group(3)
 
     return ASSET_REF.sub(one, html)
