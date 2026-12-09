@@ -1949,8 +1949,9 @@ REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 
 def actor(root: Path | None = None) -> str:
-    """Who acts from this dashboard: the profile this browser picked after a token login, else the person picked
-    in "You: ..." (people.py), else the computer's user."""
+    """Who acts from this dashboard: the person this browser signed in as (a sign-in with its own person: its
+    stable id, e.g. `human:pw.p_…`, ORCH-3473, tokenlogin.label_of), else the person picked in "You: ..."
+    (people.py), else the computer's user."""
     browser = REQUEST_PERSON.get()
     if browser:
         return f"human:{browser}"
@@ -1959,6 +1960,19 @@ def actor(root: Path | None = None) -> str:
         if me:
             return f"human:{me}"
     return f"human:{computer_user() or 'dashboard'}"
+
+
+def actor_name(root: Path | None = None) -> str:
+    """The name of who acts from this dashboard, as a person reads it: actor() without `human:`, a sign-in id
+    (orch.personid) as the person's current name (ORCH-3473)."""
+    who = actor(root)
+    try:
+        from orch import personid
+
+        name = personid.show(root, who)
+    except ImportError:  # a stand-alone dashboard without orch next to it
+        name = None
+    return name or who.removeprefix("human:")
 
 
 # Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids

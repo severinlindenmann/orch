@@ -167,7 +167,7 @@ def test_the_actor_name_is_safe_to_write(monkeypatch, env, want):
 
 def test_a_person_with_an_umlaut_user_name_is_a_safe_actor(monkeypatch):
     monkeypatch.setattr(cli.getpass, "getuser", lambda: "jürg müller")
-    assert cli._actor() == "human:j_rg_m_ller"
+    assert cli._actor() == "human:jürg_müller"  # letters of any language stay (ORCH-3473)
 
     def fails():
         raise OSError("no user")

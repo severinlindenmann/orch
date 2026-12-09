@@ -199,6 +199,9 @@ def _me(root: Path) -> str:
             name = getpass.getuser()
         except Exception:
             name = ""
+    from orch import personid
+
+    name = personid.not_an_id(name)
     return "human:" + re.sub(r"[^A-Za-z0-9_.@ -]", "_", name)[:64] if name else ""
 
 

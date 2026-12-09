@@ -2243,7 +2243,7 @@ def load_state(
 
 
 def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool) -> dict:
-    from .actions import actor, computer_user
+    from .actions import actor_name, computer_user
 
     # The independent `orch ... --json` reads run side by side; .result() in the old order raises as before.
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -2292,7 +2292,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     logins = load_logins(root) if with_settings else None
     state = {
         "workspace": root.name,
-        "who": actor(root).removeprefix("human:"),
+        "who": actor_name(root),
         "login": computer_user(),  # the computer's login name: old lines recorded under it are the person's own
         "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "me": _me(root) if with_settings else None,

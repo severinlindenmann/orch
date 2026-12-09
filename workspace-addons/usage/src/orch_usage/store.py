@@ -71,9 +71,6 @@ MONEY_TYPES = (
 
 _ID = re.compile(r"a_[a-z0-9]{6}")
 _PROVIDER = re.compile(r"[a-z][a-z0-9-]{0,31}")
-_ACTOR = re.compile(
-    r"(human|agent):(?=\S)[^\x00-\x1f\x7f-\x9f<>\u2028\u2029]{1,64}(?<=\S)"
-)  # a name may hold spaces (ORCH-3472)
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
@@ -140,8 +137,33 @@ def local_text(at: str, tz=None) -> str:
         return str(at)[:16].replace("T", " ")
 
 
-def valid_actor(who: str) -> bool:
-    return who == USAGE or bool(_ACTOR.fullmatch(who))
+# The one rule for who did something is orch core's (orch.personid, ORCH-3473): agent:<tool> or human:<name or
+# sign-in id>, letters of any language. This copy only serves an install without the core next to it; a core test
+# keeps it equal to the core's.
+_ACTOR_RULE = re.compile(r"(agent|human):(?! )[\w .@'-]{1,64}(?<! )")
+
+
+def valid_actor(who) -> bool:
+    """`who` may be written as who did something (the core's rule; agent:usage is Usage's own)."""
+    if who == USAGE:
+        return True
+    try:
+        from orch import personid
+    except ImportError:
+        import unicodedata
+
+        return isinstance(who, str) and bool(_ACTOR_RULE.fullmatch(unicodedata.normalize("NFC", who)))
+    return personid.valid_actor(who)
+
+
+def login_actor(user) -> str:
+    """`human:<computer login>` cleaned to the core's rule (umlauts kept), never empty."""
+    try:
+        from orch import personid
+    except ImportError:
+        name = re.sub(r"[^\w.@'-]", "_", user if isinstance(user, str) else "")[:64]
+        return "human:" + (name or "user")
+    return personid.login_actor(user)
 
 
 def empty_rule() -> dict:
