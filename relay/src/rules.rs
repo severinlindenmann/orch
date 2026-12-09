@@ -105,6 +105,12 @@ pub fn authorize(c: &Connection, key: &Key, sender: &str, mut msg: Value) -> Res
             "`move` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
         ));
     }
+    // ORCH-3541: Load on open is the person's, sent only by a phone (POST /v1/phone/send).
+    if msg["body"].get("load").is_some() {
+        return Err(invalid(
+            "`load` is sent only by a phone (POST /v1/phone/send). Send the text without it.",
+        ));
+    }
     if msg["body"].get("proposal_result").is_some() {
         if typ != "text" {
             return Err(invalid("Invalid proposal result."));

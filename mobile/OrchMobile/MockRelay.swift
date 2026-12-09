@@ -810,6 +810,12 @@ actor MockRelay: RelayAPI {
         requests.append(r)
         let to = r.to
         if let mv = r.move { return mockMove(mv, r, to: to) }
+        if r.load == true {   // Load on open (ORCH-3541): the demo tickets already carry their full pages
+            counter += 1
+            let id = String(format: "m_ph0nesend%06d", counter)
+            clientIds[r.clientId] = id
+            return SendReceipt(id: id, clientId: r.clientId)
+        }
         sent.append((to, r.text ?? ""))
         counter += 1
         let id = String(format: "m_ph0nesend%06d", counter)

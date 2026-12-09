@@ -225,6 +225,7 @@ struct ConversationView: View {
             if model.speech.isActive { MiniPlayer() }
             OfflineBanner()
             if let t = resolved.ticket, historyDay == nil {
+                TicketLoadBanner(workspace: resolved.workspace, ticket: t)
                 TeamChatStrip(workspace: resolved.workspace, ticket: t, workspaceName: workspaceName)
             }
             if let ticket {
@@ -317,6 +318,11 @@ struct ConversationView: View {
             .sheet(isPresented: $foundShown) { foundSheet }
             .fullScreenCover(item: $viewing) { ArtifactViewer(item: $0) }
             // the clock: the General receipt and line also end by the timeout without a new message
+            // Load on open (ORCH-3541): a ticket's full page and file list come from its computer when it is opened.
+            .task(id: resolved.ticket) {
+                guard historyDay == nil, let t = resolved.ticket else { return }
+                await model.loadTicket(workspace: resolved.workspace, ticket: t)
+            }
             .task {
                 // Only General reads the clock (receipt + working line); a topic must not redraw every 15 s.
                 guard case .general = id else { return }
