@@ -1404,6 +1404,9 @@ async function settingsReviewRun() {
 }
 
 const addonViews = Object.create(null), addonBusy = new Set();
+// ORCH-3614: the page of a long list the add-on keeps (list `page`), per add-on; the view of page k is asked for alone
+const addonPageAt = Object.create(null);
+const addonPageOf = view => { const b = (view?.blocks || []).find(x => x && x.type === 'list' && x.page && Number.isInteger(x.page.at)); return b ? b.page.at : 1; };
 let addonTimer, activeAddon = null;
 // The label comes from the add-on's own manifest; `panel` is a capability the manifest declares (repeats | links | phone).
 const panelOf = id => addons().find(a => a.name === id)?.dashboard?.panel || null;
@@ -1797,9 +1800,11 @@ async function loadAddon(id, manual = false) {
   try {
     if (snapshot) addonViews[id] = state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
     else {
-      const res = await fetch('/api/addon/' + encodeURIComponent(id), {cache:'no-store'});
+      const page = addonPageAt[id] > 1 ? addonPageAt[id] : 1;
+      const res = await fetch('/api/addon/' + encodeURIComponent(id) + (page > 1 ? '?page=' + page : ''), {cache:'no-store'});
       if (!res.ok) throw new Error('No answer.');
       addonViews[id] = await res.json();
+      addonPageAt[id] = addonPageOf(addonViews[id].view);  // a page past the end came back as the last one
     }
   } catch (_) {
     addonViews[id] = addonViews[id]?.view ? {...addonViews[id], state:'stale'} : {state:'error', message:'It did not answer.'};
@@ -2610,6 +2615,14 @@ function bindAddonControls(host) {
   });
   // W-052: a list in pages: its two pager buttons and the notice's "Show older …" turn the page of the view on screen
   host.querySelectorAll('button[data-list-page]').forEach(b => { b.onclick = () => { if (OrchBlocks.listGo(b.dataset.listPage, Number(b.dataset.to))) addonPageTurn(shownAddon()); }; });
+  host.querySelectorAll('button[data-addon-page]').forEach(b => { b.onclick = async () => {
+    const id = shownAddon(), to = Number(b.dataset.addonPage);
+    if (!id || !Number.isInteger(to) || to < 1) return;
+    host.querySelectorAll('button[data-addon-page]').forEach(x => { x.disabled = true; });
+    addonPageAt[id] = to;
+    await loadAddon(id);
+    if (shownAddon() === id) addonPageTurn(id);
+  }; });
   host.querySelectorAll('button[data-list-older]').forEach(b => { b.onclick = () => { const id = shownAddon(); if (id && OrchBlocks.listOlder(addonViews[id]?.view?.blocks)) addonPageTurn(id); }; });
 }
 
