@@ -81,7 +81,7 @@ final class SortedPhoneTests: XCTestCase {
         XCTAssertThrowsError(try notGeneral.validate())
         var badTarget = r; badTarget.move = ItemMove(item: "m_so00000000000001", to: "General")
         XCTAssertThrowsError(try badTarget.validate())
-        XCTAssertTrue(MessageSigner.sendBodyKeys.contains("move"))   // signed with the move, as the relay stores it
+        XCTAssertTrue(MessageSigner.sendBodyKeys.contains("move"))   // the envelope covers the move, as the relay stores it
     }
 
     func testMoveTargetsPutOrchsOptionsFirstAndNeverWhereItIs() throws {
