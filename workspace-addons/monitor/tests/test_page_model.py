@@ -56,13 +56,21 @@ def test_helpers_by_ticket_stop_only_where_orch_can_prove_it_started_them(busy):
     assert first["programs"] == "Simulator ×3, xcodebuild"
     assert first["action"] == {"label": "Stop the Simulators", "verb": "stop", "target": "g_1234"}
     assert all("action" not in r for r in hp["rows"][1:])
-    assert hp["other"] == {"title": "Not from orch", "text": "Xcode, Safari and 912 other programs · 4.1 GB memory", "tag": "yours"}
+    assert hp["other"] == {
+        "title": "Not from orch",
+        "text": "Xcode, Safari and 912 other programs · 4.1 GB memory",
+        "tag": "yours",
+    }
     assert hp["meta"] == "3 tickets"
 
 
 def test_what_can_go_auto_only_for_finished_run_test_folders(busy):
     cg = page.build(busy)["views"]["this"]["can_go"]
-    assert cg[0]["text"] == "23 old test folders" and cg[0]["note"] == "Monitor removes these by itself" and "action" not in cg[0]
+    assert (
+        cg[0]["text"] == "23 old test folders"
+        and cg[0]["note"] == "Monitor removes these by itself"
+        and "action" not in cg[0]
+    )
     assert cg[1]["action"] == {"label": "Remove", "verb": "clean", "target": "this:helper-worktrees"}
 
 
@@ -95,11 +103,29 @@ def test_calm_computer_says_all_fine_and_offers_nothing(busy):
 def test_overview_only_with_more_than_one_computer_and_down_computers_go_quiet(busy):
     assert page.build(busy)["overview"] == []
     more = copy.deepcopy(busy)
-    more["computers"].append({"id": "relay", "name": "Relay server", "kind": "server", "reach": "ssh:relay",
-                              "production": True, "up": True, "cpu": {"busy": 8}, "memory": {"used_gb": 1.6, "total_gb": 4},
-                              "disks": [{"id": "relay:/", "label": "/", "mount": "/", "free_gb": 36, "total_gb": 400}]})
-    more["computers"].append({"id": "win3", "name": "win-clone-3", "kind": "vm", "reach": "winvm:win-clone-3", "up": False,
-                              "last_seen": "2026-12-09T07:12:00Z"})
+    more["computers"].append(
+        {
+            "id": "relay",
+            "name": "Relay server",
+            "kind": "server",
+            "reach": "ssh:relay",
+            "production": True,
+            "up": True,
+            "cpu": {"busy": 8},
+            "memory": {"used_gb": 1.6, "total_gb": 4},
+            "disks": [{"id": "relay:/", "label": "/", "mount": "/", "free_gb": 36, "total_gb": 400}],
+        }
+    )
+    more["computers"].append(
+        {
+            "id": "win3",
+            "name": "win-clone-3",
+            "kind": "vm",
+            "reach": "winvm:win-clone-3",
+            "up": False,
+            "last_seen": "2026-12-09T07:12:00Z",
+        }
+    )
     m = page.build(more)
     assert [c["id"] for c in m["computers"]] == ["this", "relay", "win3"]
     relay = next(c for c in m["overview"] if c["id"] == "relay")
@@ -135,20 +161,49 @@ def test_empty_status_builds_an_empty_page():
 def test_m1_documents_draw_the_same_page():
     """M1's api.py documents (status + rules + actions) go through from_api into the same page."""
     status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
-    rules_doc = {"rules": [{"id": "b-busy", "title": "Busy computer: new helpers wait", "state": "on",
-                            "describe": "When memory is under pressure for 5 min: new helpers wait."},
-                           {"id": "r_abc123", "title": "No more than 2 Simulators", "state": "trying",
-                            "describe": "When more than 2 Simulators for 10 min: stop the oldest."}]}
-    actions_doc = {"actions": [{"at": "2026-12-09T09:58:00Z", "rule": "b-busy", "do": "hold_starts", "target": "this"},
-                               {"at": "2026-12-09T09:59:00Z", "rule": "b-busy", "do": "post-check", "target": "this"}]}
-    history = {"points": [{"t": 1, "cpu": 40, "mem": 80, "helpers": 3, "disk_free_gb": 20.0},
-                          {"t": 2, "cpu": 64, "mem": 92, "helpers": 4, "disk_free_gb": 18.0}]}
+    rules_doc = {
+        "rules": [
+            {
+                "id": "b-busy",
+                "title": "Busy computer: new helpers wait",
+                "state": "on",
+                "describe": "When memory is under pressure for 5 min: new helpers wait.",
+            },
+            {
+                "id": "r_abc123",
+                "title": "No more than 2 Simulators",
+                "state": "trying",
+                "describe": "When more than 2 Simulators for 10 min: stop the oldest.",
+            },
+        ]
+    }
+    actions_doc = {
+        "actions": [
+            {"at": "2026-12-09T09:58:00Z", "rule": "b-busy", "do": "hold_starts", "target": "this"},
+            {"at": "2026-12-09T09:59:00Z", "rule": "b-busy", "do": "post-check", "target": "this"},
+        ]
+    }
+    history = {
+        "points": [
+            {"t": 1, "cpu": 40, "mem": 80, "helpers": 3, "disk_free_gb": 20.0},
+            {"t": 2, "cpu": 64, "mem": 92, "helpers": 4, "disk_free_gb": 18.0},
+        ]
+    }
     m = page.build(page.from_api(status, rules_doc, actions_doc, history))
     v = m["views"]["this"]
     assert v["sentence"]["say"] == "2 helpers wait to start: memory is nearly full."
-    assert v["sentence"]["actions"][0] == {"label": "Stop the 3 Simulators", "verb": "stop", "target": "s_1a2b3c4d", "primary": True}
+    assert v["sentence"]["actions"][0] == {
+        "label": "Stop the 3 Simulators",
+        "verb": "stop",
+        "target": "s_1a2b3c4d",
+        "primary": True,
+    }
     assert [(n["label"], n["value"]) for n in v["numbers"]] == [
-        ("Processor", "64%"), ("Memory", "18.4 of 20 GB"), ("Disk", "18 GB free"), ("Helpers", "4 running, 2 wait")]
+        ("Processor", "64%"),
+        ("Memory", "18.4 of 20 GB"),
+        ("Disk", "18 GB free"),
+        ("Helpers", "4 running, 2 wait"),
+    ]
     assert v["numbers"][1]["tone"] == "full" and v["numbers"][2]["note"] == "Full in about 2 days at this pace"
     assert "Backup (external)" in [f["label"] for f in v["details"]]
     assert v["helpers"]["rows"][0]["ticket"] == "ORCH-1234"
@@ -158,7 +213,9 @@ def test_m1_documents_draw_the_same_page():
     # no suggestion for a ticket: no stop button (M1's stop takes a suggestion id)
     status["alerts"] = []
     bare = page.build(page.from_api(status, rules_doc, actions_doc))["views"]["this"]
-    assert "action" not in bare["helpers"]["rows"][0] and not any(a.get("verb") == "stop" for a in bare["sentence"]["actions"])
+    assert "action" not in bare["helpers"]["rows"][0] and not any(
+        a.get("verb") == "stop" for a in bare["sentence"]["actions"]
+    )
     assert [f["text"] for f in v["feed"]] == ["Busy computer: new helpers wait: New helper starts wait."]
     busy = next(r for r in m["rules"]["rows"] if r["id"] == "b-busy")
     assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == "Built in"

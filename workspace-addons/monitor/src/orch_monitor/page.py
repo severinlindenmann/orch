@@ -35,7 +35,7 @@ MAY_LINE = {
 STATE_PILL = {"on": ("On", "done"), "trying": ("Trying", "needs"), "off": ("Off", "")}
 
 
-def _pct(v: float | int | None) -> int:
+def _pct(v: float | None) -> int:
     return max(0, min(100, round(float(v or 0))))
 
 
@@ -57,19 +57,45 @@ def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
     mem_pct = 100.0 * float(mem.get("used_gb") or 0) / total if total else 0
     pressure = {"high": "under pressure", "medium": "a bit tight"}.get(mem.get("pressure") or "", None)
     out = [
-        _number("Processor", f"{_pct(cpu.get('busy'))}%", cpu.get("busy") or 0, w.cpu_tone(cpu.get("busy")),
-                cpu.get("trend")),
-        _number("Memory", w.memory_value(mem) if total else "—", mem_pct, w.memory_tone(mem), mem.get("trend"),
-                note=f"Memory is {pressure}" if pressure else None),
+        _number(
+            "Processor",
+            f"{_pct(cpu.get('busy'))}%",
+            cpu.get("busy") or 0,
+            w.cpu_tone(cpu.get("busy")),
+            cpu.get("trend"),
+        ),
+        _number(
+            "Memory",
+            w.memory_value(mem) if total else "—",
+            mem_pct,
+            w.memory_tone(mem),
+            mem.get("trend"),
+            note=f"Memory is {pressure}" if pressure else None,
+        ),
     ]
     if disk:
         days = w.days_word(disk.get("full_in_days"))
-        out.append(_number("Disk", w.disk_value(disk), 100 - w.disk_free_pct(disk), w.disk_tone(disk), disk.get("trend"),
-                           note=f"Full {days} at this pace" if days else None, spark="Disk, last week"))
+        out.append(
+            _number(
+                "Disk",
+                w.disk_value(disk),
+                100 - w.disk_free_pct(disk),
+                w.disk_tone(disk),
+                disk.get("trend"),
+                note=f"Full {days} at this pace" if days else None,
+                spark="Disk, last week",
+            )
+        )
     h = c.get("helpers") or {}
     wait = int(h.get("waiting") or 0)
-    out.append({"label": "Helpers", "value": w.helpers_value(h), "tone": w.FULL if wait else w.CALM,
-                "note": "New helper starts wait" if wait else None})
+    out.append(
+        {
+            "label": "Helpers",
+            "value": w.helpers_value(h),
+            "tone": w.FULL if wait else w.CALM,
+            "note": "New helper starts wait" if wait else None,
+        }
+    )
     if not out[-1]["note"]:
         out[-1].pop("note")
     if h.get("trend"):
@@ -89,7 +115,9 @@ def details(c: dict[str, Any]) -> list[dict[str, str]]:
     if c.get("processes") is not None:
         facts.append({"label": "Programs running", "value": f"{int(c['processes'])}"})
     for d in c.get("disks") or []:
-        label = (d.get("label") or d.get("name") or d.get("mount") or "Disk") + (" (external)" if d.get("external") else "")
+        label = (d.get("label") or d.get("name") or d.get("mount") or "Disk") + (
+            " (external)" if d.get("external") else ""
+        )
         days = w.days_word(d.get("full_in_days"))
         value = f"{w.gb(d.get('free_gb'))} free of {w.gb(d.get('total_gb'))}" + (f", full {days}" if days else "")
         facts.append({"label": label, "value": value, "tone": w.disk_tone(d)})
@@ -121,12 +149,24 @@ def helpers(status: dict[str, Any], cid: str) -> dict[str, Any]:
             "since": g.get("since"),
             "left_over": bool(g.get("run_done")),
             "bars": [
-                {"label": "Processor", "value": f"{_pct(g.get('cpu'))}%", "pct": _pct(g.get("cpu")),
-                 "tone": w.cpu_tone(g.get("cpu"))},
-                {"label": "Memory", "value": w.gb(mem), "pct": _pct(mem_pct),
-                 "tone": w.NEAR if mem_pct >= 40 else w.CALM},
-                {"label": "Disk", "value": w.gb(g.get("disk_gb")), "pct": _pct(_share(g.get("disk_gb"), free)),
-                 "tone": w.CALM},
+                {
+                    "label": "Processor",
+                    "value": f"{_pct(g.get('cpu'))}%",
+                    "pct": _pct(g.get("cpu")),
+                    "tone": w.cpu_tone(g.get("cpu")),
+                },
+                {
+                    "label": "Memory",
+                    "value": w.gb(mem),
+                    "pct": _pct(mem_pct),
+                    "tone": w.NEAR if mem_pct >= 40 else w.CALM,
+                },
+                {
+                    "label": "Disk",
+                    "value": w.gb(g.get("disk_gb")),
+                    "pct": _pct(_share(g.get("disk_gb"), free)),
+                    "tone": w.CALM,
+                },
             ],
         }
         if g.get("can_stop"):
@@ -137,7 +177,11 @@ def helpers(status: dict[str, Any], cid: str) -> dict[str, Any]:
     if others:
         names = list(others.get("names") or [])[:2]
         rest = int(others.get("count") or 0) - len(names)
-        who = ", ".join(names) + (f" and {rest} other programs" if rest > 0 else "") if names else w.count_word(rest, "program")
+        who = (
+            ", ".join(names) + (f" and {rest} other programs" if rest > 0 else "")
+            if names
+            else w.count_word(rest, "program")
+        )
         other = {"title": "Not from orch", "text": f"{who} · {w.gb(others.get('memory_gb'))} memory", "tag": "yours"}
     meta = f"{w.count_word(len(groups), 'ticket')}" + (f" · {len(rows)} shown" if len(groups) > len(rows) else "")
     return {"rows": rows, "other": other, "meta": meta}
@@ -150,8 +194,12 @@ def can_go(status: dict[str, Any], cid: str) -> list[dict[str, Any]]:
             continue
         what = w.ENTRY_WORDS.get(e.get("entry"), "orch folders")
         target = e.get("target") or f"{cid}:{e.get('entry')}"
-        row = {"id": target, "text": f"{int(e.get('count') or 0)} {what}", "size": w.gb(e.get("gb")),
-               "note": "Monitor removes these by itself" if e.get("auto") else "Removed only when you say so"}
+        row = {
+            "id": target,
+            "text": f"{int(e.get('count') or 0)} {what}",
+            "size": w.gb(e.get("gb")),
+            "note": "Monitor removes these by itself" if e.get("auto") else "Removed only when you say so",
+        }
         if not e.get("auto"):
             row["action"] = {"label": "Remove", "verb": "clean", "target": target}
         out.append(row)
@@ -175,9 +223,14 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
             "state": state,
             "pill": pill,
             "pill_tone": tone,
-            "then": (f"When {r.get('when')}: {r.get('then')}." if isinstance(r.get("when"), str) and isinstance(r.get("then"), str)
-                     else str(r.get("describe") or "")),
-            "who": "Built in" if r.get("builtin") else (f"Set up by the helper on {r['made_by']}" if r.get("made_by") else ""),
+            "then": (
+                f"When {r.get('when')}: {r.get('then')}."
+                if isinstance(r.get("when"), str) and isinstance(r.get("then"), str)
+                else str(r.get("describe") or "")
+            ),
+            "who": "Built in"
+            if r.get("builtin")
+            else (f"Set up by the helper on {r['made_by']}" if r.get("made_by") else ""),
         }
         last = r.get("last")
         if last and last.get("text"):
@@ -201,7 +254,9 @@ def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
     for c in status.get("computers") or []:
         kind = c.get("kind") or "this"
         reach = REACH_LINE.get((c.get("reach") or "").split(":")[0], "")
-        line = " · ".join(x for x in (KIND_LINE.get(kind, kind), reach, "production" if c.get("production") else "") if x)
+        line = " · ".join(
+            x for x in (KIND_LINE.get(kind, kind), reach, "production" if c.get("production") else "") if x
+        )
         card = {"id": c["id"], "name": c.get("name") or c["id"], "line": line, "up": bool(c.get("up", True))}
         may = c.get("may") or ("tell" if c.get("production") else "own")
         card["may"] = MAY_LINE.get(may, MAY_LINE["tell"])
@@ -215,12 +270,21 @@ def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
         total = float(mem.get("total_gb") or 0)
         mem_pct = 100 * float(mem.get("used_gb") or 0) / total if total else 0
         bars = [
-            {"label": "Processor", "value": f"{_pct(cpu.get('busy'))}%", "pct": _pct(cpu.get("busy")), "tone": w.cpu_tone(cpu.get("busy"))},
+            {
+                "label": "Processor",
+                "value": f"{_pct(cpu.get('busy'))}%",
+                "pct": _pct(cpu.get("busy")),
+                "tone": w.cpu_tone(cpu.get("busy")),
+            },
             {"label": "Memory", "value": f"{_pct(mem_pct)}%", "pct": _pct(mem_pct), "tone": w.memory_tone(mem)},
         ]
         for d in c.get("disks") or []:
             used = 100 - w.disk_free_pct(d)
-            name = "Disk" if len(c.get("disks") or []) == 1 else f"Disk {d.get('label') or d.get('name') or d.get('mount')}"
+            name = (
+                "Disk"
+                if len(c.get("disks") or []) == 1
+                else f"Disk {d.get('label') or d.get('name') or d.get('mount')}"
+            )
             bars.append({"label": name, "value": f"{_pct(used)}%", "pct": _pct(used), "tone": w.disk_tone(d)})
         card["bars"] = bars
         tone = w.worst(*(b["tone"] for b in bars))
@@ -261,8 +325,15 @@ def build(status: dict[str, Any]) -> dict[str, Any]:
 # ---- M1's documents (api.py: status, rules, actions, history) -> the page's input above ----
 
 PRESSURE = {"normal": "low", "warn": "medium", "critical": "high"}
-DO_WORDS = {"stop": "Stopped", "clean": "Removed", "hold_starts": "New helper starts wait", "tell": "Told",
-            "suggest": "Suggested", "clear": "Cleared", "post-check": "Checked after"}
+DO_WORDS = {
+    "stop": "Stopped",
+    "clean": "Removed",
+    "hold_starts": "New helper starts wait",
+    "tell": "Told",
+    "suggest": "Suggested",
+    "clear": "Cleared",
+    "post-check": "Checked after",
+}
 
 
 def _rule_titles(rules_doc: dict | None) -> dict:
@@ -291,8 +362,9 @@ def _action_text(a: dict, titles: dict) -> str:
     return f"{title}: {what}{tail}."
 
 
-def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | None = None,
-             history: dict | None = None) -> dict:
+def from_api(
+    status: dict, rules_doc: dict | None = None, actions_doc: dict | None = None, history: dict | None = None
+) -> dict:
     """M1's `orch.monitor.status/1` + `rules/1` + `actions/1` (+ `history/1` for the trend lines) -> build()'s input.
 
     Tolerant: a field M1 leaves out shows as nothing on the page, never as an alarm."""
@@ -301,8 +373,11 @@ def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | No
     trend = {k: [p.get(k) for p in pts if p.get(k) is not None] for k in ("cpu", "mem", "helpers")}
     free = [p.get("disk_free_gb") for p in pts if p.get("disk_free_gb") is not None]
     # a stop needs M1's suggestion: the alert of that ticket with a proposal and verb stop
-    stops = {a.get("ticket"): a.get("proposal") for a in status.get("alerts") or []
-             if a.get("proposal") and a.get("verb") == "stop" and a.get("ticket")}
+    stops = {
+        a.get("ticket"): a.get("proposal")
+        for a in status.get("alerts") or []
+        if a.get("proposal") and a.get("verb") == "stop" and a.get("ticket")
+    }
     holding = status.get("holding") or []
     comps = []
     for c in status.get("computers") or []:
@@ -310,19 +385,44 @@ def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | No
         total, avail = det.get("memory_total_gb"), det.get("memory_available_gb")
         load = det.get("load")
         comp = {
-            "id": c.get("id") or "this", "name": c.get("name") or "This computer", "kind": c.get("kind") or "this",
-            "reach": c.get("reach"), "production": bool(c.get("production")), "up": c.get("up", True),
-            "last_seen": c.get("last_seen"), "may": c.get("may") or "own",
-            "cpu": {"busy": four.get("cpu_pct"), "cores": det.get("cores"),
-                    "load": (load[0] if isinstance(load, list) and load else load), "trend": trend["cpu"]},
-            "memory": {"used_gb": round(total - avail, 1) if total is not None and avail is not None else None,
-                       "total_gb": total, "pressure": PRESSURE.get(det.get("pressure_level") or "", None),
-                       "swap_gb": det.get("swap_gb"), "trend": trend["mem"]},
-            "disks": [{**d, "full_in_days": d.get("full_in_days", d.get("days_to_full")),
-                       **({"trend": [round(float(d.get("total_gb") or 0) - f, 1) for f in free]} if d.get("orch") and free else {})}
-                      for d in c.get("disks") or []],
-            "helpers": {"running": four.get("helpers") or 0,
-                        "waiting": int(status.get("waiting") or 0), "trend": trend["helpers"]},
+            "id": c.get("id") or "this",
+            "name": c.get("name") or "This computer",
+            "kind": c.get("kind") or "this",
+            "reach": c.get("reach"),
+            "production": bool(c.get("production")),
+            "up": c.get("up", True),
+            "last_seen": c.get("last_seen"),
+            "may": c.get("may") or "own",
+            "cpu": {
+                "busy": four.get("cpu_pct"),
+                "cores": det.get("cores"),
+                "load": (load[0] if isinstance(load, list) and load else load),
+                "trend": trend["cpu"],
+            },
+            "memory": {
+                "used_gb": round(total - avail, 1) if total is not None and avail is not None else None,
+                "total_gb": total,
+                "pressure": PRESSURE.get(det.get("pressure_level") or "", None),
+                "swap_gb": det.get("swap_gb"),
+                "trend": trend["mem"],
+            },
+            "disks": [
+                {
+                    **d,
+                    "full_in_days": d.get("full_in_days", d.get("days_to_full")),
+                    **(
+                        {"trend": [round(float(d.get("total_gb") or 0) - f, 1) for f in free]}
+                        if d.get("orch") and free
+                        else {}
+                    ),
+                }
+                for d in c.get("disks") or []
+            ],
+            "helpers": {
+                "running": four.get("helpers") or 0,
+                "waiting": int(status.get("waiting") or 0),
+                "trend": trend["helpers"],
+            },
             "processes": det.get("processes"),
         }
         if comp["memory"]["pressure"] is None and comp["memory"]["used_gb"] is not None and total:
@@ -331,35 +431,81 @@ def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | No
     hold = {"on": bool(holding)}
     if holding:
         why = str(holding[0].get("why") or "")
-        hold.update(why="disk" if "disk" in why.lower() else "memory", since=holding[0].get("since"),
-                    waiting=int(status.get("waiting") or 0))
+        hold.update(
+            why="disk" if "disk" in why.lower() else "memory",
+            since=holding[0].get("since"),
+            waiting=int(status.get("waiting") or 0),
+        )
     groups = []
     for g in status.get("helpers") or []:
         progs = [{"name": p.get("name"), "count": p.get("count") or 1} for p in g.get("programs") or []]
         top = progs[0] if progs else None
         proposal = stops.get(g.get("ticket"))
-        groups.append({"id": proposal or g.get("ticket"), "computer": g.get("computer") or "this",
-                       "ticket": g.get("key") or g.get("ticket"), "title": g.get("title") or "",
-                       "programs": progs, "cpu": g.get("cpu_pct"), "memory_gb": g.get("memory_gb"),
-                       "disk_gb": g.get("disk_gb"), "since": g.get("since"), "run_done": bool(g.get("ended")),
-                       "can_stop": bool(top and proposal), "stop": top})
-    can = [{"computer": "this", "entry": f.get("entry"), "target": f.get("entry"), "count": f.get("count") or 0,
+        groups.append(
+            {
+                "id": proposal or g.get("ticket"),
+                "computer": g.get("computer") or "this",
+                "ticket": g.get("key") or g.get("ticket"),
+                "title": g.get("title") or "",
+                "programs": progs,
+                "cpu": g.get("cpu_pct"),
+                "memory_gb": g.get("memory_gb"),
+                "disk_gb": g.get("disk_gb"),
+                "since": g.get("since"),
+                "run_done": bool(g.get("ended")),
+                "can_stop": bool(top and proposal),
+                "stop": top,
+            }
+        )
+    can = [
+        {
+            "computer": "this",
+            "entry": f.get("entry"),
+            "target": f.get("entry"),
+            "count": f.get("count") or 0,
             "gb": f.get("can_go_gb") or 0,
-            "auto": f.get("entry") in ("test-homes", "pytest-temp")}
-           for f in status.get("folders") or [] if f.get("cleanable") and (f.get("can_go_gb") or 0) > 0]
+            "auto": f.get("entry") in ("test-homes", "pytest-temp"),
+        }
+        for f in status.get("folders") or []
+        if f.get("cleanable") and (f.get("can_go_gb") or 0) > 0
+    ]
     acts = list((actions_doc or {}).get("actions") or [])
     last: dict = {}
     for a in sorted(acts, key=lambda a: a.get("at") or ""):
         last[a.get("rule")] = {"at": a.get("at"), "text": _action_text(a, titles)}
     rules_in = []
     for r in (rules_doc or {}).get("rules") or []:
-        rules_in.append({"id": r["id"], "title": r.get("title") or r["id"], "builtin": str(r["id"]).startswith("b-"),
-                         "state": r.get("state") or "on", "describe": r.get("describe"),
-                         "made_by": r.get("made_by_ticket") or None, "last": last.get(r["id"])})
+        rules_in.append(
+            {
+                "id": r["id"],
+                "title": r.get("title") or r["id"],
+                "builtin": str(r["id"]).startswith("b-"),
+                "state": r.get("state") or "on",
+                "describe": r.get("describe"),
+                "made_by": r.get("made_by_ticket") or None,
+                "last": last.get(r["id"]),
+            }
+        )
     return {
-        "schema": "orch.monitor.status/1", "generated_at": status.get("generated_at"), "paused": status.get("paused"),
-        "computers": comps, "hold": hold, "groups": groups, "others": [], "can_go": can, "rules": rules_in,
-        "actions": [{"at": a.get("at"), "computer": "this", "rule": a.get("rule"), "do": a.get("do"),
-                     "ticket": a.get("ticket_key") or None, "text": _action_text(a, titles)}
-                    for a in acts if a.get("do") not in ("post-check", "clear")],
+        "schema": "orch.monitor.status/1",
+        "generated_at": status.get("generated_at"),
+        "paused": status.get("paused"),
+        "computers": comps,
+        "hold": hold,
+        "groups": groups,
+        "others": [],
+        "can_go": can,
+        "rules": rules_in,
+        "actions": [
+            {
+                "at": a.get("at"),
+                "computer": "this",
+                "rule": a.get("rule"),
+                "do": a.get("do"),
+                "ticket": a.get("ticket_key") or None,
+                "text": _action_text(a, titles),
+            }
+            for a in acts
+            if a.get("do") not in ("post-check", "clear")
+        ],
     }

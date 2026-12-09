@@ -78,8 +78,9 @@ def answer(root: Path, path: str, query: str) -> tuple[int, dict]:
     if path == "/api/page":  # the Monitor page's model: words ready, from the same documents (page.py, M2)
         from . import page
 
-        return 200, page.build(page.from_api(api.status(root), api.rules_doc(root), api.actions_doc(root, 50),
-                                             api.history_doc(root, "1h")))
+        return 200, page.build(
+            page.from_api(api.status(root), api.rules_doc(root), api.actions_doc(root, 50), api.history_doc(root, "1h"))
+        )
     if path == "/api/status":
         return 200, api.status(root)
     if path == "/api/rules":

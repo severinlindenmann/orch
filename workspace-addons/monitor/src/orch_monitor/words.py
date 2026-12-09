@@ -33,7 +33,7 @@ ENTRY_WORDS = {
 }
 
 
-def gb(value: float | int | None) -> str:
+def gb(value: float | None) -> str:
     """6.0 -> '6 GB', 9.15 -> '9.2 GB', 412 -> '412 GB'; 0.04 -> '0.1 GB' (never '0 GB' for something there)."""
     v = float(value or 0)
     if v <= 0:
@@ -220,9 +220,15 @@ def needs_rows(status: dict[str, Any]) -> list[dict[str, Any]]:
         cid, name = c.get("id"), c.get("name") or "This computer"
         if not c.get("up", True):
             rows.append(
-                _row(f"monitor:down:{cid}", "monitor:down", f"{name}: does not answer",
-                     "Monitor keeps trying every minute; its other warnings are quiet until then.", "warn",
-                     c.get("last_seen") or since, phone=c.get("kind") != "this")
+                _row(
+                    f"monitor:down:{cid}",
+                    "monitor:down",
+                    f"{name}: does not answer",
+                    "Monitor keeps trying every minute; its other warnings are quiet until then.",
+                    "warn",
+                    c.get("last_seen") or since,
+                    phone=c.get("kind") != "this",
+                )
             )
             continue
         s = sentence(status, c)
@@ -230,18 +236,45 @@ def needs_rows(status: dict[str, Any]) -> list[dict[str, Any]]:
         if cid == "this" and hold.get("on"):
             title = f"{name}: {'disk' if hold.get('why') == 'disk' else 'memory'} full"
             text = " ".join(x for x in (s["say"], s["more"]) if x)
-            rows.append(_row(f"monitor:hold:{cid}", "monitor:hold", title, text, "bad", hold.get("since") or since,
-                             actions=[_act(stop)] if stop else None, phone=True))
+            rows.append(
+                _row(
+                    f"monitor:hold:{cid}",
+                    "monitor:hold",
+                    title,
+                    text,
+                    "bad",
+                    hold.get("since") or since,
+                    actions=[_act(stop)] if stop else None,
+                    phone=True,
+                )
+            )
             continue
         disk = main_disk(c)
         if disk and disk_tone(disk) != CALM:
             days = days_word(disk.get("full_in_days"))
             full = disk_tone(disk) == FULL
-            title = f"{name}: disk nearly full" if full else f"{name}: disk full {days}" if days else f"{name}: disk getting full"
+            title = (
+                f"{name}: disk nearly full"
+                if full
+                else f"{name}: disk full {days}"
+                if days
+                else f"{name}: disk getting full"
+            )
             can = can_go_gb(status.get("can_go") or [], cid)
-            text = f"{gb(disk.get('free_gb'))} free." + (f" {gb(can)} of finished helper folders can go." if can else "")
-            rows.append(_row(f"monitor:disk:{cid}", "monitor:disk", title, text, "bad" if full else "warn", since,
-                             phone=full or bool(days)))
+            text = f"{gb(disk.get('free_gb'))} free." + (
+                f" {gb(can)} of finished helper folders can go." if can else ""
+            )
+            rows.append(
+                _row(
+                    f"monitor:disk:{cid}",
+                    "monitor:disk",
+                    title,
+                    text,
+                    "bad" if full else "warn",
+                    since,
+                    phone=full or bool(days),
+                )
+            )
     return rows
 
 
@@ -250,8 +283,16 @@ def _act(a: dict[str, Any]) -> dict[str, Any]:
 
 
 def _row(rid, kind, title, text, tone, since, actions=None, phone=False) -> dict[str, Any]:
-    row = {"id": rid, "source": "monitor", "kind": kind, "ticket": None, "title": title[:NEEDS_TITLE_MAX],
-           "text": text[:NEEDS_TEXT_MAX], "tone": tone, "since": since}
+    row = {
+        "id": rid,
+        "source": "monitor",
+        "kind": kind,
+        "ticket": None,
+        "title": title[:NEEDS_TITLE_MAX],
+        "text": text[:NEEDS_TEXT_MAX],
+        "tone": tone,
+        "since": since,
+    }
     if actions:
         row["actions"] = actions
     if phone:
@@ -298,7 +339,9 @@ def stopped_notice(action: dict[str, Any]) -> str:
         used.append(f"{gb(action['memory_gb'])} memory")
     if action.get("cpu"):
         used.append(f"{round(action['cpu'])}% processor")
-    line += "." + (f" They used {' and '.join(used)}." if used and n > 1 else f" It used {' and '.join(used)}." if used else "")
+    line += "." + (
+        f" They used {' and '.join(used)}." if used and n > 1 else f" It used {' and '.join(used)}." if used else ""
+    )
     by = action.get("by")
     if by and by != "rule":
         line += f" Stopped by {by}."
@@ -314,8 +357,10 @@ def stopped_notice(action: dict[str, Any]) -> str:
 
 def hold_notice(why: str = "memory") -> str:
     """The short history line when new helper starts begin to wait (draft monitor-cards, 2, second line)."""
-    return "Monitor: memory under pressure, new helper starts wait." if why != "disk" else (
-        "Monitor: the disk is nearly full, new helper starts wait."
+    return (
+        "Monitor: memory under pressure, new helper starts wait."
+        if why != "disk"
+        else ("Monitor: the disk is nearly full, new helper starts wait.")
     )
 
 
@@ -333,16 +378,21 @@ def plan_card(rule: dict[str, Any], trial: dict[str, Any]) -> dict[str, Any]:
     who = rule.get("made_by")
     lead = f"The helper on {who} set up this rule." if who else "This rule is new."
     since = trial.get("since")
-    body = [lead + (f" In a try run since {since} it would have" if since else " In a try run it would have")
-            + (" removed:" if rule.get("do") == "clean" else " stopped:")]
+    body = [
+        lead
+        + (f" In a try run since {since} it would have" if since else " In a try run it would have")
+        + (" removed:" if rule.get("do") == "clean" else " stopped:")
+    ]
     lines = list(trial.get("would") or [])
     if rule.get("do") == "clean":
         lines.append("Only folders orch made under its test folder; never your files")
     elif trial.get("own_only", True):
         lines.append("Only programs helpers of orch started; never your own programs")
     per_hour = int((rule.get("limits") or {}).get("per_hour") or 3)
-    then = (f"If you turn it on: it runs at most {per_hour} times an hour and writes each "
-            f"{'removal' if rule.get('do') == 'clean' else 'stop'} on this ticket.")
+    then = (
+        f"If you turn it on: it runs at most {per_hour} times an hour and writes each "
+        f"{'removal' if rule.get('do') == 'clean' else 'stop'} on this ticket."
+    )
     return {
         "question": f"Turn on “{title}”?",
         "body": " ".join(body),
