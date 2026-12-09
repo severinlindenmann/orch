@@ -294,7 +294,8 @@ def test_requests_during_the_rebuild_of_an_old_copy_do_not_start_one_more(tmp_pa
     more before: at 10,000 tickets every safety rebuild (seconds of a dozen `orch` processes) ran twice, and the
     second one landed in the perf check's next page loads (ORCH-2507, merge queue group of #3566)."""
     builds = []
-    asked = threading.Event()  # the background build runs until the page stopped asking, however slow this Mac is
+    # the background build runs until the page stopped asking, however slow this Mac is
+    asked = threading.Event()
 
     def slow(*a, **kw):
         builds.append(time.monotonic())
