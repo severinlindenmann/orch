@@ -29,13 +29,13 @@ function node(tag, props = {}) {
 }
 
 // The menu: rows of ROW px from the top of a list `height` px high; `more` adds the More (n) toggle as the last row.
-function menu(labels, height, {more = null, scrollTop = 0} = {}) {
+function menu(labels, height, {more = null, open = false, scrollTop = 0} = {}) {
   const rows = labels.map(l => ({label:l, fold:false}));
   if (more) rows.push({label:more, fold:true});
   const items = rows.map((r, i) => {
     const it = node(r.fold ? 'button' : 'a', {getBoundingClientRect:() => rect(i * ROW - list.scrollTop, ROW)});
     it.className = 'nav-item' + (r.fold ? ' nav-more' : '');
-    if (r.fold) it.setAttribute('aria-expanded', 'false');
+    if (r.fold) it.setAttribute('aria-expanded', String(open));
     const lab = node('span'); lab.className = 'nav-label'; lab.textContent = r.label; it.append(lab);
     return it;
   });
@@ -71,10 +71,17 @@ test('at every height the cut-off More row is never silent', () => {
   }
 });
 
-test('places below are counted, the More row is named but not counted', () => {
+test('places below are counted, the More row is named after them but not counted', () => {
   const r = menu(ADDONS, 3 * ROW, {more:'More (2)'});
-  assert.equal(r.text, '1 more below · Usage +1');
+  assert.equal(r.text, '1 more below · Usage', 'the +k counts places only');
   assert.equal(r.title, '1 more below: Usage, More (2)');
+  assert.equal(menu(ADDONS, 2 * ROW, {more:'More (2)'}).text, '2 more below · Live +1');
+});
+
+test('an open fold (Fewer) hides nothing and is not named', () => {
+  assert.equal(menu(ADDONS, ADDONS.length * ROW + 5, {more:'Fewer', open:true}).hidden, true);
+  const r = menu(ADDONS, 3 * ROW, {more:'Fewer', open:true});
+  assert.equal(r.title, '1 more below: Usage');
 });
 
 test('nothing below the edge, or scrolled to the end: no row', () => {
