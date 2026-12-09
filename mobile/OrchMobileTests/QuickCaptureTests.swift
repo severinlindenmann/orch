@@ -41,6 +41,7 @@ final class QuickCaptureTests: XCTestCase {
 
     func testABigVideoDoesNotHoldTheQuickTicketsBehindIt() async throws {
         let relay = MockRelay(latency: .zero), ob = Outbox(directory: dir, phone: "ph_iphone0001")
+        defer { Task { await relay.holdUploads(false) } }
         let slow = try ob.enqueue(MessageDraft(text: "Video of the broken checkout", files: [video()]), to: .newTopic(workspace: MockRelay.reports))
         let quick = try ob.enqueue(MessageDraft(text: "Call the bank about the fee"), to: .newTopic(workspace: MockRelay.pilatus))
         await relay.holdUploads(true)
@@ -59,6 +60,7 @@ final class QuickCaptureTests: XCTestCase {
     func testASecondFlushDuringABigUploadSendsTheNewTicketAndNeverUploadsTwice() async throws {
         let relay = MockRelay(latency: .zero), ob = Outbox(directory: dir, phone: "ph_iphone0001")
         let slow = try ob.enqueue(MessageDraft(files: [video()]), to: .newTopic(workspace: MockRelay.reports))
+        defer { Task { await relay.holdUploads(false) } }
         await relay.holdUploads(true)
         let pass = Task { await ob.flush(using: relay) }
         let uploading = await until { await relay.uploadCalls == 1 }
@@ -79,6 +81,7 @@ final class QuickCaptureTests: XCTestCase {
         let target = SendTarget.topic(workspace: MockRelay.pilatus, ticket: "t_q3sum1")
         let first = try ob.enqueue(MessageDraft(text: "the video", files: [video()]), to: target)
         let second = try ob.enqueue(MessageDraft(text: "and one more thing"), to: target)
+        defer { Task { await relay.holdUploads(false) } }
         await relay.holdUploads(true)
         let pass = Task { await ob.flush(using: relay) }
         _ = await until { await relay.uploadCalls == 1 }
@@ -111,6 +114,7 @@ final class QuickCaptureTests: XCTestCase {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
         m.openSampleInvite(); await m.connect(phoneName: "T"); await m.finishSetup(allowNotifications: false)
         let relay = try XCTUnwrap(m.mock)
+        defer { Task { await relay.holdUploads(false) } }
         await relay.holdUploads(true)
         let target = SendTarget.newTopic(workspace: MockRelay.reports)
         var items: [OutboxItem] = []
@@ -127,5 +131,24 @@ final class QuickCaptureTests: XCTestCase {
         await relay.holdUploads(false)
         let allGone = await until { await relay.requests.contains { $0.clientId == a.clientId } }
         XCTAssertTrue(allGone, "the video follows in the back")
+        _ = await until { m.outbox.items.allSatisfy { $0.sentMessageId != nil } }   // let the back pass end before tearDown
+    }
+
+    /// A small text before a video in one ticket: the whole ticket runs beside the other tickets, in its own order.
+    func testATicketWithAVideoLaterInItRunsBesideTheOthers() async throws {
+        let relay = MockRelay(latency: .zero), ob = Outbox(directory: dir, phone: "ph_iphone0001")
+        let target = SendTarget.topic(workspace: MockRelay.pilatus, ticket: "t_q3sum1")
+        let text = try ob.enqueue(MessageDraft(text: "here comes the video"), to: target)
+        let clip = try ob.enqueue(MessageDraft(files: [video()]), to: target)
+        let other = try ob.enqueue(MessageDraft(text: "Another ticket"), to: .newTopic(workspace: MockRelay.reports))
+        defer { Task { await relay.holdUploads(false) } }
+        await relay.holdUploads(true)
+        let pass = Task { await ob.flush(using: relay) }
+        let went = await until { await relay.requests.contains { $0.clientId == other.clientId } }
+        XCTAssertTrue(went, "the other ticket does not wait for the video")
+        await relay.holdUploads(false)
+        _ = await pass.value
+        let sent = await relay.requests.map(\.clientId)
+        XCTAssertLessThan(sent.firstIndex(of: text.clientId)!, sent.firstIndex(of: clip.clientId)!, "the ticket keeps its order")
     }
 }

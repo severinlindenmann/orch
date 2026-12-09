@@ -245,6 +245,9 @@ final class Outbox {
     private(set) var phone: String
     /// Lanes being sent right now (ORCH-3540): a second flush leaves them to the pass that runs them.
     @ObservationIgnored private var busyLanes: Set<String> = []
+    /// Busy lanes a newer flush wanted: the pass that runs one goes on with it even when that pass itself stopped (the
+    /// network may be back), so nothing waits for an unrelated trigger.
+    @ObservationIgnored private var wantedLanes: Set<String> = []
     @ObservationIgnored private let fm = FileManager.default
 
     init(directory: URL, phone: String) {
@@ -622,7 +625,7 @@ final class Outbox {
     }
 
     /// Send everything that waits. Every ticket keeps its order (oldest first); different tickets do not wait for each other
-    /// (ORCH-3540): small items go at once in order, a lane whose next item has a big file uploads beside them. A network
+    /// (ORCH-3540): small items go at once in order, a lane with a big file (not uploaded yet) runs beside them. A network
     /// problem, a 401 or a busy relay stops the whole pass (everything stays queued); a refused item is marked failed and the
     /// next one of its lane goes on. A lane another pass is sending is left to that pass. Returns what happened.
     @discardableResult
@@ -633,10 +636,9 @@ final class Outbox {
             guard !pass.stopped else { break }
             guard let item = self.item(clientId: id), item.isWaiting, item.joinAfter == nil, !item.isWritingDown else { continue }
             let lane = Self.lane(of: item)
-            guard !busyLanes.contains(lane) else { continue }
-            if Self.pendingUploadBytes(item) > Self.bigUploadBytes {
-                if big.count >= 2 { await big.removeFirst().value }    // at most two big uploads at a time
-                guard !pass.stopped, !busyLanes.contains(lane) else { continue }
+            guard !busyLanes.contains(lane) else { wantedLanes.insert(lane); continue }
+            // a lane with a big file anywhere in it runs beside the rest (its small items keep their place in it)
+            if items.contains(where: { $0.isWaiting && Self.lane(of: $0) == lane && Self.pendingUploadBytes($0) > Self.bigUploadBytes }) {
                 busyLanes.insert(lane)
                 big.append(Task { @MainActor in await self.drain(lane, client, pass, start) })
             } else {
@@ -650,9 +652,9 @@ final class Outbox {
 
     /// Sends the waiting items of one lane, oldest first, until it is empty or the pass stops. Frees the lane at the end.
     private func drain(_ lane: String, _ client: any RelayAPI, _ pass: Pass, _ now: Date) async {
-        defer { busyLanes.remove(lane) }
+        defer { busyLanes.remove(lane); wantedLanes.remove(lane) }
         var tried: Set<String> = []
-        while !pass.stopped {
+        while !pass.stopped || wantedLanes.remove(lane) != nil {
             guard let item = items.first(where: { $0.isWaiting && !tried.contains($0.clientId) && $0.joinAfter == nil && !$0.isWritingDown && Self.lane(of: $0) == lane }) else { return }
             let id = item.clientId
             tried.insert(id)
