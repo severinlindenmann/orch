@@ -802,7 +802,7 @@ actor MockRelay: RelayAPI {
         if let mv = r.move { return mockMove(mv, r, to: to) }
         sent.append((to, r.text ?? ""))
         counter += 1
-        let id = String(format: "m_ph0nesend%07d", counter)
+        let id = String(format: "m_ph0nesend%06d", counter)
         clientIds[r.clientId] = id
         let at = Self.now()
         let isNewTopic = r.ticket == nil && r.general != true
@@ -867,7 +867,7 @@ actor MockRelay: RelayAPI {
     /// new line at once. Only this phone's own texts to that workspace (else 404, like the relay).
     private func mockMove(_ mv: ItemMove, _ r: SendRequest, to: String) -> SendReceipt {
         counter += 1
-        let id = String(format: "m_ph0nem0ve%07d", counter)
+        let id = String(format: "m_ph0nem0ve%06d", counter)
         clientIds[r.clientId] = id
         var body = TextBody(clientId: r.clientId, general: true)
         body.move = mv; body.isSorting = true

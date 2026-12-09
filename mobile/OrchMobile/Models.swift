@@ -1101,7 +1101,7 @@ struct SendRequest: Codable, Sendable, Equatable {
         if let m = move {
             guard general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil,
                   feedback == nil, team == nil, humanReview == nil, SortedRules.isMoveTarget(m.to),
-                  m.item.range(of: "^m_[a-z0-9]{16}$", options: .regularExpression) != nil else { throw Problem.badMove }
+                  m.item.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil   // the relay checks the exact id else { throw Problem.badMove }
             return
         }
         guard (text?.isEmpty == false) || !(attachments ?? []).isEmpty || voice != nil || location != nil || feedback != nil else { throw Problem.nothingToSend }
