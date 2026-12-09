@@ -1,0 +1,253 @@
+# Monitor (add-on `monitor`, ORCH-3562)
+
+Monitor watches the computer orch runs on: processor, memory, every disk (inside and external) and the programs
+helpers start. **Rules** say what counts as too much and what happens then. A small program checks every 10 seconds;
+no AI does checks (R4.6). It is a default add-on (`recommended = true`): `orch init --recommended` turns it on.
+
+Owner picks (ORCH-3562 cards): q2 watch orch's folders + this computer by default; q3 stop only programs orch
+started, a person may allow one rule wider; q4 self-cleaning on only for finished-run test folders and temp; q8/q13
+one model for every target, every computer lists all its disks; q10 helpers act inside guard rails and report;
+q11 lean: four numbers, the rest behind Details; q12 page C.
+
+Step 1 (this PR, M1) is the core: collectors, rules engine, guard rails, built-in rules, CLI, JSON API. The page
+(page C, M2) builds on the API below. Other computers over SSH come with ORCH-3578 (same documents, more
+`computers`).
+
+## What it watches: one model for every target
+
+| Target kind | Found how | Numbers (`when.metric`) | Actions allowed |
+|---|---|---|---|
+| `computer` | this one | `cpu_pct` processor busy, `memory_pct` memory pressure, `load_per_core`, `helpers`, `swap_gb` | tell, suggest, hold_starts |
+| `disk` | every mounted volume (`df -kP`, Windows drives); `orch` = the one the workspace is on | `free_gb`, `free_pct`, `days_to_full` (only when it shrinks steadily over 6 h) | tell, suggest, hold_starts |
+| `folders` | a catalogue entry (below) | `size_gb`, `count` (that can go), `can_go_gb` | tell, suggest, clean |
+| `programs` | a pattern; `started_by: orch` = only programs with a launch record of a helper run | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` (a finished run left them, 10 min) | tell, suggest, stop |
+| `service` | `[monitor] services` in `.orch/config.toml`: a port or a process pattern | `down` | tell, suggest |
+
+Memory is **pressure** (memory that is not available; cache counts as free: macOS memorystatus level, Linux
+MemAvailable/PSI, Windows available MB), never plain "used". No extra package is needed: the collectors use the
+system's own read-only tools (`ps`, `df`, `sysctl`, /proc, the Windows API).
+
+## Rules
+
+One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
+`contracts/addons/monitor/rule.schema.json`, R1.3: readable and fixable by hand):
+
+```json
+{"schema": "orch.monitor.rule/1", "id": "r_ab12cd34", "title": "No more than 2 Simulators",
+ "watch": {"programs": "Simulator|simctl", "started_by": "orch"},
+ "when": {"metric": "count", "over": 2, "for": "10m", "clear": 2},
+ "then": {"do": "stop", "pick": "oldest", "keep": 2},
+ "tell": "starter", "limits": {"per_hour": 3}, "state": "trying",
+ "ticket": "t_abc123", "ends": "ticket_done", "made_by": "agent:claude"}
+```
+
+- `when`: a threshold (`over` or `under`) that must hold `for` a while, a `clear` level on the safe side
+  (hysteresis: it never flaps) and an optional `trend` (`rising` / `falling`, last 30 minutes).
+- `then.do`: `tell` (Home, the ticket), `suggest` (a card with one button), `hold_starts` (new helpers wait; built-in
+  rules only), `stop` (programs), `clean` (a catalogue entry, never a path).
+- `tell`: `starter` (the ticket whose helper started the programs), `home`, or a ticket id.
+- A helper's rule ends with its ticket (`ends: ticket_done`), so rules never pile up.
+
+### Built-in rules
+
+| id | Watches | Does | State |
+|---|---|---|---|
+| b-memory-busy | memory pressure > 90 % for 5 min (clear 80) | new helpers wait | on |
+| b-load-busy | load per core > 1.0 for 5 min (clear 0.5, as devmon.sh; Windows has no load) | new helpers wait | on |
+| b-disk-reserve | orch disk < 10 GB free for 1 min (clear 12) | new helpers wait (also while `orch pause`) | on |
+| b-disk-low | orch disk < 20 GB free for 5 min | suggest | on |
+| b-disk-full-soon | orch disk full within 2 days for 30 min | suggest | on |
+| b-leftover-programs | programs a finished helper run left behind, 10 min | suggest (Stop them) | on |
+| b-heavy-programs | more than 12 Simulator/xcodebuild/pytest/node/browser programs from helpers, 10 min | suggest | on |
+| b-test-homes | finished test folders in `~/.orch-test` | clean | **on** (q4) |
+| b-pytest-temp | old pytest temp folders | clean | **on** (q4) |
+| b-vm-run-logs | Windows test run folders older than 3 days | clean | **on** (q4) |
+| b-uv-cache, b-npm-cache | the caches over 5 / 3 GB | clean (prune / verify) | try run |
+| b-simulators | Simulator devices whose system is gone | clean (`simctl delete unavailable`) | try run |
+| b-helper-worktrees | helper copies over 20 GB | suggest | on |
+| b-orch-folders | the workspace's `.orch` over 10 GB | tell | on |
+
+A person switches a built-in rule on or off (`orch monitor rule on|off <id>`); the change is kept in
+`.orch/addons/monitor/builtin.json`.
+
+### Clean catalogue (the only things Monitor ever removes)
+
+| Entry | What | Can go when |
+|---|---|---|
+| test-homes | `~/.orch-test/{orch-check-*,e2e-*}` / `{clickthrough-*,pr[0-9]*,pytest-*}` | untouched 4 h / 1 day |
+| pytest-temp | `$TMPDIR/pytest-of-$USER/pytest-*` | untouched 30 min |
+| vm-run-logs | `~/.orch-test/winvm-runs/20*` | untouched 3 days |
+| uv-cache, npm-cache | `uv cache prune` (both uv caches), `npm cache verify` | a fixed command, no path |
+| simulators-unavailable | `xcrun simctl delete unavailable` | a fixed command |
+| orch-folders, helper-worktrees | sizes only | never cleaned |
+
+A folder candidate is a direct child of its root, owned by this user, not a link or junction, not anyone's current
+folder, and its identity (device, inode, mtime) is checked again right before it is removed. Read-only test leftovers
+are made writable first. This takes over the hand-made bridge `~/orch-dev/scripts/disk-clean.sh` (ORCH-3562 c7).
+
+## Guard rails (always)
+
+- **Try run first**: a stop or clean rule starts as `trying`: it records "would stop 3 Simulators (9.1 GB)" in the log
+  and on the rule, and does nothing. `orch monitor dry-run [<id>]` shows the same on demand.
+- **Who turns it on**: a person (`orch monitor rule on <id>`, or the dashboard click). A helper may turn on only its
+  own ticket's program rule, only `started_by: orch`, only after a try run (owner q10, option C). `allowed_by` and a
+  hash of what the rule does are stored; editing the rule later puts it back to `trying`.
+- **Only orch's programs**: launch records (the helper run's process tree, recorded every look, with each program's
+  start time) decide "started by orch". The start time is checked again right before every signal, so a reused pid is
+  never hit. Never: pid 0/1, other users, Monitor and its parents, the helper session itself (`orch run stop`), the
+  never list (system programs, the person's desktop, orch itself, the shared Simulator service). A person may allow
+  one rule wider (`orch monitor rule wide <id>`; back to a try run).
+- **Polite, then force**: SIGTERM (Windows `taskkill`) to the program and what it started, children first; force after
+  20 seconds.
+- **Limits**: at most 3 actions an hour per rule, 10 stops an hour on the computer; a rule that hits its limit in two
+  episodes in a row goes back to `trying` and says so on Home (self-brake).
+- **`orch pause`** stops every stop and clean. It never lifts a hold (a full disk must still hold new starts).
+- **One action at a time** on the computer (a lock in the orch folder, across workspaces).
+- **Audit**: `.orch/addons/monitor/actions.jsonl`: the intent before, the result after, then a post-check. Program
+  names only (never command lines); every text goes through the secret hider (R5.2). Capped at 1 MB (one old file).
+- **Notice on the ticket** that started the programs: "Monitor stopped 2 program(s) this ticket's helper started
+  (Simulator, 4.2 GB): rule 'No more than 2 Simulators'."
+- A missing or stopped Monitor never blocks work (R1.1): `before-start` answers go unless its loop runs and a hold
+  rule fires.
+
+## CLI
+
+Every command takes `--json` and ends with the next step (R2.7).
+
+```
+orch monitor [now]                    the sentence, four numbers, disks, helpers by ticket, what needs a look
+orch monitor rules                    every rule: state and what it does
+orch monitor rule show|on|off|wide|remove <id>
+orch monitor rule add --watch "programs:Simulator" --when "count>2 for 10m" --then stop --pick oldest --keep 2
+orch monitor dry-run [<id>]           what the rules would do now; changes nothing
+orch monitor tick                     one look now, with the actions the rules allow
+orch monitor log [--rule R] [--ticket T] [--limit N]
+orch monitor history [--span 1h|1d|30d]
+orch monitor clean --list | clean <entry|suggestion>
+orch monitor stop <suggestion>
+orch monitor start | stop | status | run      the background loop (orch start runs it)
+```
+
+`--watch`: `programs:<pattern>`, `disk:orch|main|external|*|<id>`, `folders:<entry>`, `service:<name>`, `computer`.
+`--when`: `<metric>><n>` or `<metric><<n>`, then optional `for 10m`, `clear <n>`, `rising|falling`.
+
+## JSON API (stable contract for the page, the phone and helpers)
+
+The background process (`orch monitor start`, started by `orch start`) serves a loopback API at the `url` of
+`orch monitor status --json` (`http://127.0.0.1:<port>`, default port 8441), fenced by the shared UI origin checks
+(`orch_ui.origin.check_request`); the dashboard reaches it through its add-on proxy. It only reads: every change is a
+click the dashboard runs as the person, `orch monitor act <verb> --by <person> --json -- <target>`. The same documents
+come from the CLI with `--json` (one implementation, R4.3). Additive only: keys may be added, never removed or
+renamed. A number the OS does not give is `null`, never 0.
+
+| GET | Document | CLI |
+|---|---|---|
+| `/api/status` | `orch.monitor.status/1` (schema: `contracts/addons/monitor/status.schema.json`) | `orch monitor now --json` |
+| `/api/rules` | `orch.monitor.rules/1` | `orch monitor rules --json` |
+| `/api/actions?limit=N&rule=<id>&ticket=<t_id>` | `orch.monitor.actions/1` | `orch monitor log --json` |
+| `/api/history?span=1h\|1d\|30d` | `orch.monitor.history/1` | `orch monitor history --json` |
+| `/ready?c=<hex>` | `{pid, mac}`: HMAC-SHA256(start nonce, challenge), the dashboard's identity check | |
+| `/` | the Monitor page (`web/index.html`, from M2) | |
+
+Bad query values answer 400 `{"error": "<plain words>"}`; any other method 405.
+
+### `orch.monitor.status/1`
+
+```json
+{
+ "schema": "orch.monitor.status/1",
+ "generated_at": "2026-12-09T15:02:10Z",
+ "live": true,
+ "paused": false,
+ "sentence": "New helpers wait: Memory short: new helpers wait: This computer memory_pct 93.8.",
+ "tone": "bad",
+ "computers": [{
+   "id": "this", "name": "dev-mac", "os": "macOS", "up": true, "last_seen": "2026-12-09T15:02:10Z",
+   "four": {"cpu_pct": 41.0, "memory_pct": 93.8, "disk_free_gb": 172.7, "days_to_full": null, "helpers": 3},
+   "details": {"cores": 12, "load": [8.7, 12.4, 13.3], "load_per_core": 0.73, "memory_total_gb": 20.0,
+               "memory_available_gb": 1.2, "pressure_level": "warn", "swap_gb": 0.0, "processes": 960},
+   "disks": [
+     {"id": "main", "mount": "/", "label": "Main disk", "external": false, "total_gb": 394.5, "free_gb": 172.7,
+      "free_pct": 43.8, "orch": true, "days_to_full": null},
+     {"id": "volumes-backup", "mount": "/Volumes/Backup", "label": "Backup", "external": true, "total_gb": 931.5,
+      "free_gb": 454.7, "free_pct": 48.8, "orch": false, "days_to_full": null}]
+ }],
+ "holding": [{"rule": "b-memory-busy", "why": "Memory short: new helpers wait: This computer memory_pct 93.8",
+              "since": "2026-12-09T14:57:10Z"}],
+ "alerts": [{"id": "b-leftover-programs|programs:b-leftover-programs:t_abc123", "rule": "b-leftover-programs",
+             "title": "Programs a finished helper left behind", "target": "programs:b-leftover-programs:t_abc123",
+             "label": ".", "do": "suggest", "value": 3, "since": "2026-12-09T14:40:00Z", "ticket": "t_abc123",
+             "ticket_key": "ORCH-1234", "ticket_title": "iOS screenshots", "proposal": "s_1a2b3c4d", "verb": "stop",
+             "phone": false}],
+ "helpers": [{"ticket": "t_abc123", "key": "ORCH-1234", "title": "iOS screenshots", "status": "done",
+              "count": 3, "memory_gb": 9.1, "cpu_pct": 12.0, "ended": true,
+              "programs": [{"name": "Simulator", "count": 3, "memory_gb": 9.1}]}],
+ "folders": [{"entry": "test-homes", "label": "Test folders of finished runs (~/.orch-test).", "cleanable": true,
+              "size_gb": 5.4, "count": 12, "can_go_gb": 3.1, "measured_at": "2026-12-09T14:45:00Z"}],
+ "services": [{"name": "shop-preview", "up": true}],
+ "problems": []
+}
+```
+
+- `sentence` + `tone` (`good` / `warn` / `bad`): page C's one plain line first.
+- `computers[].four`: the lean four numbers (q11); `details` behind "Details"; `disks`: every disk (q13).
+- `holding`: new helper starts wait while it is not empty.
+- `alerts`: what needs a look, oldest first. With `proposal`, the card's one button runs
+  `orch monitor act <verb> -- <proposal>` (`Stop them` / `Clean up`).
+- `helpers`: programs helpers started, by ticket; `ended: true` = left behind by a finished run.
+- `live: false`: Monitor's loop does not run; this is one read-only look (rules do not act).
+
+### `orch.monitor.rules/1`
+
+`{"schema", "generated_at", "rules": [<rule> + {"describe", "episodes": [{target, firing, since, value}], "tries",
+"last_try": {at, count, ...} | null, "actions_last_hour"}], "problems": ["<file>: <why>"]}`.
+
+### `orch.monitor.actions/1`
+
+`{"schema", "generated_at", "actions": [...]}`, newest first. Each entry has `at`, `rule`, `target`, `do`
+(`tell`, `suggest`, `hold_starts`, `stop`, `clean`, `clear`, `post-check`, `force`, `added`, `on`, `off`, `wide`,
+`removed`, `ended`) and what it was about: `try: true` + what it would do (`names`, `count`, `memory_gb` or `entry`,
+`gb`, `paths`), `intent: true` before an action, the result after (`stopped`, `names`, `memory_gb`, `pids` /
+`cleaned`, `freed_gb`, `refused`), `skipped` (`limit`, `machine limit`, `orch pause is on`, `another action runs`),
+`ticket`, `allowed_by`, `by`, `value`.
+
+### `orch.monitor.history/1`
+
+`{"schema", "generated_at", "span", "span_s", "points": [{"t", "cpu", "mem", "load", "helpers", "disk_free_gb"}]}`,
+oldest first, at most 500 points: the minute tier for `1h` and `1d`, the 15-minute tier for `30d`.
+
+### Clicks (`[acts.*]`, run by the dashboard as the person)
+
+| verb | target | does |
+|---|---|---|
+| `on` / `off` | a rule id | turn a rule on (after its try run) / off |
+| `stop` | a suggestion id `s_...` | stop the programs it names (checked again first) |
+| `clean` | a suggestion id or a catalogue entry | clean it |
+| `seen` | an alert id | hide it until it comes back |
+
+### Other surfaces
+
+- `orch monitor needs --json` (`needs = true`): rows for Home and the phone: `monitor:hold` (tone bad, phone),
+  `monitor:suggest` (one action button), `monitor:alert`.
+- `orch monitor before-start --json` (`before_start = true`): `{"go": false, "why": "Monitor: ..."}` while a hold
+  rule fires and the loop runs; else `{"go": true}`.
+- `orch monitor view --json`: the dashboard tab until the page ships: four stat blocks, "Needs a look", the rules.
+
+## Files
+
+`.orch/addons/monitor/` (gitignored): `rules/`, `builtin.json`, `state.json`, `now.json`, `minutes.jsonl` (1 day),
+`quarters.jsonl` (30 days), `actions.jsonl` (+ `actions.1.jsonl`). Runtime files of the loop: `.orch/run/monitor/`.
+
+## Settings (`[monitor]` in `.orch/config.toml`, `contracts/addons/monitor/config.schema.json`)
+
+```toml
+[monitor]
+every_s = 10
+services = [{ name = "shop-preview", port = 8080 }, { name = "guard", process = "guard\\.sh" }]
+```
+
+## Not in step 1
+
+Other computers (ORCH-3578), the page (M2), phone push beyond the needs rows, restarting services. The core's
+`orch doctor pass` still has its own disk/load checks and clean-up (ORCH-104); moving them into Monitor is a later
+ticket (one implementation per job, R4.3).
