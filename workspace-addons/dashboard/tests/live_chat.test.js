@@ -334,15 +334,15 @@ test('a subagent notice turn is one card row with its fields, never your message
     {w: 'h', text: 'I started two subagents.', at: '2026-11-19T14:10:00Z'},
     {w: 'n', at: '2026-11-19T14:10:05Z', end: '2026-11-19T14:16:00Z', name: 'Verify ADF slice', engine: 'Claude', state: 'done',
       teaser: 'All 4 items confirmed.', text: '**DEV** confirmed', tech: {task: 'abead45a', tool: 'toolu_01', bad: 'x'}},
-    {w: 'n', at: '2026-11-19T14:10:06Z', since: '2026-11-19T14:10:06Z', name: 'PROD', engine: 'Claude', state: 'running', teaser: '', text: ''},
+    {w: 'n', key: 'toolu_02', at: '2026-11-19T14:10:06Z', since: '2026-11-19T14:10:06Z', name: 'PROD', engine: 'Claude', state: 'running', teaser: '', text: ''},
     {w: 'n', at: 'not a time', name: 'Lost', state: 'done'},
   ]};
   const rows = plain(C.liveChatModel(ticket(), 'human:lume', [], talk));
   const cards = rows.filter(r => r.w === 'n');
   assert.deepEqual(cards.map(r => r.name), ['Verify ADF slice', 'PROD']);
   assert.deepEqual(cards[0].tech, {task: 'abead45a', tool: 'toolu_01'});
-  assert.equal(cards[0].sub, 'abead45a', 'one card per task: keyed by the task');
+  assert.equal(cards[0].sub, 'toolu_01', 'one card per launch: keyed like its running card');
   assert.equal(cards[1].state, 'running');
-  assert.equal(cards[1].sub, '2026-11-19T14:10:06Z');
+  assert.equal(cards[1].sub, 'toolu_02');
   assert.ok(!rows.some(r => r.w === 'y' && /Verify ADF/.test(r.text || '')));
 });

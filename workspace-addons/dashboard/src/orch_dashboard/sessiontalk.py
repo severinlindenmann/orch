@@ -311,7 +311,13 @@ def talk(root: Path, tid: str) -> dict:
         else:
             turns.append(_answer(root, tid, it, steps, seen, safe))
     notices.running(cards, _launched(root, tid), safe)
-    turns += notices.finish(cards[-CARDS:])
+    first = turns[0].get("at") if turns else None
+    # a card from before the turns shown is left out with them, unless it still runs
+    turns += [
+        c
+        for c in notices.finish(cards[-CARDS:])
+        if c["state"] == "running" or not first or not c.get("at") or c["at"] >= first
+    ]
     out = {"available": True, "turns": turns, "more": h["cut"] or len(groups) > TURNS}
     if len(_CACHE) >= _CACHE_MAX:
         _CACHE.clear()

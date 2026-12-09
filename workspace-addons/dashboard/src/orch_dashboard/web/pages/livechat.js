@@ -225,7 +225,7 @@ function liveSubagentRow(x) {
   const tech = x.tech && typeof x.tech === 'object' ? Object.fromEntries(['task', 'tool', 'file', 'note'].filter(k => str(x.tech[k])).map(k => [k, x.tech[k]])) : null;
   return {w:'n', at:x.at, end:str(x.end), since:str(x.since), name:str(x.name), engine:str(x.engine), state:str(x.state),
     teaser:str(x.teaser), text:str(x.text), ...(tech && Object.keys(tech).length ? {tech} : {}),
-    sub:str(x.tech?.task) || str(x.tech?.tool) || str(x.since) || str(x.at)};
+    sub:str(x.key) || str(x.tech?.tool) || str(x.tech?.task) || str(x.at)};
 }
 // --- the page ---
 let liveViews = null;
@@ -667,7 +667,7 @@ function liveChatFill(box) {
     (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '') + (Array.isArray(c.evidence) ? c.evidence.length : 0)).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
   const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
-    r.old ? 'old' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
+    r.old ? 'old' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;

@@ -56,7 +56,7 @@ test('finished: name, engine chip, finish time and length, teaser, Show more ope
   assert.equal(more.getAttribute('aria-expanded'), 'true');
   assert.equal(more.textContent, 'Show less');
   assert.ok(c.cls('subagent-report').textContent.includes('**DEV** all confirmed'), 'no md renderer: the plain words');
-  assert.equal(c.cls('subagent-tech').textContent, 'Task: abead45a137a7875a · Tool call: toolu_01 · Report file: /tmp/x.output');
+  assert.deepEqual(c.cls('subagent-tech').children.map(n => n.textContent), ['Task: abead45a137a7875a', 'Tool call: toolu_01', 'Report file: /tmp/x.output']);
 });
 
 test('the open state stays when the card is drawn again for the same task', () => {
@@ -75,6 +75,7 @@ test('running: spinning icon, moving line, a live timer, no Show more without a 
   assert.ok(c.cls('subagent-line'), 'the thin moving line');
   assert.match(c.cls('subagent-clock').textContent, /^(2:5[89]|3:[0-5][0-9])$/);
   assert.equal(c.cls('subagent-clock').dataset.since, since);
+  assert.equal(c.cls('subagent-clock').attrs['aria-hidden'], 'true', 'the ticking timer is not read out in the chat log');
   assert.equal(intervals.length, 1, 'one timer for every running card');
   assert.equal(c.cls('subagent-more'), undefined);
 });

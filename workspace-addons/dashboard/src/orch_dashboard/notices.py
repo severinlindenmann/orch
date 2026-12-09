@@ -21,11 +21,13 @@ NAME = 80  # characters of a card's name
 TECH = 400  # characters of one technical detail
 
 _CLAUDE = "<task-notification>"
-_AGENT_NAME = re.compile(r'^\s*(?:Agent|Task|Subagent)\s+"(.+?)"', re.IGNORECASE)
+_AGENT_NAME = re.compile(
+    r'^\s*(?:Agent|Task|Subagent|Background command|Monitor event:?)\s+"(.+?)"', re.IGNORECASE
+)
+_EXIT = re.compile(r"\(exit code (-?\d+)\)", re.IGNORECASE)
 _LEAD = re.compile(r"^\s*(?:report|result|summary)\b[^\n]{0,200}:\s*$", re.IGNORECASE)
 _MD = re.compile(r"(\*\*|__|`|^#+\s*|^\s*[-*+]\s+|^\s*\d+\.\s+)", re.MULTILINE)
 _FAILED = ("fail", "error", "kill", "crash", "abort")
-_STOPPED = ("stop", "cancel", "interrupt")
 
 
 def _tag(text: str, name: str) -> str:
@@ -53,9 +55,7 @@ def state_of(status: str) -> str:
         return "running"
     if any(w in s for w in _FAILED):
         return "failed"
-    if any(w in s for w in _STOPPED):
-        return "stopped"
-    return "done"
+    return "stopped"  # a word orch does not know is never shown as finished
 
 
 def teaser(report: str, n: int = TEASER) -> str:
@@ -91,11 +91,15 @@ def claude(text: str) -> dict | None:
     )
     report = _result(text)
     state = state_of(_tag(text, "status"))
+    code = _EXIT.search(summary)
+    if state == "done" and code and code.group(1) != "0":
+        state = "failed"  # a background command that ended with an error code
+    report = report or _tag(text, "event")
     out = {
         "task": _short(task, TECH),
         "tool": _short(tool, TECH),
         "name": _short(name or "A helper", NAME),
-        "engine": "Claude",
+        "engine": "" if summary.lower().startswith(("background command", "monitor")) else "Claude",
         "state": state,
         "report": report,
         "file": _short(_tag(text, "output-file"), TECH),
@@ -152,11 +156,15 @@ def merge(cards: list[dict], fields: dict, at: str | None, safe) -> None:
     for c in cards:
         if keys & set(c.get("_keys", ())):
             first = c["at"] or at
-            c.update({k: v for k, v in new.items() if k != "at"})
+            # a newer notice with no report keeps the words the card has
+            c.update(
+                {k: v for k, v in new.items() if k != "at" and (v or k not in ("text", "teaser", "tech"))}
+            )
             c["at"] = first
             c["_keys"] = list(keys | set(c["_keys"]))
             return
     new["_keys"] = list(keys)
+    new["key"] = fields.get("tool") or fields.get("task")  # the running card of the launch has the same key
     cards.append(new)
 
 
@@ -182,6 +190,7 @@ def running(cards: list[dict], agents: dict, safe, now: float | None = None, max
                 "text": "",
                 "since": at,
                 "_keys": [tool],
+                "key": tool,
             }
         )
 

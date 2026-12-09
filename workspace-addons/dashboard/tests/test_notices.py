@@ -51,6 +51,7 @@ def test_teaser_is_plain_words_without_the_saved_to_line_or_markdown():
         ("killed", "failed"),
         ("stopped", "stopped"),
         ("running", "running"),
+        ("timed_out", "stopped"),
         ("", "done"),
     ],
 )
@@ -207,3 +208,32 @@ def test_talk_shows_the_notice_as_a_card_at_its_launch_not_as_you(tmp_path, monk
     run = [c for c in cards if c["state"] == "running"]
     assert [c["name"] for c in run] == ["Verify ADF slice (PROD)"]
     assert "_keys" not in done
+
+
+def test_background_command_notice_has_a_clean_name_no_engine_and_fails_on_an_error_code():
+    ok = notices.parse(
+        "<task-notification><task-id>b1</task-id><tool-use-id>toolu_9</tool-use-id><status>completed</status>"
+        '<summary>Background command "Run the tests" completed (exit code 0)</summary></task-notification>'
+    )
+    assert ok["name"] == "Run the tests" and ok["engine"] == "" and ok["state"] == "done"
+    bad = notices.parse(
+        "<task-notification><task-id>b2</task-id><status>completed</status>"
+        '<summary>Background command "Run the tests" completed (exit code 1)</summary></task-notification>'
+    )
+    assert bad["state"] == "failed"
+
+
+def test_running_and_finished_card_of_one_launch_share_the_key_and_an_empty_report_keeps_the_words():
+    run = []
+    notices.running(
+        run,
+        {"toolu_0155P4MX9PiEipTD9KBi4Y55": {"what": "x", "since": 1_765_276_000.0}},
+        _same,
+        now=1_765_276_100.0,
+    )
+    done = []
+    notices.merge(done, notices.parse(NOTICE), "2026-12-09T10:38:00Z", _same)
+    assert notices.finish(run)[0]["key"] == notices.finish(done)[0]["key"] == "toolu_0155P4MX9PiEipTD9KBi4Y55"
+    empty = notices.parse(NOTICE.replace(notices.parse(NOTICE)["report"], ""))
+    notices.merge(done, empty, "2026-12-09T10:50:00Z", _same)
+    assert "CONFIRMED" in notices.finish(done)[0]["text"]

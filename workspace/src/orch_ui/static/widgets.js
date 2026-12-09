@@ -1065,11 +1065,11 @@ UI.doorSetup=o=>{o=o||{};const [g,inner]=shell(o.title||'Set up your sign-in',o.
 const SUB_WORD={running:'Running',done:'Finished',failed:'Stopped with an error',stopped:'Stopped'};
 const SUB_ICON={running:'working',done:'done',failed:'needs',stopped:'todo'};
 const SUB_TECH=[['task','Task'],['tool','Tool call'],['file','Report file'],['note','Note']];
-const subSeen=new Map(),subOpen=new Set();let subTimer=0;
+const subSeen=new Map(),subOpen=new Set();let subTimer=0,subIdle=0;
 const subSec=at=>{const t=Date.parse(at||'');return Number.isFinite(t)?t:NaN};
 UI.subagentClock=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return h?h+':'+String(m).padStart(2,'0')+':'+x:m+':'+x};
 UI.subagentLong=s=>{const m=Math.max(0,Math.round(s/60));return m<1?'under a minute':m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'')};
-const subTick=()=>{const live=document.querySelectorAll('.subagent [data-since]');if(!live.length){clearInterval(subTimer);subTimer=0;return}
+const subTick=()=>{const live=document.querySelectorAll('.subagent [data-since]');if(!live.length){if(++subIdle>10){clearInterval(subTimer);subTimer=0;subIdle=0}return}subIdle=0;
  live.forEach(n=>{const t=subSec(n.dataset.since);if(Number.isFinite(t))n.textContent=UI.subagentClock((Date.now()-t)/1000)})};
 UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done',key=o.key||'';
  const card=el('article','subagent');card.dataset.state=state;if(key)card.dataset.key=key;
@@ -1079,7 +1079,7 @@ UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done'
  const sub=el('div','subagent-sub meta');sub.append(document.createTextNode(SUB_WORD[state]));
  const fmt=typeof o.time==='function'?o.time:(x=>x||'');
  if(state==='running'){const since=c.since||c.at,t=subSec(since);if(Number.isFinite(t)){sub.append(document.createTextNode(' · '));
-  const clock=el('span','subagent-clock',UI.subagentClock((Date.now()-t)/1000));clock.dataset.since=since;sub.append(clock);
+  const clock=el('span','subagent-clock',UI.subagentClock((Date.now()-t)/1000));clock.dataset.since=since;clock.setAttribute('aria-hidden','true');sub.append(clock);
   if(!subTimer&&typeof setInterval==='function')subTimer=setInterval(subTick,1000)}}
  else{const end=c.end||c.at;if(fmt(end))sub.append(document.createTextNode(' · '+fmt(end)));
   const a=subSec(c.at),b=subSec(c.end);if(state==='done'&&Number.isFinite(a)&&Number.isFinite(b)&&b>a)sub.append(document.createTextNode(' · '+UI.subagentLong((b-a)/1000)))}
@@ -1098,7 +1098,7 @@ UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done'
   if(typeof o.onAsk==='function'){const ask=el('button','btn xs','Ask a follow-up');ask.type='button';ask.addEventListener('click',()=>o.onAsk(c));foot.append(ask)}
   if(foot.childNodes.length)body.append(foot);
   const tech=SUB_TECH.filter(([k])=>c.tech&&c.tech[k]).map(([k,w])=>w+': '+c.tech[k]);
-  if(tech.length)body.append(el('p','subagent-tech meta',tech.join(' · ')));
+  if(tech.length){const p=el('p','subagent-tech meta');tech.forEach(t=>p.append(el('span','',t)));body.append(p)}
   card.append(body);set(!!(key&&subOpen.has(key)))}
  if(key){const was=subSeen.get(key);if(was==='running'&&state!=='running')card.classList.add('subagent-just');subSeen.set(key,state);if(subSeen.size>200)subSeen.delete(subSeen.keys().next().value)}
  return card};
