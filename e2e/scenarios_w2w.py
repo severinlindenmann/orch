@@ -310,12 +310,16 @@ def flow_ctx(e):
     e.orchj(M, "relay", "send", i[F], f"CTX please ship the scanner fix ({key}) in your next release.", "--ticket",
             t["id"], by="agent:e2e")
     n.tick(F)
-    _work_on_it(n, F)
-    n.tick(F)
+    # alone it is a new request with a card; after other flows it can land on a ticket that already talks to
+    # Management (no card): the line must be kept and told either way
+    if any(q.get("kind") == "relay:request" and q.get("answer") is None
+           for x in n.tickets(F) for q in x.get("questions") or []):
+        _work_on_it(n, F)
+        n.tick(F)
     got = [x for x in n.tickets(F) if any((ln or {}).get("key") == key for ln in
            (((x.get("ext") or {}).get("relay") or {}).get("peer_lines") or {}).values())]
     check(len(got) == 1, f"Fernscout kept no copy of {key}: {[x['title'] for x in n.tickets(F)]}")
-    line = next(iter(got[0]["ext"]["relay"]["peer_lines"].values()))
+    line = next(ln for ln in got[0]["ext"]["relay"]["peer_lines"].values() if ln.get("key") == key)
     check(line.get("summary") == "Fixed the empty-photo case; release 80 carries it." and "scanner" in line["title"],
           f"the copy is not Management's line: {line}")
     prompts = [ln for ln in n.log(F, "prompt") if "CTX please ship" in ln]
