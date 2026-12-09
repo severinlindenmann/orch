@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/addons/monitor/rule.schema.json",
+  "title": "orch Monitor rule v1 (one file per rule: .orch/addons/monitor/rules/<id>.json)",
+  "description": "What to watch, when it counts, what then, who to tell. One model for every target (computer, disk, folder group, program group, service). Monitor checks more than the schema can (a pattern must compile, an action must fit the target kind, a helper's rule can not hold starts); those refusals come back in plain words. Unknown fields are kept.",
+  "type": "object",
+  "required": ["id", "title", "watch", "when", "then"],
+  "properties": {
+    "schema": { "const": "orch.monitor.rule/1" },
+    "id": { "type": "string", "pattern": "^(r_[a-z0-9]{6,16}|b-[a-z0-9-]{2,40})$", "description": "r_... for added rules, b-... for built-in rules." },
+    "title": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^<>\\u0000-\\u001f]*$" },
+    "computer": { "type": "string", "pattern": "^(this|others|[a-z][a-z0-9-]{0,39})$", "description": "this (default), others (every computer added with orch monitor computer add) or the name of one. On other computers a rule watches the computer or its disks and does tell or suggest (ORCH-3578)." },
+    "watch": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "computer": { "const": "this" },
+        "disk": { "type": "string", "pattern": "^(orch|main|external|\\*|[a-z0-9-]{1,48})$" },
+        "folders": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$", "description": "A catalogue entry (orch monitor clean --list)." },
+        "programs": { "type": "string", "minLength": 1, "maxLength": 200, "description": "A regular expression matched against the program name and command line (never stored)." },
+        "started_by": { "enum": ["orch", "anyone"], "description": "orch (default): only programs with a launch record of a helper run. anyone: only with wide = true, set by a person." },
+        "ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "Only programs this ticket's helper started." },
+        "service": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" }
+      }
+    },
+    "when": {
+      "type": "object",
+      "required": ["metric"],
+      "properties": {
+        "metric": { "enum": ["cpu_pct", "memory_pct", "load_per_core", "helpers", "swap_gb", "free_gb", "free_pct", "days_to_full", "size_gb", "count", "can_go_gb", "memory_gb", "oldest_min", "leftover", "down"] },
+        "over": { "type": "number", "minimum": 0 },
+        "under": { "type": "number", "minimum": 0 },
+        "for": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 604800 }, { "type": "string", "pattern": "^[0-9]{1,5}[smhd]$" }], "description": "How long the threshold must hold (seconds, or 30s / 10m / 2h / 1d)." },
+        "clear": { "type": "number", "description": "Back to normal only on the safe side of this level (hysteresis). Default: the threshold." },
+        "trend": { "enum": ["rising", "falling"] }
+      },
+      "oneOf": [{ "required": ["over"] }, { "required": ["under"] }]
+    },
+    "then": {
+      "type": "object",
+      "required": ["do"],
+      "properties": {
+        "do": { "enum": ["tell", "suggest", "hold_starts", "stop", "clean"] },
+        "pick": { "enum": ["all", "oldest", "newest", "biggest"] },
+        "keep": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "entry": { "type": "string", "description": "With clean: a catalogue entry, never a path." }
+      }
+    },
+    "tell": { "type": "string", "pattern": "^(starter|home|t_[a-z0-9]{6,16})$" },
+    "limits": { "type": "object", "properties": { "per_hour": { "type": "integer", "minimum": 1, "maximum": 3 } } },
+    "state": { "enum": ["trying", "on", "off"], "description": "A stop or clean rule starts as trying (a try run: it only records what it would do)." },
+    "made_by": { "type": "string" },
+    "allowed_by": { "type": "string", "description": "Who turned a stop/clean rule on, and when. Written only by `orch monitor rule on`." },
+    "allowed_hash": { "type": "string", "description": "Hash of watch/when/then/computer/wide at that moment; a later edit puts the rule back to trying." },
+    "wide": { "type": "boolean", "description": "A person allowed this one rule to stop programs helpers did not start." },
+    "ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "The ticket the rule belongs to." },
+    "ends": { "type": "string", "pattern": "^(ticket_done|never|[0-9]{4}-[0-9]{2}-[0-9]{2}.*)$" },
+    "created_at": { "type": "string" },
+    "builtin": { "type": "boolean" },
+    "note": { "type": "string" }
+  }
+}

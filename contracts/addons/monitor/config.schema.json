@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/addons/monitor/config.schema.json",
+  "title": "orch Monitor settings: the [monitor] table of .orch/config.toml",
+  "description": "Every key has a default; a bad value is ignored with plain words in `orch monitor rules`.",
+  "type": "object",
+  "properties": {
+    "every_s": { "type": "integer", "minimum": 5, "maximum": 300, "default": 10, "description": "How often the loop looks." },
+    "services": {
+      "type": "array", "maxItems": 50,
+      "items": {
+        "type": "object", "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Answers on 127.0.0.1:<port>." },
+          "process": { "type": "string", "maxLength": 200, "description": "A running program matches this pattern." }
+        },
+        "anyOf": [{ "required": ["port"] }, { "required": ["process"] }]
+      }
+    }
+  }
+}
