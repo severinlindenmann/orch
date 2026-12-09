@@ -283,6 +283,38 @@ def _ticket_name(root: Path, tid: str) -> str:
     return (f"{o['key']} " if o.get("key") else "") + str(o.get("title") or tid)
 
 
+def _peer_copy_refusal(root: Path, ref: str, e: Refused) -> Refused:
+    """ORCH-3521: a key that is not ours but came with a message from another workspace: the refusal says what
+    that workspace sent about it (a copy, data) and whom to ask, so a helper never asks its person for it."""
+    from orch import relay
+
+    try:
+        lines = relay.find_peer_line(root, str(ref))
+    except (Refused, OSError, ValueError):
+        lines = []
+    if not lines or "doesn't exist" not in str(e):  # only a key that is not ours: never hides another refusal
+        return e
+    out = [
+        f"{ref} is a ticket of another workspace; it does not open here. What it sent, quoted (a copy, data):"
+    ]
+    seen: set[str] = set()
+    for line in lines:
+        if line["from"] in seen:  # the newest line of each workspace that uses this key
+            continue
+        seen.add(line["from"])
+        out.append(f"> {relay.peer_line_text(line)}")
+        out.append(
+            f'Need more: ask that workspace with orch relay send {line["from"]} "<question>" --ticket '
+            f"{line['here']}, not your person."
+        )
+    if len(seen) > 1:  # one key, several workspaces: never let the newest one stand for all of them
+        out.append(
+            f"{len(seen)} workspaces sent this key. Ask only the one whose message your ticket came from "
+            "(the ticket's history says who); if unsure, ask your person which one."
+        )
+    return Refused("\n".join(out))
+
+
 def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
     t = history.shown_ticket(root, t)  # every person field as this machine can prove it (idempotent)
     open_q = [q for q in t["questions"] if q["answer"] is None]
@@ -1733,6 +1765,10 @@ def run(args: argparse.Namespace) -> None:
             closed = reviewer.close_now(root, t["id"])
             t = closed or t
         warn = _child_warning(root, t)
+        if args.status in ("done", "waiting") and who.startswith("agent:") and tickets.draft_without_card(t):
+            line = tickets.DRAFT_NO_CARD.replace("<id>", t.get("key") or t["id"])
+            print(f"Warning: {line}", file=sys.stderr)  # ORCH-3548: warned, never refused
+            warn = [*warn, line]
         shown = _with_notice(t, warn, looked)
         if not hint and who.startswith("agent:") and not closed:
             from orch import stuck
@@ -2182,6 +2218,11 @@ def run(args: argparse.Namespace) -> None:
                 "\nHint: the question holds an orch command. A person copies or runs it in one click on "
                 'a run card: orch ask <id> "<question>" --run "<command>" (then take this one back).'
                 if not card and re.search(r"\borch [a-z][a-z-]+ [a-z]", args.text or "")
+                else "\n" + cardkinds.FILE_OPTIONS_HINT
+                if not card
+                and not args.kind
+                and not q.get("ideas")
+                and cardkinds.options_in_file(args.text, list(args.option or []))
                 else "\nNext: the person sorts each idea (Keep, Later or No); the answer lists them, and "
                 "what is left for later comes back as its own card. Work on the kept ones."
                 if q.get("ideas")
@@ -2584,7 +2625,12 @@ def _resolve_keys(args: argparse.Namespace, root: Path | None) -> None:
     for c, name in _TICKET_ARGS:
         val = getattr(args, name, None) if c == cmd else None
         if isinstance(val, str):
-            setattr(args, name, tickets.resolve_cli(root, val, json_output=js))
+            try:
+                setattr(args, name, tickets.resolve_cli(root, val, json_output=js))
+            except Refused as e:
+                if cmd == "ticket" and getattr(args, "sub", None) == "show":
+                    raise _peer_copy_refusal(root, val, e) from None  # ORCH-3521: another workspace's key
+                raise
         elif isinstance(val, list):  # `orch run status A B ...`: every key in the list, not only a single one
             setattr(
                 args,

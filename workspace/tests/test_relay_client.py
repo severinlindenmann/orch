@@ -3085,13 +3085,14 @@ def test_dry_run_sends_nothing_and_prints_the_body(proj, run, rel, new_ticket):
     rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Reports"}]
     connect(run, rel)
     tid = new_ticket()
+    tl = _ticket_line(run, tid)
     before = _dry_state(proj)
     posted = len(rel.sent)
     cases = [
         (
             ("relay", "send", "reports", "Field X renamed", "--ticket", tid),
             "text",
-            {"text": "Field X renamed", "via": "dashboard"},
+            {"text": "Field X renamed", "ticket_line": tl, "via": "dashboard"},
         ),
         (
             (
@@ -3107,7 +3108,7 @@ def test_dry_run_sends_nothing_and_prints_the_body(proj, run, rel, new_ticket):
                 tid,
             ),
             "delegate",
-            {"title": "Use event_time", "text": "why", "checklist": ["Change query"]},
+            {"title": "Use event_time", "text": "why", "checklist": ["Change query"], "ticket_line": tl},
         ),
         (
             ("relay", "start", "reports", "weekly-report", "go", "--ticket", tid),
@@ -3126,7 +3127,18 @@ def test_dry_run_sends_nothing_and_prints_the_body(proj, run, rel, new_ticket):
     assert _dry_state(proj) == before
     # a real send afterwards still works and is what the preview showed
     run(*cases[0][0])
-    assert rel.sent[-1]["body"] == {"text": "Field X renamed", "via": "dashboard"}
+    assert rel.sent[-1]["body"] == {"text": "Field X renamed", "ticket_line": tl, "via": "dashboard"}
+    code, out, _ = run(*cases[0][0], "--dry-run")
+    assert "ticket line:" in out and f"  title: {tl['title']}" in out
+
+
+def _ticket_line(run, tid):
+    """ORCH-3521: the short line a send for this ticket carries (title, status, key; summary when set)."""
+    t = json.loads(run("ticket", "show", tid, "--json")[1])
+    line = {"title": t["title"], "status": t["status"]}
+    if t.get("key"):
+        line["key"] = t["key"]
+    return line
 
 
 def test_a_real_send_says_what_left_without_asking(proj, run, rel, new_ticket):
@@ -3137,13 +3149,13 @@ def test_a_real_send_says_what_left_without_asking(proj, run, rel, new_ticket):
     tid = new_ticket("Rename the field")
     run("check", "add", tid, "Never shared")
     code, out, _ = run("relay", "send", "reports", "Field X renamed", "--ticket", tid)
-    assert code == 0 and "What left this machine: the text (15 characters), a link to ticket" in out
-    assert "not its content" in out and "add --dry-run" in out
+    assert code == 0 and "What left this machine: the text (15 characters), ticket " in out
+    assert "title, status and one summary line" in out and "add --dry-run" in out
     argv = ("relay", "delegate", "reports", "Use event_time", "--text", "why", "--check", "Change query")
     code, out, _ = run(*argv, "--ticket", tid)
     line = next(x for x in out.splitlines() if x.startswith("What left this machine:"))
     assert '"Use event_time"' in line and "its details (3 characters)" in line and "1 checklist item," in line
-    assert "not its content" in line and "Never shared" not in out and "whole ticket" not in line
+    assert "one summary line" in line and "Never shared" not in out and "whole ticket" not in line
     code, out, _ = run(*argv, "--ticket", tid, "--full")
     assert code == 0 and "the whole ticket" in out and "(--full)" in out
     (proj / "rows.csv").write_bytes(b"a,b\n1,2\n")

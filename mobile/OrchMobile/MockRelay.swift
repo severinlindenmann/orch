@@ -26,6 +26,9 @@ actor MockRelay: RelayAPI {
     func queueUploadFailures(_ s: [Int]) { uploadFailures = s }
     func queueSendFailures(_ s: [Int]) { sendFailures = s }
     private(set) var uploadCalls = 0
+    /// Test hook (ORCH-3540): while on, every upload hangs like a big video on a slow network (at most 10 s).
+    private var holdingUploads = false
+    func holdUploads(_ on: Bool) { holdingUploads = on }
     /// Every answer request that reached the relay, duplicates included (ORCH-2126: a retry carries the original id and body).
     private(set) var answerRequests: [AnswerRequest] = []
     /// Test hooks (ORCH-2126): `holdAnswers` stores an answer, then keeps its reply back until `releaseAnswers`;
@@ -799,6 +802,7 @@ actor MockRelay: RelayAPI {
         for a in r.attachments ?? [] where uploads[a.blobId]?.count != a.size { throw Self.invalid("Size does not match the upload.") }
         requests.append(r)
         let to = r.to
+        if let mv = r.move { return mockMove(mv, r, to: to) }
         sent.append((to, r.text ?? ""))
         counter += 1
         let id = String(format: "m_ph0nesend%06d", counter)
@@ -815,6 +819,14 @@ actor MockRelay: RelayAPI {
         let label = String((r.text ?? (r.voice?.transcript ?? "Message")).prefix(40)).trimmingCharacters(in: .whitespaces)
         // Test hook: a General text that begins with "Start " makes the workspace open a topic (the ack names the ticket; mockup "PIL-15 started").
         let startsTopic = r.general == true && (r.text ?? "").hasPrefix("Start ")
+        // Test hook (ORCH-3430): a General text that begins with "Sort " gets a "Sorted for you" line (on PIL-12, Move
+        // offers PIL-14); one that begins with "Unsure " gets the Where does this go? card.
+        if r.general == true, let t = r.text, t.hasPrefix("Sort ") || t.hasPrefix("Unsure ") {
+            let line = t.hasPrefix("Sort ")
+                ? SortedLine(where: Self.mockQuarterly, why: "you named it", bestGuess: false, options: [Self.mockWebsite])
+                : SortedLine(where: SortedPlace(kind: "chat"), why: "orch is not sure", bestGuess: false, unsure: true, options: [Self.mockQuarterly, Self.mockWebsite])
+            sortedNote(line, about: id, from: to)
+        }
         if r.general == true {
             generalReceipts.append(PhoneMessage(message: TextMessage(id: String(format: "m_gen4ck%010d", counter), from: to, to: "ph_iphone0001", type: "text", createdAt: at,
                                                                      ticket: startsTopic ? newTicket : nil,
@@ -843,6 +855,38 @@ actor MockRelay: RelayAPI {
         }
         return SendReceipt(id: id, clientId: r.clientId)
     }
+    static let mockQuarterly = SortedPlace(kind: "ticket", ticket: "t_7k3f9q", key: "PIL-12", title: "Quarterly numbers")
+    static let mockWebsite = SortedPlace(kind: "ticket", ticket: "t_9m2x4b", key: "PIL-14", title: "Website launch")
+    /// The workspace's quiet General note with its line about one of this phone's texts (relay-api.md "Sorted for you").
+    private func sortedNote(_ line: SortedLine, about textId: String, from ws: String) {
+        counter += 1
+        var body = TextBody(text: line.where.isTicket ? "Added to \(line.where.key ?? "")" : "In Chat", update: TextUpdate(kind: "note"), general: true)
+        body.sorted = line; body.isSorting = true
+        generalReceipts.append(PhoneMessage(message: TextMessage(id: String(format: "m_s0rted%010d", counter), from: ws, to: "ph_iphone0001", type: "text",
+                                                                 createdAt: Self.now(), ticket: nil, body: body, replyTo: textId),
+                                            workspaceName: names[ws] ?? ws))
+    }
+    /// A Move of one of this phone's texts: stored like the relay does (a silent text), and the workspace answers with the
+    /// new line at once. Only this phone's own texts to that workspace (else 404, like the relay).
+    private func mockMove(_ mv: ItemMove, _ r: SendRequest, to: String) -> SendReceipt {
+        counter += 1
+        let id = String(format: "m_ph0nem0ve%06d", counter)
+        clientIds[r.clientId] = id
+        var body = TextBody(clientId: r.clientId, general: true)
+        body.move = mv; body.isSorting = true
+        sentMessages.append(PhoneMessage(message: TextMessage(id: id, from: "ph_iphone0001", to: to, type: "text", createdAt: Self.now(), ticket: nil, body: body, replyTo: nil),
+                                         workspaceName: names[to] ?? to, deliveredAt: Self.now(), clientId: r.clientId))
+        let line: SortedLine
+        switch mv.to {
+        case "chat": line = SortedLine(where: SortedPlace(kind: "chat"), why: "kept in Chat by you", bestGuess: false)
+        case "new": line = SortedLine(where: SortedPlace(kind: "ticket", ticket: "t_mocknew01", key: "PIL-30", title: "New ticket"), why: "made a new ticket", bestGuess: false)
+        default:
+            let p = [Self.mockQuarterly, Self.mockWebsite].first { $0.ticket == mv.to } ?? SortedPlace(kind: "ticket", ticket: mv.to, title: "A ticket")
+            line = SortedLine(where: p, why: "moved by you", bestGuess: false)
+        }
+        sortedNote(line, about: mv.item, from: to)
+        return SendReceipt(id: id, clientId: r.clientId)
+    }
     private func deliver(id: String) {
         guard let i = sentMessages.firstIndex(where: { $0.id == id }) else { return }
         sentMessages[i].deliveredAt = Self.now()
@@ -856,6 +900,8 @@ actor MockRelay: RelayAPI {
     func uploadBlob(file: URL, contentType: String) async throws -> BlobUpload {
         try await check()
         uploadCalls += 1
+        var held = 0
+        while holdingUploads && held < 1000 { try? await Task.sleep(for: .milliseconds(10)); held += 1 }
         if !uploadFailures.isEmpty { let s = uploadFailures.removeFirst(); throw RelayError.api(status: s, code: "error", message: "Try again later.") }
         let d = try Data(contentsOf: file)
         guard !d.isEmpty else { throw Self.invalid("Empty upload.") }

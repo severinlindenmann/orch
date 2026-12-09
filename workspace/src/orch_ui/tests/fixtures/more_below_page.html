@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
+<title>More below on the page · orch master fixture</title>
+<!-- ORCH-3527: the real master scripts and styles, nothing page-local. Used by tests/more_below_page.cjs. The Review page
+     in the shell: a choice card whose action row (Later, Comment, None of these, Pick one; they fill the row, so one is always in its middle) sits at the foot of the window,
+     where the page's More below pill goes, and a second card below so the page goes on. The test moves the action row
+     with the spacer's height; the Live bar is fixed under the page. -->
+<link rel="stylesheet" href="../../static/tokens.css"><link rel="stylesheet" href="../../static/components.css"><link rel="stylesheet" href="../../static/motion.css"><link rel="stylesheet" href="../../static/widgets.css"><link rel="stylesheet" href="../../static/interaction.css">
+<script src="../../static/icons.js"></script><script src="../../static/motion.js"></script><script src="../../static/overlay.js"></script><script src="../../static/components.js"></script>
+</head><body class="has-shell">
+<div class="shell">
+  <nav class="sidebar" aria-label="Side menu"><a href="#home">Home</a></nav>
+  <div class="shell-body">
+    <header class="topbar"><span class="meta breadcrumb">Review</span></header>
+    <main class="page" id="main">
+      <h1>Review</h1>
+      <section class="card pad stack" aria-labelledby="q-h">
+        <h2 id="q-h">Look der Angebotsseite</h2>
+        <p>Welcher Look für die Angebotsseite?</p>
+        <div id="spacer" aria-hidden="true" style="height:400px"></div>
+        <p class="meta">If you pick one: Der Helfer baut den gewählten Look</p>
+        <div class="row" id="actions"><button type="button" class="btn ghost grow" id="later">Later</button><button type="button" class="btn outline grow" id="comment">Comment</button><button type="button" class="btn outline grow" id="none">None of these</button><button type="button" class="btn primary grow" id="pick">Pick one</button></div>
+      </section>
+      <section class="card pad stack" aria-labelledby="q2-h" style="min-height:1200px">
+        <h2 id="q2-h">Look at the result</h2>
+        <p>Close it if it is right, or press Keep open.</p>
+      </section>
+    </main>
+  </div>
+</div>
+<div class="lbar" id="live-bar" data-toast-clear><strong>Live</strong></div>
+<script>window.UI.moreBelow(null, {page: true, within: document.querySelector('.shell-body')});</script>
+</body></html>

@@ -284,6 +284,11 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    A `delegate` may carry `body.ticket_card` (`orch relay delegate --ticket <id> --full`, opt-in per send; message.schema.json
    `ticket_card`, at most 4096 bytes). The receiver cleans each text field, caps it and keeps it only in `ext.relay.shared_card`
    with one history line "Shared the whole ticket". It is data: the copy's title and checklist still come from `title` and `checklist`.
+   ORCH-3521: every `text` or `delegate` to another workspace sent with `--ticket` carries `body.ticket_line` (key, title,
+   status, one summary line; message.schema.json `ticket_line`), never to a phone or General, left out when it looks like a
+   secret. The receiver cleans and caps each field and keeps the newest line per sender ticket (by `created_at`) in the
+   receiving ticket's `ext.relay.peer_lines["<sender ws>/<their ticket id>"]` (at most 20). Its helper is told what the ticket
+   is about and to ask that workspace, not its person; `orch ticket show <their key>` refuses with that copy.
 4. `start` with key K runs the ticket whose `ext.relay.start_key` is K **and** `ext.relay.from` is the sender, while it is open/active/waiting; if there is none, a new ticket is made with that key.
 5. `answer` → written into the ticket's question (`via: relay` or `phone`); `refresh-hint` → the workspace runs the refresh by itself (inbox pull and Relay tab); `orch relay refresh` still works by hand.
 

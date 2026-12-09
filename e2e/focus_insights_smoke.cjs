@@ -123,6 +123,8 @@ async function screens() {
   if (await run([path.join(__dirname, 'look_picker_chips.cjs')]) !== 0) return false;
   at('Toast room (ORCH-2485): an error toast that stays hides no control of the page, at 1440 and 390');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/toast_room.cjs')]) !== 0) return false;
+  at('More below on the page (ORCH-3527): the pill never lies on a Review card action, at 1280, 1440, 1920 and 390');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/more_below_page.cjs')]) !== 0) return false;
   at('Split card head (ORCH-3092): the title breaks no word beside wide controls, at 320, 390, 617, 1280 and 1920');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/card_head_split.cjs')]) !== 0) return false;
   at('Add-on menu icons (ORCH-2463): every allowed icon name draws');

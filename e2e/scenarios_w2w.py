@@ -295,6 +295,42 @@ def flow_b(e):
     return "allowed once, worked, summary and file back on Management's ticket, its helper went on; later message with no person"
 
 
+@scenario("MSG-CTX", local_only=True)
+def flow_ctx(e):
+    """ORCH-3521 (owner 9 Dec: "short line always"): Management writes Fernscout about one of its tickets. The
+    ticket's short line (key, title, status, summary) goes with the text; Fernscout keeps it as a copy, its
+    helper is told what the ticket is about and whom to ask, and `orch ticket show <Management's key>` there
+    prints that copy instead of a bare "not found", so nobody asks Fernscout's person how to open it."""
+    n = net(e)
+    i = n.ids
+    t = e.orchj(M, "ticket", "new", "CTX: stop the scanner inventing plants")
+    e.orch(M, "ticket", "summary", t["id"], "Fixed the empty-photo case; release 80 carries it.", by="agent:e2e")
+    key = n.ticket(M, t["id"]).get("key")
+    check(bool(key), "Management's ticket has no key")
+    e.orchj(M, "relay", "send", i[F], f"CTX please ship the scanner fix ({key}) in your next release.", "--ticket",
+            t["id"], by="agent:e2e")
+    n.tick(F)
+    # alone it is a new request with a card; after other flows it can land on a ticket that already talks to
+    # Management (no card): the line must be kept and told either way
+    if any(q.get("kind") == "relay:request" and q.get("answer") is None
+           for x in n.tickets(F) for q in x.get("questions") or []):
+        _work_on_it(n, F)
+        n.tick(F)
+    got = [x for x in n.tickets(F) if any((ln or {}).get("key") == key for ln in
+           (((x.get("ext") or {}).get("relay") or {}).get("peer_lines") or {}).values())]
+    check(len(got) == 1, f"Fernscout kept no copy of {key}: {[x['title'] for x in n.tickets(F)]}")
+    line = next(ln for ln in got[0]["ext"]["relay"]["peer_lines"].values() if ln.get("key") == key)
+    check(line.get("summary") == "Fixed the empty-photo case; release 80 carries it." and "scanner" in line["title"],
+          f"the copy is not Management's line: {line}")
+    prompts = [ln for ln in n.log(F, "prompt") if "CTX please ship" in ln]
+    check(prompts and any("What they sent about their ticket" in p and "not your person" in p for p in prompts),
+          "Fernscout's helper was not told what the ticket is about and whom to ask")
+    rc, out, err = e.orch(F, "ticket", "show", key, ok=False)
+    check(rc == 2 and "ticket of another workspace" in out + err and "scanner" in out + err,
+          f"ticket show {key} in Fernscout did not print the copy: {(out + err)[-200:]}")
+    return f"{key}'s short line went with the text; Fernscout kept the copy, told its helper whom to ask, ticket show prints it"
+
+
 @scenario("MSG-C", local_only=True)
 def flow_c(e):
     """C. A NEW ticket in the other workspace. Not allowed by the admin: one clear line, nothing sent. Allowed by

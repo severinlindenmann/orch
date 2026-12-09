@@ -25,6 +25,16 @@ enum ConversationRules {
     /// the end (ORCH-2672).
     static func leftEnd(_ distance: CGFloat) -> Bool { distance > 96 }
 
+    /// How the list follows a new last message. At the end it only jumps, never glides: the list already holds its end
+    /// (`defaultScrollAnchor(.bottom)`), and an animated scroll there could chase the end without stopping while the
+    /// lazy rows took their real heights, so the app never went idle (ORCH-3544: the person's Add text under the Add
+    /// sheet, ci run 48232305784). Away from the end only the person's own message glides down to the end.
+    enum FollowEnd: Equatable { case jump, glide }
+    static func followEnd(atBottom: Bool, lastIsMine: Bool) -> FollowEnd? {
+        if atBottom { return .jump }
+        return lastIsMine ? .glide : nil
+    }
+
     static func showsWriteOwn(_ q: Question) -> Bool {
         !q.isMakeTicket && !q.isAllow && !q.message.body.options.isEmpty
     }
@@ -586,7 +596,11 @@ struct ConversationView: View {
                     if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) { atBottom = false }
                 }
                 .onChange(of: items.last?.rowID) { _, _ in
-                    if atBottom || items.last?.side == .me { scroll(proxy, to: "conversation-bottom", anchor: .bottom) }
+                    switch ConversationRules.followEnd(atBottom: atBottom, lastIsMine: items.last?.side == .me) {
+                    case .jump: proxy.scrollTo("conversation-bottom", anchor: .bottom)
+                    case .glide: scroll(proxy, to: "conversation-bottom", anchor: .bottom)
+                    case nil: break
+                    }
                     rememberRead(bottomSeen: atBottom)   // while scrolled up, new messages stay unread
                 }
                 .onChange(of: model.focusedQuestion) { _, focus in focusQuestion(focus, proxy: proxy) }
@@ -646,7 +660,18 @@ struct ConversationView: View {
         }.buttonStyle(PressStyle()).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel("\(chip.label). Open topic").accessibilityIdentifier("started-chip-\(chip.ticket)")
     }
+    /// The bubble, and under this phone's own General text where it went (ORCH-3430, "Sorted for you").
     @ViewBuilder private func row(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
+        if item.side == .me, isGeneral, let sorted = item.sorted {
+            VStack(alignment: .trailing, spacing: 2) {
+                bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+                SortedUnder(item: item, sorted: sorted, workspace: resolved.workspace, readOnly: historyDay != nil)
+            }
+        } else {
+            bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+        }
+    }
+    @ViewBuilder private func bubbleRow(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
         let retry: () -> Void = { Task { await model.retrySend(item.clientId ?? "") } }
         let discard: () -> Void = { model.discardSend(item.clientId ?? "") }
         let replyHere: () -> Void = { reply = ReplyPreview(messageId: item.id, title: "Answering \(workspaceName)", quote: item.preview) }
