@@ -6,6 +6,7 @@ import base64
 import binascii
 import contextlib
 import contextvars
+import copy
 import hashlib
 import hmac
 import json
@@ -816,7 +817,7 @@ def _message(
     """Save the exact bytes first, then post. When the relay can't be reached the file stays in
     .orch/outbox/ and the result carries sent=False: the next orch relay command sends the same bytes."""
     msg = _build_message(root, to, type_, body, ticket, reply_to, mid, created_at)
-    scan_outgoing(root, body)  # before the outbox: a secret is never even kept on disk for a retry
+    _scan_to(root, body, to)  # before the outbox: a secret is never even kept on disk for a retry
     scan_outgoing(root, {k: v for k, v in msg.items() if k != "body"})  # envelope fields too (#915)
     if _DRY_RUN.get():
         return {**msg, "dry_run": True}
@@ -824,7 +825,7 @@ def _message(
 
     out = onesend.wire(root, msg)  # §12.8: for the person's devices, once as orch.msg/2 to `person`
     if out is not msg:
-        scan_outgoing(root, out)
+        _scan_to(root, out, to)
         sealed = onesend.signed(root, out)
     else:
         sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
@@ -834,7 +835,7 @@ def _message(
     path = _write_outbox(root, msg["id"], raw)
     from orch import relay_view
 
-    relay_view.record_sent(root, msg)
+    relay_view.record_sent(root, cut_links(root, msg))  # the sent log never keeps a link's key or token
     if any(x["id"] != msg["id"] for x in outbox_list(root)):
         return _send_after_older(root, msg)
     try:
@@ -1082,7 +1083,8 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["dropped"].append({"id": m["id"], "reason": why})
                     p.unlink(missing_ok=True)
                     continue
-                scan_outgoing(root, _scan_view(msg))  # every field, as decoded (escapes, signed bytes)
+                # every field, as decoded (escapes, signed bytes)
+                _scan_to(root, _scan_view(msg), msg.get("to"))
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
@@ -1229,8 +1231,15 @@ def send_text(
     from orch import chat, onesend, phone_view
 
     body: dict = {"text": text}
-    scan_outgoing(root, {"text": text})  # also for the paths that only record locally first (proposal)
-    to = resolve(root, target)
+    try:
+        to = resolve(root, target)
+    except Refused:
+        scan_outgoing(root, {"text": text})  # a secret is named first, as before
+        raise
+    _scan_to(root, {"text": text}, to)  # also for the paths that only record locally first (proposal)
+    # ORCH-3539 (A1): the person's own phones get every link this workspace shared or published whole
+    if not _DRY_RUN.get() and own_phone(root, to):
+        body["text"] = phone_view.whole_links(root, text)
     if not ticket and not general and reply_to and not update:
         ticket = _topic_of_message(root, reply_to)  # answers a text that started a topic: stays in that topic
     general = general or _is_general(root, ticket)
@@ -1264,7 +1273,9 @@ def send_text(
         if not _DRY_RUN.get() and (
             proposal := next((r for r in chat.clean_refs(root, refs or []) if r["kind"] == "proposal"), None)
         ):
-            return _send_proposal(root, to, text, proposal, body, reply_to, refs)
+            # the proposal is kept locally first: never with an app token (ORCH-3539)
+            cut = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)
+            return _send_proposal(root, to, cut, proposal, {**body, "text": cut}, reply_to, refs)
     if _DRY_RUN.get():
         view = False  # the phone page of a ticket is built (and uploaded) only for a real send
     elif view is None:
@@ -1281,8 +1292,10 @@ def send_text(
     # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
     # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
     fanout = to_phone and onesend.serves(root)
-    if tv and (to.startswith("ph_") or fanout):
-        tv = phone_view.with_link_keys(root, tv)
+    if tv and (own_phone(root, to) or fanout):
+        # A1: whole links (also in text, app tokens) only to the own phones; with fan-out a send to all
+        # `phones` keeps the ORCH-2540 file keys in link addresses (subscriber events carry no body)
+        tv = phone_view.with_link_keys(root, tv, whole=own_phone(root, to))
     if update and ticket and tv:
         mid = mid or new_id()  # the fallback reuses it: the relay drops a message it already stored
         try:
@@ -1362,6 +1375,38 @@ def send_text(
     return msg
 
 
+def own_phone(root: Path, to) -> bool:
+    """ORCH-3539 (A1): `to` reaches only this workspace's own paired phones: one `ph_…` in its list, or
+    `person` (§12 fan-out: the person's own devices only, subscriber events carry no body). Never `phones`:
+    without fan-out the admin's subscribers read it, and a message the fan-out does not rewrite (an older
+    type, a fallback) goes out to `phones` as it is."""
+    from orch import onesend, phone_view
+
+    if not isinstance(to, str):
+        return False
+    if to.startswith("ph_"):
+        return to in phone_view._paired(root)
+    return to == onesend.PERSON and onesend.serves(root)
+
+
+def _scan_to(root: Path, body, to) -> None:
+    """The outgoing scan (R5.2). To the own phones only (A1), the view token of an app this workspace
+    published may stay inside a link to exactly that app; every other secret is refused as always."""
+    if own_phone(root, to):
+        from orch import phone_view
+
+        body = phone_view.mask_own_links(root, body)
+    scan_outgoing(root, body)
+
+
+def cut_links(root: Path, msg: dict) -> dict:
+    """`msg` for a local log: every link key and app token cut, as in a ticket file (R5.1)."""
+    raw = json.dumps(msg)
+    if not any(x in raw for x in ("#k", "%23", "apv_")):
+        return msg
+    return tickets.drop_link_keys(copy.deepcopy(msg), tickets._own_link_secrets(root))
+
+
 def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
     """ORCH-2540 (owner q2, 30 Nov): an update to all `phones` carries no link keys (the admin's subscribers
     read it too). When its view names a file this workspace shared, each paired phone gets a quiet copy of its
@@ -1392,7 +1437,7 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     fresh = phone_view.view_for(root, ticket)
     if not fresh:
         return None
-    if to.startswith("ph_"):  # as send_text: the keys of shared links only to one phone
+    if own_phone(root, to):  # as send_text: the keys of shared links only to the own phones
         fresh = phone_view.with_link_keys(root, fresh)
     try:
         return _message(root, to, "text", {**body, "ticket_view": fresh}, ticket, reply_to, mid)
@@ -1466,6 +1511,7 @@ def _record_general(root: Path, msg: dict, text: str, body: dict, reply_to, refs
         lambda t: tickets.add_history(t, tickets.current_actor(), text, chat=True, mid=_line_mid(msg)),
         by=tickets.current_actor(),
     )
+    text = tickets._VIEW_TOKEN_RE.sub(tickets.LINK_SECRET_KEPT, text)  # ORCH-3539: never a token in a log
     chat.record(root, msg["id"], body["by"], body["via"], text, msg["created_at"], reply_to, refs=refs)
 
 

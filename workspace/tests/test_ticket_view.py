@@ -1097,15 +1097,16 @@ def test_shared_link_reaches_one_phone_with_its_key_and_nobody_else(proj, run, n
     assert_valid(view)
     urls = {a["url"] for a in view["attachments"] if "url" in a}
     assert f"{PUB}/f/AbCdEf12#k={FILE_KEY}" in urls
-    assert f"{PUB}/a/board/" in urls  # an app token never leaves: the outgoing scan refuses it (R5.2)
+    # ORCH-3539 (A1): the own phone gets the app link of this workspace's app with its view token
+    assert f"{PUB}/a/board/?token={APP_TOKEN}" in urls
     assert "https://other.example/f/AbCdEf12" in urls  # another server never gets this workspace's key
-    shown = json.dumps({k: v for k, v in view.items() if k not in ("attachments", "refs")})
-    shown += json.dumps([{k: v for k, v in a.items() if k != "url"} for a in view["attachments"]])
-    assert FILE_KEY not in shown and APP_TOKEN not in shown  # the key is never in text the phone shows
+    leaked = [m for m in to_ws + broadcast if APP_TOKEN in json.dumps(m)]
+    assert not leaked, leaked  # nobody else gets the token
     assert FILE_KEY not in msg["body"]["text"]
-    # nothing of this workspace's shared files in the view: no copies
+    # nothing of this workspace's shared files or apps in the view: no copies (ORCH-3539: a history line
+    # that names a shared link counts too, it opens whole on the own phone, so a ticket without any)
+    tid = new_ticket("Plain")
     n = len(conn.sent)
-    assert run("ref", "rm", tid, "1")[0] == 0  # the shared file was the first reference
     run("relay", "send", "phones", "Nothing shared now.", "--ticket", tid, "--update", "result")
     assert not any(m.get("to") == PHONE and m["body"]["text"] == "Nothing shared now." for m in conn.sent[n:])
 

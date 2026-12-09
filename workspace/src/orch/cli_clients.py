@@ -1260,7 +1260,7 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "send":
         # ORCH-2550: looked up before the send (never in _sent_line), so the sent log says the same
         lone = args.workspace == "phones" and relay.no_phone(root, check=True)
-        m = _build_send(root, args, sub, t)
+        m = relay.cut_links(root, _build_send(root, args, sub, t))  # ORCH-3539: no key or token in the output
         line = _sent_line(root, m, "Message sent to {}.")
         if lone and m.get("sent") is not False:
             m, line = {**m, "no_phone": True}, relay.NO_PHONE.format("message")

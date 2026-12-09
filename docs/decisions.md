@@ -294,3 +294,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   kind.** It goes out as `kind: file`, `mime: video/mp4` with `duration`, made smaller on the phone (medium quality,
   no location metadata) and kept under the relay's 25 MB phone upload limit, which stays as it is. The phone plays a
   `video/*` or `.mp4/.mov/.m4v` file and an audio file or `voice` attachment in the chat; older workspaces see a file.
+- 2026-12-09 (ORCH-3539, owner pick A1 on the ORCH-3522 decision page, `security`): **links this workspace shared
+  or published reach the person's own paired phones whole**, also inside text: file links with their key, app
+  links with their view token. A chat text to the own phones may carry the app link with its token. Only the own
+  phones (never other workspaces, groups, subscribers, the ticket file, git or logs); the outgoing scan lets
+  through only that app's own token in a link to that app. The relay database holds whole links (encrypted at
+  rest, its admin can read them): accepted by the owner. Off switches: sign out a lost phone; Stop sharing or
+  renew the app token in Publish.
