@@ -151,7 +151,7 @@ installed there, nothing listens there, nothing new is opened to the internet (R
 
 - **One look a minute** per computer, in a few worker threads: the 10-second loop never waits for a slow computer.
   `orch monitor tick` and `computer check` wait for the answer; `orch monitor` without the loop shows the last looks
-  and never reaches out.
+  and never reaches out; a look older than 5 minutes shows no numbers (`state: "unknown"`, start the loop).
 - **Down**: a computer that does not answer has `up: false`, `state: "down"`, `problem` (one plain line through the
   secret hider) and `last_seen`. Its other alerts go quiet at once (its targets go away); `b-others-down` speaks
   after 3 minutes. A stopped VM is `state: "stopped"`: no alarm.

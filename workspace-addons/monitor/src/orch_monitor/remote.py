@@ -42,6 +42,7 @@ TIMEOUT_S = 25  # connect + the probe's own second + slow servers; a probe never
 WINVM_TIMEOUT_S = 90  # winvm run copies the script into the guest first
 OUT_CAP = 256 * 1024
 WORKERS = 4
+STALE_S = 5 * EVERY_S  # a look older than this shows no numbers
 PROBES = Path(__file__).resolve().parent / "probes"
 
 # The one command sent over SSH. Read-only, POSIX sh, no quotes inside (it travels as sh -c '<this>').
@@ -495,6 +496,11 @@ def doc_entry(c: dict, look: dict | None, history: list, now: float) -> dict:
     from .targets import days_to_full
 
     look = look or {"state": "unknown"}
+    if look.get("at") and now - look["at"] > STALE_S:  # an old look (the loop does not run): no numbers as if live
+        look = {k: v for k, v in look.items() if k != "sample"} | {
+            "state": "unknown",
+            "error": "Not looked at lately: Monitor's loop does not run. Start it: orch monitor start",
+        }
     s = look.get("sample") if look.get("state") == "up" else None
     entry: dict = {
         "id": c["name"],

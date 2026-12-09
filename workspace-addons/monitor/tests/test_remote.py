@@ -285,12 +285,24 @@ def test_days_to_full_works_on_another_computers_disk(two):
 
 
 def test_a_read_only_look_shows_the_last_looks_without_reaching_out(two, monkeypatch):
-    two["tick"](T0)
+    import time
+
+    two["tick"](time.time() - 30)
     monkeypatch.setattr(remote, "probe", lambda *a, **k: pytest.fail("a read-only look never probes"))
     monkeypatch.setattr(api.store, "now_doc", lambda r: None)
     doc = api.snapshot(two["root"])
     assert [c["id"] for c in doc["computers"]] == ["this", "relay", "win"]
     assert doc["computers"][1]["up"]
+
+
+def test_an_old_look_shows_no_numbers_as_if_they_were_live(two, monkeypatch):
+    import time
+
+    two["tick"](time.time() - 3600)
+    monkeypatch.setattr(api.store, "now_doc", lambda r: None)
+    relay = api.snapshot(two["root"])["computers"][1]  # an hour old
+    assert not relay["up"] and relay["state"] == "unknown" and relay["disks"] == []
+    assert "orch monitor start" in relay["problem"]
 
 
 # ---------------------------------------------------------------- CLI
