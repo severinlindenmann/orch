@@ -1733,6 +1733,10 @@ def run(args: argparse.Namespace) -> None:
             closed = reviewer.close_now(root, t["id"])
             t = closed or t
         warn = _child_warning(root, t)
+        if args.status in ("done", "waiting") and who.startswith("agent:") and tickets.draft_without_card(t):
+            line = tickets.DRAFT_NO_CARD.replace("<id>", t.get("key") or t["id"])
+            print(f"Warning: {line}", file=sys.stderr)  # ORCH-3548: warned, never refused
+            warn = [*warn, line]
         shown = _with_notice(t, warn, looked)
         if not hint and who.startswith("agent:") and not closed:
             from orch import stuck
@@ -2179,6 +2183,11 @@ def run(args: argparse.Namespace) -> None:
                 "\nHint: the question holds an orch command. A person copies or runs it in one click on "
                 'a run card: orch ask <id> "<question>" --run "<command>" (then take this one back).'
                 if not card and re.search(r"\borch [a-z][a-z-]+ [a-z]", args.text or "")
+                else "\n" + cardkinds.FILE_OPTIONS_HINT
+                if not card
+                and not args.kind
+                and not q.get("ideas")
+                and cardkinds.options_in_file(args.text, list(args.option or []))
                 else "\nNext: the person sorts each idea (Keep, Later or No); the answer lists them, and "
                 "what is left for later comes back as its own card. Work on the kept ones."
                 if q.get("ideas")
