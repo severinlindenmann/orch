@@ -11,10 +11,12 @@ Rules enforced here and nowhere else:
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import hashlib
 import json
 import os
+import queue
 import re
 import secrets
 import sys
@@ -149,6 +151,7 @@ def forget_settings() -> None:
 
 def read_events(root: Path) -> list[dict]:
     """Every event of this workspace's debug log, oldest file first (read-only; bad lines are skipped)."""
+    flush()  # what this process queued is in the files first
     d = root / ".orch" / "diag"
     out: list[dict] = []
     if d.is_symlink() or not d.is_dir():
@@ -403,15 +406,29 @@ def _emit(
     if pending:
         lines.append(_dropped_event(event, pending))  # takes seq - 1
     lines.append(event)
-    d = _folder(root)
-    if d is None:
-        return _restore(pending, "no_folder")
-    day = now.strftime("%Y-%m-%d")
-    for i, line in enumerate(lines):
+    datas = []
+    for line in lines:
         data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
         if len(data) > LINE_MAX:
             line["kv"] = {}
             data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+        datas.append(data)
+    job = (root, src, now.strftime("%Y-%m-%d"), datas, pending)
+    q = _writer["queue"]
+    if q is None:
+        return _write(*job)
+    try:
+        q.put_nowait(job)
+    except queue.Full:
+        _restore(pending, "queue_full")
+
+
+def _write(root: Path, src: str, day: str, datas: list[bytes], pending: dict) -> None:
+    """The file part of one event (folder, append, retention): in the caller, or in the writer thread."""
+    d = _folder(root)
+    if d is None:
+        return _restore(pending, "no_folder")
+    for i, data in enumerate(datas):
         why = _append(d, src, day, data)
         if why:
             return _restore(pending if i == 0 else {}, why)
@@ -459,6 +476,63 @@ def _safe(root, ev, lvl, kv, err, dur_ms, depth) -> None:
         _busy.on = False
 
 
+# --- the queued writer (ORCH-3569) ---------------------------------
+# A server (the dashboard) answers a request without touching a file: the event is built in the request, the
+# write happens in one writer thread. A full queue drops the event and counts it (`n_queue_full` in the next
+# `diag.dropped` line); stop_writer() (and the end of the process) writes what is still queued.
+
+QUEUE_MAX = 2000
+_writer: dict = {"queue": None, "thread": None}
+_STOP = object()
+
+
+def _drain(q: queue.Queue) -> None:
+    _busy.on = True  # a diag call from inside a write is never queued again
+    while True:
+        job = q.get()
+        try:
+            if job is _STOP:
+                return
+            _write(*job)
+        except Exception:  # noqa: BLE001 - the writer never dies on one bad line
+            with contextlib.suppress(Exception):
+                _drop("error")
+        finally:
+            q.task_done()
+
+
+def start_writer() -> None:
+    """From now on this process's events are written by one background thread. Again: a no-op."""
+    with _lock:
+        if _writer["queue"] is not None:
+            return
+        q: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
+        t = threading.Thread(target=_drain, args=(q,), daemon=True, name="diag-writer")
+        _writer.update(queue=q, thread=t)
+    t.start()
+    atexit.register(stop_writer)
+
+
+def flush(timeout: float = 5.0) -> None:
+    """Wait (at most `timeout` s) until every queued event is written."""
+    q = _writer["queue"]
+    end = time.monotonic() + timeout
+    while q is not None and q.unfinished_tasks and time.monotonic() < end:
+        time.sleep(0.005)
+
+
+def stop_writer(timeout: float = 5.0) -> None:
+    """Write what is queued, end the thread; later events are written in the caller again."""
+    with _lock:
+        q, t = _writer["queue"], _writer["thread"]
+        _writer.update(queue=None, thread=None)
+    if q is None or t is None:
+        return
+    with contextlib.suppress(queue.Full):
+        q.put(_STOP, timeout=timeout)  # after every queued event
+    t.join(timeout)
+
+
 # --- the API --------------------------------------------------------
 
 
@@ -484,6 +558,7 @@ def log_as(src: str, ev: str, lvl: str = "debug", *, root: Path | None = None, *
 
 def stats(root: Path) -> dict:
     """What Settings shows: the saved notes (bytes, since when) and the reports (count, newest). Read only."""
+    flush()  # what this process queued is in the files first
     notes = {"bytes": 0, "files": 0, "since": None}
     d = root / ".orch" / "diag"
     if d.is_symlink() or not d.is_dir():
@@ -519,6 +594,7 @@ def stats(root: Path) -> dict:
 def delete_notes(root: Path) -> int:
     """Delete the saved notes (the log files; reports stay). Returns how many files went. One
     `diag.notes_deleted` line is written after, so the log is never empty of its own history."""
+    flush()  # what this process queued is in the files first
     d = root / ".orch" / "diag"
     gone = 0
     if d.is_symlink() or not d.is_dir():
