@@ -294,10 +294,13 @@ def test_requests_during_the_rebuild_of_an_old_copy_do_not_start_one_more(tmp_pa
     more before: at 10,000 tickets every safety rebuild (seconds of a dozen `orch` processes) ran twice, and the
     second one landed in the perf check's next page loads (ORCH-2507, merge queue group of #3566)."""
     builds = []
+    # the background build runs until the page stopped asking, however slow this Mac is
+    asked = threading.Event()
 
     def slow(*a, **kw):
         builds.append(time.monotonic())
-        time.sleep(0.3)
+        if len(builds) == 2:
+            asked.wait(5)
         return {"tickets": [], "rev": f"r{len(builds)}"}
 
     monkeypatch.setattr(state_cache, "load_state", slow)
@@ -310,6 +313,7 @@ def test_requests_during_the_rebuild_of_an_old_copy_do_not_start_one_more(tmp_pa
         for _ in range(5):  # the page keeps asking while it runs
             cache.get()
             time.sleep(0.02)
+        asked.set()
         assert _until(lambda: not cache.busy)
         time.sleep(0.2)
         assert len(builds) == 2
