@@ -283,26 +283,33 @@ def test_an_old_bookmark_secret_never_reaches_the_debug_log(live, monkeypatch):
     assert logged and all(secret not in json.dumps(k) for k in logged)
 
 
-# ORCH-3616: one process opens every connection at once, like a proxy that speaks HTTP/2 to the browser and opens a
-# connection per script file. Prints "<answered> <failed> <first error>".
-_BURST = """
+# ORCH-3616: a separate process opens n connections one after another (a proxy that speaks HTTP/2 to the browser opens
+# one per script file), says "connected", waits for a line on stdin, then sends every request, reads every answer and
+# prints "<answered> <failed> <first error>".
+_CLIENT = """
 import socket, sys
 port, n = int(sys.argv[1]), int(sys.argv[2])
 socks = []
 for _ in range(n):
     s = socket.socket()
-    s.setblocking(False)
-    s.connect_ex(("127.0.0.1", port))
-    socks.append(s)
-ok, bad, first = 0, 0, ""
-sent = []
-for s in socks:  # every request goes out first: a connection left idle would hit the server's 10 s read limit
+    s.settimeout(5)
     try:
-        s.settimeout(30)
-        s.sendall(b"GET /app.js HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n")
-        sent.append((s, None))
+        s.connect(("127.0.0.1", port))
+        socks.append((s, None))
     except OSError as e:
-        sent.append((s, e))
+        socks.append((s, e))
+print("connected", flush=True)
+sys.stdin.readline()
+sent = []
+for s, err in socks:
+    if err is None:
+        try:
+            s.settimeout(30)
+            s.sendall(b"GET /app.js HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n")
+        except OSError as e:
+            err = e
+    sent.append((s, err))
+ok, bad, first = 0, 0, ""
 for s, err in sent:
     try:
         if err is not None:
@@ -322,32 +329,40 @@ print(ok, bad, first)
 """
 
 
-@pytest.mark.slow
-def test_150_connections_at_once_to_the_remote_port_are_all_answered_while_busy(live):
-    """ORCH-3616: through Caddy 55 script files answered 502 in bursts of up to 22 (connections reset once 128 waited
-    and the busy process took them too slowly). Every connection of a burst is answered now."""
+def test_150_connections_to_the_remote_port_are_taken_while_its_loop_is_held(live, monkeypatch):
+    """ORCH-3616: through Caddy 55 script files answered 502 in bursts of up to 22: a busy dashboard started no
+    connection, so it took none, and macOS reset every one past 128. The accept thread takes them while the serving
+    loop is held (a busy process taken to the extreme); every one is answered once it goes on."""
     import subprocess
     import sys
 
+    from orch_dashboard import server
+
     _, _, rport = live
-    stop = threading.Event()
+    go = threading.Event()
+    plain = server._RemoteServer.process_request
 
-    def spin():  # a busy thread, like a state build
-        while not stop.is_set():
-            sum(range(20000))
+    def held(self, request, client_address):
+        go.wait(60)
+        plain(self, request, client_address)
 
-    t = threading.Thread(target=spin, daemon=True)
-    t.start()
+    monkeypatch.setattr(server._RemoteServer, "process_request", held)
+    p = subprocess.Popen(
+        [sys.executable, "-I", "-c", _CLIENT, str(rport), "150"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
     try:
-        out = subprocess.run(
-            [sys.executable, "-I", "-c", _BURST, str(rport), "150"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        assert out.returncode == 0, out.stderr
-        assert out.stdout.split(" ", 2)[:2] == ["150", "0"], out.stdout  # before: 128-131 answered
+        line = p.stdout.readline()
+        assert line.startswith("connected"), line + p.stderr.read()
+        go.set()
+        out, err = p.communicate("go\n", timeout=120)
     finally:
-        stop.set()
-        t.join(5)
+        go.set()
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    assert p.returncode == 0, err
+    assert out.split(" ", 2)[:2] == ["150", "0"], out  # before: 128-131 answered

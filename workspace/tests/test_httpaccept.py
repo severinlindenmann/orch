@@ -1,4 +1,4 @@
-"""A page server takes a burst of connections while busy (orch.httpaccept.BurstAccept, ORCH-3616).
+"""A page server takes a burst of connections while its loop is busy (orch.httpaccept.BurstAccept, ORCH-3616).
 
 Behind a proxy that speaks HTTP/2 to the browser (Caddy on ws-orch.internal), one page load opens ~100
 connections to the dashboard at the same moment. The kernel keeps at most 128 waiting (macOS caps every listen
@@ -13,31 +13,37 @@ import textwrap
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import pytest
-
 from orch.httpaccept import BurstAccept
 
-# One process opens every connection at once (non-blocking connects, then the requests) and prints
-# "<answered> <failed> <first error>". A separate process: the busy thread below cannot slow the burst down.
-BURST = textwrap.dedent(
+# A separate process opens n connections one after another, says "connected <how many>", waits for a line on
+# stdin, then sends every request (all first: an idle connection would hit the handler's read limit), reads
+# every answer and prints "<answered> <failed> <first error>".
+CLIENT = textwrap.dedent(
     """
-    import socket, sys, time
+    import socket, sys
     port, n = int(sys.argv[1]), int(sys.argv[2])
-    socks = []
+    socks, refused = [], 0
     for _ in range(n):
         s = socket.socket()
-        s.setblocking(False)
-        s.connect_ex(("127.0.0.1", port))
-        socks.append(s)
-    ok, bad, first = 0, 0, ""
-    sent = []
-    for s in socks:  # every request goes out first: a connection left idle would hit the handler's read limit
+        s.settimeout(5)
         try:
-            s.settimeout(30)
-            s.sendall(b"GET / HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n")
-            sent.append((s, None))
+            s.connect(("127.0.0.1", port))
+            socks.append((s, None))
         except OSError as e:
-            sent.append((s, e))
+            refused += 1
+            socks.append((s, e))
+    print("connected", n - refused, flush=True)
+    sys.stdin.readline()
+    sent = []
+    for s, err in socks:
+        if err is None:
+            try:
+                s.settimeout(30)
+                s.sendall(b"GET / HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n")
+            except OSError as e:
+                err = e
+        sent.append((s, err))
+    ok, bad, first = 0, 0, ""
     for s, err in sent:
         try:
             if err is not None:
@@ -81,32 +87,40 @@ class _Server(BurstAccept, ThreadingHTTPServer):
     request_queue_size = 128
 
 
-@pytest.fixture
-def busy():
-    """A thread that keeps the GIL busy, like the dashboard building a state or the Tickets pages."""
-    stop = threading.Event()
+class _Held(_Server):
+    """Its serving loop starts no connection until `go` is set (a serving loop slowed down by a busy process,
+    taken to the extreme)."""
 
-    def spin():
-        while not stop.is_set():
-            sum(range(20000))
+    def __init__(self, *a, **kw):
+        self.go = threading.Event()
+        super().__init__(*a, **kw)
 
-    t = threading.Thread(target=spin, daemon=True)
-    t.start()
-    yield
-    stop.set()
-    t.join(5)
+    def process_request(self, request, client_address):
+        self.go.wait(60)
+        super().process_request(request, client_address)
 
 
-def burst(port: int, n: int) -> tuple[int, int, str]:
-    out = subprocess.run(
-        [sys.executable, "-I", "-c", BURST, str(port), str(n)],
-        check=False,
-        capture_output=True,
+def burst(port: int, n: int, while_connected=None) -> tuple[int, int, str]:
+    """Runs CLIENT; `while_connected` is called once every connection is open, before any request goes out."""
+    p = subprocess.Popen(
+        [sys.executable, "-I", "-c", CLIENT, str(port), str(n)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=120,
     )
-    assert out.returncode == 0, out.stderr
-    ok, bad, first = (out.stdout.strip().split(" ", 2) + [""])[:3]
+    try:
+        line = p.stdout.readline()
+        assert line.startswith("connected"), line + p.stderr.read()
+        if while_connected is not None:
+            while_connected()
+        out, err = p.communicate("go\n", timeout=120)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    assert p.returncode == 0, err
+    ok, bad, first = (out.strip().split(" ", 2) + [""])[:3]
     return int(ok), int(bad), first
 
 
@@ -115,16 +129,34 @@ def serve(srv):
     return srv.server_address[1]
 
 
-@pytest.mark.slow
-def test_150_connections_at_once_while_busy_are_all_answered(busy):
-    srv = _Server(("127.0.0.1", 0), _Ok)
+def test_150_connections_are_taken_while_the_serving_loop_is_held():
+    """socketserver takes a connection only between two starts, so a held (busy) loop took none and macOS
+    reset every one past 128. The accept thread takes them while the loop is held; all are answered after."""
+    srv = _Held(("127.0.0.1", 0), _Ok)
     port = serve(srv)
     try:
-        for _ in range(3):
-            assert burst(port, 150) == (150, 0, "")
+        assert burst(port, 150, while_connected=srv.go.set) == (150, 0, "")
+    finally:
+        srv.go.set()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_serving_shortens_the_switch_interval():
+    """A busy thread hands the GIL to the accept thread within SWITCH_INTERVAL, not the default 5 ms."""
+    from orch import httpaccept
+
+    srv = _Server(("127.0.0.1", 0), _Ok)
+    old = sys.getswitchinterval()
+    try:
+        sys.setswitchinterval(0.005)
+        serve(srv)
+        assert burst(srv.server_address[1], 1) == (1, 0, "")
+        assert sys.getswitchinterval() <= httpaccept.SWITCH_INTERVAL
     finally:
         srv.shutdown()
         srv.server_close()
+        sys.setswitchinterval(old)
 
 
 def test_shutdown_stops_the_loop_and_a_new_loop_serves_again():
