@@ -1422,6 +1422,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         "no_label": CHECK_NO_LABEL,
         "no_then": CHECK_KEEP,
     }
+    if ask:  # ORCH-3597: the Reviewer's words lead the card; the page keeps the ticket's name beside them
+        card["ask"] = ask
     left = check_left(ticket, uncovered)
     card["left"] = left
     card["suggest"] = "ok" if left["tone"] == "ok" else "no"

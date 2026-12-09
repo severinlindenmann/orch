@@ -115,7 +115,8 @@ then refreshes skills and AGENTS blocks of the active add-ons in this workspace.
 - Every command takes `--json`. Exit `0` = ok, stdout = one JSON value. Exit `2` = refused: stderr `Refused: <plain words>` (a `--yes` confirmation without a terminal: just its question),
   with `--json` stdout `{"error": "<plain words>"}`. Exit `1` = bug (traceback allowed on stderr). Same as the core.
 - Add-ons change tickets only through the public CLI (`$ORCH_BIN … --json`), never by writing ticket files:
-  `orch ext set <id> <name> '<json>' [--if-revision N]` (checked with the add-on's `ticket_ext` schema),
+  `orch ext set <id> <name> '<json>' [--if-revision N] [--replace]` (checked with the add-on's `ticket_ext` schema;
+  merged with what is there, or with `--replace` the whole block, so a key left out is removed),
   `orch ticket patch <id> --if-revision N '<json>'` (atomic; refused when `revision` changed), `orch log`, `orch wait`, `orch ticket list --json`.
   An add-on writes only `ext.<name>`, `.orch/addons/<name>/`, and the history entries it logs (`by: agent:<name>`).
 - Config: one file `.orch/config.toml`; the add-on reads only its own table `[<name>]` (and `[<name>.*]`). Defaults live in the add-on.

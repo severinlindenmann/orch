@@ -139,6 +139,7 @@ def test_reviewer_unsure_is_said_on_the_one_check_card(proj, run, new_ticket):
     assert card["card"]["why"] == "There is no pull request to check."
     pv = card["card"]["preview"]
     assert pv["headline"] == "Look at the result: Close it if it is right, or press Keep working."
+    assert card["card"]["ask"] == pv["headline"]  # ORCH-3597: the page keeps the ticket's name beside it
     assert not any(c.get("text") == "Problem found" for c in pv.get("chips") or [])
     assert "not sure" not in str(card["card"])
     # the row stays for Home (its one Check row, ORCH-1717) and the phone; never beside the card

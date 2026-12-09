@@ -794,3 +794,15 @@ test('the helper\'s reason (because) is the line under the suggested option, nev
   const own = card('core:q:t_1:q3', {recommended: 'B', because: 'Fits the top.', card: {kind: 'choice', title: 'Which?', preview: {type: 'options', options: [{id: 'A', title: 'One'}, {id: 'B', title: 'Two', text: 'Its own words.'}]}}});
   assert.equal(opts(own).find(o => o.id === 'B').text, 'Its own words.', 'an option with its own words keeps them');
 });
+
+test('ORCH-3597: mapCard marks a result card that leads with the Reviewer\'s words', () => {
+  const {UI} = load();
+  const ready = 'Ready for you to accept: Close it if it looks right, or press Keep working.';
+  const c = card('r', {ticket_title: 'Plakat', card: {kind: 'check', title: 'Plakat', ask: ready, preview: {type: 'doc', headline: ready, paras: ['x']}}});
+  const it = UI.review.mapCard(c, fakeApi([[]]), NOW);
+  assert.equal(it.title, ready);
+  assert.equal(it.ticketTitle, 'Plakat');
+  assert.equal(it.reviewerAsk, true);
+  const plain = card('s', {ticket_title: 'Plan', card: {kind: 'check', title: 'Plan', preview: {type: 'doc', headline: 'The list sends at 08:00.', paras: ['x']}}});
+  assert.equal(UI.review.mapCard(plain, fakeApi([[]]), NOW).reviewerAsk, false);
+});
