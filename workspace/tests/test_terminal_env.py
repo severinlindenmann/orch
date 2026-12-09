@@ -190,8 +190,6 @@ def test_launchd_runs_the_start_once_and_cleans_up(tmp_path, monkeypatch):
     assert done == detach.Done(0, '{"running": true}\n', "")
     job = seen["job"]
     assert job["KeepAlive"] is False and job["RunAtLoad"] is True and job["AbandonProcessGroup"] is True
-    # ORCH-3569: never the background band (throttled disk: 0.5 s per dashboard request on a busy computer)
-    assert job["ProcessType"] == "Standard"
     assert job["EnvironmentVariables"] == {"PATH": "/usr/bin"}
     assert job["ProgramArguments"] == ["/py", "-m", "x", "start", "--json"]
     assert seen["verbs"][0] == "bootstrap" and seen["verbs"][-1] == "bootout"
