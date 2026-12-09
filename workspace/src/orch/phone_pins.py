@@ -1,0 +1,104 @@
+"""The phone's Start tab (ORCH-3542, relay-api.md `PUT /v1/me/pins`).
+
+What the person pinned in Publish goes to the relay, which hands it only to the phones that have this
+workspace on their list, next to the dashboard address the relay admin set. Sent after every pin or unpin
+(and a delete that unpins) and on every relay `connect`; a failed send is tried again the next time. Never
+fails the pin or the connect, and does nothing while the relay is off.
+
+A shared file's pin carries its key (`#k=`), as the phone's link buttons already do (ORCH-2540), so it
+opens on the phone. An app's pin is its address without the view token: a private app asks for its link on
+the phone until whole links reach the own phones (ORCH-3539, A1)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from orch import net
+
+MAX = 50  # the relay keeps at most 50 (relay-api.md)
+TITLE_MAX = 80
+
+
+def _state_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "pins-push.json"
+
+
+def _relay_on(root: Path) -> bool:
+    return (net.secrets_dir(root) / "relay.json").is_file()
+
+
+def _title(text, fallback: str, root: Path) -> str:
+    from orch import secretscan
+
+    t = " ".join(str(text or "").split())[:TITLE_MAX].strip()
+    if not t:
+        return fallback
+    try:  # R5.2: a file name is text that leaves the machine; one that reads as a secret is not sent
+        return fallback if secretscan.find(t, root, strict=False, shape=True) else t
+    except Exception:
+        return fallback
+
+
+def items(root: Path) -> list[dict]:
+    """[{kind, title, url}] in pin order: only what still opens (a file whose key is on this computer, an app
+    publish still lists), never an ended share."""
+    from orch import publish
+
+    cfg = net.read_json(net.secrets_dir(root) / "publish.json", None)
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("url"), str):
+        return []
+    base = cfg["url"].rstrip("/")
+    if not base.startswith(("https://", "http://")):
+        return []
+    led = publish._ledger(root)
+    keys = net.read_json(publish._keys_path(root), {})
+    names = net.read_json(publish._names_path(root), {})
+    keys = keys if isinstance(keys, dict) else {}
+    names = names if isinstance(names, dict) else {}
+    apps = {a["name"]: a for a in led["apps"]}
+    out: list[dict] = []
+    for p in publish.pins(root):
+        if p["kind"] == "file":
+            row = led["files"].get(p["id"], {})
+            key = keys.get(p["id"])
+            if not isinstance(key, str) or not key or publish._is_past(row.get("expires_at")):
+                continue
+            title = _title(names.get(p["id"]) or row.get("name"), "Shared file", root)
+            out.append({"kind": "file", "title": title, "url": f"{base}/f/{p['id']}#k={key}"})
+        else:
+            a = apps.get(p["id"])
+            if a is None or publish._is_past(a.get("expires_at")):
+                continue
+            url = a.get("stable_url") or a.get("url") or f"{base}/a/{p['id']}/"
+            if not isinstance(url, str) or not url.startswith(("https://", "http://")) or "token=" in url:
+                continue
+            out.append({"kind": "app", "title": _title(p["id"], "App", root), "url": url})
+        if len(out) >= MAX:
+            break
+    return out
+
+
+def push(root: Path) -> bool:
+    """PUT the list to the relay. False (and remembered as 'not yet sent') when the relay is off or the send
+    failed; never raises."""
+    if not _relay_on(root):
+        return False
+    ok = False
+    try:
+        cfg = net.load_service(root, "relay")
+        net.call_json(
+            "PUT",
+            cfg["url"] + "/v1/me/pins",
+            net.auth_headers(cfg),
+            {"items": items(root)},
+            timeout=5,
+            retry=False,
+        )
+        ok = True
+    except Exception:  # the Start tab never breaks a pin or a connect (Refused, network, odd files)
+        ok = False
+    try:
+        net.write_json(_state_path(root), {"relay": "sent" if ok else "not yet sent"})
+    except OSError:
+        pass
+    return ok
