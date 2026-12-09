@@ -67,6 +67,10 @@ def test_rfc6238_vector():
 
 
 def test_first_person_sets_up_and_signs_in_with_both_steps(tws, monkeypatch):
+    # one frozen clock in the middle of a code step: setup and the replay try must use the same step
+    # (on a slow runner the clock crossed a 30 s step between them, so the "replay" was a fresh code)
+    frozen = (int(time.time()) // signin.STEP) * signin.STEP + signin.STEP // 2
+    monkeypatch.setattr(time, "time", lambda: float(frozen))
     p, key, codes = _set_up(tws)
     assert p["name"] == "Anna" and p["admin"] and p["owner"] and len(codes) == 10
     assert signin.has_people(tws)

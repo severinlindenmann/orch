@@ -504,3 +504,33 @@ def test_a_malformed_ticket_does_not_break_show_of_another(proj, run):
     code, out, err = run("ticket", "show", a)
     assert code == 0, err
     assert b not in {r["id"] for r in ticketindex.rows(proj)}
+
+
+def test_row_carries_when_the_ticket_was_done():
+    """ORCH-3569: the Tickets page lists from the index rows; its Done order and "since" filter need the time
+    a ticket was finished: its own done_at, else the last history line that moved it to done."""
+    line = {"at": "2026-11-01T10:00:00Z", "by": "agent:claude", "text": "Status: active -> done"}
+    later = {"at": "2026-11-03T10:00:00Z", "by": "agent:claude", "text": "a note"}
+    assert ticketindex.done_at({"status": "done", "history": [line, later]}) == "2026-11-01T10:00:00Z"
+    assert ticketindex.done_at({"status": "done", "done_at": "2026-12-01T00:00:00Z", "history": [line]}) == (
+        "2026-12-01T00:00:00Z"
+    )
+    assert ticketindex.done_at({"status": "open", "history": [line]}) is None
+    assert ticketindex.done_at({"status": "done", "history": [{"at": "x", "kind": "done"}]}) == "x"
+    assert ticketindex.done_at({"status": "done", "history": "broken"}) is None
+
+
+def test_index_of_the_older_version_is_rebuilt_with_done_times(proj, run):
+    assert run("init")[0] == 0
+    a = _new(run, "Look at me")
+    p = ticketindex.index_path(proj)
+    ticketindex.rows(proj)
+    data = json.loads(p.read_text(encoding="utf-8"))
+    data["version"] = 6
+    for f in data["files"].values():
+        if isinstance(f.get("row"), dict):
+            f["row"].pop("done_at", None)
+    p.write_text(json.dumps(data), encoding="utf-8")
+    rows = {r["id"]: r for r in ticketindex.rows(proj)}
+    assert "done_at" in rows[a] and "closed_at" in rows[a]
+    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 7

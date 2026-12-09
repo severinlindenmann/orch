@@ -123,6 +123,13 @@ GALLERY_CSP = (
 )
 
 
+def _page_file(path: str) -> bool:
+    """A file of the page itself (script, style, picture under / or /kit/), not data."""
+    return not path.startswith(("/api/", "/view/", "/addon/", "/go/")) and path.lower().endswith(
+        (".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2")
+    )
+
+
 def _traceparent() -> str | None:
     try:
         return diag.traceparent() if diag else None
@@ -253,6 +260,36 @@ def _gzipped(tag: str, body: bytes) -> bytes:
                 _GZIPPED.clear()
             _GZIPPED[tag] = got
     return got
+
+
+# ORCH-3569: the page links its ~100 files with their content version (`app.js?v=<hash>`), and a file asked for with
+# its current version is kept for good (immutable): a reload asks for none of them again. Over a proxy every "still
+# this?" (304) cost 0.5-1 s, six at a time: 15 s before any data. A new version has a new address, and the page
+# itself is never kept, so a reload always gets the matching set (modules never mix an old and a new one). A file
+# asked for without a version or with an old one is still checked by content hash (STATIC_CACHE).
+IMMUTABLE = "private, max-age=31536000, immutable"
+VERSION_LEN = 16  # hex characters of the content hash in `?v=`
+ASSET_REF = re.compile(
+    rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png))(")'
+)
+
+
+def content_tag(body: bytes) -> str:
+    """The content hash a static file is known by (its ETag; its version is the first VERSION_LEN characters)."""
+    return hashlib.blake2b(body, digest_size=12).hexdigest()
+
+
+def versioned_page(html: bytes) -> bytes:
+    """The page with every file it links (script, style, icon of this app) carrying its content version."""
+
+    def one(m):
+        try:
+            body = page_asset(m.group(2).decode())
+        except Exception:  # noqa: BLE001 - a file that is not there (or a kit being reinstalled): the plain
+            return m.group(0)  # address, checked as before; the page itself never fails for one file
+        return m.group(1) + m.group(2) + b"?v=" + content_tag(body)[:VERSION_LEN].encode() + m.group(3)
+
+    return ASSET_REF.sub(one, html)
 
 
 def page_asset(name: str) -> bytes:
@@ -424,6 +461,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
         method = getattr(self, "command", "")
         self._req = (method, path, time.monotonic())
+        if method == "GET" and _page_file(path):
+            return  # ORCH-3569: the page's own files (~100 per load) are no news; a failed one still logs its answer
         diag.log("dashboard.request", "debug", method=method, path=path)
 
     def _answer_log(self, code: int) -> None:
@@ -471,16 +510,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         """415 for a body that is not JSON (its unread body is read after the answer: ReadsWholeBody)."""
         return self._send(415, b"send JSON", "text/plain")
 
-    def _send_static(self, body: bytes, ctype: str, csp: str | None = None):
+    def _send_static(self, body: bytes, ctype: str, csp: str | None = None, query: str = ""):
         """One of the page's own files (ORCH-1664): kept by the browser and checked by content hash on every load;
         an unchanged file answers 304 with no body (same security policy). Text is gzip-compressed when accepted;
-        the compressed copy has its own tag; only the tag of the copy this request gets counts as unchanged."""
-        tag = hashlib.blake2b(body, digest_size=12).hexdigest()
+        the compressed copy has its own tag; only the tag of the copy this request gets counts as unchanged.
+        Asked for with its current version (`?v=`, versioned_page) it is kept for good (ORCH-3569)."""
+        tag = content_tag(body)
         packable = ctype.startswith(GZIP_TYPES) and len(body) > GZIP_MIN
         packed = (
             _gzipped(tag, body) if packable and _accepts_gzip(self.headers.get("Accept-Encoding")) else None
         )
-        hdr = {"ETag": f'"{tag}-gz"' if packed is not None else f'"{tag}"', "Cache-Control": STATIC_CACHE}
+        asked_v = (parse_qs(query).get("v") or [""])[0] if query else ""
+        keep = IMMUTABLE if asked_v and asked_v == tag[:VERSION_LEN] else STATIC_CACHE
+        hdr = {"ETag": f'"{tag}-gz"' if packed is not None else f'"{tag}"', "Cache-Control": keep}
         if packable:
             hdr["Vary"] = "Accept-Encoding"
         asked = {t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")}
@@ -1543,12 +1585,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if got is None:
                 return self._send(404, b"not found", "text/plain")
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
-            return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None)
+            return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
             r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
-            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
+            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
         if name in (
             "index.html",
             "app.js",
@@ -1572,9 +1614,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 if (
                     self._signin_only()
                 ):  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
-                    return self._send(200, web_file("signin.html"), TYPES[".html"])
-                return self._send(200, web_file(name), TYPES[".html"])
-            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
+                    return self._send(200, versioned_page(web_file("signin.html")), TYPES[".html"])
+                return self._send(200, versioned_page(web_file(name)), TYPES[".html"])
+            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
         # Browsers still ask for favicon.ico on some pages; a 404 there is a page error in the console.
         if name == "favicon.ico":
             return self._send_static(web_file("favicon.svg"), TYPES[".svg"])

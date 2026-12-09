@@ -6,8 +6,11 @@ blobs, URLs and PRs become links), artifacts named in questions, options, summar
 ticket's refs. Secrets are cut from display text before it leaves.
 
 It rides on update texts to phones (result, failure, stopped, question) and, quietly (kind note,
-never pushed), when the tasks of a ticket the phone follows change: `sync` runs on every relay
-inbox pull, at most once per DEBOUNCE seconds per ticket. State: .orch/secrets/phone-views.json.
+never pushed), when a ticket the phone follows gets a new chat line or a new What I found: `sync` runs on
+every relay inbox pull, at most once per DEBOUNCE seconds per ticket. A change of steps, status or the
+running agent alone sends no full copy (ORCH-3535, B2): the light update (`sync_light`) tells status and
+running, and the relay keeps only the newest quiet copy per ticket for the phone.
+State: .orch/secrets/phone-views.json.
 """
 
 from __future__ import annotations
@@ -1293,11 +1296,16 @@ def _url_art(source: str, url: str, kind_hint: str | None = None) -> tuple[str, 
 
 # ORCH-2540 (issue 3547, owner's choice 30 Nov): a link THIS workspace shared opens on its own paired phone
 # with its key. The ticket file and every view keep the link without the key (R5.1, tickets.drop_link_keys);
-# only relay.send_text puts the key back, for a send to ONE paired phone (`ph_…`; a send to all `phones` is
-# also shown to the admin's subscribers), and only into the address (`url`) of a link, never into text the
-# phone shows. The relay keeps it encrypted at rest (its admin could read it: accepted by the owner for his
-# own phones). Other workspaces, groups and subscribers never get it; the phone keeps a key it got once.
-# App links (`?token=apv_…`) stay without their token: the outgoing secret scan (R5.2) refuses an app token.
+# only relay.send_text puts the key back, for a send to this workspace's own paired phones (`ph_…` in its
+# list, or `person` when the relay fans out: a send to all `phones` is also shown to the admin's subscribers).
+# ORCH-3539 (owner pick A1, 9 Dec, `security`): for those phones the link is whole everywhere, also inside
+# text (summary, history, chat line), and a link to an app THIS workspace published carries its view token
+# (`?token=apv_…`, kept in `.orch/secrets/apps/view-tokens.json` since the deploy; nothing is minted). The
+# outgoing scan lets exactly that token through, only inside a link to that app on this workspace's publish
+# server, only to its own phones (mask_own_links); any other secret in the same message is still refused.
+# The relay keeps it encrypted at rest (its admin could read it: accepted by the owner for his own phones).
+# Other workspaces, groups, subscribers, the ticket file, git and logs never get it. Off switches: sign out a
+# lost phone (no new messages), Stop sharing the file or renew the app's token in Publish (old links die).
 _SHARED_FILE = re.compile(r"/f/([A-Za-z0-9_-]{1,64})/?")
 
 
@@ -1337,17 +1345,37 @@ def _with_key(url: str, origin: tuple[str, str], files: dict) -> str:
     return url
 
 
-def with_link_keys(root: Path, view: dict) -> dict:
-    """A copy of `view` in which the address (`url`) of every file link this workspace shared carries its
-    key (`#k=`). Only for a send to one paired phone of this workspace (ORCH-2540).
-    Text fields are never changed: the phone never shows a key as text. Nothing shared: `view` as it is."""
-    origin = _publish_origin(root)
-    if origin is None or not isinstance(view, dict):
+def with_link_keys(root: Path, view: dict, whole: bool = True) -> dict:
+    """A copy of `view` for this workspace's own paired phones (ORCH-2540, ORCH-3539 A1): every link to a
+    file this workspace shared carries its key (`#k=`) and every link to an app it published carries its
+    view token (`?token=`), in a link's address and inside text. `whole=False` (a fanned-out send to all
+    `phones`): only the file keys in the address (`url`) of a link, as before A1. Nothing shared: `view`."""
+    if not isinstance(view, dict):
         return view
-    files = _saved(net.secrets_dir(root) / "files" / "keys.json")
-    if not files:
+    if whole:
+        out = whole_links(root, view)
+    else:
+        origin = _publish_origin(root)
+        files = _saved(net.secrets_dir(root) / "files" / "keys.json") if origin else {}
+        out = _url_keys(view, origin, files) if files else view
+    if out is view:
         return view
+    full = all(isinstance(out.get(k), list) for k in ("history_tail", "attachments", "checklist"))
+    if not full:
+        return out
+    # the keys make it longer: still under the snapshot budget. A task text cut in the middle of a token
+    # loses the rest of it (a part of a token never goes out: the scan would refuse the whole update)
+    out = fit(out)
+    for c in out["checklist"]:
+        if isinstance(c.get("text"), str) and c["text"].endswith("\u2026"):
+            c["text"] = _CUT_TOKEN.sub("\u2026", c["text"])
+    return out
 
+
+_CUT_TOKEN = re.compile(r"[?&]token=[A-Za-z0-9_-]*\u2026$|#k=[A-Za-z0-9_-]*\u2026$")
+
+
+def _url_keys(view, origin, files):
     def walk(obj):
         if isinstance(obj, dict):
             return {
@@ -1358,9 +1386,133 @@ def with_link_keys(root: Path, view: dict) -> dict:
             return [walk(v) for v in obj]
         return obj
 
-    out = walk(view)
-    full = all(isinstance(out.get(k), list) for k in ("history_tail", "attachments", "checklist"))
-    return fit(out) if full else out  # the keys make it longer: still under the snapshot budget
+    return walk(view)
+
+
+# The word-start guard of a link inside text (ORCH-3339/3346): only a link that starts the text or follows an
+# ASCII space or an opening mark: never one inside another address (`https://other/?u=https://pub/…` would
+# hand the key to the other site). Anything else before the link leaves it as it is, which is safe.
+_SP = "[ \t\n\r\f\v]"
+_WORD_START = rf"(?:^|(?<={_SP})|(?<=^[(<\[\"'])|(?<={_SP}[(<\[\"']))"
+_APP_NAME = re.compile(r"[a-z0-9-]{1,63}")
+_APP_TOKEN = re.compile(r"apv_[A-Za-z0-9_-]{16,128}")
+_KEPT_TOKEN = ("\u2026", "%E2%80%A6", "%e2%80%a6", "...")  # what the ticket file keeps instead of a token
+
+
+def _app_tokens(root: Path) -> dict:
+    """{app name: view token} of the apps this workspace published (publish keeps them since the deploy)."""
+    saved = _saved(net.secrets_dir(root) / "apps" / "view-tokens.json")
+    return {
+        k: v
+        for k, v in saved.items()
+        if isinstance(k, str) and _APP_NAME.fullmatch(k) and isinstance(v, str) and _APP_TOKEN.fullmatch(v)
+    }
+
+
+def _with_token(url: str, origin: tuple[str, str], tokens: dict) -> str:
+    """`url` with its view token when it is a link to an app this workspace published on its publish server
+    (`/a/<name>/…`, no query or only a kept or matching `token=`), else as is."""
+    if not url.isprintable() or any(c.isspace() for c in url):
+        return url
+    try:
+        p = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    if (p.scheme, p.netloc.lower()) != origin or p.username or p.password:
+        return url
+    m = re.fullmatch(r"/a/([a-z0-9-]{1,63})(/[A-Za-z0-9._~%/-]*)?", p.path)
+    if not m or not _plain_app_path(p.path) or (tok := tokens.get(m.group(1))) is None:
+        return url  # `~<cap>` is a capability address already: as it is
+    if p.query and p.query not in {f"token={k}" for k in (*_KEPT_TOKEN, tok)}:
+        return url
+    frag = f"#{p.fragment}" if p.fragment else ""
+    return f"{origin[0]}://{origin[1]}/a/{m.group(1)}{m.group(2) or '/'}?token={tok}{frag}"
+
+
+_TOKEN_OR_KEPT = r"(?:\u2026|%[Ee]2%80%[Aa]6|\.\.\.|apv_[A-Za-z0-9_-]{16,128})"
+
+
+def _plain_app_path(path: str) -> bool:
+    """A path that a browser does not move to another app: no `%` escape (`%2e%2e`, `%2f`), no `.` or `..`
+    segment, no empty segment and no `~<cap>` address (one already is a capability address)."""
+    if "%" in path or "\\" in path or "/~" in path:
+        return False
+    segs = path.split("/")[1:]
+    return not any(x in (".", "..") for x in segs) and "" not in segs[:-1]
+
+
+def _app_link_rx(origin: tuple[str, str], token: str = _TOKEN_OR_KEPT):
+    host = _WORD_START + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
+    # the path never ends in a dot (the end of a sentence); the link ends at a space, an end mark or the end
+    return re.compile(
+        host + r"/a/(?P<name>[a-z0-9-]{1,63})(?:/(?:[A-Za-z0-9_~%/-]|\.(?=[A-Za-z0-9_~%/-]))*)?"
+        rf"(?:\?token=(?P<tok>{token}))?(?:#[A-Za-z0-9_~%/=&-]*)?"
+        r"(?![A-Za-z0-9_~%/?#=&-]|\.\S)",
+        re.ASCII,
+    )
+
+
+def whole_links(root: Path, obj):
+    """A copy of `obj` for this workspace's own paired phones only (ORCH-3539 A1): every link to a file this
+    workspace shared gets its key back and every link to an app it published gets its view token, a whole
+    link string and a link inside text alike (the word-start guard of ORCH-3346 applies). `obj` itself when
+    this workspace shared nothing."""
+    out = with_own_link_keys(root, obj, in_text=True)
+    origin = _publish_origin(root)
+    tokens = _app_tokens(root) if origin else {}
+    if not tokens:
+        return out
+    rx = _app_link_rx(origin)
+
+    def text(o: str) -> str:
+        if "/a/" not in o:
+            return o
+        if not any(c.isspace() for c in o) and (w := _with_token(o, origin, tokens)) != o:
+            return w
+        return rx.sub(lambda m: _with_token(m.group(0), origin, tokens), o)
+
+    def walk(o):
+        if isinstance(o, str):
+            return text(o)
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return o
+
+    got = walk(out)
+    return obj if got == obj else got
+
+
+def mask_own_links(root: Path, obj):
+    """A copy of `obj` for the outgoing secret scan of a send to this workspace's own paired phones
+    (ORCH-3539 A1): the view token of an app THIS workspace published is left out (with its `?token=`)
+    only where it sits in a link to exactly that app on this workspace's publish server. Every other
+    token, key or secret stays and is still refused by the scan."""
+    origin = _publish_origin(root)
+    tokens = _app_tokens(root) if origin else {}
+    if not tokens:
+        return obj
+    rx = _app_link_rx(origin, r"apv_[A-Za-z0-9_-]{16,128}")
+
+    def hide(m):
+        if m.group("tok") is None or tokens.get(m.group("name")) != m.group("tok"):
+            return m.group(0)
+        g, a, b = m.group(0), m.start("tok") - m.start(0), m.end("tok") - m.start(0)
+        if not _plain_app_path(urllib.parse.urlsplit(g[: a - len("?token=")]).path):
+            return g  # an address a browser could move to another app: the token is refused
+        return g[: a - len("?token=")] + g[b:]  # only `?token=<that token>` leaves the scanned copy
+
+    def walk(o):
+        if isinstance(o, str):
+            return rx.sub(hide, o) if "apv_" in o else o
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, list):
+            return [walk(v) for v in o]
+        return o
+
+    return walk(obj)
 
 
 def with_own_link_keys(root: Path, obj, in_text: bool = False):
@@ -1938,6 +2090,20 @@ def _tasks_sig(ticket: dict, root: Path | None = None) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
+def _quiet_sig(ticket: dict) -> str:
+    """What sends a quiet full copy (ORCH-3535, B2): the newest chat line (a helper's answer in the
+    ticket's chat reaches the phone at once) and Preparing / What I found. Steps, status and the running
+    agent are left out: the light update carries status and running; results, failures and questions bring
+    their own copy."""
+    prep, found = ticket.get("prepare"), ticket.get("found")
+    data = [
+        history.last_chat_id(ticket),
+        prep.get("state") if isinstance(prep, dict) else None,
+        found if isinstance(found, dict) else None,
+    ]
+    return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
 def remember(root: Path, tid: str, to: str) -> None:
     """The phone follows this ticket now: later task changes go to `to` quietly."""
     if not (to == "phones" or to.startswith("ph_")):
@@ -1946,14 +2112,15 @@ def remember(root: Path, tid: str, to: str) -> None:
         ticket = tickets.load(root, tid)
     except (Refused, ValueError, KeyError, OSError):
         return
-    sig, status = _tasks_sig(ticket, root), ticket.get("status")
+    sig, status, quiet = _tasks_sig(ticket, root), ticket.get("status"), _quiet_sig(ticket)
+    running = _agent(root, ticket)[1]
 
     phones = _paired(root) if to == "phones" else [to]
 
     def put(state):
-        state["tickets"][tid] = {"to": to, "sig": sig, "at": time.time(), "status": status}
+        state["tickets"][tid] = {"to": to, "sig": sig, "at": time.time(), "status": status, "quiet": quiet}
         for ph in phones:  # the phone has a chat for the ticket now: sync_open skips it, light updates follow
-            _listed_now(state, ticket, ph, time.time())
+            _listed_now(state, ticket, ph, time.time(), running)
 
     with contextlib.suppress(Refused):  # the message went out already: a busy state file never makes it fail
         update_state(root, put)
@@ -1962,7 +2129,9 @@ def remember(root: Path, tid: str, to: str) -> None:
 LIGHT_DEBOUNCE = 5  # seconds between two light updates of one ticket
 
 
-def _light_sig(ticket: dict) -> str:
+def _light_sig(ticket: dict, running: bool | None = None) -> str:
+    """What a light update carries. `running` (an agent works on it now) counts since ORCH-3535: a full copy
+    no longer goes when the agent starts or stops, so "<agent> is working" ends through the light update."""
     data = [
         ticket.get("status"),
         ticket.get("title"),
@@ -1970,6 +2139,8 @@ def _light_sig(ticket: dict) -> str:
         ticket.get("started") is True,
         bool(ticket.get("waiting_on")),
     ]
+    if running is not None:
+        data.append(bool(running))
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()[:16]
 
 
@@ -2014,7 +2185,7 @@ def _paired(root: Path) -> list[str]:
     return [p["id"] for p in phones if str(p.get("id", "")).startswith("ph_")]
 
 
-def _listed_now(state: dict, ticket: dict, ph: str, now: float) -> None:
+def _listed_now(state: dict, ticket: dict, ph: str, now: float, running: bool | None = None) -> None:
     """A message with this ticket reached phone `ph`: the phone lists it now (its list is the newest update
     per ticket), so it gets light updates from here on. The relay took a message for `ph`, so a light backoff
     of that phone ends too (a passing refusal must not keep a phone's list stale for long)."""
@@ -2024,15 +2195,17 @@ def _listed_now(state: dict, ticket: dict, ph: str, now: float) -> None:
     if ticket["id"] not in got:
         got.append(ticket["id"])
         got.sort()
-    _set_light_baseline(state, ticket, ph, now)
+    _set_light_baseline(state, ticket, ph, now, running)
     state.setdefault("light_phone", {}).pop(ph, None)
 
 
-def _set_light_baseline(state: dict, ticket: dict, ph: str | None, now: float) -> None:
+def _set_light_baseline(
+    state: dict, ticket: dict, ph: str | None, now: float, running: bool | None = None
+) -> None:
     """The phone got a full view of this ticket now: what it carried is the baseline for light updates."""
     if ph and ph.startswith("ph_"):
         state.setdefault("light", {}).setdefault(ticket["id"], {})[ph] = {
-            "sig": _light_sig(ticket),
+            "sig": _light_sig(ticket, running),
             "at": now,
         }
 
@@ -2055,6 +2228,7 @@ def sync_light(root: Path, now: float | None = None) -> list[tuple[str, str]]:
     before = load_state(root)
     listed_ids = {tid for ph, ids in before.get("synced", {}).items() if ph in paired for tid in ids}
     all_ = ticketindex.load(root, sorted(listed_ids & known))
+    running = {tid: _agent(root, t)[1] for tid, t in all_.items()}  # read before the lock
     due: list[tuple[str, str, dict, str]] = []
 
     def claim(state):
@@ -2074,7 +2248,7 @@ def sync_light(root: Path, now: float | None = None) -> list[tuple[str, str]]:
             t = all_.get(tid)
             if t is None or len(due) >= LIGHT_MAX or now < backoff.get(ph, {}).get("retry", 0):
                 continue
-            sig, rec = _light_sig(t), light.setdefault(tid, {}).get(ph)
+            sig, rec = _light_sig(t, running.get(tid)), light.setdefault(tid, {}).get(ph)
             if rec is None:  # first sight: what the listing carried is the baseline
                 light[tid][ph] = {"sig": sig, "at": now}
             elif (
@@ -2192,12 +2366,13 @@ def _definite_refusal(e: Refused) -> bool:
 
 
 def sync(root: Path, now: float | None = None) -> list[str]:
-    """Snapshots for followed tickets whose tasks, status or running agent changed, at most one per ticket
-    every DEBOUNCE seconds (a change in between waits for the next pull). Quiet (kind note, never pushed),
-    except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless the agent sent
-    one itself (remember() then already saw the new status). A ticket nobody follows yet that moves to Review
-    or Done sends its result to the person's devices too (D3, ORCH-2833: always all devices, no Mobile mode;
-    the person mutes on the phone). Returns the ticket ids sent."""
+    """Snapshots for followed tickets that got a new chat line or What I found (_quiet_sig), at most one per
+    ticket every DEBOUNCE seconds (a change in between waits for the next pull). A change of steps, status or
+    the running agent alone sends nothing here (ORCH-3535, B2: sync_light tells status). Quiet (kind note,
+    never pushed), except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless
+    the agent sent one itself (remember() then already saw the new status). A ticket nobody follows yet
+    that moves to Review or Done sends its result to the person's devices too (D3, ORCH-2833: always all
+    devices, no Mobile mode; the person mutes on the phone). Returns the ticket ids sent."""
     from orch import relay
 
     now = time.time() if now is None else now
@@ -2225,8 +2400,12 @@ def sync(root: Path, now: float | None = None) -> list[str]:
             if sig == rec.get("sig") or now - rec.get("at", 0) < DEBOUNCE:
                 continue
             fin = _claim_result(state, tid, rec["to"]) if _just_finished(rec.get("status"), t) else None
+            quiet = _quiet_sig(t)
+            if fin is None and quiet == rec.get("quiet"):
+                rec.update(sig=sig, status=t.get("status"))  # steps or status only: no full copy (B2)
+                continue
             due.append((tid, rec["to"], t, fin, rec.get("status"), sig))
-            rec.update(sig=sig, at=now, status=t.get("status"))
+            rec.update(sig=sig, at=now, status=t.get("status"), quiet=quiet)
         # one status per ticket: the whole ticket where it was read (it may be newer than its index row)
         current = [full.get(r["id"], r) for r in all_]
         for t in current:
@@ -2262,7 +2441,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                 if claimed is not None:
                     if rec is None or rec.get("sig") != claimed:
                         return
-                    rec.update(sig=None, at=0)  # no debounce for the retry
+                    rec.update(sig=None, at=0, quiet=None)  # no debounce for the retry
                     if before is None:
                         rec.pop("status", None)
                     else:
@@ -2680,8 +2859,10 @@ def sync_open(root: Path, now: float | None = None) -> list[str]:
                 break  # the relay is away or refuses this phone: the next pull tries again
             have.add(t["id"])
 
-            def mark(st, ph=ph, t=t):
-                _listed_now(st, t, ph, time.time())
+            running = _agent(root, t)[1]
+
+            def mark(st, ph=ph, t=t, running=running):
+                _listed_now(st, t, ph, time.time(), running)
 
             update_state(root, mark)
             if t["id"] not in sent:

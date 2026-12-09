@@ -311,3 +311,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   the admin set, only to the phones that have the workspace (`GET /v1/phone/workspaces`). A file pin carries its key
   (as ORCH-2540 link buttons do); an app pin goes without its view token until A1 (ORCH-3539). Sign-in is the normal
   relay sign-in in the in-app browser (S3); the reach dot tries only the admin's address, with no sign-in data.
+- 2026-12-09 (ORCH-3539, owner pick A1 on the ORCH-3522 decision page, `security`): **links this workspace shared
+  or published reach the person's own paired phones whole**, also inside text: file links with their key, app
+  links with their view token. A chat text to the own phones may carry the app link with its token. Only the own
+  phones (never other workspaces, groups, subscribers, the ticket file, git or logs); the outgoing scan lets
+  through only that app's own token in a link to that app. The relay database holds whole links (encrypted at
+  rest, its admin can read them): accepted by the owner. Off switches: sign out a lost phone; Stop sharing or
+  renew the app token in Publish.

@@ -253,7 +253,8 @@ again, `--remove` takes the domain away, and with neither it shows the state.
 How a domain becomes the app's (`PUT /v1/apps/<name>/domain`, contracts/publish-api.md):
 1. The workspace that owns the app stores the name. One domain per app; only apps with `reach = "public"`.
 2. The server answers with the DNS entries to make: a TXT entry `_orch-publish.<domain>` with a code, and A/AAAA
-   entries (or a CNAME to the publish server's name) for the domain itself.
+   entries (or a CNAME to the publish server's name) for the domain itself. The A entry must be its own entry for
+   the name: once the TXT proof exists, a wildcard `*` entry no longer covers it (the guides say so).
 3. The server checks both (on store, and on `POST .../domain/check`). The code is made from the server's own key for
    this workspace and this name: it proves that the workspace controls the name. Without it a name that merely
    points at the server (another site on the same machine, a domain an app gave up) could be taken by any workspace.

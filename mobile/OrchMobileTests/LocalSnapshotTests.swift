@@ -153,4 +153,58 @@ final class LocalSnapshotTests: XCTestCase {
         XCTAssertEqual(snapshotURL.deletingLastPathComponent(), dir.deletingLastPathComponent())
         XCTAssertNotEqual(snapshotURL.deletingLastPathComponent(), dir)
     }
+
+    // MARK: ORCH-3535 (issue 4459): the feed cursor, its fold and downloaded files survive a start
+
+    func testAColdStartReadsTheFeedOnFromTheKeptCursor() async throws {
+        let m = model()
+        let mock = try XCTUnwrap(m.mock)
+        await mock.seedV2(MockV2.seed() + [MockV2.request()])
+        await mock.setFeedOn(true)
+        m.feedState = nil; m.feedCursor = nil
+        await m.refresh()
+        let cursor = try XCTUnwrap(m.feedCursor)
+        XCTAssertNotNil(m.v2.requests[MockV2.requestId])
+        m.persistSnapshotNow(); LocalSnapshotStore.flush(at: snapshotURL)
+        let s = try XCTUnwrap(LocalSnapshotStore.load(from: snapshotURL, phoneId: phone))
+        XCTAssertEqual(s.feed?.cursor, cursor)
+        XCTAssertEqual(s.feed?.fold, m.v2, "the fold round-trips")
+
+        StubProtocol.seen = []
+        StubProtocol.handler = { _ in (200, Data(#"{"items":[]}"#.utf8)) }
+        let cold = model(mock: false)
+        XCTAssertEqual(cold.feedCursor, cursor)
+        XCTAssertEqual(cold.v2, m.v2, "the cards are there before any network call")
+        await cold.refresh()
+        let reads = StubProtocol.seen.filter { $0.url?.path == "/v1/feed" }
+        XCTAssertFalse(reads.isEmpty)
+        XCTAssertTrue(reads.allSatisfy { ($0.url?.query ?? "").split(separator: "&").contains("after=\(cursor)") }, "never again from the start")
+        XCTAssertNotNil(cold.v2.requests[MockV2.requestId], "the kept fold stays")
+    }
+
+    func testAFoldThatNoLongerDecodesIsDroppedAloneAndTheFeedIsReadFromTheStart() async throws {
+        _ = await filledModel()
+        let data = try Data(contentsOf: snapshotURL)
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        obj["feed"] = ["cursor": "c9", "fold": ["commands": 7]]
+        try JSONSerialization.data(withJSONObject: obj).write(to: snapshotURL)
+        let s = try XCTUnwrap(LocalSnapshotStore.load(from: snapshotURL, phoneId: phone), "the rest of the snapshot stays")
+        XCTAssertEqual(s.feed?.cursor, "c9")
+        XCTAssertNil(s.feed?.fold)
+        let cold = model(mock: false)
+        XCTAssertNil(cold.feedCursor, "a cursor without its fold is not used")
+        XCTAssertFalse(cold.workspaces.isEmpty)
+    }
+
+    func testDownloadedFilesStayOnDiskBetweenStartsAndGoOnSignOut() async throws {
+        let blobs = BlobDiskCache.directory(besideOutbox: dir)
+        let m = model()
+        BlobDiskCache.write(Data("png".utf8), id: "b_kept0001", in: blobs)
+        let got = await m.blob("b_kept0001")
+        XCTAssertEqual(got, Data("png".utf8), "read from disk, no download")
+        XCTAssertNil(BlobDiskCache.file("../x", in: blobs), "only blob ids name a file")
+        XCTAssertNil(BlobDiskCache.file("", in: blobs))
+        await m.signOut()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: blobs.path))
+    }
 }
