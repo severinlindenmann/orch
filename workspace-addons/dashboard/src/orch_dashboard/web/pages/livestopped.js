@@ -165,7 +165,9 @@ if (typeof module === 'object' && module.exports) {
     sendIds.delete(sess.id + '\u0001' + text);
     if (typeof liveChatNote === 'function') liveChatNote(sess.id, text);
     const res = r.state?.continue_result;
-    window.orch?.toast?.(res?.state === 'queued' ? 'Your message waits. The helper starts with it when a helper place is free.' : 'The helper goes on with your message.', 'ok');
+    // the helper starts after this answer (ORCH-3531); a retry of a start that failed says so
+    if (res?.state === 'failed') window.orch?.toast?.('The helper did not start. Your message waits on the ticket.', 'error');
+    else window.orch?.toast?.(res?.state === 'queued' ? 'Your message waits. The helper starts with it when a helper place is free.' : 'The helper goes on with your message.', 'ok');
     if (typeof liveLayerFill === 'function') liveLayerFill();
     return {ok:true, text:''};
   };
