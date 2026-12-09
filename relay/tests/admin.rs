@@ -1090,3 +1090,15 @@ async fn version_is_for_the_admin_only_and_names_a_newer_version_from_the_note()
         .unwrap();
     assert!(h.text().await.unwrap().starts_with("ok"));
 }
+
+/// ORCH-3530: on a phone the "Show more" button of a list sits at the list's left edge, not 24 px in.
+#[test]
+fn show_more_button_has_no_phone_indent() {
+    let css = include_str!("../web/style.css");
+    assert!(css.contains("@media(max-width:720px){.card-row.list-foot>.btn{margin-left:0}}"));
+    let page = include_str!("../web/portal.html");
+    assert!(page.contains("'Showing '+shown+' of '+hits.length"));
+    assert!(page.contains(
+        "el('div',{class:'row card-row list-foot'},el('span',{class:'meta grow'},'Showing '+shown"
+    ));
+}

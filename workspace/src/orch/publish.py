@@ -1371,6 +1371,12 @@ def domain_remove(root: Path, name: str) -> None:
     _domain_call(root, "DELETE", f"/v1/apps/{_app_name(name)}/domain")
 
 
+_WILDCARD_NOTE = (
+    "\nAdd the A entry for the name itself, even if you already have a wildcard (*) entry: "
+    "once the TXT entry exists, the wildcard no longer covers the name."
+)
+
+
 def domain_text(app: dict) -> str:
     """What `orch publish domain` prints: the state, the DNS entries while it waits, the next step."""
     name, d = app.get("name", ""), app.get("domain")
@@ -1388,7 +1394,7 @@ def domain_text(app: dict) -> str:
     if recs:
         lines.append("Make these at the place where you bought the domain:")
         lines += [f"  {r.get('type', '')}  {r.get('name', '')}  {r.get('value', '')}" for r in recs]
-    lines.append("A new entry can take up to an hour to show.")
+    lines.append("A new entry can take up to an hour to show." + _WILDCARD_NOTE)
     return "\n".join(lines)
 
 

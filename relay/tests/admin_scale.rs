@@ -230,6 +230,38 @@ async fn people_come_a_page_at_a_time_at_ten_thousand() {
     assert_eq!(ids(&p), vec![format!("rp_{:016x}", 1234)]);
     let p = get(&t, "/admin/api/people?limit=15&q=anna%20person0000").await;
     assert_eq!(p["total"], 1);
+    // umlauts and other non-ASCII letters fold in any case (ORCH-3482)
+    {
+        let c = t.app.db.lock().unwrap();
+        for (id, name) in [
+            ("rp_umlaut_a", "Ärger Özil"),
+            ("rp_umlaut_b", "ŁÓDŹ Straße"),
+        ] {
+            c.execute(
+                "INSERT INTO people(id,name,email,created_at) VALUES(?1,?2,NULL,?3)",
+                rusqlite::params![id, name, orch_relay::util::now()],
+            )
+            .unwrap();
+        }
+    }
+    for (q, want) in [
+        ("%C3%A4rger", "rp_umlaut_a"),
+        ("%C3%B6zil", "rp_umlaut_a"),
+        ("%C3%84RGER", "rp_umlaut_a"),
+        ("%C5%82%C3%B3d%C5%BA", "rp_umlaut_b"),
+    ] {
+        let p = get(&t, &format!("/admin/api/people?limit=15&q={q}")).await;
+        assert_eq!(ids(&p), vec![want.to_string()], "q={q}");
+    }
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "DELETE FROM people WHERE id LIKE 'rp\\_umlaut\\_%' ESCAPE '\\'",
+            [],
+        )
+        .unwrap();
     // %, _ and \ are plain characters, not patterns
     for q in ["%25", "_", "%5C", "%25%25"] {
         let p = get(&t, &format!("/admin/api/people?limit=15&q={q}")).await;
