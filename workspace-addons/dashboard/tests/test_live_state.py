@@ -296,6 +296,37 @@ def test_one_state_build_looks_at_the_ticket_files_once(tmp_path, monkeypatch):
     assert len(looks) == 2
 
 
+def test_a_cold_start_writes_the_index_once_before_the_parallel_reads(tmp_path, monkeypatch):
+    """ORCH-3569: at a start without an index file the build takes its one look first, so the reads answered by
+    the read worker (other processes) find the index file instead of each parsing every ticket file. A build
+    with a valid index file (a restart) parses no ticket file at all."""
+    import subprocess
+
+    from orch import ticketindex
+
+    for i in range(6):
+        _write(tmp_path, f"t_cold{i:02d}", "done" if i % 2 else "open", i)
+    parsed, at_submit = [], []
+    real_parse = ticketindex._parse
+    monkeypatch.setattr(ticketindex, "_parse", lambda *a: parsed.append(a[1]) or real_parse(*a))
+    real_submit = data.ThreadPoolExecutor.submit
+
+    def submit(self, fn, /, *a, **kw):
+        at_submit.append(ticketindex.index_path(tmp_path).is_file())
+        return real_submit(self, fn, *a, **kw)
+
+    monkeypatch.setattr(data.ThreadPoolExecutor, "submit", submit)
+    # no process of orch's own: every read that is not answered here fails the same quiet way
+    monkeypatch.setattr(data, "_run", lambda *a, **kw: subprocess.CompletedProcess(a, 1, "", ""))
+    assert not ticketindex.index_path(tmp_path).exists()
+    data.load_state(tmp_path, data.SELF, with_settings=True)
+    assert at_submit and all(at_submit)  # the index file was there before the first parallel read
+    assert sorted(parsed) == [f"t_cold{i:02d}" for i in range(6)]  # every file once
+    parsed.clear()
+    data.load_state(tmp_path, data.SELF, with_settings=True)  # a restart with the index file in place
+    assert parsed == []
+
+
 def test_the_ticket_list_warms_after_the_first_state(monkeypatch):
     """ORCH-1621: reading every ticket for the Tickets pages ran beside the first state build and both took
     turns; now it starts once the first state is stored."""
