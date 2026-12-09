@@ -301,3 +301,23 @@ async fn a_phone_reading_from_its_cursor_gets_only_what_is_new() {
         .collect();
     assert_eq!(revs, vec![6]);
 }
+
+#[tokio::test]
+async fn a_snapshot_to_another_address_never_hides_one_to_the_person() {
+    let t = start().await;
+    let w = t.add_ws("Orch").await;
+    let p = t.pair_phone(&[&w]).await;
+    let a = "t_aaaaaa";
+    post(&t, &w, &snapshot(&w, a, 1, false, 2)).await;
+    // a newer snapshot of the same ticket to an address that reaches other devices (here: the ticket's chat)
+    let mut other = snapshot(&w, a, 2, false, 2);
+    other["to"] = chat_of(&w.id, a).into();
+    let _ = t.call(&w, "POST", "/v1/messages", Some(other)).await;
+    let (items, ..) = read_all(&t, &p, None).await;
+    let revs: Vec<i64> = of_kind(&items, "state", "ticket")
+        .iter()
+        .filter(|m| m["to"] == "person")
+        .map(|m| m["state"]["rev"].as_i64().unwrap())
+        .collect();
+    assert_eq!(revs, vec![1], "the person's own page stays");
+}

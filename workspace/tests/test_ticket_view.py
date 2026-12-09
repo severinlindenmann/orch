@@ -201,8 +201,8 @@ def _chat_line(proj, tid, text="Any news?"):
 
 
 def test_task_changes_alone_send_no_copy_a_chat_line_does_debounced(proj, run, new_ticket, conn):
-    """ORCH-3535 (B2): a change of steps sends no quiet full copy any more (the light update tells status); a new
-    chat line still does, at most once per DEBOUNCE seconds."""
+    """ORCH-3535 (B2): a change of steps sends no quiet full copy any more (the light update tells
+    status); a new chat line still does, at most once per DEBOUNCE seconds."""
     tid = new_ticket("Follow me")
     run("check", "add", tid, "one")
     run("relay", "send", "phones", "On it", "--ticket", tid, "--update", "ack")  # the phone follows it now

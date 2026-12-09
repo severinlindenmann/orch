@@ -1942,9 +1942,10 @@ def _tasks_sig(ticket: dict, root: Path | None = None) -> str:
 
 
 def _quiet_sig(ticket: dict) -> str:
-    """What sends a quiet full copy (ORCH-3535, B2): the newest chat line (a helper's answer in the ticket's chat
-    reaches the phone at once) and Preparing / What I found. Steps, status and the running agent are left out:
-    the light update carries status and running, results, failures and questions bring their own copy."""
+    """What sends a quiet full copy (ORCH-3535, B2): the newest chat line (a helper's answer in the
+    ticket's chat reaches the phone at once) and Preparing / What I found. Steps, status and the running
+    agent are left out: the light update carries status and running; results, failures and questions bring
+    their own copy."""
     prep, found = ticket.get("prepare"), ticket.get("found")
     data = [
         history.last_chat_id(ticket),
@@ -1980,8 +1981,8 @@ LIGHT_DEBOUNCE = 5  # seconds between two light updates of one ticket
 
 
 def _light_sig(ticket: dict, running: bool | None = None) -> str:
-    """What a light update carries. `running` (an agent works on it now) counts since ORCH-3535: a full copy no
-    longer goes when the agent starts or stops, so "<agent> is working" ends through the light update."""
+    """What a light update carries. `running` (an agent works on it now) counts since ORCH-3535: a full copy
+    no longer goes when the agent starts or stops, so "<agent> is working" ends through the light update."""
     data = [
         ticket.get("status"),
         ticket.get("title"),
@@ -2049,7 +2050,9 @@ def _listed_now(state: dict, ticket: dict, ph: str, now: float, running: bool | 
     state.setdefault("light_phone", {}).pop(ph, None)
 
 
-def _set_light_baseline(state: dict, ticket: dict, ph: str | None, now: float, running: bool | None = None) -> None:
+def _set_light_baseline(
+    state: dict, ticket: dict, ph: str | None, now: float, running: bool | None = None
+) -> None:
     """The phone got a full view of this ticket now: what it carried is the baseline for light updates."""
     if ph and ph.startswith("ph_"):
         state.setdefault("light", {}).setdefault(ticket["id"], {})[ph] = {
@@ -2217,10 +2220,10 @@ def sync(root: Path, now: float | None = None) -> list[str]:
     """Snapshots for followed tickets that got a new chat line or What I found (_quiet_sig), at most one per
     ticket every DEBOUNCE seconds (a change in between waits for the next pull). A change of steps, status or
     the running agent alone sends nothing here (ORCH-3535, B2: sync_light tells status). Quiet (kind note,
-    never pushed), except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless the agent sent
-    one itself (remember() then already saw the new status). A ticket nobody follows yet that moves to Review
-    or Done sends its result to the person's devices too (D3, ORCH-2833: always all devices, no Mobile mode;
-    the person mutes on the phone). Returns the ticket ids sent."""
+    never pushed), except when the ticket just moved to Review or Done: then a pushed `result` (fb11), unless
+    the agent sent one itself (remember() then already saw the new status). A ticket nobody follows yet
+    that moves to Review or Done sends its result to the person's devices too (D3, ORCH-2833: always all
+    devices, no Mobile mode; the person mutes on the phone). Returns the ticket ids sent."""
     from orch import relay
 
     now = time.time() if now is None else now
@@ -2249,7 +2252,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
                 continue
             fin = _claim_result(state, tid, rec["to"]) if _just_finished(rec.get("status"), t) else None
             quiet = _quiet_sig(t)
-            if fin is None and quiet == rec.setdefault("quiet", quiet):
+            if fin is None and quiet == rec.get("quiet"):
                 rec.update(sig=sig, status=t.get("status"))  # steps or status only: no full copy (B2)
                 continue
             due.append((tid, rec["to"], t, fin, rec.get("status"), sig))
@@ -2707,7 +2710,9 @@ def sync_open(root: Path, now: float | None = None) -> list[str]:
                 break  # the relay is away or refuses this phone: the next pull tries again
             have.add(t["id"])
 
-            def mark(st, ph=ph, t=t, running=_agent(root, t)[1]):
+            running = _agent(root, t)[1]
+
+            def mark(st, ph=ph, t=t, running=running):
                 _listed_now(st, t, ph, time.time(), running)
 
             update_state(root, mark)

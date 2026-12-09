@@ -63,7 +63,12 @@ enum BlobDiskCache {
     static func write(_ data: Data, id: String, in dir: URL) {
         guard let url = file(id, in: dir) else { return }
         let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: dir.path) {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            var folder = dir, values = URLResourceValues()
+            values.isExcludedFromBackup = true   // a copy of what the relay holds: never in a device or iCloud backup
+            try? folder.setResourceValues(values)
+        }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         let keys: [URLResourceKey] = [.contentModificationDateKey]
         guard let all = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys), all.count > limit else { return }
