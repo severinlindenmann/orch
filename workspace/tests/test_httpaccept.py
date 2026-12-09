@@ -30,10 +30,18 @@ BURST = textwrap.dedent(
         s.connect_ex(("127.0.0.1", port))
         socks.append(s)
     ok, bad, first = 0, 0, ""
-    for s in socks:
+    sent = []
+    for s in socks:  # every request goes out first: a connection left idle would hit the handler's read limit
         try:
             s.settimeout(30)
             s.sendall(b"GET / HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n")
+            sent.append((s, None))
+        except OSError as e:
+            sent.append((s, e))
+    for s, err in sent:
+        try:
+            if err is not None:
+                raise err
             got = b""
             while True:
                 chunk = s.recv(65536)

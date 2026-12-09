@@ -295,10 +295,18 @@ for _ in range(n):
     s.connect_ex(("127.0.0.1", port))
     socks.append(s)
 ok, bad, first = 0, 0, ""
-for s in socks:
+sent = []
+for s in socks:  # every request goes out first: a connection left idle would hit the server's 10 s read limit
     try:
         s.settimeout(30)
         s.sendall(b"GET /app.js HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n")
+        sent.append((s, None))
+    except OSError as e:
+        sent.append((s, e))
+for s, err in sent:
+    try:
+        if err is not None:
+            raise err
         got = b""
         while chunk := s.recv(65536):
             got += chunk
