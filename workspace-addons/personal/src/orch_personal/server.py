@@ -121,7 +121,7 @@ def _person() -> api.Who:
         name = getpass.getuser()
     except Exception:  # noqa: BLE001
         name = "user"
-    return api.Who(helper=False, by="human:" + (re.sub(r"[^A-Za-z0-9_.@-]", "_", name)[:64] or "user"))
+    return api.Who(helper=False, by=api.login_actor(name))
 
 
 class Handler(BaseHTTPRequestHandler):

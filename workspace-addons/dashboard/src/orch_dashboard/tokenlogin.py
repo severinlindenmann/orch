@@ -70,6 +70,24 @@ def person_of(h, tok: dict | None) -> str | None:
     return p if isinstance(p, str) and p in people.load(h.root)["people"] else None
 
 
+def label_of(h, tok: dict | None) -> str | None:
+    """What a token session acts under (`--by human:<label>`): a password or relay sign-in its stable id
+    (`pw.p_…`, `relay.rp_…`, ORCH-3473), taken from the session record on this server, never from the request;
+    a retired token its picked profile. None: it may not act. The person's current name is kept for the pages."""
+    name = person_of(h, tok)
+    if name is None or not tok or tok.get("door") not in ("password", "relay"):
+        return name
+    try:
+        from orch import personid
+    except ImportError:  # a stand-alone dashboard without orch next to it: the name, as before
+        return name
+    label = personid.signin_label(tok.get("door"), tok.get("person"))
+    if label is None:
+        return None  # a record without a well-formed id never acts (never falls back to the name)
+    personid.remember(h.root, label, name)
+    return label
+
+
 def _password_name(h, tok: dict | None) -> str | None:
     """The name of the person of a password session while they can still sign in, else None."""
     try:

@@ -1334,6 +1334,22 @@ def _review_ask(ticket: dict, root: Path | None) -> tuple[str, str]:
     return reviewer.ask_left(left), reviewer.plain_left(left)
 
 
+READY_ASK = "Ready for you to accept: Close it if it looks right, or press Keep working."
+
+
+def _review_ready(ticket: dict, root: Path | None) -> str:
+    """ORCH-3520: what the Reviewer checked on a draft ticket it found ready for the person ("" when not)."""
+    if root is None:
+        return ""
+    from orch import reviewer
+
+    try:
+        ready = (reviewer._read_state(root).get(ticket.get("id")) or {}).get("ready")
+    except (OSError, ValueError, AttributeError):
+        ready = None
+    return " ".join(ready.split()) if isinstance(ready, str) and ready.strip() else ""
+
+
 def _check_why(
     problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool, ask: str = ""
 ) -> str:
@@ -1374,6 +1390,10 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     summary_text = str(ticket.get("summary") or "").strip()
     problem = _review_problem(ticket, root)
     ask, left_why = ("", "") if problem else _review_ask(ticket, root)
+    ready = "" if problem or ask else _review_ready(ticket, root)
+    if ready and all(st != "Open" for st, _, _ in rows) and not tickets.proof_state(ticket)["uncovered"]:
+        # ORCH-3520: a draft the Reviewer checked: the title says it is ready, the line what was checked
+        ask, left_why = READY_ASK, f"The Reviewer checked: {ready[:1].upper()}{ready[1:]}"
     paras = [_clip(f"In short: {summary_text}", 1200)] if summary_text else []
     lead = _short(summary_text, 200) if summary_text else ""
     if lead and not problem and not ask and not lead.endswith("…"):
@@ -1768,7 +1788,9 @@ def answered_elsewhere(root: Path, ticket: dict, q: dict, me: str = "") -> str:
     elif by.startswith("agent:"):
         who = "a helper"
     else:
-        who = by.removeprefix("human:") or "someone"
+        from orch import people
+
+        who = people.show(root, by).removeprefix("human:") or "someone"  # a person or sign-in id: the name
     at = now.get("answered_at") or now.get("at")
     said = " ".join(str(now.get("answer") or "").split())
     said = said if len(said) <= 120 else said[:119] + "…"

@@ -268,6 +268,17 @@ def test_relay_person_acts_as_themselves(live):
         root=root, headers={"Cookie": "; ".join(f"{k}={v}" for k, v in b.jar.items()), "X-Orch-Page": b.page}
     )
     assert tokenlogin.person_of(h, tokenlogin.current(h, need_page=True)) == "Anna"
+    # ORCH-3473: it acts under the relay's fixed id (from the session record), and reads as its current name
+    from orch import people as core_people
+
+    tok = tokenlogin.current(h, need_page=True)
+    label = tokenlogin.label_of(h, tok)
+    assert label == "relay." + tok["person"] and tok["person"].startswith("rp_")
+    assert core_people.show(root, "human:" + label) == "Anna"
+    dashlogin.relay_checked(root, tok["sid"], "Anna Berger", tok["right"], int(time.time()))
+    h.__dict__.pop("_tok_cache", None)
+    assert tokenlogin.label_of(h, tokenlogin.current(h, need_page=True)) == label  # a rename keeps the id
+    assert core_people.show(root, "human:" + label) == "Anna Berger"  # and old lines read as the new name
     h.headers = {**h.headers, "X-Orch-Page": "wrong"}
     h.__dict__.pop("_tok_cache", None)
     assert tokenlogin.current(h, need_page=True) is None  # the cookie alone does not act

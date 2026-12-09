@@ -819,7 +819,8 @@ a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px
 
 /* More below (UI.moreBelow, owner picked draft C, ORCH-3495): with no scrollbars, a list that goes on below its edge says
    how many and which: "3 more below · Usage, Skills". In the menu it is its own row under the list, so it never covers a
-   row; on the page a pill at the bottom while the page sits at its top, gone once it moves down or is at its end. */
+   row; on the page a pill at the bottom while the page sits at its top, gone once it moves down or is at its end. The
+   pill never lies on a button or link: it moves up above it, or stays away (ORCH-3527). */
 .more-below{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:4px 8px;border:0;border-top:1px solid var(--border);border-radius:0;background:none;color:var(--text-muted);font:inherit;font-size:12px;line-height:16px;text-align:left;cursor:pointer;flex:none}
 .more-below:hover{color:var(--text)}
 .more-below[hidden]{display:none}

@@ -153,7 +153,8 @@ def test_a_listed_feature_is_accepted_when_small_but_a_new_setting_still_waits(
 
 def test_a_draft_is_never_accepted_even_when_everything_else_is_fine(proj, run, new_ticket, facts, on):
     _finished(proj, run, new_ticket, "draft")
-    assert _verdict(proj) == [("leave", ownerpick.LEFT_WHY)]
+    ((verdict, why),) = _verdict(proj)  # ORCH-3520: checked, then ready for the owner, never accepted
+    assert verdict == "leave" and why.startswith(reviewer.READY)
 
 
 def test_an_empty_list_accepts_nothing_also_without_a_kind(proj, run, new_ticket, facts, on):
