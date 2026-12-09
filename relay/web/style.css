@@ -222,3 +222,5 @@ a.stat-tile{color:var(--text);text-decoration:none}a.stat-tile:hover{border-colo
 :root[data-size=master]{--fs-body:var(--fs-3)}
 :root[data-size=master] h1{font-size:var(--fs-title);line-height:36px;letter-spacing:-.025em}
 @media(min-width:721px){:root[data-size=master] .topbar{min-height:var(--topbar-height)}:root[data-size=master] .btn.primary,:root[data-size=master] .btn.primary.sm{min-height:var(--control-height)}}
+/* ORCH-3530: the Show more button of a list stays at the list's left edge on a phone (no 24 px icon indent) */
+@media(max-width:720px){.card-row.list-foot>.btn{margin-left:0}}
