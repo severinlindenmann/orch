@@ -53,7 +53,10 @@ def test_only_matching_old_folders_can_go(tree):
 def test_links_are_never_followed_or_removed(tree, tmp_path):
     _, test, _ = tree
     outside = _mk(tmp_path / "precious", 100)
-    os.symlink(outside, test / "e2e-link")
+    try:
+        os.symlink(outside, test / "e2e-link")
+    except OSError:  # Windows without the right to make links
+        pytest.skip("this account can not make symbolic links")
     assert catalogue.find("test-homes") == []
     res = catalogue.clean("test-homes", [catalogue.Candidate(str(test / "e2e-link"), 0, 100, None)])
     assert not res[0]["ok"] and (outside / "f0.txt").exists()

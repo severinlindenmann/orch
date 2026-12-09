@@ -341,7 +341,7 @@ def _disks_windows() -> list[Disk]:
                 id="main" if root[:2] == system else disk_id(root),
                 mount=root,
                 label=root[:2],
-                external=kind != 3 or root[:2] != system and kind == 2,
+                external=kind != 3,  # removable or network; a second fixed drive (D:) is inside
                 total_gb=total.value / GB,
                 free_gb=free.value / GB,
             )
