@@ -14,7 +14,14 @@ This part only turns M1's plain status into words and screens. It never reads fi
 | `workspace-addons/monitor/src/orch_monitor/web/index.html`, `monitor.js` | The page, on the master kit only (`widgets.css` Monitor, gallery entry "Monitor") |
 | `workspace-addons/dashboard/mockup/monitor/` | Mockup screens: `monitor.html` (page C), `monitor-computers.html` (every computer), `monitor-cards.html` (Home, ticket, Review card, phone) |
 
-## Input: `orch.monitor.status/1` (what M1's status gives the page)
+## Reading M1's API
+
+`page.from_api(status, rules, actions, history)` turns M1's documents (`docs/monitor.md`: `orch.monitor.status/1`,
+`rules/1`, `actions/1`, `history/1`) into the input below; the page server answers `GET /api/page` with
+`page.build(page.from_api(...))`. A stop button shows only where M1 has a stop suggestion for that ticket (its `stop`
+takes the suggestion id); What can go's Remove sends the catalogue entry.
+
+## Input of `build()` (page-side shape)
 
 Example: `workspace-addons/monitor/tests/fixtures/status-busy.json`. Unknown fields are ignored; a missing number shows
 as nothing, never as a false alarm.
@@ -40,8 +47,8 @@ as nothing, never as a false alarm.
 
 | verb | target | from |
 |---|---|---|
-| `stop` | a group `id` | the sentence's first button, a ticket's row, the Home row |
-| `clean` | `<computer>:<entry>` | What can go (entries that are not removed by themselves) |
+| `stop` | a group `id` (from M1: its suggestion id `s_...`) | the sentence's first button, a ticket's row, the Home row |
+| `clean` | `<computer>:<entry>` (from M1: the entry) | What can go (entries that are not removed by themselves) |
 | `on` / `off` | a rule `id` | Rules (a person's act: `who = "people"`) |
 
 ## Where the news shows (one cause, one row)

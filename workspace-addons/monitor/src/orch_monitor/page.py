@@ -149,10 +149,11 @@ def can_go(status: dict[str, Any], cid: str) -> list[dict[str, Any]]:
         if e.get("computer") != cid:
             continue
         what = w.ENTRY_WORDS.get(e.get("entry"), "orch folders")
-        row = {"id": f"{cid}:{e.get('entry')}", "text": f"{int(e.get('count') or 0)} {what}", "size": w.gb(e.get("gb")),
+        target = e.get("target") or f"{cid}:{e.get('entry')}"
+        row = {"id": target, "text": f"{int(e.get('count') or 0)} {what}", "size": w.gb(e.get("gb")),
                "note": "Monitor removes these by itself" if e.get("auto") else "Removed only when you say so"}
         if not e.get("auto"):
-            row["action"] = {"label": "Remove", "verb": "clean", "target": f"{cid}:{e.get('entry')}"}
+            row["action"] = {"label": "Remove", "verb": "clean", "target": target}
         out.append(row)
     return out
 
@@ -276,8 +277,16 @@ def _action_text(a: dict, titles: dict) -> str:
     if a.get("skipped"):
         return f"{title}: nothing done ({a['skipped']})."
     what = DO_WORDS.get(a.get("do"), str(a.get("do") or "Acted").capitalize())
+    names = ", ".join(a.get("names") or [])
+    n = a.get("stopped") or a.get("count")
+    if a.get("do") == "stop" and (names or n):
+        what = f"Stopped {n or ''} {names}".replace("  ", " ").strip()
+        if a.get("memory_gb"):
+            what += f", {w.gb(a['memory_gb'])} memory"
+    elif a.get("do") == "clean" and (a.get("freed_gb") or a.get("gb")):
+        what = f"Removed {w.ENTRY_WORDS.get(a.get('entry'), 'orch folders')}, {w.gb(a.get('freed_gb') or a.get('gb'))}"
     if a.get("try"):
-        what = "Try run, would have: " + what.lower()
+        what = "Try run, would have: " + what[0].lower() + what[1:]
     tail = f" ({a['target']})" if a.get("target") not in (None, "", "this") else ""
     return f"{title}: {what}{tail}."
 
@@ -289,7 +298,11 @@ def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | No
     Tolerant: a field M1 leaves out shows as nothing on the page, never as an alarm."""
     titles = _rule_titles(rules_doc)
     pts = (history or {}).get("points") or (history or {}).get("rows") or []
-    trend = {k: [p.get(k) for p in pts if p.get(k) is not None] for k in ("cpu", "mem", "disk")}
+    trend = {k: [p.get(k) for p in pts if p.get(k) is not None] for k in ("cpu", "mem", "helpers")}
+    free = [p.get("disk_free_gb") for p in pts if p.get("disk_free_gb") is not None]
+    # a stop needs M1's suggestion: the alert of that ticket with a proposal and verb stop
+    stops = {a.get("ticket"): a.get("proposal") for a in status.get("alerts") or []
+             if a.get("proposal") and a.get("verb") == "stop" and a.get("ticket")}
     holding = status.get("holding") or []
     comps = []
     for c in status.get("computers") or []:
@@ -306,9 +319,10 @@ def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | No
                        "total_gb": total, "pressure": PRESSURE.get(det.get("pressure_level") or "", None),
                        "swap_gb": det.get("swap_gb"), "trend": trend["mem"]},
             "disks": [{**d, "full_in_days": d.get("full_in_days", d.get("days_to_full")),
-                       **({"trend": trend["disk"]} if d.get("orch") else {})} for d in c.get("disks") or []],
+                       **({"trend": [round(float(d.get("total_gb") or 0) - f, 1) for f in free]} if d.get("orch") and free else {})}
+                      for d in c.get("disks") or []],
             "helpers": {"running": four.get("helpers") or 0,
-                        "waiting": int(status.get("waiting") or 0)},
+                        "waiting": int(status.get("waiting") or 0), "trend": trend["helpers"]},
             "processes": det.get("processes"),
         }
         if comp["memory"]["pressure"] is None and comp["memory"]["used_gb"] is not None and total:
@@ -323,12 +337,14 @@ def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | No
     for g in status.get("helpers") or []:
         progs = [{"name": p.get("name"), "count": p.get("count") or 1} for p in g.get("programs") or []]
         top = progs[0] if progs else None
-        groups.append({"id": g.get("ticket"), "computer": g.get("computer") or "this",
+        proposal = stops.get(g.get("ticket"))
+        groups.append({"id": proposal or g.get("ticket"), "computer": g.get("computer") or "this",
                        "ticket": g.get("key") or g.get("ticket"), "title": g.get("title") or "",
                        "programs": progs, "cpu": g.get("cpu_pct"), "memory_gb": g.get("memory_gb"),
                        "disk_gb": g.get("disk_gb"), "since": g.get("since"), "run_done": bool(g.get("ended")),
-                       "can_stop": bool(top), "stop": top})
-    can = [{"computer": "this", "entry": f.get("entry"), "count": f.get("count") or 0, "gb": f.get("can_go_gb") or 0,
+                       "can_stop": bool(top and proposal), "stop": top})
+    can = [{"computer": "this", "entry": f.get("entry"), "target": f.get("entry"), "count": f.get("count") or 0,
+            "gb": f.get("can_go_gb") or 0,
             "auto": f.get("entry") in ("test-homes", "pytest-temp")}
            for f in status.get("folders") or [] if f.get("cleanable") and (f.get("can_go_gb") or 0) > 0]
     acts = list((actions_doc or {}).get("actions") or [])

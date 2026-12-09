@@ -141,16 +141,24 @@ def test_m1_documents_draw_the_same_page():
                             "describe": "When more than 2 Simulators for 10 min: stop the oldest."}]}
     actions_doc = {"actions": [{"at": "2026-12-09T09:58:00Z", "rule": "b-busy", "do": "hold_starts", "target": "this"},
                                {"at": "2026-12-09T09:59:00Z", "rule": "b-busy", "do": "post-check", "target": "this"}]}
-    m = page.build(page.from_api(status, rules_doc, actions_doc))
+    history = {"points": [{"t": 1, "cpu": 40, "mem": 80, "helpers": 3, "disk_free_gb": 20.0},
+                          {"t": 2, "cpu": 64, "mem": 92, "helpers": 4, "disk_free_gb": 18.0}]}
+    m = page.build(page.from_api(status, rules_doc, actions_doc, history))
     v = m["views"]["this"]
     assert v["sentence"]["say"] == "2 helpers wait to start: memory is nearly full."
-    assert v["sentence"]["actions"][0] == {"label": "Stop the 3 Simulators", "verb": "stop", "target": "t_aaaaaa", "primary": True}
+    assert v["sentence"]["actions"][0] == {"label": "Stop the 3 Simulators", "verb": "stop", "target": "s_1a2b3c4d", "primary": True}
     assert [(n["label"], n["value"]) for n in v["numbers"]] == [
         ("Processor", "64%"), ("Memory", "18.4 of 20 GB"), ("Disk", "18 GB free"), ("Helpers", "4 running, 2 wait")]
     assert v["numbers"][1]["tone"] == "full" and v["numbers"][2]["note"] == "Full in about 2 days at this pace"
     assert "Backup (external)" in [f["label"] for f in v["details"]]
     assert v["helpers"]["rows"][0]["ticket"] == "ORCH-1234"
-    assert v["can_go"][0]["text"] == "23 old test folders"
+    assert v["can_go"][0]["text"] == "23 old test folders" and v["can_go"][0]["id"] == "test-homes"
+    assert v["numbers"][0]["trend"] == [40, 64] and v["numbers"][2]["trend"] == [374.0, 376.0]
+    assert v["numbers"][3]["trend"] == [3, 4]
+    # no suggestion for a ticket: no stop button (M1's stop takes a suggestion id)
+    status["alerts"] = []
+    bare = page.build(page.from_api(status, rules_doc, actions_doc))["views"]["this"]
+    assert "action" not in bare["helpers"]["rows"][0] and not any(a.get("verb") == "stop" for a in bare["sentence"]["actions"])
     assert [f["text"] for f in v["feed"]] == ["Busy computer: new helpers wait: New helper starts wait."]
     busy = next(r for r in m["rules"]["rows"] if r["id"] == "b-busy")
     assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == "Built in"
