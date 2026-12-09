@@ -26,6 +26,7 @@ THROUGH_THE_DOOR = {
     ("factory/src/orch_factory/service.py", "_spawn"),
     ("files/src/orch_files/service.py", "start"),
     ("insights/src/orch_insights/service.py", "start"),
+    ("monitor/src/orch_monitor/service.py", "start"),
     ("personal/src/orch_personal/service.py", "start"),
     ("pull-requests/src/orch_pull_requests/cli.py", "start_runner"),
     ("pull-requests/src/orch_pull_requests/service.py", "start"),

@@ -1,0 +1,271 @@
+"""Monitor's files, all plain JSON under .orch/addons/monitor/ (gitignored, R1.3), each with a hard size cap from
+day one (the hand-made guard's log grew to 140 MB, addendum point 2):
+
+    rules/<id>.json      one rule a helper or person added (orch.monitor.rule/1)
+    builtin.json         a person's changes to built-in rules: {id: {state?, when?, then?, limits?, tell?}}
+    state.json           what the loop knows between ticks: rule episodes, action times, launch records, proposals
+    now.json             the last sample summary (what `now`, the page and the phone read when the loop runs)
+    minutes.jsonl        one line a minute for a day        (at most MINUTES_KEEP lines)
+    quarters.jsonl       one line every 15 minutes, 30 days (at most QUARTERS_KEEP lines)
+    actions.jsonl        the audit log: every action and try run (rotated at AUDIT_MAX bytes, one old file kept)
+
+Writes are a new file + rename (atomic). Nothing here follows a link out of the workspace.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import time
+from pathlib import Path
+
+from .rules import BUILTIN_IDS, RuleError, content_hash, validate
+
+MINUTES_KEEP = 1440
+QUARTERS_KEEP = 2880
+AUDIT_MAX = 1_000_000  # bytes, then actions.jsonl -> actions.1.jsonl (one old file kept)
+STATE_MAX = 2_000_000
+RULES_MAX = 200  # rule files read; more are ignored (a helper loop that writes rules can not grow it forever)
+
+
+def base(root: Path) -> Path:
+    d = Path(root) / ".orch" / "addons" / "monitor"
+    for p in (Path(root) / ".orch", Path(root) / ".orch" / "addons", d):
+        if p.is_symlink():
+            raise RuntimeError(f"{p} is a symbolic link; Monitor does not use it. Remove it and try again.")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _write(p: Path, text: str) -> None:
+    from orch.procs import write_text_atomic
+
+    write_text_atomic(p, text, prefix=".tmp-", suffix=p.suffix or ".json")
+
+
+def read_json(p: Path, default=None):
+    try:
+        if p.is_symlink() or p.stat().st_size > STATE_MAX:
+            return default
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(p: Path, data) -> None:
+    _write(p, json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+# ---------------------------------------------------------------- state
+
+
+def state(root: Path) -> dict:
+    s = read_json(base(root) / "state.json", {})
+    s = s if isinstance(s, dict) else {}
+    for k in ("rules", "owned", "proposals", "actions", "pending_stops"):
+        if not isinstance(s.get(k), dict if k != "actions" else list):
+            s[k] = {} if k != "actions" else []
+    return s
+
+
+def save_state(root: Path, s: dict) -> None:
+    write_json(base(root) / "state.json", s)
+
+
+def save_now(root: Path, doc: dict) -> None:
+    write_json(base(root) / "now.json", doc)
+
+
+def now_doc(root: Path) -> dict | None:
+    d = read_json(base(root) / "now.json")
+    return d if isinstance(d, dict) else None
+
+
+# ---------------------------------------------------------------- samples (two capped tiers)
+
+
+def _append_capped(p: Path, row: dict, keep: int) -> None:
+    line = json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n"
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(line)
+    try:
+        lines = p.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    if len(lines) > keep * 1.2:  # compact only now and then: one rewrite per ~20% growth
+        _write(p, "\n".join(lines[-keep:]) + "\n")
+
+
+def add_sample(root: Path, row: dict, last: dict) -> None:
+    """Append to the minute tier once a minute and the quarter tier once every 15 minutes. `last` (the loop's
+    memory) holds the times of the last lines."""
+    t = row["t"]
+    b = base(root)
+    if t - last.get("minute", 0) >= 60:
+        _append_capped(b / "minutes.jsonl", row, MINUTES_KEEP)
+        last["minute"] = t
+    if t - last.get("quarter", 0) >= 900:
+        _append_capped(b / "quarters.jsonl", row, QUARTERS_KEEP)
+        last["quarter"] = t
+
+
+def series(root: Path, span_s: int = 86400, tier: str | None = None) -> list[dict]:
+    """Sample rows of the last span_s seconds, oldest first (the minute tier for a day or less, else quarters)."""
+    tier = tier or ("minutes" if span_s <= 86400 else "quarters")
+    p = base(root) / f"{tier}.jsonl"
+    cut = time.time() - span_s
+    out = []
+    try:
+        if p.is_symlink():
+            return []
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                with contextlib.suppress(ValueError):
+                    r = json.loads(line)
+                    if isinstance(r, dict) and isinstance(r.get("t"), (int, float)) and r["t"] >= cut:
+                        out.append(r)
+    except OSError:
+        return []
+    return out
+
+
+# ---------------------------------------------------------------- audit
+
+
+def audit(root: Path, entry: dict) -> None:
+    """One line per action or try run. Program names only, never command lines; the secret hider runs over the
+    text first (R5.2)."""
+    b = base(root)
+    p = b / "actions.jsonl"
+    entry = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}
+    line = json.dumps(hide(entry), ensure_ascii=False, separators=(",", ":"))
+    with contextlib.suppress(OSError):
+        if p.exists() and p.stat().st_size > AUDIT_MAX:
+            os.replace(p, b / "actions.1.jsonl")
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def hide(value):
+    """Every text in an entry through the phone's secret hider (anything that looks like a key, token or password
+    becomes [hidden]); numbers and keys stay."""
+    if isinstance(value, dict):
+        return {k: hide(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [hide(v) for v in value]
+    if isinstance(value, str):
+        try:
+            from orch.phone_view import redact
+        except ImportError:  # no core hider: Monitor stores program names only
+            return value
+        return redact(value)
+    return value
+
+
+def actions(root: Path, limit: int = 100, rule: str | None = None, ticket: str | None = None) -> list[dict]:
+    """The newest audit entries first."""
+    b = base(root)
+    rows: list[dict] = []
+    for name in ("actions.1.jsonl", "actions.jsonl"):
+        p = b / name
+        try:
+            if p.is_symlink():
+                continue
+            for line in p.read_text(encoding="utf-8").splitlines():
+                with contextlib.suppress(ValueError):
+                    r = json.loads(line)
+                    if isinstance(r, dict):
+                        rows.append(r)
+        except OSError:
+            continue
+    if rule:
+        rows = [r for r in rows if r.get("rule") == rule]
+    if ticket:
+        rows = [r for r in rows if r.get("ticket") == ticket]
+    return list(reversed(rows))[: max(1, min(limit, 1000))]
+
+
+# ---------------------------------------------------------------- rules on disk
+
+
+def rules_dir(root: Path) -> Path:
+    d = base(root) / "rules"
+    if d.is_symlink():
+        raise RuntimeError(f"{d} is a symbolic link; Monitor does not use it.")
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def builtin_overrides(root: Path) -> dict:
+    d = read_json(base(root) / "builtin.json", {})
+    return {k: v for k, v in d.items() if k in BUILTIN_IDS and isinstance(v, dict)} if isinstance(d, dict) else {}
+
+
+def set_builtin(root: Path, rid: str, change: dict) -> None:
+    d = builtin_overrides(root)
+    d[rid] = {**d.get(rid, {}), **change}
+    write_json(base(root) / "builtin.json", d)
+
+
+def own_rules(root: Path) -> tuple[list[dict], list[dict]]:
+    """(the rules added here, [{file, error}] for files that could not be used)."""
+    good, bad = [], []
+    files = sorted(rules_dir(root).glob("r_*.json"))[:RULES_MAX]
+    for f in files:
+        if f.is_symlink():
+            bad.append({"file": f.name, "error": "a link; Monitor does not follow it"})
+            continue
+        raw = read_json(f)
+        try:
+            r = validate(raw)
+            if r["id"] != f.stem:
+                raise RuleError("The file name and the rule id differ.")
+            if r["state"] == "on" and r["then"]["do"] in ("stop", "clean") and r.get("allowed_hash") != content_hash(r):
+                r["state"] = "trying"  # changed after the yes (or never had one): back to a try run
+            good.append(r)
+        except RuleError as e:
+            bad.append({"file": f.name, "error": str(e)})
+    return good, bad
+
+
+def save_rule(root: Path, rule: dict) -> None:
+    write_json(rules_dir(root) / f"{rule['id']}.json", rule)
+
+
+def remove_rule(root: Path, rid: str) -> bool:
+    p = rules_dir(root) / f"{rid}.json"
+    if p.is_symlink() or not p.is_file():
+        return False
+    p.unlink()
+    return True
+
+
+def all_rules(root: Path) -> tuple[list[dict], list[dict]]:
+    from .rules import builtins
+
+    own, bad = own_rules(root)
+    return builtins(builtin_overrides(root)) + own, bad
+
+
+def find_rule(root: Path, rid: str) -> dict | None:
+    rules, _ = all_rules(root)
+    return next((r for r in rules if r["id"] == rid), None)
+
+
+# ---------------------------------------------------------------- the machine-wide action lock
+
+
+@contextlib.contextmanager
+def action_lock(root: Path, wait: float = 5.0):
+    """One action at a time on this computer, across workspaces (two workspaces never act twice on one thing).
+    The lock file lives in the user's orch folder."""
+    from orch import addons
+    from orch.procs import file_lock
+
+    try:
+        path = addons.home(Path(root)) / "monitor-action.lock"
+    except Exception:  # noqa: BLE001 - no orch home: the workspace's own folder
+        path = base(root) / "action.lock"
+    with file_lock(path, wait) as got:
+        yield got
