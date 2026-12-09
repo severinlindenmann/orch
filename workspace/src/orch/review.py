@@ -1958,8 +1958,9 @@ def run_last(t: dict, q: dict, card: dict, root: Path | None = None) -> dict:
 
 def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
     """ORCH-3545: a card asked before `orch ask` read a path given as the card's name as its file: when that
-    name is the path of a text or card file and the card shows nothing, the file's words go on the card and
-    the question becomes its name. Only on the way out; the stored card stays as it was asked."""
+    name is the path of a plain text file (.md, .txt) and the card shows nothing, the file's words go on the
+    card as paragraphs and the question becomes its name. Only on the way out; the stored card stays as it
+    was asked."""
     if card.get("kind") not in ("draft", "plan", "link") or card.get("preview") or card.get("open"):
         return card
     from orch import cli_review  # cli_review imports review

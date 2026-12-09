@@ -293,14 +293,18 @@ def path_title_preview(root: Path, tid: str | None, title, text_only: bool = Fal
     """ORCH-3545: a helper that gave a file's path as the card's name (`--draft <path>` without --file) left
     the person a card with only a path on it and nothing to open. When the name is one path of a file a card
     shows and that file is there, this is its preview (as --file would give); else None. `text_only`: only a
-    text or card file, whose words go into the card itself (no copy of the file is needed to show it)."""
+    plain text file (.md, .txt), whose words go into the card as paragraphs: no copy of the file is needed
+    to show it, and a .json card file is left out, as it could name its own preview type and file, which only
+    `orch ask` checks (review.prepare_card)."""
     if not isinstance(title, str) or not _PATH_TITLE.fullmatch(title.strip()):
         return None
-    if text_only and Path(title.strip()).suffix.lower() not in (".md", ".txt", ".json"):
+    if text_only and Path(title.strip()).suffix.lower() not in (".md", ".txt"):
         return None
     try:
         pv = _file_preview(root, title.strip(), "file", tid)
     except Refused:
+        return None
+    if text_only and (pv.get("type") != "doc" or set(pv) - {"type", "heading", "paras"}):
         return None
     if pv.get("type") in ("img", "page"):
         path = pv["src"]

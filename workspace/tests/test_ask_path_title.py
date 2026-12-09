@@ -70,3 +70,17 @@ def test_a_card_already_waiting_with_a_path_name_shows_the_file(proj, run, new_t
     assert "please give us the role." in card["preview"]["paras"]
     stored = json.loads(f.read_text(encoding="utf-8"))["questions"][-1]["card"]
     assert stored["title"] == path and "preview" not in stored  # only shown, never rewritten
+
+
+def test_a_card_file_path_on_a_waiting_card_is_not_read(proj, run, new_ticket):
+    """A .json card file could name its own preview type and file; only `orch ask` checks those."""
+    tid = new_ticket("Glance")
+    path = _artifact(proj, tid, "glance.json", json.dumps({"type": "page", "src": "../../elsewhere.html"}))
+    code, out, err = run("ask", tid, "Look?", "--draft", "x", "--then", "I go on")
+    assert code == 0, err
+    f = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(f.read_text(encoding="utf-8"))
+    t["questions"][-1]["card"] = {"kind": "draft", "title": path, "then": "I go on"}
+    f.write_text(json.dumps(t), encoding="utf-8")
+    card = _card(proj, tid)["card"]
+    assert card["title"] == path and "preview" not in card
