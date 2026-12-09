@@ -101,7 +101,7 @@ def test_outside_words_in_the_line_are_cleaned_and_capped(proj, run, rel):
     kept = tickets.load(proj, row["ticket"])["ext"]["relay"]["peer_lines"][f"{PEER}/t_peer000001"]
     assert len(kept["title"]) <= 200 and len(kept["summary"]) <= relay.TICKET_LINE_MAX
     assert "\n" not in kept["summary"] and kept["key"] == "ORCH-3485", (
-        "the key comes from the signed envelope"
+        "the key comes from the envelope the relay checked"
     )
 
 
