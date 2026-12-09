@@ -449,8 +449,9 @@ def processes() -> list[Proc]:
             return [Proc(pid, ppid, None, 0.0, 0.0, None, name[:80], name) for pid, ppid, name in _win_processes()]
         except (OSError, ValueError, AttributeError):
             return []
+    # -ww: Linux ps cuts args at 80 columns when piped, so a pattern late in a long line was never seen
     exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
-    return parse_ps(_out([exe, "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
+    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
 
 
 # ---------------------------------------------------------------- one sample
