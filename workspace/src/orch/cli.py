@@ -307,6 +307,11 @@ def _peer_copy_refusal(root: Path, ref: str, e: Refused) -> Refused:
             f'Need more: ask that workspace with orch relay send {line["from"]} "<question>" --ticket '
             f"{line['here']}, not your person."
         )
+    if len(seen) > 1:  # one key, several workspaces: never let the newest one stand for all of them
+        out.append(
+            f"{len(seen)} workspaces sent this key. Ask only the one whose message your ticket came from "
+            "(the ticket's history says who); if unsure, ask your person which one."
+        )
     return Refused("\n".join(out))
 
 

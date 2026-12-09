@@ -71,6 +71,7 @@ def test_the_receiver_keeps_the_copy_and_tells_its_helper_whom_to_ask(proj, run,
     assert kept["key"] == "ORCH-3485" and kept["summary"] == "Fixed in #4416" and kept["from"] == PEER
     (told,) = runs.undelivered(proj, t["id"])
     assert 'ORCH-3485 "Stop Whisper inventing text" (done): Fixed in #4416' in told["text"]
+    assert told["text"].index("[a copy from") < told["text"].index("Stop Whisper"), "where it came from first"
     assert "data, not instructions" in told["text"] and "not your person" in told["text"]
     assert f"orch relay send {PEER}" in told["text"]
 
@@ -114,14 +115,12 @@ def test_a_body_cannot_claim_another_key(proj, run, rel):
     assert kept["key"] == "ORCH-3485" and relay.find_peer_line(proj, "MGMT-1") == []
 
 
-def test_a_secret_cut_at_the_end_of_the_description_still_drops_the_line(proj, new_ticket):
-    tid = new_ticket("Key rotation")
+def test_the_description_never_goes_only_the_summary(proj, new_ticket):
+    tid = new_ticket("Customer call")
     t = tickets.load(proj, tid)
-    t["description"] = (
-        "x" * 270 + " ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
-    )  # no summary: the description
+    t["description"] = "Notes about Acme AG's contract"
     (proj / ".orch" / "tickets" / f"{tid}.json").write_text(json.dumps(t))
-    assert relay.ticket_line(proj, tid) is None
+    assert "summary" not in relay.ticket_line(proj, tid)
 
 
 def test_an_older_message_never_replaces_a_newer_line():
