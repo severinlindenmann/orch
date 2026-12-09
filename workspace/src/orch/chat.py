@@ -600,7 +600,7 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
     helper does; orch's hint line before it says where to answer. Nothing works on the ticket: it waits there
     and the next helper reads it first (the dashboard starts one, like Add to this ticket)."""
     text = _ticket_text(text)
-    tickets.no_secret(root, {"text": text}, "chat message")
+    tickets.no_secret(root, {"text": tickets.without_own_app_tokens(root, text)}, "chat message")
     who = tickets.current_actor(by)
     if not who.startswith("human:") or tickets.agent_tool():
         raise Refused(
@@ -629,7 +629,11 @@ def reply_ticket(root: Path, ref: str, text: str, summary: str | None = None) ->
     workspace Chat): one chat line on the ticket by the helper."""
     text = _ticket_text(text)
     short = tickets.clean_summary(summary) or msgsummary.require(text, None, "chat answer")  # ORCH-2539
-    tickets.no_secret(root, {"text": text, **({"summary": short} if short else {})}, "chat message")
+    # ORCH-3593: this workspace's own app links stay whole in a ticket chat; every other secret still refuses
+    said = {"text": text, **({"summary": short} if short else {})}
+    tickets.no_secret(
+        root, {k: tickets.without_own_app_tokens(root, v) for k, v in said.items()}, "chat message"
+    )
     t = _chat_ticket(root, ref)
     who = tickets.current_actor()
     mid = tickets.chat_line_id()

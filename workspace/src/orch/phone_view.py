@@ -1297,7 +1297,8 @@ def _url_art(source: str, url: str, kind_hint: str | None = None) -> tuple[str, 
 # also shown to the admin's subscribers), and only into the address (`url`) of a link, never into text the
 # phone shows. The relay keeps it encrypted at rest (its admin could read it: accepted by the owner for his
 # own phones). Other workspaces, groups and subscribers never get it; the phone keeps a key it got once.
-# App links (`?token=apv_…`) stay without their token: the outgoing secret scan (R5.2) refuses an app token.
+# App links (`?token=apv_…`) stay without their token in a send: the outgoing secret scan (R5.2) refuses an
+# app token. Only this workspace's own dashboard puts it back (with_own_link_keys, ORCH-3593).
 _SHARED_FILE = re.compile(r"/f/([A-Za-z0-9_-]{1,64})/?")
 
 
@@ -1337,6 +1338,29 @@ def _with_key(url: str, origin: tuple[str, str], files: dict) -> str:
     return url
 
 
+_OWN_APP = re.compile(r"/a/([a-z0-9-]{2,40})/?")
+# how a ticket keeps an app link (tickets.drop_link_keys), also after a copy that encoded or typed the mark
+_APP_KEPT = ("token=\u2026", "token=%E2%80%A6", "token=...")
+
+
+def _with_token(url: str, origin: tuple[str, str], apps: dict) -> str:
+    """ORCH-3593: `url` with its view token when it is a kept link (`?token=…`) to an app this workspace made
+    on its publish server, else as is."""
+    if not url.isprintable():  # as _with_key (ORCH-3346): fail closed
+        return url
+    try:
+        p = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    if (p.scheme, p.netloc.lower()) != origin or p.query not in _APP_KEPT or p.fragment:
+        return url
+    if m := _OWN_APP.fullmatch(p.path):
+        tok = apps.get(m.group(1))
+        if isinstance(tok, str) and re.fullmatch(r"apv_[A-Za-z0-9_-]{16,128}", tok):
+            return f"{origin[0]}://{origin[1]}/a/{m.group(1)}/?token={tok}"
+    return url
+
+
 def with_link_keys(root: Path, view: dict) -> dict:
     """A copy of `view` in which the address (`url`) of every file link this workspace shared carries its
     key (`#k=`). Only for a send to one paired phone of this workspace (ORCH-2540).
@@ -1371,13 +1395,20 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
     without the key (R5.1). Links of other workspaces stay as they are.
     `in_text` (ORCH-3339, owner q1): also a kept link inside text (a history line, a question, a note:
     "page: https://…/f/<id>#k=…") gets its key back, so the person never reads a cut link that does not open.
-    Only a link that carries the kept marker changes; the text around it stays."""
+    Only a link that carries the kept marker changes; the text around it stays.
+    ORCH-3593 (owner): the same for a link to an app this workspace made (`/a/<name>/?token=…`): it gets its
+    view token back, so the page opens from the chat. The ticket file keeps it without the token."""
     origin = _publish_origin(root)
     if origin is None:
         return obj
     files = _saved(net.secrets_dir(root) / "files" / "keys.json")
-    if not files:
+    apps = _saved(net.secrets_dir(root) / "apps" / "view-tokens.json")
+    if not files and not apps:
         return obj
+
+    def own(url: str) -> str:
+        return _with_token(_with_key(url, origin, files), origin, apps)
+
     kept = None
     if in_text:
         # only a link that starts the text or follows a space or an opening mark: never one inside another
@@ -1390,18 +1421,21 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
         start = rf"(?:^|(?<={sp})|(?<=^[(<\[\"'])|(?<={sp}[(<\[\"']))"  # opening mark only at a word start
         host = start + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
         # re.ASCII: no Unicode case folding (the Kelvin letter K is not a "k") in the host either
-        kept = re.compile(host + r"/f/[A-Za-z0-9_-]{1,64}/?#k=(?:\u2026|%E2%80%A6|\.\.\.)", re.ASCII)
+        mark = r"(?:\u2026|%E2%80%A6|\.\.\.)(?![A-Za-z0-9_%-])"  # the whole mark, not the start of a value
+        kept = re.compile(
+            host + rf"(?:/f/[A-Za-z0-9_-]{{1,64}}/?#k={mark}|/a/[a-z0-9-]{{2,40}}/?\?token={mark})", re.ASCII
+        )
 
     def walk(o):
         if isinstance(o, str):
-            if "/f/" not in o:
+            if "/f/" not in o and "/a/" not in o:
                 return o
             if not any(c.isspace() for c in o):
-                whole = _with_key(o, origin, files)
+                whole = own(o)
                 if whole != o or kept is None:
                     return whole
-            if kept is not None and "#k=" in o:
-                return kept.sub(lambda m: _with_key(m.group(0), origin, files), o)
+            if kept is not None and ("#k=" in o or "token=" in o):
+                return kept.sub(lambda m: own(m.group(0)), o)
             return o
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
