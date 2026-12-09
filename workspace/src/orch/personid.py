@@ -70,6 +70,8 @@ def clean_name(value) -> str:
     return name
 
 
+# capitals whose small letter looks like another Latin letter: mapped by their own look, before casefold
+_LOOKALIKE_CAPITALS = str.maketrans(dict(zip("ΗΝΥΙ", "HNYI", strict=True)))
 # letters of other scripts that look like Latin ones (after casefold): two names that differ only here are one
 _LOOKALIKE = str.maketrans(
     {
@@ -86,7 +88,8 @@ def name_key(name) -> str:
     if not isinstance(name, str):
         return ""
     s = unicodedata.normalize("NFKD", name)
-    s = "".join(ch for ch in s if not unicodedata.combining(ch)).casefold().translate(_LOOKALIKE)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch)).translate(_LOOKALIKE_CAPITALS)
+    s = s.casefold().translate(_LOOKALIKE)
     return " ".join(s.split())
 
 

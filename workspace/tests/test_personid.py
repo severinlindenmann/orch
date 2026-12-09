@@ -220,6 +220,11 @@ def test_look_alike_names_share_one_key(other):
     assert personid.name_key(other) == personid.name_key("Severin Lindenmann")
 
 
+def test_look_alike_capitals_map_by_their_look():
+    assert personid.name_key("ΗΑΝΝΑ") == personid.name_key("Hanna")  # Greek Eta, Alpha, Nu
+    assert personid.name_key("ΥΝΕ") == personid.name_key("yne")
+
+
 def test_different_names_keep_different_keys():
     assert personid.name_key("Jürg Müller") == personid.name_key("Jurg Muller")  # accents do not count
     assert personid.name_key("Anna") != personid.name_key("Anne")
