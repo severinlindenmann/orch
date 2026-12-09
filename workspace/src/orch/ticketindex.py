@@ -23,7 +23,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 6  # a row or entry changed shape: an index of another version is rebuilt
+VERSION = 7  # a row or entry changed shape: an index of another version is rebuilt (7: done_at, closed_at)
 NOTE_HEAD = 200
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
 _NEWER_RE = re.compile(r"orch\.ticket/(\d+)$")
@@ -109,6 +109,26 @@ def _failing(steps: list[dict]) -> bool:
     )
 
 
+_DONE_TEXT = re.compile(r"(?:->|to) done\b|^Done\b", re.IGNORECASE)
+
+
+def _done_line(h: dict) -> bool:
+    return h.get("kind") == "done" or bool(_DONE_TEXT.search(str(h.get("text") or "")))
+
+
+def done_at(t: dict):
+    """When a ticket was finished, as the Tickets page sorts its Done group: its own done_at, else for
+    a done ticket the time of its last history line that moved it to done (ORCH-3569: the page lists from the
+    index rows, so the row carries it); None when neither is known."""
+    if t.get("done_at"):
+        return t["done_at"]
+    if t.get("status") != "done":
+        return None
+    hist = t.get("history") if isinstance(t.get("history"), list) else []
+    line = next((h for h in reversed(hist) if isinstance(h, dict) and _done_line(h)), None)
+    return line["at"] if line and isinstance(line.get("at"), str) else None
+
+
 def _row(t: dict) -> dict:
     """The index row of one parsed ticket file."""
     steps = [x for x in t.get("checklist") or [] if isinstance(x, dict)]
@@ -155,6 +175,8 @@ def _row(t: dict) -> dict:
         # the add-ons with data on it: `orch ticket list --ext <name>` reads only their files (ORCH-1621)
         "ext": sorted(k for k in t["ext"] if isinstance(k, str)) if isinstance(t.get("ext"), dict) else [],
         "note_head": note[:NOTE_HEAD] if isinstance(note, str) else None,
+        "done_at": done_at(t),  # the Tickets page's Done order and "since" filter (ORCH-3569)
+        "closed_at": t.get("closed_at"),
     }
 
 

@@ -224,3 +224,137 @@ def test_endpoint_answers_same_origin_only(server):
         raise AssertionError("cross-site read answered")
     except urllib.error.HTTPError as e:
         assert e.code == 403
+
+
+def _mixed(root):
+    """Tickets of every status with owners, parents and done lines, distinct change times (a stable order)."""
+    statuses = ["open", "ready", "active", "waiting", "review", "done", "dropped"]
+    for i in range(140):
+        st = statuses[i % len(statuses)]
+        hist = [
+            {
+                "at": f"2026-11-{1 + i % 27:02d}T09:00:00Z",
+                "by": "agent:claude",
+                "text": f"Status: active -> {st}",
+            }
+        ]
+        _write(
+            root,
+            _ticket(
+                f"t_mix{i:06d}",
+                f"Mixed {i}",
+                st,
+                key=f"PIL-{2000 + i}",
+                owner=["Severin", "anna", "agent:claude", "lume"][i % 4],
+                parent="t_mix000000" if i % 9 == 1 else None,
+                updated_at=f"2026-11-{1 + i % 28:02d}T10:{i // 60:02d}:{i % 60:02d}Z",
+                history=hist,
+                waiting_on=None,
+                checklist=[],
+                questions=[],
+                ext={},
+            ),
+        )
+
+
+QUERIES = [
+    {},
+    {"status": "done"},
+    {"status": "done", "offset": 20, "limit": 10},
+    {"status": "open,waiting"},
+    {"status": "dropped"},
+    {"who": "anna"},
+    {"mine": "1"},
+    {"group": "t_mix000000"},
+    {"status": "done", "since": "2026-11-10"},
+    {"limit": 5, "offset": 3},
+]
+
+
+def test_page_from_the_index_is_the_page_of_the_full_read(ws):
+    """ORCH-3569: a page without search words is listed from the index rows; it is the same answer as the full
+    read of every ticket file gives (items, order, totals, counts, parts)."""
+    _mixed(ws)
+    for q in QUERIES:
+        query = {k: [str(v)] for k, v in q.items()}
+        ticketpages._POOL.clear()
+        quick = ticketpages.from_index(ws, query, "Severin", "lume")
+        ticketpages._POOL.clear()
+        full = ticketpages.page(ticketpages.rows_for(ws).rows(), query, "Severin", "lume")
+        assert quick is not None, q
+        full = json.loads(json.dumps(full))
+        for a, b in zip(quick["items"], full["items"], strict=False):
+            assert a == b, (q, {k: (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)})
+        assert quick == full, q
+
+
+def test_first_tickets_page_reads_only_its_own_ticket_files(ws):
+    """ORCH-3569: the first Tickets page read every ticket file (2.4 s at 3,574 tickets); now only the 50 shown."""
+    _many(ws, 260)
+    ticketpages._POOL.clear()
+    got = json.loads(ticketpages.answer(ws, {"status": ["done"]}))
+    assert len(got["items"]) == ticketpages.PAGE and got["total"] >= 260
+    assert ticketpages.rows_for(ws).read == ticketpages.PAGE
+    json.loads(ticketpages.answer(ws, {"status": ["done"]}))  # the same page again: kept rows, no new read
+    assert ticketpages.rows_for(ws).read == ticketpages.PAGE
+
+
+def test_a_search_still_reads_the_texts(ws):
+    _many(ws, 30)
+    _write(
+        ws,
+        _ticket(
+            "t_needle0001",
+            "Quiet title",
+            "done",
+            note="the invoice run",
+            waiting_on=None,
+            checklist=[],
+            questions=[],
+            ext={},
+        ),
+    )
+    ticketpages._POOL.clear()
+    assert ticketpages.from_index(ws, {"q": ["invoice"]}) is None
+    got = json.loads(ticketpages.answer(ws, {"q": ["invoice"], "status": ["done"]}))
+    assert [t["id"] for t in got["items"]] == ["t_needle0001"]
+
+
+def test_a_ticket_changed_after_the_index_look_shows_its_new_row(ws):
+    _many(ws, 5, status="open")
+    ticketpages._POOL.clear()
+    ticketpages.answer(ws, {})
+    t = _ticket(
+        "t_bulk00002",
+        "Renamed",
+        "open",
+        key="PIL-1002",
+        updated_at="2099-01-01T10:00:00Z",
+        waiting_on=None,
+        checklist=[],
+        questions=[],
+        ext={},
+    )
+    _write(ws, t)
+    got = json.loads(ticketpages.answer(ws, {}))
+    assert got["items"][0]["id"] == "t_bulk00002" and got["items"][0]["title"] == "Renamed"
+
+
+def test_warm_up_waits_and_gives_way(ws, monkeypatch):
+    """ORCH-3569: the read of every ticket file for search starts after the first view and pauses between
+    batches, so it does not slow the first requests after a start."""
+    import threading
+    import time
+
+    _many(ws, 120)
+    ticketpages._POOL.clear()
+    pauses = []
+    real_sleep = time.sleep
+    monkeypatch.setattr(ticketpages.time, "sleep", lambda s: pauses.append(s) or real_sleep(0))
+    ticketpages.warm(ws, delay=0.5)
+    for th in threading.enumerate():
+        if th.name == "ticket-rows":
+            th.join(10)
+    assert pauses[0] == 0.5
+    assert pauses[1:] == [ticketpages.WARM_PAUSE] * (ticketpages.rows_for(ws).read // ticketpages.WARM_BATCH)
+    assert ticketpages.rows_for(ws).read >= 120

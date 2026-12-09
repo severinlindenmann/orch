@@ -165,6 +165,7 @@ impl App {
         std::fs::create_dir_all(cfg.data_dir.join("blobs")).map_err(|e| e.to_string())?;
         let mut conn =
             Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
+        crate::signin::register_fold(&conn).map_err(|e| e.to_string())?;
         crate::store::init(&conn).map_err(|e| e.to_string())?;
         // ORCH-3383: the relay's own keys, made once; lost keys are reported, never silently replaced
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;

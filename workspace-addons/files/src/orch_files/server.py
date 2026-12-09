@@ -234,6 +234,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(index.folder(root, q.get("p", "")))
         if path == "/api/tickets":
             return self._json({"groups": index.ticket_groups(root)})
+        if path == "/api/ticket-files":
+            return self._json({"files": index.ticket_files(root, q.get("ids", "").split(","))})
         if path == "/api/search":
             limit = int(q.get("limit") or 60) if (q.get("limit") or "").isdigit() else 60
             return self._json(

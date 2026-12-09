@@ -305,6 +305,13 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   outbox sends per ticket in order, but tickets never wait for each other: a big upload (over 1 MB) runs beside the
   rest, every new topic is its own line. A new topic is handed over once it is saved on the phone (placeholder at once,
   upload in the back, retry as before). No relay or workspace change; extra takes of a new topic still wait for its ack.
+- 2026-12-09 (ORCH-3539, owner pick A1 on the ORCH-3522 decision page, `security`): **links this workspace shared
+  or published reach the person's own paired phones whole**, also inside text: file links with their key, app
+  links with their view token. A chat text to the own phones may carry the app link with its token. Only the own
+  phones (never other workspaces, groups, subscribers, the ticket file, git or logs); the outgoing scan lets
+  through only that app's own token in a link to that app. The relay database holds whole links (encrypted at
+  rest, its admin can read them): accepted by the owner. Off switches: sign out a lost phone; Stop sharing or
+  renew the app token in Publish.
 - 2026-12-09 (ORCH-3383, relay partners step 1): **each relay has its own two keys and a card.** Made once at first
   start, sealed with the master key in the relay database (backup = database + master key); lost keys are never
   replaced by themselves (`orch-relay admin keys new --confirm-lost`). The card is served at

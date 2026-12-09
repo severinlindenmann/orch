@@ -2396,7 +2396,7 @@ function appAddresses(app, d, down) {
     check.disabled = busy || down;
     const checked = dom.checked_at ? h('span', {className:'meta'}, 'Last checked ' + window.UI.clock(dom.checked_at)) : '';
     return [
-      h('p', {className:'meta'}, 'Log in where you bought ' + dom.host + ' and add these DNS entries. A new entry can take up to an hour to show; then press Check now.'),
+      h('p', {className:'meta'}, 'Log in where you bought ' + dom.host + ' and add these DNS entries. A new entry can take up to an hour to show; then press Check now.' + ' Add the A entry for the name itself, even if you already have a wildcard (*) entry: once the TXT entry exists, the wildcard no longer covers the name.'),
       // the server's sentence, unless it only repeats the entries listed below (no entry yet, not confirmed yet)
       ...(dom.problem && !/has no DNS entry yet|is not confirmed as yours yet/.test(dom.problem) ? [h('p', {className:'meta'}, dom.problem)] : []),
       ...(recs.length ? [h('div', {className:'card', role:'list', 'aria-label':'DNS entries to add'}, ...recs)] : []),

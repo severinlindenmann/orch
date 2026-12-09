@@ -50,6 +50,10 @@ def list_line(x: dict) -> str:
     nxt = "switched off" if x.get("off") else f"next {x.get('local') or x['at'] or 'unknown'}"
     if x["kind"] == "script":
         return f"{name}  script {x['script']}: {x['when']}, {nxt}  {x['title']}"
+    if x.get(
+        "group"
+    ):  # the ticket's own plan of a group of scripts: say what it is, not a third repeat (ORCH-3530)
+        return f"{name}  the group ({', '.join(x['group'])}): {x['when']}, {nxt}  {x['title']}"
     return f"{name}  {x['when']}, {nxt}  {x['title']}"
 
 
@@ -116,6 +120,7 @@ def describe(root: Path) -> list[dict]:
                     "at": at,
                     "when": cron_human(s["cron"], plain.zone(s.get("tz"))),
                     "local": local_text(at),
+                    **({"group": sorted(group_of(t))} if group_of(t) else {}),
                 }
             )
     return sorted(rows, key=lambda r: r["at"] or "")

@@ -15,6 +15,7 @@ import threading
 import time
 
 import pytest
+from diag_fixtures import reset_diag
 
 from orch import config, diag, runs, runs_live, tickets
 
@@ -189,7 +190,8 @@ def test_the_tool_gets_only_the_notice_and_the_agent_reads_the_input(proj, run, 
 
 @_tmux
 @pytest.mark.slow
-def test_an_enter_the_tool_dropped_is_sent_again_and_submits_once(proj, run, tui):
+def test_an_enter_the_tool_dropped_is_sent_again_and_submits_once(proj, run, tui, monkeypatch):
+    reset_diag(monkeypatch)  # reads diag events: earlier tests in this worker may have used up the rate limit
     """The P1.7 case: the line lands, the Enter is lost, the line sits in the prompt box."""
     start, out = tui
     tid = _ticket(run)
@@ -227,7 +229,8 @@ def _watch(proj, tid, rec, until, seconds=15.0):
 
 @_tmux
 @pytest.mark.slow
-def test_a_slow_starting_helper_gets_its_first_task_once_it_is_ready(proj, run, tui):
+def test_a_slow_starting_helper_gets_its_first_task_once_it_is_ready(proj, run, tui, monkeypatch):
+    reset_diag(monkeypatch)  # reads diag events (see above)
     """ORCH-190: a helper still starting (no prompt yet, keys lost) and then dropping the first Enter. Nothing
     is typed into the starting screen; once the prompt shows and is calm the notice goes in, the lost Enter is
     sent again, and the task is submitted exactly once without a person."""
@@ -415,6 +418,7 @@ def test_checks_that_cannot_tell_count_towards_the_give_up(proj, run, monkeypatc
 
 
 def test_never_give_up_while_the_pane_changes(proj, run, monkeypatch):
+    reset_diag(monkeypatch)  # reads diag events (see above)
     tid, rn, _, sent, screen = _stuck(proj, run, monkeypatch)
     assert _at(proj, tid, rn, 3) == "enter" and _at(proj, tid, rn, 61) == "enter"
     tick = iter(range(10_000))

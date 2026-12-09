@@ -999,7 +999,13 @@ const OrchBlocks = (() => {
     // one fixed name, aria-pressed says whether it is pinned ("Pin x, toggle button, pressed"; never "Unpin" + pressed)
     b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', 'Pin ' + title); b.title = on ? 'Unpin' : 'Pin';
     b.dataset.fkey = keyOf(b, 'pin');
-    b.addEventListener('click', () => { focusKey = b.dataset.fkey; });   // the row moves; its pin keeps the focus
+    b.addEventListener('click', () => {
+      focusKey = b.dataset.fkey;   // the row moves; its pin keeps the focus
+      // show the new state at once (ORCH-3530); the refresh after the action redraws the row from the real answer
+      const now = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(now)); b.title = now ? 'Unpin' : 'Pin';
+      const row = b.closest && b.closest('.mrow'); if (row) row.classList.toggle('is-pinned', now);
+    });
     return b;
   }
   function menuRow(it, menuFor) {

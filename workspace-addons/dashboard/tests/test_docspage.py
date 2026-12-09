@@ -66,3 +66,31 @@ def test_api_docs_serves_pages_and_live_facts(server):
     assert [g["id"] for g in data["groups"]] == ["orch", "builtin", "addon"]
     assert set(data["live"]["rows"]) >= {"relay", "publish", "helper-limit", "reviewer", "addons"}
     assert "orn_SECRET" not in json.dumps(data)
+
+
+def test_api_docs_never_waits_for_a_new_build(ws, monkeypatch):
+    """ORCH-3584: the copy the dashboard holds answers; a request after a quiet spell no longer waits for a build
+    of every ticket (14.6 s on a big workspace)."""
+    import threading
+
+    from orch_dashboard.server import make_server
+
+    srv = make_server(ws, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        srv.state_cache.get(request=False)  # the start's first build
+        assert isinstance(srv.state_cache.state, dict)
+
+        def slow(*a, **k):
+            raise AssertionError("waited for a build")
+
+        monkeypatch.setattr(srv.state_cache, "get", slow)
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        req = urllib.request.Request(
+            base + "/api/docs", headers={"Origin": base, "Sec-Fetch-Site": "same-origin"}
+        )
+        with urllib.request.urlopen(req) as r:
+            assert r.status == 200 and json.loads(r.read())["live"]["rows"]["reviewer"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
