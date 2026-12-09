@@ -1314,23 +1314,35 @@ def _review_problem(ticket: dict, root: Path | None) -> str:
     found = reviewer.review_result(root, ticket)
     if found and not found["ok"]:
         return str(found["line"])
-    try:  # ORCH-1741: the Reviewer left it for the person: the one card says why (no second "not sure" row)
+    return ""
+
+
+def _review_ask(ticket: dict, root: Path | None) -> str:
+    """ORCH-1741 / ORCH-3457: the Reviewer left it for the person: the one card says why in short and what the
+    person is asked to do ("It changes how a page looks. Look at the pictures: ..."), never "not sure"."""
+    if root is None:
+        return ""
+    from orch import reviewer  # here: it reads run files, not needed for every card
+
+    try:
         left = (reviewer._read_state(root).get(ticket.get("id")) or {}).get("left")
     except (OSError, ValueError, AttributeError):
         left = None
-    return (
-        f"the Reviewer was not sure: {' '.join(left.split()).rstrip('.')}."
-        if isinstance(left, str) and left.strip()
-        else ""
-    )
+    if not isinstance(left, str) or not left.strip():
+        return ""
+    return " ".join(x for x in (reviewer.plain_left(left), reviewer.ask_left(left)) if x)
 
 
-def _check_why(problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool) -> str:
+def _check_why(
+    problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool, ask: str = ""
+) -> str:
     """The line under a finished-work card's title (R6 A, owner 25 Nov): a problem first; else what the
     person asked for is done and tested (every part has its evidence and no check failed), or everything else
     is when a part is still open; the old plain line only when orch cannot say either."""
     if problem:
         return f"Check this: {problem}"
+    if ask:
+        return ask
     proven = all(said for st, _, said in rows if st == "Done")
     if rows and proven and not uncovered and not failed:
         if not open_parts:
@@ -1360,9 +1372,10 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     ]
     summary_text = str(ticket.get("summary") or "").strip()
     problem = _review_problem(ticket, root)
+    ask = "" if problem else _review_ask(ticket, root)
     paras = [_clip(f"In short: {summary_text}", 1200)] if summary_text else []
     lead = _short(summary_text, 200) if summary_text else ""
-    if lead and not problem and not lead.endswith("…"):
+    if lead and not problem and not ask and not lead.endswith("…"):
         # the headline is the summary's first sentence: the details carry only the rest of it, not all again
         rest = " ".join(summary_text.split())[len(lead) :].strip()
         paras = [_clip(rest, 1200)] if rest else []
@@ -1382,7 +1395,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     card = {
         "kind": "check",
         "title": ticket.get("title", ticket["id"]),
-        "why": _check_why(problem, rows, open_parts, bool(uncovered), failed),
+        "why": _check_why(problem, rows, open_parts, bool(uncovered), failed, ask),
         "then": _accept_then(ticket, root, bool(uncovered)),
         "ok_label": CHECK_OK_LABEL,
         "no_label": CHECK_NO_LABEL,
@@ -1395,6 +1408,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     # words for its buttons or fields (ORCH-2521: "Close it is off", "Done when is not fully covered")
     if uncovered:
         card["need"] = "A part you asked for may be missing"
+    if ask:  # ORCH-3457: what the person is asked to do ("Look at the pictures")
+        card["need"] = ask.split(". ")[-1].split(":")[0]
     blocked = accept_blocked(ticket)
     if blocked:  # the page turns Close it off and shows this line instead of what it does
         card["blocked"] = blocked
@@ -1407,10 +1422,12 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     files = _check_files(ticket, root)
     if files:
         card["files"] = files
-    if titles or paras or summary_text or problem:
+    if titles or paras or summary_text or problem or ask:
         pv: dict = {"type": "doc"}
         if problem:  # ORCH-826: the problem first, not the good news
             pv["headline"] = _short(f"Problem found: {problem}", 200)
+        elif ask:  # ORCH-3457: what to do first, the summary stays in the details
+            pv["headline"] = _short(ask.split(". ")[-1], 200)
         elif summary_text:
             pv["headline"] = _short(summary_text, 200)
         if total:
