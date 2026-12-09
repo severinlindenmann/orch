@@ -640,7 +640,7 @@ last 3 days; when a line it sent before has nothing to say any more it sends `{w
 Phone → workspace: `POST /v1/phone/send` with `{to, client_id, general: true, move: {item, to}}` and nothing else (no text,
 files, ticket, reply_to, team or human_review): `item` = one of this phone's own General texts, `move.to` = a ticket id of
 that workspace, `chat` (Keep in Chat) or `new` (a new ticket named after the item). The relay stores the body `{client_id,
-general, move}` (signed like any send when the phone signs, the `move` key included). The app waits 5 seconds with Undo
+general, move}` (with the phone's envelope like any send, the `move` key included). The app waits 5 seconds with Undo
 before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves the screen.
 
 *Relay rules* (`422 invalid` unless noted; every entry of vectors/sorted-phone-v1.json `relay` is replayed against the

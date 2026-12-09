@@ -551,7 +551,7 @@ final class AppModel {
         moveTimers[itemId]?.cancel(); moveTimers[itemId] = nil; moves[itemId] = nil
         haptic(.light)
     }
-    /// Ends the undo window and sends the Move (`POST /v1/phone/send` with `move`, signed like every send).
+    /// Ends the undo window and sends the Move (`POST /v1/phone/send` with `move`, with its envelope like every send).
     func sendChosenMove(_ itemId: String) async {
         guard var m = moves[itemId], m.phase == .chosen || m.phase == .failed else { return }
         moveTimers[itemId] = nil
