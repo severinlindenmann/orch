@@ -2535,6 +2535,9 @@ class _Server(ThreadingHTTPServer):
             self.revisions.close()
         if hasattr(self, "state_cache"):
             self.state_cache.close()
+        stop = getattr(self, "diag_writer", None)
+        if stop is not None:
+            stop(2.0)  # what is still queued is written
         super().server_close()
 
     request_queue_size = (
@@ -2606,6 +2609,9 @@ def make_server(
             raise
     if orch_bin == actions.SELF:
         _retire_old_signin(root)
+        if diag:  # a request never waits on a log file: one writer thread writes the lines (ORCH-3569)
+            diag.start_writer()
+            srv.diag_writer = diag.stop_writer
     srv.page_port = srv.server_address[1]
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)
