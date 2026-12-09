@@ -230,6 +230,8 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
             crate::phonekeys::add_workspace_key(&c, &mut card);
             // ORCH-3183: too old for the one feed: the phone names it instead of showing stale chats
             card["outdated"] = store::phone_outdated(&c, w).into();
+            // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
+            crate::pins::add_to_phone_card(&c, &app.key, &mut card);
             items.push(card);
         }
     }
