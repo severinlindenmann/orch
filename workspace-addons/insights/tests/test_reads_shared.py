@@ -102,12 +102,12 @@ def test_one_counts_read_answers_every_ask_at_once(ws, monkeypatch):
 def test_an_older_answer_is_served_at_once_while_it_is_read_again(ws, monkeypatch):
     """ORCH-3584: `record counts` took 12 s on a big record. An answer older than KEPT_FRESH is served at once and
     renewed in the background; the next ask gets the new one."""
-    gate, calls = threading.Event(), []
+    hold, calls = threading.Event(), []
 
     def read_json(root, orch_bin, argv, timeout=10):
         calls.append(timeout)
         if len(calls) > 1:
-            gate.wait(5)
+            hold.wait(5)
         return {"n": len(calls)}
 
     monkeypatch.setattr(server, "read_json", read_json)
@@ -118,7 +118,7 @@ def test_an_older_answer_is_served_at_once_while_it_is_read_again(ws, monkeypatc
     assert server.read_counts(ws) == {"n": 1}  # one renewing read at a time
     assert time.monotonic() - started < 1 and len(calls) == 2
     assert calls[0] == server.KEPT_TIMEOUT  # a kept read is not cut at the request's 10 s
-    gate.set()
+    hold.set()
     for _ in range(50):
         if server._KEPT[(str(ws), "None", server.COUNTS)][1] == {"n": 2}:
             break
