@@ -62,6 +62,25 @@ test('with no helper on the ticket the message is queued and a helper starts', a
   assert.equal(result.text, 'Sent. A helper starts and reads it first.');
 });
 
+test('ORCH-3531: the box is free once the message is saved; a start that does not go says so afterwards', async () => {
+  let finish;
+  const toasts = [];
+  const {ctx, acts} = setup({status:'ready', alive:false});
+  ctx.window.orch = {toast:(text, kind) => toasts.push([text, kind])};
+  ctx.act = async (op, args) => {
+    acts.push([op, args]);
+    if (op === 'run.start') return new Promise(res => { finish = res; });  // a start that takes seconds
+    return {ok:true, status:200, state:{send_result:{id:'p_1', delivered:0, state:'none'}}};
+  };
+  const result = await ctx.ticketTalkSend('t_talk0001', {text:'Go on', files:[]});
+  assert.equal(result.text, 'Sent. A helper starts and reads it first.');  // answered while the start still runs
+  assert.deepEqual(plain(acts).map(a => a[0]), ['run.send', 'run.start']);
+  assert.deepEqual(toasts, []);
+  finish({ok:false, status:422, text:'The tool is not signed in.'});
+  await new Promise(res => setImmediate(res));
+  assert.deepEqual(toasts, [['Saved on the ticket. Start the helper to go on.', 'info']]);
+});
+
 test('a busy helper keeps the message for later, without a second start', async () => {
   const {ctx, acts} = setup({results:{'run.send':{ok:true, status:200, state:{send_result:{id:'p_2', delivered:0, state:'working'}}}}});
   const result = await ctx.ticketTalkSend('t_talk0001', {text:'Also this', files:[]});

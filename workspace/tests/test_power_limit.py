@@ -382,6 +382,8 @@ OWN_RULE = {
     "keeper (its call goes waiting -> started, never back), one at a time, stopped after WALK_TIMEOUT; it "
     "never starts the keeper or another walk",
     ("winfinish.py", "start"): "Windows: one finishing step after a person's install or update",
+    ("runcontinue.py", "_spawn_start"): "one start of a stopped helper after a person's Send (human: "
+    "callers only); a marker per ticket stops a second one, and it starts the run through runs.start",
     ("localrun.py", "_spawn_watcher"): 'one watcher per "!" command a signed-in person sends, at most '
     "JOBS_AT_ONCE per ticket; the watcher runs the shell line and never starts orch",
 }
