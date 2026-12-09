@@ -82,7 +82,7 @@ def test_the_slow_tokens_read_keeps_its_own_process(ws, monkeypatch):
 def test_one_counts_read_answers_every_ask_at_once(ws, monkeypatch):
     calls = []
 
-    def read_json(root, orch_bin, argv):
+    def read_json(root, orch_bin, argv, timeout=10):
         calls.append(argv)
         time.sleep(0.2)
         return {"n": len(calls)}
@@ -97,8 +97,47 @@ def test_one_counts_read_answers_every_ask_at_once(ws, monkeypatch):
     assert calls == [["record", "counts", "--days", "30", "--json"]]
     assert got == [{"n": 1}] * 4
     assert server.read_counts(ws) == {"n": 1}  # still fresh
-    monkeypatch.setattr(server, "COUNTS_FRESH", 0.0)
-    assert server.read_counts(ws) == {"n": 2}  # older than that: read again
+
+
+def test_an_older_answer_is_served_at_once_while_it_is_read_again(ws, monkeypatch):
+    """ORCH-3584: `record counts` took 12 s on a big record. An answer older than KEPT_FRESH is served at once and
+    renewed in the background; the next ask gets the new one."""
+    hold, calls = threading.Event(), []
+
+    def read_json(root, orch_bin, argv, timeout=10):
+        calls.append(timeout)
+        if len(calls) > 1:
+            hold.wait(5)
+        return {"n": len(calls)}
+
+    monkeypatch.setattr(server, "read_json", read_json)
+    assert server.read_counts(ws) == {"n": 1}
+    monkeypatch.setattr(server, "KEPT_FRESH", 0.0)
+    started = time.monotonic()
+    assert server.read_counts(ws) == {"n": 1}  # the old answer, without waiting for the slow read
+    assert server.read_counts(ws) == {"n": 1}  # one renewing read at a time
+    assert time.monotonic() - started < 1 and len(calls) == 2
+    assert calls[0] == server.KEPT_TIMEOUT  # a kept read is not cut at the request's 10 s
+    hold.set()
+    for _ in range(50):
+        if server._KEPT[(str(ws), "None", server.COUNTS)][1] == {"n": 2}:
+            break
+        time.sleep(0.05)
+    monkeypatch.setattr(server, "KEPT_FRESH", 30.0)
+    assert server.read_counts(ws) == {"n": 2}
+
+
+def test_warm_reads_every_page_answer_once(ws, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        server, "read_json", lambda root, orch_bin, argv, timeout=10: calls.append(argv) or {}
+    )
+    server.warm(ws).join(5)
+    assert calls == [list(argv) for argv in server.WARM]
+    calls.clear()
+    for argv in server.WARM:
+        assert server.kept_read(ws, None, argv) == {}
+    assert calls == []  # every page read now answers from what warm read
 
 
 def test_a_failed_counts_read_is_not_kept_and_a_click_forgets_them(ws, monkeypatch):

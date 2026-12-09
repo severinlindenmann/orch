@@ -126,6 +126,11 @@ def add_parsers(sub, common) -> None:
             x.add_argument(
                 "--id", dest="client_id", required=True, help="the message's own id (a retry is safe)"
             )
+            x.add_argument(
+                "--background",
+                action="store_true",
+                help="answer once the message is queued; the helper starts right after (the dashboard)",
+            )
         if name == "local":
             x.add_argument(
                 "command", nargs="?", help="one line; runs in the workspace folder (the dashboard only)"
@@ -716,8 +721,9 @@ def dispatch(args, root: Path) -> bool:
         from orch import runcontinue
 
         res = runcontinue.run(
-            root, tickets.resolve(root, tid), tickets.acting_by(args), args.text, args.client_id
-        )
+            root, tickets.resolve(root, tid), tickets.acting_by(args), args.text, args.client_id,
+            background=args.background,
+        )  # fmt: skip
         _out(args, res, runcontinue.text_of(res))
     elif sub in ("local", "local-stop"):
         from orch import localrun, ownerpick

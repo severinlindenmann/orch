@@ -49,6 +49,14 @@ def _dashboard(e, ws: Path):
             r = http("GET", base + path, auth, timeout=15)
             return r.status, r.json()
 
+        def act_nothing():
+            """Any action makes the dashboard forget its kept add-on views (ORCH-3584); an unknown op changes nothing."""
+            try:
+                http("POST", base + "/api/act", auth, {"op": "e2e.nothing"}, timeout=15)
+            except OSError:
+                pass  # the refusal is the point: the views are forgotten before the op is looked at
+
+        get.forget_views = act_nothing
         yield base, get
     finally:
         # `orch dashboard serve` runs the server as a child: end the whole process group, or the server stays behind
@@ -198,6 +206,7 @@ def a10(e):
         st, v = get("/api/addon/hello-world")
         check(v["state"] == "ok" and v["as_of"], f"fast again: {v}")
         slow.write_text("")
+        get.forget_views()  # a good view is kept for seconds (ORCH-3584); an action makes the next open pull again
         st, v = get("/api/addon/hello-world")
         check(v["state"] == "stale" and v["view"] and v["as_of"] and v["message"], f"stale expected: {v}")
         slow.unlink()

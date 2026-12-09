@@ -56,6 +56,7 @@ def background(args, root):
         try:
             page = server.make_server(root)
             server.serve_in_thread(page)
+            server.warm(page, root)
         except OSError as error:  # no page, but the watcher still does its work
             print(f"page server not started: {error}", file=sys.stderr, flush=True)
         try:

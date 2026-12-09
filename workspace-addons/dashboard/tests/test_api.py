@@ -177,6 +177,7 @@ def test_foreign_origin_never_triggers_a_pull(ws, fake_orch):
             ({"Origin": f"http://127.0.0.1:{port}"}, 200),
             ({}, 200),
         ):
+            srv.RequestHandlerClass.keywords["puller"].forget()  # no kept view answers instead (ORCH-3584)
             c = http.client.HTTPConnection("127.0.0.1", port)
             c.request("GET", "/api/addon/scheduler", headers={"Host": f"127.0.0.1:{port}", **hdr})
             assert c.getresponse().status == want, hdr

@@ -70,6 +70,11 @@ MAX_BIG_BODY = (
     140 * 1024 * 1024
 )  # a new ticket with files: at most 100 MB of files (newticket.js) as base64, plus the text
 LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", "session.name")
+# A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
+# cached state at once; the ticket and its run follow in an urgent background build (these pages echo the words
+# themselves). Re-reading the ticket, its review cards and its runs first kept "Sending…" on screen for seconds.
+# Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
+MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
 WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start")
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
@@ -1247,7 +1252,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/docs":
             from . import docspage
 
-            state, _age = self.server.state_cache.get()
+            # two settings and a count: the copy the dashboard holds is enough, never a wait for a new build of
+            # every ticket (ORCH-3584: the page took 14.6 s after a quiet spell); the first build is waited for
+            cache = self.server.state_cache
+            state = getattr(cache, "state", None)
+            if not isinstance(state, dict):
+                state, _age = cache.get()
             return self._send(200, json.dumps(docspage.build(self.root, state)).encode(), "application/json")
         if path == "/api/links":
             return self._send(
@@ -2127,6 +2137,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if px:
             return self._proxy("POST", px.group(1), px.group(2), "")
         _PORTS.clear()  # an action may start, stop or restart add-ons: every port is looked up live next time
+        self.puller.forget()  # and change what an add-on's view says: the next open pulls it again
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:
@@ -2333,6 +2344,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # A workspace text changes no ticket: answer with the cached state at once (a full rebuild took 10 s on a
             # big workspace and kept "Sending…" on screen), never as the new cache.
             state = dict(self.server.state_cache.get()[0])
+        elif state is None and body.get("op") in MESSAGE_OPS:
+            state = dict(self.server.state_cache.get()[0])
+            self.server.state_cache.kick(urgent=True)  # the ticket and its run, for every open page, soon
         elif state is None and body.get("op") in SETTINGS_OPS:
             op = body.get("op")  # the quick copy is stored before the reply's own keys are added
             state = self.server.state_cache.patch(
@@ -2456,7 +2470,7 @@ def act_reply(body: dict, extra) -> dict:
         # ORCH-3272: a stopped helper goes on (starting) or its start waits in line (queued) with the message
         st, ag = extra.get("state"), extra.get("agent")
         reply["continue_result"] = {
-            "state": st if st in ("starting", "queued") else None,
+            "state": st if st in ("starting", "queued", "failed") else None,
             "agent": ag[:40] if isinstance(ag, str) else None,
             "again": extra.get("again") is True,
         }
@@ -2535,6 +2549,9 @@ class _Server(ThreadingHTTPServer):
             self.revisions.close()
         if hasattr(self, "state_cache"):
             self.state_cache.close()
+        stop = getattr(self, "diag_writer", None)
+        if stop is not None:
+            stop(2.0)  # what is still queued is written
         super().server_close()
 
     request_queue_size = (
@@ -2606,6 +2623,9 @@ def make_server(
             raise
     if orch_bin == actions.SELF:
         _retire_old_signin(root)
+        if diag:  # a request never waits on a log file: one writer thread writes the lines (ORCH-3569)
+            diag.start_writer()
+            srv.diag_writer = diag.stop_writer
     srv.page_port = srv.server_address[1]
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)
