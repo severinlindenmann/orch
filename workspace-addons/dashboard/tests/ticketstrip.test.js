@@ -184,11 +184,11 @@ test('a ticket a person moved to Review says who moved it, not that a helper fin
 });
 test('a ticket the Reviewer left for the person says the same plain reason as Home (ORCH-1835)', () => {
   const row = {id:'core:unsure:t_one', kind:'reviewer:unsure', ticket:'t_one', since:'2026-11-24T03:46:10Z',
-    short:'Release pull request #2746 waits for your merge into main.', text:'The Reviewer was not sure and left it for you: x.'};
+    short:'Release pull request #2746 waits for your merge into main.', text:'X. Look at the result: Close it if it is right, or press Keep working.'};
   const c = ctx({needsList:() => [row, {kind:'reviewer:unsure', ticket:'t_other', short:'Not this one.'}]});
   const said = text(stripOf(c, {status:'review'}));
   assert.match(said, /The helper is finished\. Your turn: look at the result\. Release pull request #2746 waits for your merge into main\./);
-  assert.doesNotMatch(said, /Not this one|not sure/);
+  assert.doesNotMatch(said, /Not this one|Look at the result/);
   assert.doesNotMatch(text(stripOf(ctx({needsList:() => []}), {status:'review'})), /Release/);
 });
 test('an epic whose sub-tickets are all done offers Mark Done; with one open it does not', () => {

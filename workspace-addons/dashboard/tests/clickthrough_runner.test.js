@@ -331,3 +331,45 @@ test('the quarantine list names the flaky click-throughs, each an existing file 
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'clickthrough', 'features', file)), `${file} exists`);
   }
 });
+
+// ORCH-3515: a lane whose start hung in its sign-in held a whole part until the job's 15 minutes ran out.
+const { startLane } = require('../clickthrough/run.cjs');
+const fakeServer = name => ({ name, stopped: 0, stop() { this.stopped++; } });
+
+test('a lane whose sign-in hangs stops that server and starts a fresh one, once', async () => {
+  const made = [], said = [];
+  let n = 0;
+  const lane = await startLane('browser', {
+    serve: async () => { const s = fakeServer(`s${++n}`); made.push(s); return s; },
+    signIn: async (b, srv) => (srv.name === 's1' ? new Promise(() => {}) : { ctx: srv.name }),
+    limit: 30, log: l => said.push(l),
+  });
+  assert.equal(lane.srv.name, 's2');
+  assert.deepEqual(lane.ctx, { ctx: 's2' });
+  assert.equal(made[0].stopped, 1);
+  assert.equal(made[1].stopped, 0);
+  assert.match(said.join('\n'), /the sign-in took longer than 0s and was stopped\): starting a fresh one/);
+});
+
+test('a lane that fails its start twice is a plain error, and no server is left running', async () => {
+  const made = [];
+  await assert.rejects(startLane('browser', {
+    serve: async () => { const s = fakeServer('s'); made.push(s); return s; },
+    signIn: async () => { throw new Error('no token'); },
+    limit: 1000, log: () => {},
+  }), /no token/);
+  assert.equal(made.length, 2);
+  assert.ok(made.every(s => s.stopped === 1));
+});
+
+test('a server that comes up only after the start limit is stopped too', async () => {
+  const late = fakeServer('late');
+  let n = 0;
+  const lane = await startLane('browser', {
+    serve: () => (++n === 1 ? new Promise(ok => setTimeout(() => ok(late), 60)) : Promise.resolve(fakeServer('quick'))),
+    signIn: async () => 'ctx', limit: 20, log: () => {},
+  });
+  assert.equal(lane.srv.name, 'quick');
+  await new Promise(ok => setTimeout(ok, 100));
+  assert.equal(late.stopped, 1);
+});

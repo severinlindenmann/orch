@@ -110,17 +110,23 @@ async function serve() {
     { cwd: REPO, stdio: ['pipe', 'pipe', 'pipe'] });
   let log = '';
   child.stderr.on('data', d => { log = (log + d).slice(-4000); });
+  child.stdin.on('error', () => {});   // a write to a server that just exited (EPIPE): its exit already says why
   const lines = readline.createInterface({ input: child.stdout });
   const waiting = [], forgetting = [];
   let ready;
   const started = new Promise((ok, no) => {
     ready = ok;
-    child.once('exit', c => no(new Error(`click-through server exited (${c}): ${log.slice(-800)}`)));
+    child.once('exit', c => {
+      no(new Error(`click-through server exited (${c}): ${log.slice(-800)}`));
+      // a token asked of a server that is gone never comes: say so instead of waiting (ORCH-3515)
+      for (const w of waiting.splice(0)) w.no(new Error(`click-through server exited (${c}) before it gave a sign-in token`));
+      for (const w of forgetting.splice(0)) w();   // nothing to forget in a server that is gone
+    });
     setTimeout(() => no(new Error(`click-through server did not start in 4 minutes: ${log.slice(-800)}`)), 240000);
   });
   lines.on('line', l => {
     if (l.startsWith('ready ')) { const [, base, ...rest] = l.split(' '); ready({ base, ids: JSON.parse(rest.join(' ')) }); }
-    else if (l.startsWith('token ') && waiting.length) waiting.shift()(l.slice(6).trim());
+    else if (l.startsWith('token ') && waiting.length) waiting.shift().ok(l.slice(6).trim());
     else if (l === 'forgot update-info' && forgetting.length) forgetting.shift()();
   });
   const stop = () => {
@@ -150,7 +156,7 @@ async function serve() {
   };
   try {
     const { base, ids } = await started;
-    const token = () => new Promise(ok => { waiting.push(ok); child.stdin.write('token\n'); });
+    const token = () => new Promise((ok, no) => { waiting.push({ ok, no }); child.stdin.write('token\n'); });
     const forgetUpdateInfo = () => new Promise(ok => { forgetting.push(ok); child.stdin.write('forget-update-info\n'); });
     return { base, ids, dir, token, forgetUpdateInfo, stop, log: () => log };
   } catch (e) { stop(); throw e; }
@@ -159,12 +165,14 @@ async function serve() {
 /** A signed-in browser context: the page secret is in localStorage, the session cookie in the context. */
 async function signIn(browser, srv) {
   const ctx = await browser.newContext({ viewport: SIZE });
-  const page = await ctx.newPage();
-  await page.goto(`${srv.base}/#launch=${await srv.token()}`);
-  await page.waitForFunction(() => !!localStorage.getItem('orch_page_secret'), null, { timeout: 30000 });
-  await page.waitForLoadState('load');
-  await page.close();
-  return ctx;
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${srv.base}/#launch=${await withTimeout(srv.token(), 60000, 'the sign-in token of the click-through server')}`);
+    await page.waitForFunction(() => !!localStorage.getItem('orch_page_secret'), null, { timeout: 30000 });
+    await page.waitForLoadState('load');
+    await page.close();
+    return ctx;
+  } catch (e) { await ctx.close().catch(() => {}); throw e; }
 }
 
 /** The context still gets the page's state and still holds the page secret: a click-through that logged the
@@ -534,6 +542,33 @@ function withTimeout(promise, ms, what) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+/** The start of one lane: a seeded server and a signed-in browser context, at most START_LIMIT_MS for each try. A
+ *  start that fails or hangs stops its server and starts a fresh one, once: a start that hung in its sign-in held a
+ *  whole part until the job's 15 minutes ran out, with no click-through run and no word why (ORCH-3515). */
+const START_LIMIT_MS = 2 * 60000;   // a start takes about 10s on CI
+async function startLane(browser, { serve: up = serve, signIn: enter = signIn, tries = 2, limit = START_LIMIT_MS, log = console.log } = {}) {
+  for (let i = 1; ; i++) {
+    let srv = null;
+    const starting = up();
+    try {
+      srv = await withTimeout(starting, limit, 'starting the click-through server');
+      const entering = enter(browser, srv);
+      entering.catch(() => {});
+      try {
+        return { srv, ctx: await withTimeout(entering, limit, 'the sign-in') };
+      } catch (e) {
+        entering.then(late => late && late.close && late.close().catch(() => {}), () => {});   // a sign-in that ends late is closed
+        throw e;
+      }
+    } catch (e) {
+      if (srv) srv.stop();
+      else starting.then(late => late.stop(), () => {});   // a server that came up too late is stopped too
+      if (i >= tries) throw e;
+      log(`a click-through server did not get ready (${String(e.message).split('\n')[0]}): starting a fresh one`);
+    }
+  }
+}
+
 /** Every click-through once, then each failed one once more from a clean state (fresh(c, limitMs) runs it on a
  *  fresh server and browser context, stopped after limitMs). A pass on the second try counts as a pass and is named,
  *  so flakes stay visible; failed twice = failed. first(c, lane) and fresh(c, limitMs) resolve {c, problems, ...};
@@ -613,18 +648,20 @@ async function main() {
   if (o.part) console.log(`part ${o.part.n} of ${o.part.of}: ${todo.length} of ${picked.length} click-throughs`);
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
   const nLanes = Math.max(1, Math.min(LANES, todo.length));
-  // every lane's server starts at once; a server that does not start stops the ones that did
-  const booted = await Promise.allSettled(Array.from({ length: nLanes }, () => serve()));
-  let servers = booted.filter(x => x.status === 'fulfilled').map(x => x.value);
-  const broken = booted.find(x => x.status === 'rejected');
-  if (broken) { for (const one of servers) one.stop(); throw broken.reason; }
   const { chromium } = playwright();
   // a fake microphone that is always allowed (ORCH-422: the voice note click-through records with it)
   const browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  // every lane's server starts and signs in at once; a lane that does not get ready stops the ones that did
+  console.log(`starting ${nLanes} click-through server${nLanes > 1 ? 's' : ''}`);
+  const booted = await Promise.allSettled(Array.from({ length: nLanes }, () => startLane(browser)));
+  let servers = booted.filter(x => x.status === 'fulfilled').map(x => x.value.srv);
+  const ctxs = booted.filter(x => x.status === 'fulfilled').map(x => x.value.ctx);
+  const broken = booted.find(x => x.status === 'rejected');
+  if (broken) { for (const one of servers) one.stop(); await browser.close(); throw broken.reason; }
+  console.log(`ready after ${Math.round((Date.now() - started) / 1000)}s`);
   let run;
   const spent = [];   // the fresh servers of the second tries, stopped at the end
   try {
-    const ctxs = await Promise.all(servers.map(one => signIn(browser, one)));
     const seeds = servers.map(seedState);
     if (nLanes > 1) console.log(`${todo.length} click-throughs on ${nLanes} servers at once`);
     run = await runAll(todo, {
@@ -725,6 +762,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { tools, recorder, where, loggedIn, stayLoggedIn, runAll, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });
