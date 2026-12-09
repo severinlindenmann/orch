@@ -145,9 +145,10 @@ class StateCache:
             if card != state["update_check"]:
                 out["update_check"] = card
                 out["rev"] = f"{out.get('rev', state.get('rev', ''))}-c{card['at'] if card else 0}"
-        if "paused" in state and state.get("settings") is not None:  # the live page (ORCH-3569): `orch pause` and
-            # `orch resume` are one small file, read each time, so the line on Review goes with the resume at once and
-            # never waits for a full build (on a busy workspace a build can be minutes away)
+        # The live page (ORCH-3569): `orch pause` and `orch resume` are one small file, read each time, so the
+        # line on Review goes with the resume at once and never waits for a full build (on a busy workspace a
+        # build can be minutes away).
+        if "paused" in state and state.get("settings") is not None:
             paused = load_paused(self.root)
             if paused != state["paused"]:
                 out["paused"] = paused

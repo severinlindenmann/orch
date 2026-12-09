@@ -158,11 +158,12 @@ def test_the_page_links_every_own_file_with_its_content_version(page):
 
 def test_a_file_asked_for_with_its_version_is_kept_for_good_and_others_are_checked(server):
     code, html, h, _ = _get(server, "/")
-    assert code == 200 and h["cache-control"] == "no-store"  # the page itself: never kept, always the newest set
+    # the page itself: never kept, always the newest set
+    assert code == 200 and h["cache-control"] == "no-store"
     links = [x for x in _linked(html) if "?v=" in x]
     assert {x.split("?")[0] for x in links} >= {"app.js", "kit/components.js", "pages/review.js", "style.css"}
     for link in links:
-        code, body, h, _ = _get(server, "/" + link, {"Accept-Encoding": "gzip"})
+        code, _body, h, _ = _get(server, "/" + link, {"Accept-Encoding": "gzip"})
         assert code == 200 and h["cache-control"] == srv_mod.IMMUTABLE, link
         assert "immutable" in srv_mod.IMMUTABLE and "max-age=31536000" in srv_mod.IMMUTABLE
     # an old version (a page from before an update) or none: checked by content hash, as before (ORCH-1664)
@@ -179,7 +180,8 @@ def test_a_changed_file_gets_a_new_address_in_the_page(server, monkeypatch):
     old = next(x for x in _linked(before) if x.startswith("app.js?v="))
     new = next(x for x in _linked(after) if x.startswith("app.js?v="))
     assert old != new
-    assert _get(server, "/" + old)[2]["cache-control"] == STATIC_CACHE  # the old address is no longer kept for good
+    # the old address is no longer kept for good
+    assert _get(server, "/" + old)[2]["cache-control"] == STATIC_CACHE
     assert _get(server, "/" + new)[2]["cache-control"] == srv_mod.IMMUTABLE
 
 
@@ -207,24 +209,3 @@ def test_the_page_files_write_no_debug_line_each(server, monkeypatch):
     assert ("dashboard.request", "/api/state") in seen
     _get(server, "/nope.js")  # and a page file that fails still logs its answer
     assert any(ev == "dashboard.answer" and p == "/nope.js" for ev, p in seen)
-
-
-def test_the_server_leaves_the_macos_background_band(monkeypatch):
-    calls = []
-    monkeypatch.setattr(srv_mod.os, "setpriority", lambda *a: calls.append(a), raising=False)
-    monkeypatch.setattr(srv_mod.sys, "platform", "darwin")
-    assert srv_mod.leave_background() is True and calls == [(srv_mod.PRIO_DARWIN_PROCESS, 0, 0)]
-    monkeypatch.setattr(srv_mod.os, "setpriority", lambda *a: (_ for _ in ()).throw(OSError(1, "no")))
-    assert srv_mod.leave_background() is False  # never stops the start
-    calls.clear()
-    monkeypatch.setattr(srv_mod.sys, "platform", "linux")
-    assert srv_mod.leave_background() is False and calls == []
-
-
-def test_serve_leaves_the_background_band_before_it_listens():
-    import inspect
-
-    from orch_dashboard import cli
-
-    src = inspect.getsource(cli)
-    assert src.index("leave_background()") < src.index("srv = make_server(")

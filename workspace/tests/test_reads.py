@@ -250,15 +250,38 @@ def test_the_worker_keeps_what_a_child_of_the_command_prints(tmp_path):
 
 
 def test_every_waiting_card_of_a_ticket_is_in_the_dashboard_read(proj, run):
-    """ORCH-3569: the dashboard's Review showed none of ORCH-3562's question cards that `orch review list` showed.
-    Several cards of several kinds on one ticket, one answered: the dashboard's read lists the same waiting ones."""
+    """ORCH-3569: the dashboard's Review showed none of ORCH-3562's question cards that `orch review list`
+    showed. Several cards of several kinds on one ticket, one answered: the dashboard's read lists the same
+    waiting ones."""
     code, out, _ = run("ticket", "new", "Monitor", "--json", "--by", "agent:x")
     tid = json.loads(out)["id"]
-    asks = [
-        ["How Monitor acts", "--choose", "How Monitor acts", "--option", "a=Alone", "--option", "b=Asks first",
-         "--recommend", "a", "--then", "I set it."],
-        ["What it watches", "--choose", "What it watches", "--option", "a=Disk", "--option", "b=Disk and CPU",
-         "--recommend", "a", "--then", "I set it."],
+    asks = [  # fmt: skip
+        [
+            "How Monitor acts",
+            "--choose",
+            "How Monitor acts",
+            "--option",
+            "a=Alone",
+            "--option",
+            "b=Asks first",
+            "--recommend",
+            "a",
+            "--then",
+            "I set it.",
+        ],
+        [
+            "What it watches",
+            "--choose",
+            "What it watches",
+            "--option",
+            "a=Disk",
+            "--option",
+            "b=Disk and CPU",
+            "--recommend",
+            "a",
+            "--then",
+            "I set it.",
+        ],
         ["Please look: Plan", "--plan", "Monitor plan", "--then", "I build it."],
         ["Please look: Words", "--draft", "Monitor words", "--then", "I use them."],
         ["Plain question", "--option", "Yes", "--option", "No", "--recommend", "Yes"],

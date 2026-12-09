@@ -264,7 +264,9 @@ def _gzipped(tag: str, body: bytes) -> bytes:
 # asked for without a version or with an old one is still checked by content hash (STATIC_CACHE).
 IMMUTABLE = "private, max-age=31536000, immutable"
 VERSION_LEN = 16  # hex characters of the content hash in `?v=`
-ASSET_REF = re.compile(rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png))(")')
+ASSET_REF = re.compile(
+    rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png))(")'
+)
 
 
 def content_tag(body: bytes) -> str:
@@ -2588,23 +2590,6 @@ class _RemoteServer(ThreadingHTTPServer):
 
     remote = True
     request_queue_size = 128
-
-
-PRIO_DARWIN_PROCESS = 4  # macOS setpriority(): this process's background band (sys/resource.h)
-
-
-def leave_background() -> bool:
-    """ORCH-3569: a dashboard started in macOS's background band (an older `orch start` ran it as a launchd job with
-    ProcessType Background) had every file read and write throttled behind other disk work: 0.5 s per request, a
-    Review click took 10 minutes on a busy computer. A person waits on this server, so it leaves that band, and so
-    do the helpers it starts. True when it asked; never stops the start."""
-    if sys.platform != "darwin":
-        return False
-    try:
-        os.setpriority(PRIO_DARWIN_PROCESS, 0, 0)
-    except (OSError, AttributeError, ValueError):
-        return False
-    return True
 
 
 def warm(srv) -> None:
