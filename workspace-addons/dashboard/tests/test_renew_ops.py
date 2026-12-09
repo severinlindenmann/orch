@@ -121,7 +121,7 @@ def test_every_script_the_page_loads_is_served(server):
 
     index = urllib.request.urlopen(server + "/").read().decode()
     srcs = [s for s in re.findall(r'<script src="([^"]+)"', index) if not s.startswith(("http", "kit/"))]
-    assert "pages/renew.js" in srcs
+    assert "pages/renew.js" in [s.split("?v=")[0] for s in srcs]  # ORCH-3569: linked with its version
     for src in srcs:
         with urllib.request.urlopen(f"{server}/{src}") as r:
             assert r.status == 200, src

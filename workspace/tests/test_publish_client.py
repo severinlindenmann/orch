@@ -1489,6 +1489,7 @@ def test_app_domain_set_check_show_and_remove(proj, run, pub):
     assert code == 0, err
     assert json.loads(pub.calls[-1][3]) == {"domain": "travel.example.com"}
     assert "waiting for its DNS entries" in out and "_orch-publish.travel.example.com" in out
+    assert "wildcard" in out and "A entry for the name itself" in out  # ORCH-3498
     assert "203.0.113.10" in out and "orch publish domain weekly-report --check" in out
     pub.dns_ok = True
     code, out, err = run("publish", "domain", "weekly-report", "--check", "--json")

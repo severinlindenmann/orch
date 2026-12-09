@@ -1171,3 +1171,28 @@ def test_the_device_link_card_shows_the_refusal_and_hides_for_a_reading_browser(
     )  # a token or password login (ORCH-3035) has its own way onto another device
     assert "res.status === 403 ? (await res.text()" in card
     assert "viewOnly: () => !!me && !me.login," in (web / "login.js").read_text(encoding="utf-8")
+
+
+def test_the_real_server_writes_its_request_log_in_one_writer_thread(live, monkeypatch):
+    """ORCH-3569: a request never waits on a log file. The real server starts diag's writer thread; the
+    request line reaches the log from that thread, and closing the server writes what is queued."""
+    from orch import diag
+
+    root, port = live
+    srv = SERVERS[port]
+    assert getattr(srv, "diag_writer", None) and diag._writer["queue"] is not None
+    monkeypatch.setattr(diag, "_hider", lambda root: str)  # the test home has no keys to hide
+    seen = []
+    real = diag._append
+    monkeypatch.setattr(
+        diag, "_append", lambda *a: (seen.append(threading.current_thread().name), real(*a))[1]
+    )
+    for _ in range(20):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/api/session-state", headers={"Host": f"127.0.0.1:{port}"})
+        c.getresponse().read()
+        c.close()
+    diag.flush()
+    assert seen and set(seen) == {"diag-writer"}
+    paths = [e["kv"].get("path") for e in diag.read_events(root) if e["ev"] == "dashboard.request"]
+    assert paths.count("/api/session-state") == 20

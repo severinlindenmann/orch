@@ -70,6 +70,11 @@ MAX_BIG_BODY = (
     140 * 1024 * 1024
 )  # a new ticket with files: at most 100 MB of files (newticket.js) as base64, plus the text
 LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", "session.name")
+# A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
+# cached state at once; the ticket and its run follow in an urgent background build (these pages echo the words
+# themselves). Re-reading the ticket, its review cards and its runs first kept "Sending…" on screen for seconds.
+# Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
+MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
 WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start")
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
@@ -116,6 +121,13 @@ GALLERY_CSP = (
     "default-src 'self'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; "
     "object-src 'self'; frame-src 'self'; frame-ancestors 'self'"
 )
+
+
+def _page_file(path: str) -> bool:
+    """A file of the page itself (script, style, picture under / or /kit/), not data."""
+    return not path.startswith(("/api/", "/view/", "/addon/", "/go/")) and path.lower().endswith(
+        (".css", ".js", ".svg", ".png", ".ico", ".woff", ".woff2")
+    )
 
 
 def _traceparent() -> str | None:
@@ -248,6 +260,36 @@ def _gzipped(tag: str, body: bytes) -> bytes:
                 _GZIPPED.clear()
             _GZIPPED[tag] = got
     return got
+
+
+# ORCH-3569: the page links its ~100 files with their content version (`app.js?v=<hash>`), and a file asked for with
+# its current version is kept for good (immutable): a reload asks for none of them again. Over a proxy every "still
+# this?" (304) cost 0.5-1 s, six at a time: 15 s before any data. A new version has a new address, and the page
+# itself is never kept, so a reload always gets the matching set (modules never mix an old and a new one). A file
+# asked for without a version or with an old one is still checked by content hash (STATIC_CACHE).
+IMMUTABLE = "private, max-age=31536000, immutable"
+VERSION_LEN = 16  # hex characters of the content hash in `?v=`
+ASSET_REF = re.compile(
+    rb'(<(?:script|link|img)\b[^>]*?\b(?:src|href)=")([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:js|css|svg|png))(")'
+)
+
+
+def content_tag(body: bytes) -> str:
+    """The content hash a static file is known by (its ETag; its version is the first VERSION_LEN characters)."""
+    return hashlib.blake2b(body, digest_size=12).hexdigest()
+
+
+def versioned_page(html: bytes) -> bytes:
+    """The page with every file it links (script, style, icon of this app) carrying its content version."""
+
+    def one(m):
+        try:
+            body = page_asset(m.group(2).decode())
+        except Exception:  # noqa: BLE001 - a file that is not there (or a kit being reinstalled): the plain
+            return m.group(0)  # address, checked as before; the page itself never fails for one file
+        return m.group(1) + m.group(2) + b"?v=" + content_tag(body)[:VERSION_LEN].encode() + m.group(3)
+
+    return ASSET_REF.sub(one, html)
 
 
 def page_asset(name: str) -> bytes:
@@ -419,6 +461,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
         method = getattr(self, "command", "")
         self._req = (method, path, time.monotonic())
+        if method == "GET" and _page_file(path):
+            return  # ORCH-3569: the page's own files (~100 per load) are no news; a failed one still logs its answer
         diag.log("dashboard.request", "debug", method=method, path=path)
 
     def _answer_log(self, code: int) -> None:
@@ -466,16 +510,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         """415 for a body that is not JSON (its unread body is read after the answer: ReadsWholeBody)."""
         return self._send(415, b"send JSON", "text/plain")
 
-    def _send_static(self, body: bytes, ctype: str, csp: str | None = None):
+    def _send_static(self, body: bytes, ctype: str, csp: str | None = None, query: str = ""):
         """One of the page's own files (ORCH-1664): kept by the browser and checked by content hash on every load;
         an unchanged file answers 304 with no body (same security policy). Text is gzip-compressed when accepted;
-        the compressed copy has its own tag; only the tag of the copy this request gets counts as unchanged."""
-        tag = hashlib.blake2b(body, digest_size=12).hexdigest()
+        the compressed copy has its own tag; only the tag of the copy this request gets counts as unchanged.
+        Asked for with its current version (`?v=`, versioned_page) it is kept for good (ORCH-3569)."""
+        tag = content_tag(body)
         packable = ctype.startswith(GZIP_TYPES) and len(body) > GZIP_MIN
         packed = (
             _gzipped(tag, body) if packable and _accepts_gzip(self.headers.get("Accept-Encoding")) else None
         )
-        hdr = {"ETag": f'"{tag}-gz"' if packed is not None else f'"{tag}"', "Cache-Control": STATIC_CACHE}
+        asked_v = (parse_qs(query).get("v") or [""])[0] if query else ""
+        keep = IMMUTABLE if asked_v and asked_v == tag[:VERSION_LEN] else STATIC_CACHE
+        hdr = {"ETag": f'"{tag}-gz"' if packed is not None else f'"{tag}"', "Cache-Control": keep}
         if packable:
             hdr["Vary"] = "Accept-Encoding"
         asked = {t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")}
@@ -1247,7 +1294,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/docs":
             from . import docspage
 
-            state, _age = self.server.state_cache.get()
+            # two settings and a count: the copy the dashboard holds is enough, never a wait for a new build of
+            # every ticket (ORCH-3584: the page took 14.6 s after a quiet spell); the first build is waited for
+            cache = self.server.state_cache
+            state = getattr(cache, "state", None)
+            if not isinstance(state, dict):
+                state, _age = cache.get()
             return self._send(200, json.dumps(docspage.build(self.root, state)).encode(), "application/json")
         if path == "/api/links":
             return self._send(
@@ -1533,12 +1585,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if got is None:
                 return self._send(404, b"not found", "text/plain")
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
-            return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None)
+            return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
             r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
-            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
+            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
         if name in (
             "index.html",
             "app.js",
@@ -1562,9 +1614,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 if (
                     self._signin_only()
                 ):  # ORCH-3438: nothing of the dashboard before the sign-in, not even a frame
-                    return self._send(200, web_file("signin.html"), TYPES[".html"])
-                return self._send(200, web_file(name), TYPES[".html"])
-            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]])
+                    return self._send(200, versioned_page(web_file("signin.html")), TYPES[".html"])
+                return self._send(200, versioned_page(web_file(name)), TYPES[".html"])
+            return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
         # Browsers still ask for favicon.ico on some pages; a 404 there is a page error in the console.
         if name == "favicon.ico":
             return self._send_static(web_file("favicon.svg"), TYPES[".svg"])
@@ -2127,6 +2179,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if px:
             return self._proxy("POST", px.group(1), px.group(2), "")
         _PORTS.clear()  # an action may start, stop or restart add-ons: every port is looked up live next time
+        self.puller.forget()  # and change what an add-on's view says: the next open pulls it again
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:
@@ -2333,6 +2386,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # A workspace text changes no ticket: answer with the cached state at once (a full rebuild took 10 s on a
             # big workspace and kept "Sending…" on screen), never as the new cache.
             state = dict(self.server.state_cache.get()[0])
+        elif state is None and body.get("op") in MESSAGE_OPS:
+            state = dict(self.server.state_cache.get()[0])
+            self.server.state_cache.kick(urgent=True)  # the ticket and its run, for every open page, soon
         elif state is None and body.get("op") in SETTINGS_OPS:
             op = body.get("op")  # the quick copy is stored before the reply's own keys are added
             state = self.server.state_cache.patch(
@@ -2456,7 +2512,7 @@ def act_reply(body: dict, extra) -> dict:
         # ORCH-3272: a stopped helper goes on (starting) or its start waits in line (queued) with the message
         st, ag = extra.get("state"), extra.get("agent")
         reply["continue_result"] = {
-            "state": st if st in ("starting", "queued") else None,
+            "state": st if st in ("starting", "queued", "failed") else None,
             "agent": ag[:40] if isinstance(ag, str) else None,
             "again": extra.get("again") is True,
         }
@@ -2535,6 +2591,9 @@ class _Server(ThreadingHTTPServer):
             self.revisions.close()
         if hasattr(self, "state_cache"):
             self.state_cache.close()
+        stop = getattr(self, "diag_writer", None)
+        if stop is not None:
+            stop(2.0)  # what is still queued is written
         super().server_close()
 
     request_queue_size = (
@@ -2606,6 +2665,9 @@ def make_server(
             raise
     if orch_bin == actions.SELF:
         _retire_old_signin(root)
+        if diag:  # a request never waits on a log file: one writer thread writes the lines (ORCH-3569)
+            diag.start_writer()
+            srv.diag_writer = diag.stop_writer
     srv.page_port = srv.server_address[1]
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)

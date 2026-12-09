@@ -269,6 +269,37 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(got.first?.message["id"]?.string, "m_1234567890abcdef")
     }
 
+    // MARK: ticket snapshots by revision (ORCH-3535)
+
+    private func ticketSnap(rev: Int, title: String, light: Bool = false) -> V2Message {
+        let ws = MockRelay.pilatus, t = "t_rev001"
+        var view: [String: JSONValue] = ["title": .string(title), "status": .string("active"), "running": .bool(true)]
+        if light { view["light"] = .bool(true) } else {
+            view["checklist"] = .array([]); view["done"] = .int(0); view["total"] = .int(0)
+            view["history_tail"] = .array([]); view["attachments"] = .array([])
+        }
+        let m: [String: JSONValue] = ["schema": .string("orch.msg/2"), "id": .string(String(format: "m_rev%013d", rev * 10 + (light ? 1 : 0))),
+            "from": .string(ws), "to": .string("person"), "chat": .string(V2.chatId(workspace: ws, ticket: t)),
+            "created_at": .string("2026-12-09T09:00:00Z"), "kind": .string("state"), "subtype": .string("ticket"),
+            "ticket": .object(["id": .string(t), "owner": .string(ws)]),
+            "state": .object(["ticket_view": .object(view), "rev": .int(rev), "at": .string("2026-12-09T09:00:00Z")])]
+        return V2Message(PhoneItem(message: .object(m)))!
+    }
+
+    func testAnOlderTicketRevisionNeverReplacesANewerOne() {
+        var f = V2Fold()
+        let key = "\(MockRelay.pilatus)|t_rev001"
+        f.apply(ticketSnap(rev: 5, title: "Five"))
+        f.apply(ticketSnap(rev: 4, title: "Four"))
+        XCTAssertEqual(f.tickets[key]?.ticketView?.title, "Five", "a late older page is old news")
+        f.apply(ticketSnap(rev: 3, title: "Three light", light: true))
+        XCTAssertEqual(f.tickets[key]?.ticketView?.title, "Five", "an older light view never overlays a newer page")
+        f.apply(ticketSnap(rev: 6, title: "Six light", light: true))
+        XCTAssertEqual(f.tickets[key]?.ticketView?.title, "Six light")
+        f.apply(ticketSnap(rev: 7, title: "Seven"))
+        XCTAssertEqual(f.tickets[key]?.ticketView?.title, "Seven")
+    }
+
     // MARK: the app against the mock relay
 
     @MainActor
