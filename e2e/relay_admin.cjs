@@ -49,7 +49,9 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   // Who can do what: allow A -> B, save
   // (P-012: the page lists only pairs with a rule; a new pair goes through Add connection, which starts empty, P-017)
   await p.goto(admin + '/admin#rules');
-  await p.getByRole('button', { name: 'Add connection' }).first().click();
+  // The top bar's Add connection link is always there; the empty-state button shows only while no connection exists,
+  // and in the full run earlier scenarios have left connections on the relay (ORCH-3514)
+  await p.locator('#top-add').filter({ hasText: 'Add connection' }).click();
   const sheet = p.locator('dialog.sheet');
   await sheet.getByLabel('From', { exact: true }).selectOption({ label: A });
   await sheet.getByLabel('To', { exact: true }).selectOption({ label: B });
