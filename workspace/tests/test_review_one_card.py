@@ -136,10 +136,7 @@ def test_reviewer_unsure_is_said_on_the_one_check_card(proj, run, new_ticket):
     reviewer._write_state(proj, {tid: mine})
     (card,) = _cards(proj, tid)
     # ORCH-3457: what the person is asked to do, in plain words; never "not sure" or "Problem found"
-    assert card["card"]["why"] == (
-        "There is no pull request to check. "
-        "Look at the result: Close it if it is right, or press Keep working."
-    )
+    assert card["card"]["why"] == "There is no pull request to check."
     pv = card["card"]["preview"]
     assert pv["headline"] == "Look at the result: Close it if it is right, or press Keep working."
     assert not any(c.get("text") == "Problem found" for c in pv.get("chips") or [])
@@ -154,11 +151,11 @@ def test_reviewer_left_a_look_change_asks_for_the_pictures(proj, run, new_ticket
     reviewer.remember_left(mine, "leave", reviewer.KIND_TEXT["look"] + ".")
     reviewer._write_state(proj, {tid: mine})
     (card,) = _cards(proj, tid)
-    assert card["card"]["why"] == (
-        "It changes how a page looks. "
+    assert card["card"]["why"] == "It changes how a page looks."
+    assert card["card"]["preview"]["headline"] == (
         "Look at the pictures: Close it if it looks right, or press Keep working."
     )
-    assert card["card"]["need"] == "Look at the pictures"
+    assert "In short: " in card["card"]["preview"]["details"][0]  # the summary stays on the card
     assert "Problem found" not in str(card["card"]) and "not sure" not in str(card["card"])
 
 
