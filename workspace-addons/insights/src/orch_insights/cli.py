@@ -8,7 +8,7 @@ import webbrowser
 from pathlib import Path
 
 from . import service
-from .server import DEFAULT_PORT, make_server
+from .server import DEFAULT_PORT, make_server, warm
 
 
 def find_workspace(start):
@@ -25,6 +25,7 @@ def _serve(args, root):
         server = make_server(root, 0)
     if args.ready_file:
         service.write_ready(Path(args.ready_file), server.server_address[1])
+    warm(root)  # the page's slow reads, once, so the first open finds answers (ORCH-3584)
 
     def term(*_):
         raise KeyboardInterrupt
