@@ -51,7 +51,7 @@ def make_call(key, key_id=KEY_ID, issuer=ISSUER):
             return json.loads(x) if x else {}
         except urllib.error.HTTPError as e:
             return {'err': e.code, 'body': e.read().decode()[:300]}
-        except Exception as e:  # network blips: retried by the loops
+        except (OSError, ValueError) as e:  # network blips (URLError, timeouts, bad JSON): retried by the loops
             return {'err': str(e)}
     return call
 
