@@ -3609,7 +3609,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-details>summary{cursor:pointer;padding:var(--s3) var(--s4);font-size:var(--fs-meta);color:var(--text-muted);min-height:var(--s7);display:flex;align-items:center}
 .mon-details>summary:hover{color:var(--text)}
 .mon-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--s2) var(--s4);margin:0;padding:0 var(--s4) var(--s4)}
-.mon-facts div{display:grid;gap:var(--space-0);min-width:0}
+.mon-facts>div{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-0);min-width:0;padding:0;border-bottom:0}
 .mon-facts dt{font-size:var(--fs-meta);color:var(--text-muted)}
 .mon-facts dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .mon-ticket{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2) var(--s4);padding:var(--s3) var(--s4);border-top:1px solid var(--border)}

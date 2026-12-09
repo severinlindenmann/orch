@@ -131,7 +131,7 @@
     }
     return card;
   }
-  function helpersCard(hp) {
+  function helpersCard(hp, name) {
     const rows = hp.rows.map(r => h('div', {className: 'mon-ticket'},
       h('div', null, h('h3', {className: 'truncate'}, ticketLink(r.ticket, r.title)),
         h('p', {className: 'meta', text: r.programs + (r.left_over ? ' · left over, its run ended' : '')})),
@@ -142,7 +142,7 @@
       h('div', null, h('h3', {text: hp.other.title}), h('p', {className: 'meta', text: hp.other.text})),
       h('span', {className: 'meta nowrap', text: hp.other.tag})));
     return h('section', {className: 'card'},
-      h('div', {className: 'card-h'}, h('h2', {text: 'Helpers on this computer'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: hp.meta})),
+      h('div', {className: 'card-h'}, h('h2', {text: name ? 'Helpers on ' + name : 'Helpers on this computer'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: hp.meta})),
       rows);
   }
   function canGoCard(list) {
@@ -197,7 +197,7 @@
       const v = m.views[sel];
       parts.push(sentenceCard(v.sentence), numbersCard(v),
         h('div', {className: 'mon-grid'},
-          h('div', {className: 'mon-col'}, helpersCard(v.helpers), canGoCard(v.can_go)),
+          h('div', {className: 'mon-col'}, helpersCard(v.helpers, sel === 'this' ? '' : m.computers.find(c => c.id === sel)?.name), canGoCard(v.can_go)),
           h('div', {className: 'mon-col'}, feedCard(v.feed), rulesCard(m.rules))));
     }
     const keep = document.activeElement && root.contains(document.activeElement) ? document.activeElement.textContent : null;
