@@ -502,6 +502,7 @@ def test_launchd_plist_quotes_every_path(ws):
     assert d["StandardOutPath"] == d["StandardErrorPath"] == str(spec.log)
     assert d["RunAtLoad"] is True
     assert d["KeepAlive"] == {"SuccessfulExit": False}  # after a crash only; exit 0 stays stopped (ORCH-1844)
+    assert "ProcessType" not in d  # launchd's default, never the background band (ORCH-3569)
     assert "wörk space" in d["WorkingDirectory"] and b"&amp;" in raw
     assert launchd.Launchd().entry_path(spec).name == f"ch.orch.svc.{WID}.web.plist"
 

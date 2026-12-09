@@ -190,6 +190,7 @@ def test_launchd_runs_the_start_once_and_cleans_up(tmp_path, monkeypatch):
     assert done == detach.Done(0, '{"running": true}\n', "")
     job = seen["job"]
     assert job["KeepAlive"] is False and job["RunAtLoad"] is True and job["AbandonProcessGroup"] is True
+    assert job["ProcessType"] == "Interactive"  # never the background band (ORCH-3569)
     assert job["EnvironmentVariables"] == {"PATH": "/usr/bin"}
     assert job["ProgramArguments"] == ["/py", "-m", "x", "start", "--json"]
     assert seen["verbs"][0] == "bootstrap" and seen["verbs"][-1] == "bootout"
@@ -318,3 +319,46 @@ def test_orch_addon_start_also_starts_without_the_terminal(tmp_path, monkeypatch
     monkeypatch.setattr(addons.subprocess, "run", direct)
     assert addons.dispatch(tmp_path, "files", ["start"]) == 0
     assert "CMUX_SOCKET_PATH" not in seen["direct_env"]
+
+
+_PROBE = r"""
+import os, subprocess, sys, time
+out = sys.argv[1]
+if len(sys.argv) == 2:  # the start: leave a long-running child behind, like an add-on's start does
+    subprocess.Popen([sys.executable, __file__, out, "child"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sys.exit(0)
+time.sleep(0.5)  # the start job is gone by now: what is measured is what it left running
+ps = ["ps", "-o", "pri=", "-p", str(os.getpid())]
+pri = subprocess.run(ps, capture_output=True, text=True).stdout.strip()
+ms = []
+for _ in range(5):
+    t = time.perf_counter()
+    with open(out + ".log", "a") as f:
+        f.write("one request line\n")
+    ms.append((time.perf_counter() - t) * 1000)
+with open(out + ".tmp", "w") as f:
+    f.write(f"{pri} {max(ms):.2f}")
+os.replace(out + ".tmp", out)
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(sys.platform != "darwin", reason="launchd")
+def test_what_the_launchd_start_leaves_running_has_normal_priority(tmp_path):
+    """ORCH-3569: the real start path (a one-shot launchd job). What it leaves running (the dashboard) ran
+    at priority 4 with ProcessType Background, and every log write waited 0.6-1.1 s on a busy disk."""
+    if subprocess.run(["/bin/launchctl", "print", f"gui/{os.getuid()}"], capture_output=True).returncode:
+        pytest.skip("no login session (ssh)")
+    probe, out = tmp_path / "probe.py", tmp_path / "result.txt"
+    probe.write_text(_PROBE)
+    done = detach._launchd([sys.executable, str(probe), str(out)], tmp_path, {"PATH": "/usr/bin:/bin"}, 30)
+    if done is None:
+        pytest.skip("launchd refused the job here")
+    assert done.returncode == 0, done.stderr
+    end = time.monotonic() + 20
+    while not out.exists() and time.monotonic() < end:
+        time.sleep(0.1)
+    pri, worst = out.read_text().split()
+    assert int(pri) >= 31  # an app's priority, not the background band (4)
+    assert float(worst) < 50  # one logged request's write

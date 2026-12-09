@@ -1,8 +1,16 @@
 {
- "about": "The owner's limits for orch at 10,000 tickets (ORCH-518, ORCH-525). check_limits.py fails when one is passed.",
+ "about": "The owner's limits for orch at 10,000 tickets (ORCH-518, ORCH-525). check_limits.py fails when one is passed. page_times.py (ORCH-3584): every core and add-on page, cold and warm.",
  "tickets": 10000,
- "command_seconds": {"ticket list": 1.0, "needs": 1.0},
+ "command_seconds": {
+  "ticket list": 1.0,
+  "needs": 1.0
+ },
  "page_seconds": 2.0,
  "idle_minute_bytes": 204800,
- "idle_cpu_percent": {"no_page": 5, "one_page": 15}
+ "idle_cpu_percent": {
+  "no_page": 5,
+  "one_page": 15
+ },
+ "page_cold_seconds": 3.0,
+ "page_warm_seconds": 1.0
 }

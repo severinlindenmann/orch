@@ -1408,9 +1408,19 @@ def read_run(workspace, run, *, seen_by="reader") -> RunRead:
 # the run file and its pending folder when it was read, the pending writes then). Only tickets someone asked
 # for keep their lines, so a reader that asks about a few tickets does not hold the whole record.
 _RUN_SEEN: dict = {}
-_RUN_SEEN_MAX = (
-    4096  # runs remembered per process; past it the memory starts over (a fresh read is always right)
-)
+# Runs remembered per process; past it the oldest is forgotten (a fresh read is always right). It must hold
+# every run a reader goes through: at 4,096 a workspace with 4,400 runs started over in every pass, so the
+# Factory page read every run file again on each answer (17-22 s, not under 1 s; ORCH-3584). The record
+# keeps 90 days.
+_RUN_SEEN_MAX = 32768
+
+
+def _remember(key, value) -> None:
+    """Keep one run's answer in _RUN_SEEN; when full, the run remembered first makes room (never all)."""
+    if key not in _RUN_SEEN:
+        while len(_RUN_SEEN) >= _RUN_SEEN_MAX:
+            _RUN_SEEN.pop(next(iter(_RUN_SEEN)))
+    _RUN_SEEN[key] = value
 
 
 def _identity(fd) -> tuple:
@@ -1521,11 +1531,9 @@ def read_run_for(workspace, run, ticket, *, seen_by="reader", dirs=None) -> RunR
         steady = still and after == pending and quick is not None and quick[0][0] == ident
         pending = max(pending, after)
         if steady and (_quick(workspace, run), _quick_dirs(workspace)) == quick:
-            if len(_RUN_SEEN) >= _RUN_SEEN_MAX and key not in _RUN_SEEN:
-                _RUN_SEEN.clear()
-            _RUN_SEEN[key] = (ident, changed, names, kept, quick, pending)
+            _remember(key, (ident, changed, names, kept, quick, pending))
         elif still:
-            _RUN_SEEN[key] = (ident, changed, names, kept, None, pending)  # lines remembered, no quick answer
+            _remember(key, (ident, changed, names, kept, None, pending))  # lines remembered, no quick answer
         return _for_result(mine, changed, pending)
     except (RecordTampered, RecordUnavailable) as error:
         _RUN_SEEN.pop(key, None)

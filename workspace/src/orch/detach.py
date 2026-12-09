@@ -7,7 +7,8 @@ workspace, even in its own process session. Here the `start` itself runs under t
 manager, so what it starts belongs to that manager and not to the terminal:
 
   macOS  a one-shot launchd job in the person's own login session (gui/<uid>): started at once, never started
-         again (KeepAlive off), unloaded when the start ended. What the start left running stays (it was
+         again (KeepAlive off), unloaded when the start ended, at an app's priority (ProcessType Interactive,
+         never Background: ORCH-3569). What the start left running stays (it was
          checked: unloading an ended job does not end the processes it started in their own session).
   Linux  `systemd-run --user --scope`: the start runs in a transient scope of the person's own systemd, not in
          the terminal's (a terminal that stops its own scope no longer reaches the add-on).
@@ -102,7 +103,10 @@ def _launchd(argv: list[str], cwd: Path, env: dict[str, str], timeout: float) ->
             "RunAtLoad": True,
             "KeepAlive": False,
             "AbandonProcessGroup": True,  # what the start leaves running is not ended with the job
-            "ProcessType": "Background",
+            # what the start leaves running (the dashboard, automation) is what a person waits on: the
+            # background type put it in the background band (priority 4), where macOS held every file write
+            # back 0.6-1.1 s on a busy disk (ORCH-3569). Interactive = the limits of an app: none.
+            "ProcessType": "Interactive",
         }
         fd = os.open(plist, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:

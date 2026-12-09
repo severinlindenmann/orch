@@ -1,0 +1,162 @@
+"""Every dashboard page, page by page (ORCH-3584): seed a throwaway workspace, turn on every add-on with a page,
+open each core and add-on page twice in a new browser (cold, then warm) and fail on a slow page or a failed read.
+
+usage: python e2e/perf/page_times.py <base folder> [--tickets 2000] [--limits e2e/perf/limits.json]
+         [--against <develop's out/page-times.json>]
+
+Run it like check_limits.py: orch installed as a tool and on PATH, ORCH_HOME a throwaway folder with
+ORCH_HOME_STRICT=1, PW_DIR the folder holding node_modules/playwright, <base> a throwaway folder.
+Per page (measure_dash.cjs --addons ... --warm): the time until it shows its content on the first open (cold) and on
+the second open right after (warm), and every read or add-on file that answered 400 or more.
+- The owner's limits (limits.json: page_cold_seconds 3, page_warm_seconds 1) fail the run nightly and by hand.
+- --against (the merge queue, R8.3): the limits are only shown; a page fails only when it is more than 30% slower
+  than on develop (check_limits.regressions), or when it fails here and works on develop.
+- A read that answers 400 or more fails the run in both modes: that is a broken page, not a slow one (the Files
+  page answered 502 and showed nothing).
+A miss is measured once more and the better number of the two counts (as check_limits.py). Writes
+<base>/out/page-times.json and adds the table to the GitHub job summary.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import baseline  # noqa: E402
+import check_limits  # noqa: E402
+
+# Every add-on with a page a person opens from the menu (a frame of its own or drawn by the dashboard). Left out:
+# browse (needs a browser of its own), sync (needs a second place to sync with), sheets (no menu entry).
+PAGE_ADDONS = (
+    "factory", "files", "focus", "insights", "personal", "skills", "usage",
+    "lessons", "pull-requests", "services", "automation",
+)  # fmt: skip
+
+
+def turn_on(ws: Path, orch: str, names: tuple[str, ...]) -> None:
+    for name in names:
+        for _ in range(3):  # an add-on install right after another can meet "orch is still updating"
+            baseline.sh([orch, "addon", "add", name, "--yes"], ws, timeout=900, check=False)
+            listed = baseline.sh([orch, "addon", "list"], ws).stdout
+            if any(line.split()[:2] == [name, "on"] for line in listed.splitlines()):
+                break
+            time.sleep(5)
+        else:
+            raise SystemExit(f"Could not turn on {name}.")
+
+
+def measure(ws: Path, orch: str, out: Path) -> dict:
+    """One run of every page, cold and warm, on a new browser with a new sign-in link."""
+    r = baseline.sh([orch, "start", "--print-launch-url", "--no-open", "--json"], ws, timeout=300)
+    launch = next(x["url"] for x in json.loads(r.stdout)["launch"] if x.get("addon") == "dashboard")
+    tid = sorted((ws / ".orch" / "tickets").glob("t_*.json"))[0].stem
+    try:
+        baseline.sh(["node", str(HERE / "measure_dash.cjs"), launch, tid, "--idle-seconds", "0",
+                     "--timeout-ms", "60000", "--addons", ",".join(PAGE_ADDONS), "--warm", "--out", str(out)],
+                    ws, timeout=1800)  # fmt: skip
+    finally:
+        baseline.sh([orch, "stop"], ws, check=False, timeout=120)
+    return json.loads(out.read_text())
+
+
+def limit_of(page: str, lim: dict) -> float:
+    return lim["page_warm_seconds"] if page.endswith(" (warm)") else lim["page_cold_seconds"]
+
+
+def check(lim: dict, dash: dict) -> tuple[list[str], list[str]]:
+    """(table lines, every slow or broken page in plain words), against the owner's limits."""
+    lines = ["| Page | Usable after | Limit | Failed reads |", "|---|---:|---:|---|"]
+    bad = failed_reads(dash)
+    for r in dash.get("rows", []):
+        ms, limit = r.get("ms"), limit_of(r["page"], lim)
+        shown = "fails" if r.get("err") or ms is None else f"{ms / 1000:.2f} s"
+        reads = ", ".join(f"{p} {s}" for p, s in r.get("failed") or []) or "-"
+        lines.append(f"| {r['page']} | {shown} | {limit:.1f} s | {reads} |")
+        if r.get("err") or ms is None or ms > limit * 1000:
+            why = f": {r['err']}" if r.get("err") else check_limits.slowest(r)
+            bad.append(f"{r['page']} was usable after {shown} (limit {limit} s){why}")
+    return lines, bad
+
+
+def failed_reads(dash: dict) -> list[str]:
+    return [
+        f"{r['page']}: {p} answered {s}" for r in dash.get("rows", []) for p, s in (r.get("failed") or [])
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("base")
+    ap.add_argument("--tickets", type=int, default=2000)
+    ap.add_argument("--limits", default=str(HERE / "limits.json"))
+    ap.add_argument(
+        "--against", default=None, help="develop's out/page-times.json: fail only on a >30%% regression"
+    )
+    a = ap.parse_args(argv)
+    if os.environ.get("ORCH_HOME_STRICT") != "1":
+        raise SystemExit("Run it in a throwaway home: ORCH_HOME=<throwaway folder>, ORCH_HOME_STRICT=1.")
+    orch = shutil.which("orch")
+    if not orch:
+        raise SystemExit("No orch on PATH (install it as a tool in the throwaway home first).")
+    lim = json.loads(Path(a.limits).read_text(encoding="utf-8"))
+    py = baseline.orch_python(orch)
+    base = Path(a.base).resolve()
+    out = base / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    ws = base / f"pages{a.tickets}"
+    stand_in = baseline.seed(ws, a.tickets, orch, py) if not ws.exists() else None
+    develop = check_limits._develop(a.against) if a.against else None
+    try:
+        turn_on(ws, orch, ("dashboard", *PAGE_ADDONS))
+        dash = measure(ws, orch, out / "pages-1.json")
+        missed = check(lim, dash)[1] if a.against is None else _against(dash, develop)
+        if missed:
+            print(f"{len(missed)} missed: measuring once more, the better number counts.", flush=True)
+            again = measure(ws, orch, out / "pages-2.json")
+            _, dash = check_limits.better({}, dash, {}, again)
+            # a read that failed in either run stays failed: a broken page is not noise
+            seen = {r["page"]: r for r in again.get("rows", [])}
+            dash["rows"] = [
+                {**r, "failed": (r.get("failed") or []) + ((seen.get(r["page"]) or {}).get("failed") or [])}
+                for r in dash["rows"]
+            ]
+    finally:
+        baseline.stand_in_end(stand_in)
+    lines, over = check(lim, dash)
+    text = f"### Every page, cold and warm ({a.tickets:,} tickets)\n\n" + "\n".join(lines) + "\n"
+    (out / "page-times.json").write_text(json.dumps({"dash": dash, "too_slow": over}, indent=1) + "\n")
+    if a.against is not None:
+        bad = _against(dash, develop)
+        text += f"\n{len(over)} over the owner's limit (shown only, R8.3).\n" if over else ""
+        if develop is None:
+            text += "\nNo develop numbers to compare with: only failed reads fail.\n"
+    else:
+        bad = over
+    if bad:
+        text += "\n**Slow or broken:**\n" + "\n".join(f"- {b}" for b in bad) + "\n"
+    print(text)
+    check_limits.summarize(text)
+    if bad:
+        return 1
+    print("Every page is within its limit and every read answered.")
+    return 0
+
+
+def _against(dash: dict, develop: dict | None) -> list[str]:
+    """The merge queue's verdict: failed reads, plus pages more than 30% slower than develop (when it has numbers)."""
+    bad = failed_reads(dash)
+    if develop is not None:
+        bad += check_limits.regressions({}, dash, {"commands": {}, "dash": develop.get("dash")})[1]
+    return bad
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
