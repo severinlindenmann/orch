@@ -77,7 +77,7 @@ test('ORCH-3495: a list below its edge says how many and which (UI.moreBelow), a
   assert.match(js, /UI\.moreBelow=\(list,o=\{\}\)=>/);
   // ORCH-3527: the page pill steps above a control it would lie on, or is left out (browser test: more_below_page.cjs)
   assert.match(js, /const mbUnder=pill=>/);
-  assert.match(js, /const hit=mbUnder\(btn\);if\(!hit\)return;/);
+  assert.match(js, /const hit=mbUnder\(btn\);if\(hit==null\)return;/);
   assert.match(js, /n\+' more below'/);
   assert.match(js, /else list\.after\(btn\)/);  // after the list, never on top of a row
   assert.match(kit, /\.more-below\{display:flex;[^}]*border-top:1px solid var\(--border\)/);

@@ -125,9 +125,26 @@ for (const s of SIZES) {
       assert.deepEqual(await covered(page), [], `action row ${dy} px from the pill's place: no control under the pill`);
       if (dy === 0) {
         await shot(page, 'on-actions');
+        // the row sits where the pill was (the reported case): the pill moves up above it, still in the lower half
+        const now = await pill(page), row = await page.evaluate(() => document.getElementById('actions').getBoundingClientRect().top);
+        assert.ok(now, 'the pill still shows, moved up');
+        assert.ok(now.bottom <= row, 'the pill sits above the action row');
+        assert.ok(now.top > s.height / 2, 'it stays in the lower half of the window');
         for (const id of ['later', 'comment', 'none', 'pick']) assert.ok(await clickable(page, id), `a click on ${id} does not land on the pill`);
       }
     }
     assert.ok(shown > 0, 'the pill is not simply left out everywhere');
+    // the row moves away again: the pill goes back to its place at the foot
+    await page.evaluate(() => { document.getElementById('spacer').style.height = '0px'; });
+    await frames(page);
+    assert.deepEqual(await pill(page), home, 'the pill is back at its place');
+  });
+
+  test(`${name}: a page that takes focus as a whole does not keep the pill away`, { timeout: 30000 }, async t => {
+    const page = await fresh(t);
+    // a scroll region with tabindex is a place, not a control under the pill
+    await page.evaluate(() => { document.getElementById('main').tabIndex = 0; document.getElementById('spacer').style.height = '0px'; });
+    await frames(page);
+    assert.ok(await pill(page), 'the pill shows');
   });
 }
