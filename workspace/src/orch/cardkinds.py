@@ -189,3 +189,22 @@ ASK_HINT = (
     "Next: a question with 2 to 4 --option and a --recommend is answered in one tap"
     " on the dashboard and the phone."
 )
+
+# ORCH-3548 (seen on ORCH-3520, 3521): options explained in a file and asked as a plain question. The person
+# sees only the question's text, not the file: a card shows the options beside the answers.
+_IN_A_FILE = re.compile(r"\b(attached|in the|see the) (file|document)\b|\bartifacts/", re.I)
+_OPTIONS_WORD = re.compile(r"\boptions?\b", re.I)
+FILE_OPTIONS_HINT = (
+    "Hint: the options sit in a file, and a plain question shows only its text. Put them on a card the "
+    'person sees: orch ask <id> "<question>" --choose "<title>" --option "A=<name>:artifacts/<file>" '
+    '--option "B=<name>:artifacts/<file>" --suggest A --then "<what you do after the pick>" '
+    '(or --plan "<title>" --file artifacts/<file> for one plan), then take this question back.'
+)
+
+
+def options_in_file(text: str, options: list[str]) -> bool:
+    """A plain question whose answers point at a file, or whose text speaks of options in a file
+    (FILE_OPTIONS_HINT). A question about a file itself ("fix the typo in the file?") is not one."""
+    if any(_IN_A_FILE.search(o or "") for o in options):
+        return True
+    return bool(_IN_A_FILE.search(text or "") and _OPTIONS_WORD.search(text or ""))
