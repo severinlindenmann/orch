@@ -11,6 +11,8 @@ the phone until whole links reach the own phones (ORCH-3539, A1)."""
 
 from __future__ import annotations
 
+import unicodedata
+import urllib.parse
 from pathlib import Path
 
 from orch import net
@@ -27,10 +29,28 @@ def _relay_on(root: Path) -> bool:
     return (net.secrets_dir(root) / "relay.json").is_file()
 
 
+def _opens(url: str) -> bool:
+    """What the relay takes: https, or http only to this computer (local tests); no user part."""
+    try:
+        u = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if u.username is not None or u.password is not None or not u.hostname:
+        return False
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("127.0.0.1", "localhost", "::1"))
+
+
+def _app_url(url: str) -> str:
+    """An app's address with no query and no fragment: no view token leaves on this path (A1 adds it)."""
+    u = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path or "/", "", ""))
+
+
 def _title(text, fallback: str, root: Path) -> str:
     from orch import secretscan
 
-    t = " ".join(str(text or "").split())[:TITLE_MAX].strip()
+    text = "".join(" " if unicodedata.category(c).startswith("C") else c for c in str(text or ""))
+    t = " ".join(text.split())[:TITLE_MAX].strip()
     if not t:
         return fallback
     try:  # R5.2: a file name is text that leaves the machine; one that reads as a secret is not sent
@@ -48,7 +68,7 @@ def items(root: Path) -> list[dict]:
     if not isinstance(cfg, dict) or not isinstance(cfg.get("url"), str):
         return []
     base = cfg["url"].rstrip("/")
-    if not base.startswith(("https://", "http://")):
+    if not _opens(base):
         return []
     led = publish._ledger(root)
     keys = net.read_json(publish._keys_path(root), {})
@@ -70,8 +90,9 @@ def items(root: Path) -> list[dict]:
             if a is None or publish._is_past(a.get("expires_at")):
                 continue
             url = a.get("stable_url") or a.get("url") or f"{base}/a/{p['id']}/"
-            if not isinstance(url, str) or not url.startswith(("https://", "http://")) or "token=" in url:
+            if not isinstance(url, str) or not _opens(url):
                 continue
+            url = _app_url(url)
             out.append({"kind": "app", "title": _title(p["id"], "App", root), "url": url})
         if len(out) >= MAX:
             break
@@ -91,7 +112,7 @@ def push(root: Path) -> bool:
             cfg["url"] + "/v1/me/pins",
             net.auth_headers(cfg),
             {"items": items(root)},
-            timeout=5,
+            timeout=3,  # a pin waits at most this long for a relay that does not answer
             retry=False,
         )
         ok = True

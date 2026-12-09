@@ -80,7 +80,13 @@ def test_ended_unknown_and_tokened_pins_are_left_out(ws, calls):
     led["apps"][0]["url"] = f"{PUB}/a/board/?token=apv_abc"
     net.write_json(publish._ledger_path(ws), led, True)
     publish.pin(ws, "board")
-    assert calls[-1][2] == {"items": []}, "a view token never goes out on this path (A1 does that)"
+    assert calls[-1][2]["items"] == [{"kind": "app", "title": "board", "url": f"{PUB}/a/board/"}], (
+        "a view token never goes out on this path (A1 does that): query and fragment are dropped"
+    )
+    led["apps"][0]["url"] = "http://192.168.1.10/a/board"  # the relay would refuse the whole list
+    net.write_json(publish._ledger_path(ws), led, True)
+    phone_pins.push(ws)
+    assert calls[-1][2] == {"items": []}
 
 
 def test_a_secret_looking_file_name_is_not_sent(ws, calls, monkeypatch):
@@ -96,6 +102,7 @@ def test_a_secret_looking_file_name_is_not_sent(ws, calls, monkeypatch):
 def test_real_scanner_keeps_a_plain_name(ws):
     assert phone_pins._title("  Q3   report.pdf ", "Shared file", ws) == "Q3 report.pdf"
     assert phone_pins._title("", "Shared file", ws) == "Shared file"
+    assert phone_pins._title("a\x00b\x7fc\u200bd", "Shared file", ws) == "a b c d"
 
 
 def test_nothing_is_sent_while_the_relay_is_off(ws, calls):

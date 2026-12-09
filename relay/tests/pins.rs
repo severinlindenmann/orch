@@ -53,6 +53,19 @@ async fn pins_and_dashboard_reach_only_its_phones() {
     assert_eq!(ia["dashboard_url"], "https://reports.example");
     assert_eq!(item(&w, &b.id).unwrap()["pins"], json!([]));
 
+    // sealed at rest (crypto.md section 2): the key of a file link is not readable in the database
+    let raw: Vec<u8> = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT pins FROM workspaces WHERE id=?1", [&a.id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&raw).contains("Kk0123"));
+    assert!(!String::from_utf8_lossy(&raw).contains("pub.example"));
+
     // a phone without this workspace never sees its pins
     let (_, w) = t.phone(&other, "GET", "/v1/phone/workspaces", None).await;
     assert!(item(&w, &a.id).is_none());

@@ -17,7 +17,8 @@ const MAX_TITLE: usize = 80;
 const MAX_URL: usize = 2048;
 
 pub fn init(c: &Connection) {
-    for col in ["pins TEXT", "pins_at INTEGER"] {
+    // `pins` is sealed at rest like messages (crypto.md section 2): a file pin's link carries its key
+    for col in ["pins BLOB", "pins_at INTEGER"] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
 }
@@ -88,24 +89,30 @@ pub fn parse(v: &Value) -> Res<Vec<Value>> {
         .collect()
 }
 
+fn aad(ws: &str) -> String {
+    format!("pins:{ws}")
+}
+
 /// `PUT /v1/me/pins`: replaces this workspace's list (`[]` clears it).
 pub async fn put(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let me = crate::auth::workspace(&c, &h)?;
     let items = parse(&crate::api::parse_body(&body)?)?;
     let at = now();
+    let plain = serde_json::to_vec(&items).unwrap_or_else(|_| b"[]".to_vec());
+    let sealed = crate::crypto::seal(&app.key, &aad(&me), &plain);
     c.execute(
         "UPDATE workspaces SET pins=?2, pins_at=?3 WHERE id=?1",
-        params![me, serde_json::to_string(&items).unwrap_or("[]".into()), at],
+        params![me, sealed, at],
     )?;
     Ok(Json(json!({"items": items, "updated_at": fmt_time(at)})))
 }
 
 /// Adds `dashboard_url` and `pins` to a phone's workspace item (only phones with this workspace on their list
-/// call this). A stored list that no longer reads as a list counts as none.
-pub fn add_to_phone_card(c: &Connection, card: &mut Value) {
+/// call this). A stored list that does not open or no longer reads as a list counts as none.
+pub fn add_to_phone_card(c: &Connection, key: &crate::crypto::Key, card: &mut Value) {
     let id = card["id"].as_str().unwrap_or_default().to_string();
-    let row: Option<(Option<String>, Option<String>)> = c
+    let row: Option<(Option<String>, Option<Vec<u8>>)> = c
         .query_row(
             "SELECT dashboard_url, pins FROM workspaces WHERE id=?1",
             [&id],
@@ -117,7 +124,8 @@ pub fn add_to_phone_card(c: &Connection, card: &mut Value) {
     let (dash, pins) = row.unwrap_or((None, None));
     card["dashboard_url"] = dash.into();
     card["pins"] = pins
-        .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+        .and_then(|p| crate::crypto::open(key, &aad(&id), &p))
+        .and_then(|p| serde_json::from_slice::<Value>(&p).ok())
         .filter(Value::is_array)
         .unwrap_or_else(|| json!([]));
 }
