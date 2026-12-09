@@ -1,5 +1,10 @@
 """Collectors from recorded tool output (macOS, Linux), launch records and the target model."""
 
+import os
+import time
+
+import pytest
+
 from orch_monitor import owned, rules, sample, targets
 from orch_monitor.sample import Disk, Proc, Sample
 
@@ -232,3 +237,14 @@ def test_disk_targets_orch_external_all():
     assert len(targets.build(r, _ctx([], {}, ds))) == 2
     r["watch"] = {"disk": "orch"}
     assert targets.build(r, _ctx([], {}, ds))[0]["values"]["free_gb"] == 30
+
+
+@pytest.mark.skipif(os.name == "nt", reason="ps etime is the macOS/Linux path")
+def test_still_same_holds_when_the_clock_is_moved(monkeypatch):
+    """The start seen in the sample and the start checked before a signal use the same clock (clock jobs, NTP)."""
+    shifted = time.time() + 3 * 86400
+    monkeypatch.setattr(owned.time, "time", lambda: shifted)
+    me = next(p for p in sample.processes() if p.pid == os.getpid())
+    start = owned.started_at(me, shifted)
+    assert owned.still_same(os.getpid(), start)
+    assert not owned.still_same(os.getpid(), start - 3600)

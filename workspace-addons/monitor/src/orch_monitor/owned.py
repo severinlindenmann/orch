@@ -149,7 +149,16 @@ def ancestors(pid: int, table: list[Proc]) -> set[int]:
 
 
 def still_same(pid: int, start: float) -> bool:
-    """Right before a signal: the OS still reports this pid with this start time (pid reuse guard)."""
+    """Right before a signal: the OS still reports this pid with this start time (pid reuse guard).
+
+    On macOS and Linux the start is read the way the sample read it (now minus the age `ps` reports), so a clock
+    that was moved or stepped since then does not hide a real program. Windows asks the system for the start time.
+    """
+    if os.name != "nt":
+        from .sample import _out, parse_etime
+
+        age = parse_etime(_out(["ps", "-o", "etime=", "-p", str(int(pid))], timeout=5))
+        return age is not None and abs(time.time() - age - start) <= START_SLACK_S
     from calendar import timegm
 
     try:
