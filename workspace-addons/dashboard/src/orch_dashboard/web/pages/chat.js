@@ -953,7 +953,7 @@ function chatDmPeek() {
   }).catch(() => { chatDm.quiet = true; }).finally(() => { chatDm.peeking = false; });
 }
 async function chatDmLoad(force = false) {
-  if (snapshot || route().kind !== 'chat' || document.hidden) return;  // a hidden tab does not poll
+  if (snapshot || typeof route !== 'function' || route().kind !== 'chat' || document.hidden) return;  // a hidden tab does not poll
   if (chatDm.loading) return;  // a thread opened meanwhile is picked up when this load ends (see finally)
   const delay = force || (!chatDm.loaded && !chatDm.contacts.length) ? 0 : CHAT_DM_POLL - (Date.now() - chatDm.lastFetch);
   if (delay > 0) {
@@ -1021,6 +1021,9 @@ window.addEventListener('message', chatSayOpen);
 // #chat/<workspace>/<message> (a row of the Relay page's log, W-055) opens that conversation and the message in full.
 const CHAT_DM_LINK = /^#chat\/(ws_[a-z0-9]{10})\/(m_[a-z0-9]{16})$/;
 function chatDmRoute() {
+  // route() comes from app.js, the last script: a hash change while the page still loads waits for DOMContentLoaded,
+  // which runs this again once every script is in (ORCH-3519).
+  if (typeof route !== 'function') return;
   const link = CHAT_DM_LINK.exec(String(location.hash || ''));
   if (link && !snapshot) { chatDm.want = {ws:link[1], mid:link[2]}; history.replaceState(null, '', '#chat/' + link[1]); }
   const ws = link ? link[1] : location.hash.slice(6);
