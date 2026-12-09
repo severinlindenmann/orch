@@ -596,8 +596,6 @@ def _no_secret_but_own_links(root: Path, body: dict) -> None:
     a send to the person's own phones); every other token, key or secret is still refused. The ticket file
     keeps the link without its token (tickets.drop_link_keys) and the person's own dashboard shows it whole
     (phone_view.whole_links)."""
-    from orch import phone_view
-
     tickets.no_secret(root, phone_view.mask_own_links(root, body), "chat message")
 
 
