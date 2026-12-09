@@ -587,10 +587,14 @@ function fp(k){return el('span',{class:'mono'},k&&k.fingerprint?k.fingerprint:'�
 // ORCH-3383: this relay's own code (contracts/relay-partners.md section 2); another relay's admin compares it on a call.
 function relayCode(rc){
  if(!rc)return null;
+ const host=String(rc.origin||'').replace(/^https?:\/\//,'');
  if(rc.state==='ready')return panel("Your relay's code",el('div',{class:'form-body'},el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',id:'relay-code'},rc.fingerprint),button('Copy',()=>copy(rc.fingerprint))),
-  sub(rc.name+' · '+rc.origin),el('p',{class:'meta muted'},'Before your relay connects with another relay, you and its admin read your codes to each other on a call. Back up the database and the master key together: the keys are kept in the database.')));
+  sub(rc.name&&rc.name!==host?rc.name+' · '+rc.origin:rc.origin),el('p',{},'Before your relay connects with another relay, you and its admin read your codes to each other on a call.'),
+  el('p',{class:'meta muted'},'Back up the database and the master key together: the keys are kept in the database.')));
+ const cmd='orch-relay admin keys new --confirm-lost';
  return panel("Your relay's code",el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'chip danger'},'Keys lost'),' This relay cannot show its code: its keys are missing or the master key cannot open them.'),
-  el('p',{class:'meta muted'},'Restore the database and the master key from the same backup. If there is no backup, run orch-relay admin keys new --confirm-lost on the server.')));
+  el('p',{},'Restore the database and the master key from the same backup. If there is no backup, run this on the server. New keys give this relay a new code: every relay it was connected with must connect again.'),
+  el('div',{class:'copy-wrap'},el('pre',{class:'copy-box'},cmd),button('Copy',()=>copy(cmd)))));
 }
 async function signaturesPage(v){
  const [data,rc]=await Promise.all([api('/signing-keys'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.workspaces||[];const on=!!data.require_signed;

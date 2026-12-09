@@ -196,8 +196,8 @@ case("outer_sig_short", json.dumps({"card": b64u(A), "sig": b64u(_good[:63])}, s
 case("outer_card_padded_base64", json.dumps({"card": b64u(A) + "=", "sig": b64u(_good)}, separators=(",", ":")),
      expect(), "bad_field")
 case("outer_not_json", "card=" + b64u(A), expect(), "bad_json")
-case("outer_duplicate_key", '{"card":"%s","card":"%s","sig":"%s"}' % (b64u(A), b64u(A), b64u(_good)), expect(),
-     "bad_json")
+_dup = f'{{"card":"{b64u(A)}","card":"{b64u(A)}","sig":"{b64u(_good)}"}}'
+case("outer_duplicate_key", _dup, expect(), "bad_json")
 case("too_big", body(compact(card_obj("a", name="x" * 5000))), expect(), "too_big")
 
 # --- card fields (each signed correctly, so only the field rule refuses it)
