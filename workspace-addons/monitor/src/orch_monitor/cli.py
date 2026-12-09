@@ -92,6 +92,12 @@ def own_ticket() -> str | None:
     return t if t and rules.TID_RE.match(t) else None
 
 
+def helpers_own(r: dict) -> bool:
+    """The rule belongs to the ticket of the helper run calling (never true without a ticket on both sides)."""
+    mine = own_ticket()
+    return bool(mine) and r.get("ticket") == mine
+
+
 # ---------------------------------------------------------------- output
 
 
@@ -171,13 +177,13 @@ def cmd_rule(args, root: Path) -> int:
     if sub == "remove":
         if r.get("builtin"):
             raise Refused("A built-in rule can not be removed; switch it off: orch monitor rule off " + r["id"])
-        if not is_person(who) and r.get("ticket") != own_ticket():
+        if not is_person(who) and not helpers_own(r):
             raise Refused(WHO_PERSON)
         store.remove_rule(root, r["id"])
         store.audit(root, {"rule": r["id"], "do": "removed", "by": who})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
-        if not is_person(who) and (r.get("builtin") or r.get("ticket") != own_ticket()):
+        if not is_person(who) and (r.get("builtin") or not helpers_own(r)):
             raise Refused(WHO_PERSON)
         act.set_state(root, r, "off")
         store.audit(root, {"rule": r["id"], "do": "off", "by": who})
@@ -213,8 +219,7 @@ def rule_on(args, root: Path, r: dict, who: str) -> int:
         act.set_state(root, r, "on", extra if not r.get("builtin") else {"allowed_by": extra["allowed_by"]})
     else:
         # option C (owner q10): a helper may turn on its own run's rule, after it saw a try run; nothing wider
-        mine = r.get("ticket") and r.get("ticket") == own_ticket()
-        if r.get("builtin") or not mine or r.get("wide") or r["watch"].get("started_by", "orch") != "orch":
+        if r.get("builtin") or not helpers_own(r) or r.get("wide") or r["watch"].get("started_by", "orch") != "orch":
             raise Refused(WHO_PERSON)
         if r["then"]["do"] in ("stop", "clean") and not rs.get("tries"):
             raise Refused(

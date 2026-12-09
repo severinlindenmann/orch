@@ -71,6 +71,16 @@ def test_helper_can_not_widen_or_switch_builtins(helper, capsys):
     assert run(capsys, "rule", "on", "b-uv-cache", "--by", "human:x", "--json")[0] == 2
 
 
+def test_helper_without_a_ticket_can_not_remove_or_stop_a_rule_without_one(person, capsys, monkeypatch):
+    root, _ = person
+    r = json.loads(run(capsys, *ADD)[1])
+    assert r.get("ticket") is None
+    monkeypatch.setattr(cli, "helper_run", lambda: True)  # a helper run, but no ORCH_TICKET
+    assert run(capsys, "rule", "off", r["id"], "--json")[0] == 2
+    assert run(capsys, "rule", "remove", r["id"], "--json")[0] == 2
+    assert store.find_rule(root, r["id"]) is not None
+
+
 def test_helper_rule_can_not_hold_starts(helper, capsys):
     rc, out, _ = run(capsys, "rule", "add", "--watch", "computer", "--when", "memory_pct>50", "--then",
                      "hold_starts", "--json")  # fmt: skip
