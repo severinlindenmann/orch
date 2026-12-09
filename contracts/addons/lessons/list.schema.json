@@ -14,7 +14,7 @@
   },
   "$defs": {
     "time": { "type": "string", "format": "date-time", "pattern": "Z$" },
-    "actor": { "type": "string", "pattern": "^(human|agent):[^\\s<>]{1,64}$" },
+    "actor": { "type": "string", "pattern": "^(agent|human):[^\\u0000-\\u001f\\u007f-\\u009f<>\\u2028\\u2029]{1,64}$" },
     "lesson": {
       "type": "object",
       "required": ["id", "text", "by", "at"],

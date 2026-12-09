@@ -627,7 +627,9 @@ def test_journal_that_was_cut_or_damaged_is_refused_not_overwritten(ws):
 @pytest.mark.parametrize("schema", ["proposal.schema.json", "ext.schema.json"])
 def test_a_person_name_with_a_space_fits_the_schemas(schema):
     """A relay or password sign-in name may hold spaces (ORCH-3472): the journal and the stage line take it."""
-    assert "^(human|agent):[A-Za-z0-9._@ -]{1,64}$" in (CONTRACTS / "addons/factory" / schema).read_text()
+    # the core's reading pattern (orch.personid.ACTOR_PATTERN, ORCH-3473): any letters, never < > or controls
+    pattern = r"^(agent|human):[^\\u0000-\\u001f\\u007f-\\u009f<>\\u2028\\u2029]{1,64}$"  # as in the JSON
+    assert pattern in (CONTRACTS / "addons/factory" / schema).read_text()
     from orch_factory.store import validate
 
     row = {
@@ -638,5 +640,7 @@ def test_a_person_name_with_a_space_fits_the_schemas(schema):
         "q": "q1",
     }
     validate({**row, "by": "human:Severin Lindenmann"}, "journal_line")
+    validate({**row, "by": "human:Jürg Müller"}, "journal_line")  # umlauts (ORCH-3473)
+    validate({**row, "by": "human:relay.rp_k3f9q2m1xa0b7c5d"}, "journal_line")  # a sign-in id
     with pytest.raises(Refused):
         validate({**row, "by": "human:<b>"}, "journal_line")

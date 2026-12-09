@@ -40,10 +40,37 @@ def _root(start: str) -> Path:
     raise Refused("No orch workspace here. Run orch init first, or go to your workspace folder.")
 
 
+# The one rule for who did something is orch core's (orch.personid, ORCH-3473): agent:<tool> or human:<name or
+# sign-in id>, letters of any language. This copy only serves an install without the core next to it; a core test
+# keeps it equal to the core's.
+_ACTOR_RULE = re.compile(r"(agent|human):(?! )[\w .@'-]{1,64}(?<! )")
+
+
+def valid_actor(who) -> bool:
+    """`who` may be written as who did something (the core's rule)."""
+    try:
+        from orch import personid
+    except ImportError:
+        import unicodedata
+
+        return isinstance(who, str) and bool(_ACTOR_RULE.fullmatch(unicodedata.normalize("NFC", who)))
+    return personid.valid_actor(who)
+
+
+def login_actor(user) -> str:
+    """`human:<computer login>` cleaned to the core's rule (umlauts kept), never empty."""
+    try:
+        from orch import personid
+    except ImportError:
+        name = re.sub(r"[^\w.@'-]", "_", user if isinstance(user, str) else "")[:64]
+        return "human:" + (name or "user")
+    return personid.login_actor(user)
+
+
 def _actor(explicit: str | None) -> str:
     if explicit:
-        who = re.sub(r"\s+", "_", explicit.strip())[:70]
-        if not re.fullmatch(r"(agent|human):[A-Za-z0-9_.@-]{1,64}", who):
+        who = " ".join(explicit.split())[:70]
+        if not valid_actor(who):
             raise Refused(f"'{explicit}' is not a valid name for the history.")
         return who
     if os.environ.get("ORCH_RUN") or os.environ.get("ORCH_AGENT"):
@@ -54,7 +81,7 @@ def _actor(explicit: str | None) -> str:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001
         user = "user"
-    return "human:" + (re.sub(r"[^A-Za-z0-9_.@-]", "_", user)[:64] or "user")
+    return login_actor(user)
 
 
 def _log(root: Path, who: str, what: str, item: dict) -> None:

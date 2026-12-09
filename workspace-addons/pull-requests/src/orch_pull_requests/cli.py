@@ -27,6 +27,18 @@ def _root(start: str | None) -> Path:
     raise Refused("No orch workspace here. Run orch init first, or go to your workspace folder.")
 
 
+# Who a person at this computer is recorded as: orch core's rule (orch.personid, ORCH-3473); the copy below only
+# serves an install without the core next to it.
+def login_actor(user) -> str:
+    """`human:<computer login>` cleaned to the core's rule (umlauts kept), never empty."""
+    try:
+        from orch import personid
+    except ImportError:
+        name = re.sub(r"[^\w.@'-]", "_", user if isinstance(user, str) else "")[:64]
+        return "human:" + (name or "user")
+    return personid.login_actor(user)
+
+
 def _actor() -> str:
     agent = os.environ.get("ORCH_AGENT")
     if agent or os.environ.get("ORCH_RUN"):
@@ -35,7 +47,7 @@ def _actor() -> str:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001
         user = "user"
-    return "human:" + (re.sub(r"[^A-Za-z0-9_.@-]", "_", user)[:64] or "user")
+    return login_actor(user)
 
 
 def _ticket(root: Path, ref: str | None, url: str) -> str | None:
