@@ -132,6 +132,7 @@
       "description": "A text needs at least one of text, attachments, voice, location, feedback, proposal_result, review_result, taken_back. Only the relay sets client_id, attachments, voice, location and feedback (on the text it builds for POST /v1/phone/send); a workspace message with any of them is refused (422 invalid).",
       "properties": {
         "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+        "ticket_line": { "$ref": "#/$defs/ticket_line" },
         "client_id": { "$ref": "#/$defs/client_id" },
         "human_review": { "type": "boolean", "description": "Optional, phone texts only (ORCH-424). The person's Human review needed choice for the ticket this text starts: read only on a new topic (no ticket, no general); a text that continues a ticket or goes to General ignores it. No field = the workspace default (on; off while the Auto Reviewer is on)." },
         "team": { "$ref": "#/$defs/team" },
@@ -612,6 +613,7 @@
         "text": { "type": "string" },
         "checklist": { "type": "array", "items": { "type": "string" } },
         "ticket_card": { "$ref": "#/$defs/ticket_card" },
+        "ticket_line": { "$ref": "#/$defs/ticket_line" },
         "allow_token": { "type": "string", "pattern": "^ora_[A-Za-z0-9_-]{22}$", "description": "From an earlier permanent allow. Without it the receiver asks its person first." }
       }
     },
@@ -629,6 +631,16 @@
         "checklist": { "type": "array", "maxItems": 20, "items": { "type": "object", "additionalProperties": false, "required": ["text", "done"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200 }, "done": { "type": "boolean" } } } },
         "done": { "type": "integer", "minimum": 0 },
         "total": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ticket_line": {
+      "type": "object", "additionalProperties": false, "required": ["title", "status"],
+      "description": "ORCH-3521 (owner 9 Dec): the short line of the sender's ticket on every text or delegate to another workspace sent with --ticket (never to a phone, never General): the short summary R3.3 allows by default. Left out when it looks like it holds a secret. The receiver cleans and caps each field and keeps it as data in ext.relay.peer_lines; an older receiver ignores the field.",
+      "properties": {
+        "key": { "$ref": "#/$defs/display_key" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "summary": { "type": "string", "maxLength": 280 }
       }
     },
     "start": {
