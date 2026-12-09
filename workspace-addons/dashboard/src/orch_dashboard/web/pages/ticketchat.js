@@ -366,6 +366,7 @@ async function tcSay(t, typed, files = []) {
 
 // #chat/<ticket id> opens that ticket's chat (the ticket page's Open chat, a shared link).
 function tcRoute() {
+  if (typeof route !== 'function') return;  // app.js not run yet: DOMContentLoaded calls this again (ORCH-3519)
   const id = decodeURIComponent(location.hash.slice(6));
   if (!location.hash.startsWith('#chat/') || !tcId(id)) return;
   if (chatUi.open !== id) { chatUi.open = id; chatUi.listOpen = false; chatUi.day = null; chatUi.sheet = null; if (route().kind === 'chat') { render(); tcMarkRead(id); tcContacts(); } }
@@ -374,7 +375,7 @@ window.addEventListener('hashchange', tcRoute);
 window.addEventListener('orch:state', tcRoute);
 // New lines that arrive while a ticket chat stays open are read: they do not come back as unread on leaving it.
 window.addEventListener('orch:state', () => {
-  if (tcId(chatUi.open) && route().kind === 'chat' && document.visibilityState === 'visible') tcMarkRead(chatUi.open);
+  if (tcId(chatUi.open) && typeof route === 'function' && route().kind === 'chat' && document.visibilityState === 'visible') tcMarkRead(chatUi.open);
 });
 window.addEventListener('DOMContentLoaded', tcRoute);
 
