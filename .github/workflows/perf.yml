@@ -113,3 +113,69 @@ jobs:
           path: ${{ env.PERF_BASE }}/out
           retention-days: 14
           if-no-files-found: ignore
+  # ORCH-3584: every core and add-on page, page by page, cold and warm, on 2,000 tickets with every add-on that has a
+  # page (e2e/perf/page_times.py). Nightly and by hand the owner's limits fail it (3 s cold, 1 s warm); in the merge
+  # queue only a page more than 30% slower than develop's (R8.3). A read that answers 400 or more fails it always.
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-uv
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Isolate orch's home
+        run: |
+          mkdir -p -m 700 "$HOME/.orch-test"
+          echo "PERF_BASE=$HOME/.orch-test/pages" >> "$GITHUB_ENV"
+          echo "ORCH_HOME=$HOME/.orch-test/orch-home" >> "$GITHUB_ENV"
+          echo "ORCH_HOME_STRICT=1" >> "$GITHUB_ENV"
+          echo "ORCH_NO_PULL_LOOK=1" >> "$GITHUB_ENV"
+          echo "ORCH_NO_HEALTH_CHECK=1" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/.orch-test/orch-home"
+      - name: Install orch from this checkout
+        env:
+          ORCH_REPO: ${{ github.workspace }}
+          ORCH_INSTALL_KIND: test
+        run: |
+          sh install.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Playwright and Chromium for the page times
+        run: |
+          npm install --silent --prefix "$RUNNER_TEMP/pw" playwright@1.64.1
+          (cd "$RUNNER_TEMP/pw" && npx playwright install --with-deps chromium)
+          echo "PW_DIR=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      - name: develop's page times (its newest finished perf run)
+        if: inputs.against_develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$RUNNER_TEMP/pages-develop"
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow perf.yml --branch develop --status completed \
+              --limit 10 --json databaseId -q '.[].databaseId'); do
+            rm -rf "$dir"
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n page-times -D "$dir" && [ -s "$dir/page-times.json" ]; then
+              echo "develop's page times: perf run $id"
+              echo "AGAINST=$dir/page-times.json" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+          [ -n "${AGAINST:-}" ] || [ -s "$dir/page-times.json" ] || echo "No develop page times yet: only failed reads fail."
+      - name: Every page, cold and warm
+        timeout-minutes: 20
+        run: |
+          if [ "${{ inputs.against_develop }}" = "true" ]; then
+            python3 e2e/perf/page_times.py "$PERF_BASE" --against "${AGAINST:-$RUNNER_TEMP/none.json}"
+          else
+            python3 e2e/perf/page_times.py "$PERF_BASE"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: page-times
+          path: ${{ env.PERF_BASE }}/out
+          retention-days: 14
+          if-no-files-found: ignore
