@@ -160,7 +160,7 @@ def test_exclude_block_is_idempotent_and_keeps_other_lines(proj):
 
 
 def test_shipped_local_addons_are_recommended_and_server_ones_are_not():
-    """`orch init --recommended` acts only on manifests that say so (dashboard, focus, lessons...)."""
+    """`orch init --recommended` acts only on manifests that say so (dashboard, focus, lessons, monitor...)."""
     import tomllib
     from pathlib import Path
 
@@ -169,8 +169,9 @@ def test_shipped_local_addons_are_recommended_and_server_ones_are_not():
     for f in sorted(base.glob("*/src/*/orch-addon.toml")):
         m = tomllib.loads(f.read_text(encoding="utf-8"))
         got[m["name"]] = m.get("recommended", False)
-    assert got["dashboard"] and got["automation"] and got["focus"] and got["lessons"], got
-    assert not any(v for k, v in got.items() if k not in ("dashboard", "automation", "focus", "lessons")), got
+    assert got["dashboard"] and got["automation"] and got["focus"] and got["lessons"] and got["monitor"], got
+    default = ("dashboard", "automation", "focus", "lessons", "monitor")
+    assert not any(v for k, v in got.items() if k not in default), got
 
 
 def test_dashboard_title_and_subtitle_are_optional_plain_text(tmp_path):

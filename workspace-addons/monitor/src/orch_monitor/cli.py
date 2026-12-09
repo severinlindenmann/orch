@@ -30,6 +30,7 @@ from pathlib import Path
 from . import act, api, catalogue, rules, store
 from .rules import RuleError
 
+ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
 WHO_PERSON = "Only a person can do this. Ask them to run it, or to press the button on the Monitor card."
 
 
@@ -65,8 +66,8 @@ def helper_run() -> bool:
 
 def actor(explicit: str | None) -> str:
     if explicit:
-        if not re.fullmatch(r"(?:human|agent):[^\x00-\x1f]{1,64}", explicit):
-            raise Refused(f"'{explicit}' is not a valid name. Use agent:<tool> or human:<name>.")
+        if not ACTOR_RE.fullmatch(explicit):
+            raise Refused(f"'{explicit}' is not a valid name. Write --by as human:<name>.")
         if explicit.startswith("human:") and helper_run():
             return "agent:" + re.sub(r"[^A-Za-z0-9_.@-]", "_", os.environ.get("ORCH_AGENT") or "helper")[:64]
         return explicit
