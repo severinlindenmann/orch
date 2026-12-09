@@ -1949,8 +1949,8 @@ REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 
 def actor(root: Path | None = None) -> str:
-    """Who acts from this dashboard: the person this browser signed in as (a password or relay sign-in: its
-    stable id, `human:pw.p_…` / `human:relay.rp_…`, ORCH-3473), else the person picked in "You: ..."
+    """Who acts from this dashboard: the person this browser signed in as (a sign-in with its own person: its
+    stable id, e.g. `human:pw.p_…`, ORCH-3473, tokenlogin.label_of), else the person picked in "You: ..."
     (people.py), else the computer's user."""
     browser = REQUEST_PERSON.get()
     if browser:
@@ -1964,7 +1964,7 @@ def actor(root: Path | None = None) -> str:
 
 def actor_name(root: Path | None = None) -> str:
     """The name of who acts from this dashboard, as a person reads it: actor() without `human:`, a sign-in id
-    (`pw.p_…`, `relay.rp_…`) as the person's current name (ORCH-3473)."""
+    (orch.personid) as the person's current name (ORCH-3473)."""
     who = actor(root)
     try:
         from orch import personid
