@@ -1226,10 +1226,11 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
     }
     if t.get("key"):
         line["key"] = _line(t["key"], 20)
-    if about := _line(t.get("summary") or t.get("description") or "", TICKET_LINE_MAX):
+    full = str(t.get("summary") or t.get("description") or "")
+    if about := _line(full, TICKET_LINE_MAX):
         line["summary"] = about
     try:
-        scan_outgoing(root, line)
+        scan_outgoing(root, {**line, "summary": full})  # the whole text: a secret cut at the end still counts
     except Refused:
         return None
     return line
@@ -5760,10 +5761,12 @@ def _received_line(root: Path, msg: dict) -> tuple[str, dict] | None:
         "title": _line(c.get("title") or "", 200) or "Ticket",
         "status": _line(c.get("status") or "", 20),
         "from": msg["from"],
-        "at": _line(msg.get("created_at") or tickets.now(), 40),
+        "at": tickets.now(),  # this machine's time: a sender's own clock never decides which line is newer
     }
-    key = _line(c.get("key") or pt[1] or "", 20)
-    if re.fullmatch(r"[A-Za-z0-9]{1,10}-[0-9]{1,8}", key):  # a key only: it may stand in a command line
+    # the key from the signed envelope only (the sender's own ticket), never the body's: a body cannot claim
+    # another workspace's key; and a key only, as it may stand in a command line
+    key = _line(pt[1] or "", 20)
+    if re.fullmatch(r"[A-Za-z0-9]{1,10}-[0-9]{1,8}", key):
         line["key"] = key
     if about := _line(c.get("summary") or "", TICKET_LINE_MAX):
         line["summary"] = about
@@ -5773,8 +5776,8 @@ def _received_line(root: Path, msg: dict) -> tuple[str, dict] | None:
 
 
 def _keep_line(r: dict, got: tuple[str, dict] | None) -> None:
-    """Keep the newest line per sender ticket in ext.relay.peer_lines (by the time it was sent: a late older
-    message never replaces a newer line)."""
+    """Keep the newest line per sender ticket in ext.relay.peer_lines (by the time it arrived here: a message
+    handled twice or late never replaces a newer line)."""
     if got is None:
         return
     slot, line = got

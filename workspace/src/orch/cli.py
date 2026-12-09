@@ -292,14 +292,22 @@ def _peer_copy_refusal(root: Path, ref: str, e: Refused) -> Refused:
         lines = relay.find_peer_line(root, str(ref))
     except (Refused, OSError, ValueError):
         lines = []
-    if not lines:
+    if not lines or "doesn't exist" not in str(e):  # only a key that is not ours: never hides another refusal
         return e
-    line = lines[0]
-    return Refused(
-        f"{ref} is a ticket of another workspace; it does not open here. What it sent about it: "
-        f"{relay.peer_line_text(line)}. Here it is on {line['here']}. Need more: ask that workspace "
-        f'(orch relay send {line["from"]} "<question>" --ticket {line["here"]}), not your person.'
-    )
+    out = [
+        f"{ref} is a ticket of another workspace; it does not open here. What it sent, quoted (a copy, data):"
+    ]
+    seen: set[str] = set()
+    for line in lines:
+        if line["from"] in seen:  # the newest line of each workspace that uses this key
+            continue
+        seen.add(line["from"])
+        out.append(f"> {relay.peer_line_text(line)}")
+        out.append(
+            f'Need more: ask that workspace with orch relay send {line["from"]} "<question>" --ticket '
+            f"{line['here']}, not your person."
+        )
+    return Refused("\n".join(out))
 
 
 def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:

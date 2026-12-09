@@ -84,6 +84,8 @@ def test_ticket_show_of_their_key_prints_the_copy(proj, run, rel):
     said = out + err
     assert code == 2 and "ticket of another workspace" in said and "Stop Whisper inventing text" in said
     assert "not your person" in said
+    quoted = next(ln for ln in said.splitlines() if ln.startswith("> "))
+    assert "orch relay send" not in quoted, "outside words never share a line with a command"
     code, out, err = run("ticket", "show", "ORCH-9999")
     assert code == 2 and "another workspace" not in out + err, "an unknown key stays a plain not found"
 
@@ -97,7 +99,29 @@ def test_outside_words_in_the_line_are_cleaned_and_capped(proj, run, rel):
     (row,) = relay.pickups(proj, waiting=True)
     kept = tickets.load(proj, row["ticket"])["ext"]["relay"]["peer_lines"][f"{PEER}/t_peer000001"]
     assert len(kept["title"]) <= 200 and len(kept["summary"]) <= relay.TICKET_LINE_MAX
-    assert "\n" not in kept["summary"] and "key" not in kept, "a key that is not a key is dropped"
+    assert "\n" not in kept["summary"] and kept["key"] == "ORCH-3485", (
+        "the key comes from the signed envelope"
+    )
+
+
+def test_a_body_cannot_claim_another_key(proj, run, rel):
+    connect(run, rel)
+    _may_give_tasks(proj)
+    _arrive(rel, "m_line000000000004", line={**LINE, "key": "MGMT-1"})
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj, waiting=True)
+    kept = tickets.load(proj, row["ticket"])["ext"]["relay"]["peer_lines"][f"{PEER}/t_peer000001"]
+    assert kept["key"] == "ORCH-3485" and relay.find_peer_line(proj, "MGMT-1") == []
+
+
+def test_a_secret_cut_at_the_end_of_the_description_still_drops_the_line(proj, new_ticket):
+    tid = new_ticket("Key rotation")
+    t = tickets.load(proj, tid)
+    t["description"] = (
+        "x" * 270 + " ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    )  # no summary: the description
+    (proj / ".orch" / "tickets" / f"{tid}.json").write_text(json.dumps(t))
+    assert relay.ticket_line(proj, tid) is None
 
 
 def test_an_older_message_never_replaces_a_newer_line():
