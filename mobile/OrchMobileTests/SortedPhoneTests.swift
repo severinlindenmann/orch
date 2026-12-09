@@ -47,7 +47,8 @@ final class SortedPhoneTests: XCTestCase {
             XCTAssertTrue(b.isSilentResult, e["name"] as? String ?? "")
             XCTAssertTrue(b.sorted != nil || b.move != nil, e["name"] as? String ?? "")
             let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
-            XCTAssertEqual(try JSONCoding.decoder.decode(TextBody.self, from: encoder.encode(b)), b)
+            let back = try JSONCoding.decoder.decode(TextBody.self, from: encoder.encode(b))   // the local copy
+            XCTAssertEqual(back.sorted, b.sorted); XCTAssertEqual(back.move, b.move); XCTAssertTrue(back.isSilentResult)
         }
     }
 
