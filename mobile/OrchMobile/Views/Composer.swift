@@ -281,7 +281,8 @@ struct Composer: View {
         var draft = draft
         draft.humanReview = humanReview
         if let groupKey { try await model.sendGroup(draft, key: groupKey) }
-        else { try await model.send(draft, to: target) }
+        // ORCH-3540: a new topic is handed over once it is saved on the phone; it leaves in the back
+        else { try await model.send(draft, to: target, wait: !ComposerRules.handsOverAtOnce(target)) }
     }
     private func sendText() async {
         guard let target, !busy else { return }
@@ -459,8 +460,13 @@ struct Composer: View {
 
 /// What the composer does on Send (ORCH-3434).
 enum ComposerRules {
+    /// A new topic does not wait for the relay (ORCH-3540): saved on the phone is enough to open its placeholder and go on.
+    static func handsOverAtOnce(_ target: SendTarget) -> Bool {
+        if case .newTopic = target { return true }
+        return false
+    }
     /// A plain message in an open chat leaves the field free at once. An answer to a question waits for its outcome (it
-    /// may close the question); a new topic opens its chat once the workspace took it.
+    /// may close the question); a new topic opens its chat once it is saved on the phone (ORCH-3540).
     static func freesFieldOnSend(target: SendTarget, answering: Bool) -> Bool {
         if answering { return false }
         if case .newTopic = target { return false }

@@ -26,6 +26,9 @@ actor MockRelay: RelayAPI {
     func queueUploadFailures(_ s: [Int]) { uploadFailures = s }
     func queueSendFailures(_ s: [Int]) { sendFailures = s }
     private(set) var uploadCalls = 0
+    /// Test hook (ORCH-3540): while on, every upload hangs like a big video on a slow network (at most 10 s).
+    private var holdingUploads = false
+    func holdUploads(_ on: Bool) { holdingUploads = on }
     /// Every answer request that reached the relay, duplicates included (ORCH-2126: a retry carries the original id and body).
     private(set) var answerRequests: [AnswerRequest] = []
     /// Test hooks (ORCH-2126): `holdAnswers` stores an answer, then keeps its reply back until `releaseAnswers`;
@@ -856,6 +859,8 @@ actor MockRelay: RelayAPI {
     func uploadBlob(file: URL, contentType: String) async throws -> BlobUpload {
         try await check()
         uploadCalls += 1
+        var held = 0
+        while holdingUploads && held < 1000 { try? await Task.sleep(for: .milliseconds(10)); held += 1 }
         if !uploadFailures.isEmpty { let s = uploadFailures.removeFirst(); throw RelayError.api(status: s, code: "error", message: "Try again later.") }
         let d = try Data(contentsOf: file)
         guard !d.isEmpty else { throw Self.invalid("Empty upload.") }

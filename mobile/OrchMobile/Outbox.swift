@@ -243,8 +243,8 @@ final class Outbox {
     private(set) var items: [OutboxItem] = []
     let directory: URL
     private(set) var phone: String
-    @ObservationIgnored private var flushing = false
-    @ObservationIgnored private var flushAgain = false
+    /// Lanes being sent right now (ORCH-3540): a second flush leaves them to the pass that runs them.
+    @ObservationIgnored private var busyLanes: Set<String> = []
     @ObservationIgnored private let fm = FileManager.default
 
     init(directory: URL, phone: String) {
@@ -594,47 +594,95 @@ final class Outbox {
         return r
     }
 
-    /// Send everything that waits, oldest first. Stops at the first network problem (order is kept); a refused item is marked failed and
-    /// the next one goes on. Overlapping calls fold into one pass. Returns what happened.
+    /// Files bigger than this (not uploaded yet) send beside the rest, so a video never holds a quick ticket (ORCH-3540).
+    nonisolated static let bigUploadBytes = 1_000_000
+
+    /// The order an item keeps (ORCH-3540): messages to one ticket (or one General) go one after the other; every new
+    /// topic and every answer is a lane of its own, so it never waits behind another ticket's upload.
+    nonisolated static func lane(of item: OutboxItem) -> String {
+        if item.kind == .answer { return "a|" + item.clientId }
+        if let t = item.ticket { return "t|\(item.workspace)|\(t)" }
+        if item.general { return "g|" + item.workspace }
+        return "n|" + item.clientId
+    }
+    /// Bytes this item still has to upload.
+    nonisolated static func pendingUploadBytes(_ item: OutboxItem) -> Int {
+        item.allFiles.filter { $0.blobId == nil }.reduce(0) { $0 + $1.size }
+    }
+
+    /// One flush pass: once it stops (offline, signed out, relay busy) no lane of it starts another item.
+    @MainActor private final class Pass {
+        var stopped = false
+        var events: [Event] = []
+        /// offline / unauthorized are said once per pass, however many lanes ran into it.
+        func stop(_ e: Event?) {
+            if let e, !stopped { events.append(e) }
+            stopped = true
+        }
+    }
+
+    /// Send everything that waits. Every ticket keeps its order (oldest first); different tickets do not wait for each other
+    /// (ORCH-3540): small items go at once in order, a lane whose next item has a big file uploads beside them. A network
+    /// problem, a 401 or a busy relay stops the whole pass (everything stays queued); a refused item is marked failed and the
+    /// next one of its lane goes on. A lane another pass is sending is left to that pass. Returns what happened.
     @discardableResult
     func flush(using client: any RelayAPI, now: @autoclosure () -> Date = Date()) async -> [Event] {
-        if flushing { flushAgain = true; return [] }
-        flushing = true; defer { flushing = false }
-        var events: [Event] = []
-        repeat {
-            flushAgain = false
-            for id in items.filter(\.isWaiting).map(\.clientId) {
-                guard let item = self.item(clientId: id), item.isWaiting, item.joinAfter == nil else { continue }   // waits for its topic's ack
-                if item.isWritingDown { continue }   // its words are still being written down (ORCH-3434)
-                if !item.isDue(now: now()) { return events }      // backing off: later items wait too (order is kept)
-                do { events.append(try await deliver(item, client)) }
-                catch let error where self.item(clientId: id) == nil {
-                    _ = error; continue   // discarded while it was sending (a tap on the upload ring, ORCH-3434): nothing to report
-                }
-                catch let e as RelayError {
-                    switch e {
-                    case .unauthorized: events.append(.unauthorized); return events
-                    case .network: events.append(.offline); return events
-                    case .api(let status, let code, let message):
-                        if [408, 429, 503].contains(status) {
-                            let n = (item.throttleCount ?? 0) + 1
-                            let wait = min(30.0 * pow(2, Double(n - 1)), 300)
-                            mark(id) { $0.throttleCount = n; $0.retryAfter = ISO8601DateFormatter().string(from: now().addingTimeInterval(wait)) }
-                            events.append(.throttled(clientId: id, status: status)); return events
-                        }
-                        if status >= 500 { events.append(.offline); return events }
-                        if item.kind == .answer && status == 409 && code == "already_answered" {
-                            events.append(.answerTaken(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
-                        } else if item.kind == .answer && status == 409 && code == "taken_back" {
-                            events.append(.questionTakenBack(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
-                        } else { mark(id) { $0.failure = message; $0.failureStatus = status }; events.append(.failed(clientId: id, status: status, message: message)) }
-                    case .badLink: break
-                    }
-                } catch is URLError { events.append(.offline); return events }
-                catch { mark(id) { $0.failure = "Could not send this." }; events.append(.failed(clientId: id, status: 0, message: "Could not send this.")) }
+        let pass = Pass(), start = now()
+        var big: [Task<Void, Never>] = []                       // lanes uploading a big file beside the rest
+        for id in items.filter(\.isWaiting).map(\.clientId) {
+            guard !pass.stopped else { break }
+            guard let item = self.item(clientId: id), item.isWaiting, item.joinAfter == nil, !item.isWritingDown else { continue }
+            let lane = Self.lane(of: item)
+            guard !busyLanes.contains(lane) else { continue }
+            if Self.pendingUploadBytes(item) > Self.bigUploadBytes {
+                if big.count >= 2 { await big.removeFirst().value }    // at most two big uploads at a time
+                guard !pass.stopped, !busyLanes.contains(lane) else { continue }
+                busyLanes.insert(lane)
+                big.append(Task { @MainActor in await self.drain(lane, client, pass, start) })
+            } else {
+                busyLanes.insert(lane)
+                await drain(lane, client, pass, start)
             }
-        } while flushAgain
-        return events
+        }
+        for t in big { await t.value }
+        return pass.events
+    }
+
+    /// Sends the waiting items of one lane, oldest first, until it is empty or the pass stops. Frees the lane at the end.
+    private func drain(_ lane: String, _ client: any RelayAPI, _ pass: Pass, _ now: Date) async {
+        defer { busyLanes.remove(lane) }
+        var tried: Set<String> = []
+        while !pass.stopped {
+            guard let item = items.first(where: { $0.isWaiting && !tried.contains($0.clientId) && $0.joinAfter == nil && !$0.isWritingDown && Self.lane(of: $0) == lane }) else { return }
+            let id = item.clientId
+            tried.insert(id)
+            if !item.isDue(now: now) { pass.stop(nil); return }      // backing off: the relay is busy, everything waits
+            do { pass.events.append(try await deliver(item, client)) }
+            catch let error where self.item(clientId: id) == nil {
+                _ = error; continue   // discarded while it was sending (a tap on the upload ring, ORCH-3434): nothing to report
+            }
+            catch let e as RelayError {
+                switch e {
+                case .unauthorized: pass.stop(.unauthorized); return
+                case .network: pass.stop(.offline); return
+                case .api(let status, let code, let message):
+                    if [408, 429, 503].contains(status) {
+                        let n = (item.throttleCount ?? 0) + 1
+                        let wait = min(30.0 * pow(2, Double(n - 1)), 300)
+                        mark(id) { $0.throttleCount = n; $0.retryAfter = ISO8601DateFormatter().string(from: now.addingTimeInterval(wait)) }
+                        pass.events.append(.throttled(clientId: id, status: status)); pass.stop(nil); return
+                    }
+                    if status >= 500 { pass.stop(.offline); return }
+                    if item.kind == .answer && status == 409 && code == "already_answered" {
+                        pass.events.append(.answerTaken(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
+                    } else if item.kind == .answer && status == 409 && code == "taken_back" {
+                        pass.events.append(.questionTakenBack(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
+                    } else { mark(id) { $0.failure = message; $0.failureStatus = status }; pass.events.append(.failed(clientId: id, status: status, message: message)) }
+                case .badLink: break
+                }
+            } catch is URLError { pass.stop(.offline); return }
+            catch { mark(id) { $0.failure = "Could not send this." }; pass.events.append(.failed(clientId: id, status: 0, message: "Could not send this.")) }
+        }
     }
 
     /// Gives every waiting extra take its topic once `ticketFor(firstClientId)` knows it; returns true when something changed.

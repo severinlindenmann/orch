@@ -1019,11 +1019,13 @@ final class AppModel {
     /// Queue a message (text, voice, photos, files, location, feedback) and send what can be sent. Returns once the relay has it or
     /// the phone is offline (the item then waits in `outbox`, shown with a clock). Throws `SendRequest.Problem` for an empty or
     /// invalid draft. A text for a topic of the relay add-on resolves later via `ConversationBuilder.resolve`.
+    /// `wait: false` (ORCH-3540, New topic): returns as soon as the message is saved on this phone; it leaves in the back,
+    /// so the next ticket can be written at once. The placeholder ("Starting topic") shows from the outbox meanwhile.
     @discardableResult
-    func send(_ draft: MessageDraft, to target: SendTarget) async throws -> OutboxItem {
+    func send(_ draft: MessageDraft, to target: SendTarget, wait: Bool = true) async throws -> OutboxItem {
         var draft = draft
         if let replyTo = draft.replyTo, isGroupCopy(replyTo) { draft.replyTo = nil }
-        let item = try await sendInternal(draft, to: target)
+        let item = try await sendInternal(draft, to: target, wait: wait)
         // an @ tag with a task is also a command to the tagged workspace (§5.9, ORCH-2600); the id comes from the
         // message's client_id, so sending the same message again never makes a second command
         if case .topic(let host, let ticket) = target, let text = draft.text, !text.isEmpty, !draft.mentions.isEmpty {
@@ -1041,11 +1043,15 @@ final class AppModel {
     }
 
     /// Group sends explicitly opt into fan-out; plain sends strip group-copy quotes first.
-    func sendInternal(_ draft: MessageDraft, to target: SendTarget) async throws -> OutboxItem {
+    func sendInternal(_ draft: MessageDraft, to target: SendTarget, wait: Bool = true) async throws -> OutboxItem {
         let item = try outbox.enqueue(draft, to: target)
         // ORCH-2125: only a written index survives a relaunch. Until then the composer's copy is the only safe one.
         if await !outbox.waitUntilSaved(item.clientId), outbox.holdUnsaved(item.clientId, target: target) {
             throw Outbox.SaveProblem.notSaved
+        }
+        guard wait else {
+            Task { [weak self] in await self?.flushOutbox() }
+            return item
         }
         await flushOutbox()
         if let now = outbox.item(clientId: item.clientId) { return now }
