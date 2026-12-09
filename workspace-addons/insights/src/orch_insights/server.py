@@ -11,7 +11,6 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -68,41 +67,88 @@ def chosen_person(root):
     return " ".join(name.split())[:40] if isinstance(name, str) and name.strip() else None
 
 
-COUNTS_FRESH = 5.0  # seconds one counts answer serves every read of it (the page asks up to four at once)
-_COUNTS: dict[tuple, tuple[float, object]] = {}
-_COUNTS_LOCK = threading.Lock()
-_COUNTS_ASKING: dict[tuple, threading.Lock] = {}
-_FORGOTTEN = [0]  # how many times a click forgot the counts
+# ORCH-3584: the reads behind the page take seconds on a big record (`record counts` 12 s, `insights week` 14 s,
+# `tokens` 7 s at 4,400 runs), longer than the dashboard waits. Each answer is kept: a young one is served as it
+# is, an older one is served at once while one read in the background renews it, and the service reads them all
+# once when it starts (warm), so a page opens on answers it already has.
+KEPT_FRESH = 30.0  # seconds an answer is served without reading again
+KEPT_WAIT = 15.0  # seconds a request waits for a first answer (the dashboard gives an add-on 20 s)
+KEPT_TIMEOUT = 90  # seconds a kept read may take: it runs beside the requests, never in their way
+COUNTS = ("record", "counts", "--days", "30", "--json")
+RETRIES = ("github", "retries", "--days", "30", "--json")
+WARM = (
+    COUNTS,
+    RETRIES,
+    ("usage", "list", "--json"),
+    ("insights", "week", "--json"),
+    ("tokens", "--days", "30", "--json"),
+    ("insights", "checkup", "list", "--json"),
+)
+_KEPT: dict[tuple, tuple[float, object]] = {}
+_RENEWING: dict[tuple, dict] = {}
+_KEPT_LOCK = threading.Lock()
+_FORGOTTEN = [0]  # how many times a click forgot the kept answers
+
+
+def kept_read(root, orch_bin, argv, wait=None):
+    """The read-only CLI answer for argv, kept as above. Asks that arrive together share one read. wait: seconds to
+    wait for a first answer (0: only start the read); None when there is none yet."""
+    key = (str(root), str(orch_bin), tuple(argv))
+    with _KEPT_LOCK:
+        hit = _KEPT.get(key)
+        if hit and time.monotonic() - hit[0] < KEPT_FRESH:
+            return hit[1]
+        job = _RENEWING.get(key)
+        if job is None:
+            job = _RENEWING[key] = {"done": threading.Event(), "value": None, "generation": _FORGOTTEN[0]}
+            threading.Thread(target=_renew, args=(key, job, root, orch_bin, list(argv)), daemon=True).start()
+    if hit:  # older than KEPT_FRESH: served while the read above renews it
+        return hit[1]
+    job["done"].wait(KEPT_WAIT if wait is None else wait)
+    return job["value"]
+
+
+def _renew(key, job, root, orch_bin, argv):
+    try:
+        got = read_json(root, orch_bin, argv, KEPT_TIMEOUT)
+        job["value"] = got
+        with _KEPT_LOCK:
+            # a failed read is never kept, nor one that began before a click forgot the answers
+            if got is not None and job["generation"] == _FORGOTTEN[0]:
+                _KEPT[key] = (time.monotonic(), got)
+    except Exception:  # noqa: BLE001, S110 - a read that broke is an unknown answer, never a dead page server
+        pass
+    finally:
+        with _KEPT_LOCK:
+            if _RENEWING.get(key) is job:
+                del _RENEWING[key]
+        job["done"].set()
+
+
+def warm(root, orch_bin=None):
+    """Read every kept answer once, one after the other, in the background (the service calls it when it starts).
+    It runs once and ends; nothing in it starts again."""
+
+    def run():
+        for argv in WARM:
+            kept_read(root, orch_bin, argv, wait=KEPT_TIMEOUT)
+
+    thread = threading.Thread(target=run, daemon=True, name="insights-warm")
+    thread.start()
+    return thread
 
 
 def read_counts(root, orch_bin=None):
-    """Read only the CLI answer, using this interpreter's orch unless a test injects an executable. The page asks
-    for it up to four times at once when it opens (overview, skills, connections, keys): one read answers them
-    all, and stays the answer for a few seconds (ORCH-2288: four commands side by side at 10,000 tickets)."""
-    key = (str(root), str(orch_bin))
-    with _COUNTS_LOCK:
-        asking = _COUNTS_ASKING.setdefault(key, threading.Lock())
-    with asking:  # a read already on its way: wait for its answer instead of starting another
-        hit = _COUNTS.get(key)
-        if hit and time.monotonic() - hit[0] < COUNTS_FRESH:
-            return hit[1]
-        generation = _FORGOTTEN[0]
-        got = read_json(root, orch_bin, ["record", "counts", "--days", "30", "--json"])
-        with _COUNTS_LOCK:
-            if got is None or generation != _FORGOTTEN[0]:
-                # a failed read is never kept, nor one that began before a click forgot the counts
-                _COUNTS.pop(key, None)
-            else:
-                _COUNTS[key] = (time.monotonic(), got)
-        return got
+    """The counts answer (`orch record counts --days 30`): the overview and the three lists all read it."""
+    return kept_read(root, orch_bin, COUNTS)
 
 
 def forget_counts():
-    """A click may change what the counts say (a setting, a proposal): the next read asks again, and a read
-    already on its way when the click ended is not kept."""
-    with _COUNTS_LOCK:
+    """A click may change what an answer says (a setting, a proposal): the next read asks again, and a read already
+    on its way when the click ended is not kept."""
+    with _KEPT_LOCK:
         _FORGOTTEN[0] += 1
-        _COUNTS.clear()
+        _KEPT.clear()
 
 
 def read_ticket_titles(root, orch_bin=None):
@@ -123,7 +169,7 @@ def read_ticket_titles(root, orch_bin=None):
 OWN_PROCESS = frozenset({"tokens"})
 
 
-def read_json(root, orch_bin, argv):
+def read_json(root, orch_bin, argv, timeout=10):
     """One read-only CLI answer as JSON, or None when it fails. Runs with the same cleaned environment as a
     write (M6); when that environment can not be built the read fails (and so counts as unknown)."""
     command = (
@@ -136,7 +182,7 @@ def read_json(root, orch_bin, argv):
     except actions.Unavailable:
         return None
     if orch_bin in (None, actions.SELF) and argv[:1] and argv[0] not in OWN_PROCESS:
-        got = _by_worker(root, argv, env)
+        got = _by_worker(root, argv, env, timeout)
         if got is not _MISS:
             return got
     try:
@@ -146,7 +192,7 @@ def read_json(root, orch_bin, argv):
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=10,
+            timeout=timeout,
             check=False,
         )
         return json.loads(result.stdout) if result.returncode == 0 else None
@@ -157,7 +203,7 @@ def read_json(root, orch_bin, argv):
 _MISS = object()
 
 
-def _by_worker(root, argv, env):
+def _by_worker(root, argv, env, timeout=10):
     """The read answered by this interpreter's orch (orch.reads.call: in this process or by one long-lived read
     worker), with the same cleaned environment, instead of a new Python process per read (ORCH-2288: the page
     started six at once when it opened). _MISS: the worker could not answer; the command runs as before."""
@@ -168,7 +214,7 @@ def _by_worker(root, argv, env):
     if not hasattr(reads, "call"):
         return _MISS
     try:
-        got = reads.call(Path(root), list(argv), timeout=10, environ=env)
+        got = reads.call(Path(root), list(argv), timeout=timeout, environ=env)
     except Exception:  # noqa: BLE001 - whatever went wrong: the command gets its chance
         return _MISS
     if got is None:
@@ -255,6 +301,10 @@ class Handler(BaseHTTPRequestHandler):
     def _read(self, *argv):
         return read_json(self.root, self.orch_bin, list(argv))
 
+    def _kept(self, *argv):
+        """A page read (never one an action checks with): the kept answer, see kept_read."""
+        return kept_read(self.root, self.orch_bin, argv)
+
     def _settings_view(self):
         settings = self._read("record", "settings", "--json")
         counts = read_counts(self.root, self.orch_bin)
@@ -287,27 +337,23 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/") and not self._may_read():
             return self._send(401, SIGNIN.encode(), extra={"WWW-Authenticate": 'OrchPage realm="orch"'})
         if path == "/api/overview":
-            # the two reads side by side: each is a process of its own (ORCH-1621: one after the other)
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                retries = pool.submit(
-                    read_json, self.root, self.orch_bin, ["github", "retries", "--days", "30", "--json"]
-                )
-                view = build_overview(read_counts(self.root, self.orch_bin))
-                if "error" not in view:
-                    view["retries"] = retries_view(retries.result())
+            kept_read(self.root, self.orch_bin, RETRIES, wait=0)  # both reads on their way side by side (ORCH-1621)
+            view = build_overview(read_counts(self.root, self.orch_bin))
+            if "error" not in view:
+                view["retries"] = retries_view(self._kept(*RETRIES))
             return self._json(self._marked(view))
         if path == "/api/week":
-            return self._json({"week": build_week(self._read("usage", "list", "--json"))})
+            return self._json({"week": build_week(self._kept("usage", "list", "--json"))})
         if path == "/api/weekly":  # the same answer `orch insights week` prints (R4.3)
-            return self._json(build_weekly(self._read("insights", "week", "--json")))
+            return self._json(build_weekly(self._kept("insights", "week", "--json")))
         if path == "/api/models":
             return self._json(
-                build_models(self._read("tokens", "--days", "30", "--json"), chosen_person(self.root))
+                build_models(self._kept("tokens", "--days", "30", "--json"), chosen_person(self.root))
             )
         if path.startswith("/api/list/") and path[10:] in KINDS:
             return self._json(self._marked(build_list(read_counts(self.root, self.orch_bin), path[10:])))
         if path == "/api/checkup":
-            return self._json(build_checkup(self._read("insights", "checkup", "list", "--json")))
+            return self._json(build_checkup(self._kept("insights", "checkup", "list", "--json")))
         if path.startswith("/api/checkup/") and actions.PROPOSAL.fullmatch(path[13:]):
             shown = build_show(self._read("insights", "checkup", "show", path[13:], "--json"))
             return self._json(shown) if shown else self._send(404, b"not found")
