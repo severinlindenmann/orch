@@ -660,13 +660,17 @@ test('ORCH-3594: a program asking for the mouse (tmux mouse on) never stops a dr
   assert.deepEqual(T.mouseSplit([1000, [1006], 25]), {mouse: [1000, 1006], rest: [25]});
   assert.equal(T.wheelSeq(true, 3, 4, true), '\x1b[<64;3;4M');
   assert.equal(T.wheelSeq(false, 1, 1, false), '\x1b[M' + String.fromCharCode(97, 33, 33));
+  assert.equal(T.wheelSeq(false, 2, 5, false, true), '\x1b[97;2;5M', 'urxvt (1015)');
   const {ui, sent, xt} = live();
   assert.equal(xt.csiRun('?h', [1000]), true, 'the mouse mode is kept from xterm');
   assert.equal(xt.csiRun('?h', [1006]), true);
   assert.equal(xt.csiRun('?h', [25]), false, 'other modes go to xterm as before');
   const before = xt.written.length;
-  assert.equal(xt.csiRun('?h', [1002, 2004]), true);
-  assert.equal(xt.written.slice(before).join(''), '\x1b[?2004h', 'the other mode of the same line still reaches xterm');
+  assert.equal(xt.csiRun('?h', [1002, 2004]), false, 'a mixed line is set by xterm in its place (screen order kept)');
+  assert.equal(xt.written.slice(before).join(''), '\x1b[?1002l', 'and the mouse goes off again right after');
+  assert.equal(xt.csiRun('?l', [1002]), false, 'our own off line reaches xterm');
+  assert.equal(xt.csiRun('?l', [1002]), true, 'the program\'s own off line is kept from xterm again');
+  assert.equal(xt.csiRun('?h', [1002]), true);
   // watching: a wheel turn scrolls the box, nothing goes to the helper
   const host = byClass(ui.el, 'term-host');
   host.rect = {left: 0, top: 0, width: 800, height: 240};
@@ -674,8 +678,11 @@ test('ORCH-3594: a program asking for the mouse (tmux mouse on) never stops a dr
   let ev = screen.fire('wheel', {deltaY: -10, clientX: 25, clientY: 15});
   assert.ok(!ev.defaultPrevented);
   ui.setTyping(true);
-  ev = screen.fire('wheel', {deltaY: -10, clientX: 25, clientY: 15});
+  ev = screen.fire('wheel', {deltaY: -1, deltaMode: 1, clientX: 25, clientY: 15});
   assert.ok(ev.defaultPrevented, 'typing: the wheel goes to the program that asked for the mouse');
+  ev = screen.fire('wheel', {deltaY: -10, ctrlKey: true, clientX: 25, clientY: 15});
+  assert.ok(!ev.defaultPrevented, 'Ctrl+wheel (a pinch zoom) stays with the browser');
+  screen.fire('wheel', {deltaY: -20, clientX: 25, clientY: 15});  // pixels: 20 px at 10 px a row, 3 lines a step
   await wait(60);
   assert.ok(sent.join('').includes('\x1b[<64;3;2M'), JSON.stringify(sent));
   assert.equal(xt.csiRun('?l', [1000, 1002, 1006]), true);

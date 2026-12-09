@@ -117,9 +117,10 @@
     return {mouse: all.filter(n => MOUSE_MODES.has(n)), rest: all.filter(n => !MOUSE_MODES.has(n))};
   }
   /* the bytes of one wheel step at a cell (1-based) in the encoding the program asked for: SGR (1006) or the old one */
-  function wheelSeq(up, col, row, sgr) {
+  function wheelSeq(up, col, row, sgr, urxvt) {
     const b = up ? 64 : 65;
     if (sgr) return '\x1b[<' + b + ';' + col + ';' + row + 'M';
+    if (urxvt) return '\x1b[' + (32 + b) + ';' + col + ';' + row + 'M';
     return '\x1b[M' + String.fromCharCode(32 + b, 32 + Math.min(col, 223), 32 + Math.min(row, 223));
   }
   const MAX_INPUT = 60000;  // characters in one typing request (the bridge takes 64 K)
@@ -226,8 +227,9 @@
     let out = '', timer = null, chain = Promise.resolve(), gen = 0, sizeTimer = null, sent = '', lastFocus = null;
     let xt = null, fit = null, tried = false, cols = 80, rows = 24, watcher = null, baseFont = 13;
     let fresh = false, sizeNo = false, baseCell = null;  // fresh: the first screen after a hello sizes the window; sizeNo: refused (403)
-    let noGL = false, unsheet = null;
-    const mouse = new Set();  // mouse modes the program asked for (ORCH-3594): kept here, never given to xterm  // noGL: draw with the normal renderer (WebGL failed or its context was lost)
+    let noGL = false, unsheet = null;  // noGL: draw with the normal renderer (WebGL failed or its context was lost)
+    const mouse = new Set();  // mouse modes the program asked for (ORCH-3594): kept here, never given to xterm
+    let mouseOff = 0, wheelAcc = 0;  // mouseOff: our own "mouse off" lines still on their way to xterm
 
     /* xterm is made with the first screen (it measures its font in the page) */
     function make() {
@@ -268,9 +270,13 @@
         const keep = on => params => {
           const {mouse: m, rest} = mouseSplit(params);
           if (!m.length) return false;  // not the mouse: xterm sets it as usual
+          if (!on && !rest.length && mouseOff > 0) { mouseOff--; return false; }  // our own line below: xterm turns them off
           m.forEach(n => (on ? mouse.add(n) : mouse.delete(n)));
-          if (rest.length) xt.write('\x1b[?' + rest.join(';') + (on ? 'h' : 'l'));  // the other modes of the same line
-          return true;
+          if (!rest.length) return true;
+          /* a line with other modes too (rare): xterm sets the whole line in its place, so the screen keeps its order,
+             and our own line right after takes the mouse back off */
+          if (on) { mouseOff++; xt.write('\x1b[?' + m.join(';') + 'l'); }
+          return false;
         };
         xt.parser.registerCsiHandler({prefix: '?', final: 'h'}, keep(true));
         xt.parser.registerCsiHandler({prefix: '?', final: 'l'}, keep(false));
@@ -358,14 +364,21 @@
     /* ORCH-3594: while typing, a wheel turn goes to a program that asked for the mouse (tmux scrolls its history);
        watching, or a program that did not ask, the box scrolls as usual */
     screen.addEventListener('wheel', e => {
-      if (!typing || !xt || ![1000, 1002, 1003].some(n => mouse.has(n)) || !(e.deltaY || 0)) return;
-      const r = host.getBoundingClientRect();
+      if (!typing || !xt || e.ctrlKey || e.metaKey || ![1000, 1002, 1003].some(n => mouse.has(n)) || !(e.deltaY || 0)) return;
+      const box = (typeof host.querySelector === 'function' && host.querySelector('.xterm-screen')) || host;
+      const r = box.getBoundingClientRect();
       if (!r.width || !r.height) return;
-      const col = Math.max(1, Math.min(cols, Math.floor((e.clientX - r.left) / (r.width / cols)) + 1));
-      const row = Math.max(1, Math.min(rows, Math.floor((e.clientY - r.top) / (r.height / rows)) + 1));
-      out += wheelSeq(e.deltaY < 0, col, row, mouse.has(1006));
-      schedule();
       e.preventDefault(); e.stopPropagation();
+      const cellH = r.height / rows;
+      wheelAcc += e.deltaMode === 1 ? e.deltaY : e.deltaMode === 2 ? e.deltaY * rows : e.deltaY / cellH;  // in lines
+      const steps = Math.trunc(wheelAcc / 3);  // one step scrolls a program about three lines: a trackpad turn is many small ones
+      if (!steps) return;
+      wheelAcc -= steps * 3;
+      const col = Math.max(1, Math.min(cols, Math.floor((e.clientX - r.left) / (r.width / cols)) + 1));
+      const row = Math.max(1, Math.min(rows, Math.floor((e.clientY - r.top) / cellH) + 1));
+      const one = wheelSeq(steps < 0, col, row, mouse.has(1006), mouse.has(1015));
+      out += one.repeat(Math.min(Math.abs(steps), 10));
+      schedule();
     }, {capture: true, passive: false});
     /* a scroll the person made away from where the box followed stops following; back at it, it follows again */
     screen.addEventListener('scroll', () => {
@@ -376,7 +389,7 @@
       if (!make()) return;
       const z = clamp(s);
       xt.reset();
-      mouse.clear();  // the screen tells its modes again
+      mouse.clear(); mouseOff = 0; wheelAcc = 0;  // the screen tells its modes again
       if (z) { cols = z.cols; rows = z.rows; xt.resize(cols, rows); }
       stick = true;
       xt.write(bytes(s && s.data), follow);
@@ -484,8 +497,18 @@
       const doc = typeof document === 'object' ? document : null;
       if (doc && typeof doc.execCommand === 'function' && typeof doc.addEventListener === 'function') {
         doc.addEventListener('copy', take, true);
-        try { if (!doc.execCommand('copy')) ok = false; } catch (err) { ok = false; }
+        try { doc.execCommand('copy'); } catch (err) { /* refused: the next way */ }
         doc.removeEventListener('copy', take, true);
+      }
+      if (!ok && doc && typeof doc.execCommand === 'function' && typeof doc.createElement === 'function' && doc.body) {
+        /* Safari fires no copy event without a page selection: copy from a hidden text box, then the keys go back */
+        const was = doc.activeElement, box = doc.createElement('textarea');
+        box.value = text; box.setAttribute('readonly', ''); box.setAttribute('aria-hidden', 'true');
+        box.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+        doc.body.append(box);
+        try { box.select(); box.setSelectionRange(0, text.length); ok = !!doc.execCommand('copy'); } catch (err) { ok = false; }
+        box.remove();
+        if (was && typeof was.focus === 'function') was.focus();
       }
       if (!ok) {
         try { await navigator.clipboard.writeText(text); ok = true; } catch (err) { ok = false; }
