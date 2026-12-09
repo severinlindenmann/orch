@@ -107,6 +107,21 @@
     const cut = Number.isFinite(indent) ? indent : 0;
     return lines.map(l => l.slice(cut)).join('\n').replace(/^\n+|\n+$/g, '');
   }
+  /* ORCH-3594: the private modes a program (tmux with mouse on, a helper) sets to get the mouse. xterm would then hand a
+     drag to the program and select nothing, so the page keeps them to itself: a drag always selects text to copy, and
+     while typing a wheel turn still goes to the program the way it asked (wheelSeq). */
+  const MOUSE_MODES = new Set([9, 1000, 1001, 1002, 1003, 1005, 1006, 1015, 1016]);
+  /* the numbers of one DECSET/DECRST (xterm's params, a sub-param list counts by its first number) split in two */
+  function mouseSplit(params) {
+    const all = Array.from(params || [], p => (Array.isArray(p) ? p[0] : p));
+    return {mouse: all.filter(n => MOUSE_MODES.has(n)), rest: all.filter(n => !MOUSE_MODES.has(n))};
+  }
+  /* the bytes of one wheel step at a cell (1-based) in the encoding the program asked for: SGR (1006) or the old one */
+  function wheelSeq(up, col, row, sgr) {
+    const b = up ? 64 : 65;
+    if (sgr) return '\x1b[<' + b + ';' + col + ';' + row + 'M';
+    return '\x1b[M' + String.fromCharCode(32 + b, 32 + Math.min(col, 223), 32 + Math.min(row, 223));
+  }
   const MAX_INPUT = 60000;  // characters in one typing request (the bridge takes 64 K)
 
   /* --- the element --- */
@@ -211,7 +226,8 @@
     let out = '', timer = null, chain = Promise.resolve(), gen = 0, sizeTimer = null, sent = '', lastFocus = null;
     let xt = null, fit = null, tried = false, cols = 80, rows = 24, watcher = null, baseFont = 13;
     let fresh = false, sizeNo = false, baseCell = null;  // fresh: the first screen after a hello sizes the window; sizeNo: refused (403)
-    let noGL = false, unsheet = null;  // noGL: draw with the normal renderer (WebGL failed or its context was lost)
+    let noGL = false, unsheet = null;
+    const mouse = new Set();  // mouse modes the program asked for (ORCH-3594): kept here, never given to xterm  // noGL: draw with the normal renderer (WebGL failed or its context was lost)
 
     /* xterm is made with the first screen (it measures its font in the page) */
     function make() {
@@ -248,6 +264,17 @@
       xt.onData(d => { if (typing) { out += d; schedule(); } });  // watching: xterm takes no input at all (disableStdin)
       xt.attachCustomKeyEventHandler(keyFilter);
       if (typeof xt.onSelectionChange === 'function') xt.onSelectionChange(copyWord);
+      if (xt.parser && typeof xt.parser.registerCsiHandler === 'function') {
+        const keep = on => params => {
+          const {mouse: m, rest} = mouseSplit(params);
+          if (!m.length) return false;  // not the mouse: xterm sets it as usual
+          m.forEach(n => (on ? mouse.add(n) : mouse.delete(n)));
+          if (rest.length) xt.write('\x1b[?' + rest.join(';') + (on ? 'h' : 'l'));  // the other modes of the same line
+          return true;
+        };
+        xt.parser.registerCsiHandler({prefix: '?', final: 'h'}, keep(true));
+        xt.parser.registerCsiHandler({prefix: '?', final: 'l'}, keep(false));
+      }
       return true;
     }
     /* free the terminal and its copied style sheet; the next screen makes it again */
@@ -328,6 +355,18 @@
       };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else run();
     }
+    /* ORCH-3594: while typing, a wheel turn goes to a program that asked for the mouse (tmux scrolls its history);
+       watching, or a program that did not ask, the box scrolls as usual */
+    screen.addEventListener('wheel', e => {
+      if (!typing || !xt || ![1000, 1002, 1003].some(n => mouse.has(n)) || !(e.deltaY || 0)) return;
+      const r = host.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const col = Math.max(1, Math.min(cols, Math.floor((e.clientX - r.left) / (r.width / cols)) + 1));
+      const row = Math.max(1, Math.min(rows, Math.floor((e.clientY - r.top) / (r.height / rows)) + 1));
+      out += wheelSeq(e.deltaY < 0, col, row, mouse.has(1006));
+      schedule();
+      e.preventDefault(); e.stopPropagation();
+    }, {capture: true, passive: false});
     /* a scroll the person made away from where the box followed stops following; back at it, it follows again */
     screen.addEventListener('scroll', () => {
       if (autoTop < 0 || typing) return;
@@ -337,6 +376,7 @@
       if (!make()) return;
       const z = clamp(s);
       xt.reset();
+      mouse.clear();  // the screen tells its modes again
       if (z) { cols = z.cols; rows = z.rows; xt.resize(cols, rows); }
       stick = true;
       xt.write(bytes(s && s.data), follow);
@@ -429,9 +469,27 @@
       copy.setAttribute('title', w);
       copy.setAttribute('aria-label', w);
     }
+    /* ORCH-3594: the browser's own copy first, while the key press or click still counts: it works on a plain http
+       address too, where navigator.clipboard is missing (a LAN or private-network address). The Clipboard API only
+       when the browser refused that. */
     async function copyText(text) {
       let ok = false;
-      try { await navigator.clipboard.writeText(text); ok = true; } catch (err) { ok = false; }
+      const take = e => {
+        if (!e.clipboardData) return;
+        e.clipboardData.setData('text/plain', text);
+        e.preventDefault();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        ok = true;
+      };
+      const doc = typeof document === 'object' ? document : null;
+      if (doc && typeof doc.execCommand === 'function' && typeof doc.addEventListener === 'function') {
+        doc.addEventListener('copy', take, true);
+        try { if (!doc.execCommand('copy')) ok = false; } catch (err) { ok = false; }
+        doc.removeEventListener('copy', take, true);
+      }
+      if (!ok) {
+        try { await navigator.clipboard.writeText(text); ok = true; } catch (err) { ok = false; }
+      }
       copyBusy = true;
       copyW.textContent = ok ? 'Copied' : 'Select and press Ctrl+C';
       setTimeout(() => { copyBusy = false; copyWord(); }, 1600);
@@ -541,7 +599,7 @@
       }
     };
   }
-  term.followTop = followTop; term.MIN_FONT = MIN_FONT; term.plainText = plainText; term.cleanSelection = cleanSelection; term.fitFont = fitFont; term.domSheet = domSheet;
+  term.followTop = followTop; term.MIN_FONT = MIN_FONT; term.plainText = plainText; term.cleanSelection = cleanSelection; term.mouseSplit = mouseSplit; term.wheelSeq = wheelSeq; term.fitFont = fitFont; term.domSheet = domSheet;
   term.pasteText = pasteText; term.cleanPaste = cleanPaste; term.lineCount = lineCount; term.bytes = bytes; term.clamp = clamp; term.WORDS = WORDS;
   UI.term = term;
   if (typeof module === 'object' && module.exports) module.exports = term;

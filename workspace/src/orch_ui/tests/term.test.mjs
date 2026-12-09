@@ -28,11 +28,13 @@ class Node_ {
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   focus() { globalThis.document.activeElement = this; for (let x = this; x; x = x.parentNode) x.fire('focusin', {target: this}); }
   getContext() { return globalThis.noGL ? null : {}; }
+  getBoundingClientRect() { return this.rect || {left: 0, top: 0, width: 0, height: 0}; }
   find(pred) { if (pred(this)) return this; for (const c of this.children) { const r = c.find(pred); if (r) return r; } return null; }
 }
 const terms = [];
 class FakeTerminal {
-  constructor(options) { this.options = {...options}; this.cols = options.cols; this.rows = options.rows; this.written = []; this.sizes = []; this.pasted = []; this.sel = ''; terms.push(this); }
+  constructor(options) { this.options = {...options}; this.cols = options.cols; this.rows = options.rows; this.written = []; this.sizes = []; this.pasted = []; this.sel = ''; this.csi = []; this.parser = {registerCsiHandler: (id, f) => { this.csi.push([id.prefix + id.final, f]); }}; terms.push(this); }
+  csiRun(key, params) { return this.csi.filter(([k]) => k === key).map(([, f]) => f(params)).some(Boolean); }
   loadAddon(a) { a.term = this; (this.addons ||= []).push(a); }
   open(host) { this.host = host; this.textarea = new Node_('textarea'); host.append(this.textarea); }
   onData(f) { this.data = f; }
@@ -652,4 +654,66 @@ test('ORCH-1695: no screen is one line and one next step: the bar does not say i
   plain.end('none');
   assert.equal(plain.el.find(n => n.tag === 'p' && String(n.className).includes('term-state')).textContent, 'This terminal is not running right now.');
   assert.equal(byKey(plain.el, 'term-next'), null, 'no next step given: no button');
+});
+
+test('ORCH-3594: a program asking for the mouse (tmux mouse on) never stops a drag from selecting', async () => {
+  assert.deepEqual(T.mouseSplit([1000, [1006], 25]), {mouse: [1000, 1006], rest: [25]});
+  assert.equal(T.wheelSeq(true, 3, 4, true), '\x1b[<64;3;4M');
+  assert.equal(T.wheelSeq(false, 1, 1, false), '\x1b[M' + String.fromCharCode(97, 33, 33));
+  const {ui, sent, xt} = live();
+  assert.equal(xt.csiRun('?h', [1000]), true, 'the mouse mode is kept from xterm');
+  assert.equal(xt.csiRun('?h', [1006]), true);
+  assert.equal(xt.csiRun('?h', [25]), false, 'other modes go to xterm as before');
+  const before = xt.written.length;
+  assert.equal(xt.csiRun('?h', [1002, 2004]), true);
+  assert.equal(xt.written.slice(before).join(''), '\x1b[?2004h', 'the other mode of the same line still reaches xterm');
+  // watching: a wheel turn scrolls the box, nothing goes to the helper
+  const host = byClass(ui.el, 'term-host');
+  host.rect = {left: 0, top: 0, width: 800, height: 240};
+  const screen = byClass(ui.el, 'term-screen');
+  let ev = screen.fire('wheel', {deltaY: -10, clientX: 25, clientY: 15});
+  assert.ok(!ev.defaultPrevented);
+  ui.setTyping(true);
+  ev = screen.fire('wheel', {deltaY: -10, clientX: 25, clientY: 15});
+  assert.ok(ev.defaultPrevented, 'typing: the wheel goes to the program that asked for the mouse');
+  await wait(60);
+  assert.ok(sent.join('').includes('\x1b[<64;3;2M'), JSON.stringify(sent));
+  assert.equal(xt.csiRun('?l', [1000, 1002, 1006]), true);
+  ev = screen.fire('wheel', {deltaY: 10, clientX: 25, clientY: 15});
+  assert.ok(!ev.defaultPrevented, 'mouse off again: the box scrolls');
+  ui.setTyping(false);
+});
+
+test('ORCH-3594: Cmd+C and Copy work on a plain http address (no navigator.clipboard)', async () => {
+  const doc = globalThis.document, nav = globalThis.navigator;
+  const docListeners = {}, board = [];
+  globalThis.document = Object.assign(Object.create(doc), {
+    addEventListener: (t, f) => { (docListeners[t] ||= []).push(f); },
+    removeEventListener: (t, f) => { docListeners[t] = (docListeners[t] || []).filter(x => x !== f); },
+    execCommand: cmd => {
+      if (cmd !== 'copy') return false;
+      const ev = {clipboardData: {setData: (k, v) => board.push([k, v])}, preventDefault() {}, stopImmediatePropagation() {}};
+      (docListeners.copy || []).slice().forEach(f => f(ev));
+      return true;
+    },
+  });
+  Object.defineProperty(globalThis, 'navigator', {value: {}, configurable: true});  // http: no Clipboard API
+  try {
+    const {ui, xt} = live();
+    xt.sel = '  https://example.test/a  ';
+    let prevented = false;
+    assert.equal(xt.keys({type: 'keydown', key: 'c', metaKey: true, preventDefault() { prevented = true; }}), false);
+    assert.ok(prevented);
+    assert.deepEqual(board.at(-1), ['text/plain', 'https://example.test/a']);
+    await wait(5);
+    assert.equal(byKey(ui.el, 'term-copy').textContent, 'Copied');
+    xt.sel = '';
+    byKey(ui.el, 'term-copy').click();
+    await wait(5);
+    assert.match(board.at(-1)[1], /hello/);
+    assert.equal((docListeners.copy || []).length, 0, 'the copy listener goes again');
+  } finally {
+    globalThis.document = doc;
+    Object.defineProperty(globalThis, 'navigator', {value: nav, configurable: true});
+  }
 });
