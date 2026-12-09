@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -1802,6 +1802,33 @@ def kind_tool_alert():
                 _expect(f"tool-alert phone {c['name']} {item['message']['id']}", _msgs(vm, item["message"]), [])
 
 
+def kind_sorted_phone():
+    """Sorted for you on the phone (ORCH-3430, vectors/sorted-phone-v1.json): every valid / invalid message, every
+    message a relay case sends, every phone send request (phone-api.schema.json) and every body the workspace sends,
+    against the schemas."""
+    vm, vp = _w("message"), _w("phone-api", "send_request")
+    vec = _vec("sorted-phone-v1.json")
+    for c in vec["valid"]:
+        _expect(f"sorted-phone valid {c['name']}", _msgs(vm, c["message"]), [])
+    for c in vec["invalid"]:
+        _expect(f"sorted-phone invalid {c['name']} is refused", bool(_msgs(vm, c["message"])), True)
+    for c in vec["relay"]:
+        if "message" in c:
+            ok = not _msgs(vm, c["message"])
+            want = c.get("error") != "invalid" or c.get("beyond_schema", False)  # beyond: the relay's size cap
+            _expect(f"sorted-phone relay {c['name']} schema", ok, want)
+        else:
+            ok = not _msgs(vp, c["request"])
+            _expect(f"sorted-phone relay {c['name']} request", ok, c.get("error") != "invalid")
+    for c in vec["workspace"]:
+        if c["sorted"] is None:
+            continue
+        m = {"schema": "orch.msg/1", "id": "m_sw00000000000001", "from": vec["workspace_id"], "to": vec["phone_id"],
+             "type": "text", "created_at": "2026-12-09T10:00:00Z", "reply_to": c["view"]["id"] if c["view"] else "m_so00000000000001",
+             "body": {"text": c["text"], "general": True, "update": {"kind": "note"}, "sorted": c["sorted"]}}
+        _expect(f"sorted-phone workspace {c['name']}", _msgs(vm, m), [])
+
+
 # --- message standard (message-standard.md, message-v2.schema.json, vectors/message-standard-v1.json; §12 below) -----
 # These functions are the contract's model of each rule (what must come out), not the relay's code: the relay and the
 # workspace keep the records durable and atomic (§6.4); the model says which answer each case must get.
@@ -2725,6 +2752,7 @@ KINDS = {
     "proposal": kind_proposal,
     "diag": kind_diag,
     "tool-alert": kind_tool_alert,
+    "sorted-phone": kind_sorted_phone,
     "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
 }

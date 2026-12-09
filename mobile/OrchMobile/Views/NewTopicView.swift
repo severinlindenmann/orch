@@ -227,7 +227,7 @@ struct NewTopicScreen: View {
         }
         draft.humanReview = humanReview
         do {
-            try await model.send(draft, to: .newTopic(workspace: selected.id))
+            try await model.send(draft, to: .newTopic(workspace: selected.id), wait: false)   // ORCH-3540: the picture uploads in the back
             success += 1; remember()
             UIAccessibility.post(notification: .announcement, argument: "Sent to \(name)")
             opened()

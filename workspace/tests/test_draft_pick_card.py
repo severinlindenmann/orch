@@ -1,0 +1,129 @@
+"""ORCH-3548: every ticket of kind draft ends with a pick card, on any model.
+
+The start text of a draft ticket on Sonnet or Opus carries the short pick-card lines (Fable keeps its longer
+drafts way), `orch ticket status <id> done|waiting` on a draft ticket with no card warns (never refuses), and
+a plain question that points at a file for its options gets the hint to use a card.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from orch import cardkinds, runs, tickets
+
+
+def _start_text(proj, tid):
+    return runs.plan(proj, tid, agent="claude", mode="oneshot")["argv"][-1]
+
+
+@pytest.mark.parametrize("model", ["sonnet", "opus"])
+def test_a_draft_ticket_on_sonnet_or_opus_gets_the_pick_card_lines(proj, model):
+    t = tickets.create(proj, "New look for the Home list", "human:t")
+    tickets.set_kind(proj, t["id"], "draft", "human:t")
+    tickets.set_model(proj, t["id"], model, "human:t")
+    text = _start_text(proj, t["id"])
+    assert "This ticket is of kind draft" in text and "ONE card" in text
+    assert f'orch ask {t["id"]} "<question>" --choose' in text and "--before" in text
+    assert "Build after the pick." in text and "runs on Fable" not in text
+
+
+def test_a_draft_ticket_on_fable_keeps_the_long_drafts_way(proj):
+    t = tickets.create(proj, "New look for the Home list", "human:t")
+    tickets.set_kind(proj, t["id"], "draft", "human:t")
+    tickets.set_model(proj, t["id"], "fable", "human:t")
+    text = _start_text(proj, t["id"])
+    assert "runs on Fable" in text and "This ticket is of kind draft" not in text
+
+
+def test_a_ticket_of_another_kind_gets_no_pick_card_lines(proj):
+    t = tickets.create(proj, "Fix a crash on save", "human:t")
+    tickets.set_kind(proj, t["id"], "bug", "human:t")
+    assert "This ticket is of kind draft" not in _start_text(proj, t["id"])
+
+
+def _draft_ticket(proj):
+    t = tickets.create(proj, "New look for the Home list", "human:t")
+    tickets.set_kind(proj, t["id"], "draft", "human:t")
+    return t["id"]
+
+
+def _plain_question(run, tid):
+    code = run("ask", tid, "Cards or a list?", "--option", "Cards", "--option", "List", "--recommend",
+               "Cards", "--by", "agent:claude")[0]  # fmt: skip
+    assert code == 0
+
+
+def test_waiting_on_a_draft_ticket_without_a_card_warns_and_goes_through(proj, run):
+    tid = _draft_ticket(proj)
+    _plain_question(run, tid)  # a plain question is no card for the person
+    code, _, err = run("ticket", "status", tid, "waiting", "--by", "agent:claude")
+    assert code == 0 and tickets.load(proj, tid)["status"] == "waiting"
+    assert "Warning: This draft ticket has no card for the person" in err and "--choose" in err
+
+
+def test_done_on_a_draft_ticket_without_a_card_warns(proj, run):
+    tid = _draft_ticket(proj)  # a small look fix: done goes through, with the warning
+    assert run("ticket", "summary", tid, "Moved the Home list button.", "--by", "agent:claude")[0] == 0
+    code, _, err = run("ticket", "status", tid, "done", "--by", "agent:claude")
+    assert code == 0 and tickets.load(proj, tid)["status"] == "review"
+    assert "Warning: This draft ticket has no card for the person" in err
+
+
+@pytest.mark.parametrize("flag", ["--draft", "--choose"])
+def test_a_draft_or_choice_card_open_or_answered_means_no_warning(proj, run, flag):
+    tid = _draft_ticket(proj)
+    (proj / "a.md").write_text("A\n")
+    (proj / "b.md").write_text("B\n")
+    extra = (
+        ["--draft", "Home list", "--file", "a.md"]
+        if flag == "--draft"
+        else ["--choose", "Home list", "--option", "A=One:a.md", "--option", "B=Two:b.md", "--suggest", "A"]
+    )
+    code = run("ask", tid, "Which Home list?", *extra, "--then", "I build it.", "--by", "agent:claude")[0]
+    assert code == 0
+    code, _, err = run("ticket", "status", tid, "waiting", "--by", "agent:claude")
+    assert code == 0 and "no card for the person" not in err
+
+
+def test_a_person_or_another_kind_gets_no_warning(proj, run):
+    tid = _draft_ticket(proj)
+    _plain_question(run, tid)
+    assert "no card for the person" not in run("ticket", "status", tid, "waiting", "--by", "human:pat")[2]
+    other = tickets.create(proj, "Fix a crash on save", "human:t")
+    tickets.set_kind(proj, other["id"], "bug", "human:t")
+    _plain_question(run, other["id"])
+    assert "no card" not in run("ticket", "status", other["id"], "waiting", "--by", "agent:claude")[2]
+
+
+def test_draft_without_card_reads_the_questions():
+    t = {"kind": {"name": "draft", "by": "human:t"}, "questions": []}
+    assert tickets.draft_without_card(t)
+    t["questions"] = [{"id": "q1", "card": {"kind": "plan"}, "answer": "ok"}]
+    assert not tickets.draft_without_card(t)
+    t["questions"][0]["taken_back"] = {"at": "now", "by": "agent:claude", "reason": "not needed"}
+    assert tickets.draft_without_card(t)  # a card taken back is no card for the person
+    t["questions"] = [{"id": "q1", "text": "Which one?", "answer": None}]
+    assert tickets.draft_without_card(t)
+    assert not tickets.draft_without_card({"kind": {"name": "bug", "by": "human:t"}})
+
+
+@pytest.mark.parametrize(
+    ("text", "options", "want"),
+    [
+        ("Which option? Options A, B, C explained in the attached file", ["A", "B", "C"], True),
+        ("Which layout?", ["A: see artifacts/layouts.md", "B"], True),
+        ("Which layout do you want?", ["Cards", "List"], False),
+        ("Shall I fix the typo in the file?", ["Yes", "No"], False),
+    ],
+)
+def test_options_in_a_file_are_spotted(text, options, want):
+    assert cardkinds.options_in_file(text, options) is want
+
+
+def test_a_plain_question_pointing_at_a_file_gets_the_card_hint(proj, run):
+    t = tickets.create(proj, "Pick a layout", "human:t")
+    code, out, _ = run(
+        "ask", t["id"], "Which layout? Options A, B, C are in the attached file.",
+        "--option", "A", "--option", "B", "--recommend", "A", "--by", "agent:claude",
+    )  # fmt: skip
+    assert code == 0 and "Hint: the options sit in a file" in out and "--choose" in out

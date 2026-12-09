@@ -1,6 +1,8 @@
 //! The speech engine: 16 kHz mono samples in, text out. Behind a trait so tests run without a model.
 //! Calls block (seconds of CPU or graphics chip work); the API runs them on the blocking pool.
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Segment {
@@ -25,6 +27,95 @@ pub trait Engine: Send + Sync {
     fn knows_language(&self, code: &str) -> bool;
     /// A short name for the health answer (the model file name, never a path).
     fn name(&self) -> String;
+    /// Whether the model is in memory now (an engine that never unloads: always).
+    fn loaded(&self) -> bool {
+        true
+    }
+    /// Drop the model when it has not been used for `idle`. True when it was dropped now.
+    /// The caller makes sure no transcription runs meanwhile (it holds the run slot).
+    fn unload_if_idle(&self, _idle: Duration) -> bool {
+        false
+    }
+}
+
+type Loader = Box<dyn Fn() -> Result<Arc<dyn Engine>, String> + Send + Sync>;
+
+/// The model in memory only while it is used (scale to zero, ORCH-2644): the first transcription loads it,
+/// `unload_if_idle` drops it again. Language checks never load it.
+pub struct OnDemand {
+    load: Loader,
+    knows: fn(&str) -> bool,
+    name: String,
+    current: Mutex<Option<Arc<dyn Engine>>>,
+    /// Mirrors `current` without its lock: health must not wait while a load holds it (seconds).
+    is_loaded: AtomicBool,
+    last_used: Mutex<Instant>,
+}
+
+impl OnDemand {
+    pub fn new(name: String, knows: fn(&str) -> bool, load: Loader) -> OnDemand {
+        OnDemand {
+            load,
+            knows,
+            name,
+            current: Mutex::new(None),
+            is_loaded: AtomicBool::new(false),
+            last_used: Mutex::new(Instant::now()),
+        }
+    }
+
+    /// The loaded engine, loading it now when needed (blocking: seconds).
+    pub fn engine(&self) -> Result<Arc<dyn Engine>, String> {
+        let mut cur = self.current.lock().unwrap();
+        if let Some(e) = cur.as_ref() {
+            return Ok(e.clone());
+        }
+        let started = Instant::now();
+        let e = (self.load)().inspect_err(|e| tracing::warn!("speech model did not load: {e}"))?;
+        tracing::info!(
+            "speech model loaded in {:.1} s",
+            started.elapsed().as_secs_f64()
+        );
+        *cur = Some(e.clone());
+        self.is_loaded.store(true, Ordering::SeqCst);
+        Ok(e)
+    }
+
+    fn touch(&self) {
+        *self.last_used.lock().unwrap() = Instant::now();
+    }
+}
+
+impl Engine for OnDemand {
+    fn transcribe(&self, samples: &[f32], language: Option<&str>) -> Result<Transcript, String> {
+        self.touch();
+        let e = self.engine()?;
+        let out = e.transcribe(samples, language);
+        // the idle time counts from the end of the work, not its start
+        self.touch();
+        out
+    }
+    fn knows_language(&self, code: &str) -> bool {
+        (self.knows)(code)
+    }
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+    fn loaded(&self) -> bool {
+        self.is_loaded.load(Ordering::SeqCst)
+    }
+    fn unload_if_idle(&self, idle: Duration) -> bool {
+        if self.last_used.lock().unwrap().elapsed() < idle {
+            return false;
+        }
+        let dropped = {
+            let mut cur = self.current.lock().unwrap();
+            self.is_loaded.store(false, Ordering::SeqCst);
+            cur.take()
+        };
+        // the model's memory is freed here, after the lock is released
+        dropped.is_some()
+    }
 }
 
 /// Test double: records each call (number of samples, language), answers with a fixed result.
@@ -71,7 +162,7 @@ impl Engine for FakeEngine {
 }
 
 #[cfg(feature = "whisper")]
-pub use whisper::WhisperEngine;
+pub use whisper::{whisper_knows_language, WhisperEngine};
 
 #[cfg(feature = "whisper")]
 mod whisper {
@@ -83,6 +174,11 @@ mod whisper {
         FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperVadContext,
         WhisperVadContextParams, WhisperVadParams,
     };
+
+    /// Whisper's language list is built in: no model needed to check a code.
+    pub fn whisper_knows_language(code: &str) -> bool {
+        whisper_rs::get_lang_id(code).is_some()
+    }
 
     pub struct WhisperEngine {
         ctx: WhisperContext,
@@ -267,7 +363,7 @@ mod whisper {
             })
         }
         fn knows_language(&self, code: &str) -> bool {
-            whisper_rs::get_lang_id(code).is_some()
+            whisper_knows_language(code)
         }
         fn name(&self) -> String {
             self.name.clone()
