@@ -77,7 +77,10 @@ onto your ticket by itself and you are started with it; "Not started" means thei
 person was told. Do not look again and again: set the ticket waiting and go on.
 {{/delegate}}
 
-Share a short summary and only the items the other side needs, not a whole ticket.{{#delegate}} `delegate --ticket <id> --full`
+Share a short summary and only the items the other side needs, not a whole ticket. Send every message about a
+ticket with `--ticket <id>`: its title, status and summary line go with it, so the other workspace knows what it is
+about. A ticket key from another workspace does not open here: `orch ticket show <key>` prints the copy it sent;
+ask that workspace for more (`orch relay send`), never your person.{{#delegate}} `delegate --ticket <id> --full`
 shares the whole ticket; use it only when the person wants that.{{/delegate}} Check what leaves this machine
 first: add `--dry-run` to `send`{{#delegate}}, `delegate`{{/delegate}}{{#start}} or `start`{{/start}}; it prints the
 message and sends nothing. Every real send ends with one line on what left this machine.
