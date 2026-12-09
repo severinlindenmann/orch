@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import state_delta
-from .data import load_state, patch_ticket, start_line
+from .data import load_paused, load_state, patch_ticket, start_line
 
 MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
@@ -145,6 +145,14 @@ class StateCache:
             if card != state["update_check"]:
                 out["update_check"] = card
                 out["rev"] = f"{out.get('rev', state.get('rev', ''))}-c{card['at'] if card else 0}"
+        if "paused" in state and state.get("settings") is not None:  # the live page (ORCH-3569): `orch pause` and
+            # `orch resume` are one small file, read each time, so the line on Review goes with the resume at once and
+            # never waits for a full build (on a busy workspace a build can be minutes away)
+            paused = load_paused(self.root)
+            if paused != state["paused"]:
+                out["paused"] = paused
+                mark = hashlib.sha1(repr(paused).encode()).hexdigest()[:8]
+                out["rev"] = f"{out.get('rev', state.get('rev', ''))}-p{mark}"
         if state.get("start_line"):  # why the line does not move changes with the load, not with a file
             line = start_line(self.root)
             if line != state["start_line"]:

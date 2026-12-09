@@ -1010,6 +1010,21 @@ async function actAnswer(next) {
 // tickets before the change (load_state reads tickets first, run status last), so one more fetch follows it.
 let refreshAgain = false;
 let wantFull = false;  // the last delta did not fit the state held: ask for the whole state once
+// ORCH-3569: no sign-in (an ended or old session, a restart that did not keep it): the sign-in opens at once, whatever
+// words the 401 carries (session.js knows only the server's own), never the loading shapes and "Still loading".
+function toSignIn() {
+  signedOut = true;
+  const connection = document.getElementById('connection');
+  if (connection) connection.hidden = true;
+  if (!state) main.replaceChildren();
+  document.getElementById('side-menu')?.removeAttribute('aria-busy');  // settled: the login covers the page
+  window.orchLogin?.showLogin?.();
+}
+// The state is late ("Still loading"): is this browser still signed in? A 401 there opens the sign-in now, instead
+// of waiting for a state that will be refused (or never comes).
+function lateSignInCheck() {
+  return fetch('/session/me', {cache:'no-store'}).then(r => { if (r.status === 401 && !signedOut) toSignIn(); }, () => {});
+}
 async function refresh() {
   if (snapshot || signedOut) return;
   if (window.orchQuiet()) return;  // an add-on change restarts the server: afterRestart reads the state once it is back
@@ -1020,19 +1035,14 @@ async function refresh() {
   const version = mutation;
   const connection = document.getElementById('connection');
   let failKind = 'offline';  // nothing came back; 'error' when the server answered with a failure
-  const late = setTimeout(() => { if (connection.hidden) connectionNotice(connection, !!state, 'slow'); }, 4000);
+  const late = setTimeout(() => { if (connection.hidden) { connectionNotice(connection, !!state, 'slow'); lateSignInCheck(); } }, 4000);
   try {
     // Say which revision we hold: an unchanged state comes back as a few bytes, not the whole state again.
     const have = state?.rev && !wantFull ? '?have=' + encodeURIComponent(state.rev) : '';
     wantFull = false;
     const res = await fetch('/api/state' + have, {cache:'no-store'});
-    if (res.status === 401) {  // no sign-in: not a lost connection, and no loading shapes that never fill
-      signedOut = true;
-      connection.hidden = true;
-      if (!state) main.replaceChildren();
-      document.getElementById('side-menu')?.removeAttribute('aria-busy');  // settled: the login covers the page
-      return;
-    }
+    if (res.status === 401) { toSignIn(); return; }  // no sign-in: not a lost connection, no shapes that never fill
+    if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
     noteBoot(res);
     let next = await res.json();

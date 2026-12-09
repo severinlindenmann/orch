@@ -247,3 +247,32 @@ def test_the_worker_keeps_what_a_child_of_the_command_prints(tmp_path):
     )
     r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert json.loads(r.stderr.strip().splitlines()[-1]) == {"code": 0, "out": "123\n"}
+
+
+def test_every_waiting_card_of_a_ticket_is_in_the_dashboard_read(proj, run):
+    """ORCH-3569: the dashboard's Review showed none of ORCH-3562's question cards that `orch review list` showed.
+    Several cards of several kinds on one ticket, one answered: the dashboard's read lists the same waiting ones."""
+    code, out, _ = run("ticket", "new", "Monitor", "--json", "--by", "agent:x")
+    tid = json.loads(out)["id"]
+    asks = [
+        ["How Monitor acts", "--choose", "How Monitor acts", "--option", "a=Alone", "--option", "b=Asks first",
+         "--recommend", "a", "--then", "I set it."],
+        ["What it watches", "--choose", "What it watches", "--option", "a=Disk", "--option", "b=Disk and CPU",
+         "--recommend", "a", "--then", "I set it."],
+        ["Please look: Plan", "--plan", "Monitor plan", "--then", "I build it."],
+        ["Please look: Words", "--draft", "Monitor words", "--then", "I use them."],
+        ["Plain question", "--option", "Yes", "--option", "No", "--recommend", "Yes"],
+    ]
+    keys = []
+    for a in asks:
+        code, out, err = run("ask", tid, *a, "--json", "--by", "agent:x")
+        assert code == 0, out + err
+        keys.append(json.loads(out).get("key") or json.loads(out).get("id"))
+    assert run("answer", tid, keys[-1], "Yes", "--by", "human:Owner")[0] in (0, 2)
+    code, out, _ = run("review", "list", "--json")
+    assert code == 0
+    cli = json.loads(out)
+    here = reads.answer(proj, ["review", "list", "--json"])
+    assert here == cli
+    cards = here["cards"] if isinstance(here, dict) else here
+    assert len([c for c in cards if c.get("ticket") == tid]) >= 4
