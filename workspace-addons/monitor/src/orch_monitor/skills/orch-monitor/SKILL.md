@@ -36,6 +36,15 @@ Watch kinds: `programs:<pattern>` (programs helpers started; `count`, `memory_gb
 `count`), `service:<name>` (`down`), `computer` (`cpu_pct`, `memory_pct`, `load_per_core`, `helpers`).
 Then: `tell`, `suggest`, `stop` (programs) or `clean` (a known entry: `orch monitor clean --list`).
 
+**Other computers** (servers, VMs you reach with SSH, Windows clones over winvm): Monitor reads them once a minute,
+read only, with the person's own ssh config and keys (never a password, never stored). Each shows its own numbers
+and every disk; rules there only warn (`--computer <name>|others`, `--then tell|suggest`, watch `computer` or
+`disk:*`). A computer that does not answer says so, and its other alerts go quiet.
+
+    orch monitor computer add relay --ssh <host from ~/.ssh/config> [--production]
+    orch monitor computer add win --winvm <clone> --vm     # read only while it runs; never started
+    orch monitor computers                                  # their numbers; computer check <name>: one look now
+
 **A start was refused with "Monitor: ..."**: the computer is short of memory or disk. Keep working on what does not
 need a new helper; it lifts by itself. `orch monitor` says why.
 

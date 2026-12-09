@@ -9,15 +9,15 @@ started, a person may allow one rule wider; q4 self-cleaning on only for finishe
 one model for every target, every computer lists all its disks; q10 helpers act inside guard rails and report;
 q11 lean: four numbers, the rest behind Details; q12 page C.
 
-Step 1 (this PR, M1) is the core: collectors, rules engine, guard rails, built-in rules, CLI, JSON API. The page
-(page C, M2) builds on the API below. Other computers over SSH come with ORCH-3578 (same documents, more
-`computers`).
+Step 1 (M1) is the core: collectors, rules engine, guard rails, built-in rules, CLI, JSON API. The page
+(page C, M2) builds on the API below. Step 3 (ORCH-3578) reads other computers over SSH and winvm: same documents,
+more `computers` (section "Other computers").
 
 ## What it watches: one model for every target
 
 | Target kind | Found how | Numbers (`when.metric`) | Actions allowed |
 |---|---|---|---|
-| `computer` | this one | `cpu_pct` processor busy, `memory_pct` memory pressure, `load_per_core`, `helpers`, `swap_gb` | tell, suggest, hold_starts |
+| `computer` | this one, and every computer added with `orch monitor computer add` | `cpu_pct` processor busy, `memory_pct` memory pressure, `load_per_core`, `helpers`, `swap_gb`, `down` (other computers: 1 when it does not answer) | tell, suggest, hold_starts (this one only) |
 | `disk` | every mounted volume (`df -kP`, Windows drives); `orch` = the one the workspace is on | `free_gb`, `free_pct`, `days_to_full` (only when it shrinks steadily over 6 h) | tell, suggest, hold_starts |
 | `folders` | a catalogue entry (below) | `size_gb`, `count` (that can go), `can_go_gb` | tell, suggest, clean |
 | `programs` | a pattern; `started_by: orch` = only programs with a launch record of a helper run | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` (a finished run left them, 10 min) | tell, suggest, stop |
@@ -66,6 +66,9 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 | b-simulators | Simulator devices whose system is gone | clean (`simctl delete unavailable`) | try run |
 | b-helper-worktrees | helper copies over 20 GB | suggest | on |
 | b-orch-folders | the workspace's `.orch` over 10 GB | tell | on |
+| b-others-down | another computer does not answer for 3 min | tell | on |
+| b-others-memory, b-others-load | memory pressure > 90 % / load per core > 1.0 for 5 min on another computer | tell | on |
+| b-others-disk, b-others-disk-soon | a disk of another computer < 10 % free for 5 min / full within 2 days | tell | on |
 
 A person switches a built-in rule on or off (`orch monitor rule on|off <id>`); the change is kept in
 `.orch/addons/monitor/builtin.json`.
@@ -126,10 +129,40 @@ orch monitor history [--span 1h|1d|30d]
 orch monitor clean --list | clean <entry|suggestion>
 orch monitor stop <suggestion>
 orch monitor start | stop | status | run      the background loop (orch start runs it)
+orch monitor computers                other computers and their numbers
+orch monitor computer add <name> --ssh <host> | --winvm <clone> [--vm] [--production]
+orch monitor computer check|remove <name>
 ```
 
 `--watch`: `programs:<pattern>`, `disk:orch|main|external|*|<id>`, `folders:<entry>`, `service:<name>`, `computer`.
 `--when`: `<metric>><n>` or `<metric><<n>`, then optional `for 10m`, `clear <n>`, `rising|falling`.
+`--computer`: `this` (default), `others` (every added computer) or one computer's name.
+
+## Other computers (ORCH-3578, owner q9 + q13)
+
+Every computer shows its own numbers and all its disks, inside and external; the same numbers and rules apply there,
+and the page shows one card per computer. Monitor reaches them over the access the person already has; nothing is
+installed there, nothing listens there, nothing new is opened to the internet (R5.1).
+
+| Reach | How | What runs there |
+|---|---|---|
+| `ssh:<host>` | the person's `~/.ssh/config` and ssh-agent; `BatchMode=yes` (never a password prompt), host-key check on, 10 s to connect, 25 s at most, 256 KB answer cap, `--` before the host | one fixed read-only `sh` line (`remote.LINUX_PROBE`): `/proc/loadavg`, `/proc/stat` twice a second apart, `/proc/meminfo`, PSI, `df -kP`, `ps -eo ...,comm=` (program names, never command lines) |
+| `winvm:<clone>` | `winvm run`, only while `winvm ls` says the VM runs: Monitor never starts a VM | the fixed read-only `probes/windows.ps1` (CIM processor and memory, `Get-Volume`, `Get-Process` names and memory): one JSON line |
+
+- **One look a minute** per computer, in a few worker threads: the 10-second loop never waits for a slow computer.
+  `orch monitor tick` and `computer check` wait for the answer; `orch monitor` without the loop shows the last looks
+  and never reaches out.
+- **Down**: a computer that does not answer has `up: false`, `state: "down"`, `problem` (one plain line through the
+  secret hider) and `last_seen`. Its other alerts go quiet at once (its targets go away); `b-others-down` speaks
+  after 3 minutes. A stopped VM is `state: "stopped"`: no alarm.
+- **Read only in step 3**: rules on other computers watch the computer or its disks and do `tell` or `suggest`;
+  they never hold this computer's helpers. Stopping or cleaning there comes after step 2 (ORCH-3577) proved itself
+  and a person allows it per computer; production servers (`--production`) then still only warn and suggest unless a
+  person allows more. Each entry says `may: "tell"`.
+- **Credentials**: none in Monitor's files. `computers.json` (`contracts/addons/monitor/computers.schema.json`)
+  keeps a name, `ssh:<host>` or `winvm:<clone>`, `server` or `vm`, production yes/no. `remote.json` keeps the last
+  looks: numbers and disks, never the process table.
+- **Keys of other computers' targets**: `computer:<name>`, `disk:<name>/<disk id>`; alerts carry `computer`.
 
 ## JSON API (stable contract for the page, the phone and helpers)
 
@@ -236,7 +269,8 @@ oldest first, at most 500 points: the minute tier for `1h` and `1d`, the 15-minu
 ## Files
 
 `.orch/addons/monitor/` (gitignored): `rules/`, `builtin.json`, `state.json`, `now.json`, `minutes.jsonl` (1 day),
-`quarters.jsonl` (30 days), `actions.jsonl` (+ `actions.1.jsonl`). Runtime files of the loop: `.orch/run/monitor/`.
+`quarters.jsonl` (30 days), `actions.jsonl` (+ `actions.1.jsonl`), `computers.json` and `remote.json` (other
+computers). Runtime files of the loop: `.orch/run/monitor/`.
 
 ## Settings (`[monitor]` in `.orch/config.toml`, `contracts/addons/monitor/config.schema.json`)
 
@@ -248,6 +282,6 @@ services = [{ name = "shop-preview", port = 8080 }, { name = "guard", process = 
 
 ## Not in step 1
 
-Other computers (ORCH-3578), the page (M2), phone push beyond the needs rows, restarting services. The core's
+Actions on other computers (after ORCH-3577), the page (M2), phone push beyond the needs rows, restarting services. The core's
 `orch doctor pass` still has its own disk/load checks and clean-up (ORCH-104); moving them into Monitor is a later
 ticket (one implementation per job, R4.3).

@@ -11,7 +11,7 @@ import os
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, config, judge, owned, sample, store, targets
+from . import act, api, catalogue, config, judge, owned, remote, sample, store, targets
 
 FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
@@ -30,6 +30,7 @@ class Memory:
         self.state_at = 0.0
         self.now_key = ""
         self.now_at = 0.0
+        self.board = remote.Board()  # the other computers' looks (ORCH-3578)
 
 
 def _ended(root: Path, rule: dict, now: float) -> bool:
@@ -56,8 +57,15 @@ def measure_folders(root: Path, mem: Memory, now: float, force: bool = False) ->
     return mem.folders
 
 
-def tick(root: Path, mem: Memory | None = None, now: float | None = None, smp: sample.Sample | None = None) -> dict:
-    """One look. Returns the status document it saved."""
+def tick(
+    root: Path,
+    mem: Memory | None = None,
+    now: float | None = None,
+    smp: sample.Sample | None = None,
+    wait_remote: bool = False,
+) -> dict:
+    """One look. Returns the status document it saved. Other computers are looked at in the background (once a
+    minute each); `wait_remote` waits for those looks (a look by hand: `orch monitor tick`)."""
     root = Path(root)
     mem = mem or Memory()
     smp = smp or sample.take(mem.meter)
@@ -73,6 +81,9 @@ def tick(root: Path, mem: Memory | None = None, now: float | None = None, smp: s
     folders = measure_folders(root, mem, now)
     services = {s["name"]: targets.service_up(s, smp.procs) for s in cfg["services"]}
     od = sample.orch_disk(root, smp.disks)
+    computers, comp_bad = remote.load(root)
+    if mem.board.refresh(computers, now, wait=wait_remote):
+        remote.save_looks(root, mem.board.looks)
     ctx = targets.Ctx(
         sample=smp,
         now=now,
@@ -83,6 +94,8 @@ def tick(root: Path, mem: Memory | None = None, now: float | None = None, smp: s
         services=services,
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
+        computers=computers,
+        looks=dict(mem.board.looks),
     )
 
     all_rules, bad = store.all_rules(root)
@@ -114,7 +127,7 @@ def tick(root: Path, mem: Memory | None = None, now: float | None = None, smp: s
         store.audit(root, {"do": "force", "pid": f["pid"], "name": f["name"], "ok": f.get("forced")})
 
     st["checked_at"] = now
-    st["problems"] = cfg_bad + [f"{b['file']}: {b['error']}" for b in bad]
+    st["problems"] = cfg_bad + comp_bad + [f"{b['file']}: {b['error']}" for b in bad]
     doc = api.status_doc(root, smp, ctx, st, live=True, folders=folders, services=services)
     # Few disk writes for an always-on loop: state.json when something changed (or a 30 s heartbeat for
     # before-start), now.json when what a person sees changed (or every 30 s for the numbers).
@@ -135,9 +148,16 @@ def tick(root: Path, mem: Memory | None = None, now: float | None = None, smp: s
 def run_forever(root: Path, stop=None) -> None:
     """The background loop. Each look is guarded: one that fails is logged and the next one runs (no restart loop
     of its own: the process is started only by `orch monitor start` / `orch start`, ORCH-2372)."""
+    mem = Memory()
+    try:
+        _forever(root, mem, stop)
+    finally:
+        mem.board.close()
+
+
+def _forever(root: Path, mem: Memory, stop) -> None:
     import traceback
 
-    mem = Memory()
     while not (stop and stop()):
         t0 = time.monotonic()
         try:

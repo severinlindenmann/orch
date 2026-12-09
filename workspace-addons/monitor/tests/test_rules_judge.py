@@ -74,7 +74,8 @@ def test_stop_and_clean_rules_start_as_a_try_run():
         ({"limits": {"per_hour": 10}}, "at most 3 times an hour"),
         ({"watch": {"programs": "x", "started_by": "anyone"}}, "a person allows it wider"),
         ({"title": "<b>x</b>"}, "plain title"),
-        ({"computer": "relay"}, "this computer"),
+        ({"computer": "relay"}, "computer or its disks"),  # a program rule on another computer (ORCH-3578)
+        ({"computer": "Relay Server"}, '"this", "others"'),
     ],
 )
 def test_bad_rules_are_refused_in_plain_words(change, words):

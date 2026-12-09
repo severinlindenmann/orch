@@ -41,7 +41,13 @@ def row(smp, ctx) -> dict:
         "load": smp.load[0] if smp.load else None,
         "helpers": ctx.helpers,
         "disk_free_gb": round(od.free_gb, 1) if od else None,
-        "disks": {d.id: round(d.free_gb, 2) for d in smp.disks},
+        "disks": {d.id: round(d.free_gb, 2) for d in smp.disks}
+        | {
+            f"{n}/{d.id}": round(d.free_gb, 2)
+            for n, look in (getattr(ctx, "looks", None) or {}).items()
+            if look.get("state") == "up" and look.get("sample") is not None
+            for d in look["sample"].disks
+        },
     }
 
 
@@ -168,7 +174,7 @@ def status_doc(
         "generated_at": iso(time.time()),
         "live": live,
         "paused": _paused(root),
-        "computers": [computer],
+        "computers": [computer] + _others(ctx),
         "holding": holding,
         "alerts": alerts[:50],
         "helpers": helpers_by_ticket(root, ctx),
@@ -187,6 +193,13 @@ def status_doc(
     }
     doc["sentence"], doc["tone"] = sentence(doc)
     return doc
+
+
+def _others(ctx) -> list[dict]:
+    """The other computers (ORCH-3578), after this one, in the order they were added."""
+    from .remote import doc_entry
+
+    return [doc_entry(c, ctx.looks.get(c["name"]), ctx.history, ctx.now) for c in getattr(ctx, "computers", [])]
 
 
 def _paused(root: Path) -> bool:
@@ -210,7 +223,7 @@ def status(root: Path, every_s: int = 10) -> dict:
 
 def snapshot(root: Path) -> dict:
     """One fresh read-only look: numbers, disks, helpers; no rule acts, nothing is written."""
-    from . import owned, sample, targets
+    from . import owned, remote, sample, targets
 
     smp = sample.take()
     st = store.state(root)
@@ -224,6 +237,8 @@ def snapshot(root: Path) -> dict:
         helpers=len(runs_now),
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
+        computers=remote.load(root)[0],
+        looks=remote.saved(root),  # the loop's last looks: a read-only look never reaches out over the network
     )
     doc = status_doc(root, smp, ctx, st, live=False)
     last = store.now_doc(root) or {}
