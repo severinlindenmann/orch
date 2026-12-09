@@ -106,15 +106,19 @@
      written (the caller still strips ids). */
   /* The one place a raw actor id inside a line ("agent:<name>", "human:<name>") becomes the name a person reads. */
   function plainNames(text) {
-    return String(text ?? '').replace(/\b(?:agent|human):([A-Za-z0-9_.@-]+)/g, (_, n) => NAMES[n] || n.charAt(0).toUpperCase() + n.slice(1));
+    // a person's id reads as their name only after human: (an agent: label never borrows a person's name)
+    return String(text ?? '').replace(/\b(agent|human):([A-Za-z0-9_.@-]+)/g, (_, kind, n) => (kind === 'human' && NAMES[n]) || n.charAt(0).toUpperCase() + n.slice(1));
   }
   /* ORCH-1161: people of the workspace's person list act as human:pr_<id>; the page shows their name (a rename shows
-     everywhere at once, a removed person reads "Lea (removed)"). Old lines keep their old names. */
+     everywhere at once, a removed person reads "Lea (removed)"). Old lines keep their old names.
+     ORCH-3473: a password or relay sign-in acts under its stable id (human:pw.p_<id>, human:relay.rp_<id>), shown the
+     same way by the person's current name. */
+  const PERSON_ID = /^(?:pr_[a-z0-9]{10}|pw\.p_[a-f0-9]{12}|relay\.rp_[A-Za-z0-9_-]{4,57})$/;
   let NAMES = {};
   function setPersonNames(map) {
     NAMES = {};
     for (const [id, name] of Object.entries(map && typeof map === 'object' ? map : {})) {
-      if (/^pr_[a-z0-9]{10}$/.test(id) && typeof name === 'string' && name) NAMES[id] = name;
+      if (PERSON_ID.test(id) && typeof name === 'string' && name) NAMES[id] = name;
     }
   }
   const listedName = by => NAMES[String(by || '').replace(/^human:/, '')] || null;
@@ -210,6 +214,7 @@
     if (listedName(by)) return listedName(by);
     const b = String(by || '').replace(/^(?:agent|human):/, ''), s = st || {};
     const me = s.people && s.people.me;
+    if (/^human:/.test(String(by || '')) && PERSON_ID.test(b)) return 'Someone';  // an id without its name
     return /^human:/.test(String(by || '')) && me && s.login && b === s.login ? me : b;
   }
 
@@ -245,7 +250,7 @@
     const b = String(by || '');
     if ((me && b === me) || isOwnLine(b, st)) return 'You';
     if (listedName(b)) return listedName(b);
-    if (/^human:pr_[a-z0-9]{10}$/.test(b)) return 'Someone';  // a person id without the list (a shared copy)
+    if (/^human:/.test(b) && PERSON_ID.test(b.slice(6))) return 'Someone';  // an id without its name (a shared copy)
     return titleCase(b.replace(/^(?:agent|human):/, '')) || 'Someone';
   }
   /* The history of a ticket as plain rows {entry, who, line, sentence}. Person actions on the status or fields become one

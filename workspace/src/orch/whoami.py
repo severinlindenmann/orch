@@ -12,25 +12,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from pathlib import Path
 
 from orch import procs
+from orch.personid import BadName, clean_name  # the one name rule (ORCH-3473): any letters, never an id
 
 MAX_PEOPLE = 20
-_BAD = re.compile(r"[^A-Za-z0-9_.@ -]")
-
-
-class BadName(ValueError):
-    pass
-
-
-def clean_name(value) -> str:
-    """One short plain name; letters, digits, space and _ . @ - only (it ends up in `--by human:<name>`)."""
-    name = " ".join(_BAD.sub("", value).split())[:40] if isinstance(value, str) else ""
-    if not name:
-        raise BadName("Type a name.")
-    return name
+__all__ = ["BadName", "clean_name", "MAX_PEOPLE"]
 
 
 def _path(root: Path) -> Path:

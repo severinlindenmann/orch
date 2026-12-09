@@ -16,6 +16,22 @@ test('person ids read as the name; old actors keep theirs', () => {
   assert.strictEqual(H.historyWho('human:pr_k3f9q2m1xa', null), 'Someone');  // no list here (a shared copy)
 });
 
+test('a password or relay sign-in id reads as the current name; an unknown one as Someone (ORCH-3473)', () => {
+  H.setPersonNames({'pw.p_1a2b3c4d5e6f': 'Jürg Müller', 'relay.rp_k3f9q2m1xa0b7c5d': 'Anna', 'pw.evil': 'x'});
+  assert.strictEqual(H.historyWho('human:pw.p_1a2b3c4d5e6f', null), 'Jürg Müller');
+  assert.strictEqual(H.historyWho('human:relay.rp_k3f9q2m1xa0b7c5d', null), 'Anna');
+  assert.strictEqual(H.personName('human:relay.rp_k3f9q2m1xa0b7c5d', {}), 'Anna');
+  assert.strictEqual(H.plainNames('Answered by human:pw.p_1a2b3c4d5e6f'), 'Answered by Jürg Müller');
+  assert.strictEqual(H.listedName('human:pw.evil'), null);  // not an id: never in the list
+  assert.strictEqual(H.plainNames('agent:pw.p_1a2b3c4d5e6f'), 'Pw.p_1a2b3c4d5e6f');  // an agent label never reads as a person
+  H.setPersonNames({'relay.rp_k3f9q2m1xa0b7c5d': 'Anna Renamed'});
+  assert.strictEqual(H.historyWho('human:relay.rp_k3f9q2m1xa0b7c5d', null), 'Anna Renamed');  // a rename shows at once
+  assert.strictEqual(H.historyWho('human:pw.p_1a2b3c4d5e6f', null), 'Someone');  // no name here: never the raw id
+  assert.strictEqual(H.personName('human:pw.p_1a2b3c4d5e6f', {}), 'Someone');
+  assert.strictEqual(H.historyWho('human:Severin Lindenmann', null), 'Severin Lindenmann');  // an old line as written
+  H.setPersonNames(null);
+});
+
 test('a stamped line reads as the stamped person, a rename shows at once', () => {
   H.setPersonNames({pr_aaaaaaaaaa: 'Sev'});
   const rows = H.historyView([{at: '2026-11-21T10:00:00Z', by: 'human:lume', person: 'pr_aaaaaaaaaa', device: 'machine', text: 'Created'}], [], null);

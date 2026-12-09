@@ -654,7 +654,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self._launch_session():
             return True
         # a token login (ORCH-1035) acts only with a picked profile, and then as that profile (this request's thread)
-        person = tokenlogin.person_of(self, tokenlogin.current(self, need_page=True))
+        person = tokenlogin.label_of(self, tokenlogin.current(self, need_page=True))
         if person is None:
             return False
         actions.REQUEST_PERSON.set(person)
@@ -724,7 +724,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if owner:
                 alive = tokenlogin.alive(self, owner)
                 ok = alive is not None
-                self._frame_person = tokenlogin.person_of(self, alive) if alive else None
+                self._frame_person = tokenlogin.label_of(self, alive) if alive else None
         if ok:
             self._frame, self._frame_cors = hit, True
         else:
@@ -780,7 +780,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             tok = tokenlogin.current(self, need_page=True)
             if tok:
                 owner = tok["sid"]
-                act = tokenlogin.person_of(self, tok) is not None
+                act = tokenlogin.label_of(self, tok) is not None
         if not (act or self._signed_in()):  # this computer's own address is no sign-in (ORCH-481)
             from orch.pagesession import SIGNIN_MSG
 
@@ -1330,12 +1330,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(200, body, "application/json", hdr)
         if path == "/api/tickets":  # one page of tickets, searched and filtered here (ORCH-523)
             from . import ticketpages
-            from .actions import computer_user
-            from .data import _me
+            from .actions import actor_name, computer_user
 
-            body = ticketpages.answer(
-                self.root, parse_qs(query), _me(self.root).removeprefix("human:"), computer_user()
-            )
+            body = ticketpages.answer(self.root, parse_qs(query), actor_name(self.root), computer_user())
             hdr = {}
             if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
                 import gzip

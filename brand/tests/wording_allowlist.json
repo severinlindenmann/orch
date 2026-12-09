@@ -50,6 +50,9 @@
  "workspace-addons/factory/src/orch_factory/flow.py": {
   "agent": 2
  },
+ "workspace-addons/insights/src/orch_insights/collector.py": {
+  "Agent": 1
+ },
  "workspace-addons/insights/src/orch_insights/lists.py": {
   "agent": 1
  },
@@ -60,10 +63,13 @@
   "agents": 1
  },
  "workspace-addons/lessons/src/orch_lessons/store.py": {
-  "agent": 1
+  "agent": 2
  },
  "workspace-addons/personal/src/orch_personal/way_templates/mac-mail/mail.py": {
   "Inbox": 1
+ },
+ "workspace-addons/sheets/src/orch_sheets/commands.py": {
+  "agent": 1
  },
  "workspace-addons/skills/src/orch_skills/cli.py": {
   "agent": 1
@@ -109,9 +115,6 @@
  "workspace/src/orch/cli_run.py": {
   "agent": 1
  },
- "workspace-addons/insights/src/orch_insights/collector.py": {
-  "Agent": 1
- },
  "workspace/src/orch/config.py": {
   "agent": 4
  },
@@ -136,6 +139,9 @@
  "workspace/src/orch/nextstep.py": {
   "agent": 3,
   "agents": 1
+ },
+ "workspace/src/orch/personid.py": {
+  "agent": 2
  },
  "workspace/src/orch/profile_propose.py": {
   "agent": 1,
@@ -169,7 +175,7 @@
   "agent": 1
  },
  "workspace/src/orch/tickets.py": {
-  "agent": 6,
+  "agent": 5,
   "agents": 1
  },
  "workspace/src/orch/worktrees.py": {

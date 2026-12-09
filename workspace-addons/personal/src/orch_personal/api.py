@@ -39,6 +39,18 @@ class Who:
     ticket: str | None = None
 
 
+# Who a person at this computer is recorded as: orch core's rule (orch.personid, ORCH-3473); the copy below only
+# serves an install without the core next to it.
+def login_actor(user) -> str:
+    """`human:<computer login>` cleaned to the core's rule (umlauts kept), never empty."""
+    try:
+        from orch import personid
+    except ImportError:
+        name = re.sub(r"[^\w.@'-]", "_", user if isinstance(user, str) else "")[:64]
+        return "human:" + (name or "user")
+    return personid.login_actor(user)
+
+
 def need_person(who: Who, what: str, run: str | None = None) -> None:
     """Refused for a helper. `run`: the command the person can run with one click from a run card
     ([[run_card]] in orch-addon.toml), named in the next step."""
@@ -1874,7 +1886,7 @@ def who_from_env(by: str | None = None) -> Who:
         try:
             import getpass
 
-            actor = "human:" + getpass.getuser()
+            actor = login_actor(getpass.getuser())
         except Exception:  # noqa: BLE001
             actor = "human:user"
     return Who(helper=helper, by=actor[:80], ticket=os.environ.get("ORCH_TICKET") or None)

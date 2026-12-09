@@ -27,7 +27,8 @@ OVER_CAP = (
 )
 
 _ID = re.compile(r"l_[a-z0-9]{6}")
-_ACTOR = re.compile(
+# what a stored lesson may hold as who (a tolerant reader: what older versions wrote stays readable)
+_STORED_ACTOR = re.compile(
     r"(human|agent):(?=\S)[^\x00-\x1f\x7f-\x9f<>\u2028\u2029]{1,64}(?<=\S)"
 )  # a name may hold spaces (ORCH-3472)
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
@@ -48,8 +49,35 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def valid_actor(who: str) -> bool:
-    return bool(_ACTOR.fullmatch(who))
+def stored_actor(who) -> bool:
+    return isinstance(who, str) and bool(_STORED_ACTOR.fullmatch(who))
+
+
+# The one rule for who did something is orch core's (orch.personid, ORCH-3473): agent:<tool> or human:<name or
+# sign-in id>, letters of any language. This copy only serves an install without the core next to it; a core test
+# keeps it equal to the core's.
+_ACTOR_RULE = re.compile(r"(agent|human):(?! )[\w .@'-]{1,64}(?<! )")
+
+
+def valid_actor(who) -> bool:
+    """`who` may be written as who did something (the core's rule)."""
+    try:
+        from orch import personid
+    except ImportError:
+        import unicodedata
+
+        return isinstance(who, str) and bool(_ACTOR_RULE.fullmatch(unicodedata.normalize("NFC", who)))
+    return personid.valid_actor(who)
+
+
+def login_actor(user) -> str:
+    """`human:<computer login>` cleaned to the core's rule (umlauts kept), never empty."""
+    try:
+        from orch import personid
+    except ImportError:
+        name = re.sub(r"[^\w.@'-]", "_", user if isinstance(user, str) else "")[:64]
+        return "human:" + (name or "user")
+    return personid.login_actor(user)
 
 
 def clean_text(text: str) -> str:
@@ -101,17 +129,17 @@ def _parse(path: Path) -> dict | None:
     text = "\n".join(lines[end + 1 :]).strip()
     if not text or len(text) > MAX_TEXT or _CONTROL.search(text):
         return None
-    if not (valid_actor(meta.get("by", "")) and _TIME.fullmatch(meta.get("at", ""))):
+    if not (stored_actor(meta.get("by", "")) and _TIME.fullmatch(meta.get("at", ""))):
         return None
     if "ticket" in meta and not _TICKET.fullmatch(meta["ticket"]):
         return None
-    if "changed_by" in meta and not valid_actor(meta["changed_by"]):
+    if "changed_by" in meta and not stored_actor(meta["changed_by"]):
         return None
     if "changed_at" in meta and not _TIME.fullmatch(meta["changed_at"]):
         return None
     if "reviewed_at" in meta and not _TIME.fullmatch(meta["reviewed_at"]):
         return None
-    if "reviewed_by" in meta and not valid_actor(meta["reviewed_by"]):
+    if "reviewed_by" in meta and not stored_actor(meta["reviewed_by"]):
         return None
     try:
         mtime = path.stat().st_mtime_ns

@@ -31,7 +31,6 @@ import secrets
 import string
 import tempfile
 import time
-import unicodedata
 from pathlib import Path
 
 from orch import procs
@@ -68,14 +67,16 @@ def now() -> str:
 
 def clean_name(value) -> str:
     """One short plain name: printable letters of any language, digits, spaces and . _ @ ' -; 1 to 40 long."""
+    from orch import personid
+
     if not isinstance(value, str):
         raise Refused("Type a name.")
-    value = unicodedata.normalize("NFC", value)
-    kept = "".join(ch for ch in value if ch.isalnum() or ch in " ._@'-")
-    name = " ".join(kept.split())[:40].strip()
-    if not name:
-        raise Refused("Type a name (letters, digits and spaces).")
-    return name
+    try:
+        return personid.clean_name(value)  # the one name rule (ORCH-3473)
+    except personid.BadName as e:
+        raise Refused(
+            "Type a name (letters, digits and spaces)." if str(e) == "Type a name." else str(e)
+        ) from None
 
 
 def clean_rights(value) -> list[str]:
@@ -190,22 +191,29 @@ def name_of(doc: dict | None, by: str) -> str | None:
 
 
 def names(root: Path) -> dict[str, str]:
-    """{person id: name to show}, everyone ever on the list (removed marked). Empty when off or broken."""
+    """{person id: name to show}: everyone ever on the list (removed marked; none when off or broken), and
+    everyone who signed in here by password or relay (`pw.p_…`, `relay.rp_…`, orch.personid, ORCH-3473)."""
+    from orch import personid
+
+    out = personid.names(root)
     try:
         doc = load(root)
     except Broken:
-        return {}
-    return {p["id"]: name_of(doc, p["id"]) for p in (doc or {}).get("people") or []}
+        return out
+    out.update({p["id"]: name_of(doc, p["id"]) for p in (doc or {}).get("people") or []})
+    return out
 
 
 def show(root: Path, by: str) -> str:
-    """How an actor reads for a person: a person id becomes the name; everything else stays as written (old
-    history keeps `human:<os user>`, `human:<phone name>`, `human:ph_...`)."""
+    """How an actor reads for a person: a person id or a sign-in id becomes the name; everything else stays as
+    written (old history keeps `human:<os user>`, `human:<name>`, `human:<phone name>`, `human:ph_...`)."""
+    from orch import personid
+
     try:
         doc = load(root)
     except Broken:
         doc = None
-    return name_of(doc, by) or by
+    return name_of(doc, by) or personid.show(root, by) or by
 
 
 def line_who(names_: dict[str, str], by: str, person=None) -> str:
@@ -216,6 +224,8 @@ def line_who(names_: dict[str, str], by: str, person=None) -> str:
     if isinstance(person, str) and person in names_:
         return names_[person]
     pid = by[6:] if isinstance(by, str) and by.startswith("human:") else None
+    if pid is not None and pid in names_:  # a person id or a sign-in id (pw.…, relay.…) with a name
+        return names_[pid]
     if names_ and pid is not None and _ID_RE.fullmatch(pid):
         return names_.get(pid, "Someone removed")
     return by
