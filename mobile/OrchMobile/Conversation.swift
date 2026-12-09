@@ -323,9 +323,11 @@ enum ConversationBuilder {
         var ix = Index()
         for pm in d.messages where !pm.fromPhone {
             let m = pm.message
-            if let line = m.body.sorted, let r = m.replyTo {
-                let k = pm.workspaceId + "|" + r
-                if ix.sorted[k].map({ m.createdAt > $0.at }) ?? true { ix.sorted[k] = (m.createdAt, line) }
+            if m.body.isSorting {   // a malformed line is ignored, never indexed as a receipt
+                if let line = m.body.sorted, let r = m.replyTo {
+                    let k = pm.workspaceId + "|" + r
+                    if ix.sorted[k].map({ m.createdAt > $0.at }) ?? true { ix.sorted[k] = (m.createdAt, line) }
+                }
                 continue
             }
             if let t = m.ticket, ends(m) {

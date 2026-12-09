@@ -430,7 +430,7 @@ def phone_sorted(view: dict | None, line, *, sent_before: bool = False) -> tuple
     raw = view.get("options") or []
     if view.get("unsure"):
         out["unsure"] = True
-        raw = (view["unsure"] or {}).get("options") or []
+        raw = (view["unsure"].get("options") if isinstance(view["unsure"], dict) else None) or []
     opts = [
         o
         for o in (_wire_place(p, line) for p in raw if isinstance(p, dict))

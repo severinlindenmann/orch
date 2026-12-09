@@ -3724,10 +3724,11 @@ def send_sorted(root: Path, only: set[str] | None = None) -> list[str]:
     cutoff = time.time() - SORTED_DAYS * 86400
     rows = []
     for e in inbox_sorted.items(root):  # newest first
-        if len(rows) >= SORTED_MAX or _epoch(e.get("came_at")) < cutoff:
+        if only is not None:  # a Move's answer: whatever the item's age
+            if e["id"] not in only:
+                continue
+        elif len(rows) >= SORTED_MAX or _epoch(e.get("came_at")) < cutoff:
             break
-        if only is not None and e["id"] not in only:
-            continue
         if _sorted_general(e) and re.fullmatch(r"ph_[a-z0-9]{10}", str(e.get("from") or "")):
             rows.append(e)
     if not rows:
@@ -3748,18 +3749,18 @@ def send_sorted(root: Path, only: set[str] | None = None) -> list[str]:
         mark = hashlib.sha256(json.dumps(wire, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
         if sent_map.get(mid) == mark:
             continue
+        st = _v3_state(root)  # fresh: another writer may have changed the state meanwhile
+        sent_map = st["sorted"] if isinstance(st.get("sorted"), dict) else {}
         sent_map.pop(mid, None)
         sent_map[mid] = mark
         st["sorted"] = dict(list(sent_map.items())[-SORTED_KEEP:])
-        _v3_save(root, st)  # first: never twice
+        _v3_save(root, st)  # first: never twice (an unreachable relay keeps it in the outbox)
         text, sorted_ = wire
         body = {"text": text, "general": True, "update": {"kind": "note"}, "sorted": sorted_}
         try:
             _message(root, e["from"], "text", body, None, mid)
             out.append(mid)
-        except (
-            Refused
-        ) as exc:  # not paired any more, or the relay refused it: the line is not shown, nothing breaks
+        except (Refused, OSError, ValueError) as exc:  # unpaired or refused: only this line is missing
             log_send_failure(root, f"the Chat line for phone text {mid}", exc)
     return out
 

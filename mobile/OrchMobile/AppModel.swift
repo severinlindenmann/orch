@@ -502,7 +502,18 @@ final class AppModel {
     func sendChosenAnswersNow() {
         let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
         for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
-        if !moving.isEmpty { Task { [weak self] in for id in moving { await self?.sendChosenMove(id) } } }
+        if !moving.isEmpty {
+            #if canImport(UIKit)
+            let holder = BackgroundTaskHolder()
+            holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-move") { MainActor.assumeIsolated { holder.end() } }
+            #endif
+            Task { [weak self] in
+                for id in moving { await self?.sendChosenMove(id) }
+                #if canImport(UIKit)
+                holder.end()
+                #endif
+            }
+        }
         let due = chosenAnswers.filter { !$0.value.question.isAllow }.map(\.key)
         guard !due.isEmpty else { return }
         #if canImport(UIKit)
@@ -528,6 +539,8 @@ final class AppModel {
         let label: String
         /// The line the text had when the Move was chosen: a newer one means the workspace has done it.
         let lineAt: String?
+        /// One client_id per Move: a Try again after a lost reply is the same message (the relay answers duplicate).
+        var clientId = UUID().uuidString.lowercased()
         var phase: Phase = .chosen
         var at = Date()
     }
@@ -556,15 +569,17 @@ final class AppModel {
         guard var m = moves[itemId], m.phase == .chosen || m.phase == .failed else { return }
         moveTimers[itemId] = nil
         m.phase = .sending; moves[itemId] = m
-        var request = SendRequest(to: m.workspace, clientId: UUID().uuidString.lowercased(), general: true)
+        var request = SendRequest(to: m.workspace, clientId: m.clientId, general: true)
         request.move = ItemMove(item: itemId, to: m.to)
         do {
             try request.validate()
             request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
             _ = try await client.send(request)
+            guard moves[itemId] != nil else { return }   // signed out meanwhile
             m.phase = .sent; m.at = Date(); moves[itemId] = m
             await refresh(quiet: true)
         } catch {
+            guard moves[itemId] != nil else { return }
             m.phase = .failed; moves[itemId] = m
             haptic(.error)
         }
