@@ -535,9 +535,9 @@ def r17(e):
 @scenario("R18", local_only=True)
 def r18(e):
     """The relay admin page like a person (ORCH-895): sign in with the token form, make a group with two workspaces,
-    allow one way under Who can do what (with a connection already listed, as in the full run), make a phone code for one
-    workspace; the admin API and a phone pairing with that code show the result. Every page also at 390 wide without
-    sideways scrolling. Browser half: relay_admin.cjs."""
+    allow one way under Who can do what (with a connection already listed, as in the full run), make a phone code for
+    one workspace; the admin API and a phone pairing with that code show the result. Every page also at 390 wide
+    without sideways scrolling. Browser half: relay_admin.cjs."""
     import secrets as _s
 
     from scenarios_look import browser_half
@@ -552,7 +552,8 @@ def r18(e):
     # One connection already exists, as in the full run where earlier scenarios leave theirs: the page then shows its
     # list, not the empty state, and R18 alone walks the same page the full run does (ORCH-3513, ORCH-3514)
     old = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
-    seed = {"from": names["R18-Chur"], "to": names["R18-Alp"], "text": True, "files": True, "delegate": False, "start": False}
+    seed = {"from": names["R18-Chur"], "to": names["R18-Alp"],
+            "text": True, "files": True, "delegate": False, "start": False}
     r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old + [seed]})
     check(r.status == 200, f"seed a connection: {r}")
     e.cleanup.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
