@@ -1319,18 +1319,37 @@ def _review_problem(ticket: dict, root: Path | None) -> str:
     except (OSError, ValueError, AttributeError):
         left = None
     return (
-        f"the Reviewer was not sure: {' '.join(left.split()).rstrip('.')}."
+        f"the Reviewer left it for you: {' '.join(left.split()).rstrip('.')}."
         if isinstance(left, str) and left.strip()
         else ""
     )
 
 
-def _check_why(problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool) -> str:
+def _review_ready(ticket: dict, root: Path | None) -> str:
+    """ORCH-3520: what the Reviewer checked on a draft ticket it found ready for the person ("" when not)."""
+    if root is None:
+        return ""
+    from orch import reviewer
+
+    try:
+        ready = (reviewer._read_state(root).get(ticket.get("id")) or {}).get("ready")
+    except (OSError, ValueError, AttributeError):
+        ready = None
+    return " ".join(ready.split()) if isinstance(ready, str) and ready.strip() else ""
+
+
+def _check_why(
+    problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool, ready: str = ""
+) -> str:
     """The line under a finished-work card's title (R6 A, owner 25 Nov): a problem first; else what the
     person asked for is done and tested (every part has its evidence and no check failed), or everything else
     is when a part is still open; the old plain line only when orch cannot say either."""
     if problem:
         return f"Check this: {problem}"
+    if (
+        ready and not failed and not open_parts and not uncovered
+    ):  # ORCH-3520: a draft the Reviewer checked: only the accept is yours
+        return f"Ready for you to accept. The Reviewer checked: {ready[:1].upper()}{ready[1:]}"
     proven = all(said for st, _, said in rows if st == "Done")
     if rows and proven and not uncovered and not failed:
         if not open_parts:
@@ -1382,7 +1401,9 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     card = {
         "kind": "check",
         "title": ticket.get("title", ticket["id"]),
-        "why": _check_why(problem, rows, open_parts, bool(uncovered), failed),
+        "why": _check_why(
+            problem, rows, open_parts, bool(uncovered), failed, "" if problem else _review_ready(ticket, root)
+        ),
         "then": _accept_then(ticket, root, bool(uncovered)),
         "ok_label": CHECK_OK_LABEL,
         "no_label": CHECK_NO_LABEL,

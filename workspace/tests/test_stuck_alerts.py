@@ -94,7 +94,7 @@ def test_reviewer_left_it_is_stuck_while_in_review(proj, new_ticket, run):
     reviewer.remember_left(mine, "leave", "no pull request to check, so you look at it yourself.")
     reviewer._write_state(proj, {tid: mine})
     (row,) = _rows(proj, "reviewer:unsure")
-    assert row["text"].startswith("The Reviewer was not sure and left it for you: no pull request")
+    assert row["text"].startswith("The Reviewer left it for you: no pull request")
     assert row["short"] == "There is no pull request to check."
     reviewer.remember_left(mine, "accept", "all good")
     assert "left" not in mine

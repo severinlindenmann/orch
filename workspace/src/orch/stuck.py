@@ -389,7 +389,7 @@ def _unsure_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]:
                 "kind": "reviewer:unsure",
                 "ticket": t["id"],
                 "title": _title(t),
-                "text": _clip("The Reviewer was not sure and left it for you: " + why.rstrip(".") + "."),
+                "text": _clip("The Reviewer left it for you: " + why.rstrip(".") + "."),
                 # ORCH-1717: Home shows this plain reason with a Check mark (phone and orch needs keep text)
                 "short": reviewer.plain_left(why),
                 "tone": "needs-you",

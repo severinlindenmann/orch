@@ -136,7 +136,7 @@ def test_reviewer_unsure_is_said_on_the_one_check_card(proj, run, new_ticket):
     reviewer._write_state(proj, {tid: mine})
     (card,) = _cards(proj, tid)
     assert card["card"]["why"] == (
-        "Check this: the Reviewer was not sure: no pull request to check, so you look at it yourself."
+        "Check this: the Reviewer left it for you: no pull request to check, so you look at it yourself."
     )
     # the row stays for Home (its one Check row, ORCH-1717) and the phone; never beside the card
     assert [r["kind"] for r in needs.core_rows(proj) if r["ticket"] == tid] == ["reviewer:unsure"]
