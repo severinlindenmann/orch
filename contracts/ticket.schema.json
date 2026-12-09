@@ -233,7 +233,7 @@
         "mac": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "base64url HMAC-SHA256(human.key, \"verdict1.\" + workspace id + \".\" + ticket id + \".\" + canonical JSON of {status: \"done\", kind, checks, nonce[, person, at, line]}); checks = sha256 hex of canonical JSON [[step id, text, done is true, wont_do is true], ...]." }
       }
     },
-    "who": { "type": "string", "pattern": "^(agent|human):[^\\u0000-\\u001f\\u007f-\\u009f<>\\u2028\\u2029]{1,64}$", "description": "agent:<adapter name> (e.g. agent:my-agent) or human:<name> (letters of any language), or the stable id of a sign-in: human:pw.p_<12 hex> (password) or human:relay.rp_<id> (relay), shown by the person's current name (ORCH-3473). Add-ons that write log as agent:<add-on name>." },
+    "who": { "type": "string", "pattern": "^(agent|human):[^\\u0000-\\u001f\\u007f-\\u009f<>\\u2028\\u2029]{1,64}$", "description": "agent:<adapter name> (e.g. agent:my-agent) or human:<name> (letters of any language), or the stable id of a sign-in: human:<door>.<id> (e.g. human:pw.p_<12 hex> for a password sign-in), shown by the person's current name (ORCH-3473). Add-ons that write log as agent:<add-on name>." },
     "evidence": {
       "type": "object",
       "required": ["type", "ref"],

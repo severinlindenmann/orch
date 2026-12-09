@@ -151,6 +151,10 @@ PERSON_OK = {
     ): "a dashboard token login's picked profile, checked against the people list, not a ticket",
     (
         "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "label_of",
+    ): "a sign-in session record's person id (ORCH-3473, orch.personid), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
         "list_get",
     ): "a session record's picked profile for Settings > Sign-in, not a ticket",
     (
