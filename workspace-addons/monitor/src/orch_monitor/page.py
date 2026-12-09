@@ -174,7 +174,8 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
             "state": state,
             "pill": pill,
             "pill_tone": tone,
-            "then": f"When {r.get('when')}: {r.get('then')}." if r.get("when") and r.get("then") else "",
+            "then": (f"When {r.get('when')}: {r.get('then')}." if isinstance(r.get("when"), str) and isinstance(r.get("then"), str)
+                     else str(r.get("describe") or "")),
             "who": "Built in" if r.get("builtin") else (f"Set up by the helper on {r['made_by']}" if r.get("made_by") else ""),
         }
         last = r.get("last")
@@ -253,4 +254,96 @@ def build(status: dict[str, Any]) -> dict[str, Any]:
         "views": views,
         "rules": rules(status),
         "overview": overview(status) if len(comps) > 1 else [],
+    }
+
+
+# ---- M1's documents (api.py: status, rules, actions, history) -> the page's input above ----
+
+PRESSURE = {"normal": "low", "warn": "medium", "critical": "high"}
+DO_WORDS = {"stop": "Stopped", "clean": "Removed", "hold_starts": "New helper starts wait", "tell": "Told",
+            "suggest": "Suggested", "clear": "Cleared", "post-check": "Checked after"}
+
+
+def _rule_titles(rules_doc: dict | None) -> dict:
+    return {r.get("id"): r.get("title") or r.get("id") for r in (rules_doc or {}).get("rules") or []}
+
+
+def _action_text(a: dict, titles: dict) -> str:
+    """M1's audit rows carry numbers; a row without words gets plain ones here."""
+    if a.get("text"):
+        return str(a["text"])
+    title = titles.get(a.get("rule")) or a.get("rule") or "A rule"
+    if a.get("skipped"):
+        return f"{title}: nothing done ({a['skipped']})."
+    what = DO_WORDS.get(a.get("do"), str(a.get("do") or "Acted").capitalize())
+    if a.get("try"):
+        what = "Try run, would have: " + what.lower()
+    tail = f" ({a['target']})" if a.get("target") not in (None, "", "this") else ""
+    return f"{title}: {what}{tail}."
+
+
+def from_api(status: dict, rules_doc: dict | None = None, actions_doc: dict | None = None,
+             history: dict | None = None) -> dict:
+    """M1's `orch.monitor.status/1` + `rules/1` + `actions/1` (+ `history/1` for the trend lines) -> build()'s input.
+
+    Tolerant: a field M1 leaves out shows as nothing on the page, never as an alarm."""
+    titles = _rule_titles(rules_doc)
+    pts = (history or {}).get("points") or (history or {}).get("rows") or []
+    trend = {k: [p.get(k) for p in pts if p.get(k) is not None] for k in ("cpu", "mem", "disk")}
+    holding = status.get("holding") or []
+    comps = []
+    for c in status.get("computers") or []:
+        four, det = c.get("four") or {}, c.get("details") or {}
+        total, avail = det.get("memory_total_gb"), det.get("memory_available_gb")
+        load = det.get("load")
+        comp = {
+            "id": c.get("id") or "this", "name": c.get("name") or "This computer", "kind": c.get("kind") or "this",
+            "reach": c.get("reach"), "production": bool(c.get("production")), "up": c.get("up", True),
+            "last_seen": c.get("last_seen"), "may": c.get("may") or "own",
+            "cpu": {"busy": four.get("cpu_pct"), "cores": det.get("cores"),
+                    "load": (load[0] if isinstance(load, list) and load else load), "trend": trend["cpu"]},
+            "memory": {"used_gb": round(total - avail, 1) if total is not None and avail is not None else None,
+                       "total_gb": total, "pressure": PRESSURE.get(det.get("pressure_level") or "", None),
+                       "swap_gb": det.get("swap_gb"), "trend": trend["mem"]},
+            "disks": [{**d, "full_in_days": d.get("full_in_days", d.get("days_to_full")),
+                       **({"trend": trend["disk"]} if d.get("orch") else {})} for d in c.get("disks") or []],
+            "helpers": {"running": four.get("helpers") or 0,
+                        "waiting": int(status.get("waiting") or 0)},
+            "processes": det.get("processes"),
+        }
+        if comp["memory"]["pressure"] is None and comp["memory"]["used_gb"] is not None and total:
+            comp["memory"].pop("pressure")
+        comps.append(comp)
+    hold = {"on": bool(holding)}
+    if holding:
+        why = str(holding[0].get("why") or "")
+        hold.update(why="disk" if "disk" in why.lower() else "memory", since=holding[0].get("since"),
+                    waiting=int(status.get("waiting") or 0))
+    groups = []
+    for g in status.get("helpers") or []:
+        progs = [{"name": p.get("name"), "count": p.get("count") or 1} for p in g.get("programs") or []]
+        top = progs[0] if progs else None
+        groups.append({"id": g.get("ticket"), "computer": g.get("computer") or "this",
+                       "ticket": g.get("key") or g.get("ticket"), "title": g.get("title") or "",
+                       "programs": progs, "cpu": g.get("cpu_pct"), "memory_gb": g.get("memory_gb"),
+                       "disk_gb": g.get("disk_gb"), "since": g.get("since"), "run_done": bool(g.get("ended")),
+                       "can_stop": bool(top), "stop": top})
+    can = [{"computer": "this", "entry": f.get("entry"), "count": f.get("count") or 0, "gb": f.get("can_go_gb") or 0,
+            "auto": f.get("entry") in ("test-homes", "pytest-temp")}
+           for f in status.get("folders") or [] if f.get("cleanable") and (f.get("can_go_gb") or 0) > 0]
+    acts = list((actions_doc or {}).get("actions") or [])
+    last: dict = {}
+    for a in sorted(acts, key=lambda a: a.get("at") or ""):
+        last[a.get("rule")] = {"at": a.get("at"), "text": _action_text(a, titles)}
+    rules_in = []
+    for r in (rules_doc or {}).get("rules") or []:
+        rules_in.append({"id": r["id"], "title": r.get("title") or r["id"], "builtin": str(r["id"]).startswith("b-"),
+                         "state": r.get("state") or "on", "describe": r.get("describe"),
+                         "made_by": r.get("made_by_ticket") or None, "last": last.get(r["id"])})
+    return {
+        "schema": "orch.monitor.status/1", "generated_at": status.get("generated_at"), "paused": status.get("paused"),
+        "computers": comps, "hold": hold, "groups": groups, "others": [], "can_go": can, "rules": rules_in,
+        "actions": [{"at": a.get("at"), "computer": "this", "rule": a.get("rule"), "do": a.get("do"),
+                     "ticket": a.get("ticket_key") or None, "text": _action_text(a, titles)}
+                    for a in acts if a.get("do") not in ("post-check", "clear")],
     }

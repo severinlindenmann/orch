@@ -130,3 +130,28 @@ def test_page_model_is_plain_data_without_markup_or_paths(busy):
 def test_empty_status_builds_an_empty_page():
     m = page.build({"schema": "orch.monitor.status/1", "generated_at": None})
     assert m["computers"] == [] and m["views"] == {} and m["rules"]["rows"] == [] and m["overview"] == []
+
+
+def test_m1_documents_draw_the_same_page():
+    """M1's api.py documents (status + rules + actions) go through from_api into the same page."""
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    rules_doc = {"rules": [{"id": "b-busy", "title": "Busy computer: new helpers wait", "state": "on",
+                            "describe": "When memory is under pressure for 5 min: new helpers wait."},
+                           {"id": "r_abc123", "title": "No more than 2 Simulators", "state": "trying",
+                            "describe": "When more than 2 Simulators for 10 min: stop the oldest."}]}
+    actions_doc = {"actions": [{"at": "2026-12-09T09:58:00Z", "rule": "b-busy", "do": "hold_starts", "target": "this"},
+                               {"at": "2026-12-09T09:59:00Z", "rule": "b-busy", "do": "post-check", "target": "this"}]}
+    m = page.build(page.from_api(status, rules_doc, actions_doc))
+    v = m["views"]["this"]
+    assert v["sentence"]["say"] == "2 helpers wait to start: memory is nearly full."
+    assert v["sentence"]["actions"][0] == {"label": "Stop the 3 Simulators", "verb": "stop", "target": "t_aaaaaa", "primary": True}
+    assert [(n["label"], n["value"]) for n in v["numbers"]] == [
+        ("Processor", "64%"), ("Memory", "18.4 of 20 GB"), ("Disk", "18 GB free"), ("Helpers", "4 running, 2 wait")]
+    assert v["numbers"][1]["tone"] == "full" and v["numbers"][2]["note"] == "Full in about 2 days at this pace"
+    assert "Backup (external)" in [f["label"] for f in v["details"]]
+    assert v["helpers"]["rows"][0]["ticket"] == "ORCH-1234"
+    assert v["can_go"][0]["text"] == "23 old test folders"
+    assert [f["text"] for f in v["feed"]] == ["Busy computer: new helpers wait: New helper starts wait."]
+    busy = next(r for r in m["rules"]["rows"] if r["id"] == "b-busy")
+    assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == "Built in"
+    assert m["rules"]["meta"] == "1 on, 1 trying"
