@@ -2242,9 +2242,23 @@ def load_state(
         return _load_state(root, orch_bin, with_addons, fresh, with_settings)
 
 
+def _index_first(root: Path, orch_bin) -> None:
+    """The real server: this build's one look at the ticket files is taken before the parallel reads start
+    (ORCH-3569). Inside reuse() the readers in this process share it anyway, but the reads answered by the read
+    worker are other processes: at a start without an index file each of them parsed every ticket file itself,
+    side by side with this build. The look writes the index file, so they find it."""
+    if orch_bin != SELF:
+        return
+    with contextlib.suppress(Exception):  # a speed step only: every reader still looks for itself
+        from orch import ticketindex
+
+        ticketindex.broken(root)
+
+
 def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool) -> dict:
     from .actions import actor_name, computer_user
 
+    _index_first(root, orch_bin)
     # The independent `orch ... --json` reads run side by side; .result() in the old order raises as before.
     with ThreadPoolExecutor(max_workers=6) as pool:
         # the live page holds open and recent tickets only (ORCH-522); a snapshot keeps every ticket
