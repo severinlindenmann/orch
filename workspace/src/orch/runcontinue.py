@@ -180,10 +180,23 @@ def _marker(root: Path, tid: str) -> Path:
     return _dir(root) / f"{tid}.starting"
 
 
+def _mark(root: Path, tid: str, cid: str) -> None:
+    """The marker, made new (O_EXCL after removing what was there): a link planted in its place is never
+    followed. Under .orch/run/, which _lock already created as a folder of this computer's state."""
+    p = _marker(root, tid)
+    with contextlib.suppress(FileNotFoundError):
+        p.unlink()
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, cid.encode())
+    finally:
+        os.close(fd)
+
+
 def _under_way(root: Path, tid: str) -> bool:
     """A start handed to the background for this ticket, younger than STARTING_FOR."""
     with contextlib.suppress(OSError):
-        return time.time() - _marker(root, tid).stat().st_mtime < STARTING_FOR
+        return time.time() - _marker(root, tid).lstat().st_mtime < STARTING_FOR
     return False
 
 
@@ -192,10 +205,8 @@ def _hand_over(root: Path, tid: str, by: str, cid: str, item: dict, agent: str) 
     way already (then the helper it starts reads this message too)."""
     answer = {"ticket": tid, "id": item["id"], "state": "starting", "agent": agent, "background": True}
     if not _under_way(root, tid):
-        _marker(root, tid).write_text(
-            cid, encoding="utf-8"
-        )  # before the start: it removes the marker at its end
         try:
+            _mark(root, tid, cid)  # before the start: it removes the marker at its end
             _spawn_start(root, tid, by, cid, agent)
         except OSError as e:  # nothing started: the words go back to the box
             from orch import runs

@@ -222,6 +222,20 @@ def test_the_marker_is_there_before_the_start_can_end(proj, new_ticket, started,
     assert seen == [True]
 
 
+@POSIX
+def test_a_link_in_the_markers_place_is_never_followed(proj, new_ticket, started, spawned, tmp_path):
+    tid = new_ticket()
+    _with_session(proj, tid)
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("keep", encoding="utf-8")
+    m = runcontinue._marker(proj, tid)
+    m.parent.mkdir(parents=True, exist_ok=True)
+    m.symlink_to(target)
+    os.utime(m, (1, 1), follow_symlinks=False)  # an old one: this Send starts
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert target.read_text(encoding="utf-8") == "keep" and not m.is_symlink() and len(spawned) == 1
+
+
 def test_an_unexpected_error_in_the_background_start_is_said_on_the_ticket(
     proj, new_ticket, spawned, monkeypatch
 ):

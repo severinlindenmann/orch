@@ -356,7 +356,6 @@ def test_contacts_read_again_when_the_relay_is_turned_on_or_connected(ws, orch, 
     [
         {"op": "run.send", "args": {"ticket": "t_abcdef", "text": "go on"}},
         {"op": "run.continue", "args": {"ticket": "t_abcdef", "text": "go on", "id": "c-12345678"}},
-        {"op": "chat.say", "args": {"ticket": "t_abcdef", "text": "go on"}},
     ],
 )
 def test_a_message_to_a_helper_answers_from_the_cached_state(act_server, act_orch, monkeypatch, body):

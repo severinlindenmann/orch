@@ -71,9 +71,10 @@ MAX_BIG_BODY = (
 )  # a new ticket with files: at most 100 MB of files (newticket.js) as base64, plus the text
 LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", "session.name")
 # A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
-# cached state at once; the ticket and its run follow in an urgent background build (the page echoes the words
-# itself). Re-reading the ticket, its review cards and its runs first kept "Sending…" on screen for seconds.
-MESSAGE_OPS = ("run.send", "run.continue", "chat.say")
+# cached state at once; the ticket and its run follow in an urgent background build (these pages echo the words
+# themselves). Re-reading the ticket, its review cards and its runs first kept "Sending…" on screen for seconds.
+# Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
+MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
 WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start")
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
