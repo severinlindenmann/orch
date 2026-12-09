@@ -12,6 +12,11 @@ A small program checks this computer every 10 seconds (never AI): processor busy
 counts as too much and what happens then. Every action is written on the ticket that started the programs and in
 Monitor's log.
 
+## When to use
+- The computer is slow, or memory or disk is short.
+- A helper start was refused with "Monitor: ...".
+- You start something heavy (Simulators, VMs, browsers, servers, long test runs) and should add a rule for it.
+
 ## Recipes
 
 **How is the computer?**
