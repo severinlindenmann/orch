@@ -44,7 +44,8 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
         help="line: draw the running total (--no-cumulative: the plain values)",
     )
     p.add_argument(
-        "--line-at", help="a dashed reference line on a line chart at a number or a cell (a budget); none removes it"
+        "--line-at",
+        help="a dashed reference line on a line chart at a number or a cell (a budget); none removes it",
     )
     p.add_argument("--line-label", help="words on the reference line")
     p.add_argument("--unit", help="written after each number, e.g. CHF")

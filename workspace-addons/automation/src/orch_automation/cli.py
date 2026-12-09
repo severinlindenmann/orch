@@ -50,7 +50,9 @@ def list_line(x: dict) -> str:
     nxt = "switched off" if x.get("off") else f"next {x.get('local') or x['at'] or 'unknown'}"
     if x["kind"] == "script":
         return f"{name}  script {x['script']}: {x['when']}, {nxt}  {x['title']}"
-    if x.get("group"):  # the ticket's own plan of a group of scripts: say what it is, not a third repeat (ORCH-3530)
+    if x.get(
+        "group"
+    ):  # the ticket's own plan of a group of scripts: say what it is, not a third repeat (ORCH-3530)
         return f"{name}  the group ({', '.join(x['group'])}): {x['when']}, {nxt}  {x['title']}"
     return f"{name}  {x['when']}, {nxt}  {x['title']}"
 
