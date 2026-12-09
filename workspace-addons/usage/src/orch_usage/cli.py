@@ -71,7 +71,7 @@ def _actor(explicit: str | None) -> str:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001
         user = "user"
-    return "human:" + (re.sub(r"[^A-Za-z0-9_.@-]", "_", user)[:64] or "user")
+    return store.login_actor(user)
 
 
 # ---------------------------------------------------------------- input words

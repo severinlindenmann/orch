@@ -165,6 +165,36 @@ def test_a_signed_in_person_acts_as_themselves(live):
     assert tokenlogin.person_of(h, tokenlogin.current(h)) == "Anna"
 
 
+def test_a_password_person_acts_under_their_stable_id_and_reads_as_their_name(live):
+    """ORCH-3473: the files keep `human:pw.p_…` (from the session record, never the request); pages show the
+    current name, so a rename shows on old lines too."""
+    root, port = live
+    b, _, _ = set_up(port, signin.setup_link(root))
+    from orch import people as core_people
+    from orch import personid
+
+    from orch_dashboard import actions, tokenlogin
+
+    class H:
+        pass
+
+    h = H()
+    h.root = root
+    h.headers = {"Cookie": b.cookie, "X-Orch-Page": b.page}
+    pid = signin.people(root)[0]["id"]
+    label = tokenlogin.label_of(h, tokenlogin.current(h))
+    assert label == "pw." + pid
+    token = actions.REQUEST_PERSON.set(label)
+    try:
+        assert actions.actor(root) == "human:pw." + pid
+        assert actions.actor_name(root) == "Anna"
+    finally:
+        actions.REQUEST_PERSON.reset(token)
+    assert core_people.show(root, "human:pw." + pid) == "Anna"
+    assert core_people.names(root)["pw." + pid] == "Anna"
+    assert personid.names(root)["pw." + pid] == "Anna"  # kept on use: still readable once the person is gone
+
+
 def test_recovery_code_then_a_new_authenticator(live):
     root, port = live
     _, key, codes = set_up(port, signin.setup_link(root))

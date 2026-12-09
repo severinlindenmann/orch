@@ -117,11 +117,37 @@ def _value(model, tab: int, r: int, c: int):
     return book.value(model, tab, r, c)
 
 
+# The one rule for who did something is orch core's (orch.personid, ORCH-3473): agent:<tool> or human:<name or
+# sign-in id>, letters of any language. This copy only serves an install without the core next to it; a core test
+# keeps it equal to the core's.
+_ACTOR_RULE = re.compile(r"(agent|human):(?! )[\w .@'-]{1,64}(?<! )")
+
+
+def valid_actor(who) -> bool:
+    """`who` may be written as who did something (the core's rule)."""
+    try:
+        from orch import personid
+    except ImportError:
+        import unicodedata
+
+        return isinstance(who, str) and bool(_ACTOR_RULE.fullmatch(unicodedata.normalize("NFC", who)))
+    return personid.valid_actor(who)
+
+
+def login_actor(user) -> str:
+    """`human:<computer login>` cleaned to the core's rule (umlauts kept), never empty."""
+    try:
+        from orch import personid
+    except ImportError:
+        name = re.sub(r"[^\w.@'-]", "_", user if isinstance(user, str) else "")[:64]
+        return "human:" + (name or "user")
+    return personid.login_actor(user)
+
+
 def _actor(explicit: str | None) -> str:
     if explicit:
-        if not explicit.startswith(("agent:", "human:", "link:")) or not re.fullmatch(
-            r"[a-z]+:[A-Za-z0-9_.@ -]{1,64}", explicit
-        ):
+        link = explicit.startswith("link:") and re.fullmatch(r"link:[A-Za-z0-9_.@ -]{1,64}", explicit)
+        if not (link or valid_actor(explicit)):
             raise Refused(f"'{explicit}' is not a valid name for who made the change.", "invalid")
         return explicit
     agent = os.environ.get("ORCH_AGENT")
@@ -133,7 +159,7 @@ def _actor(explicit: str | None) -> str:
         user = getpass.getuser()
     except Exception:  # noqa: BLE001
         user = "user"
-    return "human:" + (re.sub(r"[^A-Za-z0-9_.@-]", "_", user)[:64] or "user")
+    return login_actor(user)
 
 
 def _ticket(root: Path, ref: str) -> tuple[str, str | None]:
