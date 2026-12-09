@@ -3615,6 +3615,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-ticket{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2) var(--s4);padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
 .mon-ticket:first-of-type{border-top:0}
 .mon-ticket h3{margin:0;font-size:var(--fs-body);font-weight:500}
+.mon-ticket h3 a{display:inline-block;max-width:100%;padding-block:var(--s1);vertical-align:top}
 .mon-ticket p{margin:0}
 .mon-bars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3);grid-column:1 / -1}
 .mon-feed{display:grid}
