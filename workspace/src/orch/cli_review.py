@@ -469,18 +469,6 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         if not args.open:
             raise Refused("A link card needs --open URL (or --file).")
         card["preview"] = {"type": "doc", "heading": "Link", "paras": [args.open]}
-    named = (title or "").strip()
-    if (
-        "preview" not in card
-        and kind in ("draft", "plan")
-        and named
-        and not any(c.isspace() for c in named)
-        and Path(named).suffix.lower() in (*review.FILE_TYPES, ".json")
-    ):  # ORCH-3547: a file name as the title, no --file: the card showed the path and not the draft
-        raise Refused(
-            f"--{kind} takes a title, and '{named[:120]}' is a file name: the card would show only that name."
-            f' Show the file itself: --{kind} "<title>" --file {named[:120]}.'
-        )
     if getattr(args, "merge", False):
         if kind != "link" or not ghmerge.is_pr_url(args.open):
             raise Refused(

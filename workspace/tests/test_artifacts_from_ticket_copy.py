@@ -1,8 +1,8 @@
 """ORCH-3547 (Pilatus report r-1209-0806): a helper in its ticket copy wrote its files to the relative path
 `orch ticket artifacts-dir` printed, so they landed in the copy's own .orch folder and never reached the
 ticket; a --draft card then showed only the path. artifacts-dir now prints the real ticket's full folder
-outside the workspace root, a card reads a file from the ticket's own copy (and keeps it on the ticket), and a
---draft whose title is a file name is refused with the --file hint."""
+outside the workspace root, and a card reads a file from the ticket's own copy (and keeps it on the ticket). A
+--draft whose title is a file path shows that file (ORCH-3545, test_ask_path_title.py)."""
 
 from __future__ import annotations
 
@@ -88,16 +88,6 @@ def test_only_this_tickets_copy_and_the_file_rules_hold(proj, run, tid, copy, tm
         assert run("ask", tid, "Q?", "--draft", "T", "--file", str(copy / "link.md"), "--then", "go")[0] == 2
     assert not (proj / ".orch" / "tickets" / tid / "artifacts" / "x.md").exists()
     assert not read(proj, tid).get("questions")
-
-
-@pytest.mark.parametrize("title", [".orch/tickets/t_x/artifacts/offer.md", "offer.md", "shot.png"])
-def test_a_draft_titled_with_a_file_name_is_refused_with_the_file_hint(proj, run, tid, title):
-    code, out, err = run("ask", tid, "Send this offer?", "--draft", title, "--then", "I send it")
-    assert code == 2
-    assert "file name" in err and f"--file {title}" in err
-    assert not read(proj, tid).get("questions")
-    code, _, err = run("ask", tid, "Send this offer?", "--draft", "The offer v2.md draft", "--then", "go")
-    assert code == 0, err  # a title with words is a title
 
 
 def test_a_newer_draft_replaces_the_old_and_another_file_never_does(proj, run, tid, copy, monkeypatch):
