@@ -129,8 +129,8 @@ def test_refusal_attribute():
 
 @pytest.mark.parametrize("failure", ["422", "oserror", "offline"])
 def test_send_failure_keeps_result_for_retry(proj, run, conn, monkeypatch, failure):
-    # the debug log's per-minute event limit and caches are per process: events earlier tests of this worker wrote in
-    # the same minute could drop the relay.send_failed event this test looks for (ORCH-3515, red queue run)
+    # the debug log's per-minute event limit and caches are per process: events that earlier tests of this
+    # worker wrote in the same minute could drop the relay.send_failed event this test looks for (ORCH-3515)
     reset_diag(monkeypatch)
     propose(proj)
     q = proposals(conn)[0]
