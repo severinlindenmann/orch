@@ -3,7 +3,7 @@
 - A ticket in Review whose pull request is open and in the merge queue (or being repaired by a helper the
   queue woke) is not counted and has no Check card; it comes back once the queue gives up on it.
 - One card per ticket: an open question or the "passed its checks but was not merged" row takes the place of
-  the Check card; the Check card also says why the Reviewer was not sure.
+  the Check card; the Check card also says why the Reviewer left it and what to do.
 """
 
 import json
@@ -135,11 +135,28 @@ def test_reviewer_unsure_is_said_on_the_one_check_card(proj, run, new_ticket):
     reviewer.remember_left(mine, "leave", "no pull request to check, so you look at it yourself.")
     reviewer._write_state(proj, {tid: mine})
     (card,) = _cards(proj, tid)
-    assert card["card"]["why"] == (
-        "Check this: the Reviewer left it for you: no pull request to check, so you look at it yourself."
-    )
+    # ORCH-3457: what the person is asked to do, in plain words; never "not sure" or "Problem found"
+    assert card["card"]["why"] == "There is no pull request to check."
+    pv = card["card"]["preview"]
+    assert pv["headline"] == "Look at the result: Close it if it is right, or press Keep working."
+    assert not any(c.get("text") == "Problem found" for c in pv.get("chips") or [])
+    assert "not sure" not in str(card["card"])
     # the row stays for Home (its one Check row, ORCH-1717) and the phone; never beside the card
     assert [r["kind"] for r in needs.core_rows(proj) if r["ticket"] == tid] == ["reviewer:unsure"]
+
+
+def test_reviewer_left_a_look_change_asks_for_the_pictures(proj, run, new_ticket):
+    tid = _in_review(proj, run, new_ticket, pr=None)
+    mine = {}
+    reviewer.remember_left(mine, "leave", reviewer.KIND_TEXT["look"] + ".")
+    reviewer._write_state(proj, {tid: mine})
+    (card,) = _cards(proj, tid)
+    assert card["card"]["why"] == "It changes how a page looks."
+    assert card["card"]["preview"]["headline"] == (
+        "Look at the pictures: Close it if it looks right, or press Keep working."
+    )
+    assert "In short: " in card["card"]["preview"]["details"][0]  # the summary stays on the card
+    assert "Problem found" not in str(card["card"]) and "not sure" not in str(card["card"])
 
 
 def test_never_two_cards_for_one_ticket(proj, run, new_ticket):

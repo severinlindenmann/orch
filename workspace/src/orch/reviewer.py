@@ -97,6 +97,28 @@ PLAIN_LEFT = (
 )
 PLAIN_MAX = 120
 
+# ORCH-3457 (owner 8 Dec, "unclear what is meant"): a ticket the Reviewer left for the person says
+# what the person is asked to do, never that the Reviewer "was not sure". Same match order as PLAIN_LEFT.
+ASK_LEFT = (
+    (
+        "sent back once already",
+        "Work is still missing: press Keep working and say what, or Close it as it is.",
+    ),
+    (KIND_TEXT["look"], "Look at the pictures: Close it if it looks right, or press Keep working."),
+    (KIND_TEXT["words"], "Read the new words: Close it if they are right, or press Keep working."),
+    ("Done when part", "Check the part with no task: Close it if it is there, or press Keep working."),
+)
+ASK_DEFAULT = "Look at the result: Close it if it is right, or press Keep working."
+
+
+def ask_left(why: str) -> str:
+    """What the person is asked to do with a ticket the Reviewer left for them (ORCH-3457), in plain words."""
+    text = " ".join(str(why or "").split())
+    for start, ask in ASK_LEFT:
+        if any(part.strip().startswith(start) for part in text.split(";")):
+            return ask
+    return ASK_DEFAULT
+
 
 def plain_left(why: str) -> str:
     """One short plain sentence for why the Reviewer left a ticket for the person: no counts or limits."""

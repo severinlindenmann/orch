@@ -81,7 +81,8 @@ def test_a_built_pick_is_ready_for_the_owner_with_what_was_checked(proj, run, ne
         tickets.accept_for_owner(proj, tid, "looks fine")
     # the card says what was checked, not "Problem found" / "not sure"; no stuck "not sure" row on Home
     card = review.check_card(t, proj)
-    assert card["why"].startswith("Ready for you to accept. The Reviewer checked: You picked B")
+    assert card["why"].startswith("The Reviewer checked: You picked B")
+    assert card["preview"]["headline"] == review.READY_ASK
     assert "Problem found" not in json.dumps(card) and "not sure" not in json.dumps(card)
     assert stuck._unsure_rows(proj, [t], 0.0) == []
 

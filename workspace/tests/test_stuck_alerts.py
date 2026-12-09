@@ -94,7 +94,12 @@ def test_reviewer_left_it_is_stuck_while_in_review(proj, new_ticket, run):
     reviewer.remember_left(mine, "leave", "no pull request to check, so you look at it yourself.")
     reviewer._write_state(proj, {tid: mine})
     (row,) = _rows(proj, "reviewer:unsure")
-    assert row["text"].startswith("The Reviewer left it for you: no pull request")
+    # ORCH-3457: why, then what the person is asked to do; never "not sure"
+    assert row["text"] == (
+        "No pull request to check, so you look at it yourself. "
+        "Look at the result: Close it if it is right, or press Keep working."
+    )
+    assert phone_stuck.text(row, "ORCH-9").startswith("ORCH-9 waits for your check. No pull request")
     assert row["short"] == "There is no pull request to check."
     reviewer.remember_left(mine, "accept", "all good")
     assert "left" not in mine

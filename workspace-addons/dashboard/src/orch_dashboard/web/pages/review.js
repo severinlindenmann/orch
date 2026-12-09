@@ -486,7 +486,7 @@ let reviewListCur = '';              // the card that was on screen at the last 
 const reviewListOpen = new Set();    // the causes whose cards are listed
 let reviewDeck = null;               // the deck on screen (the list is drawn from it)
 const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:failing':'Checks keep failing',
-  'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Left for you by the Reviewer'};
+  'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Waits for your check'};
 // what a card waits for, when other cards can wait for the same: a kind of stopped work, else the card's own words
 function reviewCauseOf(it) {
   const cause = it?.raw?.cause;
