@@ -64,6 +64,14 @@ except ImportError:  # pragma: no cover
         pass
 
 
+try:  # takes a burst of connections at once (a proxy opens ~100 per page load; ORCH-3616)
+    from orch.httpaccept import BurstAccept
+except ImportError:  # pragma: no cover
+
+    class BurstAccept:  # an older core: socketserver's own loop
+        pass
+
+
 DEFAULT_PORT = 8420
 MAX_BODY = 16384  # every action but the ones below
 MAX_BIG_BODY = (
@@ -2582,7 +2590,7 @@ def _renew_answer(extra) -> dict | None:
     return out
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
         other = getattr(self, "remote_server", None)
         if other is not None:
@@ -2601,7 +2609,7 @@ class _Server(ThreadingHTTPServer):
     )
 
 
-class _RemoteServer(ThreadingHTTPServer):
+class _RemoteServer(BurstAccept, ThreadingHTTPServer):
     """The second socket of remote listening: same handler, session, state cache and change feed as the
     loopback server (which owns and closes them). `remote` makes the handler trust no name of this computer."""
 

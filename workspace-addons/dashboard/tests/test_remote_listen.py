@@ -281,3 +281,65 @@ def test_an_old_bookmark_secret_never_reaches_the_debug_log(live, monkeypatch):
     secret = "s" * 43
     assert _go(rport, secret, f"{NAME}:{rport}")[0] == 303
     assert logged and all(secret not in json.dumps(k) for k in logged)
+
+
+# ORCH-3616: one process opens every connection at once, like a proxy that speaks HTTP/2 to the browser and opens a
+# connection per script file. Prints "<answered> <failed> <first error>".
+_BURST = """
+import socket, sys
+port, n = int(sys.argv[1]), int(sys.argv[2])
+socks = []
+for _ in range(n):
+    s = socket.socket()
+    s.setblocking(False)
+    s.connect_ex(("127.0.0.1", port))
+    socks.append(s)
+ok, bad, first = 0, 0, ""
+for s in socks:
+    try:
+        s.settimeout(30)
+        s.sendall(b"GET /app.js HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n")
+        got = b""
+        while chunk := s.recv(65536):
+            got += chunk
+        if got.startswith(b"HTTP/1.0 200"):
+            ok += 1
+        else:
+            bad, first = bad + 1, first or repr(got[:40])
+    except OSError as e:
+        bad, first = bad + 1, first or repr(e)
+    finally:
+        s.close()
+print(ok, bad, first)
+"""
+
+
+@pytest.mark.slow
+def test_150_connections_at_once_to_the_remote_port_are_all_answered_while_busy(live):
+    """ORCH-3616: through Caddy 55 script files answered 502 in bursts of up to 22 (connections reset once 128 waited
+    and the busy process took them too slowly). Every connection of a burst is answered now."""
+    import subprocess
+    import sys
+
+    _, _, rport = live
+    stop = threading.Event()
+
+    def spin():  # a busy thread, like a state build
+        while not stop.is_set():
+            sum(range(20000))
+
+    t = threading.Thread(target=spin, daemon=True)
+    t.start()
+    try:
+        out = subprocess.run(
+            [sys.executable, "-I", "-c", _BURST, str(rport), "150"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert out.returncode == 0, out.stderr
+        assert out.stdout.split(" ", 2)[:2] == ["150", "0"], out.stdout  # before: 128-131 answered
+    finally:
+        stop.set()
+        t.join(5)
