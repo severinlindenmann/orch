@@ -305,3 +305,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   outbox sends per ticket in order, but tickets never wait for each other: a big upload (over 1 MB) runs beside the
   rest, every new topic is its own line. A new topic is handed over once it is saved on the phone (placeholder at once,
   upload in the back, retry as before). No relay or workspace change; extra takes of a new topic still wait for its ack.
+- 2026-12-09 (ORCH-3542, owner picks D1 + S3 on ORCH-3522): **the phone's Start tab.** A bottom bar with Chats and
+  Start; Start lists each workspace with its Publish pins (tiles) and Open dashboard. The workspace sends its pins
+  with `PUT /v1/me/pins` after each pin or unpin and on relay connect; the relay hands them, with the dashboard address
+  the admin set, only to the phones that have the workspace (`GET /v1/phone/workspaces`). A file pin carries its key
+  (as ORCH-2540 link buttons do); an app pin goes without its view token until A1 (ORCH-3539). Sign-in is the normal
+  relay sign-in in the in-app browser (S3); the reach dot tries only the admin's address, with no sign-in data.
