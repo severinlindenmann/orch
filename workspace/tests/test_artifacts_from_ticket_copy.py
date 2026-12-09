@@ -98,3 +98,34 @@ def test_a_draft_titled_with_a_file_name_is_refused_with_the_file_hint(proj, run
     assert not read(proj, tid).get("questions")
     code, _, err = run("ask", tid, "Send this offer?", "--draft", "The offer v2.md draft", "--then", "go")
     assert code == 0, err  # a title with words is a title
+
+
+def test_a_newer_draft_replaces_the_old_and_another_file_never_does(proj, run, tid, copy, monkeypatch):
+    monkeypatch.setenv("ORCH_ROOT", str(proj.resolve()))
+    monkeypatch.chdir(copy)
+    kept = proj / ".orch" / "tickets" / tid / "artifacts" / "offer.md"
+
+    def ask(path):
+        return run("ask", tid, "Send it?", "--draft", "The offer", "--file", path, "--then", "go")
+
+    mirror = copy / ".orch" / "tickets" / tid / "artifacts" / "offer.md"
+    mirror.parent.mkdir(parents=True)
+    for text in ("v1\n", "v2\n"):  # the helper improves its draft and asks again
+        mirror.write_text(text, encoding="utf-8")
+        assert ask(str(mirror))[0] == 0
+        assert kept.read_text(encoding="utf-8") == text
+    (copy / "other").mkdir()
+    (copy / "other" / "offer.md").write_text("someone else\n", encoding="utf-8")
+    code, _, err = ask("other/offer.md")
+    assert code == 2 and "another name" in err
+    assert kept.read_text(encoding="utf-8") == "v2\n"
+    if os.name != "nt":
+        outside = proj / "notes.md"
+        outside.write_text("keep me\n", encoding="utf-8")
+        kept.unlink()
+        os.link(outside, kept)  # a hard link in the ticket's folder is replaced, never written through
+        mirror.write_text("v3\n", encoding="utf-8")
+        assert ask(str(mirror))[0] == 0
+        assert (
+            outside.read_text(encoding="utf-8") == "keep me\n" and kept.read_text(encoding="utf-8") == "v3\n"
+        )

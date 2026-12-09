@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -260,9 +261,8 @@ def _from_own_copy(root: Path, tid: str | None, src: str) -> str | None:
     if not tid or not src.strip():
         return None
     given = Path(os.path.abspath(os.path.expanduser(src.strip())))
-    for b in (Path(os.path.abspath(root)), Path(os.path.realpath(root))):
-        if b == given or b in given.parents:
-            return None  # inside the workspace: read as before
+    if not os.path.isabs(src.strip()) and Path.cwd().resolve() == Path(root).resolve():
+        return None  # a relative path at the workspace root: a workspace file, read as before
     own = tickets._own_copy(root, tid)
     if own is None:
         return None
@@ -286,6 +286,7 @@ def _from_own_copy(root: Path, tid: str | None, src: str) -> str | None:
         return None
     if data is None or safefile._parts("/".join(name)) is None:
         return None
+    mirror = parts[:4] == head  # the copy's own artifacts folder mirrors the ticket's: a newer draft replaces
     cur = tickets.artifacts_dir(root, tid)
     for part in name[:-1]:
         cur = cur / part
@@ -295,7 +296,19 @@ def _from_own_copy(root: Path, tid: str | None, src: str) -> str | None:
     dest = cur / name[-1]
     if dest.is_symlink() or (dest.exists() and not dest.is_file()):
         return None
-    dest.write_bytes(data)
+    if not mirror and dest.exists() and dest.read_bytes() != data:
+        raise Refused(
+            f"file: the ticket already has another artifacts/{'/'.join(name)}; give your file another name."
+        )
+    fd, tmp = tempfile.mkstemp(dir=cur, prefix=".card-")  # a new file swapped in: never writes through a link
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dest)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        return None
     return "artifacts/" + "/".join(name)
 
 
