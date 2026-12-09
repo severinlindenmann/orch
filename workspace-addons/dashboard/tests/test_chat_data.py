@@ -349,3 +349,38 @@ def test_contacts_read_again_when_the_relay_is_turned_on_or_connected(ws, orch, 
     assert data.load_chat_contacts(ws, orch)[0]["name"] == "Kitchen", (
         "a new relay connection reads the list again"
     )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"op": "run.send", "args": {"ticket": "t_abcdef", "text": "go on"}},
+        {"op": "run.continue", "args": {"ticket": "t_abcdef", "text": "go on", "id": "c-12345678"}},
+    ],
+)
+def test_a_message_to_a_helper_answers_from_the_cached_state(act_server, act_orch, monkeypatch, body):
+    """ORCH-3531: Send answers once orch saved the message; the ticket is not read again first (that kept
+    "Sending…" on screen for seconds) and the whole state follows in the background."""
+    from orch_dashboard import data
+    from orch_dashboard import server as server_mod
+
+    from .test_act import post
+
+    post(
+        act_server, {"op": "chat.send_ws", "args": {"workspace": "ws_abcdefghij", "text": "warm"}}
+    )  # a cached copy
+
+    def boom(*a, **k):
+        raise AssertionError("a message must not wait for the ticket to be read again")
+
+    monkeypatch.setattr(data, "patch_ticket", boom)
+    monkeypatch.setattr(server_mod, "patch_ticket", boom)
+    monkeypatch.setattr(server_mod, "load_state", boom)
+    kicks = []
+    srv_cache = server_mod.StateCache.kick
+    monkeypatch.setattr(
+        server_mod.StateCache, "kick", lambda self, *a, **k: kicks.append(k) or srv_cache(self, *a, **k)
+    )
+    code, text, _ = post(act_server, body)
+    assert code == 200, text
+    assert {"urgent": True} in kicks  # the ticket and its run follow at once in the background
