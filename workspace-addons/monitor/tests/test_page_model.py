@@ -1,0 +1,132 @@
+"""The Monitor page model (ORCH-3562 M2, page C, Lean numbers): what web/monitor.js draws, words included."""
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from orch_monitor import page, words
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def busy():
+    return json.loads((FIX / "status-busy.json").read_text(encoding="utf-8"))
+
+
+def test_one_sentence_first_names_the_cause_and_one_obvious_next_step(busy):
+    s = page.build(busy)["views"]["this"]["sentence"]
+    assert s["say"] == "2 helpers wait to start: memory is nearly full."
+    assert s["more"].startswith("3 Simulators for ORCH-1234 use 9.2 GB of it.")
+    assert "full in about 2 days" in s["more"] and "14 GB of finished helper folders can go" in s["more"]
+    assert [(a["label"], a.get("verb"), a.get("primary")) for a in s["actions"]] == [
+        ("Stop the 3 Simulators", "stop", True),
+        ("See what can go (14 GB)", None, False),
+    ]
+    assert s["actions"][0]["target"] == "g_1234"  # the group of verified run-owned programs, never a pid
+
+
+def test_lean_four_numbers_and_the_rest_behind_details(busy):
+    v = page.build(busy)["views"]["this"]
+    assert [n["label"] for n in v["numbers"]] == ["Processor", "Memory", "Disk", "Helpers"]
+    cpu, mem, disk, helpers = v["numbers"]
+    assert (cpu["value"], cpu["tone"]) == ("64%", "calm")
+    assert (mem["value"], mem["tone"], mem["note"]) == ("18.4 of 20 GB", "full", "Memory is under pressure")
+    assert (disk["value"], disk["note"]) == ("18 GB free", "Full in about 2 days at this pace")
+    assert (helpers["value"], helpers["tone"]) == ("4 running, 2 wait", "full")
+    labels = [f["label"] for f in v["details"]]
+    assert labels[:3] == ["Load", "Swap in use", "Programs running"]
+    assert "Backup (external)" in labels  # every disk of the computer, inside and external (q13)
+    assert "Load" not in [n["label"] for n in v["numbers"]]
+
+
+def test_memory_tone_comes_from_pressure_not_from_used(busy):
+    c = busy["computers"][0]
+    c["memory"] = {"used_gb": 19.5, "total_gb": 20, "pressure": "low"}  # used is not short (concept §11.2)
+    mem = page.numbers(c)[1]
+    assert mem["pct"] == 98 and mem["tone"] == "calm" and "note" not in mem
+
+
+def test_helpers_by_ticket_stop_only_where_orch_can_prove_it_started_them(busy):
+    hp = page.build(busy)["views"]["this"]["helpers"]
+    assert [r["ticket"] for r in hp["rows"]] == ["ORCH-1234", "ORCH-3410", "ORCH-3502"]
+    first = hp["rows"][0]
+    assert first["programs"] == "Simulator ×3, xcodebuild"
+    assert first["action"] == {"label": "Stop the Simulators", "verb": "stop", "target": "g_1234"}
+    assert all("action" not in r for r in hp["rows"][1:])
+    assert hp["other"] == {"title": "Not from orch", "text": "Xcode, Safari and 912 other programs · 4.1 GB memory", "tag": "yours"}
+    assert hp["meta"] == "3 tickets"
+
+
+def test_what_can_go_auto_only_for_finished_run_test_folders(busy):
+    cg = page.build(busy)["views"]["this"]["can_go"]
+    assert cg[0]["text"] == "23 old test folders" and cg[0]["note"] == "Monitor removes these by itself" and "action" not in cg[0]
+    assert cg[1]["action"] == {"label": "Remove", "verb": "clean", "target": "this:helper-worktrees"}
+
+
+def test_feed_newest_first_and_rules_with_their_last_action(busy):
+    m = page.build(busy)
+    assert [f["at"][11:16] for f in m["views"]["this"]["feed"]] == ["09:58", "09:31", "08:40", "07:15"]
+    r = m["rules"]
+    assert r["meta"] == "3 on, 1 trying"
+    sim = next(x for x in r["rows"] if x["id"] == "r_sim2")
+    assert (sim["pill"], sim["action"]["label"], sim["action"]["verb"]) == ("Trying", "Turn on", "on")
+    assert sim["who"] == "Set up by the helper on ORCH-1234"
+    busy_rule = next(x for x in r["rows"] if x["id"] == "busy")
+    assert busy_rule["last"]["text"] == "New helper starts wait" and busy_rule["who"] == "Built in"
+    assert busy_rule["then"] == "When memory under pressure or load over 6 for 5 min: new helpers wait."
+
+
+def test_calm_computer_says_all_fine_and_offers_nothing(busy):
+    calm = copy.deepcopy(busy)
+    calm["hold"] = {"on": False}
+    c = calm["computers"][0]
+    c["memory"]["pressure"] = "low"
+    c["cpu"]["busy"] = 12
+    c["disks"][0].update(free_gb=200, full_in_days=None)
+    c["helpers"] = {"running": 1, "waiting": 0}
+    s = page.build(calm)["views"]["this"]["sentence"]
+    assert s["say"] == "All fine: nothing needs you." and s["tone"] == "calm" and s["actions"] == []
+    assert s["more"].startswith("1 helper at work.")
+
+
+def test_overview_only_with_more_than_one_computer_and_down_computers_go_quiet(busy):
+    assert page.build(busy)["overview"] == []
+    more = copy.deepcopy(busy)
+    more["computers"].append({"id": "relay", "name": "Relay server", "kind": "server", "reach": "ssh:relay",
+                              "production": True, "up": True, "cpu": {"busy": 8}, "memory": {"used_gb": 1.6, "total_gb": 4},
+                              "disks": [{"id": "relay:/", "label": "/", "mount": "/", "free_gb": 36, "total_gb": 400}]})
+    more["computers"].append({"id": "win3", "name": "win-clone-3", "kind": "vm", "reach": "winvm:win-clone-3", "up": False,
+                              "last_seen": "2026-12-09T07:12:00Z"})
+    m = page.build(more)
+    assert [c["id"] for c in m["computers"]] == ["this", "relay", "win3"]
+    relay = next(c for c in m["overview"] if c["id"] == "relay")
+    assert relay["line"] == "server · reached with SSH · production"
+    assert relay["may"] == "Rules may: only warn and suggest"
+    assert relay["pill"] == "Disk 91%" and relay["tone"] == "near"
+    off = next(c for c in m["overview"] if c["id"] == "win3")
+    assert (off["up"], off["pill"], "bars" not in off) == (False, "Off", True)
+    assert m["views"]["win3"]["sentence"]["say"] == "win-clone-3 does not answer."
+    assert m["views"]["win3"]["numbers"] == []
+    rows = words.needs_rows(more)
+    assert [r["id"] for r in rows if r["id"].endswith("win3")] == ["monitor:down:win3"]  # its disk rows stay quiet
+
+
+def test_paused_says_so_in_the_sentence(busy):
+    busy["paused"] = True
+    s = page.build(busy)["views"]["this"]["sentence"]
+    assert "orch pause is on: Monitor tells and suggests; it stops and removes nothing." in s["more"]
+
+
+def test_page_model_is_plain_data_without_markup_or_paths(busy):
+    m = page.build(busy)
+    text = json.dumps(m)
+    assert "<" not in text and "/Users/" not in text and "\\\\" not in text
+    assert m["schema"] == "orch.monitor.page/1"
+
+
+def test_empty_status_builds_an_empty_page():
+    m = page.build({"schema": "orch.monitor.status/1", "generated_at": None})
+    assert m["computers"] == [] and m["views"] == {} and m["rules"]["rows"] == [] and m["overview"] == []

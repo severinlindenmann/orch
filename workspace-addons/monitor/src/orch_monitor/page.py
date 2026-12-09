@@ -89,7 +89,7 @@ def details(c: dict[str, Any]) -> list[dict[str, str]]:
     if c.get("processes") is not None:
         facts.append({"label": "Programs running", "value": f"{int(c['processes'])}"})
     for d in c.get("disks") or []:
-        label = (d.get("name") or d.get("mount") or "Disk") + (" (external)" if d.get("external") else "")
+        label = (d.get("label") or d.get("name") or d.get("mount") or "Disk") + (" (external)" if d.get("external") else "")
         days = w.days_word(d.get("full_in_days"))
         value = f"{w.gb(d.get('free_gb'))} free of {w.gb(d.get('total_gb'))}" + (f", full {days}" if days else "")
         facts.append({"label": label, "value": value, "tone": w.disk_tone(d)})
@@ -218,7 +218,7 @@ def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
         ]
         for d in c.get("disks") or []:
             used = 100 - w.disk_free_pct(d)
-            name = "Disk" if len(c.get("disks") or []) == 1 else f"Disk {d.get('name') or d.get('mount')}"
+            name = "Disk" if len(c.get("disks") or []) == 1 else f"Disk {d.get('label') or d.get('name') or d.get('mount')}"
             bars.append({"label": name, "value": f"{_pct(used)}%", "pct": _pct(used), "tone": w.disk_tone(d)})
         card["bars"] = bars
         tone = w.worst(*(b["tone"] for b in bars))

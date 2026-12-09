@@ -133,7 +133,7 @@
   }
   function helpersCard(hp) {
     const rows = hp.rows.map(r => h('div', {className: 'mon-ticket'},
-      h('div', {className: 'stack-xs'}, h('h3', {className: 'truncate'}, ticketLink(r.ticket, r.title)),
+      h('div', null, h('h3', {className: 'truncate'}, ticketLink(r.ticket, r.title)),
         h('p', {className: 'meta', text: r.programs + (r.left_over ? ' · left over, its run ended' : '')})),
       r.action ? button(r.action, 'btn outline sm') : h('span', {className: 'meta nowrap', text: r.since ? 'since ' + stamp(r.since) : ''}),
       h('div', {className: 'mon-bars'}, r.bars.map(meter))));
@@ -161,7 +161,7 @@
   function rulesCard(r) {
     const rows = r.rows.map(x => h('div', {className: 'mon-rule'},
       h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
-      h('div', {className: 'stack-xs'}, h('p', {text: x.title}),
+      h('div', null, h('p', {text: x.title}),
         x.then ? h('p', {className: 'mon-then', text: x.then}) : null,
         x.last ? h('p', {className: 'mon-then'}, 'Last: ' + stamp(x.last.at) + ', ', ...withKeys(x.last.text)) : null,
         x.who ? h('p', {className: 'mon-then'}, ...withKeys(x.who)) : null),
@@ -173,7 +173,7 @@
   function overview(m) {
     const cards = m.overview.map(c => {
       const head = h('div', {className: 'mon-host-h'}, h('strong', {text: c.name}),
-        h('span', {className: 'chip ' + (!c.up ? '' : c.tone === 'full' ? 'danger' : c.tone === 'near' ? 'warning' : 'success'), text: c.pill}));
+        h('span', {className: 'pill ' + (!c.up ? '' : c.tone === 'calm' ? 'done' : 'needs'), text: c.pill}));
       const body = [head, h('p', {className: 'meta', text: c.line})];
       if (!c.up) body.push(h('p', {className: 'meta', text: c.note + (c.last_seen ? ' Last seen ' + stamp(c.last_seen) + '.' : '')}));
       else body.push(...c.bars.map(meter));
