@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/addons/monitor/status.schema.json",
+  "title": "orch Monitor status v1 (GET /api/status, `orch monitor now --json`)",
+  "description": "What the Monitor page (page C: one sentence first, then the four numbers with trend, helpers by ticket, what happened), the phone and helpers read. Additive only: new keys may come, none go. Unknown fields are kept. Numbers the OS does not give are null (never 0).",
+  "type": "object",
+  "required": ["schema", "generated_at", "live", "sentence", "tone", "computers", "holding", "alerts", "helpers", "folders", "services"],
+  "$defs": {
+    "time": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "num": { "type": ["number", "null"] },
+    "disk": {
+      "type": "object",
+      "required": ["id", "mount", "label", "external", "total_gb", "free_gb", "free_pct", "orch", "days_to_full"],
+      "properties": {
+        "id": { "type": "string", "description": "main for the system disk, else the mount's words joined by dashes." },
+        "mount": { "type": "string" },
+        "label": { "type": "string", "maxLength": 60 },
+        "external": { "type": "boolean" },
+        "total_gb": { "type": "number" },
+        "free_gb": { "type": "number" },
+        "free_pct": { "type": "number" },
+        "orch": { "type": "boolean", "description": "The disk this workspace is on." },
+        "days_to_full": { "$ref": "#/$defs/num", "description": "Only when it shrinks steadily over the last 6 hours; else null (show just GB free)." }
+      }
+    }
+  },
+  "properties": {
+    "schema": { "const": "orch.monitor.status/1" },
+    "generated_at": { "$ref": "#/$defs/time" },
+    "live": { "type": "boolean", "description": "The loop runs (rules act). false: one read-only look, rules do not act." },
+    "paused": { "type": "boolean", "description": "orch pause is on: no stop or clean happens (holds still do)." },
+    "sentence": { "type": "string", "description": "One plain line first (page C)." },
+    "tone": { "enum": ["good", "warn", "bad"] },
+    "computers": {
+      "type": "array", "minItems": 1,
+      "description": "This computer first. Other computers come with step 3 (ORCH-3578), same shape.",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "os", "up", "last_seen", "four", "details", "disks"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "os": { "type": "string" },
+          "up": { "type": "boolean" },
+          "last_seen": { "$ref": "#/$defs/time" },
+          "four": {
+            "type": "object",
+            "required": ["cpu_pct", "memory_pct", "disk_free_gb", "days_to_full", "helpers"],
+            "description": "The lean four numbers (owner q11): processor busy, memory pressure, disk free (+ days to full), helpers running.",
+            "properties": {
+              "cpu_pct": { "$ref": "#/$defs/num" },
+              "memory_pct": { "$ref": "#/$defs/num", "description": "Memory pressure: memory that is not available (cache counts as free)." },
+              "disk_free_gb": { "$ref": "#/$defs/num", "description": "Of the disk orch is on." },
+              "days_to_full": { "$ref": "#/$defs/num" },
+              "helpers": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "details": {
+            "type": "object",
+            "description": "Behind Details: cores, load, memory GB, pressure level, swap, process count.",
+            "properties": {
+              "cores": { "type": "integer" },
+              "load": { "type": ["array", "null"], "items": { "type": "number" } },
+              "load_per_core": { "$ref": "#/$defs/num" },
+              "memory_total_gb": { "$ref": "#/$defs/num" },
+              "memory_available_gb": { "$ref": "#/$defs/num" },
+              "pressure_level": { "enum": ["normal", "warn", "critical", null] },
+              "swap_gb": { "$ref": "#/$defs/num" },
+              "processes": { "type": "integer" }
+            }
+          },
+          "disks": { "type": "array", "items": { "$ref": "#/$defs/disk" }, "description": "Every disk of the computer, inside and external (owner q13)." }
+        }
+      }
+    },
+    "holding": {
+      "type": "array",
+      "description": "Built-in hold rules firing now: new helper starts wait.",
+      "items": { "type": "object", "required": ["rule", "why", "since"], "properties": { "rule": { "type": "string" }, "why": { "type": "string" }, "since": { "$ref": "#/$defs/time" } } }
+    },
+    "alerts": {
+      "type": "array",
+      "description": "What needs a look, oldest first. With proposal: one button (verb stop|clean) that runs `orch monitor act <verb> -- <proposal>`.",
+      "items": {
+        "type": "object",
+        "required": ["id", "rule", "title", "target", "label", "do", "since"],
+        "properties": {
+          "id": { "type": "string" },
+          "rule": { "type": "string" },
+          "title": { "type": "string" },
+          "target": { "type": "string", "description": "computer:this, disk:<id>, folders:<entry>, programs:<rule>[:<ticket>], service:<name>." },
+          "label": { "type": "string" },
+          "do": { "enum": ["tell", "suggest", "hold_starts", "stop", "clean"] },
+          "value": { "$ref": "#/$defs/num" },
+          "since": { "$ref": "#/$defs/time" },
+          "ticket": { "type": ["string", "null"] },
+          "ticket_key": { "type": ["string", "null"] },
+          "ticket_title": { "type": "string" },
+          "proposal": { "type": "string", "pattern": "^s_[a-f0-9]{8}$" },
+          "verb": { "enum": ["stop", "clean"] },
+          "text": { "type": "string" },
+          "phone": { "type": "boolean" }
+        }
+      }
+    },
+    "helpers": {
+      "type": "array",
+      "description": "Programs helpers started, by ticket (largest memory first).",
+      "items": {
+        "type": "object",
+        "required": ["ticket", "count", "memory_gb", "cpu_pct", "programs", "ended"],
+        "properties": {
+          "ticket": { "type": "string" },
+          "key": { "type": ["string", "null"] },
+          "title": { "type": "string" },
+          "status": { "type": ["string", "null"] },
+          "count": { "type": "integer" },
+          "memory_gb": { "type": "number" },
+          "cpu_pct": { "type": "number" },
+          "ended": { "type": "boolean", "description": "The helper run that started them has ended (left-over programs)." },
+          "programs": { "type": "array", "items": { "type": "object", "required": ["name", "count", "memory_gb"], "properties": { "name": { "type": "string" }, "count": { "type": "integer" }, "memory_gb": { "type": "number" } } } }
+        }
+      }
+    },
+    "folders": {
+      "type": "array",
+      "description": "Sizes of Monitor's known folder groups (measured every 15 minutes, time-capped).",
+      "items": { "type": "object", "required": ["entry", "label", "cleanable", "size_gb", "count", "can_go_gb"], "properties": { "entry": { "type": "string" }, "label": { "type": "string" }, "cleanable": { "type": "boolean" }, "size_gb": { "type": "number" }, "count": { "type": "integer" }, "can_go_gb": { "type": "number" }, "measured_at": { "$ref": "#/$defs/time" } } }
+    },
+    "services": { "type": "array", "items": { "type": "object", "required": ["name", "up"], "properties": { "name": { "type": "string" }, "up": { "type": "boolean" } } } },
+    "problems": { "type": "array", "items": { "type": "string" }, "description": "Rule files or settings that could not be used, in plain words." }
+  }
+}

@@ -1,0 +1,41 @@
+{
+ "schema": "orch.docs/1",
+ "pages": [
+  {
+   "id": "monitor",
+   "icon": "chart",
+   "title": "Monitor",
+   "one": "Watches this computer and the programs helpers start, so helpers never fill the disk or the memory.",
+   "steps": [
+    {"who": "orch", "text": "Looks every 10 seconds: processor, memory, disks, helper programs"},
+    {
+     "who": "orch",
+     "text": "A rule counts?",
+     "decision": true,
+     "branch": [
+      {"if": "Memory or disk short", "then": "New helpers wait until it clears"},
+      {"if": "Finished test folders or temp", "then": "Cleaned by itself"},
+      {"if": "Programs a helper left behind", "then": "A card on Home: Stop them"}
+     ]
+    },
+    {"who": "orch", "text": "Writes what it did on the ticket that started the programs"},
+    {"who": "you", "text": "Turn a rule on or off, or press Stop them", "end": true}
+   ],
+   "good": [
+    "A rule that stops or cleans starts as a try run.",
+    "Only programs helpers started are ever stopped, unless you allow one rule wider.",
+    "orch pause stops every stop and clean."
+   ],
+   "related": ["helper-run"],
+   "tech": {
+    "cmds": [
+     ["orch monitor", "the four numbers and what needs a look"],
+     ["orch monitor rules", "what is watched"],
+     ["orch monitor log", "what the rules did"],
+     ["orch monitor dry-run", "what the rules would do now"]
+    ],
+    "live": ["self"]
+   }
+  }
+ ]
+}

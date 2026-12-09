@@ -1,0 +1,179 @@
+"""One target model for every kind of thing Monitor watches (owner q8/q13, concept §11.1).
+
+A target is {key, kind, label, values, members?, ticket?}. Its kind brings its numbers (rules.METRICS) and what may
+be done to it (rules.ALLOWED_DO). Nothing else in the code knows about Simulators, VMs or the relay: a program group
+is a pattern, a folder group is a catalogue entry, a disk is any mounted volume.
+"""
+
+from __future__ import annotations
+
+import re
+import socket
+from dataclasses import dataclass, field
+
+from .owned import LEFTOVER_AFTER_S, owner_of, protected, started_at
+from .rules import kind_of
+from .sample import Disk, Sample
+
+PRESSURE_LEVELS = {"normal": 0, "warn": 1, "critical": 2}
+TREND_WINDOW_S = 6 * 3600
+
+
+@dataclass
+class Ctx:
+    sample: Sample
+    now: float
+    owned: dict = field(default_factory=dict)
+    helper_pids: set = field(default_factory=set)
+    helpers: int = 0
+    folders: dict = field(default_factory=dict)  # entry -> {size_gb, count, can_go_gb}
+    services: dict = field(default_factory=dict)  # name -> True (answers) / False
+    history: list = field(default_factory=list)  # minute rows, oldest first
+    orch_disk: str | None = None
+
+
+def slope(points: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """(per-second slope, r squared) of a least-squares line, or None with fewer than 2 distinct times."""
+    n = len(points)
+    if n < 2:
+        return None
+    mx = sum(p[0] for p in points) / n
+    my = sum(p[1] for p in points) / n
+    sxx = sum((p[0] - mx) ** 2 for p in points)
+    if sxx == 0:
+        return None
+    sxy = sum((p[0] - mx) * (p[1] - my) for p in points)
+    syy = sum((p[1] - my) ** 2 for p in points)
+    b = sxy / sxx
+    r2 = (sxy * sxy) / (sxx * syy) if syy else 1.0
+    return b, r2
+
+
+def days_to_full(history: list[dict], disk_id: str, free_now: float, now: float) -> float | None:
+    """Days until the disk is full at the last 6 hours' pace; None unless it shrinks steadily (at least 12 points
+    over an hour or more, r^2 >= 0.5). Otherwise the page shows only 'x GB free' (concept §10)."""
+    pts = [(r["t"], r["disks"][disk_id]) for r in history
+           if r.get("t", 0) >= now - TREND_WINDOW_S and isinstance((r.get("disks") or {}).get(disk_id), (int, float))]  # fmt: skip
+    pts.append((now, free_now))
+    if len(pts) < 12 or pts[-1][0] - pts[0][0] < 3600:
+        return None
+    s = slope(pts)
+    if not s or s[0] >= 0 or s[1] < 0.5:
+        return None
+    return round(free_now / (-s[0] * 86400), 1)
+
+
+def computer_values(ctx: Ctx) -> dict:
+    s = ctx.sample
+    return {
+        "cpu_pct": s.cpu_pct,
+        "memory_pct": s.memory_pct,
+        "load_per_core": s.load_per_core,
+        "helpers": ctx.helpers,
+        "swap_gb": round(s.swap_used_gb, 2) if s.swap_used_gb is not None else None,
+    }
+
+
+def disk_values(d: Disk, ctx: Ctx) -> dict:
+    return {
+        "free_gb": round(d.free_gb, 1),
+        "free_pct": d.free_pct,
+        "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now),
+    }
+
+
+def _disks_for(sel: str, ctx: Ctx) -> list[Disk]:
+    ds = ctx.sample.disks
+    if sel == "orch":
+        return [d for d in ds if d.id == ctx.orch_disk][:1]
+    if sel == "*":
+        return list(ds)
+    if sel == "external":
+        return [d for d in ds if d.external]
+    return [d for d in ds if d.id == sel]
+
+
+def program_members(rule: dict, ctx: Ctx) -> list[dict]:
+    """The programs a program rule sees now, each {pid, start, name, memory_gb, cpu, age_s, ticket, run, ended}.
+    Protected programs are never members. started_by orch: only programs with a launch record."""
+    w = rule["watch"]
+    pat = re.compile(w["programs"])
+    only_ticket = w.get("ticket")
+    out = []
+    for p in ctx.sample.procs:
+        if not pat.search(p.name) and not pat.search(p.args):
+            continue
+        if protected(p, ctx.helper_pids):
+            continue
+        rec = owner_of(p, ctx.owned, ctx.now)
+        if w.get("started_by", "orch") == "orch" and rec is None:
+            continue
+        if only_ticket and (rec or {}).get("ticket") != only_ticket:
+            continue
+        out.append({
+            "pid": p.pid, "start": started_at(p, ctx.now), "name": p.name,
+            "memory_gb": round(p.rss_mb / 1024, 2), "cpu": p.cpu, "age_s": p.age_s,
+            "ticket": (rec or {}).get("ticket"), "run": (rec or {}).get("run"),
+            "ended": (rec or {}).get("run_ended"),
+        })  # fmt: skip
+    return out
+
+
+def program_values(members: list[dict], now: float) -> dict:
+    left = [m for m in members if m.get("ended") and now - m["ended"] >= LEFTOVER_AFTER_S]
+    return {
+        "count": len(members),
+        "memory_gb": round(sum(m["memory_gb"] for m in members), 2),
+        "cpu_pct": round(sum(m["cpu"] for m in members), 1),
+        "oldest_min": round(max((m["age_s"] or 0 for m in members), default=0) / 60, 1),
+        "leftover": len(left),
+    }
+
+
+def build(rule: dict, ctx: Ctx) -> list[dict]:
+    """The targets one rule looks at now."""
+    w = rule["watch"]
+    kind = kind_of(w)
+    if kind == "computer":
+        return [{"key": "computer:this", "kind": kind, "label": "This computer", "values": computer_values(ctx)}]
+    if kind == "disk":
+        return [{"key": f"disk:{d.id}", "kind": kind, "label": d.label, "values": disk_values(d, ctx)}
+                for d in _disks_for(w["disk"], ctx)]  # fmt: skip
+    if kind == "folders":
+        m = ctx.folders.get(w["folders"])
+        if m is None:
+            return []
+        return [{"key": f"folders:{w['folders']}", "kind": kind, "label": w["folders"], "values": dict(m)}]
+    if kind == "service":
+        up = ctx.services.get(w["service"])
+        if up is None:
+            return []
+        return [{"key": f"service:{w['service']}", "kind": kind, "label": w["service"],
+                 "values": {"down": 0 if up else 1}}]  # fmt: skip
+    members = program_members(rule, ctx)
+    if rule["when"]["metric"] == "leftover":
+        members = [m for m in members if m.get("ended") and ctx.now - m["ended"] >= LEFTOVER_AFTER_S]
+    if w.get("started_by", "orch") == "orch" and rule.get("tell", "starter") == "starter":
+        groups: dict = {}
+        for m in members:
+            groups.setdefault(m["ticket"], []).append(m)
+        return [{"key": f"programs:{rule['id']}:{t}", "kind": kind, "label": w["programs"], "ticket": t,
+                 "values": program_values(ms, ctx.now) | ({"leftover": len(ms)}
+                                                           if rule["when"]["metric"] == "leftover" else {}),
+                 "members": ms} for t, ms in sorted(groups.items(), key=lambda x: str(x[0]))]  # fmt: skip
+    return [{"key": f"programs:{rule['id']}", "kind": kind, "label": w["programs"],
+             "values": program_values(members, ctx.now), "members": members}]  # fmt: skip
+
+
+def service_up(svc: dict, procs) -> bool:
+    if "process" in svc:
+        pat = re.compile(svc["process"])
+        if any(pat.search(p.name) or pat.search(p.args) for p in procs):
+            return True
+        if "port" not in svc:
+            return False
+    try:
+        with socket.create_connection(("127.0.0.1", svc["port"]), timeout=1):
+            return True
+    except OSError:
+        return False

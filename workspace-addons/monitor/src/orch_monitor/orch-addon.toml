@@ -1,0 +1,43 @@
+# workspace-addons/monitor/src/orch_monitor/orch-addon.toml
+# Monitor (ORCH-3562): this computer's numbers and rules; the loop is a small program, never AI.
+schema = "orch.addon/1"
+orch_api = 1
+name = "monitor"
+version = "0.1.0"
+recommended = true                          # a default add-on: orch init --recommended turns it on
+description = "Watches this computer's processor, memory and disks and the programs helpers start; rules act inside guard rails."
+docs = "docs.json"
+run = "orch_monitor"
+skill = "skills/orch-monitor"
+agents_block = "skills/orch-monitor/AGENTS-block.md"
+gitignore = [".orch/addons/monitor/"]
+background = true                           # the check loop and its JSON API: orch monitor start|stop|status
+before_start = true                         # new helpers wait while a built-in hold rule fires
+needs = true                                # holds, alerts and suggestions on Home and the phone
+
+[dashboard]
+label = "Monitor"
+subtitle = "This computer's processor, memory, disks and helper programs, and what the rules did."
+icon = "chart"
+order = 38
+
+# The dashboard runs these as the person: `orch monitor act <verb> --by X --json -- <target>`.
+[acts.on]
+summary = "Turn a rule on (a stop or clean rule after its try run)"
+who = "people"
+
+[acts.off]
+summary = "Turn a rule off"
+who = "people"
+
+[acts.stop]
+summary = "Stop the programs of one Monitor suggestion"
+who = "people"
+
+[acts.clean]
+summary = "Clean what one Monitor suggestion names"
+who = "people"
+
+[acts.seen]
+summary = "Got it: hide a Monitor notice until it comes back"
+who = "people"

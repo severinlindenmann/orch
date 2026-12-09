@@ -1,0 +1,357 @@
+"""The clean catalogue: the only things Monitor may ever remove or prune (concept §5, owner q4).
+
+Every entry is code with tests, never a path from a rule or a helper ("never user files"). Folder entries have a
+fixed root, a name pattern and an age; a candidate is only ever a direct child of its root, owned by this user, not a
+link or junction, not in use by a running process, and its identity (device + inode + mtime) is checked again right
+before it is removed. Read-only test leftovers (pytest `garbage-*`) are made writable first, never followed through
+links (core worktrees.rmtree_nofollow).
+
+Command entries run one fixed prune command of a tool (uv, npm, simctl); they never take a path.
+
+Measure-only entries (orch's own folder, helper copies) give sizes for suggest/tell rules and can not be cleaned.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fnmatch
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+GB = 1024**3
+SIZE_BUDGET_S = 3.0  # a size walk stops after this; never walk the disk on a timer (addendum point 3)
+SIZE_MAX_ENTRIES = 200_000
+
+
+@dataclass
+class Candidate:
+    path: str  # absolute path (folders) or the entry name (commands)
+    size_bytes: int
+    age_h: float
+    ident: tuple | None = None  # (st_dev, st_ino, st_mtime_ns) when found
+
+
+def home() -> Path:
+    return Path(os.path.expanduser("~"))
+
+
+def _tmp() -> Path:
+    return Path(tempfile.gettempdir())
+
+
+def _user() -> str:
+    try:
+        import getpass
+
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001
+        return "user"
+
+
+# (root, [(name pattern, minimum age in hours)]) - the same patterns the hand-made disk-clean.sh used, so that
+# script can go (R4.6, ORCH-3562 c7). Ages are of the folder and everything in its top two levels.
+def _folder_rules() -> dict[str, tuple[Path, list[tuple[str, float]]]]:
+    test = home() / ".orch-test"
+    return {
+        "test-homes": (
+            test,
+            [("orch-check-*", 4), ("e2e-*", 4), ("clickthrough-*", 24), ("pr[0-9]*", 24), ("pytest-*", 24)],
+        ),
+        "pytest-temp": (_tmp() / f"pytest-of-{_user()}", [("pytest-*", 0.5)]),
+        "vm-run-logs": (test / "winvm-runs", [("20[0-9][0-9]*", 72)]),
+    }
+
+
+COMMANDS = {
+    "uv-cache": "Prunes the uv download cache (uv cache prune): unused packages go, nothing in use.",
+    "npm-cache": "Checks and tidies the npm cache (npm cache verify): broken and unused entries go.",
+    "simulators-unavailable": "Removes Simulator devices whose system is no longer installed (simctl).",
+}
+MEASURE_ONLY = {
+    "orch-folders": "orch's own folder in this workspace (.orch): tickets, files, logs.",
+    "helper-worktrees": "Copies of the project orch made for helpers.",
+}
+FOLDERS = {
+    "test-homes": "Test folders of finished runs (~/.orch-test).",
+    "pytest-temp": "Old test temp folders (pytest).",
+    "vm-run-logs": "Windows test run folders older than 3 days.",
+}
+ENTRIES = {**FOLDERS, **COMMANDS}  # what clean may take
+ALL = {**ENTRIES, **MEASURE_ONLY}
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def _size(path: Path, budget: float = SIZE_BUDGET_S) -> int:
+    """Bytes in a folder, a capped walk that never follows links; stops at the budget (a lower bound then)."""
+    end = time.monotonic() + budget
+    total, seen = 0, 0
+    stack = [str(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for e in it:
+                    seen += 1
+                    if seen > SIZE_MAX_ENTRIES or time.monotonic() > end:
+                        return total
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        elif e.is_file(follow_symlinks=False):
+                            total += e.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def _is_link(p: Path) -> bool:
+    from .runfiles import is_link
+
+    return is_link(p)
+
+
+def _newest_mtime(path: Path, depth: int = 2) -> float:
+    newest = 0.0
+    stack = [(path, 0)]
+    while stack:
+        d, lvl = stack.pop()
+        try:
+            st = d.lstat()
+        except OSError:
+            continue
+        newest = max(newest, st.st_mtime)
+        if lvl < depth and d.is_dir() and not d.is_symlink():
+            with contextlib.suppress(OSError):
+                stack.extend((c, lvl + 1) for c in d.iterdir())
+    return newest
+
+
+def _ident(p: Path) -> tuple | None:
+    try:
+        st = p.lstat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_mtime_ns)
+
+
+def _own(p: Path) -> bool:
+    try:
+        return not hasattr(os, "getuid") or p.lstat().st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def _in_use(path: Path, cwds: list[str] | None) -> bool:
+    if cwds is None:
+        return False  # cwd list unknown (Windows): age and pattern still hold; Windows refuses open folders
+    p = os.path.normcase(os.path.normpath(str(path)))
+    for c in cwds:
+        c = os.path.normcase(os.path.normpath(c))
+        if c == p or c.startswith(p.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def process_dirs() -> list[str] | None:
+    try:
+        from orch.doctorpass import process_dirs as core_dirs
+    except ImportError:
+        return None
+    return core_dirs()
+
+
+# ---------------------------------------------------------------- find
+
+
+def find(entry: str, root: Path | None = None, now: float | None = None, cwds: list[str] | None = None) -> list:
+    """The candidates of one entry that may go now (folders), or [one candidate] when a command entry has
+    something to do. Read-only."""
+    now = time.time() if now is None else now
+    if entry in FOLDERS:
+        base, pats = _folder_rules()[entry]
+        if not base.is_dir() or _is_link(base):
+            return []
+        out = []
+        try:
+            kids = sorted(base.iterdir())
+        except OSError:
+            return []
+        for c in kids:
+            age_need = next((a for pat, a in pats if fnmatch.fnmatchcase(c.name, pat)), None)
+            if age_need is None or _is_link(c) or not c.is_dir() or not _own(c):
+                continue
+            age_h = (now - _newest_mtime(c)) / 3600
+            if age_h < age_need or _in_use(c, cwds):
+                continue
+            out.append(Candidate(str(c), _size(c, 0.5), round(age_h, 1), _ident(c)))
+        return out
+    if entry in COMMANDS:
+        size = measure(entry, root)["size_gb"]
+        return [Candidate(entry, int((size or 0) * GB), 0.0)] if _tool(entry) else []
+    return []
+
+
+def _cache_dirs(entry: str) -> list[Path]:
+    h = home()
+    if entry == "uv-cache":
+        out = [h / ".cache" / "uv"]
+        if sys.platform == "darwin":
+            out.append(h / "Library" / "Caches" / "uv")
+        if os.name == "nt":
+            out.append(Path(os.environ.get("LOCALAPPDATA", h / "AppData" / "Local")) / "uv" / "cache")
+        return out
+    if entry == "npm-cache":
+        return [h / ".npm" / "_cacache"] if os.name != "nt" else [
+            Path(os.environ.get("LOCALAPPDATA", h / "AppData" / "Local")) / "npm-cache" / "_cacache"]  # fmt: skip
+    if entry == "simulators-unavailable":
+        return [h / "Library" / "Developer" / "CoreSimulator" / "Devices"]
+    return []
+
+
+def measure(entry: str, root: Path | None = None) -> dict:
+    """{size_gb, count, can_go_gb} of one entry (time-capped)."""
+    if entry in FOLDERS:
+        base, _ = _folder_rules()[entry]
+        cands = find(entry, root, cwds=None)
+        size = _size(base) if base.is_dir() and not _is_link(base) else 0
+        return {
+            "size_gb": round(size / GB, 2),
+            "count": len(cands),
+            "can_go_gb": round(sum(c.size_bytes for c in cands) / GB, 2),
+        }
+    if entry == "orch-folders" and root is not None:
+        size = _size(Path(root) / ".orch")
+        return {"size_gb": round(size / GB, 2), "count": 0, "can_go_gb": 0.0}
+    if entry == "helper-worktrees" and root is not None:
+        try:
+            from orch import worktrees
+
+            u = worktrees.usage(Path(root), seconds=SIZE_BUDGET_S)
+        except Exception:  # noqa: BLE001 - no copies here
+            u = {"bytes": 0, "copies": 0}
+        return {"size_gb": round(u.get("bytes", 0) / GB, 2), "count": u.get("copies", 0), "can_go_gb": 0.0}
+    if entry in COMMANDS:
+        size = sum(_size(d) for d in _cache_dirs(entry) if d.is_dir() and not _is_link(d))
+        count = 1 if size and _tool(entry) else 0
+        if entry == "simulators-unavailable":
+            count = len(_unavailable_sims())
+            size = 0
+        return {"size_gb": round(size / GB, 2), "count": count, "can_go_gb": round(size / GB, 2)}
+    return {"size_gb": 0.0, "count": 0, "can_go_gb": 0.0}
+
+
+def _tool(entry: str) -> str | None:
+    name = {"uv-cache": "uv", "npm-cache": "npm", "simulators-unavailable": "xcrun"}.get(entry)
+    if not name:
+        return None
+    if name == "xcrun" and sys.platform != "darwin":
+        return None
+    extra = os.pathsep.join(["/opt/homebrew/bin", "/usr/local/bin", str(home() / ".local" / "bin")])
+    return shutil.which(name) or shutil.which(name, path=extra)
+
+
+_cmd_run = subprocess.run  # tests patch this name
+
+
+def _unavailable_sims() -> list[str]:
+    exe = _tool("simulators-unavailable")
+    if not exe:
+        return []
+    try:
+        r = _cmd_run([exe, "simctl", "list", "devices", "unavailable"], capture_output=True, text=True,
+                     timeout=30, stdin=subprocess.DEVNULL, check=False)  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [ln.strip() for ln in r.stdout.splitlines() if "(unavailable" in ln]
+
+
+# ---------------------------------------------------------------- clean
+
+
+def _make_writable(func, path, _exc):
+    """rmtree's error hook: pytest's garbage-* folders are read-only; make the parent writable and retry once."""
+    with contextlib.suppress(OSError):
+        os.chmod(os.path.dirname(path), 0o700)
+        if not os.path.islink(path):
+            os.chmod(path, 0o700)
+        func(path)
+
+
+def _rmtree(p: Path) -> bool:
+    try:
+        from orch.worktrees import rmtree_nofollow
+
+        if rmtree_nofollow(p):
+            return True
+    except Exception:  # noqa: BLE001 - fall back to the plain walk below (also never follows links)
+        pass
+    if _is_link(p) or not p.is_dir():
+        return False
+    shutil.rmtree(p, onerror=_make_writable)  # noqa: PTH  (onerror: 3.11 support)
+    return not p.exists()
+
+
+def clean(entry: str, cands: list[Candidate], root: Path | None = None) -> list[dict]:
+    """Remove exactly these candidates (checked again now) or run the entry's fixed prune command.
+    [{path, ok, freed_gb, why?}]. Never raises."""
+    out: list[dict] = []
+    if entry in FOLDERS:
+        base, pats = _folder_rules()[entry]
+        cwds = process_dirs()
+        for c in cands:
+            p = Path(c.path)
+            why = None
+            if p.parent != base or _is_link(base) or _is_link(p):
+                why = "not a plain folder in its place"
+            elif not any(fnmatch.fnmatchcase(p.name, pat) for pat, _ in pats):
+                why = "not a known throwaway name"
+            elif c.ident is not None and _ident(p) != c.ident:
+                why = "changed since it was found"
+            elif not _own(p):
+                why = "not this user's"
+            elif _in_use(p, cwds):
+                why = "in use by a running program"
+            if why:
+                out.append({"path": c.path, "ok": False, "freed_gb": 0.0, "why": why})
+                continue
+            try:
+                ok = _rmtree(p)
+            except OSError as e:
+                ok, why = False, type(e).__name__
+            out.append({"path": c.path, "ok": ok, "freed_gb": round(c.size_bytes / GB, 2) if ok else 0.0,
+                        **({"why": why or "could not remove all of it"} if not ok else {})})  # fmt: skip
+        return out
+    if entry in COMMANDS:
+        exe = _tool(entry)
+        if not exe:
+            return [{"path": entry, "ok": False, "freed_gb": 0.0, "why": "the tool is not installed"}]
+        before = measure(entry, root)["size_gb"]
+        argv = {
+            "uv-cache": [[exe, "cache", "prune"]],
+            "npm-cache": [[exe, "cache", "verify"]],
+            "simulators-unavailable": [[exe, "simctl", "delete", "unavailable"]],
+        }[entry]
+        if entry == "uv-cache":  # both uv caches (the default one and ~/.cache/uv), like disk-clean.sh
+            argv = [argv[0]] + [[exe, "cache", "prune", "--cache-dir", str(d)] for d in _cache_dirs(entry)
+                                if d.is_dir() and not _is_link(d)]  # fmt: skip
+        ok = True
+        for a in argv:
+            try:
+                r = _cmd_run(a, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL,
+                             check=False)  # fmt: skip
+                ok = ok and r.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                ok = False
+        after = measure(entry, root)["size_gb"]
+        return [{"path": entry, "ok": ok, "freed_gb": round(max(0.0, before - after), 2)}]
+    return [{"path": entry, "ok": False, "freed_gb": 0.0, "why": "Monitor does not clean this"}]
