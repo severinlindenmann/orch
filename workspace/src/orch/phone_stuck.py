@@ -32,6 +32,8 @@ def _line(text: str, n: int) -> str:
 
 def text(row: dict, key: str) -> str:
     """ "ORCH-12 is stuck. The helper has waited 5 min for your OK on its screen." """
+    if row.get("kind") == "reviewer:unsure":  # ORCH-3457: not stuck, it waits for the person's check
+        return _line(f"{key} waits for your check. {row.get('text') or ''}", TEXT_MAX)
     return _line(f"{key} is stuck. {row.get('text') or ''}", TEXT_MAX)
 
 

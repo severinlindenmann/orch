@@ -92,7 +92,7 @@ const BUSY = () => {
     core('helper:permission', 't3', 'The helper waits for your OK on its screen.'),
     core('helper:unmerged', 't4', 'The pull request passed its checks but is still open.', {pull:{url:'https://github.com/acme/shop/pull/131', head:'a'.repeat(40)}}),
     core('helper:idle', 't5', 'The helper has been idle for 25 minutes with open tasks.'),
-    core('reviewer:unsure', 't6', 'The Reviewer was not sure about this result.'),
+    core('reviewer:unsure', 't6', 'Too big for a small fix. Look at the result: Close it if it is right, or press Keep working.'),
     {id:'services:failing-web', source:'services', kind:'services:failing', ticket:null, since:at, title:'Shop preview', tone:'bad',
       text:'Shop preview keeps stopping. It is needed for: PIL-3.', actions:[{label:'Restart', verb:'restart', target:'web'}]}];
   const counts = {needs_you:{stopped:4, queue:['x1', 'x2'], items:[{ticket:'t1', question:'q1'}, {ticket:'t2', question:'q1'}, {ticket:'r1'}, {ticket:'r2'}, {ticket:'r3'},
@@ -115,7 +115,7 @@ test('O-01 D: Home lists blocked work first, one line and one action each; quest
   assert.match(text(key(page, 'start-failed-t7')), /could not start: .*PIL-7 ?Translate the flyer/);
   assert.match(text(key(page, 'need-services:failing-web')), /Shop preview keeps stopping\. It is needed for: PIL-3\./, 'W-054 A: a failing service that work depends on is said on Home, with Restart');
   // review stuff is never a row or a card on Home: not a question, not its answers, not a result, not the Reviewer's doubt
-  assert.doesNotMatch(all, /Which colour|Blue|Green|Result r1|Reviewer was not sure|Landing page/);
+  assert.doesNotMatch(all, /Which colour|Blue|Green|Result r1|Too big for a small fix|Landing page/);
   assert.ok(!nodes(page).some(n => /answer-option|question-title/.test(n.attrs?.className || '')));
   const line = key(page, 'review-line');
   assert.equal(text(line), '2 questions, 3 results and 1 more wait in ReviewOpen Review');

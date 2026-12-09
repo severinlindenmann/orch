@@ -109,7 +109,7 @@ test('changesAsked: Ready with an open change_request task only', () => {
 const stuckRow = (kind, text, tone = 'needs-you') => ({id:'core:' + kind.split(':')[1] + ':' + TID, source:'core', kind, ticket:TID, title:'Invoice export', tone, since:'2026-11-16T10:00:00Z', text});
 const PERMISSION = stuckRow('helper:permission', 'The helper has waited 5 min for your OK on its screen.');
 const FAILING = stuckRow('helper:failing', 'The check failed 2 times in a row on the step "Export works".', 'bad');
-const UNSURE = stuckRow('reviewer:unsure', 'The Reviewer was not sure and left it for you: no pull request to check.');
+const UNSURE = stuckRow('reviewer:unsure', 'No pull request to check, so you look at it yourself. Look at the result: Close it if it is right, or press Keep working.');
 
 
 test('stuck rows never merge with a question of the same ticket', () => {
