@@ -817,7 +817,9 @@ def _message(
     """Save the exact bytes first, then post. When the relay can't be reached the file stays in
     .orch/outbox/ and the result carries sent=False: the next orch relay command sends the same bytes."""
     msg = _build_message(root, to, type_, body, ticket, reply_to, mid, created_at)
-    _scan_to(root, body, to)  # before the outbox: a secret is never even kept on disk for a retry
+    scan_outgoing(
+        root, _for_scan(root, body, to)
+    )  # before the outbox: a secret is never even kept on disk for a retry
     scan_outgoing(root, {k: v for k, v in msg.items() if k != "body"})  # envelope fields too (#915)
     if _DRY_RUN.get():
         return {**msg, "dry_run": True}
@@ -825,7 +827,7 @@ def _message(
 
     out = onesend.wire(root, msg)  # §12.8: for the person's devices, once as orch.msg/2 to `person`
     if out is not msg:
-        _scan_to(root, out, to)
+        scan_outgoing(root, _for_scan(root, out, to))
         sealed = onesend.signed(root, out)
     else:
         sealed = msgtrust.seal_outgoing(root, msg)  # every message carries its envelope (ORCH-1202)
@@ -1084,7 +1086,7 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     p.unlink(missing_ok=True)
                     continue
                 # every field, as decoded (escapes, signed bytes)
-                _scan_to(root, _scan_view(msg), msg.get("to"))
+                scan_outgoing(root, _for_scan(root, _scan_view(msg), msg.get("to")))
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
@@ -1236,7 +1238,9 @@ def send_text(
     except Refused:
         scan_outgoing(root, {"text": text})  # a secret is named first, as before
         raise
-    _scan_to(root, {"text": text}, to)  # also for the paths that only record locally first (proposal)
+    scan_outgoing(
+        root, _for_scan(root, {"text": text}, to)
+    )  # also for the paths that only record locally first (proposal)
     # ORCH-3539 (A1): the person's own phones get every link this workspace shared or published whole
     if not _DRY_RUN.get() and own_phone(root, to):
         body["text"] = phone_view.whole_links(root, text)
@@ -1389,14 +1393,15 @@ def own_phone(root: Path, to) -> bool:
     return to == onesend.PERSON and onesend.serves(root)
 
 
-def _scan_to(root: Path, body, to) -> None:
-    """The outgoing scan (R5.2). To the own phones only (A1), the view token of an app this workspace
-    published may stay inside a link to exactly that app; every other secret is refused as always."""
+def _for_scan(root: Path, body, to):
+    """What the outgoing scan (R5.2) reads. To the own phones only (A1), the view token of an app this
+    workspace published is left out where it sits inside a link to exactly that app; every other secret is
+    refused as always."""
     if own_phone(root, to):
         from orch import phone_view
 
-        body = phone_view.mask_own_links(root, body)
-    scan_outgoing(root, body)
+        return phone_view.mask_own_links(root, body)
+    return body
 
 
 def cut_links(root: Path, msg: dict) -> dict:
