@@ -27,6 +27,7 @@ from orch import (
     keystore,
     net,
     people,
+    personid,
     review,
     runs,
     secretscan,
@@ -1954,7 +1955,7 @@ def _apply_proposal_answer(root: Path, msg: dict, asked: dict) -> tuple[str, str
     ans = clean_untrusted(str(msg.get("body", {}).get("answer")), 2000).strip().casefold()
     if ans not in PROPOSAL_OPTIONS:
         return "ignored: not an answer to a ticket proposal", None
-    name = re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64]
+    name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
     by, via = people.phone_actor(frm) or f"human:{name or frm}", "phone"
     mid = str(msg.get("reply_to"))
     title = str(asked.get("title") or "a proposal")
@@ -2247,7 +2248,7 @@ def _send_closed(root: Path, qmid: str, tid: str, reason: str | None, at: float 
 def _phone_by(phone: dict, frm: str) -> str:
     if actor := people.phone_actor(frm):  # the people list is on: the phone's person, never its name
         return actor
-    name = re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64]
+    name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
     return f"human:{name or frm}"
 
 
@@ -2509,7 +2510,7 @@ def _apply_review_answer(root: Path, msg: dict, asked: dict, final: bool = False
     ans = clean_untrusted(str(msg.get("body", {}).get("answer")), 2000).strip()
     if not ans:
         return "ignored: an empty review answer", None
-    name = re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64]
+    name = personid.not_an_id(re.sub(r"[^A-Za-z0-9_.@ -]", "_", str(phone.get("name") or "")).strip()[:64])
     by, via = people.phone_actor(frm) or f"human:{name or frm}", "phone"
     if ans.casefold() == "changes":  # the option word alone says nothing to change
         with contextlib.suppress(Refused):
@@ -2624,7 +2625,7 @@ def _answer_by(msg: dict, asked: dict | None = None, root: Path | None = None) -
         # a signed phone answer names the phone by its id (relay-api.md /v1/phone/answer): show its name
         name = (_paired_phone(root, frm) or {}).get("name")
         name = " ".join(clean_untrusted(name, 100).split()) if isinstance(name, str) else ""
-        if name:
+        if personid.not_an_id(name):
             by = f"human:{name[:64]}"
     if not (isinstance(by, str) and by.startswith(ok_prefix)) or (
         asked is not None and asked.get("group") and not frm.startswith("ph_")
