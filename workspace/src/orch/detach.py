@@ -102,7 +102,10 @@ def _launchd(argv: list[str], cwd: Path, env: dict[str, str], timeout: float) ->
             "RunAtLoad": True,
             "KeepAlive": False,
             "AbandonProcessGroup": True,  # what the start leaves running is not ended with the job
-            "ProcessType": "Background",
+            # ORCH-3569: what this starts is what a person waits on (the dashboard, a helper's page). "Background"
+            # put it in macOS's background band: every file read and write was throttled behind other disk work
+            # (0.5 s per dashboard request, a Review click 10 minutes on a busy computer). Its children inherit it.
+            "ProcessType": "Interactive",
         }
         fd = os.open(plist, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:

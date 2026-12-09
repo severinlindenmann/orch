@@ -137,3 +137,94 @@ def test_the_compressed_copy_is_made_once_per_content(server, monkeypatch):
 )
 def test_accept_encoding(header, ok):
     assert srv_mod._accepts_gzip(header) is ok
+
+
+# ORCH-3569: over a proxy every "still this?" (304) cost 0.5-1 s, ~100 files six at a time: 15 s before any data.
+def _linked(html: bytes) -> list[str]:
+    import re
+
+    return re.findall(r'(?:src|href)="([^"#][^"]*)"', html.decode())
+
+
+@pytest.mark.parametrize("page", ["index.html", "signin.html"])
+def test_the_page_links_every_own_file_with_its_content_version(page):
+    links = _linked(srv_mod.versioned_page(web_file(page)))
+    assert len(links) > 10
+    for link in links:
+        name, _, v = link.partition("?v=")
+        raw = srv_mod.page_asset(name)
+        assert v == srv_mod.content_tag(raw)[: srv_mod.VERSION_LEN], link
+
+
+def test_a_file_asked_for_with_its_version_is_kept_for_good_and_others_are_checked(server):
+    code, html, h, _ = _get(server, "/")
+    assert code == 200 and h["cache-control"] == "no-store"  # the page itself: never kept, always the newest set
+    links = [x for x in _linked(html) if "?v=" in x]
+    assert {x.split("?")[0] for x in links} >= {"app.js", "kit/components.js", "pages/review.js", "style.css"}
+    for link in links:
+        code, body, h, _ = _get(server, "/" + link, {"Accept-Encoding": "gzip"})
+        assert code == 200 and h["cache-control"] == srv_mod.IMMUTABLE, link
+        assert "immutable" in srv_mod.IMMUTABLE and "max-age=31536000" in srv_mod.IMMUTABLE
+    # an old version (a page from before an update) or none: checked by content hash, as before (ORCH-1664)
+    for ask in ("/app.js?v=0000000000000000", "/app.js", "/app.js?x=1"):
+        code, _, h, _ = _get(server, ask)
+        assert code == 200 and h["cache-control"] == STATIC_CACHE, ask
+
+
+def test_a_changed_file_gets_a_new_address_in_the_page(server, monkeypatch):
+    _, before, _, _ = _get(server, "/")
+    real = srv_mod.web_file
+    monkeypatch.setattr(srv_mod, "web_file", lambda n: real(n) + b"\n// new\n" if n == "app.js" else real(n))
+    _, after, _, _ = _get(server, "/")
+    old = next(x for x in _linked(before) if x.startswith("app.js?v="))
+    new = next(x for x in _linked(after) if x.startswith("app.js?v="))
+    assert old != new
+    assert _get(server, "/" + old)[2]["cache-control"] == STATIC_CACHE  # the old address is no longer kept for good
+    assert _get(server, "/" + new)[2]["cache-control"] == srv_mod.IMMUTABLE
+
+
+def test_the_page_files_write_no_debug_line_each(server, monkeypatch):
+    seen = []
+
+    class Diag:
+        def new_trace(self, *_a):
+            pass
+
+        def traceparent(self):
+            return None
+
+        def bind(self, *_a):
+            pass
+
+        def log(self, ev, lvl="debug", **kv):
+            seen.append((ev, kv.get("path")))
+
+    monkeypatch.setattr(srv_mod, "diag", Diag())
+    for path in ("/app.js", "/kit/components.js", "/style.css", "/logo.svg", "/pages/review.js"):
+        assert _get(server, path)[0] == 200
+    assert [s for s in seen if s[0] == "dashboard.request"] == []
+    _get(server, "/api/state")  # data is still logged
+    assert ("dashboard.request", "/api/state") in seen
+    _get(server, "/nope.js")  # and a page file that fails still logs its answer
+    assert any(ev == "dashboard.answer" and p == "/nope.js" for ev, p in seen)
+
+
+def test_the_server_leaves_the_macos_background_band(monkeypatch):
+    calls = []
+    monkeypatch.setattr(srv_mod.os, "setpriority", lambda *a: calls.append(a), raising=False)
+    monkeypatch.setattr(srv_mod.sys, "platform", "darwin")
+    assert srv_mod.leave_background() is True and calls == [(srv_mod.PRIO_DARWIN_PROCESS, 0, 0)]
+    monkeypatch.setattr(srv_mod.os, "setpriority", lambda *a: (_ for _ in ()).throw(OSError(1, "no")))
+    assert srv_mod.leave_background() is False  # never stops the start
+    calls.clear()
+    monkeypatch.setattr(srv_mod.sys, "platform", "linux")
+    assert srv_mod.leave_background() is False and calls == []
+
+
+def test_serve_leaves_the_background_band_before_it_listens():
+    import inspect
+
+    from orch_dashboard import cli
+
+    src = inspect.getsource(cli)
+    assert src.index("leave_background()") < src.index("srv = make_server(")

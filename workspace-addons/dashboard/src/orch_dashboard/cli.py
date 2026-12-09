@@ -14,7 +14,7 @@ from pathlib import Path
 from . import remote, service
 from .actions import SELF
 from .data import find_workspace
-from .server import DEFAULT_PORT, make_server, warm
+from .server import DEFAULT_PORT, leave_background, make_server, warm
 from .snapshot import publish_snapshot, write_snapshot
 
 
@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         if cur:  # a person typed `orch dashboard` while the background one runs: its link, no traceback
             print(f"The dashboard already runs for {root.name}: {service.url(cur['port'])}")
             return 0
+    leave_background()  # ORCH-3569: never served from macOS's throttled background band
     listen, why = _listen(root)
     try:
         try:
