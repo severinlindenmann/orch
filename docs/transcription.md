@@ -72,10 +72,10 @@ per-minute limit (default 30) and at most 4 open jobs. All stored recordings tog
 
 ## Memory when idle
 
-After 5 minutes with no call and no waiting or running job the service drops the speech model and is back to about
-20 MB; the next call or job loads it again and waits in the same line (about 2 s when the file is in the disk cache,
-about 10 s from a cold disk, measured with the 1.1 GB Swiss German model). `GET /v1/health` says `model_loaded`
-and never loads it. `ORCH_TRANSCRIPTION_IDLE_MINUTES` changes the time; `0` keeps the model loaded. The service
+After 5 minutes with no call and no waiting or running job the service drops the speech and voice detection models
+and is back to about 20 MB (about 110 MB with Metal, see below); the next call or job loads them again and waits in
+the same line (about 2 s when the file is in the disk cache, about 10 s from a cold disk, measured with the 1.1 GB
+Swiss German model). `GET /v1/health` says `model_loaded` and never loads it. `ORCH_TRANSCRIPTION_IDLE_MINUTES` changes the time; `0` keeps the model loaded. The service
 loads the model once at start, so a broken model file shows at once.
 
 ## Tests
@@ -99,11 +99,8 @@ context, but none of those frees destroys the process-wide device. The wrapper's
 call `whisper_free`. Thus model unload is not a promise to unload Metal or return every allocator page to
 the OS. This establishes retained resources, not their measured share of the 110 MB.
 
-There is also a source/deployment mismatch to retain in any follow-up: this branch's service is still 0.1.0
-with eager loading. [PR #3759](https://github.com/severinlindenmann/orch/pull/3759), whose head contains the
-0.2.0 `OnDemand` unload code, was closed unmerged as superseded by
-[PR #3761](https://github.com/severinlindenmann/orch/pull/3761); #3761 actually changed only Companion tests.
-Its merge did not bring the unload implementation into develop.
+The unload code first shipped as a branch build (0.2.0, [PR #3759](https://github.com/severinlindenmann/orch/pull/3759),
+closed unmerged). Since 0.3.0 (ORCH-3533) it is in develop together with the voice detection fix (ORCH-3485).
 
 The time-boxed investigation makes no runtime change: manually freeing a dependency's static device would
 leave its cached pointers invalid, and restarting the production process or changing process architecture
