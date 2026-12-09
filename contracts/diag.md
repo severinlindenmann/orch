@@ -62,7 +62,10 @@ the key values the hider guards).
   at the first write of a process and at most once a minute after.
 - Per source: at most 1200 events per minute per process and 60 MB per day; above that events are dropped.
 - A dropped event is counted, never an error for the caller. The next line that can be written is first a
-  `diag.dropped` event (`lvl` `warn`, `kv` = `count` and `n_<reason>`: `source_events source_bytes hider_off write no_folder invalid error`).
+  `diag.dropped` event (`lvl` `warn`, `kv` = `count` and `n_<reason>`: `source_events source_bytes hider_off write no_folder invalid error queue_full`).
+- A server (the dashboard) builds the event in the request and writes it in one writer thread (ORCH-3569): a request
+  never waits on a file. Its queue holds 2000 events; a full queue drops the event (`queue_full`). The queue is
+  written out when the server stops and when the process reads its own log.
   Each dropped event has one reason: an event over the day's 60 MB is `source_bytes`, never also `write`.
 
 ## Trace (W3C `traceparent`)

@@ -384,3 +384,74 @@ def test_span_under_min_ms_writes_nothing_but_an_error_always(proj):
     with pytest.raises(KeyError), diag.span("test.fastboom", root=proj, min_ms=60_000):
         raise KeyError("x")
     assert events(proj, "test.fast") == [] and events(proj, "test.fastboom")[0]["lvl"] == "error"
+
+
+# --- the queued writer (ORCH-3569): a server's request never waits on a file ---------------------------
+
+
+@pytest.fixture
+def writer():
+    diag.start_writer()
+    yield
+    diag.stop_writer()
+
+
+def test_queued_writer_writes_no_file_in_the_request_threads(proj, writer, monkeypatch):
+    import threading
+
+    seen = []
+    real = diag._append
+
+    def append(*a):
+        seen.append(threading.current_thread().name)
+        return real(*a)
+
+    monkeypatch.setattr(diag, "_append", append)
+    diag.bind(proj, "dashboard")
+
+    def request(i):
+        diag.log("dashboard.request", "debug", method="GET", path=f"/p{i}")
+
+    threads = [threading.Thread(target=request, args=(i,), name=f"req-{i}") for i in range(200)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    diag.flush()
+    assert seen and set(seen) == {"diag-writer"}  # 0 file writes in the 200 request threads
+    paths = sorted(e["kv"]["path"] for e in events(proj, "dashboard.request"))
+    assert paths == sorted(f"/p{i}" for i in range(200))
+
+
+def test_queued_writer_drops_and_counts_when_full(proj, monkeypatch):
+    import threading
+
+    gate = threading.Event()
+    real = diag._write
+    monkeypatch.setattr(diag, "_write", lambda *a: (gate.wait(5), real(*a)))
+    monkeypatch.setattr(diag, "QUEUE_MAX", 3)
+    diag.start_writer()
+    try:
+        for i in range(10):
+            diag.log("dashboard.request", "debug", root=proj, path=f"/p{i}")
+        assert diag.dropped_count("queue_full") >= 6
+        gate.set()
+        diag.flush()
+        diag.log("dashboard.request", "debug", root=proj, path="/after")
+        diag.flush()
+    finally:
+        gate.set()
+        diag.stop_writer()
+    dropped = events(proj, "diag.dropped")
+    assert dropped and dropped[-1]["kv"]["n_queue_full"] >= 6
+    assert events(proj, "dashboard.request")[-1]["kv"]["path"] == "/after"
+
+
+def test_stop_writer_writes_what_is_queued_and_writes_inline_after(proj):
+    diag.start_writer()
+    for i in range(50):
+        diag.log("dashboard.request", "debug", root=proj, path=f"/p{i}")
+    diag.stop_writer()
+    assert len(events(proj, "dashboard.request")) == 50
+    diag.log("dashboard.request", "debug", root=proj, path="/inline")
+    assert events(proj, "dashboard.request")[-1]["kv"]["path"] == "/inline"
