@@ -426,21 +426,21 @@ def test_queued_writer_writes_no_file_in_the_request_threads(proj, writer, monke
 def test_queued_writer_drops_and_counts_when_full(proj, monkeypatch):
     import threading
 
-    gate = threading.Event()
+    hold = threading.Event()
     real = diag._write
-    monkeypatch.setattr(diag, "_write", lambda *a: (gate.wait(5), real(*a)))
+    monkeypatch.setattr(diag, "_write", lambda *a: (hold.wait(5), real(*a)))
     monkeypatch.setattr(diag, "QUEUE_MAX", 3)
     diag.start_writer()
     try:
         for i in range(10):
             diag.log("dashboard.request", "debug", root=proj, path=f"/p{i}")
         assert diag.dropped_count("queue_full") >= 6
-        gate.set()
+        hold.set()
         diag.flush()
         diag.log("dashboard.request", "debug", root=proj, path="/after")
         diag.flush()
     finally:
-        gate.set()
+        hold.set()
         diag.stop_writer()
     dropped = events(proj, "diag.dropped")
     assert dropped and dropped[-1]["kv"]["n_queue_full"] >= 6
