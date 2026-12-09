@@ -2,7 +2,7 @@ import Foundation
 
 // Load on open (ORCH-3541, relay-api.md "Load on open"): the phone keeps a light row per ticket (title, status, last
 // line); when the person opens a ticket it asks the ticket's workspace for the full page (`POST /v1/phone/send` with
-// `ticket` and `load: true`, signed like every send). The workspace answers with the full ticket_view (every file it
+// `ticket` and `load: true`, with its envelope like every send). The workspace answers with the full ticket_view (every file it
 // may send, the others as On the computer only) to the person's devices; it folds in through the feed like any
 // snapshot (newest revision wins). Files download only when tapped (`AppModel.blob`).
 

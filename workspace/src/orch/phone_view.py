@@ -2154,9 +2154,9 @@ def view_for(root: Path, tid: str, full: bool = False) -> dict | None:
 
 
 def queue_load(root: Path, tid: str, phone: str, mid: str) -> str:
-    """Load on open (ORCH-3541): a phone asked for the full page of a ticket here. Kept for sync_loads, which
-    answers outside the relay lock (uploads take time). One entry per ticket and phone (the newest ask wins). Returns
-    the note for the inbox."""
+    """Load on open (ORCH-3541): a phone asked for the full page of a ticket here. Kept for sync_loads,
+    which answers outside the relay lock (uploads take time). One entry per ticket and phone (newest ask
+    wins). Returns the note for the inbox."""
     if not (re.fullmatch(r"t_[a-z0-9]{6,16}", tid) and re.fullmatch(r"ph_[a-z0-9]{10}", phone)):
         return "refused: not a load"
 
@@ -2218,8 +2218,8 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
 
 
 def _loadable(root: Path, state: dict, tid: str, phone: str) -> bool:
-    """A ticket this phone may get the page of: one this workspace already listed on it (sync_open, a result or
-    question to the phones) or that the phones follow, never the hidden General one."""
+    """A ticket this phone may get the page of: one this workspace already listed on it (sync_open, a
+    result or question to the phones) or that the phones follow, never the hidden General one."""
     from orch import relay
 
     listed = tid in set((state.get("synced") or {}).get(phone) or []) or tid in (state.get("tickets") or {})

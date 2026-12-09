@@ -46,7 +46,7 @@ def artifact(proj, tid, name, data: bytes):
 
 
 def png_with_text() -> bytes:
-    """A 2x1 PNG (another picture than CHART) with a tEXt chunk (what screenshot tools write): not clean as it is."""
+    """A 2x1 PNG (not CHART) with a tEXt chunk (what screenshot tools write): not clean as it is."""
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
