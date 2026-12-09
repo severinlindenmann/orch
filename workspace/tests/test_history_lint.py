@@ -22,6 +22,7 @@ ALLOW = {
     ("workspace/src/orch/workcheck.py", "last_event"): "timestamps only",
     ("workspace/src/orch/tickets.py", "quiet_since"): "timestamps only (Quiet since, G2)",
     ("workspace/src/orch/ticketindex.py", "_row"): "timestamps only (newest line time for Quiet since)",
+    ("workspace/src/orch/ticketindex.py", "done_at"): "time and text of the done line, no author (ORCH-3569)",
     ("workspace/src/orch/ticketindex.py", "_chat_count"): (
         "chat line count picks which tickets ticketchats reads; it counts the shown lines (ORCH-1621)"
     ),

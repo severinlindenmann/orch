@@ -589,6 +589,18 @@ def _ticket_text(text: str) -> str:
     return text
 
 
+def _no_secret_but_own_links(root: Path, body: dict) -> None:
+    """R5.2 for a ticket chat message, with one exception (owner, ORCH-3593): a link to an app THIS workspace
+    published may carry its view token (`?token=apv_…`), so the person can open the page from the chat. The
+    scan reads the message without exactly that token in exactly that link (phone_view.mask_own_links, as for
+    a send to the person's own phones); every other token, key or secret is still refused. The ticket file
+    keeps the link without its token (tickets.drop_link_keys) and the person's own dashboard shows it whole
+    (phone_view.whole_links)."""
+    from orch import phone_view
+
+    tickets.no_secret(root, phone_view.mask_own_links(root, body), "chat message")
+
+
 def ticket_hint(key: str) -> str:
     """orch's own line before a person's ticket chat message in the helper's input: where to answer."""
     return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
@@ -600,7 +612,7 @@ def say_ticket(root: Path, ref: str, text: str, by: str | None = None, by_name: 
     helper does; orch's hint line before it says where to answer. Nothing works on the ticket: it waits there
     and the next helper reads it first (the dashboard starts one, like Add to this ticket)."""
     text = _ticket_text(text)
-    tickets.no_secret(root, {"text": tickets.without_own_app_tokens(root, text)}, "chat message")
+    _no_secret_but_own_links(root, {"text": text})
     who = tickets.current_actor(by)
     if not who.startswith("human:") or tickets.agent_tool():
         raise Refused(
@@ -629,11 +641,7 @@ def reply_ticket(root: Path, ref: str, text: str, summary: str | None = None) ->
     workspace Chat): one chat line on the ticket by the helper."""
     text = _ticket_text(text)
     short = tickets.clean_summary(summary) or msgsummary.require(text, None, "chat answer")  # ORCH-2539
-    # ORCH-3593: this workspace's own app links stay whole in a ticket chat; every other secret still refuses
-    said = {"text": text, **({"summary": short} if short else {})}
-    tickets.no_secret(
-        root, {k: tickets.without_own_app_tokens(root, v) for k, v in said.items()}, "chat message"
-    )
+    _no_secret_but_own_links(root, {"text": text, **({"summary": short} if short else {})})
     t = _chat_ticket(root, ref)
     who = tickets.current_actor()
     mid = tickets.chat_line_id()

@@ -225,6 +225,26 @@ fn loaded_answers_at_once_while_a_load_runs() {
     assert!(!e.loaded());
 }
 
+/// A load slower than the idle time (a cold start from a slow disk) must not count as idle:
+/// right after it the model stays (Management saw it dropped at once after a 5-minute start-up load).
+#[test]
+fn a_slow_load_is_not_idle_time() {
+    let idle = Duration::from_millis(200);
+    let e = OnDemand::new(
+        "model.bin".into(),
+        |_| true,
+        Box::new(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            Ok(Arc::new(FakeEngine::default()) as Arc<dyn Engine>)
+        }),
+    );
+    e.engine().unwrap();
+    assert!(!e.unload_if_idle(idle), "dropped right after a slow load");
+    assert!(e.loaded());
+    std::thread::sleep(Duration::from_millis(250));
+    assert!(e.unload_if_idle(idle));
+}
+
 #[test]
 fn a_plain_engine_never_unloads() {
     let f = FakeEngine::default();

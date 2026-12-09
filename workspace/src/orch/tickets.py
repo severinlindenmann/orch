@@ -685,21 +685,6 @@ def _own_link_secrets(root: Path) -> list[str]:
     return sorted(out, key=lambda v: (-len(v), v))
 
 
-def without_own_app_tokens(root: Path, text: str) -> str:
-    """ORCH-3593: `text` with the view tokens of the app links THIS workspace made (`?token=apv_…`)
-    replaced by `…`: what the secret scan reads of a chat message. A helper may write its own app's
-    whole link in a chat; the message is saved instead of refused (the ticket keeps the link without
-    its token, _write), and the person's own dashboard shows the whole link again
-    (phone_view.with_own_link_keys). Every other secret, another workspace's app token too, still
-    refuses."""
-    path = net.secrets_dir(root) / "apps" / "view-tokens.json"
-    saved = net.read_json(path, {}) if text and path.is_file() else {}
-    own = saved.values() if isinstance(saved, dict) else ()
-    for value in sorted({v for v in own if isinstance(v, str) and len(v) >= 16}, key=len, reverse=True):
-        text = text.replace(value, LINK_SECRET_KEPT)
-    return text
-
-
 def _drop_in_text(text: str, own: tuple | list = ()) -> str:
     if "k" in text and ("#k=" in text or "%" in text):
         text = _LINK_KEY_RE.sub(LINK_KEY_KEPT, text)

@@ -815,7 +815,7 @@ def test_an_undo_never_leaves_a_status_of_none(proj, run, monkeypatch):
 
     tid = _new(run)
     phone_view.update_state(
-        proj, lambda st: st["tickets"].update({tid: {"to": "phones", "sig": "x", "at": 0}})
+        proj, lambda st: st["tickets"].update({tid: {"to": "phones", "sig": "x", "at": 0, "quiet": None}})
     )
     monkeypatch.setattr(relay, "send_text", lambda *a, **k: (_ for _ in ()).throw(Refused("away")))
     phone_view.sync(proj)

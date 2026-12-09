@@ -189,14 +189,30 @@ def test_refused_snapshot_never_blocks_the_text(proj, run, new_ticket, conn):
     assert texts(conn) == ["Done"] and not views(conn)
 
 
-def test_task_changes_go_quietly_debounced(proj, run, new_ticket, conn):
+def _chat_line(proj, tid, text="Any news?"):
+    """A new chat line on the ticket (what a helper's answer or the person's message writes)."""
+    mid = tickets.chat_line_id()
+    tickets.apply_op(
+        proj,
+        tid,
+        lambda tk: tickets.add_history(tk, "human:t", text, tickets.PERSON_VIA, chat=True, mid=mid),
+        by="human:t",
+    )
+
+
+def test_task_changes_alone_send_no_copy_a_chat_line_does_debounced(proj, run, new_ticket, conn):
+    """ORCH-3535 (B2): a change of steps sends no quiet full copy any more (the light update tells
+    status); a new chat line still does, at most once per DEBOUNCE seconds."""
     tid = new_ticket("Follow me")
     run("check", "add", tid, "one")
     run("relay", "send", "phones", "On it", "--ticket", tid, "--update", "ack")  # the phone follows it now
     st = phone_view.load_state(proj)["tickets"][tid]
     assert st["to"] == "phones"
     assert phone_view.sync(proj, now=st["at"] + 100) == [], "nothing changed"
+    n = len(conn.sent)
     run("check", "add", tid, "two")
+    assert phone_view.sync(proj, now=st["at"] + 100) == [] and len(conn.sent) == n, "steps alone: no copy"
+    _chat_line(proj, tid)
     assert phone_view.sync(proj, now=st["at"] + 1) == [], "too soon: waits for the next pull"
     assert phone_view.sync(proj, now=st["at"] + 100) == [tid]
     m = conn.sent[-1]
@@ -206,10 +222,21 @@ def test_task_changes_go_quietly_debounced(proj, run, new_ticket, conn):
     assert phone_view.sync(proj, now=st["at"] + 1000) == [] and len(conn.sent) == n, "sent once per change"
 
 
+def test_a_finished_ticket_still_sends_its_result(proj, run, new_ticket, conn):
+    """ORCH-3535: done, failed and asking still reach the phone; only the in-between copies stopped."""
+    tid = new_ticket("Finish me")
+    run("relay", "send", "phones", "On it", "--ticket", tid, "--update", "ack")
+    st = phone_view.load_state(proj)["tickets"][tid]
+    tickets.set_status(proj, tid, "review", "human:t")
+    assert phone_view.sync(proj, now=st["at"] + 100) == [tid]
+    assert conn.sent[-1]["body"]["update"]["kind"] == "result"
+
+
 def test_inbox_pull_runs_the_sync(proj, run, new_ticket, conn, monkeypatch):
     tid = new_ticket("Pulled")
     run("relay", "send", "phones", "On it", "--ticket", tid, "--update", "ack")
     run("check", "add", tid, "new task")
+    _chat_line(proj, tid)
     monkeypatch.setattr(phone_view, "DEBOUNCE", 0)
     run("relay", "inbox")
     assert conn.sent[-1]["body"]["text"] == "Tasks: 0 of 1 done"
@@ -1097,15 +1124,16 @@ def test_shared_link_reaches_one_phone_with_its_key_and_nobody_else(proj, run, n
     assert_valid(view)
     urls = {a["url"] for a in view["attachments"] if "url" in a}
     assert f"{PUB}/f/AbCdEf12#k={FILE_KEY}" in urls
-    assert f"{PUB}/a/board/" in urls  # an app token never leaves: the outgoing scan refuses it (R5.2)
+    # ORCH-3539 (A1): the own phone gets the app link of this workspace's app with its view token
+    assert f"{PUB}/a/board/?token={APP_TOKEN}" in urls
     assert "https://other.example/f/AbCdEf12" in urls  # another server never gets this workspace's key
-    shown = json.dumps({k: v for k, v in view.items() if k not in ("attachments", "refs")})
-    shown += json.dumps([{k: v for k, v in a.items() if k != "url"} for a in view["attachments"]])
-    assert FILE_KEY not in shown and APP_TOKEN not in shown  # the key is never in text the phone shows
+    leaked = [m for m in to_ws + broadcast if APP_TOKEN in json.dumps(m)]
+    assert not leaked, leaked  # nobody else gets the token
     assert FILE_KEY not in msg["body"]["text"]
-    # nothing of this workspace's shared files in the view: no copies
+    # nothing of this workspace's shared files or apps in the view: no copies (ORCH-3539: a history line
+    # that names a shared link counts too, it opens whole on the own phone, so a ticket without any)
+    tid = new_ticket("Plain")
     n = len(conn.sent)
-    assert run("ref", "rm", tid, "1")[0] == 0  # the shared file was the first reference
     run("relay", "send", "phones", "Nothing shared now.", "--ticket", tid, "--update", "result")
     assert not any(m.get("to") == PHONE and m["body"]["text"] == "Nothing shared now." for m in conn.sent[n:])
 

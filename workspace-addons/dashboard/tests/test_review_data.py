@@ -163,3 +163,33 @@ def test_a_kept_link_inside_ticket_text_opens_with_its_key_on_the_live_page(ws):
     assert f"Page: {full} ok" in str(live)
     assert EX_KEY not in str(load_state(ws))  # a snapshot never carries a key
     assert EX_KEY not in p.read_text()  # the ticket file never holds it
+
+
+# ORCH-3593 (owner): the same for a link to an app this workspace published: a chat line keeps `?token=…`, the
+# live page reads the whole link with its view token, so the page opens from the chat.
+APP_TOKEN = "apv_" + "Zq3" * 7 + "x"
+
+
+def test_a_kept_app_link_in_a_chat_line_opens_with_its_token_on_the_live_page(ws):
+    import json
+
+    from orch import net
+
+    from orch_dashboard.data import read_ticket
+
+    p = ws / ".orch" / "tickets" / "t_7k3f9q.json"
+    t = json.loads(p.read_text())
+    kept = f"{SEVERIN}/a/family-tree/?token=…"
+    t["history"].append(
+        {"at": "2026-11-04T09:00:00Z", "by": "agent:x", "chat_message": True, "id": "m_0123456789abcdef",
+         "text": f"The fill-in page: {kept}"}
+    )  # fmt: skip
+    p.write_text(json.dumps(t))
+    d = net.secrets_dir(ws)
+    net.write_json(d / "publish.json", {"url": SEVERIN, "workspace": "ws_x", "token": "pt_x"}, True)
+    net.write_json(d / "apps" / "view-tokens.json", {"family-tree": APP_TOKEN}, True)
+    full = f"{SEVERIN}/a/family-tree/?token={APP_TOKEN}"
+    page = read_ticket(ws, None, "t_7k3f9q")
+    assert f"The fill-in page: {full}" in [h.get("text") for h in page["history"]]
+    assert APP_TOKEN not in str(load_state(ws))  # a snapshot never carries a token
+    assert APP_TOKEN not in p.read_text()  # the ticket file never holds it

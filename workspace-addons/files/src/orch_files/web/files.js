@@ -29,6 +29,7 @@
   const plural = (n, one) => Number(n).toLocaleString('en-US') + ' ' + one + (n === 1 ? '' : 's');
   const STATUS = {working: ['Working', 'working'], review: ['In review', 'review'], done: ['Done', 'done']};
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const SHOW_STEP = 30;  // ticket parts a gallery shows at first and per Show more
   const PLACES = {recent: 'Recent', starred: 'Starred', new: 'New for you'};
   const TICKETS = {label: 'Open tickets', href: '/#tickets', target: '_top'};  // where helpers make files: the one next step of an empty page
   // Folds accents one character at a time, so the folded text keeps its length (marks land on the right letters)
@@ -51,7 +52,8 @@
   const S = {
     place: 'folder', path: '', q: '', view: 'list', sort: null, dir: 1, sel: null, rows: [], took: 0, found: 0,
     closed: new Set(['earlier']), status: {}, tree: [], kids: new Map(), counts: new Map(), groups: [], node: null,
-    sections: [], stars: new Set(), loaded: false, seq: 0
+    sections: [], stars: new Set(), loaded: false, seq: 0,
+    tfiles: new Map(), shown: SHOW_STEP  // a ticket's files, asked for when its part is shown (ORCH-3584)
   };
   const gallery = () => S.place === 'tickets' && !S.q.trim();
   const ticketOf = id => { for (const g of S.groups) { const t = g.tickets.find(x => x.id === id); if (t) return t; } return null; };
@@ -74,8 +76,18 @@
   const kids = path => S.kids.get(path) || [];
   async function loadAll() {
     const [st, tree, tk, stars] = await Promise.all([api('/api/status'), api('/api/tree').catch(() => ({folders: []})), api('/api/tickets').catch(() => ({groups: []})), api('/api/starred').catch(() => ({files: []}))]);
-    S.status = st; setTree(tree.folders || []); S.groups = tk.groups || []; S.stars = new Set((stars.files || []).map(f => f.path));
+    S.status = st; setTree(tree.folders || []); S.groups = tk.groups || []; S.tfiles = new Map(); S.stars = new Set((stars.files || []).map(f => f.path));
   }
+
+  // the files of the ticket parts shown: 50 tickets per ask, each ticket asked once per list read
+  async function ticketFiles(secs) {
+    const miss = secs.map(x => x.id).filter(id => !S.tfiles.has(id));
+    for (let i = 0; i < miss.length; i += 50) {
+      const res = await api('/api/ticket-files?ids=' + encodeURIComponent(miss.slice(i, i + 50).join(',')));
+      Object.entries(res.files || {}).forEach(([id, files]) => S.tfiles.set(id, files));
+    }
+  }
+  const filesOf = sec => S.tfiles.get(sec.id) || [];
 
   async function compute() {
     const seq = ++S.seq, t0 = performance.now(); let rows;
@@ -92,7 +104,11 @@
       rows = res.files.map(f => ({type: 'file', f}));
     } else if (S.place === 'tickets') {
       const n = nodeOf(S.node) || (S.groups[0] ? {g: S.groups[0]} : null);
-      S.node = n ? (n.tn ? 't:' + n.tn.id : n.g.id) : null; S.sections = n ? (n.tn ? [n.tn] : n.g.tickets) : []; rows = [];
+      const node = n ? (n.tn ? 't:' + n.tn.id : n.g.id) : null;
+      if (node !== S.node) S.shown = SHOW_STEP;
+      S.node = node; S.sections = n ? (n.tn ? [n.tn] : n.g.tickets) : []; rows = [];
+      await ticketFiles(S.sections.slice(0, S.shown));
+      if (seq !== S.seq) return false;
     } else {
       const res = await api('/api/folder?p=' + encodeURIComponent(S.path));
       if (seq !== S.seq) return false;
@@ -165,8 +181,8 @@
     const from = el('p', 'eyebrow', 'From tickets'); from.id = 'files-from'; host.append(from);
     if (!S.groups.length) host.append(el('p', 'meta files-treefoot', 'Files helpers make for your tickets show up here.'));
     S.groups.forEach(g => {
-      node({label: g.label, icon: kitIcon('ticket'), count: g.tickets.reduce((a, x) => a + x.files.length, 0), unit: 'file', current: browsing && S.place === 'tickets' && S.node === g.id, go: goNode(g.id), depth: 0, twist: g.id, has: true});
-      if (!S.closed.has(g.id)) g.tickets.forEach(tn => node({label: tn.title, key: tn.key, icon: svg(IC.folder), count: tn.files.length, unit: 'file', current: browsing && S.place === 'tickets' && S.node === 't:' + tn.id, go: goNode('t:' + tn.id), depth: 2}));
+      node({label: g.label, icon: kitIcon('ticket'), count: g.tickets.reduce((a, x) => a + x.count, 0), unit: 'file', current: browsing && S.place === 'tickets' && S.node === g.id, go: goNode(g.id), depth: 0, twist: g.id, has: true});
+      if (!S.closed.has(g.id)) g.tickets.forEach(tn => node({label: tn.title, key: tn.key, icon: svg(IC.folder), count: tn.count, unit: 'file', current: browsing && S.place === 'tickets' && S.node === 't:' + tn.id, go: goNode('t:' + tn.id), depth: 2}));
     });
     host.append(el('p', 'meta files-treefoot', plural(S.status.total || 0, 'file') + ' in this workspace'));
     host.scrollTop = keep;
@@ -177,7 +193,7 @@
   // ---- middle: where you are, the count, the head, the list, grid or gallery
   function drawWhere() {
     const c = $('#files-crumb'); c.replaceChildren();
-    const q = S.q.trim(), n = gallery() ? S.sections.reduce((a, x) => a + x.files.length, 0) : S.rows.filter(r => r.type === 'file').length;
+    const q = S.q.trim(), n = gallery() ? S.sections.reduce((a, x) => a + x.count, 0) : S.rows.filter(r => r.type === 'file').length;
     const trail = crumbs => crumbs.forEach(([label, go], i) => {
       if (i) { const sep = el('span', '', '›'); sep.setAttribute('aria-hidden', 'true'); c.append(sep); }
       if (i === crumbs.length - 1) { const s = el('span', '', label); s.setAttribute('aria-current', 'page'); c.append(s); }
@@ -307,15 +323,15 @@
     const one = !!cur.tn, top = el('div', 'files-galhead');
     if (!one) {
       const t = el('div', 'files-galtitle'), h = el('h2', '', cur.g.label);
-      t.append(kitIcon('ticket'), h, el('span', 'meta', plural(cur.g.tickets.length, 'ticket') + ' · ' + plural(cur.g.tickets.reduce((a, x) => a + x.files.length, 0), 'file')));
+      t.append(kitIcon('ticket'), h, el('span', 'meta', plural(cur.g.tickets.length, 'ticket') + ' · ' + plural(cur.g.tickets.reduce((a, x) => a + x.count, 0), 'file')));
       top.append(t);
     }
     top.append(el('p', 'meta files-galhow', cur.g.id === 'earlier' ? 'Tickets done more than 30 days ago, one folder each.' : 'One folder per ticket, sorted by where the ticket stands. Nothing is moved on your computer.'));
     host.append(top);
-    S.sections.forEach(sec => {
-      const units = [], stacks = new Map(), count = {};
-      sec.files.forEach(f => { count[f.title] = (count[f.title] || 0) + 1; });
-      sec.files.forEach(f => {
+    S.sections.slice(0, S.shown).forEach(sec => {
+      const units = [], stacks = new Map(), count = {}, files = filesOf(sec);
+      files.forEach(f => { count[f.title] = (count[f.title] || 0) + 1; });
+      files.forEach(f => {
         const v = versionOf(f.name);
         if (!v) { units.push({files: [f]}); return; }
         let u = stacks.get(v.key); if (!u) { u = {files: [], v: true}; stacks.set(v.key, u); units.push(u); }
@@ -325,7 +341,7 @@
       const h = el('h2', 'files-sectitle');
       if (one) h.textContent = sec.title; else { const b = btn('', sec.title); b.setAttribute('aria-label', 'Open the folder ' + sec.title); b.onclick = () => { S.node = 't:' + sec.id; draw(); $('#files-gallery').scrollTop = 0; }; h.append(b); }
       const link = el('a', 'btn ghost sm', 'Open ticket'); link.href = '/#ticket/' + encodeURIComponent(sec.id); link.target = '_blank'; link.rel = 'noopener';
-      const older = sec.files.length - units.length;
+      const older = files.length - units.length;
       head.append(svg(IC.folder), h, el('span', 'files-key', sec.key), el('span', 'badge ' + st[1], st[0]), el('span', 'meta', plural(units.length, 'file') + (older ? ' · ' + plural(older, 'older version') : '')), el('span', 'grow'), link);
       const grid = el('div', 'result-grid'), order = [];
       units.forEach(u => {
@@ -339,6 +355,12 @@
       });
       box.append(head, grid); host.append(box);
     });
+    const left = S.sections.length - S.shown;
+    if (left > 0) {
+      const more = btn('btn ghost', 'Show ' + plural(Math.min(left, SHOW_STEP), 'more ticket'));
+      more.onclick = async () => { S.shown += SHOW_STEP; more.disabled = true; await draw(); };
+      host.append(more);
+    }
   }
   async function openOverlay(order, index) {
     const items = await Promise.all(order.map(o => getPreview(o.f).then(got => itemFrom(o.f, got, o.name, o.f.name + ' · ' + o.f.word + ' · ' + sizeText(o.f.size) + ' · ' + when(o.f.changed) + ' · ' + whereWords(o.f)))));

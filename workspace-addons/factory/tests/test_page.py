@@ -1621,3 +1621,23 @@ def test_look_cards_on_a_tiny_dom():
     test = Path(__file__).with_name("look-cards-dom.test.mjs")
     out = subprocess.run(["node", "--test", str(test)], check=False, capture_output=True, text=True)
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_warm_builds_the_home_answer_once_as_the_page_starts(ws, monkeypatch):
+    """ORCH-3584: the first open finds a good answer, never the first build (the stale banner)."""
+    calls = []
+    monkeypatch.setattr(
+        server.pageapi, "home", lambda root: calls.append(root) or {"orders": [], "warm": True}
+    )
+    s = server.make_server(ws, budget=0.2)
+    server.serve_in_thread(s)
+    try:
+        server.warm(s, ws)
+        for _ in range(50):
+            if s.answers.last.get("home"):
+                break
+            time.sleep(0.02)
+        assert calls == [ws.resolve()] and s.answers.last["home"]["warm"] is True
+    finally:
+        s.shutdown()
+        s.server_close()

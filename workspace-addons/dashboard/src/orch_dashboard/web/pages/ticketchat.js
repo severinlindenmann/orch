@@ -357,9 +357,13 @@ async function tcSay(t, typed, files = []) {
   if (!said?.ok) return {ok:false, text:'Not sent. Check the connection and try again.'};
   const r = said.state?.send_result;
   if (r && r.state === 'none' && !r.delivered) {
+    // the line is saved: the box is free at once and the helper starts after it (ORCH-3531: it waited for the start)
     const starter = window.UI?.startStarter;
-    const started = starter ? await starter.start(id, [['run.start', {ticket:id}]]) : await act('run.start', {ticket:id});
-    window.orch.toast(started?.ok || started?.again || started?.queued ? 'Sent. A helper starts and reads it first.' : 'Saved in the chat. Start the helper to go on.', started?.ok || started?.again || started?.queued ? 'ok' : 'info');
+    const going = starter ? starter.start(id, [['run.start', {ticket:id}]]) : act('run.start', {ticket:id});
+    Promise.resolve(going).catch(() => null).then(started => {
+      const ok = started?.ok || started?.again || started?.queued;
+      window.orch.toast(ok ? 'Sent. A helper starts and reads it first.' : 'Saved in the chat. Start the helper to go on.', ok ? 'ok' : 'info');
+    });
   }
   return {ok:true, text:''};
 }
