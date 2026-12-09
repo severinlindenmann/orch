@@ -1573,7 +1573,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             name = path[len("/api/addon/") :]
             if not any(a["name"] == name and a["dashboard"] for a in load_addons(self.root, self.orch_bin)):
                 return self._send(404, b"not found", "text/plain")
-            return self._send(200, json.dumps(self.puller.pull(name)).encode(), "application/json")
+            page = (parse_qs(query).get("page") or ["1"])[0]  # ORCH-3614: one page of a long list
+            page = int(page) if page.isdigit() and len(page) <= 5 else 1
+            return self._send(200, json.dumps(self.puller.pull(name, page)).encode(), "application/json")
         # the style guide's own address; its files sit next to it under /styleguide/
         if path == "/styleguide":
             return self._send(302, b"", "text/plain", {"Location": "/styleguide/"})

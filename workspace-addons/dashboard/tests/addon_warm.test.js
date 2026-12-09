@@ -49,3 +49,20 @@ test('fb22: hovering a menu entry fetches that view when it is not there yet, an
   await c.warmAddonView('insights');
   assert.deepEqual(fetched, ['/api/addon/automation']);
 });
+
+test('ORCH-3614: the view of a list kept in pages is asked for page by page, and a page past the end follows the answer', async () => {
+  const {c, fetched} = context(LIST);
+  const answers = [];
+  c.fetch = async url => { fetched.push(url); return {ok: true, json: async () => answers.shift()}; };
+  const paged = at => ({state: 'ok', view: {blocks: [{type: 'list', title: 'Saved lessons', items: [], page: {at, of: 3, from: (at - 1) * 50}}]}});
+  answers.push(paged(1));
+  await c.loadAddon('automation');
+  assert.deepEqual(fetched, ['/api/addon/automation'], 'page 1 asks the plain way');
+  vm.runInContext('addonPageAt.automation = 9', c);
+  answers.push(paged(3));
+  await c.loadAddon('automation');
+  assert.equal(fetched[1], '/api/addon/automation?page=9');
+  answers.push(paged(3));
+  await c.loadAddon('automation');  // a refresh keeps the page that came back
+  assert.equal(fetched[2], '/api/addon/automation?page=3');
+});
