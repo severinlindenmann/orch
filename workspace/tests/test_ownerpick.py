@@ -233,10 +233,13 @@ def test_the_reviewer_leaves_a_ticket_with_a_draft_and_never_moves_it_to_done(pr
     tickets.set_status(proj, tid, "review", "human:tester")
     res = reviewer.run(proj)
     (row,) = [a for a in res["actions"] if a["ticket"] == tid]
-    assert row["verdict"] == "leave" and row["why"] == ownerpick.LEFT_WHY
+    # ORCH-3520: checked like other work; no picture of the built result after the pick: sent back once
+    assert row["verdict"] == "back" and "no picture of the built result" in row["why"]
+    tickets.set_status(proj, tid, "review", "human:tester")
+    (row,) = [a for a in reviewer.run(proj)["actions"] if a["ticket"] == tid]
+    assert row["verdict"] == "leave" and row["why"].startswith("sent back once already")
     t = tickets.load(proj, tid)
     assert t["status"] == "review"
-    assert t["history"][-1]["text"] == "Left for you by the Reviewer: " + ownerpick.LEFT_WHY
     with pytest.raises(Refused, match="This ticket carries a draft"):
         tickets.accept_for_owner(proj, tid, "looks fine")
 
@@ -258,6 +261,11 @@ def test_the_second_look_never_queues_or_accepts_a_ticket_with_a_draft(
     tid = _finished(proj, run, new_ticket)
     q = _draft(run, tid)
     _picked(proj, tid, q["id"])
+    (proj / "after.png").write_bytes(
+        PNG
+    )  # ORCH-3520: the built result after the pick: ready, left for the owner
+    assert run("check", "add", tid, "Show the result", "--by", "human:tester")[0] == 0
+    assert run("check", "done", tid, "c2", "--file", "after.png", "--by", "human:tester")[0] == 0
     tickets.set_status(proj, tid, "review", "human:tester")
     res = reviewer.run(proj)
     assert [a["verdict"] for a in res["actions"]] == ["leave"]
