@@ -380,8 +380,14 @@ def orch_disk(path: Path, all_disks: list[Disk]) -> Disk | None:
         u = shutil.disk_usage(path)
     except OSError:
         return None
-    return Disk(id="main", mount=str(Path(path).anchor or "/"), label="Main disk", external=False,
-                total_gb=u.total / GB, free_gb=u.free / GB)  # fmt: skip
+    return Disk(
+        id="main",
+        mount=str(Path(path).anchor or "/"),
+        label="Main disk",
+        external=False,
+        total_gb=u.total / GB,
+        free_gb=u.free / GB,
+    )
 
 
 # ---------------------------------------------------------------- processes

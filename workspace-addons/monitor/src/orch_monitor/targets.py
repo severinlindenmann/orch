@@ -52,8 +52,11 @@ def slope(points: list[tuple[float, float]]) -> tuple[float, float] | None:
 def days_to_full(history: list[dict], disk_id: str, free_now: float, now: float) -> float | None:
     """Days until the disk is full at the last 6 hours' pace; None unless it shrinks steadily (at least 12 points
     over an hour or more, r^2 >= 0.5). Otherwise the page shows only 'x GB free' (concept §10)."""
-    pts = [(r["t"], r["disks"][disk_id]) for r in history
-           if r.get("t", 0) >= now - TREND_WINDOW_S and isinstance((r.get("disks") or {}).get(disk_id), (int, float))]  # fmt: skip
+    pts = [
+        (r["t"], r["disks"][disk_id])
+        for r in history
+        if r.get("t", 0) >= now - TREND_WINDOW_S and isinstance((r.get("disks") or {}).get(disk_id), (int, float))
+    ]
     pts.append((now, free_now))
     if len(pts) < 12 or pts[-1][0] - pts[0][0] < 3600:
         return None
@@ -110,12 +113,19 @@ def program_members(rule: dict, ctx: Ctx) -> list[dict]:
             continue
         if only_ticket and (rec or {}).get("ticket") != only_ticket:
             continue
-        out.append({
-            "pid": p.pid, "start": started_at(p, ctx.now), "name": p.name,
-            "memory_gb": round(p.rss_mb / 1024, 2), "cpu": p.cpu, "age_s": p.age_s,
-            "ticket": (rec or {}).get("ticket"), "run": (rec or {}).get("run"),
-            "ended": (rec or {}).get("run_ended"),
-        })  # fmt: skip
+        out.append(
+            {
+                "pid": p.pid,
+                "start": started_at(p, ctx.now),
+                "name": p.name,
+                "memory_gb": round(p.rss_mb / 1024, 2),
+                "cpu": p.cpu,
+                "age_s": p.age_s,
+                "ticket": (rec or {}).get("ticket"),
+                "run": (rec or {}).get("run"),
+                "ended": (rec or {}).get("run_ended"),
+            }
+        )
     return out
 
 
@@ -137,8 +147,10 @@ def build(rule: dict, ctx: Ctx) -> list[dict]:
     if kind == "computer":
         return [{"key": "computer:this", "kind": kind, "label": "This computer", "values": computer_values(ctx)}]
     if kind == "disk":
-        return [{"key": f"disk:{d.id}", "kind": kind, "label": d.label, "values": disk_values(d, ctx)}
-                for d in _disks_for(w["disk"], ctx)]  # fmt: skip
+        return [
+            {"key": f"disk:{d.id}", "kind": kind, "label": d.label, "values": disk_values(d, ctx)}
+            for d in _disks_for(w["disk"], ctx)
+        ]
     if kind == "folders":
         m = ctx.folders.get(w["folders"])
         if m is None:
@@ -148,8 +160,9 @@ def build(rule: dict, ctx: Ctx) -> list[dict]:
         up = ctx.services.get(w["service"])
         if up is None:
             return []
-        return [{"key": f"service:{w['service']}", "kind": kind, "label": w["service"],
-                 "values": {"down": 0 if up else 1}}]  # fmt: skip
+        return [
+            {"key": f"service:{w['service']}", "kind": kind, "label": w["service"], "values": {"down": 0 if up else 1}}
+        ]
     members = program_members(rule, ctx)
     if rule["when"]["metric"] == "leftover":
         members = [m for m in members if m.get("ended") and ctx.now - m["ended"] >= LEFTOVER_AFTER_S]
@@ -157,12 +170,27 @@ def build(rule: dict, ctx: Ctx) -> list[dict]:
         groups: dict = {}
         for m in members:
             groups.setdefault(m["ticket"], []).append(m)
-        return [{"key": f"programs:{rule['id']}:{t}", "kind": kind, "label": w["programs"], "ticket": t,
-                 "values": program_values(ms, ctx.now) | ({"leftover": len(ms)}
-                                                           if rule["when"]["metric"] == "leftover" else {}),
-                 "members": ms} for t, ms in sorted(groups.items(), key=lambda x: str(x[0]))]  # fmt: skip
-    return [{"key": f"programs:{rule['id']}", "kind": kind, "label": w["programs"],
-             "values": program_values(members, ctx.now), "members": members}]  # fmt: skip
+        return [
+            {
+                "key": f"programs:{rule['id']}:{t}",
+                "kind": kind,
+                "label": w["programs"],
+                "ticket": t,
+                "values": program_values(ms, ctx.now)
+                | ({"leftover": len(ms)} if rule["when"]["metric"] == "leftover" else {}),
+                "members": ms,
+            }
+            for t, ms in sorted(groups.items(), key=lambda x: str(x[0]))
+        ]
+    return [
+        {
+            "key": f"programs:{rule['id']}",
+            "kind": kind,
+            "label": w["programs"],
+            "values": program_values(members, ctx.now),
+            "members": members,
+        }
+    ]
 
 
 def service_up(svc: dict, procs) -> bool:

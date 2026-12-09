@@ -102,8 +102,14 @@ def update(owned: dict, runs_now: list[dict], table: list[Proc], now: float | No
             key = f"{p.pid}:{st}"
             if any(abs(st - r["start"]) <= START_SLACK_S and r["pid"] == p.pid for r in out.values()):
                 continue
-            out[key] = {"pid": p.pid, "start": st, "ticket": run["ticket"], "run": run["run"], "name": p.name,
-                        "seen": now}  # fmt: skip
+            out[key] = {
+                "pid": p.pid,
+                "start": st,
+                "ticket": run["ticket"],
+                "run": run["run"],
+                "name": p.name,
+                "seen": now,
+            }
     return out
 
 

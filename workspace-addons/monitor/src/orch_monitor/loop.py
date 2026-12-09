@@ -67,9 +67,17 @@ def tick(root: Path, mem: Memory | None = None, now: float | None = None, smp: s
     folders = measure_folders(root, mem, now)
     services = {s["name"]: targets.service_up(s, smp.procs) for s in cfg["services"]}
     od = sample.orch_disk(root, smp.disks)
-    ctx = targets.Ctx(sample=smp, now=now, owned=st["owned"], helper_pids=helper_pids, helpers=len(runs_now),
-                      folders=folders, services=services, history=store.series(root, targets.TREND_WINDOW_S),
-                      orch_disk=od.id if od else None)  # fmt: skip
+    ctx = targets.Ctx(
+        sample=smp,
+        now=now,
+        owned=st["owned"],
+        helper_pids=helper_pids,
+        helpers=len(runs_now),
+        folders=folders,
+        services=services,
+        history=store.series(root, targets.TREND_WINDOW_S),
+        orch_disk=od.id if od else None,
+    )
 
     all_rules, bad = store.all_rules(root)
     episodes = st.setdefault("episodes", {})
@@ -122,4 +130,3 @@ def run_forever(root: Path, stop=None) -> None:
             traceback.print_exc()
         cfg, _ = config.read(root)
         time.sleep(max(1.0, cfg["every_s"] - (time.monotonic() - t0)))
-

@@ -13,8 +13,13 @@ CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "addons" / "monit
 
 
 def _rule(**kw):
-    r = {"id": "r_ab12cd34", "title": "Sims", "watch": {"programs": "Simulator"},
-         "when": {"metric": "count", "over": 2, "for": "10m"}, "then": {"do": "stop", "pick": "oldest", "keep": 2}}  # fmt: skip
+    r = {
+        "id": "r_ab12cd34",
+        "title": "Sims",
+        "watch": {"programs": "Simulator"},
+        "when": {"metric": "count", "over": 2, "for": "10m"},
+        "then": {"do": "stop", "pick": "oldest", "keep": 2},
+    }
     r.update(kw)
     return r
 
@@ -35,7 +40,10 @@ def test_builtin_defaults_follow_the_owner_answers():
     assert by["b-uv-cache"]["state"] == "trying" and by["b-npm-cache"]["state"] == "trying"
     # holds: memory pressure, load, disk reserve
     assert {i for i, r in by.items() if r["then"]["do"] == "hold_starts"} == {
-        "b-memory-busy", "b-load-busy", "b-disk-reserve"}  # fmt: skip
+        "b-memory-busy",
+        "b-load-busy",
+        "b-disk-reserve",
+    }
     # q3: no built-in stops programs by itself
     assert not [r for r in by.values() if r["then"]["do"] == "stop"]
 
@@ -55,8 +63,14 @@ def test_stop_and_clean_rules_start_as_a_try_run():
         ({"when": {"metric": "count", "over": 1, "for": "10 minutes"}}, "not a duration"),
         ({"then": {"do": "hold_starts"}, "made_by": "agent:claude"}, "can:"),
         ({"then": {"do": "explode"}}, "then.do"),
-        ({"watch": {"folders": "test-homes"}, "when": {"metric": "count", "over": 0},
-          "then": {"do": "clean", "entry": "/etc"}}, "never a path"),
+        (
+            {
+                "watch": {"folders": "test-homes"},
+                "when": {"metric": "count", "over": 0},
+                "then": {"do": "clean", "entry": "/etc"},
+            },
+            "never a path",
+        ),
         ({"limits": {"per_hour": 10}}, "at most 3 times an hour"),
         ({"watch": {"programs": "x", "started_by": "anyone"}}, "a person allows it wider"),
         ({"title": "<b>x</b>"}, "plain title"),
@@ -69,8 +83,12 @@ def test_bad_rules_are_refused_in_plain_words(change, words):
 
 
 def test_helper_rules_never_hold_starts():
-    r = _rule(watch={"computer": "this"}, when={"metric": "memory_pct", "over": 50}, then={"do": "hold_starts"},
-              made_by="agent:claude")  # fmt: skip
+    r = _rule(
+        watch={"computer": "this"},
+        when={"metric": "memory_pct", "over": 50},
+        then={"do": "hold_starts"},
+        made_by="agent:claude",
+    )
     with pytest.raises(RuleError, match="Only built-in rules hold"):
         rules.validate(r)
 
@@ -91,7 +109,12 @@ def test_cli_shorthand():
     assert rules.parse_watch("programs:Simulator|simctl") == {"programs": "Simulator|simctl"}
     assert rules.parse_watch("computer") == {"computer": "this"}
     assert rules.parse_when("count>2 for 10m") == {"metric": "count", "over": 2, "for": "10m"}
-    assert rules.parse_when("free_gb<20 for 5m clear 25") == {"metric": "free_gb", "under": 20, "for": "5m", "clear": 25}
+    assert rules.parse_when("free_gb<20 for 5m clear 25") == {
+        "metric": "free_gb",
+        "under": 20,
+        "for": "5m",
+        "clear": 25,
+    }
     assert rules.parse_when("memory_pct>90.5 for 5m rising")["trend"] == "rising"
     with pytest.raises(RuleError):
         rules.parse_when("count is big")
@@ -100,16 +123,27 @@ def test_cli_shorthand():
 
 
 def test_builtin_override_applies_and_a_bad_one_is_ignored():
-    rs = {r["id"]: r for r in rules.builtins({"b-disk-low": {"state": "off", "when": {"under": 22}},
-                                              "b-uv-cache": {"then": {"entry": "/"}}})}  # fmt: skip
+    rs = {
+        r["id"]: r
+        for r in rules.builtins(
+            {"b-disk-low": {"state": "off", "when": {"under": 22}}, "b-uv-cache": {"then": {"entry": "/"}}}
+        )
+    }
     assert rs["b-disk-low"]["state"] == "off" and rs["b-disk-low"]["when"]["under"] == 22
     assert rs["b-uv-cache"]["then"]["entry"] == "uv-cache"
 
 
 # ---------------------------------------------------------------- judge
 
-MEM = rules.validate({"id": "b-mem-x", "title": "m", "watch": {"computer": "this"},
-                      "when": {"metric": "memory_pct", "over": 90, "for": "5m", "clear": 80}, "then": {"do": "tell"}})  # fmt: skip
+MEM = rules.validate(
+    {
+        "id": "b-mem-x",
+        "title": "m",
+        "watch": {"computer": "this"},
+        "when": {"metric": "memory_pct", "over": 90, "for": "5m", "clear": 80},
+        "then": {"do": "tell"},
+    }
+)
 
 
 def _run(rule, seq, start=0.0, every=60.0):
@@ -142,15 +176,29 @@ def test_missing_number_neither_fires_nor_clears():
 
 
 def test_under_threshold_and_zero_for():
-    r = rules.validate({"id": "b-d-x", "title": "d", "watch": {"disk": "orch"},
-                        "when": {"metric": "free_gb", "under": 10, "clear": 12}, "then": {"do": "tell"}})  # fmt: skip
+    r = rules.validate(
+        {
+            "id": "b-d-x",
+            "title": "d",
+            "watch": {"disk": "orch"},
+            "when": {"metric": "free_gb", "under": 10, "clear": 12},
+            "then": {"do": "tell"},
+        }
+    )
     events, _ = _run(r, [20, 9, 11, 12.5])
     assert events == [None, "fire", "still", "clear"]
 
 
 def test_trend_rising_needed():
-    r = rules.validate({"id": "b-t-x", "title": "t", "watch": {"computer": "this"},
-                        "when": {"metric": "memory_pct", "over": 50, "trend": "rising"}, "then": {"do": "tell"}})  # fmt: skip
+    r = rules.validate(
+        {
+            "id": "b-t-x",
+            "title": "t",
+            "watch": {"computer": "this"},
+            "when": {"metric": "memory_pct", "over": 50, "trend": "rising"},
+            "then": {"do": "tell"},
+        }
+    )
     events, _ = _run(r, [70, 70, 70, 70])
     assert "fire" not in events
     events, _ = _run(r, [60, 65, 70, 75])
@@ -158,7 +206,11 @@ def test_trend_rising_needed():
 
 
 def test_pick_and_keep():
-    ms = [{"pid": 1, "start": 30, "memory_gb": 1}, {"pid": 2, "start": 10, "memory_gb": 5}, {"pid": 3, "start": 20, "memory_gb": 2}]
+    ms = [
+        {"pid": 1, "start": 30, "memory_gb": 1},
+        {"pid": 2, "start": 10, "memory_gb": 5},
+        {"pid": 3, "start": 20, "memory_gb": 2},
+    ]
     assert [m["pid"] for m in judge.pick(ms, "oldest", 2)] == [2]
     assert [m["pid"] for m in judge.pick(ms, "newest", 0)] == [1]
     assert [m["pid"] for m in judge.pick(ms, "biggest", 0)] == [2]
@@ -167,6 +219,6 @@ def test_pick_and_keep():
 
 
 def test_worse_speaks_again_only_when_clearly_worse():
-    events, ep = _run(MEM, [95] * 6)
+    _events, ep = _run(MEM, [95] * 6)
     assert not judge.worse(MEM, ep, 96)
     assert judge.worse(MEM, ep, 99.9) or judge.worse(MEM, ep, 120)

@@ -22,7 +22,7 @@ def threshold(when: dict) -> tuple[str, float]:
 
 
 def clear_level(when: dict) -> float:
-    op, lim = threshold(when)
+    _, lim = threshold(when)
     return when.get("clear", lim)
 
 

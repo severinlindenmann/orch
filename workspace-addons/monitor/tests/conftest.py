@@ -17,8 +17,11 @@ def ws(tmp_path, monkeypatch):
     """A fresh workspace with one ticket; returns (root, ticket)."""
     import os
 
-    from orch import addons, cli, winfinish
+    from orch import adapters, addons, cli, winfinish
 
+    monkeypatch.setattr(  # never the real agent tools of this computer
+        adapters, "detect", lambda **_: [{"name": "claude", "label": "Claude", "found": True, "version": None}]
+    )
     home = Path(os.environ["HOME"])  # the guard's private home: ORCH_HOME is under it
     monkeypatch.setattr(addons, "real_home", lambda: home)
     monkeypatch.setattr(winfinish, "needed", lambda: False)
@@ -33,3 +36,16 @@ def ws(tmp_path, monkeypatch):
         assert cli.main(["ticket", "new", "Bake the bread"]) == 0
         t = tickets.list_all(root)
     return root, t[0]
+
+
+@pytest.fixture(autouse=True)
+def no_real_tools(monkeypatch):
+    """Never the real simctl, uv or npm from a test: their prune commands and lists are faked."""
+    from orch_monitor import catalogue
+
+    monkeypatch.setattr(catalogue, "_unavailable_sims", list)
+
+    def refuse(*a, **k):
+        raise OSError("no real tool in tests")
+
+    monkeypatch.setattr(catalogue, "_cmd_run", refuse)

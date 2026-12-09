@@ -211,8 +211,11 @@ def _cache_dirs(entry: str) -> list[Path]:
             out.append(Path(os.environ.get("LOCALAPPDATA", h / "AppData" / "Local")) / "uv" / "cache")
         return out
     if entry == "npm-cache":
-        return [h / ".npm" / "_cacache"] if os.name != "nt" else [
-            Path(os.environ.get("LOCALAPPDATA", h / "AppData" / "Local")) / "npm-cache" / "_cacache"]  # fmt: skip
+        return (
+            [h / ".npm" / "_cacache"]
+            if os.name != "nt"
+            else [Path(os.environ.get("LOCALAPPDATA", h / "AppData" / "Local")) / "npm-cache" / "_cacache"]
+        )
     if entry == "simulators-unavailable":
         return [h / "Library" / "Developer" / "CoreSimulator" / "Devices"]
     return []
@@ -268,8 +271,14 @@ def _unavailable_sims() -> list[str]:
     if not exe:
         return []
     try:
-        r = _cmd_run([exe, "simctl", "list", "devices", "unavailable"], capture_output=True, text=True,
-                     timeout=30, stdin=subprocess.DEVNULL, check=False)  # fmt: skip
+        r = _cmd_run(
+            [exe, "simctl", "list", "devices", "unavailable"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+            check=False,
+        )
     except (OSError, subprocess.SubprocessError):
         return []
     return [ln.strip() for ln in r.stdout.splitlines() if "(unavailable" in ln]
@@ -293,11 +302,14 @@ def _rmtree(p: Path) -> bool:
 
         if rmtree_nofollow(p):
             return True
-    except Exception:  # noqa: BLE001 - fall back to the plain walk below (also never follows links)
+    except Exception:  # noqa: BLE001, S110 - fall back to the plain walk below (also never follows links)
         pass
     if _is_link(p) or not p.is_dir():
         return False
-    shutil.rmtree(p, onerror=_make_writable)  # noqa: PTH  (onerror: 3.11 support)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(p, onexc=_make_writable)
+    else:
+        shutil.rmtree(p, onerror=_make_writable)
     return not p.exists()
 
 
@@ -328,8 +340,14 @@ def clean(entry: str, cands: list[Candidate], root: Path | None = None) -> list[
                 ok = _rmtree(p)
             except OSError as e:
                 ok, why = False, type(e).__name__
-            out.append({"path": c.path, "ok": ok, "freed_gb": round(c.size_bytes / GB, 2) if ok else 0.0,
-                        **({"why": why or "could not remove all of it"} if not ok else {})})  # fmt: skip
+            out.append(
+                {
+                    "path": c.path,
+                    "ok": ok,
+                    "freed_gb": round(c.size_bytes / GB, 2) if ok else 0.0,
+                    **({"why": why or "could not remove all of it"} if not ok else {}),
+                }
+            )
         return out
     if entry in COMMANDS:
         exe = _tool(entry)
@@ -342,13 +360,15 @@ def clean(entry: str, cands: list[Candidate], root: Path | None = None) -> list[
             "simulators-unavailable": [[exe, "simctl", "delete", "unavailable"]],
         }[entry]
         if entry == "uv-cache":  # both uv caches (the default one and ~/.cache/uv), like disk-clean.sh
-            argv = [argv[0]] + [[exe, "cache", "prune", "--cache-dir", str(d)] for d in _cache_dirs(entry)
-                                if d.is_dir() and not _is_link(d)]  # fmt: skip
+            argv = [argv[0]] + [
+                [exe, "cache", "prune", "--cache-dir", str(d)]
+                for d in _cache_dirs(entry)
+                if d.is_dir() and not _is_link(d)
+            ]
         ok = True
         for a in argv:
             try:
-                r = _cmd_run(a, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL,
-                             check=False)  # fmt: skip
+                r = _cmd_run(a, capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL, check=False)
                 ok = ok and r.returncode == 0
             except (OSError, subprocess.SubprocessError):
                 ok = False

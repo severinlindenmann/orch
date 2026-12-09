@@ -53,7 +53,8 @@ def clean(t: dict) -> tuple[dict, list[str]]:
         if not (ok_port or ok_proc):
             bad.append(f"Service {s['name']}: give a port (1-65535) or a process pattern.")
             continue
-        services.append({"name": s["name"], **({"port": port} if ok_port else {}),
-                         **({"process": proc} if ok_proc else {})})  # fmt: skip
+        services.append(
+            {"name": s["name"], **({"port": port} if ok_port else {}), **({"process": proc} if ok_proc else {})}
+        )
     out["services"] = services[:50]
     return out, bad

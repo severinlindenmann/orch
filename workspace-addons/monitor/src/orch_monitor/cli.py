@@ -18,6 +18,7 @@ Every command takes --json and ends with the next step (R2.7). Refusals exit 2 w
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -111,8 +112,10 @@ def now_text(doc: dict) -> str:
     full = f" (full in {f['days_to_full']:.1f} days)" if f.get("days_to_full") is not None else ""
     lines = [
         doc["sentence"],
-        f"  Processor {_n(f['cpu_pct'], '%')} · Memory {_n(f['memory_pct'], '%')} · "
-        f"Disk {_n(f['disk_free_gb'], ' GB free')}{full} · Helpers {f['helpers']}",
+        (
+            f"  Processor {_n(f['cpu_pct'], '%')} · Memory {_n(f['memory_pct'], '%')} · "
+            f"Disk {_n(f['disk_free_gb'], ' GB free')}{full} · Helpers {f['helpers']}"
+        ),
     ]
     for d in c["disks"]:
         tag = " (orch)" if d.get("orch") else " (external)" if d.get("external") else ""
@@ -177,7 +180,9 @@ def cmd_rule(args, root: Path) -> int:
             raise Refused(WHO_PERSON)
         act.set_state(root, r, "off")
         store.audit(root, {"rule": r["id"], "do": "off", "by": who})
-        return emit(args, {"id": r["id"], "state": "off"}, f"Rule {r['id']} is off. Turn it on: orch monitor rule on {r['id']}")
+        return emit(
+            args, {"id": r["id"], "state": "off"}, f"Rule {r['id']} is off. Turn it on: orch monitor rule on {r['id']}"
+        )
     if sub == "on":
         return rule_on(args, root, r, who)
     if sub == "wide":
@@ -189,8 +194,12 @@ def cmd_rule(args, root: Path) -> int:
         nr = rules.validate(nr)
         store.save_rule(root, nr)
         store.audit(root, {"rule": r["id"], "do": "wide", "by": who})
-        return emit(args, nr, f"Rule {r['id']} now matches any program, not only helpers'. It starts as a try run. "
-                              f"Turn it on after a look: orch monitor rule on {r['id']}")  # fmt: skip
+        return emit(
+            args,
+            nr,
+            f"Rule {r['id']} now matches any program, not only helpers'. It starts as a try run. "
+            f"Turn it on after a look: orch monitor rule on {r['id']}",
+        )
     raise Refused("Use: orch monitor rule list|show|add|on|off|wide|remove")
 
 
@@ -207,13 +216,21 @@ def rule_on(args, root: Path, r: dict, who: str) -> int:
         if r.get("builtin") or not mine or r.get("wide") or r["watch"].get("started_by", "orch") != "orch":
             raise Refused(WHO_PERSON)
         if r["then"]["do"] in ("stop", "clean") and not rs.get("tries"):
-            raise Refused(f"Rule {r['id']} has not had a try run yet. See what it would do first: "
-                          f"orch monitor dry-run {r['id']}")  # fmt: skip
-        act.set_state(root, r, "on", {"allowed_by": f"own run: {who} {api.iso(time.time())}",
-                                      "allowed_hash": rules.content_hash(r)})  # fmt: skip
+            raise Refused(
+                f"Rule {r['id']} has not had a try run yet. See what it would do first: orch monitor dry-run {r['id']}"
+            )
+        act.set_state(
+            root,
+            r,
+            "on",
+            {"allowed_by": f"own run: {who} {api.iso(time.time())}", "allowed_hash": rules.content_hash(r)},
+        )
     store.audit(root, {"rule": r["id"], "do": "on", "by": who})
-    return emit(args, {"id": r["id"], "state": "on"},
-                f"Rule {r['id']} is on. See what it does: orch monitor log --rule {r['id']}")  # fmt: skip
+    return emit(
+        args,
+        {"id": r["id"], "state": "on"},
+        f"Rule {r['id']} is on. See what it does: orch monitor log --rule {r['id']}",
+    )
 
 
 def rule_add(args, root: Path, who: str) -> int:
@@ -244,15 +261,16 @@ def rule_add(args, root: Path, who: str) -> int:
     raw = {
         "schema": rules.SCHEMA,
         "id": rules.new_id(),
-        "title": args.title or f"{args.then} when {when['metric']} is {'over' if 'over' in when else 'under'} "
-                                f"{when.get('over', when.get('under'))}",
+        "title": args.title
+        or f"{args.then} when {when['metric']} is {'over' if 'over' in when else 'under'} "
+        f"{when.get('over', when.get('under'))}",
         "computer": "this",
         "watch": watch,
         "when": when,
         "then": then,
         "made_by": who,
         "created_at": api.iso(time.time()),
-    }  # fmt: skip
+    }
     if args.tell:
         raw["tell"] = args.tell
     if ticket:
@@ -269,13 +287,17 @@ def rule_add(args, root: Path, who: str) -> int:
         r["state"] = "trying"  # dry-run first, always
     store.save_rule(root, r)
     store.audit(root, {"rule": r["id"], "do": "added", "by": who, "ticket": ticket})
-    nxt = (f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
-           if r["state"] == "trying" else f"It is on. See it: orch monitor rule show {r['id']}")  # fmt: skip
+    nxt = (
+        f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
+        if r["state"] == "trying"
+        else f"It is on. See it: orch monitor rule show {r['id']}"
+    )
     return emit(args, r, f"Added rule {r['id']}: {rules.describe(r)}\n{nxt}")
 
 
 def cmd_dry_run(args, root: Path) -> int:
-    """What each rule would do now if its threshold counted at once ('for' ignored). Changes nothing."""
+    """What each rule would do now if its threshold counted at once ('for' ignored). Stops, cleans and tells
+    nothing; for one named rule it notes the try run."""
     from . import loop, owned, sample, targets
 
     smp = sample.take()
@@ -284,9 +306,16 @@ def cmd_dry_run(args, root: Path) -> int:
     ow = owned.update(st["owned"], runs_now, smp.procs, smp.t)
     od = sample.orch_disk(root, smp.disks)
     folders = loop.measure_folders(root, loop.Memory(), smp.t, force=True)
-    ctx = targets.Ctx(sample=smp, now=smp.t, owned=ow, helper_pids={p for r in runs_now for p in r["roots"]},
-                      helpers=len(runs_now), folders=folders, history=store.series(root, targets.TREND_WINDOW_S),
-                      orch_disk=od.id if od else None)  # fmt: skip
+    ctx = targets.Ctx(
+        sample=smp,
+        now=smp.t,
+        owned=ow,
+        helper_pids={p for r in runs_now for p in r["roots"]},
+        helpers=len(runs_now),
+        folders=folders,
+        history=store.series(root, targets.TREND_WINDOW_S),
+        orch_disk=od.id if od else None,
+    )
     from .judge import met, pick
 
     out = []
@@ -304,28 +333,35 @@ def cmd_dry_run(args, root: Path) -> int:
                     would = {"stop": [{"pid": m["pid"], "name": m["name"], "ticket": m.get("ticket")} for m in vs]}
                 elif r["then"]["do"] == "clean":
                     cands = catalogue.find(r["then"]["entry"], root, now=smp.t, cwds=catalogue.process_dirs())
-                    would = {"clean": [c.path for c in cands][:50],
-                             "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2)}  # fmt: skip
+                    would = {
+                        "clean": [c.path for c in cands][:50],
+                        "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2),
+                    }
                 else:
                     would = {r["then"]["do"]: True}
-            out.append({"rule": r["id"], "state": r["state"], "target": tg["key"], "value": v, "hit": hit,
-                        "would": would})  # fmt: skip
-        if args.id:
-            store.state(root)  # nothing written
-            st2 = store.state(root)
-            rs = st2["rules"].setdefault(r["id"], {})
-            if any(x["hit"] for x in out):
-                rs["tries"] = rs.get("tries", 0) + 1  # a dry run a helper looked at counts as its try run
-                rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
-                store.save_state(root, st2)
+            out.append(
+                {"rule": r["id"], "state": r["state"], "target": tg["key"], "value": v, "hit": hit, "would": would}
+            )
     if args.id and not any(r["id"] == args.id for r in all_rules):
         raise Refused(f"There is no rule {args.id}. See the rules: orch monitor rules")
+    if args.id and any(x["hit"] for x in out):
+        # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
+        st2 = store.state(root)
+        rs = st2["rules"].setdefault(args.id, {})
+        rs["tries"] = rs.get("tries", 0) + 1
+        rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
+        store.save_state(root, st2)
     lines = []
     for x in out:
         if x["hit"]:
             w = x["would"]
-            what = (f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5]) if "stop" in w else
-                    f"clean {len(w['clean'])} ({w['gb']} GB)" if "clean" in w else next(iter(w)))  # fmt: skip
+            what = (
+                f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                if "stop" in w
+                else f"clean {len(w['clean'])} ({w['gb']} GB)"
+                if "clean" in w
+                else next(iter(w))
+            )
             lines.append(f"  {x['rule']} ({x['state']}) on {x['target']}: {x['value']} -> would {what}")
     text = "\n".join(lines) if lines else "  No rule would act right now."
     return emit(args, {"dry_run": out}, f"Dry run (nothing was changed):\n{text}\nNext: orch monitor rules")
@@ -342,8 +378,12 @@ def cmd_log(args, root: Path) -> int:
             if a.get(k) not in (None, "", 0):
                 bits.append(f"{k} {a[k]}")
         lines.append("  " + " · ".join(str(b) for b in bits if b))
-    return emit(args, doc, ("What Monitor did:\n" + "\n".join(lines) if lines else "Monitor did nothing yet.")
-                + "\nNext: orch monitor rules")  # fmt: skip
+    return emit(
+        args,
+        doc,
+        ("What Monitor did:\n" + "\n".join(lines) if lines else "Monitor did nothing yet.")
+        + "\nNext: orch monitor rules",
+    )
 
 
 def cmd_history(args, root: Path) -> int:
@@ -352,19 +392,14 @@ def cmd_history(args, root: Path) -> int:
     text = f"{len(pts)} points over {args.span}."
     if pts:
         last = pts[-1]
-        text += f" Last: processor {_n(last.get('cpu'), '%')}, memory {_n(last.get('mem'), '%')}, " \
-                f"disk {_n(last.get('disk_free_gb'), ' GB free')}."
+        text += (
+            f" Last: processor {_n(last.get('cpu'), '%')}, memory {_n(last.get('mem'), '%')}, "
+            f"disk {_n(last.get('disk_free_gb'), ' GB free')}."
+        )
     return emit(args, doc, text + "\nNext: orch monitor")
 
 
 # ---------------------------------------------------------------- stop / clean
-
-
-def _live_table():
-    from . import owned, sample
-
-    smp = sample.take(with_procs=True)
-    return smp, owned
 
 
 def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int:
@@ -379,8 +414,12 @@ def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int
             if not got:
                 raise Refused("Another Monitor action runs right now. Try again in a moment.")
             results = catalogue.clean(target, cands, root)
-        res = {"do": "clean", "entry": target, "cleaned": sum(1 for r in results if r["ok"]),
-               "freed_gb": round(sum(r["freed_gb"] for r in results), 2)}  # fmt: skip
+        res = {
+            "do": "clean",
+            "entry": target,
+            "cleaned": sum(1 for r in results if r["ok"]),
+            "freed_gb": round(sum(r["freed_gb"] for r in results), 2),
+        }
         store.audit(root, {"do": "clean", "entry": target, "by": who, **res})
         return emit(args, res, f"Cleaned {res['cleaned']} ({res['freed_gb']} GB). Next: orch monitor")
     prop = st["proposals"].get(target)
@@ -390,7 +429,9 @@ def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int
         mine = own_ticket()
         if verb != "stop" or not mine or any(m.get("ticket") != mine for m in prop.get("members", [])):
             raise Refused(WHO_PERSON + " (A helper may stop only programs its own run started.)")
-    smp, owned = _live_table()
+    from . import owned, sample
+
+    smp = sample.take()
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]} | owned.ancestors(os.getpid(), smp.procs)
     try:
@@ -398,8 +439,11 @@ def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int
     except (LookupError, PermissionError, RuntimeError) as e:
         raise Refused(str(e)) from None
     store.save_state(root, st)
-    word = f"Stopped {res.get('stopped', 0)} program(s)" if verb == "stop" else \
-        f"Cleaned {res.get('cleaned', 0)} ({res.get('freed_gb', 0)} GB)"  # fmt: skip
+    word = (
+        f"Stopped {res.get('stopped', 0)} program(s)"
+        if verb == "stop"
+        else f"Cleaned {res.get('cleaned', 0)} ({res.get('freed_gb', 0)} GB)"
+    )
     return emit(args, res, f"{word}. Next: orch monitor log")
 
 
@@ -409,32 +453,54 @@ def cmd_clean_list(args, root: Path) -> int:
         m = catalogue.measure(e, root)
         out.append({"entry": e, "label": label, "cleanable": e in catalogue.ENTRIES, **m})
     lines = [f"  {x['entry']:<24} {x['size_gb']:>7.2f} GB  {x['count']} can go  {x['label']}" for x in out]
-    return emit(args, {"entries": out}, "What Monitor knows (only these can ever be cleaned):\n" + "\n".join(lines)
-                + "\nNext: orch monitor clean <entry>  (a person; helpers: test-homes, pytest-temp, vm-run-logs)")
+    return emit(
+        args,
+        {"entries": out},
+        "What Monitor knows (only these can ever be cleaned):\n"
+        + "\n".join(lines)
+        + "\nNext: orch monitor clean <entry>  (a person; helpers: test-homes, pytest-temp, vm-run-logs)",
+    )
 
 
 # ---------------------------------------------------------------- orch's own calls: view, needs, before-start, act
 
 
 def _hash(s: str) -> str:
-    return hashlib.sha1(s.encode()).hexdigest()[:12]  # noqa: S324 - an id, not security
+    return hashlib.sha1(s.encode()).hexdigest()[:12]
 
 
 def needs_rows(root: Path) -> list[dict]:
     doc = api.status(root)
     rows = []
     for h in doc.get("holding", []):
-        rows.append({"id": f"monitor:hold-{_hash(h['rule'])}", "source": "monitor", "kind": "monitor:hold",
-                     "ticket": None, "title": "New helpers wait", "text": h["why"][:500], "tone": "bad",
-                     "since": h.get("since") or api.iso(time.time()), "cli": "orch monitor", "phone": True})  # fmt: skip
+        rows.append(
+            {
+                "id": f"monitor:hold-{_hash(h['rule'])}",
+                "source": "monitor",
+                "kind": "monitor:hold",
+                "ticket": None,
+                "title": "New helpers wait",
+                "text": h["why"][:500],
+                "tone": "bad",
+                "since": h.get("since") or api.iso(time.time()),
+                "cli": "orch monitor",
+                "phone": True,
+            }
+        )
     for a in doc.get("alerts", []):
         if a.get("do") == "hold_starts":
             continue
-        row = {"id": f"monitor:{_hash(a['id'])}", "source": "monitor",
-               "kind": "monitor:suggest" if a.get("proposal") else "monitor:alert",
-               "ticket": a.get("ticket") if a.get("ticket") and rules.TID_RE.match(a["ticket"]) else None,
-               "title": a["title"][:200], "text": (a.get("text") or f"{a['label']}: {a['value']}")[:500],
-               "tone": "warn", "since": a.get("since") or api.iso(time.time()), "cli": "orch monitor"}  # fmt: skip
+        row = {
+            "id": f"monitor:{_hash(a['id'])}",
+            "source": "monitor",
+            "kind": "monitor:suggest" if a.get("proposal") else "monitor:alert",
+            "ticket": a.get("ticket") if a.get("ticket") and rules.TID_RE.match(a["ticket"]) else None,
+            "title": a["title"][:200],
+            "text": (a.get("text") or f"{a['label']}: {a['value']}")[:500],
+            "tone": "warn",
+            "since": a.get("since") or api.iso(time.time()),
+            "cli": "orch monitor",
+        }
         if a.get("proposal"):
             label = "Stop them" if a["verb"] == "stop" else "Clean up"
             row["actions"] = [{"label": label, "verb": a["verb"], "target": a["proposal"]}]
@@ -451,33 +517,70 @@ def view_doc(root: Path) -> dict:
     full = f"{f['days_to_full']:.0f} days to full" if f.get("days_to_full") is not None else None
     blocks: list[dict] = [
         {"type": "stat", "label": "Processor busy", "value": _n(f["cpu_pct"], "%")},
-        {"type": "stat", "label": "Memory pressure", "value": _n(f["memory_pct"], "%"),
-         **({"tone": "bad"} if (f["memory_pct"] or 0) > 90 else {})},
-        {"type": "stat", "label": "Disk free" + (f" ({full})" if full else ""), "value": _n(f["disk_free_gb"], " GB"),
-         **({"tone": "warn"} if (f["disk_free_gb"] or 1e9) < 20 else {})},
+        {
+            "type": "stat",
+            "label": "Memory pressure",
+            "value": _n(f["memory_pct"], "%"),
+            **({"tone": "bad"} if (f["memory_pct"] or 0) > 90 else {}),
+        },
+        {
+            "type": "stat",
+            "label": "Disk free" + (f" ({full})" if full else ""),
+            "value": _n(f["disk_free_gb"], " GB"),
+            **({"tone": "warn"} if (f["disk_free_gb"] or 1e9) < 20 else {}),
+        },
         {"type": "stat", "label": "Helpers running", "value": f["helpers"]},
-    ]  # fmt: skip
+    ]
     items = []
     for a in doc.get("alerts", [])[:20]:
-        it = {"title": a["title"][:120], "subtitle": (a.get("text") or f"{a['label']}: {a['value']}")[:200],
-              "tone": "warn"}  # fmt: skip
+        it = {
+            "title": a["title"][:120],
+            "subtitle": (a.get("text") or f"{a['label']}: {a['value']}")[:200],
+            "tone": "warn",
+        }
         if a.get("proposal"):
-            it["actions"] = [{"label": "Stop them" if a["verb"] == "stop" else "Clean up",
-                              "op": "addon.act", "args": {"verb": a["verb"], "target": a["proposal"]}}]  # fmt: skip
+            it["actions"] = [
+                {
+                    "label": "Stop them" if a["verb"] == "stop" else "Clean up",
+                    "op": "addon.act",
+                    "args": {"verb": a["verb"], "target": a["proposal"]},
+                }
+            ]
         if a.get("ticket"):
             it["link"] = a["ticket"]
         items.append(it)
-    blocks.append({"type": "list", "title": "Needs a look", "items": items,
-                   "empty": {"title": "Nothing needs a look", "text": "Monitor tells you here when it does."}})  # fmt: skip
+    blocks.append(
+        {
+            "type": "list",
+            "title": "Needs a look",
+            "items": items,
+            "empty": {"title": "Nothing needs a look", "text": "Monitor tells you here when it does."},
+        }
+    )
     rd = api.rules_doc(root)
-    blocks.append({
-        "type": "table", "title": "Rules", "compact": True, "show": 8,
-        "columns": [{"key": "title", "label": "Rule", "type": "text"}, {"key": "state", "label": "State", "type": "text"}],
-        "rows": [{"cells": {"title": r["title"][:200], "state": {"trying": "try run"}.get(r["state"], r["state"])}}
-                 for r in rd["rules"]][:100],
-    })  # fmt: skip
-    return {"schema": "orch.addon-view/1", "generated_at": doc["generated_at"], "notice": doc["sentence"][:200],
-            "notice_tone": doc["tone"], "blocks": blocks}  # fmt: skip
+    blocks.append(
+        {
+            "type": "table",
+            "title": "Rules",
+            "compact": True,
+            "show": 8,
+            "columns": [
+                {"key": "title", "label": "Rule", "type": "text"},
+                {"key": "state", "label": "State", "type": "text"},
+            ],
+            "rows": [
+                {"cells": {"title": r["title"][:200], "state": {"trying": "try run"}.get(r["state"], r["state"])}}
+                for r in rd["rules"]
+            ][:100],
+        }
+    )
+    return {
+        "schema": "orch.addon-view/1",
+        "generated_at": doc["generated_at"],
+        "notice": doc["sentence"][:200],
+        "notice_tone": doc["tone"],
+        "blocks": blocks,
+    }
 
 
 def before_start(root: Path) -> dict:
@@ -541,8 +644,11 @@ def cmd_loop(args, root: Path) -> int:
         except RuntimeError as e:
             raise Refused(str(e)) from None
         url = service.page_url(root)
-        return emit(args, {"running": True, "pid": pid, **({"url": url} if url else {})},
-                    f"Monitor is running (pid {pid}). Next: orch monitor")  # fmt: skip
+        return emit(
+            args,
+            {"running": True, "pid": pid, **({"url": url} if url else {})},
+            f"Monitor is running (pid {pid}). Next: orch monitor",
+        )
     if args.cmd == "stop":
         if args.target:
             return cmd_stop_or_clean(args, root, "stop", args.target, actor(args.by))
@@ -552,16 +658,20 @@ def cmd_loop(args, root: Path) -> int:
             emit(args, {"stopped": False, "error": str(e)}, str(e))
             return 1
         if res == "not verified":
-            return emit(args, {"stopped": False, "note": "The recorded process is not Monitor's; nothing was stopped."},
-                        "The recorded process is not Monitor's; nothing was stopped.")  # fmt: skip
-        return emit(args, {"stopped": res == "stopped"},
-                    "Monitor stopped." if res == "stopped" else "Monitor was not running.")  # fmt: skip
+            return emit(
+                args,
+                {"stopped": False, "note": "The recorded process is not Monitor's; nothing was stopped."},
+                "The recorded process is not Monitor's; nothing was stopped.",
+            )
+        return emit(
+            args, {"stopped": res == "stopped"}, "Monitor stopped." if res == "stopped" else "Monitor was not running."
+        )
     # status: the background contract, plus the numbers
     pid = service.running_pid(root)
     url = service.page_url(root) if pid else None
     data = {"running": bool(pid), **({"pid": pid} if pid else {}), **({"url": url} if url else {})}
     if not args.json:
-        print(("Monitor's loop is running." if pid else "Monitor's loop is not running. Start it: orch monitor start"))
+        print("Monitor's loop is running." if pid else "Monitor's loop is not running. Start it: orch monitor start")
         print(now_text(api.status(root)))
     else:
         print(json.dumps({**data, "monitor": api.status(root)}, ensure_ascii=False, indent=1))
@@ -631,7 +741,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" in argv:  # act <verb> --by X --json -- <target>
         i = argv.index("--")
-        argv = argv[:i] + argv[i + 1:]
+        argv = argv[:i] + argv[i + 1 :]
     args = parser().parse_args(argv)
     try:
         root = Path(args.dir) if args.dir else find_workspace(Path.cwd())
@@ -670,8 +780,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(needs_rows(root), ensure_ascii=False))
             return 0
         if args.cmd == "before-start":
-            with __import__("contextlib").suppress(Exception):
-                sys.stdin.read(256_000)
+            with contextlib.suppress(OSError, ValueError):
+                sys.stdin.read(256_000)  # the request: Monitor answers from its own state
             print(json.dumps(before_start(root)))
             return 0
         if args.cmd == "act":

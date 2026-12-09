@@ -69,7 +69,7 @@ class RuleError(ValueError):
     """A rule that cannot be used; the text is plain words that say what to fix (R8.4)."""
 
 
-def seconds(text: str | int | float | None, default: int = 0) -> int:
+def seconds(text: str | float | None, default: int = 0) -> int:
     if text is None or text == "":
         return default
     if isinstance(text, (int, float)) and not isinstance(text, bool):
@@ -144,9 +144,8 @@ def validate(raw: object) -> dict:
     elif kind == "disk":
         if not isinstance(target, str) or not re.match(r"^(orch|main|external|\*|[a-z0-9-]{1,48})$", target):
             raise RuleError('Name the disk: "orch" (the one orch is on), "main", "external", "*" or a disk id.')
-    elif kind in ("folders", "service"):
-        if not isinstance(target, str) or not NAME_RE.match(target):
-            raise RuleError(f"Name the {kind} with lowercase letters and dashes.")
+    elif kind in ("folders", "service") and (not isinstance(target, str) or not NAME_RE.match(target)):
+        raise RuleError(f"Name the {kind} with lowercase letters and dashes.")
     when = r.get("when")
     if not isinstance(when, dict):
         raise RuleError('Say when the rule counts in "when", e.g. {"metric": "count", "over": 2, "for": "10m"}.')
@@ -230,62 +229,144 @@ def validate(raw: object) -> dict:
 
 
 def _b(rid, title, watch, when, then, tell="home", state=None, note=""):
-    r = {"schema": SCHEMA, "id": rid, "title": title, "computer": "this", "watch": watch, "when": when,
-         "then": then, "tell": tell, "made_by": "orch", "builtin": True, "note": note}  # fmt: skip
+    r = {
+        "schema": SCHEMA,
+        "id": rid,
+        "title": title,
+        "computer": "this",
+        "watch": watch,
+        "when": when,
+        "then": then,
+        "tell": tell,
+        "made_by": "orch",
+        "builtin": True,
+        "note": note,
+    }
     if state:
         r["state"] = state
     return r
 
 
 BUILTIN = [
-    _b("b-memory-busy", "Memory short: new helpers wait",
-       {"computer": "this"}, {"metric": "memory_pct", "over": 90, "for": "5m", "clear": 80},
-       {"do": "hold_starts"}, note="Memory pressure, not 'used': cache counts as free."),  # fmt: skip
-    _b("b-load-busy", "Processor overloaded: new helpers wait",
-       {"computer": "this"}, {"metric": "load_per_core", "over": 1.5, "for": "5m", "clear": 1.0},
-       {"do": "hold_starts"}, note="Load per core; Windows has no load, so it never fires there."),  # fmt: skip
-    _b("b-disk-reserve", "Disk nearly full: new helpers wait",
-       {"disk": "orch"}, {"metric": "free_gb", "under": 10, "for": "1m", "clear": 12},
-       {"do": "hold_starts"}, note="An absolute reserve on the disk orch is on."),  # fmt: skip
-    _b("b-disk-low", "Disk getting full",
-       {"disk": "orch"}, {"metric": "free_gb", "under": 20, "for": "5m", "clear": 25},
-       {"do": "suggest"}),  # fmt: skip
-    _b("b-disk-full-soon", "Disk full within 2 days",
-       {"disk": "orch"}, {"metric": "days_to_full", "under": 2, "for": "30m", "clear": 3},
-       {"do": "suggest"}),  # fmt: skip
-    _b("b-leftover-programs", "Programs a finished helper left behind",
-       {"programs": ".", "started_by": "orch"}, {"metric": "leftover", "over": 0, "for": "10m"},
-       {"do": "suggest"}, tell="starter"),  # fmt: skip
-    _b("b-test-homes", "Clean finished test folders",
-       {"folders": "test-homes"}, {"metric": "count", "over": 0, "for": "0s"},
-       {"do": "clean", "entry": "test-homes"}, state="on",
-       note="Self-cleaning on: only test folders of finished runs (owner q4)."),  # fmt: skip
-    _b("b-pytest-temp", "Clean old test temp folders",
-       {"folders": "pytest-temp"}, {"metric": "count", "over": 0, "for": "0s"},
-       {"do": "clean", "entry": "pytest-temp"}, state="on",
-       note="Self-cleaning on: temp only (owner q4)."),  # fmt: skip
-    _b("b-vm-run-logs", "Clean old Windows test run folders",
-       {"folders": "vm-run-logs"}, {"metric": "count", "over": 0, "for": "0s"},
-       {"do": "clean", "entry": "vm-run-logs"}, state="on"),  # fmt: skip
-    _b("b-uv-cache", "Prune the uv cache",
-       {"folders": "uv-cache"}, {"metric": "size_gb", "over": 5, "for": "1h"},
-       {"do": "clean", "entry": "uv-cache"}, state="trying",
-       note="A try run until a person turns it on (caches are not temp)."),  # fmt: skip
-    _b("b-npm-cache", "Tidy the npm cache",
-       {"folders": "npm-cache"}, {"metric": "size_gb", "over": 3, "for": "1h"},
-       {"do": "clean", "entry": "npm-cache"}, state="trying"),  # fmt: skip
-    _b("b-simulators", "Remove Simulator devices that no longer work",
-       {"folders": "simulators-unavailable"}, {"metric": "count", "over": 0, "for": "1h"},
-       {"do": "clean", "entry": "simulators-unavailable"}, state="trying"),  # fmt: skip
-    _b("b-helper-worktrees", "Helper copies of finished runs take space",
-       {"folders": "helper-worktrees"}, {"metric": "size_gb", "over": 20, "for": "1h"},
-       {"do": "suggest"}),  # fmt: skip
-    _b("b-orch-folders", "orch's own folder is big",
-       {"folders": "orch-folders"}, {"metric": "size_gb", "over": 10, "for": "1h"},
-       {"do": "tell"}),  # fmt: skip
-    _b("b-heavy-programs", "Many heavy programs from helpers",
-       {"programs": "Simulator|xcodebuild|pytest|node|chrome|Chromium", "started_by": "orch"},
-       {"metric": "count", "over": 12, "for": "10m"}, {"do": "suggest"}, tell="starter"),  # fmt: skip
+    _b(
+        "b-memory-busy",
+        "Memory short: new helpers wait",
+        {"computer": "this"},
+        {"metric": "memory_pct", "over": 90, "for": "5m", "clear": 80},
+        {"do": "hold_starts"},
+        note="Memory pressure, not 'used': cache counts as free.",
+    ),
+    _b(
+        "b-load-busy",
+        "Processor overloaded: new helpers wait",
+        {"computer": "this"},
+        {"metric": "load_per_core", "over": 1.5, "for": "5m", "clear": 1.0},
+        {"do": "hold_starts"},
+        note="Load per core; Windows has no load, so it never fires there.",
+    ),
+    _b(
+        "b-disk-reserve",
+        "Disk nearly full: new helpers wait",
+        {"disk": "orch"},
+        {"metric": "free_gb", "under": 10, "for": "1m", "clear": 12},
+        {"do": "hold_starts"},
+        note="An absolute reserve on the disk orch is on.",
+    ),
+    _b(
+        "b-disk-low",
+        "Disk getting full",
+        {"disk": "orch"},
+        {"metric": "free_gb", "under": 20, "for": "5m", "clear": 25},
+        {"do": "suggest"},
+    ),
+    _b(
+        "b-disk-full-soon",
+        "Disk full within 2 days",
+        {"disk": "orch"},
+        {"metric": "days_to_full", "under": 2, "for": "30m", "clear": 3},
+        {"do": "suggest"},
+    ),
+    _b(
+        "b-leftover-programs",
+        "Programs a finished helper left behind",
+        {"programs": ".", "started_by": "orch"},
+        {"metric": "leftover", "over": 0, "for": "10m"},
+        {"do": "suggest"},
+        tell="starter",
+    ),
+    _b(
+        "b-test-homes",
+        "Clean finished test folders",
+        {"folders": "test-homes"},
+        {"metric": "count", "over": 0, "for": "0s"},
+        {"do": "clean", "entry": "test-homes"},
+        state="on",
+        note="Self-cleaning on: only test folders of finished runs (owner q4).",
+    ),
+    _b(
+        "b-pytest-temp",
+        "Clean old test temp folders",
+        {"folders": "pytest-temp"},
+        {"metric": "count", "over": 0, "for": "0s"},
+        {"do": "clean", "entry": "pytest-temp"},
+        state="on",
+        note="Self-cleaning on: temp only (owner q4).",
+    ),
+    _b(
+        "b-vm-run-logs",
+        "Clean old Windows test run folders",
+        {"folders": "vm-run-logs"},
+        {"metric": "count", "over": 0, "for": "0s"},
+        {"do": "clean", "entry": "vm-run-logs"},
+        state="on",
+    ),
+    _b(
+        "b-uv-cache",
+        "Prune the uv cache",
+        {"folders": "uv-cache"},
+        {"metric": "size_gb", "over": 5, "for": "1h"},
+        {"do": "clean", "entry": "uv-cache"},
+        state="trying",
+        note="A try run until a person turns it on (caches are not temp).",
+    ),
+    _b(
+        "b-npm-cache",
+        "Tidy the npm cache",
+        {"folders": "npm-cache"},
+        {"metric": "size_gb", "over": 3, "for": "1h"},
+        {"do": "clean", "entry": "npm-cache"},
+        state="trying",
+    ),
+    _b(
+        "b-simulators",
+        "Remove Simulator devices that no longer work",
+        {"folders": "simulators-unavailable"},
+        {"metric": "count", "over": 0, "for": "1h"},
+        {"do": "clean", "entry": "simulators-unavailable"},
+        state="trying",
+    ),
+    _b(
+        "b-helper-worktrees",
+        "Helper copies of finished runs take space",
+        {"folders": "helper-worktrees"},
+        {"metric": "size_gb", "over": 20, "for": "1h"},
+        {"do": "suggest"},
+    ),
+    _b(
+        "b-orch-folders",
+        "orch's own folder is big",
+        {"folders": "orch-folders"},
+        {"metric": "size_gb", "over": 10, "for": "1h"},
+        {"do": "tell"},
+    ),
+    _b(
+        "b-heavy-programs",
+        "Many heavy programs from helpers",
+        {"programs": "Simulator|xcodebuild|pytest|node|chrome|Chromium", "started_by": "orch"},
+        {"metric": "count", "over": 12, "for": "10m"},
+        {"do": "suggest"},
+        tell="starter",
+    ),
 ]
 BUILTIN_IDS = {r["id"] for r in BUILTIN}
 OVERRIDABLE = ("state", "when", "then", "limits", "tell")

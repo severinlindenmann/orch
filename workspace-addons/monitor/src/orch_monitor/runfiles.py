@@ -79,9 +79,7 @@ def user_sid() -> str | None:
         return None
     try:
         n = wintypes.DWORD()
-        adv.GetTokenInformation(
-            tok, 1, None, 0, ctypes.byref(n)
-        )  # 1 = TokenUser; the first call gives the size
+        adv.GetTokenInformation(tok, 1, None, 0, ctypes.byref(n))  # 1 = TokenUser; the first call gives the size
         buf = ctypes.create_string_buffer(n.value)
         if not adv.GetTokenInformation(tok, 1, buf, n, ctypes.byref(n)):
             return None
@@ -168,9 +166,7 @@ def check_orch_area(p: Path, root: Path | None = None) -> None:
     """The add-on makes private folders and grants rights ONLY inside a workspace's .orch folder: never the
     current folder, the workspace root, the Public folder or a profile folder. Refused otherwise (no fallback)."""
     if not in_orch_area(p, root):
-        raise RuntimeError(
-            f"{p} is not inside the workspace's .orch folder; orch will not change its rights."
-        )
+        raise RuntimeError(f"{p} is not inside the workspace's .orch folder; orch will not change its rights.")
 
 
 def mkdir_private(p: Path, root: Path | None = None) -> bool:

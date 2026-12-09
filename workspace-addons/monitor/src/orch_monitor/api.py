@@ -66,8 +66,10 @@ def helpers_by_ticket(root: Path, ctx) -> list[dict]:
         rec = owner_of(p, ctx.owned, ctx.now)
         if not rec:
             continue
-        g = groups.setdefault(rec["ticket"], {"ticket": rec["ticket"], "count": 0, "memory_gb": 0.0,
-                                              "cpu_pct": 0.0, "programs": {}, "ended": False})  # fmt: skip
+        g = groups.setdefault(
+            rec["ticket"],
+            {"ticket": rec["ticket"], "count": 0, "memory_gb": 0.0, "cpu_pct": 0.0, "programs": {}, "ended": False},
+        )
         g["count"] += 1
         g["memory_gb"] += p.rss_mb / 1024
         g["cpu_pct"] += p.cpu
@@ -80,8 +82,15 @@ def helpers_by_ticket(root: Path, ctx) -> list[dict]:
         progs = sorted(g["programs"].values(), key=lambda x: -x["memory_gb"])[:10]
         for pr in progs:
             pr["memory_gb"] = round(pr["memory_gb"], 2)
-        out.append({**g, **_ticket_info(root, g["ticket"]), "memory_gb": round(g["memory_gb"], 2),
-                    "cpu_pct": round(g["cpu_pct"], 1), "programs": progs})  # fmt: skip
+        out.append(
+            {
+                **g,
+                **_ticket_info(root, g["ticket"]),
+                "memory_gb": round(g["memory_gb"], 2),
+                "cpu_pct": round(g["cpu_pct"], 1),
+                "programs": progs,
+            }
+        )
     return sorted(out, key=lambda g: -g["memory_gb"])[:50]
 
 
@@ -104,15 +113,21 @@ def sentence(doc: dict) -> tuple[str, str]:
     return "All fine" + (f": {', '.join(bits)}." if bits else "."), "good"
 
 
-def status_doc(root: Path, smp, ctx, st: dict, live: bool, folders: dict | None = None,
-               services: dict | None = None) -> dict:  # fmt: skip
+def status_doc(
+    root: Path, smp, ctx, st: dict, live: bool, folders: dict | None = None, services: dict | None = None
+) -> dict:
     od = next((d for d in smp.disks if d.id == ctx.orch_disk), None)
     disks = []
     for d in smp.disks:
         from .targets import days_to_full
 
-        disks.append({**d.to_dict(), "orch": d.id == ctx.orch_disk,
-                      "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now)})  # fmt: skip
+        disks.append(
+            {
+                **d.to_dict(),
+                "orch": d.id == ctx.orch_disk,
+                "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now),
+            }
+        )
     od_row = next((x for x in disks if x["orch"]), None)
     computer = {
         "id": "this",
@@ -139,12 +154,15 @@ def status_doc(root: Path, smp, ctx, st: dict, live: bool, folders: dict | None 
         },
         "disks": disks,
     }
-    alerts = [{"id": k, **{x: v for x, v in a.items()}, "since": iso(a.get("since"))}
-              for k, a in sorted((st.get("alerts") or {}).items(), key=lambda kv: kv[1].get("since") or 0)]  # fmt: skip
+    alerts = [
+        {"id": k, **{x: v for x, v in a.items()}, "since": iso(a.get("since"))}
+        for k, a in sorted((st.get("alerts") or {}).items(), key=lambda kv: kv[1].get("since") or 0)
+    ]
     for a in alerts:
         a.update({f"ticket_{k}": v for k, v in _ticket_info(root, a.get("ticket")).items() if k in ("key", "title")})
-    holding = [{"rule": h["rule"], "why": h["why"], "since": iso(h.get("since"))}
-               for h in (st.get("holds") or {}).values()]  # fmt: skip
+    holding = [
+        {"rule": h["rule"], "why": h["why"], "since": iso(h.get("since"))} for h in (st.get("holds") or {}).values()
+    ]
     doc = {
         "schema": SCHEMA_STATUS,
         "generated_at": iso(time.time()),
@@ -154,9 +172,16 @@ def status_doc(root: Path, smp, ctx, st: dict, live: bool, folders: dict | None 
         "holding": holding,
         "alerts": alerts[:50],
         "helpers": helpers_by_ticket(root, ctx),
-        "folders": [{"entry": e, "label": catalogue.ALL[e], "cleanable": e in catalogue.ENTRIES,
-                     **{k: v for k, v in m.items() if k != "measured_at"}, "measured_at": iso(m.get("measured_at"))}
-                    for e, m in (folders or {}).items()],  # fmt: skip
+        "folders": [
+            {
+                "entry": e,
+                "label": catalogue.ALL[e],
+                "cleanable": e in catalogue.ENTRIES,
+                **{k: v for k, v in m.items() if k != "measured_at"},
+                "measured_at": iso(m.get("measured_at")),
+            }
+            for e, m in (folders or {}).items()
+        ],
         "services": [{"name": n, "up": bool(u)} for n, u in (services or {}).items()],
         "problems": list(st.get("problems") or [])[:20],
     }
@@ -192,8 +217,14 @@ def snapshot(root: Path) -> dict:
     runs_now = owned.live_runs(root)
     ow = owned.update(st["owned"], runs_now, smp.procs, smp.t)
     od = sample.orch_disk(root, smp.disks)
-    ctx = targets.Ctx(sample=smp, now=smp.t, owned=ow, helpers=len(runs_now),
-                      history=store.series(root, targets.TREND_WINDOW_S), orch_disk=od.id if od else None)  # fmt: skip
+    ctx = targets.Ctx(
+        sample=smp,
+        now=smp.t,
+        owned=ow,
+        helpers=len(runs_now),
+        history=store.series(root, targets.TREND_WINDOW_S),
+        orch_disk=od.id if od else None,
+    )
     doc = status_doc(root, smp, ctx, st, live=False)
     last = store.now_doc(root) or {}
     doc["folders"] = last.get("folders") or []  # sizes come from the loop's last measure (never walked here)
@@ -208,24 +239,40 @@ def rules_doc(root: Path) -> dict:
     out = []
     for r in all_rules:
         rs = st["rules"].get(r["id"], {})
-        eps = [{"target": k.split("|", 1)[1], "firing": bool(e.get("firing")), "since": iso(e.get("since")),
-                "value": e.get("value")}
-               for k, e in (st.get("episodes") or {}).items() if k.split("|", 1)[0] == r["id"]]  # fmt: skip
-        out.append({
-            **{k: v for k, v in r.items() if k not in ("schema",)},
-            "describe": rules.describe(r),
-            "episodes": eps[:20],
-            "tries": rs.get("tries", 0),
-            "last_try": {**rs["last_try"], "at": iso(rs["last_try"].get("at"))} if rs.get("last_try") else None,
-            "actions_last_hour": len([t for t in rs.get("actions", []) if now - t < 3600]),
-        })  # fmt: skip
-    return {"schema": "orch.monitor.rules/1", "generated_at": iso(now), "rules": out,
-            "problems": [f"{b['file']}: {b['error']}" for b in bad]}  # fmt: skip
+        eps = [
+            {
+                "target": k.split("|", 1)[1],
+                "firing": bool(e.get("firing")),
+                "since": iso(e.get("since")),
+                "value": e.get("value"),
+            }
+            for k, e in (st.get("episodes") or {}).items()
+            if k.split("|", 1)[0] == r["id"]
+        ]
+        out.append(
+            {
+                **{k: v for k, v in r.items() if k not in ("schema",)},
+                "describe": rules.describe(r),
+                "episodes": eps[:20],
+                "tries": rs.get("tries", 0),
+                "last_try": {**rs["last_try"], "at": iso(rs["last_try"].get("at"))} if rs.get("last_try") else None,
+                "actions_last_hour": len([t for t in rs.get("actions", []) if now - t < 3600]),
+            }
+        )
+    return {
+        "schema": "orch.monitor.rules/1",
+        "generated_at": iso(now),
+        "rules": out,
+        "problems": [f"{b['file']}: {b['error']}" for b in bad],
+    }
 
 
 def actions_doc(root: Path, limit: int = 100, rule: str | None = None, ticket: str | None = None) -> dict:
-    return {"schema": "orch.monitor.actions/1", "generated_at": iso(time.time()),
-            "actions": store.actions(root, limit, rule, ticket)}  # fmt: skip
+    return {
+        "schema": "orch.monitor.actions/1",
+        "generated_at": iso(time.time()),
+        "actions": store.actions(root, limit, rule, ticket),
+    }
 
 
 SPANS = {"1h": 3600, "1d": 86400, "30d": 30 * 86400}
@@ -239,5 +286,10 @@ def history_doc(root: Path, span: str = "1h") -> dict:
         pts = [pts[int(i * step)] for i in range(500)]
     for p in pts:
         p.pop("disks", None)  # per-disk free space is in the status document; history keeps the orch disk
-    return {"schema": "orch.monitor.history/1", "generated_at": iso(time.time()), "span": span if span in SPANS
-            else "1h", "span_s": s, "points": pts}  # fmt: skip
+    return {
+        "schema": "orch.monitor.history/1",
+        "generated_at": iso(time.time()),
+        "span": span if span in SPANS else "1h",
+        "span_s": s,
+        "points": pts,
+    }
