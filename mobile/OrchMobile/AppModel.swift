@@ -500,6 +500,9 @@ final class AppModel {
     /// inside a background task so iOS lets the request finish. A permission (Allow) keeps its window: it needs Face ID,
     /// which cannot show while the app is away; it goes when the person is back.
     func sendChosenAnswersNow() {
+        let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
+        for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
+        if !moving.isEmpty { Task { [weak self] in for id in moving { await self?.sendChosenMove(id) } } }
         let due = chosenAnswers.filter { !$0.value.question.isAllow }.map(\.key)
         guard !due.isEmpty else { return }
         #if canImport(UIKit)
@@ -514,6 +517,66 @@ final class AppModel {
             #endif
         }
     }
+    // MARK: Move with undo (ORCH-3430, "Sorted for you")
+
+    /// A Move of one of this phone's General texts: chosen (Undo window), on its way, sent (waiting for the workspace's
+    /// new line) or not sent. Keyed by the text's id.
+    struct PendingMove: Equatable {
+        enum Phase: Equatable { case chosen, sending, sent, failed }
+        let workspace: String
+        let to: String
+        let label: String
+        /// The line the text had when the Move was chosen: a newer one means the workspace has done it.
+        let lineAt: String?
+        var phase: Phase = .chosen
+        var at = Date()
+    }
+    private(set) var moves: [String: PendingMove] = [:]
+    @ObservationIgnored private var moveTimers: [String: Task<Void, Never>] = [:]
+
+    /// Tap on a place = the line says so at once and the undo window starts (the answers' Undo, ORCH-3434); the Move is
+    /// sent when it ends, or at once when the app leaves the screen (`sendChosenAnswersNow`).
+    func chooseMove(_ item: ConvItem, workspace: String, to: String, label: String) {
+        guard SortedRules.isMoveTarget(to), moves[item.id].map({ $0.phase == .failed || $0.phase == .sent }) ?? true else { return }
+        moves[item.id] = PendingMove(workspace: workspace, to: to, label: label, lineAt: item.sortedAt)
+        haptic(.light)
+        moveTimers[item.id] = Task { [weak self, undoDelay] in
+            try? await Task.sleep(for: undoDelay)
+            guard !Task.isCancelled else { return }
+            await self?.sendChosenMove(item.id)
+        }
+    }
+    func undoMove(_ itemId: String) {
+        guard moves[itemId]?.phase == .chosen else { return }
+        moveTimers[itemId]?.cancel(); moveTimers[itemId] = nil; moves[itemId] = nil
+        haptic(.light)
+    }
+    /// Ends the undo window and sends the Move (`POST /v1/phone/send` with `move`, signed like every send).
+    func sendChosenMove(_ itemId: String) async {
+        guard var m = moves[itemId], m.phase == .chosen || m.phase == .failed else { return }
+        moveTimers[itemId] = nil
+        m.phase = .sending; moves[itemId] = m
+        var request = SendRequest(to: m.workspace, clientId: UUID().uuidString.lowercased(), general: true)
+        request.move = ItemMove(item: itemId, to: m.to)
+        do {
+            try request.validate()
+            request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
+            _ = try await client.send(request)
+            m.phase = .sent; m.at = Date(); moves[itemId] = m
+            await refresh(quiet: true)
+        } catch {
+            m.phase = .failed; moves[itemId] = m
+            haptic(.error)
+        }
+    }
+    /// The Move of this text as the line shows it now; a sent one ends when the workspace's newer line arrives or
+    /// after `SortedRules.moveWait` (then the line it has is the truth).
+    func move(for item: ConvItem, now: Date = Date()) -> PendingMove? {
+        guard let m = moves[item.id] else { return nil }
+        if m.phase == .sent && (item.sortedAt != m.lineAt || now.timeIntervalSince(m.at) > SortedRules.moveWait) { return nil }
+        return m
+    }
+
     /// The "Got it" line the workspace sent for a text of this phone.
     func ack(for messageId: String) -> TicketUpdate? { updates.first { $0.replyTo == messageId && $0.kind == "ack" } }
     var openQuestionCount: Int { questions.filter { !$0.isReview && !$0.isMakeTicket && answers[$0.id] == nil }.count }
@@ -1501,7 +1564,7 @@ final class AppModel {
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
-        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
+        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]

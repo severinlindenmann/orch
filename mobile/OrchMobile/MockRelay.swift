@@ -799,6 +799,7 @@ actor MockRelay: RelayAPI {
         for a in r.attachments ?? [] where uploads[a.blobId]?.count != a.size { throw Self.invalid("Size does not match the upload.") }
         requests.append(r)
         let to = r.to
+        if let mv = r.move { return mockMove(mv, r, to: to) }
         sent.append((to, r.text ?? ""))
         counter += 1
         let id = String(format: "m_ph0nesend%06d", counter)
@@ -815,6 +816,14 @@ actor MockRelay: RelayAPI {
         let label = String((r.text ?? (r.voice?.transcript ?? "Message")).prefix(40)).trimmingCharacters(in: .whitespaces)
         // Test hook: a General text that begins with "Start " makes the workspace open a topic (the ack names the ticket; mockup "PIL-15 started").
         let startsTopic = r.general == true && (r.text ?? "").hasPrefix("Start ")
+        // Test hook (ORCH-3430): a General text that begins with "Sort " gets a "Sorted for you" line (on PIL-12, Move
+        // offers PIL-14); one that begins with "Unsure " gets the Where does this go? card.
+        if r.general == true, let t = r.text, t.hasPrefix("Sort ") || t.hasPrefix("Unsure ") {
+            let line = t.hasPrefix("Sort ")
+                ? SortedLine(where: Self.mockQuarterly, why: "you named it", bestGuess: false, options: [Self.mockWebsite])
+                : SortedLine(where: SortedPlace(kind: "chat"), why: "orch is not sure", bestGuess: false, unsure: true, options: [Self.mockQuarterly, Self.mockWebsite])
+            sortedNote(line, about: id, from: to)
+        }
         if r.general == true {
             generalReceipts.append(PhoneMessage(message: TextMessage(id: String(format: "m_gen4ck%010d", counter), from: to, to: "ph_iphone0001", type: "text", createdAt: at,
                                                                      ticket: startsTopic ? newTicket : nil,
@@ -841,6 +850,38 @@ actor MockRelay: RelayAPI {
             }
             return SendReceipt(id: id, clientId: r.clientId, team: true)
         }
+        return SendReceipt(id: id, clientId: r.clientId)
+    }
+    static let mockQuarterly = SortedPlace(kind: "ticket", ticket: "t_7k3f9q", key: "PIL-12", title: "Quarterly numbers")
+    static let mockWebsite = SortedPlace(kind: "ticket", ticket: "t_9m2x4b", key: "PIL-14", title: "Website launch")
+    /// The workspace's quiet General note with its line about one of this phone's texts (relay-api.md "Sorted for you").
+    private func sortedNote(_ line: SortedLine, about textId: String, from ws: String) {
+        counter += 1
+        var body = TextBody(text: line.where.isTicket ? "Added to \(line.where.key ?? "")" : "In Chat", update: TextUpdate(kind: "note"), general: true)
+        body.sorted = line; body.isSorting = true
+        generalReceipts.append(PhoneMessage(message: TextMessage(id: String(format: "m_s0rted%010d", counter), from: ws, to: "ph_iphone0001", type: "text",
+                                                                 createdAt: Self.now(), ticket: nil, body: body, replyTo: textId),
+                                            workspaceName: names[ws] ?? ws))
+    }
+    /// A Move of one of this phone's texts: stored like the relay does (a silent text), and the workspace answers with the
+    /// new line at once. Only this phone's own texts to that workspace (else 404, like the relay).
+    private func mockMove(_ mv: ItemMove, _ r: SendRequest, to: String) -> SendReceipt {
+        counter += 1
+        let id = String(format: "m_ph0nem0ve%06d", counter)
+        clientIds[r.clientId] = id
+        var body = TextBody(clientId: r.clientId, general: true)
+        body.move = mv; body.isSorting = true
+        sentMessages.append(PhoneMessage(message: TextMessage(id: id, from: "ph_iphone0001", to: to, type: "text", createdAt: Self.now(), ticket: nil, body: body, replyTo: nil),
+                                         workspaceName: names[to] ?? to, deliveredAt: Self.now(), clientId: r.clientId))
+        let line: SortedLine
+        switch mv.to {
+        case "chat": line = SortedLine(where: SortedPlace(kind: "chat"), why: "kept in Chat by you", bestGuess: false)
+        case "new": line = SortedLine(where: SortedPlace(kind: "ticket", ticket: "t_mocknew01", key: "PIL-30", title: "New ticket"), why: "made a new ticket", bestGuess: false)
+        default:
+            let p = [Self.mockQuarterly, Self.mockWebsite].first { $0.ticket == mv.to } ?? SortedPlace(kind: "ticket", ticket: mv.to, title: "A ticket")
+            line = SortedLine(where: p, why: "moved by you", bestGuess: false)
+        }
+        sortedNote(line, about: mv.item, from: to)
         return SendReceipt(id: id, clientId: r.clientId)
     }
     private func deliver(id: String) {

@@ -65,6 +65,45 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Answered"].exists)
     }
 
+    /// ORCH-3430: under a General text the line says where it went; Move picks a place, Undo takes it back, and after the
+    /// window the workspace's new line shows. An unsure text gets the Where does this go? card instead.
+    func testSortedLineMoveWithUndo() {
+        let app = launch(["-openChat", "ws_pilatus001", "-undoSeconds", "6"])
+        let field = el(app, "composer-field")
+        must(app, field, "composer-field")
+        field.tap(); field.typeText("Sort the Linde booking")
+        el(app, "composer-send").tap()
+        let line = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-line-'")).firstMatch
+        must(app, line, "the sorted line")
+        XCTAssertTrue(line.label.contains("Added to Quarterly numbers"), line.label)
+        let move = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-move-'")).firstMatch
+        must(app, move, "Move")
+        move.tap()
+        must(app, el(app, "move-to-t_9m2x4b"), "the Move sheet offers orch's option")
+        el(app, "move-to-chat").tap()
+        let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-undo-'")).firstMatch
+        must(app, undo, "Undo", timeout: 5)
+        XCTAssertTrue(app.staticTexts["Kept in Chat"].exists, "the line says the Move at once")
+        undo.tap()
+        must(app, line, "the old line is back after Undo", timeout: 5)
+        XCTAssertTrue(line.label.contains("Added to Quarterly numbers"))
+        move.tap()
+        must(app, el(app, "move-to-t_9m2x4b"), "the Move sheet")
+        el(app, "move-to-t_9m2x4b").tap()
+        let moved = NSPredicate(format: "label CONTAINS 'Website launch' AND label CONTAINS 'moved by you'")
+        XCTAssertTrue(app.staticTexts.matching(moved).firstMatch.waitForExistence(timeout: 20), "the workspace's new line after the window")
+
+        field.tap(); field.typeText("Unsure about the offsite")
+        el(app, "composer-send").tap()
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-card-'")).firstMatch
+        must(app, card, "the Where does this go? card")
+        XCTAssertTrue(app.staticTexts["Where does this go?"].exists)
+        let keep = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-pick-' AND identifier ENDSWITH '-chat'")).firstMatch
+        must(app, keep, "Keep in Chat on the card")
+        keep.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-undo-'")).firstMatch.waitForExistence(timeout: 5), "the card's pick has Undo too")
+    }
+
     func testHoldToRecordSendsVoiceNote() {
         let app = launch(["-openChat", "ws_pilatus001"])
         let mic = el(app, "composer-mic")

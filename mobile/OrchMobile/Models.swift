@@ -290,6 +290,30 @@ struct ToolAlert: Codable, Sendable, Equatable {
     }
 }
 
+/// Where an inbox item is (ORCH-3430, message.schema.json `place`): a ticket of the workspace, or Chat.
+struct SortedPlace: Codable, Sendable, Equatable, Hashable {
+    let kind: String
+    var ticket: String? = nil
+    var key: String? = nil
+    var title: String? = nil
+    var isTicket: Bool { kind == "ticket" && ticket != nil }
+}
+
+/// "Sorted for you" (ORCH-3430, relay-api.md): the workspace's line under one of this phone's General texts.
+struct SortedLine: Codable, Sendable, Equatable {
+    let `where`: SortedPlace
+    var why: String? = nil
+    var bestGuess: Bool? = nil
+    var unsure: Bool? = nil
+    var options: [SortedPlace]? = nil
+}
+
+/// The person's Move of one of this phone's own General texts (`body.move`, ORCH-3430). `to`: a ticket id, chat or new.
+struct ItemMove: Codable, Sendable, Equatable {
+    let item: String
+    let to: String
+}
+
 /// `GET /v1/phone/messages`: a text between this phone and a workspace (either direction).
 struct TextBody: Codable, Sendable, Equatable {
     var proposalResult: ProposalResult? = nil
@@ -304,8 +328,14 @@ struct TextBody: Codable, Sendable, Equatable {
     var toolAlert: ToolAlert? = nil
     /// The text carried a `tool_alert` at all (a malformed one is ignored, but still never a bubble).
     var isToolAlert: Bool = false
+    /// Where this phone's General text went (ORCH-3430): a quiet line under that text, never a bubble.
+    var sorted: SortedLine? = nil
+    /// The text carried `sorted` or `move` at all (a malformed one is ignored, but still never a bubble).
+    var isSorting: Bool = false
+    /// This phone's Move of one of its texts (ORCH-3430): never a bubble.
+    var move: ItemMove? = nil
     /// Workspace texts that only update a card and never show as a chat bubble.
-    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert }
+    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
     var text: String = ""
     /// Work update about the message's ticket; nil on a plain text.
@@ -347,6 +377,7 @@ struct TextBody: Codable, Sendable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
+        case sorted, move
         case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
     }
     init(from d: Decoder) throws {
@@ -360,6 +391,9 @@ struct TextBody: Codable, Sendable, Equatable {
         isToolAlert = c.contains(.toolAlert)
         toolAlert = try? c.decodeIfPresent(ToolAlert.self, forKey: .toolAlert)
         if let a = toolAlert, !a.isValid { toolAlert = nil }
+        isSorting = c.contains(.sorted) || c.contains(.move)
+        sorted = try? c.decodeIfPresent(SortedLine.self, forKey: .sorted)
+        move = try? c.decodeIfPresent(ItemMove.self, forKey: .move)
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         update = try? c.decodeIfPresent(TextUpdate.self, forKey: .update)
         clientId = try? c.decodeIfPresent(String.self, forKey: .clientId)
@@ -388,6 +422,7 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(reviewResult, forKey: .reviewResult)
         try c.encodeIfPresent(takenBack, forKey: .takenBack)
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
+        try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
         if !text.isEmpty { try c.encode(text, forKey: .text) }
         try c.encodeIfPresent(update, forKey: .update); try c.encodeIfPresent(clientId, forKey: .clientId)
         try c.encodeIfPresent(general, forKey: .general); try c.encodeIfPresent(speak, forKey: .speak)
@@ -1052,8 +1087,10 @@ struct SendRequest: Codable, Sendable, Equatable {
     var envelope: SignedEnvelope? = nil
     /// The person's Add / @ choice in a ticket chat (team chat step 2, ORCH-1175): needs text and a ticket.
     var team: TeamChoice? = nil
+    /// The person's Move of one of this phone's own General texts (ORCH-3430): general true and nothing else.
+    var move: ItemMove? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1061,6 +1098,12 @@ struct SendRequest: Codable, Sendable, Equatable {
         guard Self.isClientId(clientId) else { throw Problem.badClientId }
         guard to.range(of: "^ws_[a-z0-9]{10}$", options: .regularExpression) != nil else { throw Problem.badTarget }
         if let l = location, !(-90...90).contains(l.lat) || !(-180...180).contains(l.lon) { throw Problem.badLocation }
+        if let m = move {
+            guard general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil,
+                  feedback == nil, team == nil, humanReview == nil, SortedRules.isMoveTarget(m.to),
+                  m.item.range(of: "^m_[a-z0-9]{16}$", options: .regularExpression) != nil else { throw Problem.badMove }
+            return
+        }
         guard (text?.isEmpty == false) || !(attachments ?? []).isEmpty || voice != nil || location != nil || feedback != nil else { throw Problem.nothingToSend }
         if general == true, ticket != nil { throw Problem.generalWithTicket }
         if feedback != nil, ticket == nil { throw Problem.feedbackNeedsTicket }
