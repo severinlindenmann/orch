@@ -219,6 +219,22 @@ def test_ticket_groups(built):
     assert groups["working"]["label"] == "Working" and groups["earlier"]["label"] == "Earlier"
 
 
+def test_ticket_groups_carry_counts_not_files(built):
+    """ORCH-3584: the folders list counts only (30,000 files made a 5 MB answer); files come per ticket."""
+    groups = index.ticket_groups(built)
+    tickets = [t for g in groups for t in g["tickets"]]
+    assert tickets and all("files" not in t and t["count"] >= 1 and t["newest"] > 0 for t in tickets)
+    ids = [t["id"] for t in tickets]
+    got = index.ticket_files(built, [*ids, "t_nothere", ""])
+    assert set(got) == {*ids, "t_nothere"} and got["t_nothere"] == []
+    for t in tickets:
+        files = got[t["id"]]
+        assert len(files) == t["count"] and files[0]["changed"] == t["newest"]
+        assert all(f["ticket"] == t["id"] for f in files)
+    many = index.ticket_files(built, [f"t_{i}" for i in range(index.TICKET_FILES_MAX + 20)])
+    assert len(many) == index.TICKET_FILES_MAX
+
+
 def test_versions_and_titles():
     assert index.version_of("catalogue-draft-v2.pdf") == ("catalogue-draft.pdf", 2)
     assert index.version_of("Price list version 3.md") == ("price list.md", 3)

@@ -1252,7 +1252,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/docs":
             from . import docspage
 
-            state, _age = self.server.state_cache.get()
+            # two settings and a count: the copy the dashboard holds is enough, never a wait for a new build of
+            # every ticket (ORCH-3584: the page took 14.6 s after a quiet spell); the first build is waited for
+            cache = self.server.state_cache
+            state = getattr(cache, "state", None)
+            if not isinstance(state, dict):
+                state, _age = cache.get()
             return self._send(200, json.dumps(docspage.build(self.root, state)).encode(), "application/json")
         if path == "/api/links":
             return self._send(
@@ -2132,6 +2137,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if px:
             return self._proxy("POST", px.group(1), px.group(2), "")
         _PORTS.clear()  # an action may start, stop or restart add-ons: every port is looked up live next time
+        self.puller.forget()  # and change what an add-on's view says: the next open pulls it again
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:

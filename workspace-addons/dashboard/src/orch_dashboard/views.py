@@ -17,6 +17,8 @@ from pathlib import Path
 from .data import _argv0, _child_env
 
 TIMEOUT = 10.0  # a view that starts other orch commands (Focus with live sessions) needs more than 2 s on a busy machine
+VIEW_FRESH = 5.0  # seconds a good view is served without pulling again
+VIEW_KEEP = 120.0  # seconds a good view is served at once while one pull renews it
 MAX_BYTES = 256 * 1024
 TONES = ("neutral", "good", "warn", "needs-you", "bad")
 BLOCKS = (
@@ -970,6 +972,33 @@ class ViewPuller:
         return (view, "") if view else (None, "The answer was not in the expected form.")
 
     def pull(self, name: str) -> dict:
+        """The view for a page. A good view younger than VIEW_FRESH is served as it is; one younger than VIEW_KEEP
+        is served at once while one pull renews it in the background (ORCH-3584: every open started `orch <name>
+        view`, 1.5 s for Automation even on a second open). An action forgets them all (forget)."""
+        with self.lock:
+            old = self.last.get(name)
+            age = time.time() - old["fetched"] if old else None
+        if old and age < VIEW_KEEP:
+            if age >= VIEW_FRESH:
+                self._renew(name)
+            now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return {"state": "ok", "view": old["view"], "as_of": old["view"]["generated_at"], "checked": now}
+        return self._pull_shared(name)
+
+    def _renew(self, name: str) -> None:
+        """One background pull (none while one is in flight for this add-on); it ends after that one pull."""
+        with self.lock:
+            if name in self.inflight:
+                return
+        threading.Thread(target=self._pull_shared, args=(name,), daemon=True).start()
+
+    def forget(self) -> None:
+        """An action may change what any view says: the next open pulls again (the old view stays the fallback)."""
+        with self.lock:
+            for old in self.last.values():
+                old["fetched"] = 0.0
+
+    def _pull_shared(self, name: str) -> dict:
         """One pull per add-on at a time: concurrent callers wait for the one in flight and share its result."""
         with self.lock:
             flight = self.inflight.get(name)
