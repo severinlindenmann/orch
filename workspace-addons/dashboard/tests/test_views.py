@@ -864,3 +864,15 @@ def test_long_accordion_text_keeps_the_row_and_actions():
     assert row["detail"][1]["lines"] == ["x" * 199 + "…"]
     assert row["actions"] == item["actions"]
     VALIDATOR.validate(out)
+
+
+def test_paged_views_kept_are_limited(tmp_path):
+    """ORCH-3614: asking for many page numbers never grows the held views without limit."""
+    from orch_dashboard import views
+
+    p = views.ViewPuller(tmp_path, "orch")
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-10T00:00:00Z", "blocks": []}
+    p._run = lambda name, page=1: (view, "")
+    for k in range(2, 2 + views.MAX_PAGED_KEPT + 20):
+        p.pull("lessons", k)
+    assert len([k for k in p.last if "?page=" in k]) == views.MAX_PAGED_KEPT

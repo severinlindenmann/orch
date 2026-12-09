@@ -1574,7 +1574,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if not any(a["name"] == name and a["dashboard"] for a in load_addons(self.root, self.orch_bin)):
                 return self._send(404, b"not found", "text/plain")
             page = (parse_qs(query).get("page") or ["1"])[0]  # ORCH-3614: one page of a long list
-            page = int(page) if page.isdigit() and len(page) <= 5 else 1
+            page = int(page) if page.isascii() and page.isdigit() and len(page) <= 5 else 1
             return self._send(200, json.dumps(self.puller.pull(name, page)).encode(), "application/json")
         # the style guide's own address; its files sit next to it under /styleguide/
         if path == "/styleguide":

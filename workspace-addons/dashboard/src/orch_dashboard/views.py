@@ -20,6 +20,7 @@ TIMEOUT = 10.0  # a view that starts other orch commands (Focus with live sessio
 VIEW_FRESH = 5.0  # seconds a good view is served without pulling again
 VIEW_KEEP = 120.0  # seconds a good view is served at once while one pull renews it
 MAX_BYTES = 256 * 1024
+MAX_PAGED_KEPT = 40  # pages above 1 held at once (ORCH-3614)
 MAX_PAGE = 10_000  # the highest list page a view may name or the page may ask for (ORCH-3614)
 TONES = ("neutral", "good", "warn", "needs-you", "bad")
 BLOCKS = (
@@ -1063,6 +1064,11 @@ class ViewPuller:
         with self.lock:
             if view:
                 self.last[name] = {"view": view, "fetched": time.time()}
+                paged = [k for k in self.last if "?page=" in k]
+                for k in sorted(paged, key=lambda k: self.last[k]["fetched"])[
+                    : max(0, len(paged) - MAX_PAGED_KEPT)
+                ]:
+                    del self.last[k]  # a page number is free to ask for: keep only the newest pages
                 return {"state": "ok", "view": view, "as_of": view["generated_at"], "checked": now}
             old = self.last.get(name)
         if old:
