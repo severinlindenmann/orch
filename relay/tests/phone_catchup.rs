@@ -29,8 +29,8 @@ fn snapshot(w: &Ws, t: &str, rev: i64, light: bool, lines: usize) -> Value {
         view["light"] = true.into();
     } else {
         view["checklist"] =
-            json!([{"text": "Build it", "done": rev % 2 == 0}, {"text": "Test it", "done": false}]);
-        view["done"] = (rev % 2 == 0).then_some(1).unwrap_or(0).into();
+            json!([{"text": "Build it", "done": rev % 2 == 1}, {"text": "Test it", "done": false}]);
+        view["done"] = (rev % 2).into();
         view["total"] = 2.into();
         view["attachments"] = json!([]);
         view["history_tail"] = (0..lines)
