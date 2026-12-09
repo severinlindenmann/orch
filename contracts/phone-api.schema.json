@@ -67,7 +67,7 @@
 
     "send_request": {
       "type": "object", "required": ["to"],
-      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }],
+      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["move"] }],
       "properties": {
         "to": { "$ref": "#/$defs/ws_id" },
         "client_id": { "$ref": "#/$defs/client_id" },
@@ -81,12 +81,14 @@
         "location": { "$ref": "message.schema.json#/$defs/text/properties/location" },
         "feedback": { "$ref": "message.schema.json#/$defs/feedback" },
         "envelope": { "type": "object", "description": "The phone's signature over the message it wrote (msgsig.md, ORCH-1204). The relay checks it and stores the signed id and body; the outer fields must say the same" },
+        "move": { "$ref": "message.schema.json#/$defs/move", "description": "Optional (ORCH-3430, relay-api.md Sorted for you on the phone): the person moves one of this phone's own General texts to a ticket (its id), to Chat or to a new ticket. Only with general true and nothing else (no text, files, voice, location, feedback, ticket, reply_to, team or human_review). The relay refuses (404) an item that is not a text this phone sent to `to`, and copies {general, move} (and client_id) into the body." },
         "team": { "$ref": "message.schema.json#/$defs/team", "description": "Optional (team chat step 2, ORCH-1175): the person's Add / @ choice in a ticket chat. Needs text and a ticket. Copied into the body unchanged; the ticket's workspace decides (it adds only workspaces it may add, names only current members). An Add that works reaches the phones as the group's member_added; one it cannot do (or a workspace already in the chat) gets one text update of kind note to the phone, reply_to = this text: 'Could not add <name>: <why and what to do>' or '<name> is already in this chat.' (ORCH-2814). An older relay drops it: the reply then has no team field." }
       },
       "allOf": [
         { "if": { "required": ["general"], "properties": { "general": { "const": true } } }, "then": { "not": { "required": ["ticket"], "properties": { "ticket": { "type": "string" } } } } },
         { "if": { "required": ["team"] }, "then": { "required": ["ticket", "text"], "properties": { "ticket": { "type": "string" } } } },
-        { "if": { "required": ["feedback"] }, "then": { "required": ["ticket"], "properties": { "ticket": { "type": "string" } } } }
+        { "if": { "required": ["feedback"] }, "then": { "required": ["ticket"], "properties": { "ticket": { "type": "string" } } } },
+        { "if": { "required": ["move"] }, "then": { "required": ["general"], "properties": { "general": { "const": true }, "ticket": { "type": "null" }, "reply_to": { "type": "null" } }, "not": { "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["team"] }, { "required": ["human_review"] }] } } }
       ]
     },
     "send_response": {

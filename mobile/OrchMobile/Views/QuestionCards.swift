@@ -399,7 +399,7 @@ private struct AnswerStatusLine: View {
     }
 }
 
-private struct UndoCountdown: View {
+struct UndoCountdown: View {
     let answer: String
     let seconds: Double
     /// When the answer was tapped (AppModel.pendingAnswerAt), so scrolling away and back does not restart the count.

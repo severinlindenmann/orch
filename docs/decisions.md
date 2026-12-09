@@ -301,6 +301,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   plus the password list). Old `human:<name>` entries stay as written; no file is rewritten. One rule for names and
   `by` fields in the core and every add-on: letters of any language, digits, space and `. _ @ ' -`, never the
   shape of an id. `agent:<tool>` and the person list's `pr_` ids are unchanged.
+- 2026-12-09 (ORCH-3540, owner pick C on ORCH-3522): **fast capture changes the flow, not the screens.** The phone
+  outbox sends per ticket in order, but tickets never wait for each other: a big upload (over 1 MB) runs beside the
+  rest, every new topic is its own line. A new topic is handed over once it is saved on the phone (placeholder at once,
+  upload in the back, retry as before). No relay or workspace change; extra takes of a new topic still wait for its ack.
 - 2026-12-09 (ORCH-3539, owner pick A1 on the ORCH-3522 decision page, `security`): **links this workspace shared
   or published reach the person's own paired phones whole**, also inside text: file links with their key, app
   links with their view token. A chat text to the own phones may carry the app link with its token. Only the own

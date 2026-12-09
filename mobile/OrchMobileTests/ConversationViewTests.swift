@@ -20,6 +20,14 @@ final class ConversationViewTests: XCTestCase {
             if ConversationRules.leftEnd(d) { XCTAssertFalse(ConversationRules.reachedEnd(d - jumpRow), "row shown at \(d)") }
         }
     }
+    /// ORCH-3544: a new last message while the list is at its end never starts an animated scroll (it chased the end
+    /// without stopping under the Add sheet and the app never went idle); away from the end only the person's own glides.
+    func testANewLastMessageAtTheEndJumpsAndNeverGlides() {
+        XCTAssertEqual(ConversationRules.followEnd(atBottom: true, lastIsMine: true), .jump)
+        XCTAssertEqual(ConversationRules.followEnd(atBottom: true, lastIsMine: false), .jump)
+        XCTAssertEqual(ConversationRules.followEnd(atBottom: false, lastIsMine: true), .glide)
+        XCTAssertNil(ConversationRules.followEnd(atBottom: false, lastIsMine: false), "scrolled up: a reply does not pull the list down")
+    }
     func testClockTextHasTwoDigitMinutes() {
         XCTAssertEqual(clockText(1), "00:01")
         XCTAssertEqual(clockText(5.9), "00:05")

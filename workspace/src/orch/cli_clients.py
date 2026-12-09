@@ -1385,6 +1385,10 @@ def _preview_text(m: dict) -> str:
         if k == "ticket_card":
             lines.extend(_card_lines(v))
             continue
+        if k == "ticket_line" and isinstance(v, dict):  # ORCH-3521: the short line, field by field
+            lines.append("ticket line:")
+            lines.extend(f"  {f}: {v[f]}" for f in ("key", "title", "status", "summary") if v.get(f))
+            continue
         if k == "via" and m["type"] == "text":  # ORCH-2458: who wrote it goes along, in plain words
             lines.append("written by: " + ("a helper" if v == "helper" else "a person"))
             continue
@@ -1433,6 +1437,8 @@ def _left_line(m: dict) -> str:
         parts.append(f"the whole ticket {word} (--full)")
     elif b.get("group"):
         parts.append(f"the group card of ticket {word}")
+    elif isinstance(b.get("ticket_line"), dict):  # ORCH-3521: the short line, not the whole ticket
+        parts.append(f"ticket {word}'s title, status and one summary line")
     elif word:
         parts.append(f"a link to ticket {word}, not its content")
     head = "Goes out once sent: " if m.get("sent") is False else "What left this machine: "

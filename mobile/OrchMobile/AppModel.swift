@@ -500,6 +500,20 @@ final class AppModel {
     /// inside a background task so iOS lets the request finish. A permission (Allow) keeps its window: it needs Face ID,
     /// which cannot show while the app is away; it goes when the person is back.
     func sendChosenAnswersNow() {
+        let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
+        for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
+        if !moving.isEmpty {
+            #if canImport(UIKit)
+            let holder = BackgroundTaskHolder()
+            holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-move") { MainActor.assumeIsolated { holder.end() } }
+            #endif
+            Task { [weak self] in
+                for id in moving { await self?.sendChosenMove(id) }
+                #if canImport(UIKit)
+                holder.end()
+                #endif
+            }
+        }
         let due = chosenAnswers.filter { !$0.value.question.isAllow }.map(\.key)
         guard !due.isEmpty else { return }
         #if canImport(UIKit)
@@ -514,6 +528,70 @@ final class AppModel {
             #endif
         }
     }
+    // MARK: Move with undo (ORCH-3430, "Sorted for you")
+
+    /// A Move of one of this phone's General texts: chosen (Undo window), on its way, sent (waiting for the workspace's
+    /// new line) or not sent. Keyed by the text's id.
+    struct PendingMove: Equatable {
+        enum Phase: Equatable { case chosen, sending, sent, failed }
+        let workspace: String
+        let to: String
+        let label: String
+        /// The line the text had when the Move was chosen: a newer one means the workspace has done it.
+        let lineAt: String?
+        /// One client_id per Move: a Try again after a lost reply is the same message (the relay answers duplicate).
+        var clientId = UUID().uuidString.lowercased()
+        var phase: Phase = .chosen
+        var at = Date()
+    }
+    private(set) var moves: [String: PendingMove] = [:]
+    @ObservationIgnored private var moveTimers: [String: Task<Void, Never>] = [:]
+
+    /// Tap on a place = the line says so at once and the undo window starts (the answers' Undo, ORCH-3434); the Move is
+    /// sent when it ends, or at once when the app leaves the screen (`sendChosenAnswersNow`).
+    func chooseMove(_ item: ConvItem, workspace: String, to: String, label: String) {
+        guard SortedRules.isMoveTarget(to), moves[item.id].map({ $0.phase == .failed || $0.phase == .sent }) ?? true else { return }
+        moves[item.id] = PendingMove(workspace: workspace, to: to, label: label, lineAt: item.sortedAt)
+        haptic(.light)
+        moveTimers[item.id] = Task { [weak self, undoDelay] in
+            try? await Task.sleep(for: undoDelay)
+            guard !Task.isCancelled else { return }
+            await self?.sendChosenMove(item.id)
+        }
+    }
+    func undoMove(_ itemId: String) {
+        guard moves[itemId]?.phase == .chosen else { return }
+        moveTimers[itemId]?.cancel(); moveTimers[itemId] = nil; moves[itemId] = nil
+        haptic(.light)
+    }
+    /// Ends the undo window and sends the Move (`POST /v1/phone/send` with `move`, with its envelope like every send).
+    func sendChosenMove(_ itemId: String) async {
+        guard var m = moves[itemId], m.phase == .chosen || m.phase == .failed else { return }
+        moveTimers[itemId] = nil
+        m.phase = .sending; moves[itemId] = m
+        var request = SendRequest(to: m.workspace, clientId: m.clientId, general: true)
+        request.move = ItemMove(item: itemId, to: m.to)
+        do {
+            try request.validate()
+            request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
+            _ = try await client.send(request)
+            guard moves[itemId] != nil else { return }   // signed out meanwhile
+            m.phase = .sent; m.at = Date(); moves[itemId] = m
+            await refresh(quiet: true)
+        } catch {
+            guard moves[itemId] != nil else { return }
+            m.phase = .failed; moves[itemId] = m
+            haptic(.error)
+        }
+    }
+    /// The Move of this text as the line shows it now; a sent one ends when the workspace's newer line arrives or
+    /// after `SortedRules.moveWait` (then the line it has is the truth).
+    func move(for item: ConvItem, now: Date = Date()) -> PendingMove? {
+        guard let m = moves[item.id] else { return nil }
+        if m.phase == .sent && (item.sortedAt != m.lineAt || now.timeIntervalSince(m.at) > SortedRules.moveWait) { return nil }
+        return m
+    }
+
     /// The "Got it" line the workspace sent for a text of this phone.
     func ack(for messageId: String) -> TicketUpdate? { updates.first { $0.replyTo == messageId && $0.kind == "ack" } }
     var openQuestionCount: Int { questions.filter { !$0.isReview && !$0.isMakeTicket && answers[$0.id] == nil }.count }
@@ -1019,11 +1097,13 @@ final class AppModel {
     /// Queue a message (text, voice, photos, files, location, feedback) and send what can be sent. Returns once the relay has it or
     /// the phone is offline (the item then waits in `outbox`, shown with a clock). Throws `SendRequest.Problem` for an empty or
     /// invalid draft. A text for a topic of the relay add-on resolves later via `ConversationBuilder.resolve`.
+    /// `wait: false` (ORCH-3540, New topic): returns as soon as the message is saved on this phone; it leaves in the back,
+    /// so the next ticket can be written at once. The placeholder ("Starting topic") shows from the outbox meanwhile.
     @discardableResult
-    func send(_ draft: MessageDraft, to target: SendTarget) async throws -> OutboxItem {
+    func send(_ draft: MessageDraft, to target: SendTarget, wait: Bool = true) async throws -> OutboxItem {
         var draft = draft
         if let replyTo = draft.replyTo, isGroupCopy(replyTo) { draft.replyTo = nil }
-        let item = try await sendInternal(draft, to: target)
+        let item = try await sendInternal(draft, to: target, wait: wait)
         // an @ tag with a task is also a command to the tagged workspace (§5.9, ORCH-2600); the id comes from the
         // message's client_id, so sending the same message again never makes a second command
         if case .topic(let host, let ticket) = target, let text = draft.text, !text.isEmpty, !draft.mentions.isEmpty {
@@ -1041,11 +1121,15 @@ final class AppModel {
     }
 
     /// Group sends explicitly opt into fan-out; plain sends strip group-copy quotes first.
-    func sendInternal(_ draft: MessageDraft, to target: SendTarget) async throws -> OutboxItem {
+    func sendInternal(_ draft: MessageDraft, to target: SendTarget, wait: Bool = true) async throws -> OutboxItem {
         let item = try outbox.enqueue(draft, to: target)
         // ORCH-2125: only a written index survives a relaunch. Until then the composer's copy is the only safe one.
         if await !outbox.waitUntilSaved(item.clientId), outbox.holdUnsaved(item.clientId, target: target) {
             throw Outbox.SaveProblem.notSaved
+        }
+        guard wait else {
+            Task { [weak self] in await self?.flushOutbox() }
+            return item
         }
         await flushOutbox()
         if let now = outbox.item(clientId: item.clientId) { return now }
@@ -1501,7 +1585,7 @@ final class AppModel {
         LocalSnapshotStore.delete(at: snapshotURL)
         defaults.removeObject(forKey: "pairedPhoneId")
         for t in undoTimers.values { t.cancel() }
-        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
+        undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
