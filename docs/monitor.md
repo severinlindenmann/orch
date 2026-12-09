@@ -53,7 +53,7 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 | id | Watches | Does | State |
 |---|---|---|---|
 | b-memory-busy | memory pressure > 90 % for 5 min (clear 80) | new helpers wait | on |
-| b-load-busy | load per core > 1.5 for 5 min (clear 1.0; Windows has no load) | new helpers wait | on |
+| b-load-busy | load per core > 1.0 for 5 min (clear 0.5, as devmon.sh; Windows has no load) | new helpers wait | on |
 | b-disk-reserve | orch disk < 10 GB free for 1 min (clear 12) | new helpers wait (also while `orch pause`) | on |
 | b-disk-low | orch disk < 20 GB free for 5 min | suggest | on |
 | b-disk-full-soon | orch disk full within 2 days for 30 min | suggest | on |

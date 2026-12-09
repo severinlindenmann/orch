@@ -14,7 +14,8 @@ from __future__ import annotations
 from .targets import slope
 
 TREND_S = 1800  # a trend looks at the last 30 minutes
-VALS_KEEP = 90
+VALS_KEEP = 40  # at most one value a minute is kept: enough for a 30-minute trend
+VAL_EVERY_S = 50
 
 
 def threshold(when: dict) -> tuple[str, float]:
@@ -60,7 +61,8 @@ def step(rule: dict, value: float | None, ep: dict | None, now: float) -> tuple[
     if value is None:
         ep["vals"] = vals
         return None, ep
-    vals.append([now, value])
+    if not vals or now - vals[-1][0] >= VAL_EVERY_S:
+        vals.append([now, value])
     ep["vals"] = vals[-VALS_KEEP:]
     ep["value"] = value
     if ep["firing"]:

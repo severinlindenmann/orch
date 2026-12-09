@@ -182,6 +182,7 @@ def find(entry: str, root: Path | None = None, now: float | None = None, cwds: l
         if not base.is_dir() or _is_link(base):
             return []
         out = []
+        end = time.monotonic() + SIZE_BUDGET_S  # sizes of all candidates together; then 0 (not known)
         try:
             kids = sorted(base.iterdir())
         except OSError:
@@ -193,7 +194,9 @@ def find(entry: str, root: Path | None = None, now: float | None = None, cwds: l
             age_h = (now - _newest_mtime(c)) / 3600
             if age_h < age_need or _in_use(c, cwds):
                 continue
-            out.append(Candidate(str(c), _size(c, 0.5), round(age_h, 1), _ident(c)))
+            left = end - time.monotonic()
+            size = _size(c, min(0.5, left)) if left > 0 else 0
+            out.append(Candidate(str(c), size, round(age_h, 1), _ident(c)))
         return out
     if entry in COMMANDS:
         size = measure(entry, root)["size_gb"]

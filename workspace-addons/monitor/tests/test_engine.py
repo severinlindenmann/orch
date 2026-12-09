@@ -287,3 +287,12 @@ def test_signal_helper_is_polite_first(monkeypatch):
         act._signal(4242, False)
         act._signal(4242, True)
         assert sent == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+
+
+def test_the_loop_writes_state_only_when_something_changed(env, monkeypatch):
+    writes = []
+    real = store.save_state
+    monkeypatch.setattr(store, "save_state", lambda r, s: writes.append(1) or real(r, s))
+    for i in range(6):  # calm numbers that move a little every 10 s
+        tick(env, T0 + i * 10, mem_avail=8.0 + (i % 2) * 0.1)
+    assert len(writes) <= 3  # the first look, a minute value, at most one heartbeat

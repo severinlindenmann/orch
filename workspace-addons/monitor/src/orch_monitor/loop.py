@@ -6,6 +6,7 @@ background process, service.py); `orch monitor tick` runs one look by hand (test
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -13,6 +14,7 @@ from pathlib import Path
 from . import act, api, catalogue, config, judge, owned, sample, store, targets
 
 FOLDERS_EVERY_S = 900
+HEARTBEAT_S = 30
 EPISODES_MAX = 2000
 
 
@@ -24,6 +26,10 @@ class Memory:
         self.last_rows: dict = {}
         self.folders: dict = {}
         self.folders_at = 0.0
+        self.state_text = ""
+        self.state_at = 0.0
+        self.now_key = ""
+        self.now_at = 0.0
 
 
 def _ended(root: Path, rule: dict, now: float) -> bool:
@@ -110,8 +116,18 @@ def tick(root: Path, mem: Memory | None = None, now: float | None = None, smp: s
     st["checked_at"] = now
     st["problems"] = cfg_bad + [f"{b['file']}: {b['error']}" for b in bad]
     doc = api.status_doc(root, smp, ctx, st, live=True, folders=folders, services=services)
-    store.save_state(root, st)
-    store.save_now(root, doc)
+    # Few disk writes for an always-on loop: state.json when something changed (or a 30 s heartbeat for
+    # before-start), now.json when what a person sees changed (or every 30 s for the numbers).
+    calm = {k: v for k, v in st.items() if k not in ("checked_at", "episodes")}  # the live numbers alone do not count
+    calm["episodes"] = {k: {x: y for x, y in e.items() if x != "value"} for k, e in st.get("episodes", {}).items()}
+    text = json.dumps(calm, sort_keys=True, default=str)
+    if text != mem.state_text or now - mem.state_at >= HEARTBEAT_S or now < mem.state_at:
+        store.save_state(root, st)
+        mem.state_text, mem.state_at = text, now
+    key = json.dumps([doc["sentence"], doc["holding"], doc["alerts"]], sort_keys=True, default=str)
+    if key != mem.now_key or now - mem.now_at >= HEARTBEAT_S or now < mem.now_at:
+        store.save_now(root, doc)
+        mem.now_key, mem.now_at = key, now
     store.add_sample(root, api.row(smp, ctx), mem.last_rows)
     return doc
 

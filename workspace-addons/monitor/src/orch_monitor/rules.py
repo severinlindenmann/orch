@@ -260,9 +260,9 @@ BUILTIN = [
         "b-load-busy",
         "Processor overloaded: new helpers wait",
         {"computer": "this"},
-        {"metric": "load_per_core", "over": 1.5, "for": "5m", "clear": 1.0},
+        {"metric": "load_per_core", "over": 1.0, "for": "5m", "clear": 0.5},
         {"do": "hold_starts"},
-        note="Load per core; Windows has no load, so it never fires there.",
+        note="Load per core, as devmon.sh held at 12 on 12 cores; Windows has no load, so it never fires there.",
     ),
     _b(
         "b-disk-reserve",
