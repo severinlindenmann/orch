@@ -380,9 +380,10 @@ def test_argv_snapshot_per_op(act_server, act_orch):
             {"op": "run.take_back", "args": {"ticket": "t_abcdef", "id": "p_abcdef12"}},
             ["run", "take-back", "t_abcdef", "p_abcdef12", *common],
         ),
-        (  # ORCH-3272: Send in a stopped helper's chat, with its retry-safe id; the words go after "--"
+        (  # ORCH-3272: Send in a stopped helper's chat, with its retry-safe id; the words go after "--"; the
+            # helper starts after the answer (ORCH-3531)
             {"op": "run.continue", "args": {"ticket": "t_abcdef", "text": "-go on", "id": "c-12345678"}},
-            ["run", "continue", "t_abcdef", "--id", "c-12345678", *common, "--", "-go on"],
+            ["run", "continue", "t_abcdef", "--id", "c-12345678", "--background", *common, "--", "-go on"],
         ),
         ({"op": "share.set", "args": {"on": True}}, ["share", "on", *common]),
         ({"op": "share.set", "args": {"on": False}}, ["share", "off", *common]),
