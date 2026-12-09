@@ -1098,10 +1098,10 @@ struct SendRequest: Codable, Sendable, Equatable {
         guard Self.isClientId(clientId) else { throw Problem.badClientId }
         guard to.range(of: "^ws_[a-z0-9]{10}$", options: .regularExpression) != nil else { throw Problem.badTarget }
         if let l = location, !(-90...90).contains(l.lat) || !(-180...180).contains(l.lon) { throw Problem.badLocation }
-        if let m = move {
+        if let m = move {   // the relay checks the item's exact id
             guard general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil,
                   feedback == nil, team == nil, humanReview == nil, SortedRules.isMoveTarget(m.to),
-                  m.item.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil   // the relay checks the exact id else { throw Problem.badMove }
+                  m.item.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil else { throw Problem.badMove }
             return
         }
         guard (text?.isEmpty == false) || !(attachments ?? []).isEmpty || voice != nil || location != nil || feedback != nil else { throw Problem.nothingToSend }
