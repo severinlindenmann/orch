@@ -990,6 +990,19 @@ async fn send(
                 ));
             }
         }
+        // ORCH-3430: a Move names one of this phone's own texts to that workspace (any other id answers the same 404).
+        if let Some(item) = v["move"]["item"].as_str() {
+            let own: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND type='text' AND from_addr=?2 AND to_addr=?3)",
+                params![item, pid, to],
+                |r| r.get(0),
+            )?;
+            if !own {
+                return Err(not_found(
+                    "That message is not one of your texts to this workspace.",
+                ));
+            }
+        }
         // Every file must be an upload of this phone (another phone's or an unknown id answers the same 404).
         let blobs = named_blobs(&v);
         for (b, size) in &blobs {
@@ -1019,7 +1032,14 @@ async fn send(
         if v["general"] == true {
             b.insert("general".into(), true.into());
         }
-        for k in ["text", "attachments", "voice", "location", "feedback"] {
+        for k in [
+            "text",
+            "attachments",
+            "voice",
+            "location",
+            "feedback",
+            "move",
+        ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
             }

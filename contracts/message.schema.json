@@ -20,7 +20,7 @@
   "allOf": [
     { "if": { "properties": { "type": { "const": "text" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/text" } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["update"], "not": { "required": ["general"], "properties": { "general": { "const": true } } } } } }, "then": { "required": ["ticket"] } },
-    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["update", "general"], "properties": { "general": { "const": true } } } } }, "then": { "required": ["reply_to"], "properties": { "body": { "not": { "required": ["ticket_view"] }, "properties": { "update": { "properties": { "kind": { "enum": ["ack", "working"] } } } } } } } },
+    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["update", "general"], "properties": { "general": { "const": true } }, "not": { "required": ["sorted"] } } } }, "then": { "required": ["reply_to"], "properties": { "body": { "not": { "required": ["ticket_view"] }, "properties": { "update": { "properties": { "kind": { "enum": ["ack", "working"] } } } } } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["general"], "properties": { "general": { "const": true } } } } }, "then": { "not": { "required": ["ticket"] } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["feedback"] } } }, "then": { "required": ["ticket"] } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["proposal_result"] } } }, "then": { "required": ["reply_to"], "properties": { "type": { "const": "text" }, "body": { "additionalProperties": false, "required": ["text"], "properties": { "text": {}, "proposal_result": {} } } }, "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }] },
@@ -39,6 +39,8 @@
       ] } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["taken_back"] } } }, "then": { "required": ["reply_to", "ticket"], "properties": { "type": { "const": "text" }, "to": { "const": "phones" }, "body": { "additionalProperties": false, "required": ["text"], "properties": { "text": { "type": "string", "not": { "pattern": "\\n" }, "pattern": "^Taken back: [^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]{1,200}$" }, "taken_back": {} } } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["tool_alert"] } } }, "then": { "properties": { "type": { "const": "text" }, "to": { "const": "phones" }, "body": { "additionalProperties": false, "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*\\S[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*$" }, "tool_alert": {} } } }, "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] } } },
+    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["sorted"] } } }, "then": { "required": ["reply_to"], "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }] }, "properties": { "type": { "const": "text" }, "to": { "pattern": "^ph_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["text", "general", "update"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$" }, "general": { "const": true }, "day": {}, "update": { "const": { "kind": "note" } }, "sorted": {} } } } } },
+    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["move"] } } }, "then": { "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["general", "move"], "properties": { "client_id": {}, "general": { "const": true }, "move": {} } } } } },
     { "if": { "properties": { "type": { "const": "control" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/control" } } } },
     { "if": { "properties": { "type": { "const": "file" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/file" } } } },
     { "if": { "properties": { "type": { "const": "question" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/question" } }, "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["proposal"] } } }, "then": { "not": { "required": ["ticket"] } }, "else": { "required": ["ticket"] } } },
@@ -128,8 +130,8 @@
     },
     "text": {
       "type": "object",
-      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["proposal_result"] }, { "required": ["review_result"] }, { "required": ["taken_back"] }],
-      "description": "A text needs at least one of text, attachments, voice, location, feedback, proposal_result, review_result, taken_back. Only the relay sets client_id, attachments, voice, location and feedback (on the text it builds for POST /v1/phone/send); a workspace message with any of them is refused (422 invalid).",
+      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["proposal_result"] }, { "required": ["review_result"] }, { "required": ["taken_back"] }, { "required": ["move"] }],
+      "description": "A text needs at least one of text, attachments, voice, location, feedback, proposal_result, review_result, taken_back, move. Only the relay sets client_id, attachments, voice, location and feedback (on the text it builds for POST /v1/phone/send); a workspace message with any of them is refused (422 invalid).",
       "properties": {
         "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
         "ticket_line": { "$ref": "#/$defs/ticket_line" },
@@ -191,6 +193,8 @@
         "review_result": { "$ref": "#/$defs/review_result" },
         "taken_back": { "$ref": "#/$defs/taken_back" },
         "tool_alert": { "$ref": "#/$defs/tool_alert" },
+        "sorted": { "$ref": "#/$defs/sorted" },
+        "move": { "$ref": "#/$defs/move" },
         "update": {
           "type": "object", "required": ["kind"], "additionalProperties": false,
           "properties": {
@@ -227,6 +231,36 @@
       "type": "object", "additionalProperties": false, "required": ["reason"],
       "properties": {
         "reason": { "type": "string", "minLength": 1, "maxLength": 200, "not": { "pattern": "\\n" }, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*\\S[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*$", "description": "One plain line: why the question no longer matters. No control characters, not blank." }
+      }
+    },
+    "place": {
+      "description": "Where an inbox item is (ORCH-3430): a ticket of the sending workspace (ticket id, its display key when it has one, its title as one plain line) or Chat.",
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["ticket", "chat"] },
+        "ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$" },
+        "key": { "$ref": "#/$defs/display_key" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff\\s][^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*$" }
+      },
+      "if": { "properties": { "kind": { "const": "ticket" } } }, "then": { "required": ["ticket", "title"] }, "else": { "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["title"] }] } }
+    },
+    "sorted": {
+      "description": "Not chat (ORCH-3430, relay-api.md Sorted for you on the phone). The workspace tells the phone that wrote a General text where that text went and why: one text to that phone (`ph_…`), reply_to = the phone's text, general true, update kind note (never pushed, never unread), no ticket, body only {text, general, day?, update, sorted}. The relay checks that reply_to is a text this phone sent to the sender, and refuses a `sorted` over 2048 bytes as compact UTF-8 JSON. The newest one per phone text wins; old phones never show it (a General note is not a bubble). `where` = where it is now; `why` = one plain line (absent = nothing to say); `best_guess` = the small model decided; `options` = up to 3 other tickets for Move; `unsure` true = nobody decided yet and orch is not sure: the phone shows the Where does this go? card with the options, New ticket and Keep in Chat.",
+      "type": "object", "additionalProperties": false, "required": ["where"],
+      "properties": {
+        "where": { "$ref": "#/$defs/place" },
+        "why": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff\\s][^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*$" },
+        "best_guess": { "type": "boolean" },
+        "unsure": { "const": true },
+        "options": { "type": "array", "maxItems": 3, "items": { "allOf": [{ "$ref": "#/$defs/place" }, { "required": ["ticket"] }] } }
+      }
+    },
+    "move": {
+      "description": "Phone texts only (ORCH-3430, relay-api.md Sorted for you on the phone): the person moves one of this phone's own General texts (`item`) to a ticket of the receiving workspace (its id), to Chat (`chat`) or to a new ticket named after the item (`new`). Body only {client_id?, general true, move}; no ticket, no reply_to, no text. The relay refuses (404) an item that is not a text this phone sent to that workspace; a workspace message with `move` is refused (422). Never a bubble; the workspace moves the item like `orch chat move` and sends a new `sorted` note.",
+      "type": "object", "additionalProperties": false, "required": ["item", "to"],
+      "properties": {
+        "item": { "type": "string", "pattern": "^m_[a-z0-9]{16}$" },
+        "to": { "type": "string", "pattern": "^(t_[a-z0-9]{6,16}|chat|new)$" }
       }
     },
     "tool_alert": {
