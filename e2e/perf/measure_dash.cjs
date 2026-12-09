@@ -204,7 +204,17 @@ async function heapMb(cdp) {
       await page.goto(base + '/' + hash);
       await usable(page, hash.startsWith('#addon/'));
       ms = Date.now() - t0;
-    } catch (e) { err = String(e.message || e).split('\n')[0]; }
+    } catch (e) {
+      err = String(e.message || e).split('\n')[0];
+      // what kept the page loading: the parts still marked busy, or how little text it shows (ORCH-3584)
+      const why = await page.evaluate(() => {
+        const m = document.querySelector('main') || document.body;
+        if (!m) return 'no page';
+        const busy = [...m.querySelectorAll('[aria-busy="true"]')].slice(0, 5).map(x => x.dataset.key || x.id || x.className || x.tagName);
+        return busy.length ? 'still loading: ' + busy.join(', ') : 'shows ' + m.innerText.trim().length + ' characters';
+      }).catch(() => '');
+      if (why) err += ' (' + why + ')';
+    }
     await page.waitForTimeout(500);
     const reads = m.reads.filter(r => r[1] >= t0).map(([p, a, b]) => [p, a - t0, b - t0]);
     const failed = m.failed.filter(r => r[2] >= t0).map(([p, status]) => [p, status]);

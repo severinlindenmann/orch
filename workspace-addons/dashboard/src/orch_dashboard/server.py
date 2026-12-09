@@ -2132,6 +2132,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if px:
             return self._proxy("POST", px.group(1), px.group(2), "")
         _PORTS.clear()  # an action may start, stop or restart add-ons: every port is looked up live next time
+        self.puller.forget()  # and change what an add-on's view says: the next open pulls it again
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:
