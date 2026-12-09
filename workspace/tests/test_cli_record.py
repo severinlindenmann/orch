@@ -1056,3 +1056,24 @@ def test_a_workspace_tagged_skill_use_keeps_its_source():
     run = {"uses": [{"kind": "skill", "name": "notes", "source": "workspace"}]}
     cli_record._skill_sources([run], {"skills": [{"name": "notes", "source": "harness", "shadowed": False}]})
     assert run["uses"][0]["source"] == "workspace"
+
+
+def test_a_full_run_memory_forgets_the_oldest_run_not_all(ws, monkeypatch):
+    """ORCH-3584: past _RUN_SEEN_MAX the run remembered first makes room. Starting over (the old rule) meant a
+    workspace with more runs than the limit read every run file again on every pass of a long-lived reader."""
+    from orch import record
+
+    record._RUN_SEEN.clear()
+    monkeypatch.setattr(record, "_RUN_SEEN_MAX", 2)
+    for i in range(5):
+        record._remember((str(ws), f"r_{i:08d}"), ("x",))
+    assert list(record._RUN_SEEN) == [(str(ws), "r_00000003"), (str(ws), "r_00000004")]
+    record._remember((str(ws), "r_00000003"), ("y",))  # one already kept is replaced, nothing forgotten
+    assert len(record._RUN_SEEN) == 2 and record._RUN_SEEN[(str(ws), "r_00000003")] == ("y",)
+    record._RUN_SEEN.clear()
+
+
+def test_the_run_memory_holds_a_90_day_record():
+    from orch import record
+
+    assert record._RUN_SEEN_MAX >= 20000  # more runs than a busy workspace makes in the 90 days the record keeps
