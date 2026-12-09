@@ -603,7 +603,7 @@ fn portal_shows_webhook_and_person_senders() {
 #[test]
 fn portal_show_code_needs_a_workspace() {
     let page = include_str!("../web/portal.html");
-    assert!(page.contains("const ws=selected(f);if(!ws.length)throw new Error("));
+    assert!(page.contains("const ws=reach.value();if(!ws.length)throw new Error("));
 }
 
 #[test]
@@ -613,35 +613,51 @@ fn portal_blur_validation_skips_submit_button() {
 }
 
 #[test]
-fn portal_overview_network_is_the_table_only() {
-    // O-32 (owner, 28 Nov): the Overview shows connections as one table (rows send, columns receive) with a
-    // workspace picker kept in the address as sel=; the Map and Focus variants and the view switch are gone.
+fn portal_overview_is_counts_and_to_dos() {
+    // ORCH-3440 (owner 8 Dec, overview A): four counts, one Needs you list, busiest connections and recent activity.
+    // The 100 x 100 table of O-32 is gone; every connection is a line under Who can do what.
     let page = include_str!("../web/portal.html");
-    let css = include_str!("../web/style.css");
-    assert!(page.contains("function matrixView(sel)") && page.contains("class:'net-matrix'"));
-    assert!(page.contains("P.get('sel')") && page.contains("setParams({sel:pick.value})"));
-    // Connection rows are grouped per workspace pair (one row for both directions).
-    assert!(
-        page.contains("function networkPairs()") && page.contains("function connectionList(id)")
-    );
+    assert!(page.contains("class:'stat-row four'") && page.contains("id:'needs'"));
+    assert!(page.contains("api('/messages/busiest')") && page.contains("'Busiest connections'"));
     for gone in [
-        "function network(",
-        "function egoView(",
-        "NET_VIEWS",
-        "P.get('view')",
-        "How to show the network",
-        "skip-map",
+        "function matrixView(",
+        "function networkView(",
+        "class:'net-matrix'",
+        "P.get('sel')",
+        "function connectionList(",
     ] {
         assert!(!page.contains(gone), "{gone} should be gone");
     }
+}
+
+#[test]
+fn portal_long_lists_come_in_pages() {
+    // ORCH-3440: People and Phones ask the relay for one page with its search and filters; no page asks for every
+    // person, and no list draws one editor per row.
+    let page = include_str!("../web/portal.html");
+    assert!(page.contains("api('/people?'+q)") && page.contains("api('/phones?'+q)"));
+    assert!(
+        !page.contains("api('/people')"),
+        "the whole People list is never asked for"
+    );
+    assert!(
+        page.contains("function listView(o)") && page.contains("function accessPicker(cur,roles")
+    );
     for gone in [
-        ".network{",
-        ".mobile-connections",
-        ".skip-map",
-        ".net-controls .tabs",
+        "function rightsPicker(",
+        "function personPick(",
+        "function checks(",
+        "function drawRules(",
     ] {
-        assert!(!css.contains(gone), "{gone} should be gone");
+        assert!(!page.contains(gone), "{gone} should be gone");
     }
+}
+
+#[test]
+fn portal_workspaces_tab_has_add_workspace_top_button() {
+    // ORCH-3501: the Workspaces tab (ORCH-3439, layout A) shows Add workspace in the topbar, like Overview.
+    let page = include_str!("../web/portal.html");
+    assert!(page.contains("TOP_ACTIONS.workspaces=TOP_ACTIONS.overview;"));
 }
 
 #[test]

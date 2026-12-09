@@ -57,3 +57,28 @@ test('ORCH-2501: the dot between helpers and blocked on Home sits on the line of
   const home = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/home.css'), 'utf8');
   assert.match(home, /\.home-numbers \.row\{align-items:baseline\}/);
 });
+
+// ORCH-3495: ORCH-3480 hid the workspace name with a rule that had no width limit, so the wide menu lost it too.
+test('ORCH-3495: the workspace name hides only in the closed icon rail, never in the wide menu or at 721-1279 px', () => {
+  assert.match(kit, /@media\(min-width:1280px\)\{\.shell:is\(\[data-side=rail\],\[data-live-rail\]\) \.workspace\.ws-switch :is\(\.ws-text,\.ws-chev\)\{display:none\}\}/);
+  assert.doesNotMatch(kit, /\.sidebar:has\(\.nav-label\) \.workspace\.ws-switch :is\(\.ws-text,\.ws-chev\)\{display:none\}/);
+});
+// ORCH-3495, owner picked draft C: never icons only between 721 and 1279 px, and what is below the edge is said.
+test('ORCH-3495: 721-1279 px keeps every menu name in a 192 px column, no icon rail there', () => {
+  const block = kit.slice(kit.indexOf('@media(min-width:721px) and (max-width:1279px){\n'), kit.indexOf('/* The menu closed with its button'));
+  assert.match(block, /\.shell:has\(\.nav-label\)\{--sidebar-width:192px\}/);
+  assert.doesNotMatch(block, /--sidebar-width:64px/);
+  assert.doesNotMatch(block, /\.nav-label[^{]*\)\{display:none\}/);
+  assert.match(block, /\.ws-text strong\{display:block;[^}]*text-overflow:ellipsis/);
+});
+test('ORCH-3495: a list below its edge says how many and which (UI.moreBelow), as its own row under the menu', () => {
+  const js = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/components.js'), 'utf8');
+  const app = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/app.js'), 'utf8');
+  assert.match(js, /UI\.moreBelow=\(list,o=\{\}\)=>/);
+  assert.match(js, /n\+' more below'/);
+  assert.match(js, /else list\.after\(btn\)/);  // after the list, never on top of a row
+  assert.match(kit, /\.more-below\{display:flex;[^}]*border-top:1px solid var\(--border\)/);
+  assert.match(kit, /\.more-below\[hidden\]\{display:none\}/);
+  assert.match(app, /window\.UI\?\.moreBelow\?\.\(sideScroll\)/);
+  assert.match(app, /window\.UI\?\.moreBelow\?\.\(null, \{page: true/);
+});

@@ -211,14 +211,15 @@ def test_argv_snapshot_per_op(act_server, act_orch):
                 "Yes",
             ],
         ),
-        ({"op": "ticket.new", "args": {"title": "--sneaky"}}, ["ticket", "new", *common, "--", "--sneaky"]),
+        # ORCH-3417: the title, note and done-when go on stdin (test_new_ticket_texts_go_on_stdin)
+        ({"op": "ticket.new", "args": {"title": "--sneaky"}}, ["ticket", "new", "--texts-stdin", *common]),
         (
             {"op": "ticket.new", "args": {"title": "Child", "parent": "t_abcdef"}},
-            ["ticket", "new", "--parent=t_abcdef", *common, "--", "Child"],
+            ["ticket", "new", "--parent=t_abcdef", "--texts-stdin", *common],
         ),
         (
             {"op": "ticket.new", "args": {"title": "T", "owner": "Sam", "due": "2026-12-01", "note": "-n"}},
-            ["ticket", "new", "--owner=Sam", "--due=2026-12-01", "--note=-n", *common, "--", "T"],
+            ["ticket", "new", "--owner=Sam", "--due=2026-12-01", "--texts-stdin", *common],
         ),
         (
             {
@@ -1562,15 +1563,27 @@ def test_long_text_over_the_limit_and_short_text_cap_unchanged(act_server):
 def test_paste_long_text_keeps_the_note_short():
     text = "First line\n" + "word " * 800
     _, flags, tail = actions.OPS["ticket.paste"]({"text": text})
-    assert tail == ["First line"]
-    assert flags == ["--title-auto"]  # ORCH-185: the Note stays empty; the text is the note.md file
+    assert (
+        tail == []
+        and json.loads(actions.new_ticket_input("ticket.paste", {"text": text}))["title"] == "First line"
+    )
+    assert flags == ["--title-auto", "--texts-stdin"]  # ORCH-185: the Note stays empty; the text is note.md
+    assert "note" not in json.loads(actions.new_ticket_input("ticket.paste", {"text": text}))
     assert [n for n, _ in actions.attachments("ticket.paste", {"text": text})] == ["note.md"]
     # a short paste is unchanged: no file, the text is the note
     short = "Short title\nand some more"
     _, flags, _ = actions.OPS["ticket.paste"]({"text": short})
-    assert flags == ["--title-auto", "--note=" + short]  # several lines: the agent writes the title
+    assert flags == ["--title-auto", "--texts-stdin"]  # several lines: the agent writes the title
+    assert json.loads(actions.new_ticket_input("ticket.paste", {"text": short})) == {
+        "title": "Short title",
+        "note": short,
+    }
     _, flags, _ = actions.OPS["ticket.paste"]({"text": "Fix the login"})
-    assert flags == ["--note=Fix the login"]  # one short line is its own title
+    assert flags == ["--texts-stdin"]  # one short line is its own title
+    assert (
+        json.loads(actions.new_ticket_input("ticket.paste", {"text": "Fix the login"}))["note"]
+        == "Fix the login"
+    )
     assert actions.attachments("ticket.paste", {"text": short}) == []
 
 
@@ -2119,6 +2132,33 @@ def test_addon_act_allow_script_takes_only_the_shown_key(act_orch, ws):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def _stdin_texts(act_orch):
+    f = act_orch.parent / "stdin.jsonl"
+    return [json.loads(x) for x in f.read_text().splitlines() if x] if f.exists() else []
+
+
+def test_new_ticket_texts_go_on_stdin(act_server, act_orch):
+    """ORCH-3417: a new ticket's title, note and done-when never go to orch as arguments (the list of running
+    programs shows those); they go on stdin. A pasted ticket and every ticket of an epic too."""
+    pw = "Hunt3r" + "Tw0Secret9"
+    note = f"Shop login: https://shop.test/?password={pw}"
+    body = {"op": "ticket.new", "args": {"title": f"Login {pw}", "note": note, "done_when": f"no {pw}"}}
+    s, text, _ = _post_raw(act_server, body)
+    assert s == 200, text
+    s, text, _ = _post_raw(act_server, {"op": "ticket.paste", "args": {"text": f"Pasted\n{pw}"}})
+    assert s == 200, text
+    body = {"op": "ticket.new", "args": {"title": "Epic", "epic": True, "steps": [{"title": f"Part {pw}"}]}}
+    s, text, _ = _post_raw(act_server, body)
+    assert s == 200, text
+    made = [c for c in acts(act_orch) if c[:2] == ["ticket", "new"]]
+    assert len(made) == 4 and all("--texts-stdin" in c for c in made)
+    assert not any(pw in a for c in calls(act_orch) for a in c)
+    got = _stdin_texts(act_orch)
+    assert got[0] == {"title": f"Login {pw}", "note": note, "done_when": f"no {pw}"}
+    assert got[1] == {"title": "Pasted", "note": f"Pasted\n{pw}"}
+    assert [g["title"] for g in got[2:]] == ["Epic", f"Part {pw}"]
 
 
 def test_epic_in_one_request_answers_with_every_ticket(act_server, act_orch):

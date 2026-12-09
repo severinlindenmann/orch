@@ -358,14 +358,35 @@ def _ticket_new(a):
     long_text = a.get("long_text")
     if long_text is not None:
         _text(long_text, "text", limit=MAX_LONG)
-    for k in ("owner", "due", "note", "done_when"):
+    for k in ("owner", "due"):
         v = a.get(k)
         if v:
             v = _text(v, k)
             if k == "due" and not DAY.fullmatch(v):
                 raise BadRequest("The due day must look like 2026-11-30 or 2026-11-30 18:30.")
-            flags.append(f"--{k.replace('_', '-')}={v}")
-    return ["ticket", "new"], flags, [_text(a.get("title"), "title")]
+            flags.append(f"--{k}={v}")
+    _new_texts(a)  # checked here, sent on stdin (new_ticket_input)
+    flags.append("--texts-stdin")
+    return ["ticket", "new"], flags, []
+
+
+def _new_texts(a) -> dict:
+    """The title, note and done-when of a new ticket, checked. ORCH-3417: they go to `orch ticket new` on stdin,
+    never as arguments: a refused password in them would show in the list of running programs."""
+    texts = {"title": _text(a.get("title"), "title")}
+    for k in ("note", "done_when"):
+        if a.get(k):
+            texts[k] = _text(a[k], k)
+    return texts
+
+
+def new_ticket_input(op, a) -> str | None:
+    """The JSON of a new ticket's texts for stdin (ticket.new, ticket.paste), or None for any other op."""
+    if op == "ticket.paste":
+        a = _paste_args(a)
+    elif op != "ticket.new":
+        return None
+    return json.dumps(_new_texts(a), ensure_ascii=False)
 
 
 KEY_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")  # keystore.PROFILE_RE: the name of a key kept for a ticket
@@ -448,15 +469,20 @@ def _ticket_attach(a):
     return ["log", _tid(a.get("ticket"))], [], ["Added files to the ticket"]
 
 
-def _ticket_paste(a):
+def _paste_args(a) -> dict:
+    """ticket.paste as the ticket.new it makes: the first line is the title, the text the note."""
     _only(a, ("text", "parent"))
     text = _text(a.get("text"), limit=MAX_LONG)
     first = next(line.strip() for line in text.splitlines() if line.strip())
     auto = len(text) > LONG_TEXT or len([x for x in text.splitlines() if x.strip()]) > 1 or len(first) > 80
     args = {"title": first[:80], "parent": a.get("parent"), "title_auto": auto}
     if len(text) > LONG_TEXT:  # kept as note.md (see attachments); the Note stays short
-        return _ticket_new({**args, "long_text": text})
-    return _ticket_new({**args, "note": text})
+        return {**args, "long_text": text}
+    return {**args, "note": text}
+
+
+def _ticket_paste(a):
+    return _ticket_new(_paste_args(a))
 
 
 def _page_wait(v) -> bool:
@@ -1658,6 +1684,24 @@ def _link(a, extend=False):
     )
 
 
+def _pin(kind, on):
+    """Pin or unpin a shared file (by id) or an app (by name) on the Publish page (ORCH-3484). Local only."""
+
+    def build(a):
+        key = "id" if kind == "link" else "name"
+        _only(a, (key,))
+        v = a.get(key)
+        if not isinstance(v, str) or not re.fullmatch(
+            r"f_[a-z0-9]+" if kind == "link" else r"[a-z0-9-]{2,40}", v
+        ):
+            raise BadRequest(
+                "That is not a shared file id." if kind == "link" else "That is not an app name."
+            )
+        return ["publish", "pin" if on else "unpin", v], [], []
+
+    return build
+
+
 def _app(verb):
     """Restart, stop or delete a published app by its name (the Publish page's app settings)."""
 
@@ -1767,6 +1811,10 @@ APP_OPS = (
 OPS = {
     "link.extend": lambda a: _link(a, True),
     "link.stop": _link,
+    "link.pin": _pin("link", True),
+    "link.unpin": _pin("link", False),
+    "app.pin": _pin("app", True),
+    "app.unpin": _pin("app", False),
     "app.restart": _app("restart"),
     "app.stop": _app("stop"),
     "app.delete": _app("delete"),
@@ -2344,7 +2392,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if target != args.get("seen"):
             raise BadRequest("This changed after you opened it. Nothing was changed; open it again.")
     env, fds = _person_env(root, orch_bin, op, session)
-    text_in = save_input(args) if op == "addon.act" else None
+    text_in = save_input(args) if op == "addon.act" else new_ticket_input(op, args)
     try:
         r = _run_with_fds(
             [*argv0(orch_bin), *argv],
@@ -2354,7 +2402,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             capture_output=True,
             text=True,
             timeout=_op_timeout(op, args),
-            # a Save's text goes as UTF-8 bytes whatever this computer's language setting is
+            # a Save's or a new ticket's text goes as UTF-8 bytes whatever this computer's language setting is
             **(
                 {"input": text_in, "encoding": "utf-8"}
                 if text_in is not None
@@ -2397,6 +2445,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op in (
             "link.extend",
             "link.stop",
+            "link.pin",
+            "link.unpin",
+            "app.pin",
+            "app.unpin",
             *APP_OPS,
             "config.agent.add",
             "addon.set",

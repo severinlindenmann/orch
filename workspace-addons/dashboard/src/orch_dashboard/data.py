@@ -914,9 +914,10 @@ def _mark_tickets(root: Path, tickets: list[dict]) -> None:
 
 def add_keys(root: Path, tickets: list[dict]) -> None:
     """`keys` on a ticket that has keys kept for it (ORCH-3022, the ticket's Keys row): their names only, from the
-    key profiles (one small file, read once). No field when none; a profiles file that cannot be read adds none."""
+    key profiles (one small file, read once), and `key_uses`: name -> when it was last used or None (ORCH-3417).
+    No field when none; a profiles file that cannot be read adds none."""
     try:
-        from orch import keystore
+        from orch import keepkey, keystore
 
         profiles = keystore.read_profiles(root)
     except Exception:  # noqa: BLE001 - the Keys row is extra: the ticket shows without it
@@ -929,8 +930,14 @@ def add_keys(root: Path, tickets: list[dict]) -> None:
         names = kept.get(t.get("id"))
         if names:
             t["keys"] = sorted(names)
+            # ORCH-3417: when each was last handed to the ticket's helper (None = not used yet), from the record
+            try:
+                t["key_uses"] = keepkey.last_uses(root, t["id"], t["keys"])
+            except Exception:  # noqa: BLE001 - the used line is extra: the row shows "Not used yet"
+                t.pop("key_uses", None)
         else:
             t.pop("keys", None)
+            t.pop("key_uses", None)
 
 
 def add_proof_state(tickets: list[dict], root: Path | None = None) -> None:

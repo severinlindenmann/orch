@@ -33,6 +33,13 @@ key, helper, job), from the adapter's capability flags. For each item:
 - `versions` = per content hash (inventory.md), so a changed skill starts a new line ("since the change: 4 of 4 ok").
 - Items come from the record **and** the inventory, so unused things are listed (`seen: not_seen` or `unknown`).
 
+A run without that event (no writer sends it yet) counts with what its agent tool reports (ORCH-3487): the `SEES` of the
+collector that reads the tool's output (`adapters.collector`; the stream-json collector sees every skill, connection
+(`mcp`), built-in tool and helper start); a `key` use is written by orch itself in every run.
+A run of another tool counts the kinds it used, and `key`.
+
+`days`: runs per UTC day of the window, every day listed (0 included), oldest first; the Insights chart draws it.
+
 `coverage`: runs whose steps were all `full` vs runs with any `partial` step. `since` = recording since. `sharing` = the state
 of the daily upload (usage-counts.md): `on`, `off` (this workspace), `off_by_admin`, `not_connected`; `names`; `last_sent`;
 `queued`.

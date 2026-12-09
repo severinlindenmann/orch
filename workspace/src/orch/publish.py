@@ -289,6 +289,81 @@ def _forget(root: Path, ident: str) -> None:
         net.write_json(_ledger_path(root), led, True)
 
 
+FILE_ID_RE = re.compile(r"^f_[a-z0-9]+$")
+
+
+def _pins_path(root: Path) -> Path:
+    return _keys_path(root).with_name("pins.json")
+
+
+def _pin_kind(ident: str) -> str:
+    if FILE_ID_RE.match(ident):
+        return "file"
+    if NAME_RE.match(ident):
+        return "app"
+    raise Refused("Give a shared file's id (f_...) or an app's name. See them with: orch publish list")
+
+
+def pins(root: Path) -> list[dict]:
+    """What the person pinned on the Publish page, oldest first so rows never jump: [{"kind", "id", "at"}].
+    Kept on this computer next to the share record, no server call: pinning works while publish is down. A pin
+    of something that ended stays until it is unpinned or deleted here; the page simply does not show it."""
+    d = net.read_json(_pins_path(root), {})
+    rows = d.get("pins") if isinstance(d, dict) else None
+    out, seen = [], set()
+    for p in rows if isinstance(rows, list) else []:
+        if (
+            not isinstance(p, dict)
+            or p.get("kind") not in ("file", "app")
+            or not isinstance(p.get("id"), str)
+        ):
+            continue
+        if (FILE_ID_RE if p["kind"] == "file" else NAME_RE).match(p["id"]) and (
+            p["kind"],
+            p["id"],
+        ) not in seen:
+            seen.add((p["kind"], p["id"]))
+            out.append({"kind": p["kind"], "id": p["id"], "at": p.get("at")})
+    return out
+
+
+MAX_PINS = 200  # pins of shares that ended stay (the person unpins them); this keeps the file small
+
+
+def pin(root: Path, ident: str, on: bool = True) -> dict:
+    """Pin (or unpin) a shared file by id or an app by name. Both are safe to repeat."""
+    kind = _pin_kind(ident)
+    rows = pins(root)
+    was = any(p["kind"] == kind and p["id"] == ident for p in rows)
+    if on and not was:
+        if len(rows) >= MAX_PINS:
+            raise Refused(f"{MAX_PINS} things are pinned already. Unpin one first: orch publish pins")
+        rows.append({"kind": kind, "id": ident, "at": _now_iso()})
+    elif not on and was:
+        rows = [p for p in rows if not (p["kind"] == kind and p["id"] == ident)]
+    if on != was:
+        net.write_json(_pins_path(root), {"pins": rows}, True)
+    led = _ledger(root)
+    known = ident in led["files"] if kind == "file" else any(a["name"] == ident for a in led["apps"])
+    return {"ok": True, "kind": kind, "id": ident, "pinned": on, "changed": on != was, "known": known}
+
+
+def _pinned_ids(root: Path) -> dict[tuple[str, str], int]:
+    """(kind, id) -> place in the pin order."""
+    return {(p["kind"], p["id"]): i for i, p in enumerate(pins(root))}
+
+
+def _mark_pinned(root: Path, r: dict) -> dict:
+    marks = _pinned_ids(root)
+    for f in r.get("files", []):
+        if isinstance(f, dict) and ("file", f.get("id")) in marks:
+            f["pinned"] = True
+    for a in r.get("apps", []):
+        if isinstance(a, dict) and ("app", a.get("name")) in marks:
+            a["pinned"] = True
+    return r
+
+
 APP_KEEP = ("name", "stack", "reach", "auth", "public", "url", "stable_url", "expires_at", "updated_at")
 
 
@@ -445,6 +520,7 @@ def scan_files(
         code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
         test = secretscan.is_test(name)  # a test file: its test values are no secrets (ORCH-2573)
         markup = secretscan.is_markup(name)  # a web page: its script code is read as code (ORCH-3206)
+        style = secretscan.is_style(name)  # a style sheet: its selectors are read as code (ORCH-3452)
         for blob, labels in secretscan.passes(data):  # a picture's proven data runs skip only the label rules
             for text in _texts_of(blob):
                 # chunks with an overlap, so a big file is scanned in full and no token is cut in two
@@ -461,6 +537,7 @@ def scan_files(
                         shape=True,
                         test=test,
                         markup=markup and not pos,  # a later chunk may start inside a comment
+                        style=style and not pos,
                     ):
                         hits[(name, f["line"] + line0, f["kind"])] = None
                     if end >= len(text):
@@ -718,14 +795,17 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
             raise
         led = _ledger(root)
         seen = [v["shared_at"] for v in led["files"].values() if v.get("shared_at")]
-        return {
-            "files": local_files(root),
-            "apps": _app_links(
-                root, [{**a, "status": None} for a in led["apps"] if not _is_past(a.get("expires_at"))]
-            ),
-            "unreachable": True,
-            "as_of": led["synced_at"] or max(seen, default=None),
-        }
+        return _mark_pinned(
+            root,
+            {
+                "files": local_files(root),
+                "apps": _app_links(
+                    root, [{**a, "status": None} for a in led["apps"] if not _is_past(a.get("expires_at"))]
+                ),
+                "unreachable": True,
+                "as_of": led["synced_at"] or max(seen, default=None),
+            },
+        )
     keys = net.read_json(_keys_path(root), {})
     names = net.read_json(_names_path(root), {})
     _sync_ledger(root, files, apps)
@@ -738,7 +818,7 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
         for k in ("note", "ticket", "shared_at"):
             if mine.get(f["id"], {}).get(k):
                 f[k] = mine[f["id"]][k]
-    return {"files": files, "apps": _app_links(root, apps)}
+    return _mark_pinned(root, {"files": files, "apps": _app_links(root, apps)})
 
 
 def _app_links(root: Path, apps: list) -> list:
@@ -853,101 +933,117 @@ def view(root: Path) -> dict:
         }
     r = list_all(root, VIEW_TIMEOUT, quick=True)
     down = r.get("unreachable") is True
-    cap = 50
-    shown = [f for f in r["files"] if re.fullmatch(r"f_[a-z0-9]+", str(f.get("id")))]
+    marks = _pinned_ids(root)
+    shown = [f for f in r["files"] if FILE_ID_RE.match(str(f.get("id")))]
     newest: dict = {}
     for f in shown:  # the same name shared twice: the older rows say so
         n = f.get("name")
         if f.get("shared_at") and f["shared_at"] > newest.get(n, ""):
             newest[n] = f["shared_at"]
-    files = []
+    rows = []  # (group facts, item): every file and app once
     for f in shown:
         end, soon = ends(f.get("expires_at"))
         note = _plain(f["note"]) if f.get("note") else None
-        if note:
-            sub = f"\u201c{note}\u201d"
-        elif f.get("shared_at") and newest.get(f.get("name")) not in (None, f["shared_at"]):
-            sub = f"Shared {net.when(f['shared_at'])}, an older copy"
-        else:
-            sub = "No note"
+        older = f.get("shared_at") and newest.get(f.get("name")) not in (None, f["shared_at"])
         ticket = _ticket_label(root, f.get("ticket"))
-        files.append(
-            {
-                "title": _plain(f.get("name") or "(unnamed file)"),
-                "subtitle": sub,
-                "meta": [ticket or " "] + ([] if soon else [end]),
-                **({"chips": [{"label": end, "tone": "warn"}]} if soon else {}),
-                "actions": [
-                    {"label": "Copy link", "action": {"op": "link.copy", "args": {"id": f["id"]}}},
-                    {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}},
-                    {
-                        "label": "Stop sharing",
-                        "tone": "bad",
-                        "action": {"op": "link.stop", "args": {"id": f["id"]}},
-                    },
-                ],
-            }
+        about = (
+            f"“{note}”"
+            if note
+            else (f"Shared {net.when(f['shared_at'])}, an older copy" if older else "No note")
         )
-    apps = []
+        pinned = ("file", f["id"]) in marks
+        detail = [{"label": "Note", "value": f"“{note}”" if note else "No note"}]
+        if ticket:
+            detail.append({"label": "Ticket", "value": ticket})
+        if f.get("shared_at"):
+            detail.append({"label": "Shared", "value": _plain(_cap(net.when(f["shared_at"])))})
+        detail.append({"label": "End", "value": end})
+        rows.append(
+            (
+                {"pin": marks.get(("file", f["id"])), "at": f.get("shared_at"), "ends": f.get("expires_at")},
+                {
+                    "title": _plain(f.get("name") or "(unnamed file)"),
+                    "subtitle": _plain(" · ".join(x for x in (about, ticket) if x)),
+                    "meta": [] if soon else [_short_end(end)],
+                    **({"chips": [{"label": end, "tone": "warn"}]} if soon else {}),
+                    "tag": "file",
+                    "icon": "file",
+                    "when": {"at": _utc(f.get("shared_at")), "ends": _utc(f.get("expires_at"))},
+                    "detail": detail,
+                    "actions": [
+                        {"label": "Copy link", "action": {"op": "link.copy", "args": {"id": f["id"]}}},
+                        {"label": "Extend", "action": {"op": "link.extend", "args": {"id": f["id"]}}},
+                        _pin_action("link", "id", f["id"], pinned),
+                        {
+                            "label": "Stop sharing",
+                            "tone": "bad",
+                            "action": {"op": "link.stop", "args": {"id": f["id"]}},
+                        },
+                    ],
+                },
+            )
+        )
     for a in r["apps"]:
         if not isinstance(a, dict) or not NAME_RE.match(str(a.get("name", ""))):
             continue
         end, soon = ends(a.get("expires_at"))
         when = f"Published {net.when(a['updated_at'])}" if a.get("updated_at") else None
-        # Copy link and Settings act on the app's name; the link itself (with its key) never enters the view
-        acts = [
-            {"label": "Copy link", "action": {"op": "app.copy", "args": {"name": a["name"]}}},
-            {"label": "Settings", "action": {"op": "app.settings", "args": {"name": a["name"]}}},
-        ]
-        # Open is a page op too: a row action carries no plain link (the dashboard refused the whole view
-        # for it and kept showing the last view without the app, ORCH-2465); the page opens it with its key
+        access = _app_access(a)
+        anyone = access.startswith("Anyone")
+        pinned = ("app", a["name"]) in marks
+        # Copy link and Settings act on the app's name; the link itself (with its key) never enters the view.
+        # Open is a page op too: no plain link in a row action (ORCH-2465); the page opens it with its key
+        acts = [{"label": "Copy link", "action": {"op": "app.copy", "args": {"name": a["name"]}}}]
         if a.get("status") == "running":
-            acts.insert(1, {"label": "Open", "action": {"op": "app.open", "args": {"name": a["name"]}}})
-        apps.append(
-            {
-                "title": _plain(a["name"]),
-                "subtitle": _plain(" · ".join(x for x in (_app_stack(a), when) if x)),
-                # at most three: who can open it says both the reach and whether it needs its private link
-                "meta": [_app_state(a), _app_access(a)] + ([] if soon else [end]),
-                **({"chips": [{"label": end, "tone": "warn"}]} if soon else {}),
-                "actions": acts,
-            }
+            acts.append({"label": "Open", "action": {"op": "app.open", "args": {"name": a["name"]}}})
+        acts += [
+            {"label": "Settings", "action": {"op": "app.settings", "args": {"name": a["name"]}}},
+            _pin_action("app", "name", a["name"], pinned),
+        ]
+        chips = ([{"label": access, "tone": "warn"}] if anyone else []) + (
+            [{"label": end, "tone": "warn"}] if soon else []
         )
-    if down:
-        as_of = f"As of {net.when(r['as_of'])}" if r.get("as_of") else "From this workspace's record"
-        count = None
-        empty = {
-            "title": "Nothing recorded on this computer",
-            "text": (
-                "orch can only list what it knows when publish can't be reached. Try again in a few minutes."
-            ),
-        }
-    else:
-        one = len(files) == 1
-        links = f"{len(files)} link{'' if one else 's'}"
-        count = f"{links} \u00b7 anyone with the link can open {'it' if one else 'them'}"
-        empty = {"title": "No shared links", "text": "Share a file to create a private link."}
-    blocks: list = [
-        {
-            "type": "list",
-            "title": "Shared now",
-            **({"meta": as_of if down else count} if (down or files) else {}),
-            "compact": True,
-            "items": files[:cap],
-            "more": max(0, len(files) - cap),
-            "empty": empty,
-        }
-    ]
-    if apps:
-        blocks.append(
-            {
-                "type": "list",
-                "title": "Apps",
-                "compact": True,
-                "items": apps[:cap],
-                "more": max(0, len(apps) - cap),
-            }
+        detail = [{"label": "Kind", "value": _app_stack(a) or "App"}]
+        if a.get("updated_at"):
+            detail.append({"label": "Published", "value": _plain(_cap(net.when(a["updated_at"])))})
+        detail += [
+            {"label": "State", "value": _app_state(a)},
+            {"label": "Who can open it", "value": access},
+            {"label": "End", "value": end},
+        ]
+        rows.append(
+            (
+                {
+                    "pin": marks.get(("app", a["name"])),
+                    "at": a.get("updated_at"),
+                    "ends": a.get("expires_at"),
+                },
+                {
+                    "title": _plain(a["name"]),
+                    # the state first: it is what a person looks for in an app row
+                    "subtitle": _plain(
+                        " · ".join(
+                            x
+                            for x in (
+                                _app_state(a).split(",")[0],
+                                _app_stack(a),
+                                when,
+                                None if anyone else access,
+                            )
+                            if x
+                        )
+                    ),
+                    "meta": [] if soon else [_short_end(end)],
+                    **({"chips": chips} if chips else {}),
+                    "tag": "app",
+                    "icon": "globe",
+                    "when": {"at": _utc(a.get("updated_at")), "ends": _utc(a.get("expires_at"))},
+                    "detail": detail,
+                    "actions": acts,
+                },
+            )
         )
+    blocks = _fit(_groups(rows, down, r.get("as_of")))
     blocks.append(
         {
             "type": "footnote",
@@ -961,11 +1057,179 @@ def view(root: Path) -> dict:
         "header": {"button": {"label": "Share a file", "action": {"op": "link.share"}}},
         "blocks": blocks,
     }
+    if rows:
+        out["find"] = {
+            "placeholder": "Find by name, note or ticket",
+            "filters": [{"label": "Files", "tag": "file"}, {"label": "Apps", "tag": "app"}],
+        }
     if down:
         out["notice"] = CANT_REACH
         out["notice_tone"] = "warn"
         out["button"] = {"label": "Try again", "action": {"op": "addon.refresh"}}
     return out
+
+
+SOON_DAYS = 3  # "Ending soon": ends within this many days
+WEEK_DAYS = 7  # "Shared this week": shared or published within this many days
+GROUP_ROWS = 6  # rows a group shows before "Show all"
+PAGE = 50  # items in one list block (the contract's limit); a longer group is several blocks of one title
+
+
+VIEW_BUDGET = 200 * 1024  # bytes of compact JSON; the dashboard refuses a view over 256 KB
+
+
+def _fit(blocks: list) -> list:
+    """Keep the view under VIEW_BUDGET whatever the mix: the oldest rows leave first, from Everything else,
+    then Shared this week, then Ending soon, and Pinned only as the last resort. A group that lost rows
+    says how many more on its last page (`orch publish list` has them all)."""
+
+    def size() -> int:
+        return len(json.dumps(blocks, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+    for title in ("Everything else", "Shared this week", "Ending soon", "Pinned"):
+        pages = [b for b in blocks if b.get("type") == "list" and b.get("title") == title]
+        left_out = 0
+        while pages and pages[-1]["items"] and size() > VIEW_BUDGET:
+            last = pages[-1]
+            cut = max(1, len(last["items"]) // 4)
+            del last["items"][-cut:]
+            left_out += cut
+            if (
+                not last["items"] and len(pages) > 1
+            ):  # an emptied later page goes; the first keeps the heading
+                blocks.remove(last)
+                pages.pop()
+        if left_out:
+            pages[-1]["more"] = left_out
+        if size() <= VIEW_BUDGET:
+            break
+    return blocks
+
+
+def _utc(iso) -> str | None:
+    """A time for the page's sort: '2026-12-08T10:00:00Z' (the contract's form), else None."""
+    import datetime as dt
+
+    try:
+        t = dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    t = t if t.tzinfo else t.replace(tzinfo=dt.UTC)
+    return t.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _cap(text: str) -> str:
+    """'today 18:02' -> 'Today 18:02'; 'Sun 29 Nov' stays as it is (str.capitalize would write 'nov')."""
+    return text[:1].upper() + text[1:]
+
+
+def _short_end(end: str) -> str:
+    """The end in a row is short ("Kept"); the menu says it in full."""
+    return "Kept" if end == "Kept until you delete it" else end
+
+
+def _pin_action(kind: str, key: str, ident: str, pinned: bool) -> dict:
+    verb = "unpin" if pinned else "pin"
+    return {"label": "Unpin" if pinned else "Pin", "action": {"op": f"{kind}.{verb}", "args": {key: ident}}}
+
+
+def _left_s(iso) -> float | None:
+    import datetime as dt
+
+    try:
+        t = dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    t = t if t.tzinfo else t.replace(tzinfo=dt.UTC)
+    return (t - dt.datetime.now(dt.UTC)).total_seconds()
+
+
+def _groups(rows: list, down: bool, as_of) -> list:
+    """Draft C (owner's pick, ORCH-3484): Pinned, Ending soon, Shared this week, Everything else. Every item
+    stands in the first group that fits, once. A group longer than one block is several blocks of one title
+    (its pages); the page joins them, folds them after GROUP_ROWS and searches all of them."""
+    pinned, soon, week, rest = [], [], [], []
+    for g, item in rows:
+        left_end, left_at = _left_s(g["ends"]) if g["ends"] else None, _left_s(g["at"]) if g["at"] else None
+        if g["pin"] is not None:
+            pinned.append((g, item))
+        elif left_end is not None and 0 < left_end <= SOON_DAYS * 86400:
+            soon.append((g, item))
+        elif left_at is not None and -left_at <= WEEK_DAYS * 86400:
+            week.append((g, item))
+        else:
+            rest.append((g, item))
+    pinned.sort(key=lambda x: x[0]["pin"])  # pin order: a new pin goes last, rows never jump
+    soon.sort(key=lambda x: (x[0]["ends"] or "", x[1]["title"]))
+    for grp in (week, rest):
+        grp.sort(key=lambda x: (x[0]["at"] or "", x[1]["title"]), reverse=True)  # newest first
+    groups = [
+        ("Pinned", pinned, None, GROUP_ROWS),
+        ("Ending soon", soon, "in the next 3 days", GROUP_ROWS),
+        ("Shared this week", week, None, GROUP_ROWS),
+        ("Everything else", rest, None, 0),
+    ]
+    blocks: list = []
+    for title, grp, hint, fold in groups:
+        items = [i for _, i in grp]
+        if not items and title == "Pinned" and rows:  # where pins will go, said once in one quiet line
+            blocks.append(
+                {
+                    "type": "list",
+                    "title": title,
+                    "compact": True,
+                    "menu": True,
+                    "items": [],
+                    "empty": {
+                        "title": "Nothing pinned yet",
+                        "text": "Pin what you open often and it stays here",
+                    },
+                }
+            )
+            continue
+        if not items:
+            continue
+        for at in range(0, len(items), PAGE):
+            page = {
+                "type": "list",
+                "title": title,
+                "compact": True,
+                "menu": True,
+                "items": items[at : at + PAGE],
+            }
+            if at == 0:
+                page["count"] = len(items)
+                if hint:
+                    page["meta"] = hint
+                if len(items) > fold + 1:
+                    page["fold"] = fold
+                if title == "Everything else":
+                    page["sort"] = True
+            blocks.append(page)
+    if down:
+        as_of_text = f"As of {net.when(as_of)}" if as_of else "From this workspace's record"
+        if blocks:
+            blocks[0]["meta"] = as_of_text
+    if not blocks:
+        blocks.append(
+            {
+                "type": "list",
+                "title": "Shared",
+                "compact": True,
+                "items": [],
+                **({"meta": as_of_text} if down else {}),
+                "empty": {
+                    "title": "Nothing recorded on this computer",
+                    "text": (
+                        "orch can only list what it knows when publish can't be reached. "
+                        "Try again in a few minutes."
+                    ),
+                }
+                if down
+                else {"title": "No shared links", "text": "Share a file to create a private link."},
+            }
+        )
+    return blocks
 
 
 def delete(root: Path, ident: str) -> str:
@@ -978,10 +1242,20 @@ def delete(root: Path, ident: str) -> str:
         if names.pop(ident, None) is not None:
             net.write_json(_names_path(root), names, True)
         _forget(root, ident)
+        _unpin_gone(root, "file", ident)
         return "file"
     _app_name(ident)
     _api(root, "DELETE", f"/v1/apps/{ident}")
+    _unpin_gone(root, "app", ident)
     return "app"
+
+
+def _unpin_gone(root: Path, kind: str, ident: str) -> None:
+    """A delete the server confirmed is the one time a pin goes by itself."""
+    rows = pins(root)
+    keep = [p for p in rows if not (p["kind"] == kind and p["id"] == ident)]
+    if len(keep) != len(rows):
+        net.write_json(_pins_path(root), {"pins": keep}, True)
 
 
 def _app_name(name: str, new: bool = False) -> str:

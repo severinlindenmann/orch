@@ -11,8 +11,15 @@ also send long recordings (meetings) as encrypted jobs. API: `contracts/transcri
   to q5_0 (1.1 GB, about 2 GB of memory while it runs). One model for English, German and Swiss German; it finds
   the language by itself; Swiss German comes out as written Standard German. Why this one, with the measurements:
   ticket ORCH-1258, `model-choice.md`.
-- **Voice detection** (Silero, 1 MB) runs first: silence, noise and broken audio give an empty transcript instead of
-  made-up text such as "Vielen Dank".
+- **Voice detection** (Silero, 1 MB) runs first, in our own code (`src/engine.rs`): whisper-rs's `state.full()`
+  ignores whisper.cpp's built-in voice detection, so until ORCH-3485 it never ran and silence reached the model.
+  Only the speech parts are decoded, in chunks of real audio (parts less than 2 s apart joined, at most 28 s), each
+  with its own times. Silence, noise and broken audio give an empty transcript instead of made-up text.
+- **Made-up text filter** (`src/clean.rs`, ORCH-3485): digital silence is skipped before the model; a segment is
+  dropped when the model says "probably no speech" and was unsure of its words (OpenAI's reference rule); subtitle
+  credits Whisper learnt from TV ("Untertitelung des ZDF", "Die Sendung wurde vom NDR live untertitelt", Amara)
+  and music marks are dropped; a phrase looping 5 or more times is cut to once; the same segment 3 or more times in
+  a row (3 or more words) keeps the first. "Danke fürs Zuschauen" and the like are dropped only when they are all a chunk heard.
 - Any multilingual Whisper ggml file works (`ORCH_TRANSCRIPTION_MODEL`); plain `large-v3-turbo` is the fallback
   choice when Swiss German does not matter.
 

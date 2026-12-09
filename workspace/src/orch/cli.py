@@ -142,7 +142,13 @@ def _out(args, data, text: str) -> None:
         data = history.shown_json(history.args_root(args), data)
     nextstep.remember(args, data)
     try:
-        print(json.dumps(data, indent=2, ensure_ascii=False) if args.json else text)
+        if not args.json:
+            print(text)
+        elif isinstance(data, dict) and str(data.get("schema", "")).startswith("orch.addon-view/"):
+            # a view is read by the dashboard, which takes at most 256 KB: no indent (halves the size)
+            print(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+        else:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
         sys.stdout.flush()
     except (BrokenPipeError, OSError):  # the reader is gone: nobody wants the output; end quietly (ORCH-2927)
         with contextlib.suppress(OSError, ValueError):
@@ -663,6 +669,28 @@ def build_parser(
     return p
 
 
+TEXTS_STDIN_MAX = 1024 * 1024  # UTF-8 bytes of the JSON on stdin; the ticket's own limits apply after it
+
+
+def _ticket_texts_stdin() -> dict:
+    """{"title", "note"?, "done_when"?} for `orch ticket new --texts-stdin` (ORCH-3417). Refused unless stdin
+    holds a JSON object with a text title and only these texts. A refusal never repeats what was read."""
+    raw = b"" if term.is_terminal(sys.stdin) else sys.stdin.buffer.read(TEXTS_STDIN_MAX + 1)
+    shape = '{"title": "...", "note": "...", "done_when": "..."}'
+    if len(raw) > TEXTS_STDIN_MAX:
+        raise Refused("The texts on stdin are too long.")
+    try:
+        data = json.loads(raw.decode("utf-8")) if raw.strip() else None
+    except (ValueError, RecursionError):  # RecursionError: `[[[[...` nested too deep
+        raise Refused(f"--texts-stdin reads JSON from stdin: {shape}. This was not valid JSON.") from None
+    if not isinstance(data, dict) or not isinstance(data.get("title"), str):
+        raise Refused(f"--texts-stdin reads JSON with a title from stdin: {shape}")
+    extra = set(data) - {"title", "note", "done_when"}
+    if extra or any(not isinstance(v, str) for v in data.values()):
+        raise Refused(f"--texts-stdin takes only texts for title, note and done_when: {shape}")
+    return {k: v for k, v in data.items() if k == "title" or v}
+
+
 def _leading_parsers(sub, common):
     """The commands cli.py itself runs that come before the ticket commands in help."""
     x = sub.add_parser("init", parents=[common], help="set up this folder (safe to repeat)")
@@ -714,7 +742,7 @@ def _leading_parsers(sub, common):
 def _ticket_parsers(sub, common):
     t = sub.add_parser("ticket", help="tickets").add_subparsers(dest="sub", required=True)
     x = t.add_parser("new", parents=[common], help="make a ticket")
-    x.add_argument("title")
+    x.add_argument("title", nargs="?")
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
@@ -722,6 +750,12 @@ def _ticket_parsers(sub, common):
     )
     x.add_argument("--note", help="a free note")
     x.add_argument("--done-when", help="what should be true when it is done")
+    x.add_argument(
+        "--texts-stdin",
+        action="store_true",
+        help='read the title, note and done-when as JSON from stdin ({"title": ..., "note": ..., '
+        '"done_when": ...}), so they never show in the list of running programs',
+    )
     x.add_argument(
         "--keep-key",
         metavar="NAME",
@@ -1577,6 +1611,15 @@ def run(args: argparse.Namespace) -> None:
             _person_only_review_off(args)
         title = args.title
         fields = {k: getattr(args, k) for k in ("owner", "due", "note", "done_when") if getattr(args, k)}
+        if args.texts_stdin:  # ORCH-3417: a refused password in a text never shows in the process list
+            if title is not None or args.note or args.done_when:
+                raise Refused("With --texts-stdin the title, note and done-when come only on stdin.")
+            texts = _ticket_texts_stdin()
+            title = texts.pop("title")
+            fields.update(texts)
+        elif title is None:  # the same usage error as before the title became optional
+            sys.stderr.write(_EXAMPLES["orch ticket new"] + "\n")
+            raise SystemExit(2)
         kept = None
         if args.keep_key is not None:  # ORCH-3022: keep the text's password or token as a key for this ticket
             from orch import keepkey, renew

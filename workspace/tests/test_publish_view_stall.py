@@ -36,10 +36,10 @@ def test_view_gives_up_on_a_stalled_request_and_lists_the_local_record(proj, run
         v["notice"] == "Publish can't be reached. People may not be able to open your links until it is back."
     )
     assert v["button"]["action"] == {"op": "addon.refresh"}
-    shared = v["blocks"][0]
-    assert [i["actions"][0]["action"]["args"]["id"] for i in shared["items"]] == [fid]
-    assert shared["items"][0]["subtitle"] == "“Draft plan”"
-    assert shared["meta"].startswith("As of ") and "No shared links" not in json.dumps(v)
+    items = [i for b in v["blocks"] if b.get("type") == "list" for i in b["items"]]
+    assert [i["actions"][0]["action"]["args"]["id"] for i in items] == [fid]
+    assert items[0]["subtitle"] == "“Draft plan”"
+    assert v["blocks"][0]["meta"].startswith("As of ") and "No shared links" not in json.dumps(v)
 
 
 def test_other_publish_commands_keep_the_long_limit(proj, run, pub, monkeypatch):

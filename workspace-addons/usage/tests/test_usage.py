@@ -254,6 +254,16 @@ def test_actor_comes_from_the_run(cli, fake_switcher, ws, monkeypatch):
     assert code == 2 and "not a valid name" in d["error"]
 
 
+def test_a_person_name_with_a_space_can_save(cli, fake_switcher, ws):
+    """The dashboard acts as human:<sign-in name>; a relay name may hold a space (ORCH-3472)."""
+    jrun(cli, "list")
+    code, d = jrun(cli, "limit", "first", "80", "--by", "human:Severin Lindenmann")
+    assert code == 0, d
+    assert store.history(ws)[0]["who"] == "human:Severin Lindenmann"
+    for bad in ("human: x", "human:x ", "human:<b>", "human:a\x85b", "human:a\u2028b"):
+        assert jrun(cli, "limit", "first", "70", "--by", bad)[0] == 2
+
+
 def test_no_workspace_is_refused(tmp_path, monkeypatch, capsys):
     from orch_usage.cli import main
 

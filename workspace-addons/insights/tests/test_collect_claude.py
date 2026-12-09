@@ -529,3 +529,47 @@ def test_collect_real_symlinked_run_file_raises_tampered(store, tmp_path):
     assert outside.read_text() == ""
     reason = "reparse" if os.name == "nt" else "link"  # Windows names a symlink a reparse point
     assert '"schema":"orch.record-alert/1"' in _alerts(ws) and f'"reason":"{reason}"' in _alerts(ws)
+
+
+def test_reading_a_skill_file_is_a_skill_use():
+    """ORCH-3487: orch's blocks say "Read .agents/skills/<name>/SKILL.md"; that read is a use of the skill."""
+    from orch_insights.collector import describe_tool
+
+    used = lambda name, inp: describe_tool(name, inp)[0]
+    assert used("Read", {"file_path": "/w/.agents/skills/orch/SKILL.md"})["name"] == "orch"
+    assert used("Read", {"file_path": "/w/.agents/skills/orch/SKILL.md"})["source"] == "workspace"
+    assert used("Read", {"file_path": "/h/.claude/skills/notes/SKILL.md"})["source"] == "harness"
+    assert used("Bash", {"command": "cat .agents/skills/orch-files/SKILL.md | head"})["name"] == "orch-files"
+    assert (
+        used("Bash", {"command": "grep x .agents/skills/orch/SKILL.md"})["kind"] == "tool"
+    )  # a search, not a read
+    assert used("Read", {"file_path": "/w/README.md"}) == {
+        "kind": "tool",
+        "name": "Read",
+        "action": None,
+        "source": "builtin",
+        "version": None,
+    }
+
+
+def test_plugin_connection_counts_under_its_server_name():
+    from orch_insights.collector import describe_tool
+
+    assert describe_tool("mcp__plugin_playwright_playwright__browser_click", {})[0]["name"] == "playwright"
+    assert (
+        describe_tool("mcp__plugin_chrome-devtools-mcp_chrome-devtools__click", {})[0]["name"]
+        == "chrome-devtools"
+    )
+    assert describe_tool("mcp__github__list", {})[0]["name"] == "github"
+
+
+def test_editing_a_skill_file_is_not_a_use():
+    from orch_insights.collector import describe_tool
+
+    assert (
+        describe_tool("Bash", {"command": "sed -i '' 's/a/b/' .agents/skills/orch/SKILL.md"})[0]["kind"]
+        == "tool"
+    )
+    assert (
+        describe_tool("Bash", {"command": "sed -n 1,20p .agents/skills/orch/SKILL.md"})[0]["kind"] == "skill"
+    )

@@ -92,7 +92,9 @@ def validated(counts):
     allowed = SCHEMA["properties"]["items"]["items"]["properties"]
     if not all(isinstance(item, dict) for item in counts["items"]):
         return None
-    clean = {**counts, "items": _keep(counts["items"], allowed)}
+    # a field a newer orch added is left out, never a reason to show nothing (ORCH-3487); known ones stay strict
+    clean = {k: v for k, v in counts.items() if k in SCHEMA["properties"]}
+    clean["items"] = _keep(counts["items"], allowed)
     if "inventory" in counts:
         clean["inventory"] = _clean_inventory(counts["inventory"])
     if not VALIDATOR.is_valid(clean):
@@ -122,13 +124,22 @@ def _health(item, generated):
     return "working"
 
 
+# ORCH-3487: words a name writes in its own way ("openai-api-credit" is "OpenAI API credit", not "Openai api credit")
+_WORDS = {
+    "api": "API", "openai": "OpenAI", "github": "GitHub", "gitlab": "GitLab", "ux": "UX", "ui": "UI", "vm": "VM",
+    "mcp": "MCP", "ai": "AI", "pdf": "PDF", "csv": "CSV", "json": "JSON", "url": "URL", "ios": "iOS", "sql": "SQL",
+    "html": "HTML", "css": "CSS", "llm": "LLM", "ci": "CI", "pr": "PR", "aws": "AWS", "gcp": "GCP", "macos": "macOS",
+}  # fmt: skip
+
+
 def _name(item, inventory):
     if item["kind"] == "key":
         return item["name"]
     if item["kind"] == "mcp" and inventory.get("label"):
         return inventory["label"]
-    name = item["name"].replace("-", " ").replace("_", " ")
-    return name[:1].upper() + name[1:]
+    words = item["name"].replace("-", " ").replace("_", " ").split(" ")
+    name = " ".join(_WORDS.get(w.lower(), w) for w in words)
+    return name if words[0].lower() in _WORDS else name[:1].upper() + name[1:]  # "iOS build", not "IOS build"
 
 
 def _row(item, inventory, generated):
@@ -250,16 +261,61 @@ def lost_view(counts):
     n = lost.get("lines") if isinstance(lost, dict) else 0
     if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
         return None
+    first, last = lost.get("first"), lost.get("last")
+    if _real_day(first) and _real_day(last) and first <= last:
+        # ORCH-3487: name the days, so an old loss is not read as one still going on
+        when = f"on {_day_name(first)}" if first == last else f"from {_day_name(first)} to {_day_name(last)}"
+    else:
+        when = "in the last 30 days"
     return {
         "lines": n,
-        "text": f"{n:,} helper actions in the last 30 days were not recorded, so the counts on this page are too low. They cannot be added back. If the number keeps growing, press Report a problem.",
+        "text": f"{n:,} helper actions {when} were not recorded, so the counts on this page are too low. They cannot be added back. If the number keeps growing, press Report a problem.",
     }
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _real_day(day):
+    try:
+        return isinstance(day, str) and bool(_DAY.fullmatch(day)) and bool(datetime.strptime(day, "%Y-%m-%d"))
+    except ValueError:
+        return False
+
+
+def _day_name(day):
+    return f"{int(day[8:10])} {_MONTHS[int(day[5:7]) - 1]}"
 
 
 def _started(counts):
     """Runs orch started (ORCH-966); 0 when the answer does not carry it (an older orch)."""
     n = counts.get("started")
     return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+
+
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def days_view(counts):
+    """ORCH-3487: runs per day for the Work over time chart, oldest first; [] when the answer has none (an older
+    orch) or any entry is not a plain day and count, so the page says it cannot draw it rather than a wrong bar."""
+    days = counts.get("days") if isinstance(counts, dict) else None
+    if not isinstance(days, list):
+        return []
+    out = []
+    for d in days[-366:]:
+        if not isinstance(d, dict):
+            return []
+        n = d.get("runs")
+        if (
+            not (isinstance(d.get("day"), str) and _DAY.fullmatch(d["day"]))
+            or not isinstance(n, int)
+            or isinstance(n, bool)
+            or n < 0
+        ):
+            return []
+        out.append({"day": d["day"], "runs": n})
+    return out
 
 
 def build_overview(counts) -> dict:
@@ -278,6 +334,7 @@ def build_overview(counts) -> dict:
     return {
         "window": "last 30 days",
         "runs": counts["runs"],
+        "days": days_view(counts),
         "started": _started(counts),
         "tickets": counts["tickets"],
         "complete": True,

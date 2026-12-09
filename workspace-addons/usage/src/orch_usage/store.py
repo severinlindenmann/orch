@@ -71,7 +71,9 @@ MONEY_TYPES = (
 
 _ID = re.compile(r"a_[a-z0-9]{6}")
 _PROVIDER = re.compile(r"[a-z][a-z0-9-]{0,31}")
-_ACTOR = re.compile(r"(human|agent):[^\s<>]{1,64}")
+_ACTOR = re.compile(
+    r"(human|agent):(?=\S)[^\x00-\x1f\x7f-\x9f<>\u2028\u2029]{1,64}(?<=\S)"
+)  # a name may hold spaces (ORCH-3472)
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 

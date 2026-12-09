@@ -29,37 +29,52 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
 
   // Groups: create one, put both workspaces in it
   await p.goto(admin + '/admin#groups');
-  await p.locator('input[name=groupName]').fill(group);  // labelled Group name or New group, by whether groups exist
-  await p.getByRole('button', { name: 'Create group' }).click();
-  await p.getByRole('heading', { name: new RegExp(`^${group}\\s*·`) }).waitFor({ timeout: 15000 });  // "Team · 0 workspaces"
+  // (ORCH-3440 layout A: New group in the top bar opens a panel; after Create the group's own panel opens, where a
+  // workspace is found by name and added with its Add button)
+  await p.getByRole('link', { name: 'New group' }).first().click();  // the top bar's main action is a link
+  const ng = p.locator('dialog.sheet[aria-label="New group"]');
+  await ng.locator('input[name=groupName]').fill(group);
+  await ng.getByRole('button', { name: 'Create group' }).click();
+  const gp = p.locator('dialog.sheet').filter({ has: p.getByRole('heading', { name: group, exact: true }) });
+  await gp.waitFor({ timeout: 15000 });
   for (const ws of [A, B]) {
-    await p.getByRole('combobox', { name: `Add a workspace to ${group}` }).selectOption({ label: ws });
+    await gp.getByRole('searchbox', { name: 'Add a workspace to this group' }).fill(ws);
+    await gp.locator('.access-hit').filter({ hasText: ws }).first().getByRole('button', { name: 'Add' }).click();
     await p.getByText(`${ws} joined ${group}.`).first().waitFor({ timeout: 15000 });
   }
+  await gp.getByRole('button', { name: 'Close' }).first().click();
   out.groupDone = true;
   await shot('groups');
 
   // Who can do what: allow A -> B, save
   // (P-012: the page lists only pairs with a rule; a new pair goes through Add connection, which starts empty, P-017)
   await p.goto(admin + '/admin#rules');
-  await p.getByRole('button', { name: 'Add connection' }).first().click();
+  // The top bar's Add connection link is always there; the empty-state button shows only while no connection exists,
+  // and in the full run earlier scenarios have left connections on the relay (ORCH-3514)
+  await p.locator('#top-add').filter({ hasText: 'Add connection' }).click();
   const sheet = p.locator('dialog.sheet');
   await sheet.getByLabel('From', { exact: true }).selectOption({ label: A });
   await sheet.getByLabel('To', { exact: true }).selectOption({ label: B });
   await sheet.getByRole('switch', { name: `${A} to ${B}: Send messages and files` }).check();
   await sheet.getByRole('button', { name: 'Save', exact: true }).click();
   await p.getByText('Saved').first().waitFor({ timeout: 15000 });
-  await p.getByText(`${A} → ${B}`, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 15000 });
+  // ORCH-3440: the connections list is a table, From and To in their own cells ("A" | "→ B")
+  await p.getByRole('row').filter({ has: p.getByRole('cell', { name: A, exact: true }) })
+    .filter({ has: p.getByRole('cell', { name: `→ ${B}`, exact: true }) }).first().waitFor({ timeout: 15000 });
   out.ruleSaved = true;
   await shot('rules');
 
   // Phones: a code that can reach A
   await p.goto(admin + '/admin#phones');
-  await p.getByLabel('Name', { exact: true }).filter({ visible: true }).first().fill('E2E phone');
-  await p.getByText(A, { exact: true }).filter({ visible: true }).first().click();
-  await p.getByRole('button', { name: 'Show code' }).click();
-  await p.getByText('orch://pair').first().waitFor({ timeout: 15000 });
-  out.pairLink = ((await p.locator('main').innerText()).match(/orch:\/\/pair\S+/) || [''])[0];
+  // (ORCH-3440: New code or link in the top bar opens a panel; a workspace it can reach is found by name and added)
+  await p.getByRole('link', { name: 'New code or link' }).first().click();
+  const ph = p.locator('dialog.sheet[aria-label="New code or link"]');
+  await ph.getByLabel('Name', { exact: true }).fill('E2E phone');
+  await ph.getByRole('searchbox', { name: 'Add a workspace' }).fill(A);
+  await ph.getByRole('button', { name: `Add ${A}`, exact: true }).click();
+  await ph.getByRole('button', { name: 'Show code' }).click();
+  await ph.getByText('orch://pair').first().waitFor({ timeout: 15000 });
+  out.pairLink = ((await ph.innerText()).match(/orch:\/\/pair\S+/) || [''])[0];
   await shot('phones');
 
   // the same pages at phone width: no sideways scrolling

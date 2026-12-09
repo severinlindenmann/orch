@@ -38,10 +38,11 @@ def test_shared_file_keeps_actions_with_stop_sharing_in_danger_tone(proj, monkey
         },
     )
     v = publish.view(proj)
-    row = v["blocks"][0]["items"][0]
+    (row,) = [i for b in v["blocks"] if b.get("type") == "list" for i in b["items"]]
     assert [(a["label"], a["action"]["op"]) for a in row["actions"]] == [
         ("Copy link", "link.copy"),
         ("Extend", "link.extend"),
+        ("Pin", "link.pin"),
         ("Stop sharing", "link.stop"),
     ]
     assert row["actions"][-1]["tone"] == "bad"

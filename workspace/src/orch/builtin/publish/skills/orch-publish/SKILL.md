@@ -97,6 +97,9 @@ for apps without auth. In apps with auth use relative links (`style.css`, not `/
     orch publish stop <app>           # pause an app
     orch publish restart <app>
     orch publish delete <f_id or app> # gone for everyone
+    orch publish pin <f_id or app>    # keep it on top of the Publish page (only when the person asks)
+    orch publish unpin <f_id or app>
+    orch publish pins                 # what is pinned, in pin order
 
 Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it is>"`. Always write the whole
 link as printed, also in a question, a note and your reply to the person: never shorten it and never write

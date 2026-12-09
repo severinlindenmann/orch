@@ -144,23 +144,7 @@ a.msg-line:not(.btn):not(.brand):not(.nav-item){color:var(--text)}
 .skip-link{position:fixed;top:8px;left:8px;z-index:200;transform:translateY(-200%)}
 .skip-link:focus,.skip-link:focus-visible{transform:none}
 /* O-32 (b307): the network as one table, with a workspace picker (owner picked the table, 28 Nov) */
-.net-controls{align-items:end;flex-wrap:wrap;gap:8px 16px;padding:8px 12px 0}.net-controls .net-legend{margin:0;min-width:0;flex:1 1 260px;padding-bottom:8px}
-.net-controls .field{min-width:200px;flex:0 1 280px}
-.net-rows{border-top:1px solid var(--border)}
-.net-matrix-wrap{overflow:auto;max-height:70vh;border:1px solid var(--border);border-radius:var(--radius)}
-.net-matrix{border-collapse:separate;border-spacing:0;font-size:12px}
 
-.net-matrix th,.net-matrix td{border-bottom:1px solid var(--border);border-right:1px solid var(--border);padding:0;text-align:center;background:var(--bg)}
-.net-matrix thead th{position:sticky;top:0;z-index:2;vertical-align:bottom;padding:8px 4px}
-.net-matrix thead th.col-name{writing-mode:vertical-rl;transform:rotate(180deg);max-height:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
-.net-matrix tbody th{position:sticky;left:0;z-index:1;text-align:left;padding:4px 12px;white-space:nowrap;font-weight:500;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.net-matrix thead th:first-child{left:0;z-index:3}
-.net-matrix .cell{width:36px;min-height:32px;height:32px;border:0;background:transparent;color:var(--text-faint);font:500 11px var(--font-mono);cursor:pointer}
-.net-matrix .cell.on{color:var(--brand-chip-text);background:var(--brand-soft)}
-.net-matrix .cell:hover{background:var(--surface-3)}
-.net-matrix .self{background:var(--surface-2)}
-.net-matrix .is-sel,.net-matrix tr.is-sel th{background:var(--surface-2)}
-.net-matrix tr.is-sel .cell.on,.net-matrix td.is-sel .cell.on{outline:1px solid var(--brand);outline-offset:-1px}
 /* c304 (28 Nov): master sizes for the side-menu divider, one-link rows, compact lists and field placeholders (components.css) */
 .sidebar nav hr{border:0;border-top:1px solid var(--border);height:0;margin:6px 10px}
 a.card-row.row-link,a.card-row.row-link:not(.btn):not(.brand):not(.nav-item){color:var(--text);text-decoration:none}
@@ -214,6 +198,21 @@ input::placeholder,textarea::placeholder,.input::placeholder{color:var(--text-fa
  .tool-wsgroup{grid-template-columns:minmax(0,1fr)}.tool-wsgroup>.meta{padding-top:0}
  .tool-switch,.tool-pick{min-height:44px}
 }
+/* ORCH-3440 list pages (layout A): access picker, person search, switches in table rows, Overview columns */
+.list-card tr[data-list-row]{cursor:pointer}.list-card .list-foot{gap:8px}
+.access-picker{display:grid;gap:8px;min-width:0;margin:0;padding:0;border:0}.access-picker legend{padding:0;margin-bottom:4px;font-weight:600}
+.access-list{display:grid;gap:4px}.access-row{display:flex;align-items:center;gap:8px;min-height:44px}.access-row .segmented{flex:none}
+.access-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.access-matches{display:grid;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}.access-matches:empty{display:none}
+.access-hit{min-height:44px;padding:4px 12px}.access-matches>p.card-row{margin:0;padding:8px 12px}
+.person-pick>.row{align-items:center;gap:8px;min-height:44px}
+.list-switch{display:inline-flex;align-items:center;gap:8px}.review-body>.chip{justify-self:start;width:max-content}
+.move-bar{align-items:center;gap:8px;flex-wrap:wrap}.move-bar select{max-width:220px}.member-list{display:grid}
+a.stat-tile{color:var(--text);text-decoration:none}a.stat-tile:hover{border-color:var(--border-strong)}a.stat-tile .stat-value{color:var(--brand)}
+.needs-row h3{font-size:14px;font-weight:500}.needs-row p{margin:2px 0 0}
+.overview-cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;align-items:start}
+@media(max-width:960px){.overview-cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){.list-card .blk-table.data-table.compact td.cell-toggle{display:inline-flex;align-items:center;gap:8px;margin-right:16px;font-size:12px;color:var(--text-muted)}.access-row:has(.segmented){flex-wrap:wrap}.access-row:has(.segmented) .access-name{flex-basis:100%}}
 /* P-006 (owner, 28 Nov, option A): master sizes. This portal was a size smaller than the dashboard (text 13 px, page title
    20 px, top bar 48 px, filled button 32 px). <html data-size="master"> turns the master's sizes on, read from the
    tokens the server puts before this sheet: text 14 px, page title 28/36, top bar 56 px, a filled button 36 px. It is a

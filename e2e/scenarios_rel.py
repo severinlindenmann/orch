@@ -535,19 +535,28 @@ def r17(e):
 @scenario("R18", local_only=True)
 def r18(e):
     """The relay admin page like a person (ORCH-895): sign in with the token form, make a group with two workspaces,
-    allow one way under Who can do what, make a phone code for one workspace; the admin API and a phone pairing with
-    that code show the result. Every page also at 390 wide without sideways scrolling. Browser half: relay_admin.cjs."""
+    allow one way under Who can do what (with a connection already listed, as in the full run), make a phone code for
+    one workspace; the admin API and a phone pairing with that code show the result. Every page also at 390 wide
+    without sideways scrolling. Browser half: relay_admin.cjs."""
     import secrets as _s
 
     from scenarios_look import browser_half
 
     names = {}
-    for n in ("R18-Alp", "R18-Bern"):
+    for n in ("R18-Alp", "R18-Bern", "R18-Chur"):
         r = e.rel.admin.call("POST", "/admin/api/workspaces", {"name": e.label(n), "description": f"{n} test", "tags": ["r18"]})
         check(r.status == 201, f"admin add {n}: {r}")
         names[n] = r.json()["id"]
         e.cleanup.append(lambda i=r.json()["id"]: e.rel.admin.call("DELETE", f"/admin/api/workspaces/{i}"))
-    a, b = (e.label(n) for n in names)
+    a, b = e.label("R18-Alp"), e.label("R18-Bern")
+    # One connection already exists, as in the full run where earlier scenarios leave theirs: the page then shows its
+    # list, not the empty state, and R18 alone walks the same page the full run does (ORCH-3513, ORCH-3514)
+    old = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
+    seed = {"from": names["R18-Chur"], "to": names["R18-Alp"],
+            "text": True, "files": True, "delegate": False, "start": False}
+    r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old + [seed]})
+    check(r.status == 200, f"seed a connection: {r}")
+    e.cleanup.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
     group = "R18 " + _s.token_hex(2)
     tok = e.tmp / "r18-admin-token"
     tok.write_text(e.rel.admin.token)
@@ -570,7 +579,7 @@ def r18(e):
     mine = [g for g in groups if g.get("name") == group]
     check(len(mine) == 1, f"group {group} not in the admin API: {str(groups)[:300]}")
     members = {m if isinstance(m, str) else m.get("id") for m in mine[0].get("members", [])}
-    check(set(names.values()) <= members, f"group members {members}")
+    check({names["R18-Alp"], names["R18-Bern"]} <= members, f"group members {members}")
     rules = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
     check(any(x["from"] == names["R18-Alp"] and x["to"] == names["R18-Bern"] and x.get("text") for x in rules),
           f"no saved rule {a} -> {b}: {rules[-3:]}")

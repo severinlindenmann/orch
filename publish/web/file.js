@@ -334,6 +334,7 @@ if (typeof document !== "undefined") {
   (function () {
     const $ = (id) => document.getElementById(id);
     const I = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
+    const REPO_URL = "https://github.com/severinlindenmann/orch"; // same as ORCH_REPO_URL in src/web.rs
     const ICONS = {
       link: I('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
       clock: I('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'),
@@ -342,6 +343,7 @@ if (typeof document !== "undefined") {
       down: I('<path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/>'),
       chain: I('<path d="m10 14 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/>'),
       full: I('<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>'),
+      close: I('<path d="M6 6l12 12M18 6 6 18"/>'),
       copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'),
     };
     const TEXT_CAP = 1048576;
@@ -438,15 +440,21 @@ if (typeof document !== "undefined") {
       });
       return f;
     }
-    // Full screen of the viewer: the browser's own full screen where there is one (not on iPhone), else a fixed layer.
+    // Full screen shows only the content (owner, 8 Dec): no top bar, no bar above the preview. The browser's own full
+    // screen where there is one (Esc leaves it), else a fixed layer (iPhone) with one small Leave button in the corner.
     function fullControl(pane) {
       const b = button("full", "Full screen", "pf-btn icon");
       b.id = "fullscreen";
       b.title = "Full screen (F)";
       b.setAttribute("aria-pressed", "false");
       b.setAttribute("aria-label", "Full screen");
+      const leave = button("close", "Leave full screen", "pf-btn icon pf-leave");
+      leave.setAttribute("aria-label", "Leave full screen");
+      leave.title = "Leave full screen (Esc)";
+      pane.appendChild(leave);
       const mark = function (on) {
         pane.classList.toggle("full", on);
+        pane.classList.toggle("own-layer", on && !document.fullscreenElement);
         document.body.classList.toggle("no-scroll", on);
         b.setAttribute("aria-pressed", String(on));
         b.setAttribute("aria-label", on ? "Leave full screen" : "Full screen");
@@ -460,8 +468,11 @@ if (typeof document !== "undefined") {
           mark(false);
         }
       };
-      document.addEventListener("fullscreenchange", function () { if (!document.fullscreenElement) mark(false); });
+      document.addEventListener("fullscreenchange", function () {
+        if (!document.fullscreenElement && pane.classList.contains("full")) { mark(false); b.focus(); }
+      });
       b.addEventListener("click", function () { set(!pane.classList.contains("full")); });
+      leave.addEventListener("click", function () { set(false); b.focus(); });
       document.addEventListener("keydown", function (e) {
         if (e.metaKey || e.ctrlKey || e.altKey || (e.target.closest && e.target.closest("input,textarea,select"))) return;
         if (e.key === "Escape" && pane.classList.contains("full")) { set(false); b.focus(); }
@@ -624,10 +635,14 @@ if (typeof document !== "undefined") {
 
       const page = el("div", "pf");
       const head = el("header", "pf-head");
+      // orch's mark and name lead to the project, so whoever gets a shared link sees where it comes from.
       const logo = el("a", "pf-logo");
-      logo.href = "/";
-      logo.setAttribute("aria-label", "orch");
+      logo.href = REPO_URL;
+      logo.target = "_blank";
+      logo.rel = "noopener noreferrer";
+      logo.title = "orch on GitHub";
       logo.appendChild(document.querySelector(".public-brand .brand svg").cloneNode(true));
+      logo.append(el("span", "pf-word", "orch"), el("span", "pf-tag", "Orchestrator"));
       const title = el("div", "pf-title");
       title.append(el("h1", "", name), el("span", "pf-meta", [size(r.content.length), expiryLabel(expires)].filter(Boolean).join(" · ")));
       const actions = el("div", "pf-actions");
@@ -659,7 +674,14 @@ if (typeof document !== "undefined") {
         box.appendChild(card);
         page.appendChild(box);
       }
-      page.appendChild(el("footer", "pf-foot")).append(status, infoEl);
+      const made = el("a", "pf-made");
+      made.href = REPO_URL;
+      made.target = "_blank";
+      made.rel = "noopener noreferrer";
+      made.append("Shared with orch · ", el("span", "pf-url", REPO_URL.replace(/^https:\/\//, "")));
+      const right = el("span", "pf-right");
+      right.append(infoEl, made);
+      page.appendChild(el("footer", "pf-foot")).append(status, right);
       document.title = name + " · orch";
       document.body.className = "pf-body";
       document.querySelector(".shell").replaceWith(page);

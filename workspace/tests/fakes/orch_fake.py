@@ -25,6 +25,7 @@ Reads only contract files; writes only into ORCH_FAKE_STATE. Never reads a key, 
 """
 
 import copy
+import datetime
 import json
 import os
 import re
@@ -212,7 +213,23 @@ def record_counts(argv, scenario):
         if scenario == "empty"
         else "examples/counts/valid-answer.json"
     )
-    out({**answer, "unavailable": [], "complete": True, "lost": {"lines": 0, "reasons": {}, "errors": {}}})
+    days, day = [], datetime.date.fromisoformat(answer["from"])
+    while day <= datetime.date.fromisoformat(
+        answer["to"]
+    ):  # runs per day (ORCH-3487): the example's runs on its last day
+        days.append(
+            {"day": day.isoformat(), "runs": answer["runs"] if day.isoformat() == answer["to"] else 0}
+        )
+        day += datetime.timedelta(days=1)
+    out(
+        {
+            **answer,
+            "days": days,
+            "unavailable": [],
+            "complete": True,
+            "lost": {"lines": 0, "reasons": {}, "errors": {}},
+        }
+    )
 
 
 # --- job ---

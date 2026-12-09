@@ -51,7 +51,9 @@ const OrchBlocks = (() => {
   // name draws an empty icon instead of a stray glyph.
   function icon(id, cls) {
     const markup = window.icon ? window.icon(id === 'chevron' ? 'chevron-right' : id, 16, cls || '') : '';
-    const svg = markup ? new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement : null;
+    // the kit's markup has no xmlns: without it the parsed <svg> is in no namespace and draws nothing (ORCH-3484)
+    const ns = markup ? markup.replace(/^<svg(?![^>]*\sxmlns=)/, '<svg xmlns="' + SVG + '"') : '';
+    const svg = ns ? new DOMParser().parseFromString(ns, 'image/svg+xml').documentElement : null;
     if (svg && svg.localName === 'svg') return document.importNode(svg, true);
     const s = document.createElementNS(SVG, 'svg');
     s.setAttribute('class', 'ic' + (cls ? ' ' + cls : '')); s.setAttribute('aria-hidden', 'true');
@@ -124,10 +126,10 @@ const OrchBlocks = (() => {
     const args = a && a.args || {};
     if (a && a.op === 'addon.edit' && TICKET.test(String(args.target))) { node.dataset.addonEdit = String(args.target); return true; }
     // shared-link ops only on the page of the add-on with the `links` panel (opts.links)
-    const nat = a && /^link\.(copy|extend|stop)$/.exec(String(a.op));
+    const nat = a && /^link\.(copy|extend|stop|pin|unpin)$/.exec(String(a.op));
     if (nat && opts.links === true && FILE.test(String(args.id))) { node.dataset.native = 'link-' + nat[1]; node.dataset.linkId = String(args.id); node.textContent = LINK_LABEL[a.op]; node.setAttribute('aria-label', LINK_LABEL[a.op]); return true; }   // always orch's words
     // a published app's Copy link and Settings, on the same page: the DOM carries only the checked app name
-    const app = a && /^app\.(copy|open|settings)$/.exec(String(a.op));
+    const app = a && /^app\.(copy|open|settings|pin|unpin)$/.exec(String(a.op));
     if (app && opts.links === true && APP_NAME.test(String(args.name))) { node.dataset.native = 'app-' + app[1]; node.dataset.appName = String(args.name); node.textContent = LINK_LABEL[a.op]; node.setAttribute('aria-label', LINK_LABEL[a.op] + ' of ' + String(args.name)); return true; }
     // A schedule that came by sync: "Allow on this computer" (the page signs it with the sync add-on; DOM = ticket id only)
     if (a && a.op === 'addon.allow' && TICKET.test(String(args.target))) { node.dataset.syncAllow = String(args.target); node.textContent = 'Allow on this computer'; node.setAttribute('aria-label', 'Allow on this computer'); return true; }   // always orch's words
@@ -143,7 +145,7 @@ const OrchBlocks = (() => {
     if (label) node.dataset.label = label;
     return true;
   }
-  const LINK_LABEL = {'link.copy': 'Copy link', 'link.extend': 'Extend', 'link.stop': 'Stop sharing', 'app.copy': 'Copy link', 'app.open': 'Open', 'app.settings': 'Settings'};
+  const LINK_LABEL = {'link.copy': 'Copy link', 'link.extend': 'Extend', 'link.stop': 'Stop sharing', 'link.pin': 'Pin', 'link.unpin': 'Unpin', 'app.copy': 'Copy link', 'app.open': 'Open', 'app.settings': 'Settings', 'app.pin': 'Pin', 'app.unpin': 'Unpin'};
   const rowButton = (a, cls) => {
     const ghost = a.action && (a.action.op === 'addon.edit' || a.action.op === 'addon.prompt' || a.action.op === 'link.extend' || a.action.op === 'link.stop' || a.action.op === 'app.settings' || a.action.op === 'app.open');
     const fixed = a.action && LINK_LABEL[a.action.op];   // a link op always says what it does, in orch's own words
@@ -963,6 +965,252 @@ const OrchBlocks = (() => {
     return s;
   }
 
+  // ---- A list with a row menu, fold, sort and the view's search (ORCH-3484, the shared-links page, draft C) ----------------
+  // `menu`: one line per row (pin button, icon, title, one quiet line, the end, one visible action, "…"); the "…" opens
+  // the row's facts (`detail`) and every action, beside the button on a computer and as a sheet from the bottom in a
+  // narrow page. `fold`: the list's pages joined, the first N rows, then "Show all". `sort`: Newest / Name / Ends soonest.
+  // State kept while the page is open (the view is drawn again after every action): what is opened, sorted and searched.
+  const opened = new Set(), sortOf = new Map(), found = {q: '', tag: ''};
+  let focusKey = null;   // the control to focus after the next draw (a pin moves its row to another group)
+  const PIN_OP = /^(link|app)\.(pin|unpin)$/;
+  // a phone window or a page area under 720 px: two lines per row, the menu as a sheet, a tap on a row opens it
+  const tight = () => typeof window !== 'undefined' && ((Number(window.innerWidth) || 0) <= PHONE || !!(window.UI && window.UI.pageRoom && typeof window.UI.pageRoom.under === 'function' && window.UI.pageRoom.under(PHONE)));
+  const isPin = a => !!(a && a.action && PIN_OP.test(String(a.action.op)));
+  const SORTS = [['new', 'Newest first'], ['name', 'Name'], ['ends', 'Ends soonest']];
+  const whenOf = (it, k) => { const v = it && it.when && it.when[k]; return typeof v === 'string' ? Date.parse(v) || null : null; };
+  function sorted(items, by) {
+    const list = items.slice(), name = (a, b) => String(a.title).localeCompare(String(b.title));
+    if (by === 'name') return list.sort(name);
+    if (by === 'ends') return list.sort((a, b) => { const x = whenOf(a, 'ends'), y = whenOf(b, 'ends'); return x === y ? name(a, b) : x === null ? 1 : y === null ? -1 : x - y; });
+    return list;   // 'new': the order the add-on sent (newest first)
+  }
+  // a kit icon by a checked name, through icon() above (parsed as SVG); an unknown name draws nothing
+  function iconNode(id, cls) {
+    if (typeof window === 'undefined' || !window.icon || !/^[a-z][a-z-]{0,23}$/.test(String(id)) || !window.icon(id, 16, '')) return null;
+    const s = el('span', cls); s.setAttribute('aria-hidden', 'true'); s.append(icon(id));
+    return s;
+  }
+  const keyOf = (b, what) => what + ':' + (b.dataset.linkId || b.dataset.appName || '');
+  function pinButton(a, title) {
+    const b = el('button', 'btn ghost icon sm mrow-pin'); b.type = 'button';
+    if (!actionAttrs(b, a.action, a.label)) return null;
+    const on = /unpin$/.test(String(a.action.op));
+    b.textContent = ''; const i = iconNode('pinned'); if (i) b.append(i);   // the kit's pushpin; filled while pinned (CSS)
+    // one fixed name, aria-pressed says whether it is pinned ("Pin x, toggle button, pressed"; never "Unpin" + pressed)
+    b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', 'Pin ' + title); b.title = on ? 'Unpin' : 'Pin';
+    b.dataset.fkey = keyOf(b, 'pin');
+    b.addEventListener('click', () => { focusKey = b.dataset.fkey; });   // the row moves; its pin keeps the focus
+    return b;
+  }
+  function menuRow(it, menuFor) {
+    const acts = arr(it.actions), pinA = acts.find(isPin), first = acts.find(a => !isPin(a));
+    const li = el('li', 'mrow' + (pinA && /unpin$/.test(pinA.action.op) ? ' is-pinned' : ''));
+    const pin = pinA ? pinButton(pinA, String(it.title)) : null;
+    li.append(pin || el('span', 'mrow-pin-none'));
+    li.append(iconNode(it.icon, 'mrow-ico') || el('span', 'mrow-ico'));
+    const t = el('span', 'mrow-title truncate', it.title); t.title = String(it.title); li.append(t);
+    const line = el('span', 'mrow-line');   // the quiet line and the end: two columns on a computer, one line on a phone
+    // the end column holds the end: the first meta cell, else the last chip ("Ends tomorrow"); other chips
+    // ("Anyone with the link") lead the quiet line, so they never squeeze the end
+    const chips = arr(it.chips).slice(0, 2), metas = arr(it.meta).slice(0, 1);
+    const endChip = !metas.length && chips.length ? chips[chips.length - 1] : null;
+    const sub = el('span', 'mrow-sub truncate'); if (it.subtitle) sub.title = String(it.subtitle);
+    for (const c of chips) if (c !== endChip) sub.append(toneChip(c.tone, String(c.label)), ' ');
+    sub.append(String(it.subtitle || ''));
+    const end = el('span', 'mrow-end');
+    if (endChip) end.append(toneChip(endChip.tone, String(endChip.label)));
+    for (const m of metas) end.append(el('span', 'meta', m));
+    line.append(sub, end); li.append(line);
+    const box = el('span', 'mrow-acts');
+    const vis = first ? rowButton(first, 'mrow-main') : null;
+    if (vis) { vis.dataset.fkey = keyOf(vis, 'main'); box.append(vis); }
+    const more = el('button', 'btn ghost icon sm mrow-more'); more.type = 'button';
+    const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';
+    more.setAttribute('aria-haspopup', 'dialog'); more.setAttribute('aria-label', 'More for ' + it.title); more.title = 'More';
+    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : String(it.title));
+    more.onclick = () => menuFor(it, more);
+    box.append(more); li.append(box);
+    // a narrow page: a tap on the row (not on a button) opens its menu, the thumb's way in
+    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) menuFor(it, more); };
+    return li;
+  }
+  // The row menu: a modal dialog (focus goes in, Esc and a click beside it close, focus goes back to "…").
+  function openRowMenu(it, from) {
+    if (typeof document === 'undefined' || !document.body) return;
+    // ui-bottom-close: the menu has its own small × in its heading, so the kit adds no second "× Close" row (Esc closes)
+    const d = el('dialog', 'row-menu ui-bottom-close' + (tight() ? ' is-sheet' : '')); d.setAttribute('aria-label', String(it.title));
+    const head = el('div', 'row-menu-h'); const hi = iconNode(it.icon, 'mrow-ico'); if (hi) head.append(hi);
+    head.append(el('strong', 'truncate', it.title));
+    const x = el('button', 'btn ghost icon sm', '×'); x.type = 'button'; x.setAttribute('aria-label', 'Close'); x.onclick = () => d.close();
+    head.append(x); d.append(head);
+    if (arr(it.detail).length) {
+      const dl = el('dl', 'facts row-menu-facts');
+      for (const f of arr(it.detail).slice(0, 12)) { dl.append(el('dt', '', f.label)); dl.append(el('dd', '', f.value != null ? f.value : arr(f.lines).join(' · '))); }
+      d.append(dl);
+    }
+    const list = el('div', 'row-menu-acts'); list.setAttribute('role', 'group');
+    const items = [];
+    for (const a of arr(it.actions)) {
+      const b = rowButton(a); if (!b) continue;
+      for (const n of openFirst(b)) {
+        n.className = 'menu-item' + (a.tone === 'bad' ? ' danger' : '') + (isPin(a) && /unpin$/.test(a.action.op) ? ' is-pinned' : '');
+        const ic = iconNode({'link-open': 'external', 'app-open': 'external', 'link-copy': 'copy', 'app-copy': 'copy', 'link-extend': 'clock', 'app-settings': 'settings', 'link-stop': 'x'}[n.dataset.native] || (isPin(a) ? 'pinned' : ''));
+        if (ic) n.prepend(ic);
+        if (isPin(a)) { n.textContent = /unpin$/.test(a.action.op) ? 'Unpin' : 'Pin'; if (ic) n.prepend(ic); }
+        items.push([a, n]);
+      }
+    }
+    for (const [a, n] of items) { if (a.tone === 'bad') list.append(el('hr', 'row-menu-sep')); list.append(n); }
+    d.append(list);
+    // the page binds the buttons (it does the work); the dialog closes first and focus goes back to the row. A click
+    // beside it does nothing (O-02, owner 28 Nov, every dialog): × and Esc close it
+    const back = from && from.dataset.fkey;
+    d.addEventListener('click', e => {
+      const b = e.target.closest('.menu-item'); if (!b) return;
+      if (/-(pin|unpin)$/.test(String(b.dataset.native))) focusKey = back;
+      d.close();
+    }, true);   // capture: the menu closes before the button's own handler runs (it may stop the click, and its
+                // confirm window must not open on top of the still open menu)
+    d.addEventListener('close', () => {
+      d.remove();
+      // the list may have been drawn again while the menu was open: then the row's new "…" (same key) takes the focus
+      const to = from && from.isConnected ? from : back && [...document.querySelectorAll('[data-fkey]')].find(n => n.dataset.fkey === back);
+      if (to) to.focus();
+    }, {once: true});
+    document.body.append(d);
+    if (opts.bind) opts.bind(d);
+    if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
+    if (!d.classList.contains('is-sheet') && from && from.getBoundingClientRect) {
+      const r = from.getBoundingClientRect(), w = d.offsetWidth, h = d.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+      d.style.left = Math.max(8, Math.min(r.right - w, vw - w - 8)) + 'px';
+      d.style.top = (r.bottom + 4 + h > vh - 8 ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    }
+    const firstItem = d.querySelector('.menu-item'); if (firstItem) firstItem.focus();
+  }
+  // One list of a `menu`/`fold` list's joined pages.
+  function menuList(b, items, isFound) {
+    const s = el('section', 'blk blk-compact blk-menu card'), title = String(b.title || '');
+    const head = el('div', 'blk-head');
+    const h = el('h2', 'blk-title', b.title); head.append(h);
+    head.append(el('span', 'blk-count meta', String(Number.isInteger(b.count) && !isFound ? b.count : items.length)));
+    if (b.meta && !isFound) head.append(el('span', 'meta blk-hint', b.meta));
+    head.append(el('span', 'grow'));
+    const folds = !isFound && Number.isInteger(b.fold) && items.length > b.fold;
+    const open = !folds || opened.has(title);
+    if (b.sort && open && items.length > 1) {
+      const sel = el('select', 'input sm blk-sort'); sel.setAttribute('aria-label', 'Sort ' + title);
+      for (const [v, label] of SORTS) { const o = el('option', '', label); o.value = v; if ((sortOf.get(title) || 'new') === v) o.selected = true; sel.append(o); }
+      sel.onchange = () => { sortOf.set(title, sel.value); focusKey = 'sort:' + title; repaint(); };
+      sel.dataset.fkey = 'sort:' + title; head.append(sel);
+    }
+    if (folds) {
+      const t = el('button', 'btn ghost sm blk-fold', open ? 'Show less' : 'Show all ' + items.length); t.type = 'button';
+      t.setAttribute('aria-expanded', String(open)); t.dataset.fkey = 'fold:' + title;
+      t.onclick = () => { if (open) opened.delete(title); else opened.add(title); focusKey = 'fold:' + title; repaint(); };
+      head.append(t);
+    }
+    s.append(head);
+    if (!items.length && b.empty) {
+      const p = el('p', 'blk-hint-row'); const i = iconNode('pinned'); if (i) p.append(i);
+      p.append(el('span', '', [b.empty.title, b.empty.text].filter(Boolean).join('. '))); s.append(p);
+      return s;
+    }
+    const shown = open ? sorted(items, sortOf.get(title) || 'new') : items.slice(0, b.fold);
+    if (shown.length) {
+      const ul = el('ul', 'blk-list mrows');
+      for (const it of shown) ul.append(menuRow(it, openRowMenu));
+      s.append(ul);
+    }
+    if (b.more > 0 && open) s.append(el('p', 'blk-more', `+${b.more} more`));
+    return s;
+  }
+  // The search box and the filters over every list of the view (view `find`).
+  let repaintNow = () => {};
+  function repaint() { repaintNow(); }
+  const hay = it => [it.title, it.subtitle, ...arr(it.meta), ...arr(it.chips).map(c => c && c.label), ...arr(it.detail).map(f => f && (f.value != null ? f.value : arr(f.lines).join(' ')))].map(x => String(x ?? '')).join(' ').toLowerCase();
+  const matches = (it, q, tag) => (!tag || it.tag === tag) && q.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay(it).includes(w));
+  // The search box and its filter are built once per render() and stay in place while typing (no lost letters, spaces,
+  // IME input or focus); a key press draws only the lists again and updates the counts here (`update`).
+  function findBar(find) {
+    const bar = el('div', 'find-bar');
+    const lab = el('label', 'find-box');
+    const input = el('input', 'input'); input.type = 'search'; input.placeholder = String(find.placeholder); input.setAttribute('aria-label', String(find.placeholder));
+    input.value = found.q; input.dataset.fkey = 'find';
+    input.oninput = () => { found.q = input.value; repaint(); };
+    input.onkeydown = e => { if (e.key === 'Escape' && input.value) { e.preventDefault(); input.value = ''; found.q = ''; repaint(); } };
+    lab.append(input); bar.append(lab);
+    const filters = arr(find.filters).filter(f => f && /^[a-z]{1,12}$/.test(String(f.tag))).slice(0, 4);
+    const counts = [];
+    if (filters.length) {
+      const seg = el('div', 'segmented'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Show');
+      for (const [tag, label] of [['', 'All'], ...filters.map(f => [f.tag, f.label])]) {
+        const n = el('span', 'meta', '0');
+        const b = el('button', 'btn'); b.type = 'button'; b.append(el('span', '', label), n);
+        b.dataset.fkey = 'tag:' + tag;
+        b.onclick = () => { found.tag = tag; repaint(); };
+        counts.push([tag, b, n]); seg.append(b);
+      }
+      bar.append(seg);
+    }
+    const update = all => {
+      if (input.value !== found.q) input.value = found.q;   // Clear search
+      const hit = all.filter(it => matches(it, found.q, ''));
+      for (const [tag, b, n] of counts) {
+        n.textContent = String(tag ? hit.filter(it => it.tag === tag).length : hit.length);
+        b.setAttribute('aria-pressed', String(found.tag === tag));
+      }
+    };
+    return {bar, update};
+  }
+
+  function refocus(root) {
+    const k = focusKey; focusKey = null;
+    if (!k || !root || !root.querySelectorAll) return;
+    const n = [...root.querySelectorAll('[data-fkey]')].find(x => x.dataset.fkey === k);
+    if (!n) return;
+    n.focus({preventScroll: false});
+    if (n.tagName === 'INPUT' && typeof n.setSelectionRange === 'function') { const e = n.value.length; n.setSelectionRange(e, e); }
+  }
+  const usesMenus = (blocks, find) => !!find || arr(blocks).some(b => b && b.type === 'list' && (b.menu === true || Number.isInteger(b.fold)));
+  // The view with `find` and/or menu lists: lists of one title joined (their pages are one list here), then drawn.
+  function drawMenus(blocks, find) {
+    const frag = document.createDocumentFragment(), all = arr(blocks), seq = [];
+    for (let i = 0; i < all.length; i++) {
+      const b = all[i]; if (!b || !Object.prototype.hasOwnProperty.call(draw, b.type)) continue;
+      if (b.type === 'list' && typeof b.title === 'string') {
+        const items = [...arr(b.items)]; let last = b;
+        while (all[i + 1] && all[i + 1].type === 'list' && all[i + 1].title === b.title) { last = all[++i]; items.push(...arr(last.items)); }
+        seq.push({list: {...b, more: last.more}, items});
+      } else seq.push({block: b});
+    }
+    const lists = seq.filter(x => x.list), every = lists.flatMap(x => x.items);
+    frag.every = every;
+    const rest = seq.filter(x => x.block).map(x => draw[x.block.type](x.block));
+    const q = found.q.trim();
+    if (find && q) {
+      const pinnedFirst = it => arr(it.actions).some(a => isPin(a) && /unpin$/.test(a.action.op)) ? 0 : 1;
+      const hits = every.filter(it => matches(it, q, found.tag)).map((it, n) => [it, n]).sort((a, b) => pinnedFirst(a[0]) - pinnedFirst(b[0]) || a[1] - b[1]).map(x => x[0]);
+      if (hits.length) frag.append(menuList({title: 'Found', menu: true}, hits, true));
+      else {
+        const box = el('section', 'blk card blk-menu');
+        box.append(emptyState({title: `Nothing found for “${q}”`, text: 'Try a name, a word from the note or a ticket.'}));
+        const c = el('button', 'btn outline sm', 'Clear search'); c.type = 'button'; c.dataset.fkey = 'clear';
+        c.onclick = () => { found.q = ''; focusKey = 'find'; repaint(); };
+        box.append(c); frag.append(box);
+      }
+      frag.append(...rest);
+      return frag;
+    }
+    for (const x of seq) {
+      if (x.block) { frag.append(draw[x.block.type](x.block)); continue; }
+      const items = found.tag ? x.items.filter(it => it.tag === found.tag) : x.items;
+      if (found.tag && !items.length) continue;
+      const b = found.tag ? {...x.list, count: items.length} : x.list;
+      frag.append(b.menu === true || Number.isInteger(b.fold) ? menuList(b, items, false) : draw.list({...b, items}));
+    }
+    return frag;
+  }
+
   // ---- A list in pages (W-052). `listAt`: the page shown per list title, kept while the dashboard is open.
   const listAt = new Map();
   const pagesOf = blocks => {   // [{title, pages}] for every paged list of a view
@@ -1006,6 +1254,24 @@ const OrchBlocks = (() => {
   // Stats sit together in one row; everything else follows in order. Unknown types are skipped.
   function render(blocks, options) {
     opts = options || {};
+    const find = opts.find && typeof opts.find === 'object' && typeof opts.find.placeholder === 'string' ? opts.find : null;
+    if (usesMenus(blocks, find)) {   // ORCH-3484: search, menu lists, fold and sort (one live host, drawn again in place)
+      const host = el('div', 'blk-menus'); host.dataset.menus = '';
+      const body = el('div', 'blk-menus-body');
+      const fb = find ? findBar(find) : null;
+      const fill = () => { const f = drawMenus(blocks, find); if (fb) fb.update(f.every || []); body.replaceChildren(f); };
+      fill();
+      if (fb) host.append(fb.bar);
+      host.append(body);
+      repaintNow = () => {
+        fill();
+        if (opts.bind) opts.bind(body);
+        refocus(host);
+      };
+      if (focusKey && typeof setTimeout === 'function') setTimeout(() => refocus(typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' ? document : null), 0);
+      const root = document.createDocumentFragment(); root.append(host);
+      return root;
+    }
     const root = document.createDocumentFragment();
     let stats = null, pair = null, settings = null;
     // A view that is one empty list is an empty page: the empty page alone, never a box in a box naming the page twice (D4).

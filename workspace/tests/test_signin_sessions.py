@@ -169,3 +169,23 @@ def test_login_opens_the_page_with_a_launch_token(tws, monkeypatch, capsys):
     cli_status._login(Namespace(status=False, json=False), tws)
     assert len(opened) == 1 and opened[0].startswith("http://127.0.0.1:8420#launch=")
     assert "signed in" in capsys.readouterr().out
+
+
+def test_login_with_no_browser_names_the_way_in_from_another_device(tws, monkeypatch):
+    """ORCH-3393: in a session without a screen (SSH, a background job) no browser opens. With the dashboard
+    on this computer only, `orch login --status` has nothing else to offer, so the refusal names the step
+    that lets another device in instead of sending the person to --status in a loop."""
+    from argparse import Namespace
+
+    from orch import cli_status, services
+
+    monkeypatch.setattr(
+        services, "start", lambda root: [{"addon": "dashboard", "url": "http://127.0.0.1:8420"}]
+    )
+    monkeypatch.setattr(pagelaunch, "open_browser", lambda url: False)
+    with pytest.raises(Refused) as e:
+        cli_status._login(Namespace(status=False, json=False), tws)
+    assert "orch dashboard remote on --port" in str(e.value) and "only this computer" in str(e.value)
+    monkeypatch.setattr(pagelaunch, "remote_base", lambda root, server: "http://ws.office.example:8791")
+    with pytest.raises(Refused, match=r"To sign in from another device: orch login --status$"):
+        cli_status._login(Namespace(status=False, json=False), tws)

@@ -89,6 +89,12 @@ test('ORCH-2512: safe bare and Markdown links preserve query strings, fragments,
   assert.equal(md.all('img').length, 0);
   assert.ok(md.textContent.includes('<img src=x onerror=alert(1)>'));
   assert.equal(v.linkText('See (https://example.org/a(b)).').all('a')[0].href, 'https://example.org/a(b)');
+  // ORCH-3417: a web address that ends in a key mark is linked whole, the key name inside the link
+  const kept = v.linkText('Order at https://shop.test/hook?token=[key shop-hook] now. Or [key x] alone.');
+  assert.equal(kept.all('a').length, 1);
+  assert.equal(kept.all('a')[0].textContent, 'https://shop.test/hook?token=[key shop-hook]');
+  assert.ok(kept.textContent.endsWith(' now. Or [key x] alone.'));
+  assert.equal(v.linkText('https://a.test/?k=[key Bad Name]').all('a')[0].textContent, 'https://a.test/?k=[key');
   assert.equal(v.webUrl('javascript:alert(1)'), null);
   assert.equal(v.webUrl('https://user:password@example.org/'), null);
 });

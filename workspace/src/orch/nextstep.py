@@ -613,6 +613,9 @@ HINTS = {
         else "orch publish list"
     ),
     "publish list": "share another file: orch publish file <path>",
+    "publish pin": "see it on top: orch publish pins",
+    "publish unpin": "orch publish pins",
+    "publish pins": "keep another on top: orch publish pin <f_id or app>",
     "publish view": "orch publish list",
     "publish restart": "orch publish list",
     "publish stop": "orch publish list",

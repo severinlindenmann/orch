@@ -163,6 +163,13 @@ def add_parsers(sub, common) -> None:
     )
     pub.add_parser("view", parents=[common], help="the Publish page of the dashboard (read-only, no keys)")
     x = pub.add_parser(
+        "pin", parents=[common], help="keep a shared file (f_...) or an app (name) on top of the page"
+    )
+    x.add_argument("id")
+    x = pub.add_parser("unpin", parents=[common], help="take a pinned file or app off the top of the page")
+    x.add_argument("id")
+    pub.add_parser("pins", parents=[common], help="what is pinned on the Publish page, in pin order")
+    x = pub.add_parser(
         "settings", parents=[common, life], help="change a deployed app's settings without a new upload"
     )
     x.add_argument("name")
@@ -735,11 +742,15 @@ def _run_publish(args, root: Path, out) -> None:
             )
         for f in r["files"]:
             nm = f.get("name") or "(unnamed file)"
-            lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]")
+            pin = "  (pinned)" if f.get("pinned") else ""
+            lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{pin}")
         for a in r["apps"]:
             vis = publish.describe(a)
             link = a.get("link") or a["url"]
-            lines.append(f"app   {a['name']}  {a['status']}, {vis}, {_exp(a['expires_at'])}\n      {link}")
+            pin = "  (pinned)" if a.get("pinned") else ""
+            lines.append(
+                f"app   {a['name']}  {a['status']}, {vis}, {_exp(a['expires_at'])}{pin}\n      {link}"
+            )
         out(args, r, "\n".join(lines) or "Nothing shared yet. Try: orch publish file <path>")
     elif sub == "settings":
         r = publish.app_settings(
@@ -777,6 +788,28 @@ def _run_publish(args, root: Path, out) -> None:
     elif sub in ("restart", "stop"):
         r = publish.app_action(root, args.name, sub)
         out(args, r, f"{r['name']} is now {r['status']}.")
+    elif sub in ("pin", "unpin"):
+        r = publish.pin(root, args.id, sub == "pin")
+        what = f"the {r['kind']} {args.id}"
+        if sub == "pin":
+            text = (
+                f"Pinned {what}: it stays on top of the Publish page."
+                if r["changed"]
+                else f"{what.capitalize()} was pinned already."
+            )
+            if not r["known"]:
+                text += " It is not in this computer's list yet; it shows on the page once it is shared."
+        else:
+            text = f"Unpinned {what}." if r["changed"] else f"{what.capitalize()} was not pinned."
+        out(args, r, text)
+    elif sub == "pins":
+        rows = publish.pins(root)
+        out(
+            args,
+            {"pins": rows},
+            "\n".join(f"{p['kind']:<5} {p['id']}" for p in rows)
+            or "Nothing pinned. Pin a file or an app with: orch publish pin <f_id or app name>",
+        )
     elif sub == "delete":
         kind = publish.delete(root, args.id)
         out(args, {"ok": True, "deleted": args.id}, f"Deleted the {kind} {args.id}.")

@@ -762,10 +762,23 @@ def test_the_file_pass_only_reads_its_own_addon_and_the_pass_never_rides_in_an_a
     assert call(base + result, headers=img)[0] == 200
     bad = f"/addon/focus/api/order/t_abcdef/result/t_bcdefg/sub/a.png?orch-frame={got['file']}"
     assert call(base + bad, headers=img)[0] == 401
+    # a sheet's chart picture in the Sheets view (ORCH-3468); the add-on gets the address without the pass
+    chart = f"/addon/focus/api/chart?s=kampagnen&c=c1&orch-frame={got['file']}"
+    assert call(base + chart, headers=img)[0] == 200
+    assert SEEN[-1][1] == "/api/chart?s=kampagnen&c=c1"
     n = len(SEEN)
     assert (
         call(base + f"/addon/focus/api/tickets?orch-frame={got['file']}", headers=img)[0] == 401
     )  # files only
+    for other in (
+        "/api/sheet?s=kampagnen",
+        "/api/download?s=kampagnen",
+        "/api/charts",
+        "/api/chart/x",
+        "/api/chartx",
+    ):
+        sep = "&" if "?" in other else "?"
+        assert call(base + f"/addon/focus{other}{sep}orch-frame={got['file']}", headers=img)[0] == 401, other
     assert (
         call(base + f"/addon/focus/api/file?orch-frame={got['pass']}", headers=img)[0] == 401
     )  # header only

@@ -55,6 +55,8 @@ a ticket signed by another key; connecting the relay again (`orch relay connect 
 | Method | Path | Request | Response |
 |---|---|---|---|
 | GET | `/admin/api/people` | – | `[{id, name, email, created, set_up, workspaces: {ws: right}, links: [{provider, issuer}], phones: [ph_…]}]` |
+| GET | `/admin/api/people?limit=&offset=&q=&state=&ws=` | – | One page (ORCH-3440, additive: only when `limit` is given; `limit` 1–100, `offset` from 0): `{items: [person], total, offset, limit, counts: {all, set_up, waiting}}`. `q` finds name or e-mail (any case; `%`, `_` and `\` are plain characters), `state` = `set_up` \| `waiting`, `ws` = people who can open that workspace. `counts` are under the same `q` and `ws`; `total` also under `state`. Sorted by name |
+| GET | `/admin/api/people/<id>` | – | `200 {…person}` (additive, ORCH-3440) or `404` |
 | POST | `/admin/api/people` | `{name, email?, workspaces: {ws_…: "owner"\|"member"}}`; `name`: 1–40 of `[A-Za-z0-9_.@ -]` after trim (what a workspace can show; else `422`) | `201 {…person, setup_url}` (once, 24 h) |
 | PATCH | `/admin/api/people/<id>` | `{name?, email?, workspaces?}` | `200 {…person}` |
 | POST | `/admin/api/people/<id>/reset` | – | `200 {…person, setup_url}`: password, authenticator and recovery codes are cleared |

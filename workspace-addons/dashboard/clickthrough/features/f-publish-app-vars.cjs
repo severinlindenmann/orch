@@ -16,13 +16,16 @@ module.exports = {
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'publish'), 'Publish turned on and connected');
     await open('#addon/publish');
-    const settings = () => page.locator('[data-native="app-settings"][data-app-name="key-poll"]');
+    // Settings is in the row's "…" menu (ORCH-3484): open the menu, then its Settings
+    const more = () => page.getByRole('button', { name: 'More for key-poll', exact: true }).first();
+    const settings = () => page.locator('dialog.row-menu[open] [data-native="app-settings"][data-app-name="key-poll"]');
     const win = page.locator('dialog.app-settings[open]').last();
     const openSettings = async () => {
       await win.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
-      await settings().waitFor({ timeout: 30000 });
+      await more().waitFor({ timeout: 30000 });
       for (let i = 0; i < 4 && !(await win.count()); i++) {
-        await settings().click();
+        await more().click();
+        await settings().click({ timeout: 5000 }).catch(() => {});
         await win.waitFor({ timeout: 5000 }).catch(() => {});
       }
       must(await win.count(), 'Settings opens no window');

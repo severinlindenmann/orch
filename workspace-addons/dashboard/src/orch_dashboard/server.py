@@ -2559,7 +2559,7 @@ def warm(srv) -> None:
 
     def build():
         try:
-            srv.state_cache.get()
+            srv.state_cache.get(request=False)  # not a request: the first page still checks the files
         except Exception:  # noqa: BLE001, S110 - the first page builds it again and says what went wrong
             pass
         from . import ticketpages

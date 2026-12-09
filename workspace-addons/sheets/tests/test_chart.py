@@ -284,6 +284,38 @@ def test_png_differs_by_revision(tmp_path):
     assert a.read_bytes() != b.read_bytes()
 
 
+LATIN = "äöüÄÖÜßéèêàçñøåæœÉÈÇÑØÅ€–…·"
+MISSING = ""  # a private-use character no font draws: it shows the font's empty box
+
+
+@pytest.mark.parametrize("bold", [False, True], ids=["regular", "bold"])
+def test_png_font_draws_umlauts_not_boxes(bold):
+    # ORCH-3469: Pillow's built-in font drew 'Messe Müller & Söhne' as 'M□ller & S□hne'.
+    from PIL import ImageFont
+
+    font = c._font(ImageFont, 40, bold)
+    assert isinstance(font, ImageFont.FreeTypeFont), "the shipped font is used, not Pillow's built-in one"
+    box = bytes(font.getmask(MISSING))
+    for ch in LATIN:
+        assert bytes(font.getmask(ch)) != box, f"{ch!r} is drawn as an empty box"
+
+
+def test_png_label_with_umlauts_is_drawn_with_letters(tmp_path):
+    # The whole picture: a label with umlauts must look different from the same label with empty boxes.
+    cells = dict(CELLS)
+
+    def draw(label: str, name: str):
+        cells[(2, 1)] = label
+        return c.render_png(
+            tmp_path / "b.xlsx", "spend-per-category", reader(cells), tmp_path / name, revision=7, when=WHEN
+        ).read_bytes()
+
+    c.save_chart(tmp_path / "b.xlsx", BAR)
+    real = draw("Messe Müller & Söhne", "real.png")
+    boxes = draw(f"Messe M{MISSING}ller & S{MISSING}hne", "boxes.png")
+    assert real != boxes
+
+
 # ---------------------------------------------------------------- a real .xlsx through the engine
 
 

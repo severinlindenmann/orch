@@ -1,0 +1,167 @@
+'use strict';
+// ORCH-3484 (owner picked draft C): lists with a row menu, fold and sort, and the view's search over every list.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+class El {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.className = ''; this.dataset = {}; this.attrs = {}; this.kids = []; this.text = ''; this.style = {}; this.parent = null; this.value = ''; this._on = {}; }
+  get classList() { const self = this; return {add: c => { self.className = (self.className + ' ' + c).trim(); }, contains: c => self.className.split(' ').includes(c)}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  set textContent(v) { this.text = String(v); this.kids = []; }
+  get textContent() { return this.text + this.kids.map(k => k.textContent).join(''); }
+  set type(v) { this.attrs.type = v; } set placeholder(v) { this.attrs.placeholder = v; } set title(v) { this.attrs.title = v; }
+  append(...c) { for (const x of c) { if (x && x.tagName === '#FRAG') { this.append(...x.kids); continue; } const n = typeof x === 'string' ? Object.assign(new El('#text'), {text: x}) : x; n.parent = this; this.kids.push(n); } }
+  prepend(...c) { const old = this.kids; this.kids = []; this.append(...c); this.kids.push(...old); }
+  replaceChildren(...c) { this.kids = []; this.append(...c); }
+  addEventListener(ev, fn) { (this._on[ev] = this._on[ev] || []).push(fn); }
+  focus() { global.focused = this; }
+  remove() { if (this.parent) this.parent.kids = this.parent.kids.filter(k => k !== this); }
+  get childNodes() { return this.kids; }
+  all() { return this.kids.flatMap(k => [k, ...k.all()]); }
+  cls(c) { return this.all().filter(n => n.className.split(' ').includes(c)); }
+  querySelectorAll() { return this.all(); }
+}
+global.document = {createElement: t => new El(t), createElementNS: (_, t) => new El(t), createDocumentFragment: () => new El('#frag')};
+global.location = {hash: '#addon/publish'};
+global.window = {innerWidth: 1440, UI: {pageRoom: Object.assign(() => 1440, {under: () => false})}};
+const B = require('../src/orch_dashboard/web/blocks.js');
+
+const words = n => n.textContent;
+const file = (i, extra = {}) => ({
+  title: `file-${i}.pdf`, subtitle: `“Note ${i}”`, meta: ['Kept'], tag: 'file', icon: 'file',
+  when: {at: `2026-12-0${1 + (i % 8)}T10:00:00Z`, ends: i % 2 ? `2026-12-${10 + i}T10:00:00Z` : null},
+  detail: [{label: 'Note', value: `Note ${i}`}, {label: 'End', value: 'Kept until you delete it'}],
+  actions: [
+    {label: 'Copy link', action: {op: 'link.copy', args: {id: `f_${i}abc`}}},
+    {label: 'Extend', action: {op: 'link.extend', args: {id: `f_${i}abc`}}},
+    {label: 'Pin', action: {op: 'link.pin', args: {id: `f_${i}abc`}}},
+    {label: 'Stop sharing', tone: 'bad', action: {op: 'link.stop', args: {id: `f_${i}abc`}}},
+  ], ...extra,
+});
+const app = (name, pinned) => ({
+  title: name, subtitle: 'Running · Python app', meta: ['Kept'], tag: 'app', icon: 'globe',
+  actions: [
+    {label: 'Copy link', action: {op: 'app.copy', args: {name}}},
+    {label: 'Open', action: {op: 'app.open', args: {name}}},
+    {label: pinned ? 'Unpin' : 'Pin', action: {op: pinned ? 'app.unpin' : 'app.pin', args: {name}}},
+  ],
+});
+const FIND = {placeholder: 'Find by name, note or ticket', filters: [{label: 'Files', tag: 'file'}, {label: 'Apps', tag: 'app'}]};
+const list = (title, items, extra = {}) => ({type: 'list', title, compact: true, menu: true, items, ...extra});
+const view = () => [
+  list('Pinned', [app('travel-budget', true)], {count: 1}),
+  list('Ending soon', Array.from({length: 10}, (_, i) => file(i)), {count: 10, fold: 6, meta: 'in the next 3 days'}),
+  list('Everything else', Array.from({length: 50}, (_, i) => file(100 + i)), {count: 55, fold: 0, sort: true}),
+  list('Everything else', [...Array.from({length: 4}, (_, i) => file(200 + i)), app('zebra-app')]),
+  {type: 'footnote', text: 'Stop sharing to close the link.'},
+];
+const draw = (blocks = view()) => { const host = new El('div'); host.append(B.render(blocks, {links: true, find: FIND})); return host; };
+const sections = host => host.cls('blk-menu');
+const title = s => s.cls('blk-title')[0].textContent;
+const rows = s => s.cls('mrow');
+const click = n => { assert.ok(n && n.onclick, 'clickable'); n.onclick({target: n}); };
+
+test('a menu row: pin button, one visible action, the rest behind "…"', () => {
+  const pinned = rows(sections(draw())[0])[0];
+  const pin = pinned.cls('mrow-pin')[0];
+  assert.equal(pin.dataset.native, 'app-unpin');
+  assert.equal(pin.attrs['aria-pressed'], 'true');
+  assert.equal(pin.attrs['aria-label'], 'Pin travel-budget', 'one name; aria-pressed carries the state');
+  const visible = pinned.cls('mrow-acts')[0].kids.filter(k => k.tagName === 'BUTTON');
+  assert.deepEqual(visible.map(b => b.dataset.native || b.className.includes('mrow-more') && 'more'), ['app-copy', 'more']);
+  const f = rows(sections(draw())[1])[0];
+  assert.equal(f.cls('mrow-pin')[0].dataset.native, 'link-pin');
+  assert.equal(f.cls('mrow-pin')[0].dataset.linkId, 'f_0abc');
+  assert.ok(!f.all().some(n => n.dataset.native === 'link-stop'), 'Stop sharing is never on the row');
+});
+
+test('a group folds after N rows and opens in place; the pages of one title are one list', () => {
+  const host = draw();
+  const [pins, soon, rest] = sections(host);
+  assert.equal(sections(host).length, 3, 'two "Everything else" blocks are one list');
+  assert.equal(rows(pins).length, 1);
+  assert.equal(rows(soon).length, 6);
+  const fold = soon.cls('blk-fold')[0];
+  assert.equal(words(fold), 'Show all 10');
+  assert.equal(rows(rest).length, 0, 'fold 0: the heading only');
+  assert.equal(words(rest.cls('blk-count')[0]), '55');
+  click(rest.cls('blk-fold')[0]);
+  const opened = sections(host)[2];
+  assert.equal(rows(opened).length, 55, 'every page joined');
+  assert.equal(words(opened.cls('blk-fold')[0]), 'Show less');
+  assert.equal(opened.cls('blk-fold')[0].attrs['aria-expanded'], 'true');
+});
+
+test('the sort of an opened list: Name, then Ends soonest with no end last', () => {
+  const host = draw();
+  const sel = sections(host)[2].cls('blk-sort')[0];
+  assert.ok(sel, 'the open list has its sort');
+  sel.value = 'name'; sel.onchange();
+  const names = rows(sections(host)[2]).map(r => words(r.cls('mrow-title')[0]));
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
+  const s2 = sections(host)[2].cls('blk-sort')[0]; s2.value = 'ends'; s2.onchange();
+  const last = rows(sections(host)[2]).map(r => words(r.cls('mrow-title')[0])).pop();
+  assert.equal(last, 'zebra-app', 'no end date sorts last');
+  sections(host)[2].cls('blk-sort')[0].value = 'new'; sections(host)[2].cls('blk-sort')[0].onchange();
+  click(sections(host)[2].cls('blk-fold')[0]);   // closed again for the next test
+});
+
+test('search: one Found list over every group and page, filters by tag, and an empty answer offers Clear search', () => {
+  const host = draw();
+  const input = host.cls('find-box')[0].kids.find(k => k.tagName === 'INPUT');
+  input.value = 'file-20'; input.oninput();
+  const found = sections(host);
+  assert.equal(found.length, 1);
+  assert.equal(title(found[0]), 'Found');
+  assert.deepEqual(rows(found[0]).map(r => words(r.cls('mrow-title')[0])), ['file-200.pdf', 'file-201.pdf', 'file-202.pdf', 'file-203.pdf'], 'a match on the second page is found');
+  assert.ok(host.all().some(n => n.className === 'blk-footnote' || words(n) === 'Stop sharing to close the link.'), 'the footnote stays');
+  input.value = 'app'; input.oninput();
+  const seg = host.cls('segmented')[0].kids;
+  assert.deepEqual(seg.map(b => words(b)), ['All2', 'Files0', 'Apps2']);
+  click(seg[2]);
+  assert.deepEqual(rows(sections(host)[0]).map(r => words(r.cls('mrow-title')[0])), ['travel-budget', 'zebra-app'], 'pinned first');
+  input.value = 'nothing like this'; input.oninput();
+  assert.ok(host.all().some(n => words(n).startsWith('Nothing found for')));
+  const clear = host.all().find(n => n.tagName === 'BUTTON' && words(n) === 'Clear search');
+  click(clear);
+  click(host.cls('segmented')[0].kids[0]);
+  assert.equal(sections(host).length, 3, 'back to the groups');
+});
+
+test('a filter without a search keeps only its rows and hides an empty group', () => {
+  const host = draw();
+  click(host.cls('segmented')[0].kids[1]);   // Files
+  assert.deepEqual(sections(host).map(title), ['Ending soon', 'Everything else']);
+  assert.equal(words(sections(host)[1].cls('blk-count')[0]), '54');
+  click(host.cls('segmented')[0].kids[0]);
+});
+
+test('a view without find, menu or fold is drawn as before', () => {
+  const host = new El('div');
+  host.append(B.render([{type: 'list', title: 'Plain', items: [{title: 'a'}]}], {}));
+  assert.equal(host.cls('blk-menus').length, 0);
+  assert.equal(host.cls('find-bar').length, 0);
+});
+
+test('kit icons get the svg namespace before they are parsed (else they draw nothing)', () => {
+  let parsed = '';
+  global.window.icon = () => '<svg class="ic" viewBox="0 0 24 24"><path d="M0 0"/></svg>';
+  global.DOMParser = class { parseFromString(s) { parsed = s; return {documentElement: Object.assign(new El('svg'), {localName: 'svg'})}; } };
+  global.document.importNode = n => n;
+  draw();
+  assert.match(parsed, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+  delete global.window.icon;
+});
+
+test('typing keeps the same search box (no lost space, letters or focus) and matches every word', () => {
+  const host = draw();
+  const box = () => host.cls('find-box')[0].kids.find(k => k.tagName === 'INPUT');
+  const input = box();
+  input.value = 'file-20 '; input.oninput();
+  assert.equal(box(), input, 'the box is not built again while typing');
+  assert.equal(input.value, 'file-20 ', 'the space stays');
+  input.value = 'file-20 note 201'; input.oninput();
+  assert.deepEqual(rows(sections(host)[0]).map(r => words(r.cls('mrow-title')[0])), ['file-201.pdf']);
+  input.value = ''; input.oninput();
+});

@@ -18,7 +18,11 @@
       "link": { "$ref": "#/$defs/pagelink" },
       "button": { "type": "object", "required": ["label", "action"], "additionalProperties": false, "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 30 }, "action": { "allOf": [ { "$ref": "#/$defs/action" }, { "properties": { "args": { "maxProperties": 0 } } } ] } } }
     } },
-    "blocks": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/block" } }
+    "find": { "type": "object", "required": ["placeholder"], "additionalProperties": false, "description": "Optional (ORCH-3484): a search box above the blocks, and up to 4 filter buttons beside All. Typing searches every `list` item of the view (title, subtitle, meta, chips, detail; all pages) and shows the matches as one list in place of the blocks; a filter keeps only the list items with its `tag`. Kept in the page, nothing is sent.", "properties": {
+      "placeholder": { "$ref": "#/$defs/text", "maxLength": 60 },
+      "filters": { "type": "array", "maxItems": 4, "items": { "type": "object", "required": ["label", "tag"], "additionalProperties": false, "properties": { "label": { "$ref": "#/$defs/text", "maxLength": 20 }, "tag": { "type": "string", "pattern": "^[a-z]{1,12}$" } } } }
+    } },
+    "blocks": { "type": "array", "maxItems": 40, "items": { "$ref": "#/$defs/block" } }
   },
   "$defs": {
     "time": { "type": "string", "format": "date-time", "pattern": "Z$" },
@@ -76,6 +80,9 @@
         "span": { "enum": ["half"], "description": "Optional: two consecutive `half` blocks are drawn side by side (stacked on a narrow window)." },
         "compact": { "type": "boolean", "description": "Optional: one line per row; `meta` cells in columns, `actions` shown on hover or focus." },
         "above": { "type": "boolean", "description": "Optional: the heading sits above the card instead of inside it." },
+        "fold": { "type": "integer", "minimum": 0, "maximum": 50, "description": "Optional (ORCH-3484): the list's pages are joined into one list that shows its first N rows, then 'Show all <count>' (and 'Show less'); 0 shows only the heading until opened." },
+        "menu": { "type": "boolean", "description": "Optional, with `compact` (ORCH-3484): the row's first action stays visible, the rest and the `detail` facts go into a '...' menu (a sheet on a phone); a pin action (`link.pin`, `app.pin` and their unpin) is also drawn as a pin button at the row's start." },
+        "sort": { "type": "boolean", "description": "Optional (ORCH-3484): a sort choice on the list (Newest first, Name, Ends soonest), by the items' `when`; shown while the list is open." },
         "empty": { "$ref": "#/$defs/empty" },
         "items": {
           "type": "array", "maxItems": 50,
@@ -88,7 +95,10 @@
               "chips": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/chip" } },
               "tone": { "$ref": "#/$defs/tone" },
               "link": { "$ref": "#/$defs/link" },
-              "detail": {"type": "array", "maxItems": 12, "description": "Makes the row expandable (accordion): collapsed shows title, subtitle and toggle; expanded shows these labelled fields.", "items": {"type": "object", "required": ["label"], "additionalProperties": false, "properties": {"label": {"$ref": "#/$defs/text", "maxLength": 30}, "value": {"$ref": "#/$defs/text"}, "lines": {"type": "array", "maxItems": 5, "items": {"$ref": "#/$defs/text"}, "description": "Several short lines instead of one value (e.g. recent events)."}, "tone": {"$ref": "#/$defs/tone"}, "copy": {"type": "boolean", "description": "Show a Copy button for `value`."}}}},
+              "tag": { "type": "string", "pattern": "^[a-z]{1,12}$", "description": "Optional: what the view's `find` filters match." },
+              "icon": { "type": "string", "pattern": "^[a-z][a-z-]{0,23}$", "description": "Optional: a kit icon name in front of the title (unknown names draw nothing)." },
+              "when": { "type": "object", "additionalProperties": false, "description": "Optional: the times a `sort` list sorts by.", "properties": { "at": { "oneOf": [ { "$ref": "#/$defs/time" }, { "type": "null" } ] }, "ends": { "oneOf": [ { "$ref": "#/$defs/time" }, { "type": "null" } ] } } },
+              "detail": {"type": "array", "maxItems": 12, "description": "Makes the row expandable (accordion; in a `menu` list: the facts at the top of the menu): collapsed shows title, subtitle and toggle; expanded shows these labelled fields.", "items": {"type": "object", "required": ["label"], "additionalProperties": false, "properties": {"label": {"$ref": "#/$defs/text", "maxLength": 30}, "value": {"$ref": "#/$defs/text"}, "lines": {"type": "array", "maxItems": 5, "items": {"$ref": "#/$defs/text"}, "description": "Several short lines instead of one value (e.g. recent events)."}, "tone": {"$ref": "#/$defs/tone"}, "copy": {"type": "boolean", "description": "Show a Copy button for `value`."}}}},
               "tickets": {"type": "array", "maxItems": 10, "description": "Tickets linked to this row, shown in the expanded part; each links to the ticket.", "items": {"type": "object", "required": ["id", "title"], "additionalProperties": false, "properties": {"id": {"type": "string", "pattern": "^t_[a-z0-9]{6,16}$"}, "key": {"$ref": "#/$defs/text", "maxLength": 24}, "title": {"$ref": "#/$defs/text"}, "status": {"$ref": "#/$defs/chip"}}}},
               "toggle": {"type": "object", "required": ["on", "label", "action"], "additionalProperties": false, "description": "An On/Off switch on the collapsed row. `action` carries the NEW state in its args when sent.", "properties": {"on": {"type": "boolean"}, "label": {"$ref": "#/$defs/text", "maxLength": 60}, "text": {"$ref": "#/$defs/text", "maxLength": 24, "description": "Short visible words that say what the switch turns on (e.g. Repeats): the table column heading and, at phone width, the words beside the switch. `label` stays the full name for screen readers."}, "action": {"$ref": "#/$defs/action"}}},
               "actions": {"type": "array", "maxItems": 4, "description": "Buttons in the expanded part. `confirm` = a short question; the dashboard shows a small Yes/No (no typed word) before sending.", "items": {"type": "object", "required": ["label", "action"], "additionalProperties": false, "properties": {"label": {"$ref": "#/$defs/text", "maxLength": 30}, "action": {"$ref": "#/$defs/action"}, "confirm": {"$ref": "#/$defs/text", "maxLength": 80}, "tone": {"enum": ["neutral", "bad"]}}}}
