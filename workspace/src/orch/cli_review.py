@@ -251,7 +251,56 @@ def _read_small(root: Path, tid: str | None, src: str, where: str = "file") -> b
     return data
 
 
+def _from_own_copy(root: Path, tid: str | None, src: str) -> str | None:
+    """A file in THIS ticket's own working copy (ORCH-3547): a helper there writes its draft into the copy,
+    also into the copy's own .orch/tickets/<tid>/artifacts/ (a relative artifacts path resolves there). Copy
+    it into the real ticket's artifacts and return artifacts/<name>: the card shows it, the ticket keeps it.
+    None for anything else (a workspace file, another copy, a link, an .orch or .git path other than this
+    ticket's artifacts): the normal rules and their refusals apply."""
+    if not tid or not src.strip():
+        return None
+    given = Path(os.path.abspath(os.path.expanduser(src.strip())))
+    for b in (Path(os.path.abspath(root)), Path(os.path.realpath(root))):
+        if b == given or b in given.parents:
+            return None  # inside the workspace: read as before
+    own = tickets._own_copy(root, tid)
+    if own is None:
+        return None
+    rel = None
+    for b in (Path(os.path.abspath(own)), own):
+        with contextlib.suppress(ValueError):
+            rel = given.relative_to(b)
+            break
+    if rel is None or not rel.parts or ".." in rel.parts:
+        return None
+    parts = list(rel.parts)
+    head = [".orch", "tickets", tid, "artifacts"]
+    try:
+        if parts[:4] == head and len(parts) > 4:
+            name = parts[4:]
+            data = safefile._read_parts(own, head, name, tickets.MAX_PROOF_BYTES)
+        else:
+            name = parts[-1:]
+            data = safefile.open_file_ref(own, "/".join(parts), tickets.MAX_PROOF_BYTES)
+    except safefile.TooLarge:
+        return None
+    if data is None or safefile._parts("/".join(name)) is None:
+        return None
+    cur = tickets.artifacts_dir(root, tid)
+    for part in name[:-1]:
+        cur = cur / part
+        if cur.is_symlink() or (cur.exists() and not cur.is_dir()):
+            return None
+        cur.mkdir(exist_ok=True)
+    dest = cur / name[-1]
+    if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+        return None
+    dest.write_bytes(data)
+    return "artifacts/" + "/".join(name)
+
+
 def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> dict:
+    src = _from_own_copy(root, tid, src) or src
     ext = Path(src).suffix.lower()
     kind = review.FILE_TYPES.get(ext)
     if kind in ("img", "page"):
@@ -407,6 +456,18 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         if not args.open:
             raise Refused("A link card needs --open URL (or --file).")
         card["preview"] = {"type": "doc", "heading": "Link", "paras": [args.open]}
+    named = (title or "").strip()
+    if (
+        "preview" not in card
+        and kind in ("draft", "plan")
+        and named
+        and not any(c.isspace() for c in named)
+        and Path(named).suffix.lower() in (*review.FILE_TYPES, ".json")
+    ):  # ORCH-3547: a file name as the title, no --file: the card showed the path and not the draft
+        raise Refused(
+            f"--{kind} takes a title, and '{named[:120]}' is a file name: the card would show only that name."
+            f' Show the file itself: --{kind} "<title>" --file {named[:120]}.'
+        )
     if getattr(args, "merge", False):
         if kind != "link" or not ghmerge.is_pr_url(args.open):
             raise Refused(

@@ -1920,8 +1920,11 @@ def run(args: argparse.Namespace) -> None:
         _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
         d = tickets.artifacts_dir(root, args.id)
-        rel = d.relative_to(root).as_posix()
-        _out(args, {"path": rel}, rel)
+        # the short form only where it resolves: a helper in its ticket copy (or a sub-folder) gets the full
+        # folder of the real ticket, else its files land in the copy and never reach the ticket (ORCH-3547)
+        here = Path.cwd().resolve() == Path(root).resolve()
+        shown = d.relative_to(root).as_posix() if here else str(d)
+        _out(args, {"path": shown}, shown)
     elif cmd == "ticket" and sub == "changes":
         who = tickets.acting_by(args)
         t = tickets.ask_for_changes(root, args.id, args.text, who)
