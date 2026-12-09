@@ -214,7 +214,7 @@ enum V2 {
 }
 
 /// One v2 message as the phone reads it: the few fields its views use, the whole message kept in `raw`.
-struct V2Message: Equatable, Sendable, Identifiable {
+struct V2Message: Codable, Equatable, Sendable, Identifiable {
     let raw: JSONValue
     var workspaceName: String?
     /// The sender's name as the relay knows it (`from_name`), nil from an older relay or for a device's own write.
@@ -253,7 +253,7 @@ struct V2Message: Equatable, Sendable, Identifiable {
 }
 
 /// One state event of an item (§6.2) as the phone folds it, with the relay's part (§12.4).
-struct V2ItemState: Equatable, Sendable {
+struct V2ItemState: Codable, Equatable, Sendable {
     var value: String
     var rev: Int = 0
     var where_: String? = nil
@@ -293,7 +293,7 @@ struct V2ItemState: Equatable, Sendable {
 }
 
 /// A command card (§5.3, §5.7): "Management wants to start a ticket here" with its current state from the target.
-struct CommandCard: Equatable, Sendable, Identifiable {
+struct CommandCard: Codable, Equatable, Sendable, Identifiable {
     let message: V2Message
     /// The target workspace's latest word on it (§6.2), nil = it has not said anything yet.
     var value: String? = nil
@@ -330,7 +330,7 @@ struct CommandCard: Equatable, Sendable, Identifiable {
 
 /// A request to the person from the feed (§4, §6.2): "Plan ready. Start work?" with its options. Only items a
 /// workspace sent to `person` or a chat come this way; a request to `phones` still comes as a v1 question.
-struct RequestCard: Equatable, Sendable, Identifiable {
+struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     let message: V2Message
     /// The owner's (or the relay's) latest word on it; nil = nothing yet (open).
     var state: V2ItemState? = nil
@@ -362,7 +362,7 @@ struct RequestCard: Equatable, Sendable, Identifiable {
 }
 
 /// An Always (§5.5) as the workspace told its phones.
-struct GrantItem: Equatable, Sendable, Identifiable {
+struct GrantItem: Codable, Equatable, Sendable, Identifiable {
     let raw: JSONValue
     var id: String { raw["id"]?.string ?? "" }
     var sender: String { raw["sender"]?.string ?? "" }
@@ -394,8 +394,9 @@ struct GrantItem: Equatable, Sendable, Identifiable {
 }
 
 /// What the phone folds out of its v2 items (oldest first): command cards with their state, the live Always list,
-/// and the highest read mark per chat with the time it was set.
-struct V2Fold: Equatable, Sendable {
+/// and the highest read mark per chat with the time it was set. Codable: kept in the local snapshot with the feed cursor it
+/// belongs to (ORCH-3535, issue 4459), so a start goes on from there instead of reading the whole feed again.
+struct V2Fold: Codable, Equatable, Sendable {
     var commands: [String: CommandCard] = [:]
     var grants: [String: GrantItem] = [:]
     /// chat id -> (read_up_to, at): marks only grow (§6.3).
@@ -411,8 +412,12 @@ struct V2Fold: Equatable, Sendable {
     /// older `/v1/phone/updates` list never holds them, so without this its topics never show or refresh.
     var tickets: [String: TicketUpdate] = [:]
 
-    struct ReadMark: Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
-    struct ItemState: Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
+    struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
+    struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
+    /// ORCH-3535: the highest ticket revision (`state.rev`) folded per "<workspace>|<ticket>", for full pages and for any
+    /// snapshot. An older full page never replaces a newer one; an older light one never overlays a newer snapshot.
+    private var fullRevs: [String: Int] = [:]
+    private var anyRevs: [String: Int] = [:]
 
     /// Values only move forward (§6.2); a lower or equal `rev` is old news.
     static let order: [String: Int] = ["open": 0, "read": 1, "allowed": 2, "answered": 3, "refused": 3, "started": 4,
@@ -513,6 +518,12 @@ struct V2Fold: Equatable, Sendable {
     /// The ticket's snapshot (§6.1 `state` `ticket`, the workspace's quiet page of it): its status, tasks and chat.
     private mutating func applyTicketState(_ m: V2Message) {
         guard let t = Self.ownTicket(m), let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
+        if let rev = m.state?["rev"]?.int {
+            let key = "\(m.from)|\(t)", light = m.state?["ticket_view"]?["light"] == .bool(true)
+            if rev < (light ? anyRevs[key] : fullRevs[key]) ?? Int.min { return }
+            if !light { fullRevs[key] = max(rev, fullRevs[key] ?? rev) }
+            anyRevs[key] = max(rev, anyRevs[key] ?? rev)
+        }
         foldTicket(m, ticket: t, kind: nil, title: nil, text: nil, view: snap, at: m.state?["at"]?.string)
     }
 

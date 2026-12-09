@@ -285,6 +285,7 @@ final class AppModel {
         updates = s.updates
         answers = s.answers
         messagesNext = s.messagesNext
+        if let kept = s.feed, let fold = kept.fold { v2 = fold; feedCursor = kept.cursor }   // ORCH-3535: go on from here
         merge(s.messages)
         lastUpdated = s.savedAt
         restoredFromSnapshot = true
@@ -310,7 +311,7 @@ final class AppModel {
         let cut = messages.count > LocalSnapshot.messageLimit
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces, questions: questions,
             questionLog: questionLog, messages: Array(messages.prefix(LocalSnapshot.messageLimit)), updates: updates, answers: answers,
-            messagesNext: cut ? nil : messagesNext), to: snapshotURL)
+            messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) }), to: snapshotURL)
     }
 
     /// The ticket of a sent message by its client_id (from the list, else the workspace's ack).
@@ -1509,12 +1510,15 @@ final class AppModel {
         catch RelayError.unauthorized { handle(RelayError.unauthorized); throw RelayError.unauthorized }
     }
 
-    /// Image bytes of a ticket attachment, from the relay with the paired credentials (cached for this session).
+    /// Image bytes of a ticket attachment, from the relay with the paired credentials; kept in memory and on disk between
+    /// starts (ORCH-3535), so a picture already seen is not downloaded again.
     func blob(_ id: String) async -> Data? {
         if let d = blobCache[id] { return d }
+        if let d = BlobDiskCache.read(id, in: blobDirectory) { blobCache[id] = d; return d }
         guard credentials != nil || useMock, let d = try? await client.blob(id: id) else { return nil }
-        blobCache[id] = d; return d
+        blobCache[id] = d; BlobDiskCache.write(d, id: id, in: blobDirectory); return d
     }
+    private var blobDirectory: URL { BlobDiskCache.directory(besideOutbox: outboxDirectory) }
     private var blobCache: [String: Data] = [:]
 
     func registerPush(token: String) async {
@@ -1592,7 +1596,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")
-        readState = ReadState(); blobCache = [:]; verifiedCardFiles = [:]
+        readState = ReadState(); blobCache = [:]; BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)
         held = [:]; notValid = [:]; credentials = nil; invite = nil; inviteState = .none; incomingInvite = nil; inviteNeedsReplacement = false; workspaces = []; questions = []; questionLog = [:]; path = []; messages = []; updates = []; answers = [:]; answerSentAt = [:]; answeredElsewhere = []; answeredElsewhereAt = [:]; takenBackRefused = []; hasLoaded = false
