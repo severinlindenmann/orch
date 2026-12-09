@@ -3652,6 +3652,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     mid, frm = msg["id"], msg["from"]
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     who = _line(name_of(root, frm), 100) or _line(frm, 100)
+    if "move" in body:  # ORCH-3430: the person's Move on the phone, never a message in Chat
+        return _phone_move(root, msg, who), ""
     by = _by_relay(frm)
     # A phone may address General by ticket id instead of body.general; both belong in the Chat day log.
     general = (body.get("general") is True and not msg.get("ticket")) or _is_general(root, msg.get("ticket"))
@@ -3711,6 +3713,102 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     _ack_once(root, mid, frm, tid, False, f"Got it: {tickets.load(root, tid)['title']}"[:300])
     _sorted(root, msg, tid, "new", who)
     return f"new ticket {tid}", tid
+
+
+SORTED_DAYS = 3  # the phone's General texts of the last days get their "where it went" line (ORCH-3430)
+SORTED_MAX = 20  # newest items looked at per sync
+SORTED_KEEP = 300  # lines remembered as sent
+
+
+def _phone_move(root: Path, msg: dict, who: str) -> str:
+    """ORCH-3430: a phone's Move (body.move {item, to}) of one of its own General texts, done as that
+    phone's person like `orch chat move` (R2: a person's move). The phone gets the new line at once.
+    Returns the note."""
+    from orch import inbox_chat, inbox_sorted
+
+    mv = msg["body"].get("move")
+    item = mv.get("item") if isinstance(mv, dict) else None
+    to = mv.get("to") if isinstance(mv, dict) else None
+    if not (
+        isinstance(item, str)
+        and re.fullmatch(r"m_[a-z0-9]{16}", item)
+        and isinstance(to, str)
+        and re.fullmatch(r"t_[a-z0-9]{6,16}|chat|new", to)
+    ):
+        return "refused: not a move"
+    row = next((e for e in inbox_sorted.items(root) if e["id"] == item), None)
+    if row is None or row.get("from") != msg["from"] or not _sorted_general(row):
+        return "refused: a move only of this phone's own texts in Chat"
+    r = inbox_chat.move(root, item, to, by="human:" + (who or "phone"))
+    send_sorted(root, only={item})
+    return inbox_chat.text(r)
+
+
+def _sorted_general(row: dict) -> bool:
+    """The item came in as a phone's text in General (its first line kept it in Chat)."""
+    first = (row.get("earlier") or [row])[0]
+    return row.get("source") == "phone" and first.get("reason") == "chat"
+
+
+def send_sorted(root: Path, only: set[str] | None = None) -> list[str]:
+    """ORCH-3430: under each General text a phone sent, the phone shows where it went and why (relay-api.md
+    "Sorted for you on the phone"): the dashboard's Chat line (inbox_chat.view) goes to that phone as one
+    quiet General note whenever it changed. Once per change (marked before it goes out). Returns the item
+    ids sent."""
+    from orch import inbox_chat, inbox_sorted
+
+    st = _v3_state(root)
+    sent_map = st["sorted"] if isinstance(st.get("sorted"), dict) else {}
+    cutoff = time.time() - SORTED_DAYS * 86400
+    rows = []
+    for e in inbox_sorted.items(root):  # newest first
+        if only is not None:  # a Move's answer: whatever the item's age
+            if e["id"] not in only:
+                continue
+        elif len(rows) >= SORTED_MAX or _epoch(e.get("came_at")) < cutoff:
+            break
+        if _sorted_general(e) and re.fullmatch(r"ph_[a-z0-9]{10}", str(e.get("from") or "")):
+            rows.append(e)
+    if not rows:
+        return []
+    gid, cache, every = tickets.general_id(root), {}, tickets.list_all(root)
+    out = []
+    for e in rows:
+        mid = e["id"]
+        try:
+            v = inbox_chat.view(root, e, gid=gid, cache=cache, every=every)
+        except (Refused, OSError, ValueError, KeyError, TypeError):
+            continue
+        wire = inbox_chat.phone_sorted(
+            v, lambda t: _phone_line(root, t, inbox_chat.PHONE_LINE), sent_before=mid in sent_map
+        )
+        if wire is None:
+            continue
+        mark = hashlib.sha256(json.dumps(wire, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+        if sent_map.get(mid) == mark:
+            continue
+        st = _v3_state(root)  # fresh: another writer may have changed the state meanwhile
+        sent_map = st["sorted"] if isinstance(st.get("sorted"), dict) else {}
+        sent_map.pop(mid, None)
+        sent_map[mid] = mark
+        st["sorted"] = dict(list(sent_map.items())[-SORTED_KEEP:])
+        _v3_save(root, st)  # first: never twice (an unreachable relay keeps it in the outbox)
+        text, sorted_ = wire
+        body = {"text": text, "general": True, "update": {"kind": "note"}, "sorted": sorted_}
+        try:
+            _message(root, e["from"], "text", body, None, mid)
+            out.append(mid)
+        except (Refused, OSError, ValueError) as exc:  # unpaired or refused: only this line is missing
+            log_send_failure(root, f"the Chat line for phone text {mid}", exc)
+    return out
+
+
+def _epoch(at) -> float:
+    from datetime import datetime
+
+    with contextlib.suppress(TypeError, ValueError):
+        return datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp()
+    return 0.0
 
 
 def topic(root: Path, mid: str, title: str, by: str) -> dict:
@@ -4031,6 +4129,8 @@ def sync_phone_views(root: Path) -> None:
         sync_closed(root)
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         send_working(root)
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        send_sorted(root)  # ORCH-3430: where each phone text in Chat went
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import chatstate
 

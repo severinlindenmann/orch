@@ -660,7 +660,18 @@ struct ConversationView: View {
         }.buttonStyle(PressStyle()).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel("\(chip.label). Open topic").accessibilityIdentifier("started-chip-\(chip.ticket)")
     }
+    /// The bubble, and under this phone's own General text where it went (ORCH-3430, "Sorted for you").
     @ViewBuilder private func row(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
+        if item.side == .me, isGeneral, let sorted = item.sorted {
+            VStack(alignment: .trailing, spacing: 2) {
+                bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+                SortedUnder(item: item, sorted: sorted, workspace: resolved.workspace, readOnly: historyDay != nil)
+            }
+        } else {
+            bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+        }
+    }
+    @ViewBuilder private func bubbleRow(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
         let retry: () -> Void = { Task { await model.retrySend(item.clientId ?? "") } }
         let discard: () -> Void = { model.discardSend(item.clientId ?? "") }
         let replyHere: () -> Void = { reply = ReplyPreview(messageId: item.id, title: "Answering \(workspaceName)", quote: item.preview) }

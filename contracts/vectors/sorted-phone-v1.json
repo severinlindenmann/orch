@@ -1,0 +1,1678 @@
+{
+ "about": "Sorted for you on the phone (ORCH-3430, relay-api.md 'Sorted for you on the phone'). The workspace tells the phone that wrote a General text where it went (body.sorted on a General note, reply_to = that text, to = that phone); the phone moves one of its own General texts with body.move. valid / invalid: messages that pass / fail message.schema.json. stored: what the relay already holds in every relay case (id, from, to, type). relay: what the relay answers (expect = HTTP status, error = code) for a workspace `message` from ws_pilatus001 (POST /v1/messages) or a phone `request` from `phone` (POST /v1/phone/send; stored_body = the body the relay stores). phone: what the app shows under its own text for a `sorted` (line = the quiet line, null = none; move = the Move button; card = the Where does this go? card with its option titles). workspace: inbox_chat.view() output -> the body.text and body.sorted the workspace sends (null = nothing to send).",
+ "workspace_id": "ws_pilatus001",
+ "phone_id": "ph_iphone0001",
+ "stored": [
+  {
+   "id": "m_so00000000000001",
+   "from": "ph_iphone0001",
+   "to": "ws_pilatus001",
+   "type": "text"
+  },
+  {
+   "id": "m_so00000000000002",
+   "from": "ph_iphone0002",
+   "to": "ws_pilatus001",
+   "type": "text"
+  },
+  {
+   "id": "m_so00000000000003",
+   "from": "ws_pilatus001",
+   "to": "ph_iphone0001",
+   "type": "text"
+  },
+  {
+   "id": "m_so00000000000004",
+   "from": "ph_iphone0001",
+   "to": "ws_other00001",
+   "type": "text"
+  }
+ ],
+ "valid": [
+  {
+   "name": "on-a-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sn00000000000001",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "why": "you named it",
+      "best_guess": false,
+      "options": [
+       {
+        "kind": "ticket",
+        "ticket": "t_9m2x4b",
+        "key": "DM1-14",
+        "title": "Website launch"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2s",
+        "title": "Offsite planning"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "best-guess",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sn00000000000002",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "why": "talks about the Q3 numbers",
+      "best_guess": true
+     }
+    }
+   }
+  },
+  {
+   "name": "unsure-card",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sn00000000000003",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Where does this go?",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "chat"
+      },
+      "why": "orch is not sure",
+      "unsure": true,
+      "options": [
+       {
+        "kind": "ticket",
+        "ticket": "t_9m2x4b",
+        "key": "DM1-14",
+        "title": "Website launch"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2s",
+        "title": "Offsite planning"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "kept-in-chat",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sn00000000000004",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Kept in Chat",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "chat"
+      },
+      "why": "kept in Chat by you"
+     }
+    }
+   }
+  },
+  {
+   "name": "nothing-to-say",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sn00000000000005",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "In Chat",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "chat"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "no-day",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sn00000000000006",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "move-to-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mv00000000000001",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "t_9m2x4b"
+     }
+    }
+   }
+  },
+  {
+   "name": "move-to-chat",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mv00000000000002",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "chat"
+     }
+    }
+   }
+  },
+  {
+   "name": "move-new",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mv00000000000003",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "new"
+     }
+    }
+   }
+  }
+ ],
+ "invalid": [
+  {
+   "name": "sorted-to-phones",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000001",
+    "from": "ws_pilatus001",
+    "to": "phones",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-to-workspace",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000002",
+    "from": "ws_pilatus001",
+    "to": "ws_other00001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-without-reply-to",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000003",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-with-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000004",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    },
+    "ticket": "t_7k3f9q"
+   }
+  },
+  {
+   "name": "sorted-update-ack",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000005",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "ack"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-not-general",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000006",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-extra-body-field",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000007",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     },
+     "speak": {
+      "lang": "en"
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-text-two-lines",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000008",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to\nDM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-ticket-without-title",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000009",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-chat-with-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000010",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "chat",
+       "ticket": "t_7k3f9q",
+       "title": "x"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-title-too-long",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000011",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-why-bidi",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000012",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "why": "you‮named it"
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-four-options",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000013",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "options": [
+       {
+        "kind": "ticket",
+        "ticket": "t_9m2x4b",
+        "key": "DM1-14",
+        "title": "Website launch"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2s",
+        "title": "Offsite planning"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_9m2x4b",
+        "key": "DM1-14",
+        "title": "Website launch"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2s",
+        "title": "Offsite planning"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-option-chat",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000014",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "options": [
+       {
+        "kind": "chat"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-unknown-field",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000015",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "read_by": []
+     }
+    }
+   }
+  },
+  {
+   "name": "sorted-unsure-false",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000016",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "chat"
+      },
+      "unsure": false
+     }
+    }
+   }
+  },
+  {
+   "name": "general-note-without-sorted",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sx00000000000017",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     }
+    }
+   }
+  },
+  {
+   "name": "move-with-text",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000001",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "chat"
+     },
+     "text": "move it"
+    }
+   }
+  },
+  {
+   "name": "move-not-general",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000002",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "chat"
+     }
+    }
+   }
+  },
+  {
+   "name": "move-with-ticket",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000003",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "chat"
+     }
+    },
+    "ticket": "t_7k3f9q"
+   }
+  },
+  {
+   "name": "move-with-reply-to",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000004",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "chat"
+     }
+    },
+    "reply_to": "m_so00000000000001"
+   }
+  },
+  {
+   "name": "move-bad-target",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000005",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "General"
+     }
+    }
+   }
+  },
+  {
+   "name": "move-bad-item",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000006",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "q1",
+      "to": "chat"
+     }
+    }
+   }
+  },
+  {
+   "name": "move-extra-field",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000007",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "new",
+      "title": "x"
+     }
+    }
+   }
+  },
+  {
+   "name": "move-from-workspace",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_mx00000000000008",
+    "from": "ws_pilatus001",
+    "to": "ws_other00001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "chat"
+     }
+    }
+   }
+  }
+ ],
+ "relay": [
+  {
+   "name": "ok",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000001",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "why": "you named it",
+      "options": [
+       {
+        "kind": "ticket",
+        "ticket": "t_9m2x4b",
+        "key": "DM1-14",
+        "title": "Website launch"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2s",
+        "title": "Offsite planning"
+       }
+      ]
+     }
+    }
+   },
+   "expect": 201
+  },
+  {
+   "name": "same-again",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000001",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      },
+      "why": "you named it",
+      "options": [
+       {
+        "kind": "ticket",
+        "ticket": "t_9m2x4b",
+        "key": "DM1-14",
+        "title": "Website launch"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2s",
+        "title": "Offsite planning"
+       }
+      ]
+     }
+    }
+   },
+   "expect": 200
+  },
+  {
+   "name": "newer-line",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000002",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Kept in Chat",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "chat"
+      },
+      "why": "kept in Chat by you"
+     }
+    }
+   },
+   "expect": 201
+  },
+  {
+   "name": "another-phones-text",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000003",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000002",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   },
+   "expect": 404,
+   "error": "not_found"
+  },
+  {
+   "name": "own-text",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000004",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000003",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   },
+   "expect": 404,
+   "error": "not_found"
+  },
+  {
+   "name": "text-to-another-workspace",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000005",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000004",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   },
+   "expect": 404,
+   "error": "not_found"
+  },
+  {
+   "name": "unknown-text",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000006",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000099",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   },
+   "expect": 404,
+   "error": "not_found"
+  },
+  {
+   "name": "schema",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000007",
+    "from": "ws_pilatus001",
+    "to": "phones",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "Quarterly numbers"
+      }
+     }
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "too-big",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000008",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:00:00Z",
+    "reply_to": "m_so00000000000001",
+    "body": {
+     "text": "Added to DM1-12",
+     "general": true,
+     "day": "2026-12-09",
+     "update": {
+      "kind": "note"
+     },
+     "sorted": {
+      "where": {
+       "kind": "ticket",
+       "ticket": "t_7k3f9q",
+       "key": "DM1-12",
+       "title": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "why": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "options": [
+       {
+        "kind": "ticket",
+        "ticket": "t_9m2x4b",
+        "key": "DM1-14",
+        "title": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2s",
+        "title": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "key": "DM1-14"
+       },
+       {
+        "kind": "ticket",
+        "ticket": "t_4p8r2t",
+        "key": "DM1-15",
+        "title": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+       }
+      ]
+     }
+    }
+   },
+   "expect": 422,
+   "error": "invalid",
+   "beyond_schema": true
+  },
+  {
+   "name": "move-own-text",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a51",
+    "general": true,
+    "move": {
+     "item": "m_so00000000000001",
+     "to": "t_9m2x4b"
+    }
+   },
+   "expect": 201,
+   "stored_body": {
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a51",
+    "general": true,
+    "move": {
+     "item": "m_so00000000000001",
+     "to": "t_9m2x4b"
+    }
+   }
+  },
+  {
+   "name": "move-another-phones-text",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a52",
+    "general": true,
+    "move": {
+     "item": "m_so00000000000002",
+     "to": "chat"
+    }
+   },
+   "expect": 404,
+   "error": "not_found"
+  },
+  {
+   "name": "move-workspace-text",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a53",
+    "general": true,
+    "move": {
+     "item": "m_so00000000000003",
+     "to": "chat"
+    }
+   },
+   "expect": 404,
+   "error": "not_found"
+  },
+  {
+   "name": "move-text-to-another-workspace",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a54",
+    "general": true,
+    "move": {
+     "item": "m_so00000000000004",
+     "to": "chat"
+    }
+   },
+   "expect": 404,
+   "error": "not_found"
+  },
+  {
+   "name": "move-with-text",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a55",
+    "general": true,
+    "text": "hi",
+    "move": {
+     "item": "m_so00000000000001",
+     "to": "chat"
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "move-not-general",
+   "phone": "ph_iphone0001",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a56",
+    "move": {
+     "item": "m_so00000000000001",
+     "to": "chat"
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  },
+  {
+   "name": "move-from-workspace",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_sr00000000000009",
+    "from": "ws_pilatus001",
+    "to": "ph_iphone0001",
+    "type": "text",
+    "created_at": "2026-12-09T10:01:00Z",
+    "body": {
+     "client_id": "3f2b8c1e-4a5d-4e6f-8a9b-0c1d2e3f4a5b",
+     "general": true,
+     "move": {
+      "item": "m_so00000000000001",
+      "to": "chat"
+     }
+    }
+   },
+   "expect": 422,
+   "error": "invalid"
+  }
+ ],
+ "phone": [
+  {
+   "name": "on-a-ticket",
+   "sorted": {
+    "where": {
+     "kind": "ticket",
+     "ticket": "t_7k3f9q",
+     "key": "DM1-12",
+     "title": "Quarterly numbers"
+    },
+    "why": "you named it",
+    "options": [
+     {
+      "kind": "ticket",
+      "ticket": "t_9m2x4b",
+      "key": "DM1-14",
+      "title": "Website launch"
+     },
+     {
+      "kind": "ticket",
+      "ticket": "t_4p8r2s",
+      "title": "Offsite planning"
+     }
+    ]
+   },
+   "line": "→ Added to Quarterly numbers · DM1-12 · you named it",
+   "best_guess": false,
+   "move": true,
+   "card": null
+  },
+  {
+   "name": "best-guess",
+   "sorted": {
+    "where": {
+     "kind": "ticket",
+     "ticket": "t_7k3f9q",
+     "key": "DM1-12",
+     "title": "Quarterly numbers"
+    },
+    "why": "talks about the Q3 numbers",
+    "best_guess": true
+   },
+   "line": "→ Added to Quarterly numbers · DM1-12 · talks about the Q3 numbers",
+   "best_guess": true,
+   "move": true,
+   "card": null
+  },
+  {
+   "name": "no-key",
+   "sorted": {
+    "where": {
+     "kind": "ticket",
+     "ticket": "t_4p8r2s",
+     "title": "Offsite planning"
+    },
+    "why": "made a new ticket"
+   },
+   "line": "→ Added to Offsite planning · made a new ticket",
+   "best_guess": false,
+   "move": true,
+   "card": null
+  },
+  {
+   "name": "kept-in-chat",
+   "sorted": {
+    "where": {
+     "kind": "chat"
+    },
+    "why": "kept in Chat by you"
+   },
+   "line": "→ Chat · kept in Chat by you",
+   "best_guess": false,
+   "move": true,
+   "card": null
+  },
+  {
+   "name": "nothing-to-say",
+   "sorted": {
+    "where": {
+     "kind": "chat"
+    }
+   },
+   "line": null,
+   "best_guess": false,
+   "move": false,
+   "card": null
+  },
+  {
+   "name": "unsure",
+   "sorted": {
+    "where": {
+     "kind": "chat"
+    },
+    "why": "orch is not sure",
+    "unsure": true,
+    "options": [
+     {
+      "kind": "ticket",
+      "ticket": "t_9m2x4b",
+      "key": "DM1-14",
+      "title": "Website launch"
+     },
+     {
+      "kind": "ticket",
+      "ticket": "t_4p8r2s",
+      "title": "Offsite planning"
+     }
+    ]
+   },
+   "line": null,
+   "best_guess": false,
+   "move": false,
+   "card": {
+    "note": "orch is not sure",
+    "options": [
+     "Website launch",
+     "Offsite planning"
+    ]
+   }
+  },
+  {
+   "name": "unsure-best-guess",
+   "sorted": {
+    "where": {
+     "kind": "chat"
+    },
+    "why": "best guess",
+    "best_guess": true,
+    "unsure": true,
+    "options": [
+     {
+      "kind": "ticket",
+      "ticket": "t_9m2x4b",
+      "key": "DM1-14",
+      "title": "Website launch"
+     }
+    ]
+   },
+   "line": null,
+   "best_guess": true,
+   "move": false,
+   "card": {
+    "note": "Best guess first",
+    "options": [
+     "Website launch"
+    ]
+   }
+  }
+ ],
+ "workspace": [
+  {
+   "name": "on-a-ticket",
+   "view": {
+    "id": "m_so00000000000001",
+    "where": {
+     "kind": "ticket",
+     "id": "t_7k3f9q",
+     "key": "DM1-12",
+     "title": "Quarterly numbers"
+    },
+    "moved": 0,
+    "by_you": false,
+    "why": "you named it",
+    "best_guess": false,
+    "options": [
+     {
+      "kind": "ticket",
+      "id": "t_9m2x4b",
+      "key": "DM1-14",
+      "title": "Website launch"
+     }
+    ],
+    "read_by": [
+     {
+      "kind": "chat"
+     }
+    ]
+   },
+   "text": "Added to DM1-12",
+   "sorted": {
+    "where": {
+     "kind": "ticket",
+     "ticket": "t_7k3f9q",
+     "key": "DM1-12",
+     "title": "Quarterly numbers"
+    },
+    "why": "you named it",
+    "best_guess": false,
+    "options": [
+     {
+      "kind": "ticket",
+      "ticket": "t_9m2x4b",
+      "key": "DM1-14",
+      "title": "Website launch"
+     }
+    ]
+   }
+  },
+  {
+   "name": "no-key",
+   "view": {
+    "id": "m_so00000000000001",
+    "where": {
+     "kind": "ticket",
+     "id": "t_4p8r2s",
+     "key": "",
+     "title": "Offsite planning"
+    },
+    "moved": 1,
+    "by_you": true,
+    "why": "moved by you",
+    "best_guess": false,
+    "options": [],
+    "read_by": []
+   },
+   "text": "Added to Offsite planning",
+   "sorted": {
+    "where": {
+     "kind": "ticket",
+     "ticket": "t_4p8r2s",
+     "title": "Offsite planning"
+    },
+    "why": "moved by you",
+    "best_guess": false
+   }
+  },
+  {
+   "name": "unsure",
+   "view": {
+    "id": "m_so00000000000001",
+    "where": {
+     "kind": "chat"
+    },
+    "moved": 0,
+    "by_you": false,
+    "why": "orch is not sure",
+    "best_guess": false,
+    "unsure": {
+     "options": [
+      {
+       "kind": "ticket",
+       "id": "t_9m2x4b",
+       "key": "DM1-14",
+       "title": "Website launch"
+      }
+     ],
+     "guess_why": ""
+    },
+    "read_by": []
+   },
+   "text": "Where does this go?",
+   "sorted": {
+    "where": {
+     "kind": "chat"
+    },
+    "why": "orch is not sure",
+    "best_guess": false,
+    "unsure": true,
+    "options": [
+     {
+      "kind": "ticket",
+      "ticket": "t_9m2x4b",
+      "key": "DM1-14",
+      "title": "Website launch"
+     }
+    ]
+   }
+  },
+  {
+   "name": "kept-in-chat",
+   "view": {
+    "id": "m_so00000000000001",
+    "where": {
+     "kind": "chat"
+    },
+    "moved": 1,
+    "by_you": true,
+    "why": "kept in Chat by you",
+    "best_guess": false,
+    "options": [],
+    "read_by": []
+   },
+   "text": "Kept in Chat",
+   "sorted": {
+    "where": {
+     "kind": "chat"
+    },
+    "why": "kept in Chat by you",
+    "best_guess": false
+   }
+  },
+  {
+   "name": "nothing",
+   "view": null,
+   "text": null,
+   "sorted": null
+  },
+  {
+   "name": "nothing-after-a-line",
+   "view": null,
+   "sent_before": true,
+   "text": "In Chat",
+   "sorted": {
+    "where": {
+     "kind": "chat"
+    }
+   }
+  }
+ ]
+}
