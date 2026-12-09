@@ -136,9 +136,12 @@ const diff = (a, b) => {
   return { enc: b.enc - a.enc, dec: b.dec - a.dec, reqs: b.reqs - a.reqs, byPath };
 };
 
+// a part still loading counts only when it is on screen: a tab panel that is not shown keeps its skeleton until that
+// tab opens (Settings > About, ORCH-3584)
 const SHOWN = () => {
   const m = document.querySelector('main') || document.body;
-  return !!m && !m.querySelector('[aria-busy="true"]') && m.innerText.trim().length > 20;
+  const busy = m ? [...m.querySelectorAll('[aria-busy="true"]')].some(x => x.getClientRects().length > 0) : true;
+  return !!m && !busy && m.innerText.trim().length > 20;
 };
 
 async function usable(page, isAddon) {
@@ -149,7 +152,8 @@ async function usable(page, isAddon) {
   const how = await page.waitForFunction(() => {  // SHOWN, plus the frame (a page function cannot call SHOWN)
     const m = document.querySelector('main') || document.body;
     if (m && m.querySelector('iframe.embed')) return 'frame';  // the add-on's frame, not a result preview on the wall
-    return !!m && !m.querySelector('[aria-busy="true"]') && m.innerText.trim().length > 20 ? 'page' : false;
+    const busy = [...(m ? m.querySelectorAll('[aria-busy="true"]') : [])].some(x => x.getClientRects().length > 0);
+    return !!m && !busy && m.innerText.trim().length > 20 ? 'page' : false;
   }, null, { timeout: LIMIT_MS, polling: 50 });
   if ((await how.jsonValue()) === 'page') return;
   const handle = await page.$('main iframe.embed');
@@ -210,7 +214,7 @@ async function heapMb(cdp) {
       const why = await page.evaluate(() => {
         const m = document.querySelector('main') || document.body;
         if (!m) return 'no page';
-        const busy = [...m.querySelectorAll('[aria-busy="true"]')].slice(0, 5).map(x => x.dataset.key || x.id || x.className || x.tagName);
+        const busy = [...m.querySelectorAll('[aria-busy="true"]')].filter(x => x.getClientRects().length > 0).slice(0, 5).map(x => x.dataset.key || x.id || x.className || x.tagName);
         return busy.length ? 'still loading: ' + busy.join(', ') : 'shows ' + m.innerText.trim().length + ' characters';
       }).catch(() => '');
       if (why) err += ' (' + why + ')';
