@@ -2,6 +2,10 @@
 // minute on Home and the browser memory, on a real dashboard started on a seeded workspace.
 // usage: PW_DIR=<folder holding node_modules/playwright> node e2e/perf/measure_dash.cjs <sign-in link> <ticket id>
 //          [--idle-seconds 60] [--cpu-pid <the dashboard's process id> [--closed-seconds 60]] [--out result.json]
+//          [--addons factory,files,...] [--warm]
+// --addons (ORCH-3584, e2e/perf/page_times.py): every core page and these add-on pages instead of the short list.
+// --warm: each page is opened a second time right after the first, as the row "<page> (warm)".
+// Every row lists the reads and add-on files that answered 400 or more (`failed`: [path, status]).
 // The sign-in link comes from `orch start --print-launch-url --no-open` in the seeded workspace (throwaway home).
 // "Usable": the page's loading shape is gone and it shows text; for an add-on page the same inside its frame.
 // Bytes: what came over the wire (encoded) and unpacked (decoded), counted with the browser's network events.
@@ -28,6 +32,8 @@ const OUT = opt('--out', '');
 const CPU_PID = Number(opt('--cpu-pid', '0')) || 0;
 const CLOSED = CPU_PID ? Number(opt('--closed-seconds', '0')) || 0 : 0;
 const LIMIT_MS = Number(opt('--timeout-ms', '120000'));
+const ADDONS = (opt('--addons', '') || '').split(',').filter(Boolean);
+const WARM = args.includes('--warm');
 if (!launch || !ticketId) { console.error('usage: node measure_dash.cjs <sign-in link> <ticket id>'); process.exit(2); }
 const base = launch.split('#')[0].replace(/\/$/, '');
 
@@ -42,6 +48,21 @@ const PAGES = [
   ['Factory', '#addon/factory'],
   ['Insights', '#addon/insights'],
 ];
+// --addons: every page a person opens from the menu (ORCH-3584)
+const CORE = [
+  ['Home', '#home'],
+  ['Tickets list', '#tickets?layout=list'],
+  ['Tickets board', '#tickets?layout=board'],
+  ['Search', '#tickets?q=invoice'],
+  ['Review', '#review'],
+  ['One ticket', '#ticket/' + ticketId],
+  ['Chat', '#chat'],
+  ['Live', '#live'],
+  ['Settings', '#settings'],
+  ['Documentation', '#docs'],
+];
+const label = a => a.charAt(0).toUpperCase() + a.slice(1).replace(/-/g, ' ');
+const OPEN = ADDONS.length ? [...CORE, ...ADDONS.map(a => [label(a), '#addon/' + a])] : PAGES;
 
 // Processor seconds used so far by process `pid` and its child processes (the dashboard's reader workers), or null
 // when it cannot be read (no such process, Windows). Linux: /proc, in hundredths of a second, with the time of
@@ -78,10 +99,15 @@ function cpuSeconds(pid) {
 const cpuPct = (a, b, seconds) => (a == null || b == null ? null : Math.max(0, Math.round((b - a) / seconds * 1000) / 10));
 
 function meter(cdp) {
-  const m = { enc: 0, dec: 0, reqs: 0, byPath: {}, reads: [], all: [] };
+  const m = { enc: 0, dec: 0, reqs: 0, byPath: {}, reads: [], all: [], failed: [] };
   const urls = new Map(), began = new Map();
   cdp.on('Network.requestWillBeSent', e => { urls.set(e.requestId, e.request.url); began.set(e.requestId, Date.now()); m.reqs++; });
   cdp.on('Network.dataReceived', e => { m.dec += e.dataLength; });
+  // a read or an add-on file that answered 400 or more (ORCH-3584: Files answered 502 and showed nothing)
+  cdp.on('Network.responseReceived', e => {
+    let p = e.response.url; try { p = new URL(p).pathname; } catch (_) { /* keep */ }
+    if (e.response.status >= 400 && /^\/(api|addon)\//.test(p)) m.failed.push([p, e.response.status, Date.now()]);
+  });
   cdp.on('Network.loadingFinished', e => {
     m.enc += e.encodedDataLength;
     const u = urls.get(e.requestId) || '';
@@ -166,7 +192,8 @@ async function heapMb(cdp) {
   if (firstErr) {  // the state is still being built: wait for it once more, so the other pages measure a built state
     try { await usable(page, false); } catch (_) { /* the pages below report their own time */ }
   }
-  for (const [name, hash] of PAGES) {
+  const opens = OPEN.flatMap(([n, h]) => (WARM ? [[n, h], [n + ' (warm)', h]] : [[n, h]]));
+  for (const [name, hash] of opens) {
     // A fresh page each time: the time a person waits when opening it by its link. The page before is left
     // first, outside the time: going to the link from it and then reloading counted that page's own switch
     // and teardown (0.5 to 1.5 s after Tickets or Review at 10,000 tickets) on top of the load (ORCH-2289).
@@ -180,7 +207,8 @@ async function heapMb(cdp) {
     } catch (e) { err = String(e.message || e).split('\n')[0]; }
     await page.waitForTimeout(500);
     const reads = m.reads.filter(r => r[1] >= t0).map(([p, a, b]) => [p, a - t0, b - t0]);
-    rows.push({ page: name, ms, err, ...diff(s0, snap(m)), reads, heapMb: await heapMb(cdp) });
+    const failed = m.failed.filter(r => r[2] >= t0).map(([p, status]) => [p, status]);
+    rows.push({ page: name, ms, err, ...diff(s0, snap(m)), reads, failed, heapMb: await heapMb(cdp) });
   }
   // an idle minute on Home: nothing clicked, the tab shown (--idle-seconds 0: page times only, ORCH-2370)
   if (IDLE > 0) {
@@ -211,7 +239,7 @@ async function heapMb(cdp) {
   }
   const kb = n => (n / 1024).toFixed(0).padStart(8) + ' KB';
   for (const r of rows) {
-    console.log(`${r.page.padEnd(18)} ${r.ms == null ? (r.err ? 'FAILED' : '   -   ').padStart(9) : (r.ms / 1000).toFixed(2).padStart(7) + ' s'}  wire ${kb(r.enc)}  unpacked ${kb(r.dec)}  ${String(r.reqs).padStart(4)} req  heap ${r.heapMb} MB${r.err ? '  ' + r.err : ''}`);
+    console.log(`${r.page.padEnd(22)} ${r.ms == null ? (r.err ? 'FAILED' : '   -   ').padStart(9) : (r.ms / 1000).toFixed(2).padStart(7) + ' s'}  wire ${kb(r.enc)}  unpacked ${kb(r.dec)}  ${String(r.reqs).padStart(4)} req  heap ${r.heapMb} MB${r.err ? '  ' + r.err : ''}${(r.failed || []).length ? '  failed: ' + r.failed.map(f => f.join(' ')).join(', ') : ''}`);
   }
   const cpu = rows.find(r => r.cpuPct != null);
   if (cpu) console.log(`Idle dashboard, Home open: ${cpu.cpuPct}% of one processor`);

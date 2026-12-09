@@ -1247,7 +1247,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/docs":
             from . import docspage
 
-            state, _age = self.server.state_cache.get()
+            # two settings and a count: the copy the dashboard holds is enough, never a wait for a new build of
+            # every ticket (ORCH-3584: the page took 14.6 s after a quiet spell); the first build is waited for
+            cache = self.server.state_cache
+            state = getattr(cache, "state", None)
+            if not isinstance(state, dict):
+                state, _age = cache.get()
             return self._send(200, json.dumps(docspage.build(self.root, state)).encode(), "application/json")
         if path == "/api/links":
             return self._send(
