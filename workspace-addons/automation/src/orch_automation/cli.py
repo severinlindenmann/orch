@@ -141,9 +141,7 @@ def repeat(
         raise Refused(f"There is no ticket {tid}.")
     tid = t["id"]
     if off:
-        if not orchcli.set_ext(root, t, remove=("each_run", "next_run"), by=by, recurring=False):
-            raise Refused(orchcli.refusal("The ticket changed or the change was not accepted. Try again."))
-        return {"ticket": tid, "recurring": False}
+        return _off(root, t, tid, script, by)
     if not phrase:
         raise Refused(f"Say when. For example: {plain.EXAMPLES}.")
     daily = re.fullmatch(r"every day at ([0-9]{1,2})(?::([0-9]{2}))?", phrase.strip().lower())
@@ -217,6 +215,44 @@ def repeat(
     return {"ticket": tid, **changes}
 
 
+def _count(n: int) -> str:
+    return "1 script" if n == 1 else f"{n} scripts"
+
+
+def _names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
+def _off(root: Path, t: dict, tid: str, script: str | list[str] | None, by: str | None) -> dict:
+    """--off. With --script X (once or more) only X leaves the repeat's group; the rest keeps running (ORCH-3516).
+    Without it, or when every script is named, the whole repeat stops and the answer names the scripts that stop."""
+    a = (t.get("ext") or {}).get("automation") or {}
+    group = dict(a["group"]) if isinstance(a.get("group"), dict) else {}
+    have = list(group) or ([a["script"]] if isinstance(a.get("script"), str) and a.get("script") else [])
+    given = script if isinstance(script, list) else [script] if script else []
+    names = list(dict.fromkeys(n.partition("=")[0].strip() for n in given))
+    if "" in names:
+        raise Refused("Name the script to turn off, for example --script perf-nightly --off.")
+    if names:
+        if not a.get("recurring"):
+            raise Refused("This ticket does not repeat, so it runs no script to turn off.")
+        unknown = [n for n in names if n not in have]
+        if unknown:
+            its = f"Its scripts: {', '.join(have)}." if have else "It runs no script."
+            what = f"{_names(unknown)} {'is' if len(unknown) == 1 else 'are'} not"
+            raise Refused(f"{what} one of the scripts of this repeat. {its}")
+        left = {n: r for n, r in group.items() if n not in names}
+        if left:
+            if not orchcli.set_ext(root, t, by=by, group=left):
+                raise Refused(
+                    orchcli.refusal("The ticket changed or the change was not accepted. Try again.")
+                )
+            return {"ticket": tid, "recurring": True, "removed": names, "group": left}
+    if not orchcli.set_ext(root, t, remove=("each_run", "next_run"), by=by, recurring=False):
+        raise Refused(orchcli.refusal("The ticket changed or the change was not accepted. Try again."))
+    return {"ticket": tid, "recurring": False, "stopped": have if a.get("recurring") else []}
+
+
 def allow(root: Path, tid: str, key: str) -> dict:
     """`orch automation allow <ticket> --key <key>`: a person (never an agent) allows the ticket's repeat on this computer."""
     from . import syncapproval
@@ -278,7 +314,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="FOLDER@BRANCH",
         help="start only when this git branch moved since the last run, e.g. orch@origin/develop (off: any time)",
     )
-    rp.add_argument("--off", action="store_true")
+    rp.add_argument(
+        "--off", action="store_true", help="stop the repeat; with --script only that script leaves the group"
+    )
     al = sub.add_parser(
         "allow", parents=[common], help="a person allows a repeat that came by sync on this computer"
     )
@@ -492,7 +530,13 @@ def _run(args, root: Path) -> int:
             script=args.script,
             when_changed=args.when_changed,
         )
-        if res.get("until"):
+        if res.get("removed"):
+            left = res["group"]
+            text = (
+                f"{_names(res['removed'])} no longer {'runs' if len(res['removed']) == 1 else 'run'} "
+                f"in the repeat of {args.ticket}. It still repeats with {_count(len(left))}: {', '.join(left)}."
+            )
+        elif res.get("until"):
             text = f"{args.ticket} wakes once at {local_text(res['until']) or res['until']}."
         elif res["recurring"]:
             text = f"{args.ticket} repeats: {cron_human(res['cron'], plain.zone(res['tz']), local=plain.zone(res['tz']))} ({res['tz']})."
@@ -502,6 +546,13 @@ def _run(args, root: Path) -> int:
                 text += f"\n  {name}: {cron_human(rule, plain.zone(res['tz']), local=plain.zone(res['tz']))}"
             if res.get("when_changed"):
                 text += f"\nIt starts only when {res['when_changed']} changed since its last run."
+        elif res.get("stopped"):
+            n = len(res["stopped"])
+            text = f"{args.ticket} no longer repeats: " + (
+                f"its script {res['stopped'][0]} stops."
+                if n == 1
+                else f"all {n} of its scripts stop ({', '.join(res['stopped'])})."
+            )
         else:
             text = f"{args.ticket} no longer repeats."
         running = bool(service.running_pid(root))

@@ -33,7 +33,8 @@ At that time the wait is cleared and a run starts. Waiting a while? Say it in pl
 
     orch automation repeat <id> "every monday 08:00"      # <id> = ticket id or its key (DM1-12)
     orch automation repeat <id> "daily 07:30" --tz Europe/Zurich --each-run sub-ticket
-    orch automation repeat <id> --off
+    orch automation repeat <id> --off                     # the whole repeat stops; it names the scripts that stop
+    orch automation repeat <id> --script <name> --off     # only that script leaves a group; the rest keeps repeating
 
 The phrases: `every <day> HH:MM`, `daily HH:MM`, `every N minutes|hours`, `monthly D HH:MM` (day 1-31; 29-31 run on the last day of a shorter month),
 `today|tomorrow HH:MM` (once; this is a plain wait). Times are read in this computer's time zone; `--tz` changes it.

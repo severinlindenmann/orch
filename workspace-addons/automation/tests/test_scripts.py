@@ -523,6 +523,59 @@ def test_cli_makes_a_group_and_lists_one_repeat(ws, person, capsys):
     assert a["script"] == "watcher" and "group" not in a
 
 
+def _off(ws, capsys, *args):
+    capsys.readouterr()
+    code = cli.main(["--dir", str(ws), "repeat", *args, "--off"])
+    return code, capsys.readouterr()
+
+
+def test_off_with_one_script_removes_only_that_script_of_the_group(ws, person, capsys):
+    """ORCH-3516: --script X --off took the whole group off; now only X leaves, the rest keeps repeating."""
+    group = {"tend": "*/5 * * * *", "perf": "0 2 * * *", "review": "*/15 * * * *"}
+    group_ticket(ws, "t_grp00030", group)
+    code, out = _off(ws, capsys, "t_grp00030", "--script", "perf")
+    assert code == 0
+    a = tk(ws, "t_grp00030")["ext"]["automation"]
+    assert a["recurring"] is True and a["group"] == {"tend": "*/5 * * * *", "review": "*/15 * * * *"}
+    assert "perf no longer runs" in out.out and "still repeats with 2 scripts: tend, review" in out.out
+    assert "no longer repeats" not in out.out
+    # a name that is not in the group is refused without a change
+    code, out = _off(ws, capsys, "t_grp00030", "--script", "nope")
+    assert code == 2 and "nope is not one of the scripts" in out.err + out.out
+    code, out = _off(ws, capsys, "t_grp00030", "--script", "tend", "--script", "x", "--script", "y")
+    assert code == 2 and "x and y are not one of the scripts" in out.err + out.out
+    assert _off(ws, capsys, "t_grp00030", "--script", "")[0] == 2
+    assert tk(ws, "t_grp00030")["ext"]["automation"]["group"] == {
+        "tend": "*/5 * * * *",
+        "review": "*/15 * * * *",
+    }
+
+
+def test_off_naming_every_script_or_none_stops_the_group_and_says_how_many(ws, person, capsys):
+    group_ticket(ws, "t_grp00031", {"a": "*/5 * * * *", "b": "0 * * * *", "c": "0 6 * * *"})
+    code, out = _off(ws, capsys, "t_grp00031")
+    assert code == 0 and tk(ws, "t_grp00031")["ext"]["automation"]["recurring"] is False
+    assert "no longer repeats: all 3 of its scripts stop (a, b, c)." in out.out
+    group_ticket(ws, "t_grp00032", {"a": "*/5 * * * *", "b": "0 * * * *"})
+    code, out = _off(ws, capsys, "t_grp00032", "--script", "a", "--script", "b", "--json")
+    res = json.loads(out.out)
+    assert code == 0 and res["recurring"] is False and res["stopped"] == ["a", "b"]
+    assert tk(ws, "t_grp00032")["ext"]["automation"]["recurring"] is False
+
+
+def test_off_with_a_script_of_a_plain_script_repeat_or_no_repeat(ws, person, capsys):
+    add_ticket(
+        ws, "t_grp00033", ext={"automation": {"recurring": True, "cron": "*/5 * * * *", "script": "w"}}
+    )
+    code, out = _off(ws, capsys, "t_grp00033", "--script", "other")
+    assert code == 2 and tk(ws, "t_grp00033")["ext"]["automation"]["recurring"] is True
+    code, out = _off(ws, capsys, "t_grp00033", "--script", "w")
+    assert code == 0 and "its script w stops" in out.out
+    assert tk(ws, "t_grp00033")["ext"]["automation"]["recurring"] is False
+    code, out = _off(ws, capsys, "t_grp00033", "--script", "w")
+    assert code == 2 and "does not repeat" in out.err + out.out
+
+
 def test_cli_script_run_name_runs_one_script_of_the_group(ws, person, capsys):
     scripts.add(ws, "watch", py("print('done')"))
     group_ticket(ws, "t_grp00007", {"watch": "*/5 * * * *"})
