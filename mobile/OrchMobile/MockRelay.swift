@@ -627,6 +627,13 @@ actor MockRelay: RelayAPI {
         // ORCH-2846: the admin lets Pilatus and Reports talk with each other; Home (when listed) with nobody.
         list[0].talksWith = [Self.reports]
         list[1].talksWith = [Self.pilatus]
+        // ORCH-3542 Start tab: Reports has a dashboard (a .invalid name: never answers, shows "not reachable from here")
+        // and three pins; Pilatus has one app and no dashboard address yet.
+        list[1].dashboardUrl = "https://reports.invalid"
+        list[1].pins = [WorkspacePin(kind: "app", title: "Board app", url: "https://pub.invalid/a/board/"),
+                        WorkspacePin(kind: "file", title: "Q3 report", url: "https://pub.invalid/f/f_q3rep01"),
+                        WorkspacePin(kind: "app", title: "Price list", url: "https://pub.invalid/a/prices/")]
+        list[0].pins = [WorkspacePin(kind: "app", title: "Team planner", url: "https://pub.invalid/a/planner/")]
         if names["ws_home000001"] != nil {
             list.append(Workspace(id: "ws_home000001", name: "Home", description: "", tags: [], online: false, lastSeen: nil, openQuestions: 0))
         }

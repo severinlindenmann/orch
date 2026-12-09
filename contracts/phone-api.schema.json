@@ -157,8 +157,26 @@
         "muted_until": { "$ref": "#/$defs/muted_until" },
         "icon": { "type": ["string", "null"], "description": "look.md: an id; unknown ids fall back to the letter (read shape, not the allowlist)" },
         "color": { "type": ["string", "null"], "description": "look.md: a token; unknown tokens fall back to Automatic (read shape, not the allowlist)" },
-        "signing_key": { "oneOf": [{ "$ref": "workspaces.schema.json#/$defs/signing_key" }, { "type": "null" }], "description": "The workspace's registered key (ORCH-1204), a HINT only: the phone shows its fingerprint with Accept and trusts it only after the person accepted it" }
+        "signing_key": { "oneOf": [{ "$ref": "workspaces.schema.json#/$defs/signing_key" }, { "type": "null" }], "description": "The workspace's registered key (ORCH-1204), a HINT only: the phone shows its fingerprint with Accept and trusts it only after the person accepted it" },
+        "dashboard_url": { "oneOf": [{ "type": "string", "pattern": "^https://[^/?#@]+$" }, { "type": "null" }], "description": "ORCH-3542: the dashboard address the relay admin set (https origin, no path) or null. The Start tab opens it; the person signs in there the normal way. Absent from an older relay = none." },
+        "pins": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" }, "description": "ORCH-3542: what the workspace pinned in Publish (PUT /v1/me/pins), oldest first. Absent from an older relay = none." }
       }
+    },
+    "pin_item": {
+      "type": "object", "required": ["kind", "title", "url"], "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["file", "app"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "url": { "type": "string", "maxLength": 2048, "pattern": "^(https://[^/?#@]+|http://(127\\.0\\.0\\.1|localhost|\\[::1\\])(:[0-9]+)?)(/.*)?$" }
+      }
+    },
+    "pins_put_request": {
+      "type": "object", "required": ["items"], "additionalProperties": false,
+      "properties": { "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" } } }
+    },
+    "pins_response": {
+      "type": "object", "required": ["items", "updated_at"],
+      "properties": { "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" } }, "updated_at": { "$ref": "#/$defs/time" } }
     },
     "workspaces_response": {
       "type": "object", "required": ["items", "next"],

@@ -39,6 +39,7 @@ pub fn router(app: AppState) -> Router {
             "/v1/me/signing-key",
             axum::routing::put(crate::signkeys::put),
         )
+        .route("/v1/me/pins", axum::routing::put(crate::pins::put))
         .route("/v1/me/signing-key/change", post(crate::signgate::change))
         .route(
             "/v1/me/signing-key/withdraw",
