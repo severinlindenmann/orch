@@ -201,3 +201,43 @@ def test_answered_elsewhere_names_the_person_not_the_id(ws):
     q = {"id": "q1", "answer": "Yes", "answered_by": "human:relay." + RELAY_ID}
     line = review.answered_elsewhere(ws, {"id": "t_abcdef", "questions": [q], "history": []}, q)
     assert "by Jürg Müller" in line and RELAY_ID not in line
+
+
+# ------------------------------------------------------------------ review: look-alikes and old names
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "Severin Lindenmann",
+        "severin  lindenmann",
+        "Ѕеverin Lindenmann",
+        "Ｓｅｖｅｒｉｎ Lindenmann",
+        "Séverin Lindenmann",
+    ],
+)
+def test_look_alike_names_share_one_key(other):
+    assert personid.name_key(other) == personid.name_key("Severin Lindenmann")
+
+
+def test_different_names_keep_different_keys():
+    assert personid.name_key("Jürg Müller") == personid.name_key("Jurg Muller")  # accents do not count
+    assert personid.name_key("Anna") != personid.name_key("Anne")
+
+
+def test_a_relay_look_alike_of_someone_here_is_taken(ws, monkeypatch):
+    from orch import signin_relay
+
+    monkeypatch.setattr(signin, "people", lambda r: [{"id": PW_ID, "name": "Severin Lindenmann"}])
+    monkeypatch.setattr(signin, "_owner_names", lambda r: {"lume"})
+    monkeypatch.setattr(signin, "_profile_names", lambda r: {"lea"})
+    assert signin_relay.name_taken(ws, "Ѕеverin Lindenmann")  # Cyrillic S and e
+    assert signin_relay.name_taken(ws, "ＬＵＭＥ")  # fullwidth
+    assert signin_relay.name_taken(ws, "Léa")  # a name of the people lists
+    assert not signin_relay.name_taken(ws, "Anna")
+
+
+def test_an_id_shaped_old_name_never_follows_human():
+    assert personid.not_an_id("pw.p_1a2b3c4d5e6f") == ""
+    assert personid.not_an_id("relay.rp_k3f9q2m1xa0b7c5d") == ""
+    assert personid.not_an_id("Lea's phone") == "Lea's phone"

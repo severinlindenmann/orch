@@ -106,7 +106,8 @@
      written (the caller still strips ids). */
   /* The one place a raw actor id inside a line ("agent:<name>", "human:<name>") becomes the name a person reads. */
   function plainNames(text) {
-    return String(text ?? '').replace(/\b(?:agent|human):([A-Za-z0-9_.@-]+)/g, (_, n) => NAMES[n] || n.charAt(0).toUpperCase() + n.slice(1));
+    // a person's id reads as their name only after human: (an agent: label never borrows a person's name)
+    return String(text ?? '').replace(/\b(agent|human):([A-Za-z0-9_.@-]+)/g, (_, kind, n) => (kind === 'human' && NAMES[n]) || n.charAt(0).toUpperCase() + n.slice(1));
   }
   /* ORCH-1161: people of the workspace's person list act as human:pr_<id>; the page shows their name (a rename shows
      everywhere at once, a removed person reads "Lea (removed)"). Old lines keep their old names.

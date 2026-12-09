@@ -70,6 +70,32 @@ def clean_name(value) -> str:
     return name
 
 
+# letters of other scripts that look like Latin ones (after casefold): two names that differ only here are one
+_LOOKALIKE = str.maketrans(
+    {
+        **dict(zip("аеорсухіјѕԁӏһвкмнт", "aeopcyxijsdlhbkmht", strict=True)),  # Cyrillic
+        **dict(zip("οανρτικβεζημυχ", "oavptikbeznmux", strict=True)),  # Greek
+    }
+)
+
+
+def name_key(name) -> str:
+    """What two names are compared on so look-alikes count as the same name (security review ORCH-3473):
+    compatibility forms (fullwidth letters), accents, case, look-alike Cyrillic and Greek letters and spaces
+    do not count. Only for comparing; never shown or stored."""
+    if not isinstance(name, str):
+        return ""
+    s = unicodedata.normalize("NFKD", name)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch)).casefold().translate(_LOOKALIKE)
+    return " ".join(s.split())
+
+
+def not_an_id(name) -> str:
+    """`name` when it may follow `human:` as a plain name, else "": a name stored before the one rule (a
+    phone's, an old profile) that has the shape of an id would read as that person on every page."""
+    return name if isinstance(name, str) and not _ID_SHAPED.fullmatch(name.strip()) else ""
+
+
 def valid_actor(by) -> bool:
     """`by` may be written: agent:<tool> or human:<name or id> under the shared rule."""
     return isinstance(by, str) and bool(ACTOR_RE.fullmatch(unicodedata.normalize("NFC", by)))
