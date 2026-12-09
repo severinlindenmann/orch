@@ -514,6 +514,9 @@ def test_cli_makes_a_group_and_lists_one_repeat(ws, person, capsys):
     rows = cli.describe(ws)
     assert {r["ticket"] for r in rows} == {"t_grp00006"}
     assert [r["kind"] for r in rows].count("repeat") == 1  # one repeat, plus a row per script (own plan)
+    # ORCH-3530: the repeat's own line says it is the group, so it does not read like a third repeat
+    line = next(cli.list_line(r) for r in rows if r["kind"] == "repeat")
+    assert "the group (reviewer, tester, watcher): Every 5 minutes" in line, line
     bad = ["--dir", str(ws), "repeat", "t_grp00006", "every 5 minutes", "--script", "watcher"]
     assert cli.main([*bad, "--script", "nope=every 15 minutes"]) == 2
     assert cli.main([*bad, "--script", "reviewer=whenever"]) == 2

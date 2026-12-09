@@ -44,7 +44,8 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
         help="line: draw the running total (--no-cumulative: the plain values)",
     )
     p.add_argument(
-        "--line-at", help="a dashed reference line at a number or a cell (a budget); none removes it"
+        "--line-at",
+        help="a dashed reference line on a line chart at a number or a cell (a budget); none removes it",
     )
     p.add_argument("--line-label", help="words on the reference line")
     p.add_argument("--unit", help="written after each number, e.g. CHF")
@@ -181,6 +182,10 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
                 spec.pop("line_label", None)
             else:
                 spec["line_at"] = args.line_at
+        if args.kind == "bar" and spec.get("line_at") not in (None, ""):
+            raise c.ChartError(
+                "A bar chart has no reference line; use --kind line for --line-at, or say --line-at none."
+            )
         keep = bool(old.get("cumulative")) and args.kind == "line"
         spec["cumulative"] = keep if args.cumulative is None else args.cumulative
         if args.by:
