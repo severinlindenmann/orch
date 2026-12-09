@@ -1,0 +1,36 @@
+"""The page server's GET /api/page: the page model from the same documents as the CLI (ORCH-3562 M2)."""
+
+import json
+import threading
+import urllib.request
+
+from orch_monitor import server
+
+
+def test_api_page_is_the_page_model_of_this_computer(ws, monkeypatch):
+    root, _ = ws
+    for k in ("ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT"):
+        monkeypatch.delenv(k, raising=False)
+    code, doc = server.answer(root, "/api/page", "")
+    assert code == 200 and doc["schema"] == "orch.monitor.page/1"
+    assert [c["id"] for c in doc["computers"]] == ["this"]
+    view = doc["views"]["this"]
+    assert view["sentence"]["say"]  # one plain line first, always
+    assert [n["label"] for n in view["numbers"]][:2] == ["Processor", "Memory"]
+    assert view["numbers"][-1]["label"] == "Helpers"
+    assert doc["rules"]["rows"], "the built-in rules are listed"
+    assert "<" not in json.dumps(doc)
+
+
+def test_page_and_its_script_are_served(ws):
+    root, _ = ws
+    srv = server.make_server(root, 0, nonce="0" * 32)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    port = srv.server_address[1]
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/web/monitor.js", timeout=5) as r:
+            assert b"api/page" in r.read()
+    finally:
+        srv.shutdown()
+        srv.server_close()
