@@ -181,6 +181,10 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
                 spec.pop("line_label", None)
             else:
                 spec["line_at"] = args.line_at
+        if args.kind == "bar" and spec.get("line_at") not in (None, ""):
+            raise c.ChartError(
+                "A bar chart has no reference line; use --kind line for --line-at, or say --line-at none."
+            )
         keep = bool(old.get("cumulative")) and args.kind == "line"
         spec["cumulative"] = keep if args.cumulative is None else args.cumulative
         if args.by:
