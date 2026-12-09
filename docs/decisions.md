@@ -305,3 +305,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   outbox sends per ticket in order, but tickets never wait for each other: a big upload (over 1 MB) runs beside the
   rest, every new topic is its own line. A new topic is handed over once it is saved on the phone (placeholder at once,
   upload in the back, retry as before). No relay or workspace change; extra takes of a new topic still wait for its ack.
+- 2026-12-09 (ORCH-3383, relay partners step 1): **each relay has its own two keys and a card.** Made once at first
+  start, sealed with the master key in the relay database (backup = database + master key); lost keys are never
+  replaced by themselves (`orch-relay admin keys new --confirm-lost`). The card is served at
+  `/.well-known/orch-relay`; the relay's code (8 groups of 4) is on the admin Signatures page. Contract
+  `contracts/relay-partners.md`.
