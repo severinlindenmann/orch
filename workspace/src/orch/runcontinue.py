@@ -10,6 +10,10 @@ without the message.
 - The client id makes a retry safe: the same id never queues twice; a second tab gets "Already continuing".
 - A start that orch puts in line keeps the message queued (it goes in when the helper starts); any other
   refusal takes the message back, so its words stay in the box.
+- `--background` (the dashboard, ORCH-3531): the answer comes once the message is queued, and the start runs
+  on in a detached process, so Send never waits seconds for the helper to come up. A second Send while that
+  start is under way only queues its message (the helper reads both). A start the detached process cannot
+  make keeps the message queued and says why where a person looks (the ticket waits with the reason, history).
 """
 
 from __future__ import annotations
@@ -18,14 +22,19 @@ import contextlib
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 from orch.errors import Refused
 
 CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+TICKET = re.compile(r"t_[a-z0-9]{6,16}")
 IDS_KEPT = 50
 LOCK_WAIT = 10.0
+# a start handed to the background counts as under way this long (then a Send starts again)
+STARTING_FOR = 90.0
 
 
 def last_session(root: Path, tid: str, t: dict) -> dict | None:
@@ -114,7 +123,7 @@ def _forget(root: Path, tid: str, cid: str) -> None:
         _write(root, tid, seen)
 
 
-def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:
+def run(root: Path, tid: str, by: str, text: str, cid: str, background: bool = False) -> dict:
     from orch import runs, tickets
 
     if not by.startswith("human:") or tickets.agent_tool() or os.environ.get("ORCH_RUN"):
@@ -142,6 +151,8 @@ def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:
         # kept at once: a crash or a lost answer from here on never queues the message a second time
         early = {"ticket": tid, "id": item["id"], "state": "queued", "agent": last["agent"]}
         _remember(root, tid, cid, early)
+        if background:
+            return _hand_over(root, tid, by, cid, item, last["agent"])
         try:
             r = runs.start(root, tid, by, fresh=False, agent=last["agent"])
         except Refused as e:
@@ -165,9 +176,102 @@ def run(root: Path, tid: str, by: str, text: str, cid: str) -> dict:
         return answer
 
 
+def _marker(root: Path, tid: str) -> Path:
+    return _dir(root) / f"{tid}.starting"
+
+
+def _under_way(root: Path, tid: str) -> bool:
+    """A start handed to the background for this ticket, younger than STARTING_FOR."""
+    with contextlib.suppress(OSError):
+        return time.time() - _marker(root, tid).stat().st_mtime < STARTING_FOR
+    return False
+
+
+def _hand_over(root: Path, tid: str, by: str, cid: str, item: dict, agent: str) -> dict:
+    """(with the lock held) The message is queued: the start goes to a detached process, unless one is under
+    way already (then the helper it starts reads this message too)."""
+    answer = {"ticket": tid, "id": item["id"], "state": "starting", "agent": agent, "background": True}
+    if not _under_way(root, tid):
+        _marker(root, tid).write_text(
+            cid, encoding="utf-8"
+        )  # before the start: it removes the marker at its end
+        try:
+            _spawn_start(root, tid, by, cid, agent)
+        except OSError as e:  # nothing started: the words go back to the box
+            from orch import runs
+
+            with contextlib.suppress(OSError):
+                _marker(root, tid).unlink()
+            with contextlib.suppress(Exception):
+                runs.unsend_input(root, tid, item["id"])
+            _forget(root, tid, cid)
+            raise Refused(
+                f"The helper could not be started on this computer ({e.strerror or e}). Try again."
+            ) from None
+    _remember(root, tid, cid, answer)
+    return answer
+
+
+def _spawn_start(root: Path, tid: str, by: str, cid: str, agent: str) -> None:
+    """`python -I -P -m orch.runcontinue` (no code from the workspace folder), its own session, no input or
+    output of ours; the environment is the caller's, so the helper gets what a start here would give it."""
+    extra = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
+    subprocess.Popen(
+        [sys.executable, "-I", "-P", "-m", "orch.runcontinue", str(root), tid, cid, agent, by],
+        cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        close_fds=True, **extra,
+    )  # fmt: skip
+
+
+def start_later(root: Path, tid: str, cid: str, agent: str, by: str) -> dict:
+    """The detached start of a `--background` continue. Its outcome replaces the answer kept for the client id
+    (a retry with that id reads it). The message stays queued whatever happens: a helper that runs takes
+    it."""
+    from orch import runs, tickets
+
+    answer = dict(_seen(root, tid).get(cid) or {"ticket": tid, "agent": agent})
+    try:
+        r = runs.start(root, tid, by, fresh=False, agent=agent)
+        answer.update(state="queued" if r.get("pending") else "starting", run=r.get("run"))
+        answer["resumed"] = bool(r.get("resumed"))
+    except Exception as e:  # noqa: BLE001 - nobody waits for this process: a person must read what went wrong
+        rec = runs.read(root, tid)
+        if isinstance(e, runs.Busy) and e.extra.get("pending"):
+            answer.update(state="queued", line=str(e))
+        elif rec and runs.state(rec) == "alive":  # another start won meanwhile: that helper reads the message
+            answer.update(state="starting")
+        else:
+            line = str(e) if isinstance(e, Refused) else "orch could not start it here."
+            why = f"The helper did not start: {line} Your message waits on the ticket."
+            answer.update(state="failed", line=line)
+            with contextlib.suppress(Exception):
+                tickets.log(root, tid, why, "orch")
+            with contextlib.suppress(Exception):
+                tickets.wait_for_start(root, tid, why, "orch")
+    finally:
+        with contextlib.suppress(OSError):
+            _marker(root, tid).unlink()
+    with contextlib.suppress(Refused), _lock(root, tid):
+        _remember(root, tid, cid, answer)
+    return answer
+
+
 def text_of(res: dict) -> str:
+    if res.get("state") == "failed":
+        why = res.get("line") or "unknown reason"
+        return f"The helper did not start: {why} Your message waits on the ticket."
     if res.get("state") == "queued":
         return "Your message waits; the helper starts with it when a helper place is free."
     if res.get("again"):
         return "Already sent: the helper goes on with it."
     return "The helper goes on with the earlier conversation and your message."
+
+
+if __name__ == "__main__":  # the detached start of `orch run continue --background` (_spawn_start)
+    _root, _tid, _cid, _agent, _by = Path(sys.argv[1]), *sys.argv[2:6]
+    if CLIENT_ID.fullmatch(_cid) and TICKET.fullmatch(_tid) and _by.startswith("human:"):
+        start_later(_root, _tid, _cid, _agent, _by)

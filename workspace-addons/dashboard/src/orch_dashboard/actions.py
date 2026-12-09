@@ -1203,7 +1203,12 @@ def _run_continue(a):
     cid = a.get("id")
     if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", cid):
         raise BadRequest("That is not a message id.")
-    return ["run", "continue", _tid(a.get("ticket"))], ["--id", cid], [_text(a.get("text"), "message")]
+    # --background (ORCH-3531): the answer comes once the message is queued; the helper starts right after
+    return (
+        ["run", "continue", _tid(a.get("ticket"))],
+        ["--id", cid, "--background"],
+        [_text(a.get("text"), "message")],
+    )
 
 
 def _run_local(a):

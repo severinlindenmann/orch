@@ -132,6 +132,140 @@ def test_cli_run_continue_answers_json(proj, new_ticket, started, run):
     assert json.loads(out)["state"] == "starting"
 
 
+@pytest.fixture
+def spawned(monkeypatch):
+    """runcontinue._spawn_start without a process: records each hand-over."""
+    calls = []
+    monkeypatch.setattr(runcontinue, "_spawn_start", lambda *a: calls.append(a))
+    return calls
+
+
+def test_background_answers_once_queued_and_starts_after(proj, new_ticket, started, spawned):
+    """ORCH-3531: Send waited for the whole start (11 s seen); now it answers once the message is queued."""
+    calls, _ = started
+    tid = new_ticket()
+    _with_session(proj, tid)
+    r = runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert r["state"] == "starting" and r["background"] is True and calls == []
+    assert spawned == [(proj, tid, ME, "c-12345678", "claude")] and _waiting(proj, tid) == ["Go on"]
+    done = runcontinue.start_later(proj, tid, "c-12345678", "claude", ME)  # what the detached process runs
+    assert done["state"] == "starting" and done["run"] == "r_abcdef"
+    assert calls == [{"tid": tid, "by": ME, "fresh": False, "agent": "claude"}]
+    assert not runcontinue._marker(proj, tid).exists()  # the next Send may start again
+    again = runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert again["again"] is True and again["run"] == "r_abcdef" and len(spawned) == 1
+
+
+def test_a_second_send_while_starting_only_queues(proj, new_ticket, started, spawned):
+    tid = new_ticket()
+    _with_session(proj, tid)
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    r = runcontinue.run(proj, tid, ME, "And the footer", "c-87654321", background=True)
+    assert r["state"] == "starting" and len(spawned) == 1  # one start; its helper reads both
+    assert _waiting(proj, tid) == ["Go on", "And the footer"]
+    os.utime(
+        runcontinue._marker(proj, tid), (1, 1)
+    )  # a start that never came back: the next Send starts again
+    runcontinue.run(proj, tid, ME, "Hello?", "c-abcdefgh", background=True)
+    assert len(spawned) == 2
+
+
+def test_a_background_start_that_is_refused_keeps_the_message_and_says_why(
+    proj, new_ticket, started, spawned
+):
+    _, box = started
+    tid = new_ticket()
+    _with_session(proj, tid)
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    box["refuse"] = Refused("No helper started: the tool is not signed in.")
+    done = runcontinue.start_later(proj, tid, "c-12345678", "claude", ME)
+    assert done["state"] == "failed" and "not signed in" in done["line"]
+    assert _waiting(proj, tid) == ["Go on"]  # the box is empty already: the words wait on the ticket
+    t = tickets.load(proj, tid)
+    assert any("did not start" in h.get("text", "") and "not signed in" in h["text"] for h in t["history"])
+    again = runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert again["state"] == "failed" and "did not start" in runcontinue.text_of(again)
+
+
+def test_a_background_start_in_line_says_queued(proj, new_ticket, started, spawned):
+    _, box = started
+    tid = new_ticket()
+    _with_session(proj, tid)
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    box["refuse"] = runs.Busy("2 helpers are working at once.", {"pending": True})
+    assert runcontinue.start_later(proj, tid, "c-12345678", "claude", ME)["state"] == "queued"
+    assert _waiting(proj, tid) == ["Go on"]
+
+
+def test_a_hand_over_that_cannot_start_gives_the_words_back(proj, new_ticket, started, monkeypatch):
+    tid = new_ticket()
+    _with_session(proj, tid)
+
+    def no_process(*a):
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(runcontinue, "_spawn_start", no_process)
+    with pytest.raises(Refused, match="could not be started"):
+        runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert _waiting(proj, tid) == [] and not runcontinue._marker(proj, tid).exists()
+
+
+def test_the_marker_is_there_before_the_start_can_end(proj, new_ticket, started, monkeypatch):
+    """A start that ends at once removes the marker: so it exists before the spawn, never after."""
+    tid = new_ticket()
+    _with_session(proj, tid)
+    seen = []
+    monkeypatch.setattr(
+        runcontinue, "_spawn_start", lambda *a: seen.append(runcontinue._marker(proj, tid).exists())
+    )
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert seen == [True]
+
+
+def test_an_unexpected_error_in_the_background_start_is_said_on_the_ticket(
+    proj, new_ticket, spawned, monkeypatch
+):
+    tid = new_ticket()
+    _with_session(proj, tid)
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+
+    def boom(*a, **k):
+        raise RuntimeError("disk gone /secret/path")
+
+    monkeypatch.setattr(runs, "start", boom)
+    done = runcontinue.start_later(proj, tid, "c-12345678", "claude", ME)
+    assert done["state"] == "failed" and "secret" not in done["line"]
+    assert not runcontinue._marker(proj, tid).exists() and _waiting(proj, tid) == ["Go on"]
+
+
+def test_cli_run_continue_background(proj, new_ticket, started, spawned, run):
+    tid = new_ticket()
+    _with_session(proj, tid)
+    code, out, err = run(
+        "run", "continue", tid, "Go on", "--id", "c-12345678", "--background", "--json", "--by", ME
+    )
+    assert code == 0, out + err
+    assert json.loads(out)["state"] == "starting" and len(spawned) == 1
+
+
+@POSIX
+def test_the_detached_start_runs_isolated_with_the_callers_environment(proj, monkeypatch):
+    """The real spawn: `python -I -P -m orch.runcontinue` (no code from the workspace folder), own session,
+    no input or output of ours, the caller's environment (the helper gets what a start here would give it)."""
+    seen = {}
+
+    class P:
+        def __init__(self, argv, **kw):
+            seen.update(argv=argv, **kw)
+
+    monkeypatch.setattr(runcontinue.subprocess, "Popen", P)
+    runcontinue._spawn_start(proj, "t_abcdef", ME, "c-12345678", "claude")
+    assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.runcontinue"]
+    assert seen["argv"][5:] == [str(proj), "t_abcdef", "c-12345678", "claude", ME]
+    assert seen["start_new_session"] is True and "env" not in seen
+    assert seen["stdin"] == seen["stdout"] == seen["stderr"] == runcontinue.subprocess.DEVNULL
+
+
 # ------------------------------------------------------------------ run local
 
 

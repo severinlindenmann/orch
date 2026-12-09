@@ -70,6 +70,10 @@ MAX_BIG_BODY = (
     140 * 1024 * 1024
 )  # a new ticket with files: at most 100 MB of files (newticket.js) as base64, plus the text
 LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", "session.name")
+# A message to a ticket's helper (ORCH-3531): the answer is the op's own result (saved, delivered, starting) on the
+# cached state at once; the ticket and its run follow in an urgent background build (the page echoes the words
+# itself). Re-reading the ticket, its review cards and its runs first kept "Sending…" on screen for seconds.
+MESSAGE_OPS = ("run.send", "run.continue", "chat.say")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
 WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start")
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
@@ -2336,6 +2340,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # A workspace text changes no ticket: answer with the cached state at once (a full rebuild took 10 s on a
             # big workspace and kept "Sending…" on screen), never as the new cache.
             state = dict(self.server.state_cache.get()[0])
+        elif state is None and body.get("op") in MESSAGE_OPS:
+            state = dict(self.server.state_cache.get()[0])
+            self.server.state_cache.kick(urgent=True)  # the ticket and its run, for every open page, soon
         elif state is None and body.get("op") in SETTINGS_OPS:
             op = body.get("op")  # the quick copy is stored before the reply's own keys are added
             state = self.server.state_cache.patch(
@@ -2459,7 +2466,7 @@ def act_reply(body: dict, extra) -> dict:
         # ORCH-3272: a stopped helper goes on (starting) or its start waits in line (queued) with the message
         st, ag = extra.get("state"), extra.get("agent")
         reply["continue_result"] = {
-            "state": st if st in ("starting", "queued") else None,
+            "state": st if st in ("starting", "queued", "failed") else None,
             "agent": ag[:40] if isinstance(ag, str) else None,
             "again": extra.get("again") is True,
         }
