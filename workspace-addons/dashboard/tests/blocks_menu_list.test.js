@@ -165,3 +165,19 @@ test('typing keeps the same search box (no lost space, letters or focus) and mat
   assert.deepEqual(rows(sections(host)[0]).map(r => words(r.cls('mrow-title')[0])), ['file-201.pdf']);
   input.value = ''; input.oninput();
 });
+
+test('a pin click shows the new state at once, before the page refreshes (ORCH-3530)', () => {
+  const pin = rows(sections(draw())[0])[0].cls('mrow-pin')[0];
+  assert.equal(pin.attrs['aria-pressed'], 'true');
+  for (const fn of pin._on.click) fn({});
+  assert.equal(pin.attrs['aria-pressed'], 'false');
+  assert.equal(pin.attrs.title, 'Pin');
+  for (const fn of pin._on.click) fn({});
+  assert.equal(pin.attrs['aria-pressed'], 'true');
+  assert.equal(pin.attrs.title, 'Unpin');
+});
+
+test('a chip in the quiet line shortens with an ellipsis instead of being cut off (ORCH-3530)', () => {
+  const css = require('node:fs').readFileSync(require.resolve('../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(css, /\.mrow-sub \.chip\{[^}]*text-overflow:ellipsis/);
+});

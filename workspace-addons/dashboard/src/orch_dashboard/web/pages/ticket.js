@@ -1899,13 +1899,19 @@ async function ticketTalkSend(tid, message) {
   if (delivered) return {ok:true, said:text, text:'Sent. The helper reads it now.'};
   if (r.state !== 'none') return {ok:true, said:text, text:'Sent. The helper reads it when it finishes what it is doing.'};
   // nothing on the ticket: start a helper, it reads this first. Through the one starter (ORCH-475): Starting… until it
-  // runs, one run for a double click.
-  const ops = [['run.start', {ticket:tid}]];
+  // runs, one run for a double click. The message is saved already, so the box is free at once and the start runs on
+  // (ORCH-3531: the box waited seconds for it); a start that did not go says so.
+  ticketStartAfterSend(tid);
+  return {ok:true, said:text, text:'Sent. A helper starts and reads it first.'};
+}
+function ticketStartAfterSend(tid) {
   const starter = window.UI?.startStarter;
-  const started = starter ? await starter.start(tid, ops) : await act('run.start', {ticket:tid});
-  if (started.again) return {ok:true, said:text, text:'Sent. The helper is starting and reads it first.'};
-  if (started.queued) return {ok:true, said:text, text:'Sent. The ticket waits in line for a free helper place; the helper reads it first.'};
-  return started.ok ? {ok:true, said:text, text:'Sent. A helper starts and reads it first.'} : {ok:true, said:text, text:'Saved on the ticket. Start the helper to go on.'};
+  const going = starter ? starter.start(tid, [['run.start', {ticket:tid}]]) : act('run.start', {ticket:tid});
+  return Promise.resolve(going).then(r => {
+    if (r?.queued) window.orch?.toast?.('The ticket waits in line for a free helper place; the helper reads your message first.', 'info');
+    else if (!r?.ok && !r?.again) window.orch?.toast?.('Saved on the ticket. Start the helper to go on.', 'info');
+    return r;
+  }, () => window.orch?.toast?.('Saved on the ticket. Start the helper to go on.', 'info'));
 }
 async function ticketSendChanges(t, note) {
   const text = String(note || '').trim();

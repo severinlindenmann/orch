@@ -1,0 +1,167 @@
+"""ORCH-3539 (owner pick A1, 9 Dec, `security`): links this workspace shared or published reach the person's
+own paired phones whole (file key `#k=`, app view token `?token=`), also inside text; an app link with its
+token may be sent in a chat text to the own phones. Everybody else still gets them cut or refused
+(R5.1/R5.2)."""
+
+import json
+
+import pytest
+from fakes import WS
+from test_ticket_view import APP_TOKEN, FILE_KEY, PHONE, PUB, _shared, views
+
+from orch import phone_view, relay, tickets
+
+FILE = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
+APP = f"{PUB}/a/board/?token={APP_TOKEN}"
+OTHER_TOKEN = "apv_" + "O" * 32
+
+
+@pytest.fixture
+def conn(proj, run, rel):
+    """A connected workspace with one paired phone (the same as test_ticket_view)."""
+    rel.snapshot["workspaces"]["phones"] = [
+        {"id": PHONE, "name": "iPhone", "online": True, "last_seen": None}
+    ]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+    return rel
+
+
+def test_own_phone_reads_whole_links_inside_text(proj, run, new_ticket, conn):
+    _shared(proj)
+    tid = new_ticket("Report")
+    assert run("ticket", "summary", tid, f"Page ready: {FILE} and the board {PUB}/a/board/.")[0] == 0
+    raw = tickets.ticket_path(proj, tid).read_text(encoding="utf-8")
+    assert FILE_KEY not in raw and APP_TOKEN not in raw  # the ticket file stays cut (R5.1)
+    code, _, err = run("relay", "send", PHONE, "Report is ready.", "--ticket", tid, "--update", "result")
+    assert code == 0, err
+    v = views(conn)[-1]["body"]["ticket_view"]
+    assert v["summary"] == f"Page ready: {FILE} and the board {PUB}/a/board/?token={APP_TOKEN}."
+    # another workspace and the subscribers' `phones` never get either
+    run("relay", "send", "ws_reports001", "done", "--ticket", tid, "--update", "result")
+    run("relay", "send", "phones", "Again.", "--ticket", tid, "--update", "result")
+    others = [m for m in conn.sent if m.get("to") in ("ws_reports001", "phones")]
+    assert others and not any(FILE_KEY in json.dumps(m) or APP_TOKEN in json.dumps(m) for m in others)
+    assert FILE_KEY not in tickets.ticket_path(proj, tid).read_text(encoding="utf-8")
+
+
+def test_app_link_with_its_token_goes_to_own_phone_in_chat_only(proj, run, conn):
+    _shared(proj)
+    code, out, err = run("relay", "send", PHONE, f"Board: {APP}")
+    assert code == 0, err
+    sent = [m for m in conn.sent if m.get("to") == PHONE][-1]
+    assert sent["body"]["text"] == f"Board: {APP}"
+    assert APP_TOKEN not in out  # the agent's output never repeats it
+    code, out, _ = run("relay", "send", PHONE, f"Board: {APP}", "--json")
+    assert code == 0 and APP_TOKEN not in out and "board" in out
+    # no local file outside the secrets folder keeps it (sent log, chat, outbox)
+    assert not any(
+        APP_TOKEN in p.read_text(errors="ignore")
+        for p in (proj / ".orch").rglob("*.json")
+        if "secrets" not in p.parts
+    )
+    # a plain link to the own app gets its token on the way
+    assert run("relay", "send", PHONE, f"Open {PUB}/a/board/ now")[0] == 0
+    assert conn.sent[-1]["body"]["text"] == f"Open {APP} now"
+    # never to another workspace, never to all `phones` (subscribers read it)
+    for to in ("ws_reports001", "phones"):
+        n = len(conn.sent)
+        code, _, err = run("relay", "send", to, f"Board: {APP}")
+        assert code != 0 and "orch token" in err, (to, err)
+        assert len(conn.sent) == n
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"Board: {APP} and key sk_live_{'x' * 24}",  # any other secret in the same message
+        f"Board: {PUB}/a/other/?token={APP_TOKEN}",  # the token of one app on another app's address
+        f"Board: {PUB}/a/board/?token={OTHER_TOKEN}",  # a token this workspace did not keep for that app
+        f"Board: https://evil.example/a/board/?token={APP_TOKEN}",  # another server
+        f"Board: https://evil.example/?u={APP}",  # inside another address
+        f"token {APP_TOKEN}",  # a bare token
+        f"Board: {APP}&x=1",  # more in the query than the token
+        f"Board: {APP}#{OTHER_TOKEN}",  # another token in the fragment
+        f"Board: {PUB}/a/board/%2e%2e/other/?token={APP_TOKEN}",  # an escaped way to another app
+        f"Board: {PUB}/a/board/../other/?token={APP_TOKEN}",
+        f"Board: {PUB}/a/board//x/?token={APP_TOKEN}",
+    ],
+)
+def test_own_phone_exception_is_narrow(proj, run, conn, text):
+    _shared(proj)
+    n = len(conn.sent)
+    code, _, err = run("relay", "send", PHONE, text)
+    assert code != 0 and "nothing was sent" in err, err
+    assert len(conn.sent) == n
+
+
+def test_phone_not_in_the_list_is_not_own(proj, run, conn):
+    _shared(proj)
+    assert relay.own_phone(proj, PHONE)
+    assert not relay.own_phone(proj, "ph_stranger01")
+    assert not relay.own_phone(proj, "phones")  # no fan-out: subscribers read it
+    assert not relay.own_phone(proj, "ws_reports001")
+    code, _, err = run("relay", "send", "ph_stranger01", f"Board: {APP}")
+    assert code != 0
+
+
+def test_whole_links_unit(proj):
+    obj = {"t": f"see {PUB}/a/board/", "u": f"{PUB}/a/board"}
+    assert phone_view.whole_links(proj, obj) is obj  # nothing published: as it is
+    _shared(proj)
+    out = phone_view.whole_links(
+        proj,
+        {
+            "u": f"{PUB}/a/board",
+            "kept": f"{PUB}/a/board/report.html?token=…",
+            "t": f"Board ({PUB}/a/board/), page {PUB}/a/board/x.html."
+            f" Cap {PUB}/a/board/~abc/ other {PUB}/a/nope/",
+            "inside": f"https://evil.example/?u={PUB}/a/board/ and x{PUB}/a/board/",
+            "query": f"{PUB}/a/board/?x=1",
+            "dots": f"see {PUB}/a/board/%2e%2e/other/ and {PUB}/a/board/../other/",
+            "file": f"page {PUB}/f/AbCdEf12#k=…",
+        },
+    )
+    assert out["u"] == f"{PUB}/a/board/?token={APP_TOKEN}"
+    assert out["kept"] == f"{PUB}/a/board/report.html?token={APP_TOKEN}"
+    assert out["t"] == (
+        f"Board ({PUB}/a/board/?token={APP_TOKEN}), page {PUB}/a/board/x.html?token={APP_TOKEN}."
+        f" Cap {PUB}/a/board/~abc/ other {PUB}/a/nope/"
+    )
+    assert APP_TOKEN not in out["inside"] + out["query"] + out["dots"]
+    assert out["file"] == f"page {FILE}"
+
+
+def test_mask_own_links_hides_only_the_matching_token(proj):
+    _shared(proj)
+    got = phone_view.mask_own_links(proj, {"t": f"{APP} {PUB}/a/other/?token={APP_TOKEN} {OTHER_TOKEN}"})
+    assert got["t"] == f"{PUB}/a/board/ {PUB}/a/other/?token={APP_TOKEN} {OTHER_TOKEN}"
+
+
+def test_fanning_out_relay_reaches_only_the_own_devices(proj):
+    from orch import net, onesend
+
+    _shared(proj)
+    net.write_json(onesend._serves_path(proj), {"serves": [onesend.FANOUT]}, True)
+    assert relay.own_phone(proj, onesend.PERSON)
+    # `phones` never: a message the fan-out does not rewrite goes out to `phones` as it is
+    assert not relay.own_phone(proj, "phones")
+    assert not relay.own_phone(proj, "ws_reports001")
+
+
+def test_app_link_with_a_fragment_goes_whole(proj, run, conn):
+    _shared(proj)
+    code, _, err = run("relay", "send", PHONE, f"Open {PUB}/a/board/#top")
+    assert code == 0, err
+    assert conn.sent[-1]["body"]["text"] == f"Open {PUB}/a/board/?token={APP_TOKEN}#top"
+
+
+def test_a_task_text_cut_by_the_budget_never_carries_part_of_a_token(proj, monkeypatch):
+    _shared(proj)
+    link = f"{PUB}/a/board/"
+    text = "x " * ((115 - len(link) - 12) // 2) + link + " and more words after it to make it long"
+    view = {"history_tail": [], "attachments": [], "checklist": [{"text": text}]}
+    clipped = {**view, "checklist": [{"text": "y" * 120}]}
+    monkeypatch.setattr(phone_view, "BUDGET", phone_view.size_of(clipped))
+    out = phone_view.with_link_keys(proj, view)
+    got = out["checklist"][0]["text"]
+    assert got.endswith("\u2026") and "apv_" not in got and got.startswith("x x")

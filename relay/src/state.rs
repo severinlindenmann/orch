@@ -162,6 +162,7 @@ impl App {
     pub fn new(cfg: Config, key: Key, pusher: Arc<dyn Pusher>) -> Result<AppState, String> {
         std::fs::create_dir_all(cfg.data_dir.join("blobs")).map_err(|e| e.to_string())?;
         let conn = Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
+        crate::signin::register_fold(&conn).map_err(|e| e.to_string())?;
         crate::store::init(&conn).map_err(|e| e.to_string())?;
         crate::transcribe::move_legacy_service(&conn, &key).map_err(|e| e.to_string())?;
         Ok(Arc::new(App {

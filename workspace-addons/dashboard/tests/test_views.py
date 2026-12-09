@@ -112,6 +112,7 @@ def test_pull_ok_stale_error(ws, fake_orch):
     assert r["state"] == "ok" and r["as_of"] == "2026-11-05T08:00:03Z"
     for bad in ("slow", "fail", "junk", "big"):
         mode.write_text(bad)
+        p.forget()  # a good view is kept for a while (ORCH-3584): pull again now
         r = p.pull("scheduler")
         assert r["state"] == "stale" and r["view"] == check_view(example()) and r["message"], bad
 
@@ -122,8 +123,31 @@ def test_invalid_view_never_replaces_last_good(ws, fake_orch):
     v = copy.deepcopy(example())
     v["blocks"][0]["label"] = "<script>"
     (fake_orch.parent / "view.json").write_text(json.dumps(v))
+    p.forget()
     r = p.pull("scheduler")
     assert r["state"] == "stale" and "<script>" not in json.dumps(r["view"])
+
+
+def test_a_good_view_is_kept_and_renewed_in_the_background(ws, fake_orch, monkeypatch):
+    """ORCH-3584: every open started `orch <name> view` (1.5 s for Automation, also on a second open). A young view
+    is served as it is; an older one at once while one pull renews it; an action forgets them (pulls again)."""
+    from orch_dashboard import views
+
+    p = ViewPuller(ws, str(fake_orch))
+    runs = []
+    real = p._run
+    monkeypatch.setattr(p, "_run", lambda name: runs.append(name) or real(name))
+    assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1
+    assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1  # young: no new pull
+    p.last["scheduler"]["fetched"] -= views.VIEW_FRESH + 1
+    assert p.pull("scheduler")["state"] == "ok"  # older: served at once ...
+    for _ in range(100):  # ... and renewed in the background
+        if len(runs) == 2 and not p.inflight:
+            break
+        time.sleep(0.02)
+    assert len(runs) == 2 and time.time() - p.last["scheduler"]["fetched"] < 5
+    p.forget()
+    assert p.pull("scheduler")["state"] == "ok" and len(runs) == 3  # after an action: pulled before answering
 
 
 def test_no_orch_command_is_an_error_state(ws):

@@ -686,3 +686,13 @@ def test_lock_never_follows_a_link(tmp_path):
     with pytest.raises(OSError):
         c.save_chart(sheet, BAR)
     assert target.read_text() == "keep"
+
+
+def test_bar_chart_refuses_line_at_instead_of_dropping_it(workspace):
+    """ORCH-3529: a bar chart draws no reference line, so --line-at says so and nothing is stored."""
+    args = ["travel-budget", "--kind", "bar", "--labels", "A2:A5", "--values", "B2:B5", "--json"]
+    with pytest.raises(c.ChartError, match="bar chart has no reference line"):
+        _cmd(workspace, *args, "--line-at", "400", "--line-label", "Budget")
+    assert c.load_charts(workspace / "sheets" / "travel-budget.xlsx") == []
+    code, out = _cmd(workspace, *args, "--line-at", "none")  # dropping it is fine
+    assert code == 0 and out["kind"] == "bar"

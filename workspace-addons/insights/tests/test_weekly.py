@@ -121,6 +121,9 @@ def test_route_reads_the_cli_answer(server, fake_orch):
     assert code == 200 and json.loads(body)["done_text"] == "Same as the 7 days before"
     assert json.loads((fake_orch.parent / "call.json").read_text())["args"] == ["insights", "week", "--json"]
     (fake_orch.parent / "weekly_exit").write_text("")
+    from orch_insights.server import forget_counts
+
+    forget_counts()  # the answer is kept for a while (ORCH-3584): a failing read shows once nothing is kept
     assert json.loads(request(server, "/api/weekly")[2]) == {"error": weekly.ERROR}
 
 
