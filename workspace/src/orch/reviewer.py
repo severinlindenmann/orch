@@ -8,10 +8,13 @@ concept, technical) wait for his answer. A program decides from facts, never a m
   small by its files (`size_reasons`), and the ticket's kind is one the workspace lists
   (`workflow.reviewer_kinds`, default bugs; ORCH-645). A ticket without a kind (made before kinds)
   counts as a small bug.
-- **Leave it for you** when a ticket is a draft, mockup or design (kind `draft`, never accepted), its kind
-  is not listed, or when the change is not small, there is no pull request to check, a part of Done when
-  has no task (ORCH-220: a missing link is a question for you, not work for a helper), or it was already sent
-  back once. One line in the history says why.
+- **Draft, mockup or design** (kind `draft` or a draft card, ORCH-3520): never accepted, but checked: the
+  owner's pick is built (pictures after it), pull requests merged green, every step has evidence, a follow-up
+  the helper promised has its ticket and is finished. Missing: sent back once. All there: left for the owner
+  as "ready for you to accept" with what was checked (no "not sure" card).
+- **Leave it for you** when a ticket's kind is not listed, or when the change is not small, there is no
+  pull request to check, a part of Done when has no task (ORCH-220: a missing link is a question for you,
+  not work for a helper), or it was already sent back once. One line in the history says why.
 - **Send it back to the helper** when work is missing (a pull request not merged, checks not green, a task
   without evidence). Once per ticket: reviews never loop (R4.5).
 
@@ -490,10 +493,9 @@ def _decide(
     (None = could not be read: wait, look again next pass). Pure apart from reading the ticket's evidence."""
     items = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
     proof = tickets.proof_state(ticket, root)
-    if ownerpick.carries_draft(ticket):  # ORCH-582: never accepted, sent back or put in line by the Reviewer
-        return {"verdict": "leave", "why": ownerpick.LEFT_WHY, "owner": True}
-    if tickets.kind(ticket) == "draft":  # ORCH-645: never accepted by an automation, never sent back
-        return {"verdict": "leave", "why": kind_block(root, ticket), "owner": True}
+    if ownerpick.carries_draft(ticket) or tickets.kind(ticket) == "draft":
+        # ORCH-582/645: never accepted by an automation; ORCH-3520 (owner pick A): checked, then ready
+        return draft_check(root, ticket, facts, sent_back, queue, items, proof)
     if tickets._open_questions(ticket):
         return {"verdict": "leave", "why": "a question on this ticket waits for your answer."}
     gaps = [c["text"] for c in items if not c.get("done") or not c.get("evidence")]
@@ -625,6 +627,214 @@ def _decide(
     }
 
 
+# ORCH-3520 (owner, 9 Dec: "the reviewer needs to check if the solution was implemented or a follow up ticket
+# was done"): a draft ticket is checked like any other, plus the owner's pick: never accepted by the Reviewer
+# (ORCH-582), but either sent back once with what is missing or left as ready, with what was checked.
+READY = "ready for you to accept: "
+IMAGE = re.compile(r"\.(png|jpe?g|gif|webp)$", re.I)
+# a helper's words that move part of the work to a later ticket ("the look changes come as a follow-up")
+FOLLOW_UP = re.compile(
+    r"\b(as|in|for|into|with) an? (separate |later |new |own )?follow[- ]?up\b"
+    r"|\b(as|in|into|with) an? (separate|later|new|own) ticket\b|\bfollow[- ]?up ticket\b"
+    r"|\blater (ticket|pull request)\b",
+    re.I,
+)
+NEGATED = re.compile(r"\b(no|not|without|never)\b|n't\b", re.I)
+TICKET_KEY = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d+\b")
+FINISHED = ("review", "done", "dropped")
+
+
+def _picked(q: dict) -> str | None:
+    d = q.get("decision")
+    return d.get("picked") if isinstance(d, dict) else None
+
+
+def last_pick(ticket: dict) -> dict | None:
+    """The owner's pick that says what to build: the newest answered choice of drafts; without one the newest
+    answered draft card. A later draft card that shows the built result is no new pick (pictures_after)."""
+    picks = [
+        q
+        for q in ownerpick.draft_questions(ticket)
+        if q.get("answer") is not None and q.get("taken_back") is None and _at(q.get("answered_at"))
+    ]
+    picks = [q for q in picks if _picked(q)] or picks
+    return max(picks, key=lambda q: _at(q.get("answered_at")) or 0.0) if picks else None
+
+
+def pick_words(q: dict) -> str:
+    """'you picked C on 8 Dec' for a choice, 'you answered Approved on 8 Dec' for a draft card."""
+    picked = _picked(q)
+    when = _at(q.get("answered_at"))
+    day = f" on {datetime.fromtimestamp(when).day} {datetime.fromtimestamp(when):%b}" if when else ""
+    if picked:
+        return f"you picked {picked}{day}"
+    return f"you answered {_one_line(q.get('answer'))[:40]}{day}"
+
+
+def pictures_after(ticket: dict, since: float) -> int:
+    """Pictures of the built result put on the ticket after the pick: picture evidence, or a later answered
+    card that showed pictures (the owner looked at the built result)."""
+    n = 0
+    for c in ticket.get("checklist") or []:
+        for e in (c.get("evidence") or []) if isinstance(c, dict) else []:
+            if (
+                isinstance(e, dict)
+                and e.get("type") == "file"
+                and IMAGE.search(str(e.get("ref") or ""))
+                and (_at(e.get("at")) or 0.0) >= since
+            ):
+                n += 1
+    for q in ticket.get("questions") or []:
+        card = q.get("card") if isinstance(q.get("card"), dict) else {}
+        if (_at(q.get("asked_at")) or 0.0) < since or card.get("kind") == "check":
+            continue  # a finished-work card shows the same evidence again
+        files = card.get("files")
+        if isinstance(files, list):
+            n += sum(1 for f in files if isinstance(f, dict) and f.get("type") == "img")
+        pv = card.get("preview")
+        if card.get("kind") == "draft" and isinstance(pv, dict) and pv.get("type") in ("img", "page"):
+            n += 1  # a draft card of the built result (pictures or a page of them)
+    return n
+
+
+def result_approved(ticket: dict, since: float) -> str:
+    """'you approved the built result on 8 Dec' when the owner answered a draft card asked after the pick."""
+    later = [
+        q
+        for q in ownerpick.draft_questions(ticket)
+        if (q.get("decision") or {}).get("action") == "approve"
+        and q.get("taken_back") is None
+        and (_at(q.get("asked_at")) or 0.0) >= since
+        and not _picked(q)
+    ]
+    if not later:
+        return ""
+    when = _at(later[-1].get("answered_at"))
+    day = f" on {datetime.fromtimestamp(when).day} {datetime.fromtimestamp(when):%b}" if when else ""
+    return f"you answered {_one_line(later[-1].get('answer'))[:40]} on the built result{day}"
+
+
+def follow_up_words(ticket: dict, since: float) -> list[str]:
+    """What the helper wrote after the pick that moves work to a later ticket: the summary and the steps'
+    notes and one-line results (never the card's own 'then', written before the owner picked)."""
+    texts = [str(ticket.get("summary") or "")]
+    for c in ticket.get("checklist") or []:
+        if not isinstance(c, dict):
+            continue
+        for e in c.get("evidence") or []:
+            if isinstance(e, dict) and (_at(e.get("at")) or 0.0) >= since:
+                texts += [str(e.get("summary") or "")]
+                texts += [str(e.get("ref") or "")] if e.get("type") == "note" else []
+    out = []
+    for t in texts:
+        for sentence in re.split(r"(?<=[.;!?])\s+", " ".join(t.split())):
+            if FOLLOW_UP.search(sentence) and not NEGATED.search(sentence):
+                out.append(sentence)
+    return list(dict.fromkeys(out))
+
+
+def follow_ups(root: Path, ticket: dict, said: list[str]) -> tuple[list[dict], list[str]]:
+    """(the follow-up tickets: sub-tickets and the tickets the words name, the keys named but not found)."""
+    all_ = tickets.list_all(root)
+    by_key = {str(t.get("key") or "").upper(): t for t in all_ if t.get("key")}
+    prefixes = {k.rsplit("-", 1)[0] for k in by_key}  # only this workspace's keys: never UTF-8 or SHA-256
+    found = {t["id"]: t for t in tickets.children_of(all_, ticket["id"])}
+    unknown = []
+    for k in dict.fromkeys(TICKET_KEY.findall(" ".join(said))):
+        if k.rsplit("-", 1)[0].upper() not in prefixes:
+            continue
+        t = by_key.get(k.upper())
+        if t is None:
+            unknown.append(k)
+        elif t["id"] != ticket["id"]:
+            found[t["id"]] = t
+    return list(found.values()), unknown
+
+
+def draft_check(
+    root: Path,
+    ticket: dict,
+    facts: list[dict | None],
+    sent_back: int,
+    queue: mergequeue.Queue,
+    items: list[dict],
+    proof: dict,
+) -> dict:
+    """ORCH-3520: a ticket with a draft or of kind draft. Never accepted (only the owner accepts it); sent
+    back once when the pick is not built, a pull request is not merged green, a task has no evidence or a
+    promised follow-up has no ticket; else left for the owner, "ready" when everything was checked."""
+    own = {"owner": True}
+    if tickets._open_questions(ticket):
+        return {"verdict": "leave", "why": "a question on this ticket waits for your answer.", **own}
+    missing = [
+        f"the step '{c['text']}' has no evidence" for c in items if not c.get("done") or not c.get("evidence")
+    ]
+    if any(f is None for f in facts):
+        return {"verdict": "wait", "why": "GitHub could not be read; looked at again next time."}
+    for f in facts:
+        if f.get("release"):
+            continue
+        num = f"#{f['number']}"
+        if f["state"] == "CLOSED":
+            return {"verdict": "leave", "why": f"pull request {num} was closed without merging.", **own}
+        if f["state"] != "MERGED" and str(f.get("url") or "").lower() in queue.waiting:
+            return {
+                "verdict": "wait",
+                "why": f"pull request {num} is in the merge queue; looked at again later.",
+            }
+        if f["state"] != "MERGED":
+            missing.append(f"pull request {num} is not merged yet")
+        elif not f["green"]:
+            missing.append(f"checks of pull request {num} were not green when it was merged")
+    pick = last_pick(ticket)
+    prs = [f"#{f['number']}" for f in facts if not f.get("release")]
+    if pick is None and not prs and not missing:  # nothing the Reviewer can check: the owner looks
+        return {"verdict": "leave", "why": ownerpick.LEFT_WHY, **own}
+    since = _at(pick.get("answered_at")) if pick else None
+    shown = pictures_after(ticket, since) if since else 0
+    if pick and not shown:
+        missing.append(f"{pick_words(pick)}, but no picture of the built result came after that")
+    said = follow_up_words(ticket, since or 0.0)
+    later, unknown = follow_ups(root, ticket, said) if said else ([], [])
+    if said and not later:
+        missing.append(f"the helper wrote '{_clip_words(said[0])}' but there is no follow-up ticket")
+    elif unknown:
+        missing.append(f"the follow-up {unknown[0]} the helper named does not exist")
+    if missing:
+        res = _back_or_leave("; ".join(missing[:2]), sent_back)
+        return {**res, **own} if res["verdict"] == "leave" else res
+    open_later = [t for t in later if t.get("status") not in FINISHED]
+    if open_later:
+        keys = ", ".join(str(t.get("key") or t["id"]) for t in open_later[:3])
+        # no saved verdict: the pass looks again each time, so it turns ready when the follow-up is finished
+        return {"verdict": "wait", "why": f"the follow-up {keys} is not finished yet; looked at again later."}
+    uncovered = [p for p in proof["uncovered"] if not _covered(p, items)]
+    if uncovered:
+        return {"verdict": "leave", "why": f"Done when part '{uncovered[0]}' has no task.", **own}
+    done = [pick_words(pick)] if pick else []
+    if shown:
+        done.append(f"{_n('picture', shown)} of the built result after that")
+    if pick and (approved := result_approved(ticket, since or 0.0)):
+        done.append(approved)
+    if prs:
+        done.append(f"{'pull request' if len(prs) == 1 else 'pull requests'} {', '.join(prs)} merged green")
+    if later:
+        done.append("follow-up " + ", ".join(str(t.get("key") or t["id"]) for t in later[:3]) + " finished")
+    if items:
+        done.append("every step has evidence")
+    return {"verdict": "leave", "why": READY + _and(done) + ".", "ready": True, **own}
+
+
+def _covered(part: str, items: list[dict]) -> bool:
+    want, found = part_match(part, items)
+    return bool(want) and len(found) * 5 >= len(want) * 2
+
+
+def _clip_words(text: str, n: int = 120) -> str:
+    t = " ".join(str(text).split())
+    return t if len(t) <= n else t[: n - 1].rsplit(" ", 1)[0] + "…"
+
+
 def _first_sentence(text) -> str:
     t = " ".join(str(text or "").split())
     if not t:
@@ -695,10 +905,15 @@ LEFT_MAX = 300
 def remember_left(mine: dict, verdict: str, why: str) -> None:
     """Keep why the Reviewer left a ticket for the person (the Reviewer was not sure), so Needs you can list
     it as stuck (stuck.py, ORCH-426); any other verdict forgets it."""
-    if verdict == "leave":
+    if verdict == "leave" and str(why or "").startswith(READY):  # ORCH-3520: checked, nothing unsure
+        mine["ready"] = " ".join(str(why).split())[len(READY) :][:LEFT_MAX]
+        mine.pop("left", None)
+    elif verdict == "leave":
         mine["left"] = " ".join(str(why or "").split())[:LEFT_MAX]
+        mine.pop("ready", None)
     else:
         mine.pop("left", None)
+        mine.pop("ready", None)
 
 
 def _send_back(root: Path, tid: str, why: str) -> dict:
@@ -805,6 +1020,8 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
                 mine["back"] = int(mine.get("back") or 0) + 1
             elif res["verdict"] == "queue":
                 after = lookreview.queue(root, tid, res["why"])
+            elif res.get("ready"):
+                after = tickets.log(root, tid, "Checked by the Reviewer, " + res["why"], BY)
             else:
                 after = tickets.log(root, tid, "Left for you by the Reviewer: " + res["why"], BY)
         except Refused as e:  # changed under us (moved, answered): look again next pass
