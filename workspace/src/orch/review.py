@@ -1752,7 +1752,9 @@ def answered_elsewhere(root: Path, ticket: dict, q: dict, me: str = "") -> str:
     elif by.startswith("agent:"):
         who = "a helper"
     else:
-        who = by.removeprefix("human:") or "someone"
+        from orch import people
+
+        who = people.show(root, by).removeprefix("human:") or "someone"  # a person or sign-in id: the name
     at = now.get("answered_at") or now.get("at")
     said = " ".join(str(now.get("answer") or "").split())
     said = said if len(said) <= 120 else said[:119] + "…"

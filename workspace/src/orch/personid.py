@@ -39,9 +39,9 @@ SCHEMA = "orch.person-names/1"
 MAX_NAMES = 500
 
 # a by field: agent:/human: plus letters of any language, digits, space and . _ @ ' - (the ORCH-3473 rule)
-ACTOR_RE = re.compile(r"(agent|human):[\w .@'-]{1,64}")
+ACTOR_RE = re.compile(r"(agent|human):(?! )[\w .@'-]{1,64}(?<! )")
 # for JSON schemas (contracts): any printable character but < > (a tolerant reader of what was written)
-ACTOR_PATTERN = r"^(agent|human):[^\x00-\x1f\x7f-\x9f<>\u2028\u2029]{1,64}$"
+ACTOR_PATTERN = r"^(agent|human):[^\u0000-\u001f\u007f-\u009f<>\u2028\u2029]{1,64}$"
 
 DOORS = {"password": "pw", "relay": "relay"}
 _PW_ID = re.compile(r"p_[a-f0-9]{12}")
