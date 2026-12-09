@@ -20,6 +20,58 @@ struct LocalSnapshot: Codable, Equatable {
     var answers: [String: String]
     /// Cursor for older messages; nil when the list was cut at `messageLimit` (the next refresh sets it again).
     var messagesNext: String?
+    /// The device feed read so far (ORCH-3535, issue 4459): nil in a file from before, then the feed is read from the start.
+    var feed: KeptFeed? = nil
+}
+
+/// Where the phone stopped reading the device feed (`/v1/feed`) and the fold that reading made: a start goes on from the
+/// cursor. A cursor of another relay is refused there (422) and the feed is read again from the start. A fold that no
+/// longer decodes (a newer or older app) is dropped alone: the rest of the snapshot stays.
+struct KeptFeed: Codable, Equatable {
+    var cursor: String
+    var fold: V2Fold?
+
+    init(cursor: String, fold: V2Fold) { self.cursor = cursor; self.fold = fold }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cursor = try c.decode(String.self, forKey: .cursor)
+        fold = try? c.decode(V2Fold.self, forKey: .fold)
+    }
+}
+
+/// Ticket pictures and files the phone already downloaded (`GET /v1/phone/blobs/<id>`), kept on disk between starts
+/// (ORCH-3535) next to the snapshot: never sent anywhere, deleted on sign-out, at most `limit` files (the oldest go).
+enum BlobDiskCache {
+    static let limit = 300
+
+    static func directory(besideOutbox directory: URL) -> URL {
+        directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + "-blobs", isDirectory: true)
+    }
+
+    /// Only relay blob ids are file names here (letters, digits, _ and -): nothing else can name a path.
+    static func file(_ id: String, in dir: URL) -> URL? {
+        guard (1...80).contains(id.count), id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return nil }
+        return dir.appendingPathComponent(id)
+    }
+
+    static func read(_ id: String, in dir: URL) -> Data? {
+        guard let url = file(id, in: dir) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    static func write(_ data: Data, id: String, in dir: URL) {
+        guard let url = file(id, in: dir) else { return }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let all = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys), all.count > limit else { return }
+        let dated = all.map { ($0, (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast) }
+        for (old, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(all.count - limit) { try? fm.removeItem(at: old) }
+    }
+
+    static func delete(_ dir: URL) { try? FileManager.default.removeItem(at: dir) }
 }
 
 enum LocalSnapshotStore {
