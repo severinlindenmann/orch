@@ -1956,6 +1956,20 @@ def run_last(t: dict, q: dict, card: dict, root: Path | None = None) -> dict:
     return out
 
 
+def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
+    """ORCH-3545: a card asked before `orch ask` read a path given as the card's name as its file: when that
+    name is the path of a text or card file and the card shows nothing, the file's words go on the card and
+    the question becomes its name. Only on the way out; the stored card stays as it was asked."""
+    if card.get("kind") not in ("draft", "plan", "link") or card.get("preview") or card.get("open"):
+        return card
+    from orch import cli_review  # cli_review imports review
+
+    pv = cli_review.path_title_preview(root, tid, card.get("title"), text_only=True)
+    if pv is None:
+        return card
+    return {**card, "title": cli_review.plain_title(q.get("text"), card["title"]), "preview": pv}
+
+
 def stack(root: Path) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
@@ -1999,6 +2013,7 @@ def stack(root: Path) -> list[dict]:
                 if q.get("answer") is not None:
                     continue  # every open question is a card, an add-on's own too (Factory's Start?, ORCH-63)
                 card = q["card"] if isinstance(q.get("card"), dict) else _card_of(q)
+                card = _path_title_card(root, t["id"], q, card)
                 if "card" not in q:
                     if every is None and str(q.get("text", "")).startswith(runs.PLAN_READY):
                         every = {}  # parent id -> its parts, worked out once for every card

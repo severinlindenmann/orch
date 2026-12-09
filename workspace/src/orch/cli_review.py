@@ -286,6 +286,39 @@ def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> d
     raise Refused(f"{where}: show an image, a page (.html), a text file (.md, .txt) or a card (.json).")
 
 
+_PATH_TITLE = re.compile(r"[^\s]+\.(?:png|jpe?g|webp|gif|svg|html?|md|txt|json)", re.I)
+
+
+def path_title_preview(root: Path, tid: str | None, title, text_only: bool = False) -> dict | None:
+    """ORCH-3545: a helper that gave a file's path as the card's name (`--draft <path>` without --file) left
+    the person a card with only a path on it and nothing to open. When the name is one path of a file a card
+    shows and that file is there, this is its preview (as --file would give); else None. `text_only`: only a
+    text or card file, whose words go into the card itself (no copy of the file is needed to show it)."""
+    if not isinstance(title, str) or not _PATH_TITLE.fullmatch(title.strip()):
+        return None
+    if text_only and Path(title.strip()).suffix.lower() not in (".md", ".txt", ".json"):
+        return None
+    try:
+        pv = _file_preview(root, title.strip(), "file", tid)
+    except Refused:
+        return None
+    if pv.get("type") in ("img", "page"):
+        path = pv["src"]
+        if path.startswith("artifacts/"):
+            found = tid is not None and (tickets.artifacts_path(root, tid) / path[10:]).is_file()
+        else:
+            found = (Path(root) / path).is_file()
+        if not found:
+            return None
+    return pv
+
+
+def plain_title(text, title: str) -> str:
+    """The card's name in place of a file path: the question's first line, else the file's own name."""
+    first = str(text or "").strip().splitlines()[0].strip() if str(text or "").strip() else ""
+    return first[:200] or re.split(r"[\\/]", title.strip())[-1][:200]
+
+
 def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     ident, eq, rest = spec.partition("=")
     if not eq or not ident.strip() or not rest.strip():
@@ -368,6 +401,12 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         return build_run_card(root, args)
     kind, title = next((k, getattr(args, k)) for k in CARD_KINDS if getattr(args, k, None) is not None)
     kind = "choice" if kind == "choose" else kind
+    if (
+        kind in ("draft", "plan", "link")
+        and not (args.file or args.before or args.after or getattr(args, "merge", False))
+        and path_title_preview(root, tid, title) is not None
+    ):  # ORCH-3545: `--draft <path>`: the file goes on the card, the question becomes its name
+        args.file, title = title.strip(), plain_title(getattr(args, "text", ""), title)
     card: dict = {"kind": kind, "title": title, "then": args.then}
     for k, v in (("why", args.why), ("need", args.need), ("ok_label", args.ok), ("open", args.open)):
         if v:
