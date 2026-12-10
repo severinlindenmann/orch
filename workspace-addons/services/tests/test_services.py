@@ -2,6 +2,7 @@
 
 import json
 import plistlib
+import subprocess
 
 import pytest
 from conftest import CONTRACTS, WID, jrun, validator
@@ -836,3 +837,102 @@ def test_dashboard_read_uses_same_service_list(cli):
     assert out["services"][0]["state"] == "running"
     assert out["services"][0]["made_by"]["ticket"] == "DM1-12"
     assert out["services"][0]["port"] == 8000
+
+
+def _old_launchd(tmp_path, monkeypatch, *, loaded, running, external=None):
+    """A launchd driver whose launchctl answers from a script, with a plist an orch before ORCH-3569 wrote."""
+    from orch_services.drivers import Spec, Status, launchd
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    spec = Spec(
+        sid="web",
+        name="Web",
+        workspace_id=WID,
+        argv=["/usr/bin/python3", "-m", "http.server"],
+        cwd=tmp_path,
+        log=tmp_path / "web.log",
+        auto=True,
+        env={"PATH": "/usr/bin:/bin"},
+        external=external,
+    )
+    drv = launchd.Launchd()
+    p = drv.entry_path(spec) if not external else tmp_path / "theirs.plist"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    old = plistlib.loads(launchd.render(spec)) if not external else {"Label": external}
+    old["ProcessType"] = "Background"
+    p.write_bytes(plistlib.dumps(old))
+    calls = []
+    state = {"loaded": loaded, "running": running}
+
+    def run(*args):
+        calls.append(args[0])
+        if args[0] == "bootout":
+            state["loaded"] = state["running"] = False
+        if args[0] == "bootstrap":
+            state["loaded"] = state["running"] = True
+        return subprocess.CompletedProcess(args, 0 if args[0] != "print" or state["loaded"] else 113, "", "")
+
+    monkeypatch.setattr(drv, "_run", run)
+    monkeypatch.setattr(
+        drv, "status", lambda s: Status(running=state["running"], pid=7 if state["running"] else None)
+    )
+    return drv, spec, p, calls
+
+
+def test_an_old_running_launchd_job_is_rewritten_without_background_and_started_again(tmp_path, monkeypatch):
+    """ORCH-3615: a plist from before ORCH-3569 says ProcessType Background (priority 4); the job is rewritten
+    and, as it runs, reloaded so launchd runs it at its default priority."""
+    drv, spec, p, calls = _old_launchd(tmp_path, monkeypatch, loaded=True, running=True)
+    assert drv.refresh(spec) is True
+    d = plistlib.loads(p.read_bytes())
+    assert "ProcessType" not in d and d["ProgramArguments"] == spec.argv
+    assert calls.index("bootout") < calls.index("bootstrap")  # unloaded first, so the new plist is read
+    assert drv.refresh(spec) is False  # once: a rewritten plist is left alone
+
+
+def test_an_old_stopped_launchd_job_is_rewritten_and_not_started(tmp_path, monkeypatch):
+    drv, spec, p, calls = _old_launchd(tmp_path, monkeypatch, loaded=True, running=False)
+    assert drv.refresh(spec) is True and "ProcessType" not in plistlib.loads(p.read_bytes())
+    assert "bootout" in calls and "bootstrap" not in calls  # it stays stopped
+    drv, spec, p, calls = _old_launchd(tmp_path, monkeypatch, loaded=False, running=False)
+    assert drv.refresh(spec) is True and calls == ["print"]
+
+
+def test_a_refused_reload_leaves_the_old_plist_so_the_next_start_tries_again(tmp_path, monkeypatch):
+    drv, spec, p, calls = _old_launchd(tmp_path, monkeypatch, loaded=True, running=True)
+    real = drv._run
+
+    def refuse(*args):
+        if args[0] == "bootout":
+            calls.append("bootout")
+            return subprocess.CompletedProcess(args, 5, "", "Boot-out failed: 5: Input/output error")
+        return real(*args)
+
+    monkeypatch.setattr(drv, "_run", refuse)
+    with pytest.raises(Exception, match="reload it"):
+        drv.refresh(spec)
+    assert plistlib.loads(p.read_bytes())["ProcessType"] == "Background"
+
+
+def test_an_adopted_launchd_job_is_never_rewritten(tmp_path, monkeypatch):
+    drv, spec, p, calls = _old_launchd(
+        tmp_path, monkeypatch, loaded=True, running=True, external="com.me.web"
+    )
+    before = p.read_bytes()
+    assert drv.refresh(spec) is False and p.read_bytes() == before and calls == []
+
+
+def test_the_regular_check_brings_old_entries_up_to_date_once_when_it_starts(cli, ws, fake, monkeypatch):
+    from orch_services import cli as svc_cli
+
+    _add(cli, "web", "--start")
+    seen = []
+    fake.refresh = lambda spec: seen.append(spec.sid) or True
+    lines = svc_cli.refresh_pass(ws)
+    assert seen == ["web"] and lines == [
+        "Web preview: now runs at normal priority (its entry was from an older orch)."
+    ]
+    fake.refresh = lambda spec: (_ for _ in ()).throw(RuntimeError("launchctl said no"))
+    assert svc_cli.refresh_pass(ws) == [
+        "Web preview: could not bring its entry up to date (launchctl said no)."
+    ]

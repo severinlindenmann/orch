@@ -83,6 +83,10 @@ class Driver:
         """Stop it and remove the platform entry (the log file stays)."""
         raise NotImplementedError
 
+    def refresh(self, spec: Spec) -> bool:
+        """Bring an entry an older orch wrote up to date (ORCH-3615); True when it changed. Default: nothing."""
+        return False
+
     def switched_off(self, spec: Spec) -> bool:
         """True when the computer's service tool will not start this entry by itself, whatever the entry says
         (a launchd label switched off with `launchctl disable`). Only asked for adopted jobs."""
