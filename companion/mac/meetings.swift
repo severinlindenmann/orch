@@ -13,6 +13,7 @@
 // into a workspace folder. The workspace itself gets the call through Personal's Meetings as before (pick.json).
 
 import AppKit
+import CryptoKit
 import Foundation
 
 /// One finished meeting as the menu and the window show it.
@@ -355,6 +356,13 @@ final class Meetings {
     /// Deletes one meeting from this Mac: audio, transcript and its key. Copies on a ticket or in a workspace stay.
     func delete(_ m: Meeting, keys: KeyStore) {
         guard m.dir.deletingLastPathComponent() == recordings, m.dir.lastPathComponent == m.id else { return }
+        // its jobs on the transcription service and their piece keys go too (ORCH-3803)
+        if let d = try? Data(contentsOf: m.dir.appendingPathComponent("journal.json")),
+           let j = try? JSONDecoder().decode(Journal.self, from: d) {
+            let open = jobsOf(m.id, j)
+            addForget(home, open.rows)
+            for k in open.keys { keys.remove(k) }
+        }
         keys.remove(m.id)
         try? FileManager.default.removeItem(at: m.dir)
         refresh()
@@ -472,6 +480,25 @@ func meetingsSelftest() -> Int {
     }
     if transcriptMarkdown(["state": "waiting", "lines": []]) != nil { failed += 1; print("FAIL only a done transcript") }
     if clockOf(3725) != "1:02:05" { failed += 1; print("FAIL clock") }
+    // Delete recording: its piece keys go, its service jobs are handed to the transcriber to delete (ORCH-3803)
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("meet-\(UUID().uuidString)")
+    let ms = Meetings(home: home)
+    let rid = UUID().uuidString
+    let rdir = home.appendingPathComponent("recordings/\(rid)")
+    try? FileManager.default.createDirectory(at: rdir, withIntermediateDirectories: true)
+    var jr = Journal()
+    jr.pieces = [Piece(track: "me", n: 0, start: 0, seconds: 300, job: "j_open", service: "t1")]
+    jr.deletes = ["t1 j_done"]
+    try? JSONEncoder().encode(jr).write(to: rdir.appendingPathComponent("journal.json"))
+    let ks = FileKeyStore(dir: home.appendingPathComponent("keys"))
+    _ = ks.put(rid, SymmetricKey(size: .bits256)); _ = ks.put("\(rid).job.me.0", SymmetricKey(size: .bits256))
+    ms.delete(Meeting(id: rid, dir: rdir, app: "Teams", started: Date(), minutes: 1, transcript: "waiting", workspaces: [],
+                      ticket: nil, newTicket: false, delivered: nil, problem: nil), keys: ks)
+    if ks.get(rid) != nil || ks.get("\(rid).job.me.0") != nil || FileManager.default.fileExists(atPath: rdir.path) {
+        failed += 1; print("FAIL Delete recording leaves its keys or folder")
+    }
+    if readForget(home) != ["t1 j_done", "t1 j_open"] { failed += 1; print("FAIL Delete recording leaves its jobs on the service") }
+    try? FileManager.default.removeItem(at: home)
     print(failed == 0 ? "ok   transcripts become Markdown on this Mac" : "FAIL meetings")
     return failed
 }

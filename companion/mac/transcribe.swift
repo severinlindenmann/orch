@@ -238,6 +238,41 @@ struct Journal: Codable {
     var deletes: [String] = []  // "<Service.tag> <job id>": finished jobs whose DELETE did not go through yet
 }
 
+// MARK: - jobs of a deleted recording (ORCH-3803)
+
+/// What a recording being deleted leaves on the service and in the Keychain: "<Service.tag> <job id>" of each
+/// piece's open job and of each finished job whose DELETE did not go through, and the Keychain ids of its piece keys.
+func jobsOf(_ id: String, _ j: Journal) -> (rows: [String], keys: [String]) {
+    var rows = j.deletes
+    for p in j.pieces { if let jid = p.job, let s = p.service { rows.append("\(s) \(jid)") } }
+    return (rows, j.pieces.map { "\(id).job.\($0.track).\($0.n)" })
+}
+
+/// <home>/forget.json: jobs of deleted recordings, deleted on the service by the next transcriber pass.
+let forgetLock = NSLock()
+let forgetMax = 500
+
+func readForget(_ home: URL) -> [String] {
+    guard let d = try? Data(contentsOf: home.appendingPathComponent("forget.json")), d.count < 1 << 20,
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [] }
+    return (o["jobs"] as? [String] ?? []).filter { $0.split(separator: " ").count == 2 }
+}
+
+func writeForget(_ home: URL, _ rows: [String]) {
+    if rows.isEmpty { try? FileManager.default.removeItem(at: home.appendingPathComponent("forget.json")); return }
+    if let d = try? JSONSerialization.data(withJSONObject: ["v": 1, "jobs": Array(rows.suffix(forgetMax))]) {
+        _ = writePrivate(home, "forget.json", d)
+    }
+}
+
+func addForget(_ home: URL, _ rows: [String]) {
+    guard !rows.isEmpty else { return }
+    forgetLock.lock(); defer { forgetLock.unlock() }
+    var all = readForget(home)
+    for r in rows where !all.contains(r) { all.append(r) }
+    writeForget(home, all)
+}
+
 /// The longest one piece waits for its job (ORCH-3798): 30 minutes plus twice its length, then it goes back to
 /// the line (the job is deleted on the service) and the next recordings get their turn.
 func pieceWaitLimit(_ seconds: Double) -> Double { 1800 + 2 * seconds }
@@ -291,6 +326,7 @@ final class Transcriber {
     func pass(current: String?, services: () -> [String: Service], force: Bool) -> String? {
         let fm = FileManager.default
         var shown: String?
+        sendForget(services())
         let ids = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         for id in ids where id != current && UUID(uuidString: id) != nil {
             let dir = folder.appendingPathComponent(id)
@@ -461,6 +497,8 @@ final class Transcriber {
             case .down(let busy, let asked):
                 return down(dir, id, &j, info, words: busy ? "Transcript waits: the transcription service is busy."
                     : "Transcript waits: the transcription service cannot be reached.", asked: asked)
+            case .gone:
+                return nil
             case .refused:
                 j.refused = svc.tag
                 return blocked(dir, id, &j, info, "Transcript waits: the transcription service did not accept this workspace's key.")
@@ -499,10 +537,28 @@ final class Transcriber {
         return nil
     }
 
+    /// Deletes on the service the jobs of recordings deleted on this Mac; a row whose service is not set now, or
+    /// that did not go through, stays for the next pass.
+    func sendForget(_ services: [String: Service]) {
+        forgetLock.lock(); let rows = readForget(home); forgetLock.unlock()
+        guard !rows.isEmpty else { return }
+        var byTag: [String: Service] = [:]
+        for s in services.values { byTag[s.tag] = s }
+        let gone = rows.filter { row in
+            let parts = row.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let svc = byTag[parts[0]] else { return false }
+            return deleted(svc, parts[1])
+        }
+        guard !gone.isEmpty else { return }
+        forgetLock.lock(); defer { forgetLock.unlock() }
+        writeForget(home, readForget(home).filter { !gone.contains($0) })
+    }
+
     var currentId: () -> String? = { nil }
     func current(_ id: String) -> Bool { currentId() == id }
 
-    enum Step { case next, down(busy: Bool, asked: Double?), refused, failed }
+    /// `gone`: the recording was deleted on this Mac while its piece ran.
+    enum Step { case next, down(busy: Bool, asked: Double?), refused, failed, gone }
 
     func retryAfter(_ h: [String: String]) -> Double? { h["retry-after"].flatMap { Double($0) } }
 
@@ -630,6 +686,11 @@ final class Transcriber {
                 default: break  // waiting, running
                 }
             }
+            if !FileManager.default.fileExists(atPath: dir.path) {  // deleted on this Mac: its job goes too
+                keys.remove(kid)
+                if !deleted(svc, jid) { addForget(home, ["\(svc.tag) \(jid)"]) }
+                return .gone
+            }
             if Date().timeIntervalSince(began) > (pieceWait ?? pieceWaitLimit(p.seconds)) {
                 // a job that never finishes never holds up every later transcript: back to the line, tried again later
                 p.job = nil; keys.remove(kid)
@@ -707,5 +768,19 @@ func transcribeSelftest() -> Int {
     check(writePick(pickDir, ["a1", "b2"]) && readPick(pickDir) == ["a1", "b2"], "a pick is saved and read back")
     try? FileManager.default.removeItem(at: pickDir)
     check(pieceWaitLimit(300) == 2400 && pieceWaitLimit(0) == 1800, "one piece waits at most 30 min plus twice its length")
+    var jr = Journal()
+    jr.pieces = [Piece(track: "me", n: 0, start: 0, seconds: 300, job: "j_open", service: "t1"),
+                 Piece(track: "others", n: 0, start: 0, seconds: 300, job: nil, service: nil, done: true)]
+    jr.deletes = ["t1 j_done"]
+    let open = jobsOf("r1", jr)
+    check(open.rows == ["t1 j_done", "t1 j_open"] && open.keys == ["r1.job.me.0", "r1.job.others.0"],
+          "a deleted recording's jobs and piece keys")
+    let fh = FileManager.default.temporaryDirectory.appendingPathComponent("forget-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: fh, withIntermediateDirectories: true)
+    addForget(fh, ["t1 a", "t1 b"]); addForget(fh, ["t1 b", "t2 c"])
+    check(readForget(fh) == ["t1 a", "t1 b", "t2 c"], "jobs to delete on the service are kept once each")
+    writeForget(fh, [])
+    check(readForget(fh).isEmpty, "none left: no file")
+    try? FileManager.default.removeItem(at: fh)
     return failed
 }
