@@ -297,7 +297,100 @@ def versioned_page(html: bytes) -> bytes:
             return m.group(0)  # address, checked as before; the page itself never fails for one file
         return m.group(1) + m.group(2) + b"?v=" + content_tag(body)[:VERSION_LEN].encode() + m.group(3)
 
-    return ASSET_REF.sub(one, html)
+    return ASSET_REF.sub(one, bundled_page(html))
+
+
+# ORCH-3569 step 4: the page loaded 68 script files one by one (over the private address 0.3-1.5 s each, cold). A run
+# of plain `<script src>` tags in a row is sent as one file `bundle-<hash>.js` (the same files joined in their order),
+# kept for good like a versioned file. Only files of one kind go together: strict ones ('use strict' first) with
+# strict ones, the others with the others, so no file runs in another mode than on its own. A file with
+# attributes (defer) or that looks at document.currentScript keeps its own tag. 68 tags -> 14 requests.
+BUNDLE_NAME = re.compile(rf"bundle-[0-9a-f]{{{VERSION_LEN}}}\.js")
+SCRIPT_TAG = re.compile(rb'<script src="([A-Za-z0-9_][A-Za-z0-9_./-]*\.js)"></script>')
+_LEAD = re.compile(rb"(?:\s+|//[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
+_BUNDLES: dict[str, tuple[bytes, tuple[str, ...]]] = {}  # bundle name -> (its body, its files in order)
+_BUNDLES_LOCK = threading.Lock()
+_BUNDLES_MAX = 64  # a page has about a dozen; an update in between adds new ones
+
+
+def _strict(body: bytes) -> bool:
+    """The file starts (after comments) with the 'use strict' directive: it runs in strict mode on its own."""
+    rest = body[_LEAD.match(body).end() :]
+    return rest.startswith((b"'use strict'", b'"use strict"'))
+
+
+def _bundle(names: tuple, bodies: tuple, _tags: tuple = ()) -> bytes:
+    """One script tag for files that run one after the other: their bodies joined (`;` between, so a file that ends
+    without one cannot run into the next), kept under the name of its content hash."""
+    body = b"\n;\n".join(bodies) + b"\n"
+    name = f"bundle-{content_tag(body)[:VERSION_LEN]}.js"
+    with _BUNDLES_LOCK:
+        _BUNDLES[name] = (body, tuple(names))
+        while len(_BUNDLES) > _BUNDLES_MAX:
+            _BUNDLES.pop(next(iter(_BUNDLES)))
+    return f'<script src="{name}"></script>'.encode()
+
+
+def bundled_page(html: bytes) -> bytes:
+    """The page with each run of plain script tags (only white space between them) sent as few bundles."""
+    out, at = [], 0
+    tags = list(SCRIPT_TAG.finditer(html))
+    i = 0
+    while i < len(tags):
+        j = i + 1
+        while j < len(tags) and not html[tags[j - 1].end() : tags[j].start()].strip():
+            j += 1
+        run = tags[i:j]
+        out.append(html[at : run[0].start()])
+        pieces, group, kind = [], [], None
+        for m in run:
+            name = m.group(1).decode()
+            try:
+                body = page_asset(name)
+            except Exception:  # noqa: BLE001 - a missing file keeps its own tag (and its 404), as before
+                body = None
+            alone = body is None or b"currentScript" in body
+            mode = None if alone else _strict(body)
+            if group and (alone or mode != kind):
+                pieces.append(_bundle(*zip(*group)) if len(group) > 1 else group[0][2])
+                group = []
+            if alone:
+                pieces.append(m.group(0))
+                kind = None
+                continue
+            kind = mode
+            group.append((name, body, m.group(0)))
+        if group:
+            pieces.append(_bundle(*zip(*group)) if len(group) > 1 else group[0][2])
+        out.append(b"\n".join(pieces))
+        at = run[-1].end()
+        i = j
+    out.append(html[at:])
+    return b"".join(out)
+
+
+def _bundle_entry(name: str) -> tuple[bytes, tuple[str, ...]] | None:
+    """A bundle this process made; after a restart the page's bundles are made again from the current files."""
+    with _BUNDLES_LOCK:
+        got = _BUNDLES.get(name)
+    if got is None:
+        for page in ("index.html", "signin.html"):
+            with contextlib.suppress(Exception):
+                bundled_page(web_file(page))
+        with _BUNDLES_LOCK:
+            got = _BUNDLES.get(name)
+    return got
+
+
+def bundle_body(name: str) -> bytes | None:
+    got = _bundle_entry(name)
+    return got[0] if got else None
+
+
+def bundle_parts(name: str) -> tuple[str, ...]:
+    """The files a bundle joins, in order (empty for a name that is no bundle of this process)."""
+    got = _bundle_entry(name)
+    return got[1] if got else ()
 
 
 def page_asset(name: str) -> bytes:
@@ -1595,6 +1688,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path.startswith("/styleguide/"):  # the same master kit as kit/, with the gallery as its front page
             path = "/kit/" + (path[len("/styleguide/") :] or "gallery.html")
         name = {"/": "index.html"}.get(path, path.lstrip("/"))
+        if BUNDLE_NAME.fullmatch(name):  # the page's scripts joined (bundled_page): its name is its version
+            body = bundle_body(name)
+            if body is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send_static(body, TYPES[".js"], query="v=" + name[7 : 7 + VERSION_LEN])
         if name.startswith("kit/"):  # the master kit, served from orch_ui (no copy next to the page)
             got = kit_file(name[4:])
             if got is None:
