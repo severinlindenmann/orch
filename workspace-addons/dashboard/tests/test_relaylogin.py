@@ -98,6 +98,7 @@ def live(tmp_path, monkeypatch):
     relay = FakeRelay()
     monkeypatch.setattr(net, "call_json", relay.call_json)
     monkeypatch.setattr(signin_relay, "_verify", lambda key, text, got: got == seal(key, text))
+    signin_relay.reset_memory()
     import subprocess
 
     def no_child(argv, *a, **k):
@@ -116,8 +117,9 @@ def live(tmp_path, monkeypatch):
 class Browser:
     """One browser on the https address of a proxy in front of the dashboard (another computer)."""
 
-    def __init__(self, port, host=HOST, scheme="https"):
+    def __init__(self, port, host=HOST, scheme="https", addr=None):
         self.port, self.host, self.scheme = port, host, scheme
+        self.addr = addr  # the address the proxy in front saw (X-Forwarded-For), None: no proxy header
         self.jar: dict[str, str] = {}
         self.page = None
 
@@ -132,6 +134,8 @@ class Browser:
             h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.jar.items())
         if self.page:
             h["X-Orch-Page"] = self.page
+        if self.addr:
+            h["X-Forwarded-For"] = self.addr
         c.request(method, path, json.dumps(body) if body is not None else None, h)
         r = c.getresponse()
         out = r.read()
@@ -205,6 +209,59 @@ def test_start_from_another_site_is_refused(live):
     )
     assert c.getresponse().status == 403
     assert b.jar == {}
+
+
+def test_one_address_cannot_use_up_the_workspace_sign_in_budget(live):
+    """ORCH-3684: a script starts 25 sign-ins from one address (it can set Origin). It gets its small budget,
+    then 429 without the relay being asked; a person on another address still signs in."""
+    root, port, relay = live
+    _on(root)
+    caller = Browser(port, addr="203.0.113.9")
+    got = [caller.req("POST", "/signin/relay/start", {})[0] for _ in range(25)]
+    ok = [r for r in got if r.status == 200]
+    assert len(ok) == signin_relay.ADDR_STARTS[0][1]
+    over = [r for r in got if r.status != 200]
+    assert all(r.status == 429 and int(r.getheader("Retry-After")) > 0 for r in over)
+    assert len(relay.flows) == len(ok)  # the relay was asked only within the budget (it allows 20 open)
+    r, out = Browser(port, addr="203.0.113.9").req("POST", "/signin/relay/start", {})
+    assert r.status == 429 and b"Too many sign-ins were started from here" in out
+    # a left-most X-Forwarded-For entry is the caller's own words: only the proxy's (right-most) one counts
+    r, _ = Browser(port, addr="198.51.100.1, 203.0.113.9").req("POST", "/signin/relay/start", {})
+    assert r.status == 429
+    person = Browser(port, addr="198.51.100.7")
+    code, state = relay.sign_in(_start(person))
+    r, _ = person.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    assert r.status == 303 and dashlogin.cookie_name(root) in person.jar
+
+
+class _H:
+    def __init__(self, peer, xff=None):
+        from email.message import Message
+
+        self.client_address = (peer, 1)
+        self.headers = Message()
+        if xff is not None:
+            self.headers["X-Forwarded-For"] = xff
+
+
+@pytest.mark.parametrize(
+    "peer, xff, want",
+    [
+        (
+            "198.51.100.4",
+            "203.0.113.9",
+            "198.51.100.4",
+        ),  # another computer: its own address, no header trusted
+        ("127.0.0.1", "10.0.0.1, 203.0.113.9", "203.0.113.9"),  # the proxy here: its (right-most) entry
+        ("::ffff:127.0.0.1", "203.0.113.9", "203.0.113.9"),  # the same on a dual-stack server
+        ("127.0.0.1", None, ""),  # a browser here, or a proxy that does not say: not counted
+        ("127.0.0.1", "not-an-address", ""),
+    ],
+)
+def test_the_client_address(peer, xff, want):
+    from orch_dashboard import relaylogin
+
+    assert relaylogin.client_addr(_H(peer, xff)) == want
 
 
 def test_back_without_the_flow_cookie_is_refused(live):
