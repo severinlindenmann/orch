@@ -274,6 +274,15 @@ def test_test_marks_better_when_the_description_fits(ws, inrun):
     assert cc.run_test(ws, pid)["tests"]["detail"][0]["result"] == "better"
 
 
+def test_test_says_same_when_skill_md_was_not_touched(ws, inrun):
+    other = {"files": [{"path": "notes/a.md", "after": "a\n"}]}
+    res = cc.run_test(ws, proposed(ws, change=other))
+    assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
+    (ws / ".agents/skills/invoice-export/SKILL.md").unlink()  # a skill with no SKILL.md is not made worse by a note
+    res = cc.run_test(ws, proposed(ws, change=other))
+    assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
+
+
 def test_test_after_the_skill_changed_is_stale(ws, inrun):
     pid = proposed(ws)
     (ws / ".agents/skills/invoice-export/SKILL.md").write_text(SKILL + "more\n")

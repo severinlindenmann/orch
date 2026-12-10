@@ -554,7 +554,9 @@ def _cases(root: Path, doc: dict, before: dict, after: dict) -> dict:
         words = set(_WORD.findall(f"{t.get('title', '')} {t.get('done_when', '') or ''}".lower()))
         was = _score(words, f"{doc['target']['name']} {old_fm.get('description', '')}")
         now = _score(words, f"{doc['target']['name']} {new_fm.get('description', '')}")
-        if problems:
+        if not touched and before.get("SKILL.md") == after.get("SKILL.md"):  # by content, not by path spelling
+            res, say = "same", "SKILL.md was not changed, so the skill fits this ticket as before."
+        elif problems:
             res, say = "worse", problems[0]
         elif now > was:
             res, say = "better", "The skill now fits this ticket better."
