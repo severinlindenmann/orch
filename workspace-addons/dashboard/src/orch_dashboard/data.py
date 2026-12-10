@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -746,7 +747,11 @@ def _shape_items(
             skipped += 1
             continue
         tail = EVIDENCE_TAIL if live else None  # a live row shows the last proofs only (slim_row)
-        tickets.append(_shape_ticket(root, orch_bin, t, branch_cache, stem is not None, tail))
+        try:  # one odd ticket file is skipped, never the whole list (ORCH-3701)
+            tickets.append(_shape_ticket(root, orch_bin, t, branch_cache, stem is not None, tail))
+        except (AttributeError, TypeError, KeyError, ValueError) as e:
+            skipped += 1
+            print(f"dashboard: ticket {t.get('id')!s:.20} skipped: {type(e).__name__}", file=sys.stderr)
     _mark_tickets(root, tickets)
     tickets.sort(key=lambda t: str(t.get("updated_at", "")), reverse=True)
     rows = [
@@ -878,7 +883,8 @@ def _shape_ticket(
         tip = _review_tip(root, t["id"], branch_cache)
         if tip:
             t["review_tip"] = tip
-    back = (t.get("work") or {}).get("bring_back") or {}
+    work = t.get("work") if isinstance(t.get("work"), dict) else {}  # a hand-edited file may hold anything (ORCH-3701)
+    back = work.get("bring_back") if isinstance(work.get("bring_back"), dict) else {}
     if back.get("state") == "waiting":
         t["bring_back"] = _bring_back_view(back, _copy_review(orch_bin, root, t["id"]))
     _mark_missing_proofs(root, t, evidence_tail)

@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import tempfile
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -475,8 +476,9 @@ class StateCache:
             began = time.monotonic()
             try:
                 self._store(*self._build(), gen=gen)
-            except Exception:  # noqa: BLE001, S110 - keep the old copy; a later change or request tries again
-                pass
+            except Exception as e:  # noqa: BLE001 - keep the old copy; a later change or request tries again
+                with contextlib.suppress(OSError, ValueError):  # but say so: the page shows an old copy (ORCH-3701)
+                    print(f"dashboard: state build failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
             finally:
                 with self.lock:
                     self.ended = time.monotonic()
