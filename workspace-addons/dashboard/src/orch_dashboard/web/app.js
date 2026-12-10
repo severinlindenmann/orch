@@ -784,6 +784,14 @@ window.orchActId = () => newActId();  // one id a form keeps for its retries (OR
 let restartHold = 0, restartWaits = 0;  // two changes at once: the page stays quiet until the last wait ends
 // ORCH-1739: an add-on run restarts orch at its end; pages/addon-add.js says when (it keeps reading only the run).
 window.orchQuiet = () => (restartWaits > 0 && Date.now() < restartHold) || !!window.addonJobQuiet?.();
+// Restart dashboard in Settings (ORCH-3781): the page stays quiet while the server restarts, and knows which run it
+// talks to, so it opens again only on the new one.
+window.orchQuietFor = ms => {
+  restartWaits++;
+  restartHold = Math.max(restartHold, Date.now() + ms);
+  return () => { if (--restartWaits <= 0) { restartWaits = 0; restartHold = 0; } };
+};
+window.orchBoot = () => serverBoot;
 async function afterRestart(boot, tries = 24, pause = 1500, head = 2500) {
   const wait = ms => new Promise(done => setTimeout(done, ms));
   restartWaits++;  // never longer than the waits, even if one is cut short

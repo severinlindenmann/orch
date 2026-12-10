@@ -161,3 +161,26 @@ def test_go_back_starts_orch_update_to_that_number(ws, monkeypatch):
     monkeypatch.setattr(update, "_record_update", lambda root, pid: None)
     code, _ = update.start_update(ws, "orch", {}, start=lambda argv, **k: started.append(argv) or 1, to="32")
     assert code == 202 and started == [["update", "--to", "32"]]
+
+
+def test_restart_dashboard_runs_orch_dashboard_restart_once(ws):
+    """ORCH-3781: Restart dashboard in Settings starts `orch dashboard restart` detached; a second click while it
+    restarts is refused, a click after RESTART_HOLD starts it again."""
+    started = []
+    start = lambda argv, **k: started.append(argv) or 4242
+    code, text = update.start_restart(ws, "orch", {}, start=start, now=1000.0)
+    assert code == 202 and started == [["dashboard", "restart"]] and "opens again" in text
+    code, text = update.start_restart(ws, "orch", {}, start=start, now=1010.0)
+    assert code == 409 and text == "The dashboard is already restarting." and len(started) == 1
+    code, _ = update.start_restart(ws, "orch", {}, start=start, now=1000.0 + update.RESTART_HOLD + 1)
+    assert code == 202 and len(started) == 2
+
+
+def test_restart_dashboard_that_could_not_start_can_be_tried_again(ws):
+    def broken(argv, **k):
+        raise OSError("no")
+
+    code, _ = update.start_restart(ws, "orch", {}, start=broken, now=1000.0)
+    assert code == 503
+    code, _ = update.start_restart(ws, "orch", {}, start=lambda argv, **k: 1, now=1001.0)
+    assert code == 202

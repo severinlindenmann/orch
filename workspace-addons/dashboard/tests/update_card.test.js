@@ -12,8 +12,8 @@ function node(tag, attrs = {}, children = []) {
     addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }};
 }
 const text = n => n == null ? '' : typeof n === 'string' ? n : (n.children || []).map(text).join(' ').replace(/\s+/g, ' ').trim();
-// the Tools card (ORCH-589) sits in the same panel; these tests look at the orch update only
-const all = (n, f) => !n || typeof n !== 'object' || n.attrs?.['data-key'] === 'settings-tools' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
+// the Tools card (ORCH-589) and Restart dashboard (ORCH-3781) sit in the same panel; these tests look at the update only
+const all = (n, f) => !n || typeof n !== 'object' || ['settings-tools', 'settings-dashboard-restart'].includes(n.attrs?.['data-key']) ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
 let companion = {};
 function context(info, meetings = false) {
   const posts = [], listeners = {}, store = {};

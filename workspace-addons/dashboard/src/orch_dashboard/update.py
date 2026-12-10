@@ -48,6 +48,33 @@ def start_update(
     return 202, "Update started. This page reconnects when it is done."
 
 
+RESTART_HOLD = 60  # seconds a Restart dashboard click blocks a second one (it takes about 10)
+
+
+def start_restart(root: Path, orch_bin, env, session=None, start=None, now=None) -> tuple[int, str]:
+    """The person clicked Restart dashboard in Settings (ORCH-3781): run `orch dashboard restart` detached (it
+    stops this server, ends an old dashboard of this workspace that still holds the port, starts it again).
+    The click answers first; the page waits for the new server (X-Orch-Boot). A second click within
+    RESTART_HOLD seconds is refused."""
+    if pagelaunch is None:
+        return 503, "Restarting is not available in this install."
+    from . import runfiles
+
+    mark = runfiles.run_dir(root, "dashboard") / "restart.json"
+    now = time.time() if now is None else now
+    last = (runfiles.read_json(mark) or {}).get("at")
+    if isinstance(last, (int, float)) and 0 <= now - last < RESTART_HOLD:
+        return 409, "The dashboard is already restarting."
+    if session is not None:
+        pagelaunch.write_resume_cookie(root, session.server, session.cookie, session.secret)
+    try:
+        pid = (start or start_detached)(["dashboard", "restart"], orch_bin=orch_bin, cwd=root, env=env)
+    except OSError:
+        return 503, "The dashboard could not be restarted. Please try again."
+    runfiles.write_json(mark, {"at": now, "pid": pid})
+    return 202, "Restarting. This page opens again by itself."
+
+
 def update_info(again: bool = False) -> dict:
     """Installed and newest version with what changed (plain words). orch keeps the answer for every workspace
     of this computer and asks its source about once a day; `again` (a person's Check again) asks now, at most
