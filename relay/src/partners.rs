@@ -253,7 +253,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS fed_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             partner TEXT, link TEXT, dir TEXT NOT NULL, from_addr TEXT, to_addr TEXT, type TEXT NOT NULL,
             size INTEGER, result TEXT NOT NULL, why TEXT);
-         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);",
+         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);
+         CREATE INDEX IF NOT EXISTS fed_log_dir ON fed_log(dir, seq);",
     )
 }
 
@@ -271,6 +272,41 @@ pub fn log(c: &Connection, partner: Option<&str>, dir: &str, typ: &str, result: 
         ],
     );
 }
+
+/// A refusal before the signature is checked can come from anyone who knows a partner's public relay id, so it
+/// writes at most one line a minute per partner; the next line says how many were left out in between.
+pub const UNSIGNED_LOG_EVERY: i64 = 60;
+
+fn log_unsigned(c: &Connection, partner: &str, typ: &str, why: &str) {
+    static LAST: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (i64, u64)>>,
+    > = std::sync::OnceLock::new();
+    let t = now();
+    let skipped = {
+        // Only ids of partner rows reach this (never a stranger's claim), so the map stays as small as that list.
+        let mut m = LAST
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let e = m.entry(partner.to_string()).or_insert((0, 0));
+        // A clock that stepped back writes again at once rather than staying silent until it catches up.
+        if (0..UNSIGNED_LOG_EVERY).contains(&(t - e.0)) {
+            e.1 += 1;
+            return;
+        }
+        e.0 = t;
+        std::mem::take(&mut e.1)
+    };
+    let why = if skipped > 0 {
+        format!("{why} (and {skipped} more not written)")
+    } else {
+        why.to_string()
+    };
+    log(c, Some(partner), "in", typ, "refused", &why);
+}
+
+/// The most lines from outside (`in`) the partner log keeps; the oldest go first (on top of the 90 days).
+pub const FED_LOG_MAX_ROWS: i64 = 100_000;
 
 fn key_hash(k: &[u8]) -> String {
     sha256_hex(k)
@@ -290,6 +326,21 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
     let t = now();
     c.execute("DELETE FROM fed_log WHERE at < ?1", [t - 90 * 86400])?;
+    // Only lines from outside (`in`) count against the cap, so they never push out what admins did or what we sent;
+    // the cheap test on the key comes first, the walk only when the log is past the cap.
+    let (lo, hi): (Option<i64>, Option<i64>) =
+        c.query_row("SELECT MIN(seq), MAX(seq) FROM fed_log", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        if hi - lo >= FED_LOG_MAX_ROWS {
+            c.execute(
+                "DELETE FROM fed_log WHERE dir='in' AND seq <= (SELECT seq FROM fed_log WHERE dir='in'
+                 ORDER BY seq DESC LIMIT 1 OFFSET ?1)",
+                [FED_LOG_MAX_ROWS],
+            )?;
+        }
+    }
     let gone: Vec<String> = c
         .prepare("SELECT id FROM partners WHERE state='waiting' AND created_at < ?1")?
         .query_map([t - WAITING_TTL], |r| r.get(0))?
@@ -1119,7 +1170,8 @@ fn partner_statement(
         })
         .unwrap_or_default();
     // Unknown sender, blocked key, unreadable stored card or wrong signature: one and the same answer, so a
-    // stranger cannot learn who our partners are or whom we blocked. Only known partners get a log line.
+    // stranger cannot learn who our partners are or whom we blocked. Only known partners get a log line, and as
+    // nothing is signed yet, at most one a minute (log_unsigned).
     let unknown = || {
         refuse(
             StatusCode::UNAUTHORIZED,
@@ -1131,18 +1183,11 @@ fn partner_statement(
         return Err(unknown());
     };
     if row.card.is_none() {
-        log(
-            c,
-            Some(&row.id),
-            "in",
-            typ,
-            "refused",
-            "their stored card cannot be read",
-        );
+        log_unsigned(c, &row.id, typ, "their stored card cannot be read");
         return Err(unknown());
     }
     if blocked_at(c, &row.sign_key)?.is_some() {
-        log(c, Some(&row.id), "in", typ, "refused", "blocked key");
+        log_unsigned(c, &row.id, typ, "blocked key");
         return Err(unknown());
     }
     let s = match read_statement(&bytes, &sig, &row.sign_key, typ, typ, fields) {
@@ -1153,7 +1198,7 @@ fn partner_statement(
             } else {
                 e.code().to_string()
             };
-            log(c, Some(&row.id), "in", typ, "refused", &why);
+            log_unsigned(c, &row.id, typ, &why);
             return Err(unknown());
         }
     };
