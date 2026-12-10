@@ -109,7 +109,8 @@ def read(root: Path, strict: bool = False, *, require_file: bool = False) -> lis
         raise Refused("The merge queue entries cannot be read. Check the queue file.")
     out = [r for r in rows or [] if isinstance(r, dict) and isinstance(r.get("url"), str)]
     for r in out:
-        if not r.get("id"):  # a file from before entries had an id: the same one on every read, kept at the next write
+        # a file from before entries had an id: the same one on every read, kept at the next write
+        if not r.get("id"):
             r["id"] = hashlib.sha1(f"{r['url']}|{r.get('added')}".encode()).hexdigest()[:12]
     return out
 
@@ -241,7 +242,15 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
                     rows.remove(old)
                     _to_front(rows, old)
             return dict(old), False
-        row = {"id": uuid.uuid4().hex[:12], "url": url, "repo": repo, "number": number, "ticket": ticket, "by": by, "added": now()}
+        row = {
+            "id": uuid.uuid4().hex[:12],
+            "url": url,
+            "repo": repo,
+            "number": number,
+            "ticket": ticket,
+            "by": by,
+            "added": now(),
+        }
         row.update(extra, state=WAITING, why="waiting in line")
         if first:
             row["first"] = True

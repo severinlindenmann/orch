@@ -878,4 +878,6 @@ def test_entries_of_an_old_file_without_an_id_get_a_steady_one_and_still_claim(w
     # a hand-made batch entry with only url and added (no id) is matched by its added time
     store.add(ws, url(2), None, "agent:t", login="bot")
     row = store.find(store.read(ws), url(2))
-    assert [b["number"] for b in store.claim(ws, [{"url": url(2), "added": row["added"], "number": 2}])] == [2]
+    assert [b["number"] for b in store.claim(ws, [{"url": url(2), "added": row["added"], "number": 2}])] == [
+        2
+    ]

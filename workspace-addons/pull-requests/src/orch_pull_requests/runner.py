@@ -519,7 +519,12 @@ class Runner:
             if started or refused:
                 done |= set(started) | set(refused)
                 store.set_state(
-                    self.root, u, WAITING, r.get("why") or "", rerun_head=head, rerun_runs=sorted(done),
+                    self.root,
+                    u,
+                    WAITING,
+                    r.get("why") or "",
+                    rerun_head=head,
+                    rerun_runs=sorted(done),
                     rerun_attempts=tried,
                 )
             if started:
