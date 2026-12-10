@@ -231,6 +231,9 @@ elif args[0] == "answer":
     save(t)
 elif args[0] == "log":
     t = load(args[1])
+    if (root / "fail-log").exists():
+        print(json.dumps({"error": "The ticket is busy.", "code": "busy"}))
+        sys.exit(2)
     t.setdefault("history", []).append({"at": stamp(), "by": by, "text": args[2]})
     t["revision"] += 1
     save(t)
