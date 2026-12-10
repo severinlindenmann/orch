@@ -290,8 +290,25 @@ def _seen_path(root: Path) -> Path:
     return root / ".orch" / "inbox-seen.json"
 
 
-def seen(root: Path) -> dict:
-    return net.read_json(_seen_path(root), {})
+def seen(root: Path, strict: bool = True) -> dict:
+    """{message id: when it was handled}. A missing file is empty. A file that is there but cannot be read
+    right now (antivirus, OneDrive, a half-synced copy) refuses (ORCH-3722): read as empty, the next
+    _mark_seen wrote one id over the whole list and every saved message ran again. strict=False (a view that
+    only shows): empty instead."""
+    p = _seen_path(root)
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        if not strict:
+            return {}
+        why = e.strerror if isinstance(e, OSError) and e.strerror else "it is not valid JSON"
+        raise Refused(
+            f"orch could not read {p} just now ({why}), so it handles no message this time. If a program "
+            "holds it, try again in a moment; if it stays broken, put back a copy from your backup."
+        ) from None
+    return doc if isinstance(doc, dict) else {}
 
 
 def _mark_seen(root: Path, mid: str) -> bool:
@@ -4225,13 +4242,15 @@ def _hint_applied(root: Path, m: dict) -> bool:
 def auto_refresh(root: Path) -> bool:
     """When the admin's "new settings are waiting" notice is pending, do what `orch relay refresh` does.
     The refresh marks the notices seen. Nothing pending: no call. A failed refresh keeps the notice."""
+    done_ids = seen(root)
     for f in (root / ".orch" / "inbox").glob("m_*.json"):
+        if f.stem in done_ids:
+            continue
         m = net.read_json(f, None)
         if (
             isinstance(m, dict)
             and m.get("id") == f.stem
             and m.get("type") == "refresh-hint"
-            and f.stem not in seen(root)
             and not _hint_applied(root, m)
         ):
             try:
@@ -4456,14 +4475,12 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         _, arrival = _pull(root, wait)
     d = root / ".orch" / "inbox"
     pending = []
+    done_ids = seen(root)  # read once for the whole folder (ORCH-3722: once per file was seconds)
     for f in d.glob("m_*.json"):  # everything saved and not yet seen, also from earlier pulls
+        if f.stem in done_ids:
+            continue  # handled: not even read again
         m = net.read_json(f, None)
-        if (
-            isinstance(m, dict)
-            and m.get("id") == f.stem
-            and f.stem not in seen(root)
-            and f"{m.get('from')}/{f.stem}" not in seen(root)
-        ):
+        if isinstance(m, dict) and m.get("id") == f.stem and f"{m.get('from')}/{f.stem}" not in done_ids:
             pending.append(m)
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         from orch import commands

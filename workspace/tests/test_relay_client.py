@@ -3862,3 +3862,32 @@ def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
         assert "cannot answer yet" in rows[0]["text"]
         assert "Relay, Contacts" in rows[0]["text"]
         assert rows[0]["actions"] == [{"label": "Later", "later": True}]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="chmod 000 does not stop this reader")
+def test_an_unreadable_seen_list_is_never_reset(proj, run, rel):
+    """ORCH-3722: inbox-seen.json that can't be read right now (antivirus, OneDrive) or is half written was
+    read as empty, and the next handled message wrote one id over the whole list: every saved message ran
+    again. Now the pass refuses with a next step, and the list stays as it was."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.inbox.append(msg("m_seen000000000001", "text", {"text": "First"}))
+    run("relay", "inbox")
+    p = relay._seen_path(proj)
+    before = p.read_bytes()
+    assert "m_seen000000000001" in relay.seen(proj)
+    rel.inbox.append(msg("m_seen000000000002", "text", {"text": "Second"}))
+    p.chmod(0)
+    try:
+        code, _, err = run("relay", "inbox")
+        assert code == 2 and "could not read" in err and "try again" in err
+        assert relay.seen(proj, strict=False) == {}  # a view only shows less
+    finally:
+        p.chmod(0o600)
+    assert p.read_bytes() == before
+    p.write_bytes(before[: len(before) // 2])  # a half-synced copy
+    assert run("relay", "inbox")[0] == 2
+    p.write_bytes(before)
+    assert run("relay", "inbox")[0] == 0
+    assert {"m_seen000000000001", "m_seen000000000002"} <= set(relay.seen(proj))
