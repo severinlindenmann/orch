@@ -661,3 +661,15 @@ def test_the_first_request_after_start_does_not_wait_for_add_ons_that_started_la
         release.set()
         revisions.close()
         cache.close()
+
+
+def test_state_answer_names_where_its_time_went(server):
+    """ORCH-3569: the browser's waterfall shows the server's part of /api/state (wait for a build, diff, encode, gzip)."""
+    import re
+
+    _got, h = _get(server + "/api/state")
+    timing = h["Server-Timing"]
+    for part in ("wait", "diff", "json", "gzip"):
+        assert re.search(part + r";dur=\d+\.\d", timing), timing
+    raw = int(re.search(r'raw;desc="(\d+) bytes"', timing).group(1))
+    assert raw > 0
