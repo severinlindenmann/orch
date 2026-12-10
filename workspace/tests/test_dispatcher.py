@@ -448,3 +448,41 @@ def test_crew_of_an_order_kept_for_later_or_closed_is_not_picked(proj, calm, sta
 def test_missing_order_does_not_start_its_crew(proj, calm):
     crew = _ticket(proj, "Crew", "ready", ext={"factory": {"role": "crew", "order": "t_aaaaaa"}})
     assert dispatcher.why_not(proj, tickets.load(proj, crew)) == "its run is not active"
+
+
+def test_a_dead_run_record_never_blocks_the_line_or_the_dispatcher(proj, calm):
+    """ORCH-3720: a one-step helper killed with its wrapper (kill -9, power loss) leaves its run record. It
+    is dead, so the dispatcher may pick the ticket and its queued start keeps its place in the line."""
+    import subprocess
+    import sys
+
+    tid = _ticket(proj, "Killed helper", status="ready")
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
+    t = tickets.load(proj, tid)
+    t["status"] = "ready"
+    tickets.save(proj, t)
+    assert runs.read(proj, tid) is not None and not runs.held(proj, tid)
+    assert dispatcher.why_not(proj, tickets.load(proj, tid)) is None
+    runs.pending_add(proj, tid, "human:tester", "event", "Start", "slots", None)
+    assert [x for x, _ in runs_live.waiting_line(proj)] == [tid]
+
+
+def test_a_ticket_refused_every_pass_does_not_starve_the_next(proj, calm, monkeypatch):
+    """ORCH-3725: the picks were cut to the free places before trying; a ticket refused on every pass (its
+    daily cap, a login) kept its place and the Ready tickets behind it never started."""
+    _on(proj, 1)
+    capped = _ticket(proj, "Capped", "ready")
+    nxt = _ticket(proj, "Next", "ready")
+    tried = []
+
+    def start(root, tid, by, **kw):
+        tried.append(tid)
+        if tid == capped:
+            raise Refused("This ticket already ran 20 times on its own today")
+        return {"run": "r_fresh0001"}
+
+    monkeypatch.setattr(runs, "start", start)
+    res = dispatcher.run(proj, now=NOW)
+    assert tried == [capped, nxt] and [c["ticket"] for c in res["started"]] == [nxt]

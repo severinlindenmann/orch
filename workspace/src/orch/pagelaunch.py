@@ -149,26 +149,29 @@ def write_launch_token(
 
 
 def consume_launch_token(root: Path, server: str, token: str) -> bool:
-    """Compare with the file and delete it (single use), whatever the outcome of the comparison."""
+    """Compare with the file; the link is spent (the file deleted) when it matches, has expired or can't be
+    read. A wrong token leaves it (ORCH-3724): any well-formed POST /session used to burn the person's
+    pending one-time link, which then said "already used". Guessing stays hopeless (144 random bits, a short
+    life)."""
     if not launch_server_ok(server):
         return False
     try:
         d = orch_home.key_dir(root, create=False)
         f = d / f"launch-{server}.token"
         with orch_home._key_lock(d):
+            spent = True
             try:
                 lines = orch_home._read_guarded(f).decode("utf-8").split()
+                ok = len(lines) == 2 and lines[1].isdigit() and int(lines[1]) > time.time()
+                match = ok and hmac.compare_digest(lines[0].encode(), token.encode())
+                spent = match or not ok
+                return match
             finally:
-                with contextlib.suppress(OSError):
-                    f.unlink()  # single use, whatever the outcome (a loose file is spent too)
+                if spent:
+                    with contextlib.suppress(OSError):
+                        f.unlink()  # single use (a loose or expired file is spent too)
     except (Refused, OSError, ValueError):
         return False
-    return (
-        len(lines) == 2
-        and lines[1].isdigit()
-        and int(lines[1]) > time.time()
-        and hmac.compare_digest(lines[0], token)
-    )
 
 
 def opener_env() -> dict:
