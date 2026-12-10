@@ -114,3 +114,32 @@ test('with a single page there is nothing older: the notice has no button', () =
   const node = settings(view(20, 'Short list'));
   assert.equal(node.buttons.length, 0, 'nothing older: no button');
 });
+
+// ---- ORCH-3614: a list the add-on keeps in pages and sends one page at a time (`page`: at, of, from)
+const one = (at, of, from, n, count) => [{type: 'list', title: 'Saved lessons', count, page: {at, of, from},
+  items: Array.from({length: n}, (_, i) => lesson(count - from - i))}];
+const asks = nav => nav.find('button').map(b => [b.textContent, b.dataset.addonPage, !!b.disabled]);
+
+test('ORCH-3614: one page sent by the add-on shows where you are and asks the add-on for the page before or after', () => {
+  let d = drawn(one(1, 21, 0, 50, 1005));
+  assert.equal(d.lists.length, 1);
+  assert.equal(d.rows.length, 50);
+  assert.equal(d.pager.find('span', 'meta')[0].textContent, '1–50 of 1005 · page 1 of 21');
+  assert.deepEqual(asks(d.pager), [['Previous page', '0', true], ['Next page', '2', false]]);
+  assert.equal(d.pager.find('button')[1].dataset.listPage, undefined, 'not a page turn inside the view');
+  d = drawn(one(21, 21, 1000, 5, 1005));
+  assert.equal(d.pager.find('span', 'meta')[0].textContent, '1001–1005 of 1005 · page 21 of 21');
+  assert.deepEqual(asks(d.pager), [['Previous page', '20', false], ['Next page', '22', true]]);
+  assert.equal(d.rows[0].textContent.includes('Lesson 5'), true);
+  // Edit and Delete stay on each row
+  const acts = d.rows[0].find('button').filter(b => b.dataset.addonPrompt || b.dataset.addonAct);
+  assert.deepEqual(acts.map(b => b.textContent), ['Edit', 'Delete']);
+});
+
+test('ORCH-3614: a page that names no real page draws the plain list without a pager', () => {
+  for (const page of [{at: 1, of: 1, from: 0}, {at: 3, of: 2, from: 0}, {at: 1, of: 2}, {at: '1', of: 2, from: 0}]) {
+    const d = drawn([{type: 'list', title: 'Odd', count: 3, page, items: [lesson(3), lesson(2), lesson(1)]}]);
+    assert.equal(d.pager, undefined, JSON.stringify(page));
+    assert.equal(d.rows.length, 3);
+  }
+});

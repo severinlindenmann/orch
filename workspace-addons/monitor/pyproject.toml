@@ -1,0 +1,26 @@
+[project]
+name = "orch-monitor"
+version = "0.0.1"
+description = "orch monitor add-on: this computer's processor, memory, disks and helper programs, with rules that act inside guard rails"
+requires-python = ">=3.11"
+dependencies = []
+
+# Module only: orch finds orch-addon.toml next to it (find_spec) and never imports it.
+[project.entry-points."orch.addons"]
+monitor = "orch_monitor"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "jsonschema>=4", "cryptography>=42"]  # core runs in-process in the tests
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/orch_monitor"]
+
+[tool.pytest.ini_options]
+markers = ["slow: takes more than 2 s"]
+
+[tool.ruff]
+line-length = 120

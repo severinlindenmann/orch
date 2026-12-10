@@ -79,6 +79,16 @@ def builtin_names() -> list[str]:
     return list(_registry())
 
 
+def notice_label(fmt: str) -> str:
+    """The label of the built-in agent tool whose session tells of its background work in notices of this
+    format (session.notices, e.g. "task-notification"); "" when none does. The Chat's subagent card names its
+    engine with it (ORCH-3564), so the dashboard never names a tool itself."""
+    for a in _registry().values():
+        if (a.get("session") or {}).get("notices") == fmt:
+            return str(a.get("label") or "")
+    return ""
+
+
 def load(name: str, root: Path | None = None) -> dict:
     """The adapter for an agent name: the built-in one, or the one a [agents.<name>] entry picks, with the
     user's command and interactive command added."""

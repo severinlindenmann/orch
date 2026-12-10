@@ -487,12 +487,18 @@ const reviewListOpen = new Set();    // the causes whose cards are listed
 let reviewDeck = null;               // the deck on screen (the list is drawn from it)
 const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:failing':'Checks keep failing',
   'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Waits for your check'};
+// ORCH-3597: a result card the Reviewer left or marked ready leads with its words, the same on every such card; its
+// row names the ticket instead (the key stays beside it), so two ready tickets are two rows, never one folded group
+function reviewRowTitle(it) {
+  const t = clean(it?.ticketTitle || '');
+  return it?.reviewerAsk && t && t !== it.title ? t : clean(it?.title || '');
+}
 // what a card waits for, when other cards can wait for the same: a kind of stopped work, else the card's own words
 function reviewCauseOf(it) {
   const cause = it?.raw?.cause;
   if (typeof cause === 'string' && STUCK_CAUSE[cause]) return {key:'cause:' + cause, label:STUCK_CAUSE[cause]};
   // the same words on cards of one kind (a release recorded three times); a card without words of its own is never folded
-  const title = clean(it?.title || '').replace(/\s+/g, ' ').trim();
+  const title = reviewRowTitle(it).replace(/\s+/g, ' ').trim();
   return title && title !== 'Review' ? {key:'title:' + String(it.kind || '') + ':' + title.toLowerCase(), label:title} : null;
 }
 // {total, rows, all, from, more, back}: the waiting cards in the deck's order, five rows at a time; two or more cards
@@ -526,8 +532,9 @@ function reviewListJump(id) {
   reviewDeck.jump(i);
 }
 function reviewListRow(x, sub) {
-  const b = h('button', {type:'button', className:'btn ghost review-queue-row' + (x.now ? ' is-now' : ''), title:clean(x.it.title), 'aria-current':x.now ? 'true' : null, 'data-review-row':x.it.id},
-    h('span', {className:'review-queue-title'}, clean(x.it.title)), x.it.ticket ? h('span', {className:'meta'}, clean(x.it.ticket)) : null);
+  const name = reviewRowTitle(x.it), tip = name === clean(x.it.title) ? name : name + ': ' + clean(x.it.title);
+  const b = h('button', {type:'button', className:'btn ghost review-queue-row' + (x.now ? ' is-now' : ''), title:tip, 'aria-current':x.now ? 'true' : null, 'data-review-row':x.it.id},
+    h('span', {className:'review-queue-title'}, name), x.it.ticket ? h('span', {className:'meta'}, clean(x.it.ticket)) : null);
   b.onclick = () => reviewListJump(x.it.id);
   return h('div', {className:'review-queue-item' + (sub ? ' sub' : ''), role:'listitem'}, b);
 }

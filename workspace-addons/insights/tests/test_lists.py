@@ -365,3 +365,16 @@ def test_frontend_lists_text_only_and_read_only():
     assert not re.search(r"\b(?:Remove|Allow)\b", js)
     css = PACKAGE.joinpath("web", "insights.css").read_text()
     assert "max-width:600px" in css  # the phone layout stays
+
+
+def test_api_lists_show_rows_while_a_run_still_writes(server, fake_orch, answer):
+    """ORCH-3657: only 'pending' problems: the lists show their rows with the 'may be low' line."""
+    answer["complete"] = False
+    answer["unavailable"] = [
+        {"run": "r_abcdef12", "status": "ok", "reason": "pending", "message": "x", "pending": 1}
+    ]
+    set_answer(fake_orch, answer)
+    for tab in TABS:
+        code, _, body = request(server, f"/api/list/{tab}")
+        view = json.loads(body)
+        assert code == 200 and "rows" in view and view["complete"] is False and view["partial"] == PARTIAL

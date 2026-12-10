@@ -548,3 +548,29 @@ def test_a_name_that_starts_with_a_cased_word_keeps_it():
     from orch_insights.overview import _name
 
     assert _name({"kind": "skill", "name": "ios-build"}, {}) == "iOS build"
+
+
+_PENDING = {"run": "r_abcdef12", "status": "ok", "reason": "pending", "message": "x", "pending": 3}
+
+
+def test_run_still_writing_shows_numbers_with_may_be_low_line(answer, server, fake_orch):
+    """ORCH-3657: a run that still writes its lines does not hide the overview: the numbers show, with the
+    'may be low' line."""
+    answer["complete"] = False
+    answer["unavailable"] = [_PENDING, dict(_PENDING, run="r_ghijkl34")]
+    set_answer(fake_orch, answer)
+    code, _, body = request(server)
+    view = json.loads(body)
+    assert code == 200 and "error" not in view
+    assert view["runs"] == answer["runs"] and view["complete"] is False and view["partial"] == PARTIAL
+
+
+def test_full_answer_has_no_may_be_low_line(answer):
+    view = build_overview(answer)
+    assert view["complete"] is True and view["partial"] is None
+
+
+def test_pending_with_another_problem_still_fails_closed(answer):
+    answer["complete"] = False
+    answer["unavailable"] = [_PENDING, {"run": None, "status": "unavailable", "reason": "io", "message": "x"}]
+    assert build_overview(answer) == {"error": PARTIAL, "complete": False}

@@ -2768,6 +2768,28 @@ def _line_rank(root: Path, tid: str, items: list[dict]) -> int:
     return min(asked)
 
 
+_SLOT_ITEMS: dict[str, tuple[tuple, list[dict]]] = {}  # pending file -> (its stat, its queued starts)
+SETTLED_SECONDS = 2.0  # a pending file written longer ago than this is trusted by its stat alone
+
+
+def _slot_items(root: Path, tid: str, f: Path, now: float) -> list[dict]:
+    """The ticket's undelivered starts that wait for a slot. ORCH-3584: the line is asked on every dashboard
+    state request, and a busy workspace keeps thousands of pending files (2,700 here: 0.5 s a request),
+    nearly all with nothing waiting. A file is read again only when its stat changed, or when it was written
+    in the last SETTLED_SECONDS (a file system with coarse times could show two writes with the same stat)."""
+    try:
+        st = f.stat()
+    except OSError:
+        return []
+    sig = (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    hit = _SLOT_ITEMS.get(str(f))
+    if hit is not None and hit[0] == sig and now - st.st_mtime_ns / 1e9 > SETTLED_SECONDS:
+        return hit[1]
+    items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+    _SLOT_ITEMS[str(f)] = (sig, items)
+    return items
+
+
 def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str, str]]:
     """Tickets whose live start waits for a free slot, in the order they start: priority (high, normal,
     low; _line_rank), then the ticket's own priority (two repairs at high: the more important ticket first),
@@ -2775,29 +2797,32 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     collects those."""
     d = runs.run_dir(root) / "pending"
     waiting = []
-    for f in sorted(d.glob("t_*.jsonl")) if d.is_dir() else []:
+    files = sorted(d.glob("t_*.jsonl")) if d.is_dir() else []
+    now = time.time()
+    if len(_SLOT_ITEMS) > 4 * len(files) + 1000:  # files that went away (another workspace, pruned runs)
+        _SLOT_ITEMS.clear()
+    for f in files:
         tid = f.stem
-        if runs.read(root, tid):
+        items = _slot_items(root, tid, f, now)
+        if not items or runs.read(root, tid):
             continue
-        items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        if items and _status(root, tid) in ("done", "dropped"):
+        if _status(root, tid) in ("done", "dropped"):
             # ORCH-2295: a closed ticket never starts by itself (ORCH-247), so it holds no place in line
             if closed is not None:
                 closed.append(tid)
             continue
-        if items:
-            rank = _line_rank(root, tid, items)
-            with contextlib.suppress(OSError):
-                waiting.append(
-                    (
-                        rank,
-                        _own_rank(root, tid),
-                        items[0]["at"],
-                        items[0].get("seq", 0),
-                        f.stat().st_mtime_ns,
-                        tid,
-                    )
+        rank = _line_rank(root, tid, items)
+        with contextlib.suppress(OSError):
+            waiting.append(
+                (
+                    rank,
+                    _own_rank(root, tid),
+                    items[0]["at"],
+                    items[0].get("seq", 0),
+                    f.stat().st_mtime_ns,
+                    tid,
                 )
+            )
     return [(w[-1], PRIORITIES[w[0]]) for w in sorted(waiting)]
 
 

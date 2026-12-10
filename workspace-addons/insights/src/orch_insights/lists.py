@@ -202,7 +202,8 @@ def build_list(counts, tab) -> dict | None:
     return {
         "tab": tab,
         "window": "last 30 days",
-        "complete": True,
+        "complete": ready["partial"] is None,
+        "partial": ready["partial"],
         "columns": COLUMNS[tab],
         "count": len(rows),
         "rows": rows,

@@ -64,6 +64,14 @@ except ImportError:  # pragma: no cover
         pass
 
 
+try:  # takes a burst of connections at once (a proxy opens ~100 per page load; ORCH-3616)
+    from orch.httpaccept import BurstAccept
+except ImportError:  # pragma: no cover
+
+    class BurstAccept:  # an older core: socketserver's own loop
+        pass
+
+
 DEFAULT_PORT = 8420
 MAX_BODY = 16384  # every action but the ones below
 MAX_BIG_BODY = (
@@ -591,6 +599,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 return False
             if not any_host_ok(raw):
                 return False
+        # ORCH-3631: the page's own files (~90 per load) pass without a look at the sign-in store. That look (key
+        # folder, its Windows rights, the session file read twice) cost 0.3-0.5 s per file on Windows: 5 s before
+        # any content. They pass below anyway; the sign-in still guards the page itself and every data read.
+        if not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith(STATIC_EXT):
+            return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
         if local and path == "/ready" and self.nonce:
@@ -1573,7 +1586,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             name = path[len("/api/addon/") :]
             if not any(a["name"] == name and a["dashboard"] for a in load_addons(self.root, self.orch_bin)):
                 return self._send(404, b"not found", "text/plain")
-            return self._send(200, json.dumps(self.puller.pull(name)).encode(), "application/json")
+            page = (parse_qs(query).get("page") or ["1"])[0]  # ORCH-3614: one page of a long list
+            page = int(page) if page.isascii() and page.isdigit() and len(page) <= 5 else 1
+            return self._send(200, json.dumps(self.puller.pull(name, page)).encode(), "application/json")
         # the style guide's own address; its files sit next to it under /styleguide/
         if path == "/styleguide":
             return self._send(302, b"", "text/plain", {"Location": "/styleguide/"})
@@ -2582,7 +2597,7 @@ def _renew_answer(extra) -> dict | None:
     return out
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
         other = getattr(self, "remote_server", None)
         if other is not None:
@@ -2601,7 +2616,7 @@ class _Server(ThreadingHTTPServer):
     )
 
 
-class _RemoteServer(ThreadingHTTPServer):
+class _RemoteServer(BurstAccept, ThreadingHTTPServer):
     """The second socket of remote listening: same handler, session, state cache and change feed as the
     loopback server (which owns and closes them). `remote` makes the handler trust no name of this computer."""
 
@@ -2623,8 +2638,30 @@ def warm(srv) -> None:
         # then every ticket for the Tickets pages (ORCH-523), not side by side with the first state: both are
         # mostly Python and would take turns, so the first page waited for both (ORCH-1621)
         ticketpages.warm(srv.root)
+        warm_views(srv)
 
     threading.Thread(target=build, daemon=True, name="state-warm").start()
+
+
+def warm_views(srv) -> None:
+    """Each add-on tab the dashboard draws from a view, pulled once, one after the other (ORCH-3584: the first open
+    after a start waited for `orch <name> view`, 3 s for Services on a big workspace). It runs once and ends."""
+    puller = getattr(srv, "puller", None)
+    if puller is None:
+        return
+    try:
+        names = [
+            a["name"]
+            for a in load_addons(srv.root, puller.orch_bin)
+            if isinstance(a.get("dashboard"), dict)
+            and not a.get("page")
+            and a["dashboard"].get("panel") != "browser"
+        ]  # as the page warms them (settings.js warmable): no own web page, no browser panel
+    except Exception:  # noqa: BLE001 - no add-on list: the first open pulls its view as before
+        return
+    for name in names:
+        with contextlib.suppress(Exception):
+            puller.pull(name)
 
 
 def _retire_old_signin(root: Path) -> None:
@@ -2650,7 +2687,8 @@ def make_server(
     (`remote_error` says why) instead of not starting at all."""
     # No ORCH_BIN from the environment (H1): the real server passes SELF (`sys.executable -I -m orch`); only a
     # test harness passes a fake path. None = standalone, reads files only.
-    handler = partial(Handler, root=root, orch_bin=orch_bin, puller=ViewPuller(root, orch_bin), session=None)
+    puller = ViewPuller(root, orch_bin)
+    handler = partial(Handler, root=root, orch_bin=orch_bin, puller=puller, session=None)
     # The session is made AFTER the port is bound. A restarted server adopts the open tab's session ONCE
     # (PageSession reads and removes the resume file): made before the bind, a port that is still busy right
     # after the restart (Windows) would spend the file and the auto-port retry would start without it.
@@ -2674,6 +2712,7 @@ def make_server(
     srv.state_cache = StateCache(root, orch_bin, srv.revisions)
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
+    srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
     srv.remote_server, srv.remote_error = None, None
     if remote is not None:
         try:

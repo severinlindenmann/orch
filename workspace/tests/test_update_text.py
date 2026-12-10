@@ -127,6 +127,11 @@ class Fleet:
             for j, a in enumerate(("dashboard", "focus"))
         }
         monkeypatch.setattr(services, "pid_alive", lambda pid: pid != 999)
+        # the fake pids (100-121) are real system processes on a macOS runner, which may sit in the background
+        # band: no real priority is read here (a test that needs one sets it after this)
+        from orch import normalprio
+
+        monkeypatch.setattr(normalprio, "low", lambda pid: False)
         monkeypatch.setattr(services, "running", self.running)
         monkeypatch.setattr(addons, "_same_user", lambda pid: True)
         self.registered = [{"workspace": str(w), "name": "dashboard"} for w in self.ws]  # consent records
@@ -828,3 +833,61 @@ def test_restart_of_only_changed_addons_leaves_the_rest_running(proj, tmp_path, 
     assert all(c[2] == {"focus"} for c in f.calls) and len(f.calls) == 4
     f.calls.clear()
     assert addons._restart_updated(only=set()) == [] and f.calls == []
+
+
+def test_an_addon_still_in_the_background_band_is_restarted_even_when_its_code_did_not_change(  # noqa: F811
+    proj, tmp_path, monkeypatch
+):
+    """ORCH-3615: an update restarts only add-ons whose code changed; one an older orch left at priority 4
+    (macOS's background band) is taken too, or it would stay there until its own code changes."""
+    from orch import normalprio
+
+    f = Fleet(tmp_path, monkeypatch)
+    low = {pid for (ws, a), pid in f.pids.items() if a == "dashboard" and ws.endswith("Rigi")}
+    monkeypatch.setattr(normalprio, "low", lambda pid: pid in low)
+    lines = addons._restart_updated(only=set())  # nothing changed
+    assert lines == ["Restarted: dashboard (Rigi)"]
+    assert f.calls == [("stop", "Rigi", {"dashboard"}), ("start", "Rigi", {"dashboard"})]
+
+
+def test_orch_start_stops_an_addon_of_its_workspace_in_the_band_so_it_comes_back_normal(  # noqa: F811
+    proj, tmp_path, monkeypatch
+):
+    from orch import normalprio
+
+    f = Fleet(tmp_path, monkeypatch)
+    rigi = f.ws[1]
+    low = {f.pids[(str(rigi), "focus")], f.pids[(str(f.ws[0]), "dashboard")]}
+    monkeypatch.setattr(normalprio, "low", lambda pid: pid in low)
+    stopped = []
+    monkeypatch.setattr(
+        services, "_call", lambda root, name, m, sub, **k: stopped.append((root.name, name, sub))
+    )
+    monkeypatch.setattr(addons, "_called_by_a_service", lambda: False)
+    services._stop_low(rigi, None)
+    assert stopped == [("Rigi", "focus", "stop")]  # only this workspace's, only the one in the band
+    stopped.clear()
+    monkeypatch.setattr(addons, "_called_by_a_service", lambda: True)  # the dashboard answering a click
+    services._stop_low(rigi, None)
+    assert stopped == []
+
+
+def test_an_add_on_added_without_its_version_gets_no_0_0_0_line(proj, run, source, monkeypatch, uv_calls):  # noqa: F811
+    # ORCH-3653: `orch addon add <name> --yes` from GitHub lists the add-on as 0.0.0 until its first update;
+    # that update must not print "Updating dashboard 0.0.0 → 0.3.2", a version it never had.
+    _write_registry([{"name": "dashboard", "source": "built-in", "version": addons.UNKNOWN_VERSION}])
+
+    def install(args):
+        uv_calls.append(args)
+        source.update(source["next"])
+
+    monkeypatch.setattr(addons, "run_uv", install)
+    code, out, err = run("update")
+    out = _strip(out)
+    assert code == 0, err
+    assert "0.0.0" not in out
+    assert out.splitlines() == [
+        "Updating orch 0.9.3 → 0.9.4 (main aaaaaaaa → bbbbbbbb)",
+        "Updated add-ons: dashboard 0.3.2",
+    ]
+    assert addons.registry()[0]["version"] == "0.3.2"  # the real version from now on

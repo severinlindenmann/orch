@@ -216,7 +216,12 @@ def repeat(
     if each_run:
         changes["each_run"] = "sub-ticket"
     if not orchcli.set_ext(root, t, remove=tuple(remove), by=by, **changes):
-        raise Refused(orchcli.refusal("The ticket changed or the change was not accepted. Try again."))
+        key = t.get("key") or tid
+        raise Refused(
+            orchcli.refusal(
+                f"The repeat was not saved; turn it off with orch automation repeat {key} --off and set it again."
+            )
+        )
     return {"ticket": tid, **changes}
 
 

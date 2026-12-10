@@ -28,6 +28,7 @@ def _home(monkeypatch, tmp_path):
     h = tmp_path / "orchhome"
     h.mkdir()
     monkeypatch.setattr(addons, "home", lambda: h)
+    monkeypatch.setattr(selfcheck, "RETRY_PAUSE", 0)  # a failing probe is tried twice: no real pause here
 
 
 class Fake:
@@ -328,3 +329,51 @@ def test_a_page_must_open_not_only_answer(monkeypatch):
     assert selfcheck._answers("http://127.0.0.1:9/", lambda u: 200, page=True)
     assert selfcheck._answers("http://127.0.0.1:9/", lambda u: 403)
     assert not selfcheck._answers("http://127.0.0.1:9/", lambda u: 0)
+
+
+class Flaky(Fake):
+    """The first call of each listed probe fails (the add-on was just restarted on a busy computer)."""
+
+    def __init__(self, once, code=1):
+        super().__init__()
+        self.once, self.code = set(once), code
+
+    def __call__(self, argv, root):
+        key = " ".join(argv)
+        if key in self.once:
+            self.once.discard(key)
+            self.asked.append(argv)
+            return self.code, ""
+        return super().__call__(argv, root)
+
+
+def test_a_probe_that_misses_once_is_tried_again_and_passes(tmp_path):
+    # ORCH-3653: right after the update the Factory list missed once; the second try is what counts
+    fake = Flaky(["alpha list --json", "beta view --json"])
+    got = selfcheck.run_checks(tmp_path, fake, no_servers)
+    assert all(r["ok"] for r in got), got
+    assert fake.asked.count(["alpha", "list", "--json"]) == 2
+    assert fake.asked.count(["beta", "view", "--json"]) == 2
+
+
+def test_a_probe_that_fails_twice_is_reported(tmp_path):
+    fake = Fake(broken=["alpha list"])
+    got = {r["name"]: r for r in selfcheck.run_checks(tmp_path, fake, no_servers)}
+    assert got["Factory list"]["why"] == "the Factory list does not open"
+    assert fake.asked.count(["alpha", "list", "--json"]) == 2
+
+
+def test_a_probe_with_no_answer_says_the_computer_may_be_busy(tmp_path):
+    class Slow(Fake):
+        def __call__(self, argv, root):
+            if argv == ["alpha", "list", "--json"]:
+                self.asked.append(argv)
+                return selfcheck.TIMED_OUT, "timed out"
+            return super().__call__(argv, root)
+
+    slow = Slow()
+    got = {r["name"]: r for r in selfcheck.run_checks(tmp_path, slow, no_servers)}
+    assert slow.asked.count(["alpha", "list", "--json"]) == 1  # it already waited 60 s: no second wait
+    why = got["Factory list"]["why"]
+    assert why.startswith("the Factory list does not open (no answer within 60 s")
+    assert "run orch update again later" in why

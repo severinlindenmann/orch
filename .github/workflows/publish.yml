@@ -33,6 +33,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      # ORCH-3648: the SIGTERM test once raced a parallel test for its port; the whole cli binary (its tests in
+      # parallel) runs 50 times so such a race shows up here, not on a release head
+      - name: cli tests 50 times in a row
+        run: for i in $(seq 50); do cargo test -q --test cli || { echo "failed on run $i"; exit 1; }; done
       - run: node --test web/file.test.js
       # the release binary only after a merge (push) or on a manual run; PRs run cargo test only
       - run: ORCH_RELEASE="$(git rev-parse --short=8 HEAD)" cargo build --release  # /health names it (#1208)

@@ -371,8 +371,10 @@ function renderWeek(week) {
 }
 function renderLost(view) {
   const note = byId('lost-note');
-  note.hidden = !(view && view.lost);
-  note.textContent = view && view.lost ? view.lost.text : '';
+  // ORCH-3657: a run still writing its lines: the numbers show, with the line that they may be low
+  const text = view ? [view.lost && view.lost.text, typeof view.partial === 'string' && view.partial].filter(Boolean).join(' ') : '';
+  note.hidden = !text;
+  note.textContent = text;
 }
 // The last 7 days from ticket history (`orch insights week`): done, time to done, stuck now, each by name.
 function weeklyRow(key, title, side, compact = false) {

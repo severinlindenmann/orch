@@ -51,8 +51,11 @@ _REFUSED = threading.local()  # core's own words for the last refused write of t
 
 def refusal(default: str) -> str:
     """Core's reason for the last refused set_ext / ext_unset of this thread (for example "This ticket is closed, so
-    the agent can't change it."), else `default`: the person reads the real reason, not a blind "try again"."""
-    return getattr(_REFUSED, "error", None) or default
+    the agent can't change it."), else `default`: the person reads the real reason, not a blind "try again".
+    A schema check's raw words ("ext.automation: {...} should not be valid under ...") are no reason a person can
+    act on: `default` then (ORCH-3598, R8.4)."""
+    error = getattr(_REFUSED, "error", None)
+    return default if not error or error.startswith("ext.") else error
 
 
 def call(root: Path, *args: str, by: bool | str = True):
@@ -164,9 +167,12 @@ def set_ext(root: Path, t: dict, remove: tuple = (), by: str | None = None, **ch
     """Write ext.automation (merged with what is there); checked against the ticket revision when it has one."""
     cur = dict((t.get("ext") or {}).get("automation") or {})
     cur.update(changes)
-    for k in remove:
-        cur.pop(k, None)
+    gone = [k for k in remove if k in cur]
+    for k in gone:
+        cur.pop(k)
     args = ["ext", "set", t["id"], "automation", json.dumps(cur)]
+    if gone:  # core merges with what is there: the whole block, so a removed key stays removed (ORCH-3598)
+        args.append("--replace")
     if isinstance(t.get("revision"), int):
         args += ["--if-revision", str(t["revision"])]
     from .syncapproval import record_local

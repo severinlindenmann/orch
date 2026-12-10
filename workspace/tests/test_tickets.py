@@ -179,6 +179,17 @@ def test_link_and_ext(proj, run, new_ticket, validate):
     assert t["refs"][0]["title"] == "J-1" and t["ext"]["scheduler"]["cron"] == "0 8 * * 1"
 
 
+def test_ext_set_replace_drops_keys_left_out(proj, new_ticket, run):
+    """ORCH-3598: ext set merges; --replace writes the whole block, so a swapped key stays gone."""
+    tid = new_ticket()
+    one, group = '{"cron":"0 8 * * 1","script":"a"}', '{"cron":"0 8 * * 1","group":{"a":"0 8 * * 1"}}'
+    assert run("ext", "set", tid, "scheduler", one)[0] == 0
+    assert run("ext", "set", tid, "scheduler", group)[0] == 0
+    assert read(proj, tid)["ext"]["scheduler"]["script"] == "a"  # merged: the old key is still there
+    assert run("ext", "set", tid, "scheduler", group, "--replace")[0] == 0
+    assert read(proj, tid)["ext"]["scheduler"] == {"cron": "0 8 * * 1", "group": {"a": "0 8 * * 1"}}
+
+
 def test_ask_answer(proj, run, new_ticket, validate):
     tid = new_ticket()
     code, _, _ = run(

@@ -1,0 +1,62 @@
+{
+  "schema": "orch.monitor.status/1",
+  "generated_at": "2026-12-09T10:02:04Z",
+  "paused": false,
+  "computers": [
+    {
+      "id": "this", "name": "This Mac", "kind": "this", "reach": null, "production": false, "up": true,
+      "last_seen": "2026-12-09T10:02:04Z", "may": "own",
+      "cpu": {"busy": 64, "cores": 8, "load": 7.1, "trend": [21, 24, 23, 33, 41, 40, 48, 44, 39, 42, 47, 45, 44]},
+      "memory": {"used_gb": 18.4, "total_gb": 20, "pressure": "high", "swap_gb": 3.2,
+                 "trend": [53, 55, 58, 62, 66, 71, 74, 79, 81, 82, 83, 83, 83]},
+      "disks": [
+        {"id": "this:/", "name": "Macintosh HD", "mount": "/", "external": false, "orch": true,
+         "free_gb": 18, "total_gb": 394, "full_in_days": 2.1, "trend": [80, 81, 82, 83, 83, 84, 85, 86, 86, 87, 87, 88, 88]},
+        {"id": "this:/Volumes/Backup", "name": "Backup", "mount": "/Volumes/Backup", "external": true, "orch": false,
+         "free_gb": 412, "total_gb": 1000, "full_in_days": null}
+      ],
+      "helpers": {"running": 4, "waiting": 2},
+      "processes": 934
+    }
+  ],
+  "hold": {"on": true, "why": "memory", "since": "2026-12-09T09:58:00Z", "waiting": 2},
+  "groups": [
+    {"id": "g_1234", "computer": "this", "ticket": "ORCH-1234", "ticket_id": "t_aaaaaa", "title": "iOS: share sheet for tickets",
+     "programs": [{"name": "Simulator", "count": 3}, {"name": "xcodebuild", "count": 1}],
+     "cpu": 38, "memory_gb": 9.2, "disk_gb": 5.2, "since": "2026-12-09T07:52:00Z", "run_done": false,
+     "can_stop": true, "stop": {"name": "Simulator", "count": 3}},
+    {"id": "g_3410", "computer": "this", "ticket": "ORCH-3410", "ticket_id": "t_bbbbbb", "title": "Faster ticket list",
+     "programs": [{"name": "python -m pytest", "count": 6}],
+     "cpu": 22, "memory_gb": 2.4, "disk_gb": 1.1, "since": "2026-12-09T09:48:00Z", "run_done": false, "can_stop": false},
+    {"id": "g_3502", "computer": "this", "ticket": "ORCH-3502", "ticket_id": "t_cccccc", "title": "Dashboard tests for Review",
+     "programs": [{"name": "node", "count": 9}, {"name": "Chrome", "count": 2}],
+     "cpu": 9, "memory_gb": 1.6, "disk_gb": 0.9, "since": "2026-12-09T09:21:00Z", "run_done": false, "can_stop": false}
+  ],
+  "others": [{"computer": "this", "count": 914, "memory_gb": 4.1, "names": ["Xcode", "Safari"]}],
+  "can_go": [{"computer": "this", "entry": "test-homes", "count": 23, "gb": 4.2, "auto": true},
+             {"computer": "this", "entry": "helper-worktrees", "count": 5, "gb": 9.8, "auto": false}],
+  "rules": [
+    {"id": "busy", "title": "Busy computer: new helpers wait", "builtin": true, "state": "on", "computer": "this",
+     "when": "memory under pressure or load over 6 for 5 min", "then": "new helpers wait", "fired": true,
+     "last": {"at": "2026-12-09T09:58:00Z", "text": "New helper starts wait"}},
+    {"id": "disk-soon", "title": "Disk getting full", "builtin": true, "state": "on", "computer": "this",
+     "when": "under 10% free or full within 2 days", "then": "a card with what can go", "fired": true,
+     "last": {"at": "2026-12-09T08:40:00Z", "text": "Put a card on Home: 14 GB can go"}},
+    {"id": "test-homes", "title": "Old test folders", "builtin": true, "state": "on", "computer": "this",
+     "when": "test folders of finished runs older than 3 hours", "then": "remove them", "fired": false,
+     "last": {"at": "2026-12-09T07:15:00Z", "text": "Removed 23 folders, 4.2 GB"}},
+    {"id": "r_sim2", "title": "No more than 2 Simulators", "builtin": false, "state": "trying", "computer": "this",
+     "when": "more than 2 Simulators for 10 min", "then": "stop the oldest of this run", "made_by": "ORCH-1234",
+     "fired": false, "last": null}
+  ],
+  "actions": [
+    {"at": "2026-12-09T09:31:00Z", "computer": "this", "rule": "leftover", "do": "stop", "ticket": "ORCH-1198",
+     "text": "Stopped 2 Simulators left over from ORCH-1198 (run finished). They used 5.8 GB memory; memory back to 71%. Told the ticket."},
+    {"at": "2026-12-09T09:58:00Z", "computer": "this", "rule": "busy", "do": "hold", "ticket": null,
+     "text": "Memory under pressure: new helper starts wait. 2 tickets wait to start."},
+    {"at": "2026-12-09T08:40:00Z", "computer": "this", "rule": "disk-soon", "do": "suggest", "ticket": null,
+     "text": "Disk: 18 GB free, full in about 2 days at this pace. Put a card on Home: 14 GB can go."},
+    {"at": "2026-12-09T07:15:00Z", "computer": "this", "rule": "test-homes", "do": "clean", "ticket": null,
+     "text": "Removed 23 old test folders of finished runs, 4.2 GB."}
+  ]
+}

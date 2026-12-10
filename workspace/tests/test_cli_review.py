@@ -976,3 +976,28 @@ def test_note_pins_in_whole_millionths_are_kept_as_parts():
         {"n": 1, "x_e6": "420000", "y_e6": "180000"},
     ):
         assert review._note({"pins": [bad]})["pins"][0]["x"] is None, bad
+
+
+def test_the_review_list_names_what_the_number_counts_without_a_card(tk, run):
+    """ORCH-3569: the Review page said '14 things need you' (its 'Also waiting' rows: helpers that could not
+    start) while `orch review list` said 3. The list names the same items as the one needs-you number."""
+    root, tid = tk
+    code, out, _ = run("ticket", "status", tid, "active", "--by", "agent:x")
+    assert code == 0, out
+    tickets.wait_for_start(root, tid, "The agent did not start", "agent:x")
+    assert json.loads(run("review", "list", "--json")[1])["cards"] == []  # no card: the dashboard's read
+    code, text, _ = run("review", "list")
+    assert text.startswith("1 thing waits on you.") and "Also waiting for you" in text
+    assert "Helper could not start." in text and "Home layout" in text
+    items = json.loads(run("counts", "--json")[1])["needs_you"]["items"]
+    assert [(i["ticket"], i.get("start")) for i in items] == [(tid, True)]
+
+
+def test_a_carded_ticket_is_not_also_waiting(tk, run):
+    root, tid = tk
+    _draft(run, tid)
+    got = json.loads(run("review", "list", "--json")[1])
+    assert [c["ticket"] for c in got["cards"]] == [tid]
+    text = run("review", "list")[1]
+    assert text.startswith("1 thing waits on you.") and "Also waiting" not in text
+    assert json.loads(run("counts", "--json")[1])["needs_you"]["count"] == 1

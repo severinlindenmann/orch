@@ -599,5 +599,9 @@ def dispatch(args, root: Path) -> bool:
         return True
     if args.cmd not in ("start", "stop", "restart", "status"):
         return False
+    if args.cmd in ("start", "restart"):
+        from orch import normalprio
+
+        normalprio.lift_self()  # ORCH-3615: what it starts inherits this process's priority
     _services_cmd(args, root)
     return True

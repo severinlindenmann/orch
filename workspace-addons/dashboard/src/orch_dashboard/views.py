@@ -18,8 +18,13 @@ from .data import _argv0, _child_env
 
 TIMEOUT = 10.0  # a view that starts other orch commands (Focus with live sessions) needs more than 2 s on a busy machine
 VIEW_FRESH = 5.0  # seconds a good view is served without pulling again
-VIEW_KEEP = 120.0  # seconds a good view is served at once while one pull renews it
+# seconds a good view is served at once while one pull renews it. The open tab asks again every 15 s, so an older
+# view stands for one poll at most; a pull on every first open after two quiet minutes took 3 s for Services on a
+# big workspace (ORCH-3584). An action still forgets every view (pulled again before answering).
+VIEW_KEEP = 15 * 60.0
 MAX_BYTES = 256 * 1024
+MAX_PAGED_KEPT = 40  # pages above 1 held at once (ORCH-3614)
+MAX_PAGE = 10_000  # the highest list page a view may name or the page may ask for (ORCH-3614)
 TONES = ("neutral", "good", "warn", "needs-you", "bad")
 BLOCKS = (
     "stat",
@@ -456,6 +461,7 @@ def _block_ok(b) -> bool:
             and _opt(b, "compact", lambda v: isinstance(v, bool))
             and _opt(b, "above", lambda v: isinstance(v, bool))
             and _opt(b, "fold", lambda v: _int(v) and v <= 50)
+            and _opt(b, "page", _list_page)
             and _opt(b, "menu", lambda v: isinstance(v, bool))
             and _opt(b, "sort", lambda v: isinstance(v, bool))
             and _opt(b, "empty", _empty)
@@ -770,6 +776,15 @@ def _int(v):
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
 
+def _list_page(p):
+    """ORCH-3614: a list that is page `at` of `of` pages the add-on keeps; `from` rows come before it."""
+    return (
+        _keys_only(p, ("at", "of", "from"))
+        and all(_int(p.get(k)) for k in ("at", "of", "from"))
+        and 1 <= p["at"] <= p["of"] <= MAX_PAGE
+    )
+
+
 _ZONE = re.compile(r"^[A-Za-z0-9_+/-]{1,64}$")
 _ZONE_TID = re.compile(r"^t_[a-z0-9]{1,32}$")
 
@@ -906,8 +921,15 @@ def _kill_tree(p: subprocess.Popen) -> None:
         pass
 
 
+def _paged(name: str, page: int) -> str:
+    """The cache key of one page of an add-on's view: the bare name for page 1."""
+    return name if page <= 1 else f"{name}?page={min(int(page), MAX_PAGE)}"
+
+
 class ViewPuller:
-    """One per server. `pull(name)` -> {"state": "ok"|"stale"|"error", "view", "as_of", "message"}."""
+    """One per server. `pull(name[, page])` -> {"state": "ok"|"stale"|"error", "view", "as_of", "message"}.
+    ORCH-3614: page k > 1 of a list the add-on keeps is its own view (`orch <name> view --json --page k`), held apart
+    from page 1 (key `<name>?page=k`); page 1 runs the plain command, so an add-on without `--page` never sees it."""
 
     def __init__(self, root: Path, orch_bin: str | None, timeout: float = TIMEOUT):
         self.root, self.orch_bin, self.timeout = root, orch_bin, timeout
@@ -915,13 +937,14 @@ class ViewPuller:
         self.inflight: dict[str, dict] = {}
         self.lock = threading.Lock()
 
-    def _run(self, name: str):
+    def _run(self, name: str, page: int = 1):
         if not self.orch_bin:
             return None, "The orch command was not found."
         env = _child_env({**os.environ, "ORCH_ROOT": str(self.root), "ORCH_ADDON": name}, self.orch_bin)
+        more = ["--page", str(page)] if page > 1 else []  # ORCH-3614: page 1 is the plain command
         try:  # own session: on timeout or too much output the whole process group is killed
             p = subprocess.Popen(
-                [*_argv0(self.orch_bin), name, "view", "--json"],
+                [*_argv0(self.orch_bin), name, "view", "--json", *more],
                 cwd=self.root,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -971,10 +994,11 @@ class ViewPuller:
             view = None
         return (view, "") if view else (None, "The answer was not in the expected form.")
 
-    def pull(self, name: str) -> dict:
+    def pull(self, name: str, page: int = 1) -> dict:
         """The view for a page. A good view younger than VIEW_FRESH is served as it is; one younger than VIEW_KEEP
         is served at once while one pull renews it in the background (ORCH-3584: every open started `orch <name>
         view`, 1.5 s for Automation even on a second open). An action forgets them all (forget)."""
+        name = _paged(name, page)
         with self.lock:
             old = self.last.get(name)
             age = time.time() - old["fetched"] if old else None
@@ -1037,11 +1061,17 @@ class ViewPuller:
         }
 
     def _pull(self, name: str) -> dict:
-        view, why = self._run(name)
+        addon, _, page = name.partition("?page=")
+        view, why = self._run(addon, int(page or 1))
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self.lock:
             if view:
                 self.last[name] = {"view": view, "fetched": time.time()}
+                paged = [k for k in self.last if "?page=" in k]
+                for k in sorted(paged, key=lambda k: self.last[k]["fetched"])[
+                    : max(0, len(paged) - MAX_PAGED_KEPT)
+                ]:
+                    del self.last[k]  # a page number is free to ask for: keep only the newest pages
                 return {"state": "ok", "view": view, "as_of": view["generated_at"], "checked": now}
             old = self.last.get(name)
         if old:

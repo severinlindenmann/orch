@@ -2737,6 +2737,228 @@ def kind_message_standard():
 
 
 # --- dispatch (keep last in this block) ------------------------------------------------------------------------------
+def _rp_b64(s):
+    if not isinstance(s, str) or not re.fullmatch(r"[A-Za-z0-9_-]*", s) or len(s) % 4 == 1:
+        return None
+    raw = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    return raw if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() == s else None
+
+
+def _rp_json(b):
+    def pairs(kv):
+        d = {}
+        for k, v in kv:
+            if k in d:
+                raise ValueError("duplicate key")
+            d[k] = v
+        return d
+
+    def no_float(_):
+        raise ValueError("number with a fraction")
+
+    def safe_int(t):
+        if t.startswith("-0") or abs(int(t)) > 2**53 - 1:
+            raise ValueError("integer out of range")
+        return int(t)
+
+    try:
+        v = json.loads(b.decode("utf-8"), object_pairs_hook=pairs, parse_float=no_float, parse_constant=no_float,
+                       parse_int=safe_int)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+
+    def no_surrogate(x):
+        if isinstance(x, str):
+            return not any(0xD800 <= ord(c) <= 0xDFFF for c in x)
+        if isinstance(x, dict):
+            return all(no_surrogate(k) and no_surrogate(w) for k, w in x.items())
+        return all(no_surrogate(w) for w in x) if isinstance(x, list) else True
+
+    if not no_surrogate(v):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+_RP_P = 2**255 - 19
+_RP_SMALL_Y = {0, 1, _RP_P - 1,
+               0x7A03AC9277FDC74EC6CC392CFA53202A0F67100D760B3CBA4FD84D3D706A17C7,
+               0x05FC536D880238B13933C6D305ACDFD5F098EFF289F4C345B027B2C28F95E826}
+
+
+# --- Ed25519 point arithmetic, only to check the signing key rule (on the curve, no torsion part)
+_RPQ = 2**255 - 19
+_RPD = -121665 * pow(121666, _RPQ - 2, _RPQ) % _RPQ
+_RPI = pow(2, (_RPQ - 1) // 4, _RPQ)
+_RPL = 2**252 + 27742317777372353535851937790883648493
+
+
+def _rp_ed_add(p, q):
+    (x1, y1), (x2, y2) = p, q
+    t = _RPD * x1 * x2 * y1 * y2 % _RPQ
+    return ((x1 * y2 + x2 * y1) * pow(1 + t, _RPQ - 2, _RPQ) % _RPQ, (y1 * y2 + x1 * x2) * pow(1 - t, _RPQ - 2, _RPQ) % _RPQ)
+
+
+def _rp_ed_mul(n, p):
+    r = (0, 1)
+    while n:
+        if n & 1:
+            r = _rp_ed_add(r, p)
+        p, n = _rp_ed_add(p, p), n >> 1
+    return r
+
+
+def _rp_ed_decode(k):
+    """The point of a 32-byte key, or None when it is not on the curve or not written the canonical way."""
+    y = int.from_bytes(k, "little") & ((1 << 255) - 1)
+    sign = k[31] >> 7
+    if y >= _RPQ:
+        return None
+    xx = (y * y - 1) * pow(_RPD * y * y + 1, _RPQ - 2, _RPQ) % _RPQ
+    x = pow(xx, (_RPQ + 3) // 8, _RPQ)
+    if (x * x - xx) % _RPQ:
+        x = x * _RPI % _RPQ
+    if (x * x - xx) % _RPQ:
+        return None
+    if x == 0 and sign:
+        return None
+    if x & 1 != sign:
+        x = _RPQ - x
+    return (x, y)
+
+
+
+def rp_origin(s):
+    """The one spelling of an origin (relay-partners.md 3.1), or None."""
+    s = s.strip()
+    if not s.isascii():
+        return None
+    s = s.lower()
+    s = s[:-1] if s.endswith("/") else s
+    scheme, sep, rest = s.partition("://")
+    if not sep or scheme not in ("https", "http"):
+        return None
+    host, _, port = rest.partition(":")
+    host = host[:-1] if host.endswith(".") else host
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if len(host) > 253 or not re.fullmatch(rf"{label}(?:\.{label})*", host):
+        return None
+    if _:
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+            return None
+        if int(port) == (443 if scheme == "https" else 80):
+            port = ""
+    return f"{scheme}://{host}" + (f":{port}" if port else "")
+
+
+def rp_box_ok(k):
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+
+    if len(k) != 32 or k[31] & 0x80 or int.from_bytes(k, "little") >= _RP_P:
+        return False
+    try:
+        X25519PrivateKey.from_private_bytes(hashlib.sha256(b"probe").digest()).exchange(
+            X25519PublicKey.from_public_bytes(k))
+    except ValueError:
+        return False
+    return True
+
+
+def rp_sign_ok(k):
+    y = int.from_bytes(k, "little") & ((1 << 255) - 1)
+    if len(k) != 32 or y >= _RP_P or y in _RP_SMALL_Y:
+        return False
+    pt = _rp_ed_decode(k)
+    return pt is not None and _rp_ed_mul(_RPL, pt) == (0, 1)
+
+
+def rp_fpr(k):
+    n = int.from_bytes(hashlib.sha256(b"ed25519" + k).digest()[:20], "big")
+    s = "".join("0123456789ABCDEFGHJKMNPQRSTVWXYZ"[(n >> (155 - 5 * i)) & 31] for i in range(32))
+    return " ".join(s[i : i + 4] for i in range(0, 32, 4))
+
+
+def rp_card(body, expect):
+    """relay-partners.md 3.1: read a served card body; 'ok' or the refusal code."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    if len(body) > 8192:
+        return "too_big"
+    outer = _rp_json(body)
+    if outer is None:
+        return "bad_json"
+    if set(outer) != {"card", "sig"}:
+        return "bad_field"
+    card, sig = _rp_b64(outer["card"]), _rp_b64(outer["sig"])
+    if card is None or sig is None:
+        return "bad_field"
+    if len(card) > 4096:
+        return "too_big"
+    if len(sig) != 64:
+        return "bad_field"
+    m = _rp_json(card)
+    if m is None:
+        return "bad_json"
+    fields = ["v", "type", "relay_id", "name", "origin", "sign_key", "box_key", "created_ms", "seq"]
+    if set(m) != set(fields):
+        return "bad_field"
+    if type(m["v"]) is not int or m["v"] != 1 or m["type"] != "relay-card":
+        return "bad_field"
+    if not isinstance(m["relay_id"], str) or not re.fullmatch(r"rl_[a-z0-9]{10}", m["relay_id"]):
+        return "bad_field"
+    n = m["name"]
+    if not isinstance(n, str) or not n or n != n.strip() or len(n) > 80 or any(unicodedata.category(c) == "Cc" for c in n):
+        return "bad_field"
+    o = m["origin"]
+    if not isinstance(o, str) or not o.startswith("https://") or rp_origin(o) != o:
+        return "bad_field"
+    for k, lo in (("created_ms", 0), ("seq", 1)):
+        if type(m[k]) is not int or not lo <= m[k] <= 2**53 - 1:
+            return "bad_field"
+    sk, bk = _rp_b64(m["sign_key"]) if isinstance(m["sign_key"], str) else None, None
+    if sk is None or len(sk) != 32:
+        return "bad_field"
+    if not rp_sign_ok(sk):
+        return "bad_key"
+    bk = _rp_b64(m["box_key"]) if isinstance(m["box_key"], str) else None
+    if bk is None or len(bk) != 32:
+        return "bad_field"
+    if not rp_box_ok(bk):
+        return "bad_box_key"
+    try:
+        Ed25519PublicKey.from_public_bytes(sk).verify(sig, b"orch-sig-v1\x00relay-card\x00" + card)
+    except (InvalidSignature, ValueError):
+        return "bad_signature"
+    if expect.get("origin") is not None and rp_origin(expect["origin"]) != o:
+        return "wrong_origin"
+    if expect.get("fingerprint") is not None:
+        norm = lambda f: re.sub(r"[\s-]", "", f).upper()  # noqa: E731
+        if norm(expect["fingerprint"]) != norm(rp_fpr(sk)):
+            return "wrong_fingerprint"
+    if expect.get("relay_id") is not None and expect["relay_id"] != m["relay_id"]:
+        return "wrong_relay"
+    return "ok"
+
+
+def kind_relay_partners():
+    """relay-partners.md (ORCH-3383): the relay card vectors, read by an independent Python reading."""
+    vec = _vec("relay-partners-v1.json")
+    for c in vec["cards"]:
+        _expect(f"relay-partners card {c['name']}", rp_card(c["body"].encode(), c["expect"]), c["result"])
+    for k in vec["box_keys"]:
+        _expect(f"relay-partners box key {k['name']}", rp_box_ok(_rp_b64(k["key"])), k["ok"])
+    for f in vec["fingerprints"]:
+        _expect(f"relay-partners fingerprint {f['name']}", rp_fpr(_rp_b64(f["sign_key"])), f["fingerprint"])
+    for o in vec["origins"]:
+        _expect(f"relay-partners origin {o['in']}", rp_origin(o["in"]), o["out"])
+    for want in ("ok", "bad_signature", "bad_key", "bad_box_key", "bad_field", "bad_json", "too_big",
+                 "wrong_origin", "wrong_fingerprint", "wrong_relay"):
+        if not any(c["result"] == want for c in vec["cards"]):
+            fails.append(f"vectors/relay-partners-v1.json: no card case with result {want}")
+    if len({c["name"] for c in vec["cards"]}) != len(vec["cards"]):
+        fails.append("vectors/relay-partners-v1.json: duplicate case names")
+
+
 KINDS = {
     "review-card": kind_review_card,
     "activity": kind_activity,
@@ -2755,6 +2977,7 @@ KINDS = {
     "sorted-phone": kind_sorted_phone,
     "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
+    "relay-partners": kind_relay_partners,
 }
 
 
@@ -3030,7 +3253,7 @@ def build_phone_text(phone, req):
     body = {"client_id": req["client_id"]} if "client_id" in req else {}
     if req.get("general") is True:
         body["general"] = True
-    for k in ("text", "attachments", "voice", "location", "feedback"):
+    for k in ("text", "attachments", "voice", "location", "feedback", "load"):
         if k in req:
             body[k] = req[k]
     m["body"] = body

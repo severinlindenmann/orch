@@ -236,6 +236,23 @@ struct OfflineBanner: View {
     }
 }
 
+/// Load on open (ORCH-3541): "Loading…" while a ticket's full page comes from its computer, "Computer not reachable"
+/// when it did not come in time. Same strip as the offline banner; nothing when the page is here.
+struct TicketLoadBanner: View {
+    @Environment(AppModel.self) private var model
+    let workspace: String
+    let ticket: String
+    var body: some View {
+        if let words = model.ticketLoadWords(workspace: workspace, ticket: ticket) {
+            let failed = words.hasPrefix("Computer not reachable")
+            Label(words, systemImage: failed ? "desktopcomputer.trianglebadge.exclamationmark" : "arrow.down.circle")
+                .themeFont(12).foregroundStyle(failed ? Theme.warn : Theme.muted)
+                .frame(maxWidth: .infinity).padding(.vertical, 8).background((failed ? Theme.warn : Theme.muted).opacity(0.1))
+                .accessibilityIdentifier(failed ? "ticket-load-failed" : "ticket-loading")
+        }
+    }
+}
+
 /// What a link card says it is (one rule for every link card; the dashboard has the same one).
 /// - Type: only a known site's name from the fixed table, and only on that site's own address; else "Link".
 /// - Host: the registrable domain (evil.example) in its own text that never truncates, the rest of the host

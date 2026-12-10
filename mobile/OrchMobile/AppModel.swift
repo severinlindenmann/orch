@@ -101,6 +101,10 @@ final class AppModel {
     // The new message format (ORCH-2600, MessageV2.swift): items of `GET /v1/phone/items`, folded.
     /// Command cards, the Always list and read marks the workspaces sent; rebuilt from the items as they come.
     private(set) var v2 = V2Fold() { didSet { revision &+= 1 } }
+    /// Load on open (ORCH-3541, AppModel+Load.swift): per "<workspace>|<ticket>", a load on its way or one that failed.
+    var ticketLoads: [String: TicketLoad] = [:]
+    /// When each ticket's full page was last asked for (not shown; one ask per ticket per `TicketLoad.again`).
+    @ObservationIgnored var ticketLoadAsked: [String: Date] = [:]
     /// Where the next `GET /v1/phone/items` goes on from (in memory: a new start reads the list again, oldest first).
     var v2Cursor: String?
     /// The relay has no item list (an older relay): asked again after a new start.

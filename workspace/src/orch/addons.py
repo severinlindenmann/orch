@@ -2859,7 +2859,7 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
             else:
                 m = preview_builtin(name)
                 _confirm(m, False, False)
-            entry = {"name": name, "source": "built-in", "version": m["version"] if m else "0.0.0"}
+            entry = {"name": name, "source": "built-in", "version": m["version"] if m else UNKNOWN_VERSION}
     then = [["addon", "add", entry["name"], "--project-only"]]
     if batch is not None and m is not None:
         batch.requires[entry["name"]] = requires_of(entry["name"], m)
@@ -3291,12 +3291,15 @@ NO_RELEASE_LOOKUP = (
 )
 
 
+UNKNOWN_VERSION = "0.0.0"  # the registry's version of a built-in add-on added before its manifest was read
+
+
 def _update_lines(before: dict, found: dict, sha: str | None) -> tuple[list[str], bool]:
     """The lines to print and whether to restart. A restart needs a version change or a changed local
     source; a sha from the network only shows in the text."""
     from orch.services import _printable
 
-    lines, restart = [], False
+    lines, restart, first = [], False, []
     old, new = _printable(before["orch"]), _printable(_orch_version())
     sha_changed = sha is not None and sha != before.get("sha")
     if old != new or sha_changed:
@@ -3311,8 +3314,15 @@ def _update_lines(before: dict, found: dict, sha: str | None) -> tuple[list[str]
         old = before["addons"].get(name)
         new = found.get(name, {}).get("version")
         if old is not None and isinstance(new, str) and old != new:
-            lines.append(f"Updating {_printable(name)} {_printable(old)} → {_printable(new)}")
+            # an add-on added without its manifest at hand is listed as UNKNOWN_VERSION until its first
+            # update: that is no version it ever had, so no "0.0.0 → 0.2.0" line (ORCH-3653)
+            if old == UNKNOWN_VERSION:
+                first.append(f"{_printable(name)} {_printable(new)}")
+            else:
+                lines.append(f"Updating {_printable(name)} {_printable(old)} → {_printable(new)}")
             restart = True
+    if first:
+        lines.append("Updated add-ons: " + ", ".join(first))
     if sha is None:  # GitHub did not answer: the install ran, so it cannot be called up to date
         lines.append(NO_RELEASE_LOOKUP)
         restart = True
@@ -3387,8 +3397,14 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> 
         skipped.append(
             f"{bad} unreadable entr{'y' if bad == 1 else 'ies'} in the list of running services ignored"
         )
+    from orch import normalprio
+
     for e in services.running():
-        if not services.pid_alive(e.get("pid")) or (only is not None and e.get("addon") not in only):
+        if not services.pid_alive(e.get("pid")):
+            continue
+        # ORCH-3615: one still in macOS's background band (started by an orch before ORCH-3569) is restarted
+        # too, whatever changed: otherwise it stays at priority 4 until its own code changes
+        if only is not None and e.get("addon") not in only and not normalprio.low(e.get("pid")):
             continue
         if Path(e["workspace"]).resolve() in registered:
             by_ws.setdefault(e["workspace"], {})[e["addon"]] = e["pid"]

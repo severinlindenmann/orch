@@ -137,6 +137,21 @@ test('O-05: cards that wait for one cause are one row with Open (their cards und
   assert.equal(text(group('cause:helper:unmerged')), '2 · Pull request not mergedClose'); assert.equal(group('cause:helper:unmerged').attrs['aria-expanded'], 'true');
   assert.deepEqual(buttons(queue).map(text).filter(t => /merge all|answer all/i.test(t)), [], 'every decision stays its own');
 });
+test('ORCH-3597: two result cards the Reviewer marked ready are two rows named by their tickets, never one folded group', () => {
+  const c = ctx({}), queue = h('div');
+  const ready = 'Ready for you to accept: Close it if it looks right, or press Keep working.';
+  const items = [{id:'r1', kind:'check', reviewerAsk:true, title:ready, ticket:'MA-1', ticketTitle:'Plakat Herbstkampagne gestalten', raw:{}},
+    {id:'r2', kind:'check', reviewerAsk:true, title:ready, ticket:'MA-3', ticketTitle:'Flyer Messe', raw:{}},
+    {id:'q', title:'Which colour?', ticket:'DT-2', ticketTitle:'Poster', raw:{}}];
+  const deck = listDeck(0, {items, index:0});
+  c.document.querySelector = () => queue;
+  c.reviewDrawSide(queue, deck);
+  const rows = nodes(queue).filter(n => n.attrs?.['data-review-row']);
+  assert.deepEqual(rows.map(n => n.attrs['data-review-row']), ['r1', 'r2', 'q']);
+  assert.deepEqual(rows.map(text), ['Plakat Herbstkampagne gestaltenMA-1', 'Flyer MesseMA-3', 'Which colour?DT-2']);
+  assert.equal(rows[0].attrs.title, 'Plakat Herbstkampagne gestalten: ' + ready, "the Reviewer's words in the row's tip");
+  assert.equal(buttons(queue).filter(b => b.attrs['data-review-group']).length, 0);
+});
 test('O-06: no Compare button and no ticks in the list, and the kit is told to leave them out of its own lists', () => {
   const calls = [];
   const c = ctx({}, {window:{DashHelpers:helpers, UI:{reviewPage:(host, api, o) => { calls.push(o); return {destroy() {}, tick() {}}; }}}});

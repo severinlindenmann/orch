@@ -83,7 +83,8 @@ struct ConversationInfoView: View {
         let references = referenceRows
         let links = remainingLinks(all, rows: references)
         let counts = Dictionary(uniqueKeysWithValues: InfoGroup.allCases.map { g in
-            (g, g == .links ? references.count + links.count : entries(in: g, from: all).count)
+            (g, g == .links ? references.count + links.count
+                : entries(in: g, from: all).count + (g == .files ? (ticket?.view?.away.count ?? 0) : 0))
         })
         let shown = InfoGroup.visible(counts: counts)
         ScrollView {
@@ -340,6 +341,36 @@ struct ConversationInfoView: View {
     }
 
     @ViewBuilder private func content(_ selected: [InfoEntry], group: InfoGroup) -> some View {
+        if group == .files, !(ticket?.view?.away ?? []).isEmpty {
+            VStack(spacing: 12) {
+                listContent(selected, group: group)
+                awayRows(ticket?.view?.away ?? [])
+            }
+        } else {
+            listContent(selected, group: group)
+        }
+    }
+
+    /// Files that stay on the computer (ORCH-3541): named, with why, never downloaded; open them on the dashboard.
+    @ViewBuilder private func awayRows(_ away: [TicketSnapshot.AwayFile]) -> some View {
+        LazyVStack(spacing: 12) {
+            ForEach(Array(away.enumerated()), id: \.offset) { _, f in
+                HStack(spacing: 12) {
+                    Image(systemName: "desktopcomputer").themeFont(18).foregroundStyle(Theme.muted).frame(width: 36, height: 36)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(f.name).themeFont(15).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                        Text("On the computer only. Open it on the dashboard.").themeFont(12).foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("info-away-\(f.name)")
+            }
+        }
+    }
+
+    @ViewBuilder private func listContent(_ selected: [InfoEntry], group: InfoGroup) -> some View {
         if selected.isEmpty {
             EmptyView()
         } else if group == .photos {
