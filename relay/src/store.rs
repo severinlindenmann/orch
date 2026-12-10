@@ -189,7 +189,14 @@ pub fn get_msg(c: &Connection, id: &str) -> rusqlite::Result<Option<Msg>> {
 pub fn open_payload(key: &Key, m: &Msg) -> (Value, Map<String, Value>) {
     let v: Value = crypto::open(key, &m.id, &m.payload)
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(json!({"body": {}, "extra": {}}));
+        .unwrap_or_else(|| {
+            // ORCH-3731: never silent; what the receiver gets instead is the owner's pick (ticket ORCH-3731)
+            tracing::error!(
+                "message {} cannot be opened (wrong master key or damaged row); served empty",
+                m.id
+            );
+            json!({"body": {}, "extra": {}})
+        });
     (
         v["body"].clone(),
         v["extra"].as_object().cloned().unwrap_or_default(),
