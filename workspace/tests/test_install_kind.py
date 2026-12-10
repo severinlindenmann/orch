@@ -934,6 +934,12 @@ if ($Mode -ne "bootstrap") {
             $global:LASTEXITCODE = [int]$env:STUB_INSTALL_EXIT
             return
         }
+        if ($args[0] -eq "python") {
+            # `python install` downloads nothing; `python dir` names the folder the test made (or left empty)
+            if ($args[1] -eq "dir") { $env:STUB_PYDIR }
+            $global:LASTEXITCODE = 0
+            return
+        }
         if ($args -contains "--bin") { $env:STUB_BIN } else { $env:STUB_TOOLDIR }
         $global:LASTEXITCODE = 0
     }
@@ -965,7 +971,7 @@ def _stub_orch(folder, says):
 
 
 def _run_install_ps1(
-    tmp_path, mode, script=ROOT / "install.ps1", bin_dir=None, path=(), orch=True, restore="ok"
+    tmp_path, mode, script=ROOT / "install.ps1", bin_dir=None, path=(), orch=True, restore="ok", python=True
 ):
     pwsh = shutil.which("pwsh")
     if pwsh is None:
@@ -974,6 +980,12 @@ def _run_install_ps1(
     stubs.write_text(_PS_STUBS, encoding="utf-8")
     (tmp_path / "empty").mkdir()
     (tmp_path / "tools" / "orch-workspace").mkdir(parents=True)
+    if python:  # uv's real Python folder; install.ps1 points orch at it, never at uv's 3.13 link (ORCH-3629)
+        pyhome = tmp_path / "py" / "cpython-3.13.18-windows-x86_64-none"
+        pyhome.mkdir(parents=True)
+        (pyhome / "python.exe").write_text("")
+    else:
+        (tmp_path / "py").mkdir()
     bin_dir = bin_dir or tmp_path / "bin"
     if orch:
         _stub_orch(bin_dir, "orch")
@@ -989,6 +1001,7 @@ def _run_install_ps1(
         "TMP": str(tmp_path),
         "ORCH_REPO": str(ROOT),
         "STUB_TOOLDIR": str(tmp_path / "tools"),
+        "STUB_PYDIR": str(tmp_path / "py"),
         "STUB_BIN": str(bin_dir),
         "STUB_INSTALL_EXIT": "0" if mode == "success" else "2",
         "STUB_RESTORE": restore,
@@ -1029,6 +1042,14 @@ def test_install_ps1_names_the_stage_that_stopped(tmp_path, mode):
         assert never not in out
     assert not any(w in out.lower() for w in ("admin", "elevat", "runas"))
     assert not (tmp_path / "tools" / "orch-workspace" / "orch-install.json").exists()
+
+
+def test_install_ps1_without_python_stops_before_installing_orch(tmp_path):
+    code, out, _ = _run_install_ps1(tmp_path, "success", python=False)
+    assert code != 0
+    assert "THROWN: orch install stopped while installing Python with uv" in out
+    assert "run the install line again" in out
+    assert "could not build orch" not in out and "orch is installed" not in out
 
 
 _POSIX_STUB = pytest.mark.skipif(os.name == "nt", reason="the stub orch.exe is a POSIX shell script")
