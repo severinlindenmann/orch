@@ -508,7 +508,7 @@ class Runner:
         if not failed:
             return True
         cancelled = _only_cancelled(repo, rows, stopped, settings.summary_checks(self.root))
-        done = set(r.get("rerun_runs") or []) if head and r.get("rerun_head") == head else set()
+        done, tried = rerun_seen(r, head)
         fresh = [x for x in dict.fromkeys(_run_of(repo, x) for x in rows) if x and x not in done]
         refused: list[str] = []
         if fresh:  # each workflow run gets its one rerun per head, also when another's rerun was refused
@@ -516,7 +516,8 @@ class Runner:
             if started or refused:
                 done |= set(started) | set(refused)
                 store.set_state(
-                    self.root, u, WAITING, r.get("why") or "", rerun_head=head, rerun_runs=sorted(done)
+                    self.root, u, WAITING, r.get("why") or "", rerun_head=head, rerun_runs=sorted(done),
+                    rerun_attempts=tried,
                 )
             if started:
                 why = f"its own check {_names(failed)} failed; the merge queue runs it again once"
@@ -819,9 +820,7 @@ class Runner:
             return ""
         u, req = e["url"], required_checks.ROLLUP
         row = store.find(store.read(self.root), u) or {}
-        mine = row.get("rerun_head") == head
-        done = set(row.get("rerun_runs") or []) if mine else set()
-        tried = dict(row.get("rerun_attempts") or {}) if mine else {}
+        done, tried = rerun_seen(row, head)
         going, stopped, bad = [], [], []
         for x in runs:
             rid, end = str(x.get("id")), x.get("conclusion")
@@ -1762,6 +1761,15 @@ class _Trouble:
     @property
     def line(self) -> str:
         return f"the wait for {self.url} broke ({self.error.__class__.__name__}: {str(self.error)[:120]})"
+
+
+def rerun_seen(row: dict, head: str) -> tuple[set[str], dict[str, int]]:
+    """The one attempt guard (ORCH-3828): the workflow runs the queue already ran again for this head, and the
+    attempt each showed then. Another head (a new push): nothing, so both start again and the old head's
+    attempts are written over."""
+    if not head or row.get("rerun_head") != head:
+        return set(), {}
+    return set(row.get("rerun_runs") or []), dict(row.get("rerun_attempts") or {})
 
 
 def _taken(r: dict, v: dict, b: str, proof: bool, lone: str) -> dict:

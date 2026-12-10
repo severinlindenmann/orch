@@ -11,11 +11,13 @@ and its branch deleted, so an error, a crash or a full write limit never leaves 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -105,7 +107,11 @@ def read(root: Path, strict: bool = False, *, require_file: bool = False) -> lis
         or not all(isinstance(r, dict) and isinstance(r.get("url"), str) for r in rows)
     ):
         raise Refused("The merge queue entries cannot be read. Check the queue file.")
-    return [r for r in rows or [] if isinstance(r, dict) and isinstance(r.get("url"), str)]
+    out = [r for r in rows or [] if isinstance(r, dict) and isinstance(r.get("url"), str)]
+    for r in out:
+        if not r.get("id"):  # a file from before entries had an id: the same one on every read, kept at the next write
+            r["id"] = hashlib.sha1(f"{r['url']}|{r.get('added')}".encode()).hexdigest()[:12]
+    return out
 
 
 def _write(root: Path, rows: list[dict]) -> None:
@@ -235,7 +241,7 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
                     rows.remove(old)
                     _to_front(rows, old)
             return dict(old), False
-        row = {"url": url, "repo": repo, "number": number, "ticket": ticket, "by": by, "added": now()}
+        row = {"id": uuid.uuid4().hex[:12], "url": url, "repo": repo, "number": number, "ticket": ticket, "by": by, "added": now()}
         row.update(extra, state=WAITING, why="waiting in line")
         if first:
             row["first"] = True
@@ -304,13 +310,17 @@ def back_to_front(root: Path, urls: list[str], why: str, not_before: float | Non
 
 
 def claim(root: Path, batch: list[dict]) -> list[dict]:
-    """Mark the batch running in one step; an entry taken out or added again meanwhile is left out."""
+    """Mark the batch running in one step; an entry taken out or added again meanwhile is left out. It is the
+    entry's own id that must still wait (two adds within one second have the same `added`); a batch entry
+    without an id (built by hand) is matched by its `added` time."""
 
     def go(rows):
         got = []
         for b in batch:
             row = find(rows, b["url"])
-            if row is None or row.get("state") != WAITING or row.get("added") != b.get("added"):
+            if row is None or row.get("state") != WAITING:
+                continue
+            if (row.get("id") != b["id"]) if b.get("id") else (row.get("added") != b.get("added")):
                 continue
             row.update(state=RUNNING, why="in the group being checked", taken=now())
             row.pop("not_before", None)

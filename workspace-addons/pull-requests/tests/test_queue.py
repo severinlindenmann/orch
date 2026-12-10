@@ -851,3 +851,31 @@ def test_a_full_write_limit_is_said_on_the_running_entries_while_the_queue_waits
     assert all("GitHub write limit, about 25 min" in why for why in seen[0].values())
     assert len(logs) == 1 and "write limit" in logs[0]
     assert {r_["why"] for r_ in store.read(ws)} == {"in the group being checked"}  # back to plain after
+
+
+def test_an_entry_added_again_in_the_same_second_is_not_claimed_by_the_old_batch(ws, monkeypatch):
+    monkeypatch.setattr(store, "now", lambda: "2026-12-10T10:00:00Z")  # one `added` time for both adds
+    store.add(ws, url(1), None, "agent:t", login="bot")
+    old = store.waiting(ws)
+    store.remove(ws, url(1), "human:p")
+    store.add(ws, url(1), None, "agent:t", login="bot")
+    assert old[0]["added"] == store.waiting(ws)[0]["added"] and old[0]["id"] != store.waiting(ws)[0]["id"]
+    assert store.claim(ws, old) == []
+    assert [b["number"] for b in store.claim(ws, store.waiting(ws))] == [1]
+
+
+def test_entries_of_an_old_file_without_an_id_get_a_steady_one_and_still_claim(ws):
+    store.add(ws, url(1), None, "agent:t", login="bot")
+    path = store.folder(ws) / "queue.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for row in data["entries"]:
+        del row["id"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    first, second = store.waiting(ws), store.waiting(ws)
+    assert first[0]["id"] and first[0]["id"] == second[0]["id"]
+    assert [b["number"] for b in store.claim(ws, first)] == [1]
+    assert store.read(ws)[0]["id"] == first[0]["id"] and store.read(ws)[0]["state"] == "running"
+    # a hand-made batch entry with only url and added (no id) is matched by its added time
+    store.add(ws, url(2), None, "agent:t", login="bot")
+    row = store.find(store.read(ws), url(2))
+    assert [b["number"] for b in store.claim(ws, [{"url": url(2), "added": row["added"], "number": 2}])] == [2]
