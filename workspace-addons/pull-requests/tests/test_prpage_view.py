@@ -166,8 +166,22 @@ def test_github_trouble_is_the_notice(prws):
     # D5: no command, no "this computer"
     assert v["notice"] == view.NOT_CONNECTED and v["notice_tone"] == "warn"
     assert "gh auth" not in v["notice"] and "this computer" not in v["notice"]
-    assert v["button"] == {"label": "Try again", "action": {"op": "addon.refresh"}}
+    # ORCH-3736 (B2): one filled button, and it starts the connection: the notice's header link (Chat with a
+    # helper), no Try again (the watcher reads GitHub again every minute) and only a quiet link in the empty card
+    assert "button" not in v and "button" not in v.get("header", {})
+    assert v["header"]["link"] == {"label": "Ask a helper", "to": "app:chat"}
     assert v["blocks"][0]["type"] == "list"  # nothing readable: the empty state, not an empty table
+    empty = v["blocks"][0]["empty"]
+    assert "button" not in empty and empty["link"] == {"label": "Open tickets", "to": "app:tickets"}
+    assert not [b for b in v["blocks"] if b["type"] == "footnote"]  # no merge-queue words before it works
+
+
+def test_other_github_trouble_keeps_try_again(prws):
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    poll.once(prws, fetch=FakeGitHub({}, fail={"acme/app": "GitHub did not answer in time."}))
+    v = valid(view.build(prws, running=True, queue_alive=True))
+    assert v["notice_tone"] == "bad" and "header" not in v
+    assert v["button"] == {"label": "Try again", "action": {"op": "addon.refresh"}}
 
 
 @pytest.mark.parametrize("n", [101])

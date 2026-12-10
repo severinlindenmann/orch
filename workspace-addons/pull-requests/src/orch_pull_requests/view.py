@@ -11,7 +11,12 @@ from . import poll, service, settings, store
 from . import prread as gh
 
 # D5: the notice when GitHub is not set up or not signed in (no command, nothing about "this computer")
-NOT_CONNECTED = "Pull requests is not connected to GitHub yet. Ask your helper to connect GitHub once, then press Try again."
+NOT_CONNECTED = (
+    "Pull requests is not connected to GitHub yet. Ask a helper in Chat to connect it: this page fills in by itself"
+    " once it is connected."
+)
+# ORCH-3736 (B2): the not-connected page's one filled button starts the connection: Chat, where a helper connects it
+ASK_HELPER = {"label": "Ask a helper", "to": "app:chat"}
 
 REPOS_SHOWN = 8  # kept for older callers; the page shows one table of every open pull request
 MOST_ROWS = 100
@@ -612,6 +617,8 @@ def build(
             row["tones"] = {"state": TONE[state]}
         rows.append((key, row))
     rows.sort(key=lambda kr: kr[0])
+    errors = sorted({rec["error"] for _, rec in repos if rec.get("error")})
+    not_connected = running and bool(errors) and errors[0] in (gh.NO_GH, gh.NOT_SIGNED_IN)
     blocks: list[dict] = []
     # what needs you first (ORCH-2632: on a phone the queue boxes pushed it below the first screen), then the merge
     # queue (owner pick B, ORCH-746), then the two charts, then every open pull request; with no open pull request the
@@ -666,20 +673,21 @@ def build(
                 "empty": {
                     "title": "No pull requests yet",
                     "text": "Add a pull request link to a ticket and it shows up here with its checks.",
-                    "button": {"label": "Open tickets", "to": "app:tickets"},
+                    # not connected: the notice holds the page's one filled button (B2), this stays a quiet link
+                    ("link" if not_connected else "button"): {"label": "Open tickets", "to": "app:tickets"},
                 },
             }
         )
-    size = settings.max_group(root)
-    blocks.append(
-        {
-            "type": "footnote",
-            "text": f"The merge queue checks up to {size} pull requests together and merges them when the checks pass.",
-        }
-    )
+    if not not_connected:  # the merge queue means nothing to a first visit before GitHub is connected
+        size = settings.max_group(root)
+        blocks.append(
+            {
+                "type": "footnote",
+                "text": f"The merge queue checks up to {size} pull requests together and merges them when the checks pass.",
+            }
+        )
     view: dict = {"schema": "orch.addon-view/1", "generated_at": data.get("polled_at") or poll.now()}
     view["blocks"] = blocks
-    errors = sorted({rec["error"] for _, rec in repos if rec.get("error")})
     if not running:
         view["notice"] = "Pull requests are not being read right now, so what you see may be old."
         view["notice_tone"] = "warn"
@@ -687,11 +695,15 @@ def build(
     elif errors:
         # D5 (26 Nov): the page's one notice says what happened and what to do, never a command to type or "this
         # computer" (the dashboard is used from anywhere); the helper can connect GitHub, Try again reads it anew.
-        if errors[0] in (gh.NO_GH, gh.NOT_SIGNED_IN):
+        # ORCH-3736: not connected has no Try again (the watcher reads GitHub again every minute); the notice's one
+        # filled button is the header link to Chat, where a helper connects GitHub (the dashboard draws a warn
+        # notice with a header link and no button as that link, the header itself then shows no second copy)
+        if not_connected:
             view["notice"] = NOT_CONNECTED
             view["notice_tone"] = "warn"
+            view["header"] = {"link": dict(ASK_HELPER)}
         else:
             view["notice"] = errors[0]
             view["notice_tone"] = "bad"
-        view["button"] = {"label": "Try again", "action": {"op": "addon.refresh"}}
+            view["button"] = {"label": "Try again", "action": {"op": "addon.refresh"}}
     return view

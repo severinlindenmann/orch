@@ -79,6 +79,7 @@ def build() -> dict:
     from prpage_util import FakeGitHub, gql_pr
 
     from orch_pull_requests import poll, view
+    from orch_pull_requests import prread as gh
 
     ok = ("test", "SUCCESS"), ("lint", "SUCCESS"), ("build", "SUCCESS")
     prs = {
@@ -153,7 +154,19 @@ def build() -> dict:
             empty = view.build(Path(tmp), running=True, now=_ts(AT), tz=UTC)
         finally:
             poll.tickets = orig_tickets
-    for v in (loaded, helper_live, helper_unknown, stopped, empty):
+    with tempfile.TemporaryDirectory() as tmp:  # GitHub not signed in yet (ORCH-3736: one filled button, Ask a helper)
+        root = Path(tmp) / "billing"
+        (root / ".orch" / "tickets").mkdir(parents=True)
+        poll.tickets = lambda _root: []
+        try:
+            data = poll.load(root)
+            poll.read(root, {"acme/billing": []}, data, FakeGitHub({}, fail={"acme/billing": gh.NOT_SIGNED_IN}))
+            data["polled_at"] = AT
+            poll.save(root, data)
+            not_connected = view.build(root, running=True, queue_alive=True, now=_ts(AT), tz=UTC)
+        finally:
+            poll.tickets = orig_tickets
+    for v in (loaded, helper_live, helper_unknown, stopped, empty, not_connected):
         v["generated_at"] = AT
     for k in ("created_at", "updated_at"):
         ticket[k] = AT
@@ -183,6 +196,7 @@ def build() -> dict:
             "helper_unknown": helper_unknown,
             "stopped": stopped,
             "empty": empty,
+            "not_connected": not_connected,
         },
         "ticket": ticket,
     }
