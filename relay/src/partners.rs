@@ -241,9 +241,10 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             our_card_sha TEXT NOT NULL, their_card_sha TEXT NOT NULL, state TEXT NOT NULL,
             ours_ok INTEGER NOT NULL DEFAULT 0, theirs_ok INTEGER NOT NULL DEFAULT 0,
             paused_us INTEGER NOT NULL DEFAULT 0, paused_them INTEGER NOT NULL DEFAULT 0,
-            them_note_ms INTEGER NOT NULL DEFAULT 0, label TEXT, created_at INTEGER NOT NULL, accepted_at INTEGER,
+            them_note_ms INTEGER NOT NULL DEFAULT 0, us_note_ms INTEGER NOT NULL DEFAULT 0, label TEXT, created_at INTEGER NOT NULL, accepted_at INTEGER,
             ended_at INTEGER, end_why TEXT, last_ok_at INTEGER, last_fail TEXT);
          CREATE UNIQUE INDEX IF NOT EXISTS partners_live ON partners(relay_id) WHERE state!='removed';
+         CREATE UNIQUE INDEX IF NOT EXISTS partners_live_key ON partners(sign_key) WHERE state!='removed';
          CREATE TABLE IF NOT EXISTS partner_invites(id TEXT PRIMARY KEY, label TEXT, code_hash TEXT NOT NULL,
             created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, cancelled_at INTEGER,
             tries INTEGER NOT NULL DEFAULT 0);
@@ -285,9 +286,10 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
     .optional()
 }
 
-/// Drop what ran out: waiting partners after 24 h become `removed` ("Not accepted").
+/// Drop what ran out: waiting partners after 24 h become `removed` ("Not accepted"); log lines after 90 days.
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
     let t = now();
+    c.execute("DELETE FROM fed_log WHERE at < ?1", [t - 90 * 86400])?;
     let gone: Vec<String> = c
         .prepare("SELECT id FROM partners WHERE state='waiting' AND created_at < ?1")?
         .query_map([t - WAITING_TTL], |r| r.get(0))?
@@ -341,6 +343,7 @@ pub struct Row {
     pub paused_us: bool,
     pub paused_them: bool,
     pub them_note_ms: i64,
+    pub us_note_ms: i64,
     pub label: Option<String>,
     pub created_at: i64,
     pub accepted_at: Option<i64>,
@@ -352,7 +355,7 @@ pub struct Row {
 
 const COLS: &str = "id, conn_id, relay_id, sign_key, card, role, invite_id, our_card_sha, their_card_sha, state,
     ours_ok, theirs_ok, paused_us, paused_them, them_note_ms, label, created_at, accepted_at, ended_at, end_why,
-    last_ok_at, last_fail";
+    last_ok_at, last_fail, us_note_ms";
 
 fn card_aad(id: &str) -> String {
     format!("partners|{id}")
@@ -381,7 +384,13 @@ fn row(master: &crypto::Key) -> impl Fn(&rusqlite::Row) -> rusqlite::Result<Row>
             id,
             conn_id: r.get(1)?,
             relay_id: r.get(2)?,
-            sign_key: <[u8; 32]>::try_from(key).unwrap_or([0u8; 32]),
+            sign_key: <[u8; 32]>::try_from(key).map_err(|_| {
+                rusqlite::Error::InvalidColumnType(
+                    3,
+                    "sign_key".into(),
+                    rusqlite::types::Type::Blob,
+                )
+            })?,
             role: r.get(5)?,
             invite_id: r.get(6)?,
             our_card_sha: r.get(7)?,
@@ -399,6 +408,7 @@ fn row(master: &crypto::Key) -> impl Fn(&rusqlite::Row) -> rusqlite::Result<Row>
             end_why: r.get(19)?,
             last_ok_at: r.get(20)?,
             last_fail: r.get(21)?,
+            us_note_ms: r.get(22)?,
         })
     }
 }
@@ -424,6 +434,15 @@ pub fn live_by_relay(
         row(master),
     )
     .optional()
+}
+
+/// Is there a partner that is not removed with this signing key.
+pub fn live_by_key(c: &Connection, key: &[u8]) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM partners WHERE sign_key=?1 AND state!='removed')",
+        [key],
+        |r| r.get(0),
+    )
 }
 
 /// What the admin sees: one word for the partner's state.
@@ -572,29 +591,31 @@ async fn read_capped(mut r: reqwest::Response, cap: usize) -> Result<Vec<u8>, St
     Ok(out)
 }
 
-/// Fetch and check the card at `origin` against what the invite says.
-async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
-    let unreachable = |why: String| ApiError {
-        status: StatusCode::BAD_GATEWAY,
-        code: "not_reachable",
-        message: format!(
-            "Their relay could not be reached ({why}). Check the invite text and try again."
-        ),
-    };
-    let u = reachable(&format!("{}{}", inv.origin, relaycard::CARD_PATH)).map_err(unreachable)?;
-    let client = client_for(&u).await.map_err(unreachable)?;
+/// GET the served card at `origin` (at most 8 KB).
+async fn fetch_served(origin: &str) -> Result<Vec<u8>, String> {
+    let u = reachable(&format!("{origin}{}", relaycard::CARD_PATH))?;
+    let client = client_for(&u).await?;
     let r = client
         .get(u)
         .header("user-agent", "orch-relay")
         .send()
         .await
-        .map_err(|_| unreachable("no answer".into()))?;
+        .map_err(|_| "no answer".to_string())?;
     if !r.status().is_success() {
-        return Err(unreachable(format!("it answered {}", r.status().as_u16())));
+        return Err(format!("it answered {}", r.status().as_u16()));
     }
-    let body = read_capped(r, 2 * relaycard::MAX_CARD_BYTES)
-        .await
-        .map_err(unreachable)?;
+    read_capped(r, 2 * relaycard::MAX_CARD_BYTES).await
+}
+
+/// Fetch and check the card at `origin` against what the invite says.
+async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
+    let body = fetch_served(&inv.origin).await.map_err(|why| ApiError {
+        status: StatusCode::BAD_GATEWAY,
+        code: "not_reachable",
+        message: format!(
+            "Their relay could not be reached ({why}). Check the invite text and try again."
+        ),
+    })?;
     relaycard::verify_card(
         &body,
         &Expect {
@@ -653,17 +674,10 @@ async fn deliver(
         Ok((200, _)) => (true, String::new()),
         Ok((s, v)) => (
             false,
-            format!(
-                "their relay refused it ({s} {})",
-                v["error"].as_str().or(v["code"].as_str()).unwrap_or("")
-            )
-            .trim_end()
-            .trim_end_matches('(')
-            .to_string(),
+            format!("their relay refused it ({s} {})", peer_code(v)),
         ),
         Err(e) => (false, e.clone()),
     };
-    let why = why.replace(" ()", "");
     if ok {
         let _ = c.execute(
             "UPDATE partners SET last_ok_at=?2, last_fail=NULL WHERE id=?1",
@@ -688,12 +702,61 @@ async fn deliver(
 
 // ------------------------------------------------------------------ public routes (/fed/v1/*)
 
-pub fn router() -> Router<AppState> {
+/// Only a short protocol code of the other relay is kept, never its free text (a rogue partner could write anything).
+fn peer_code(v: &Value) -> &str {
+    let c = v["error"].as_str().or(v["code"].as_str()).unwrap_or("");
+    if !c.is_empty() && c.len() <= 40 && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        c
+    } else {
+        "refused"
+    }
+}
+
+/// All `/fed/v1/*` calls of all senders together, per minute (a cheap cap before any database work).
+pub const FED_CALLS_PER_MINUTE: u32 = 120;
+
+/// Per relay (keyed by its public address, so two test relays in one process do not share it).
+fn fed_admit(relay: &str) -> bool {
+    static WINDOWS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (i64, u32)>>,
+    > = std::sync::OnceLock::new();
+    let mut m = WINDOWS.get_or_init(Default::default).lock().unwrap();
+    let minute = now() / 60;
+    let w = m.entry(relay.to_string()).or_insert((minute, 0));
+    if w.0 != minute {
+        *w = (minute, 0);
+    }
+    w.1 += 1;
+    w.1 <= FED_CALLS_PER_MINUTE
+}
+
+/// In front of every `/fed/v1/*` route, before the body is read and before the method is checked: closed (no
+/// open invite, no partner) answers exactly like a route that does not exist; then the rate cap.
+async fn fed_gate(
+    State(app): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let open = {
+        let c = app.db.lock().unwrap();
+        sweep(&c).is_ok() && fed_open(&c).unwrap_or(false)
+    };
+    if !open {
+        return crate::api::not_found_page(req.uri().clone()).await;
+    }
+    if !fed_admit(&app.cfg.public_url) {
+        return rate_limited().into_response();
+    }
+    next.run(req).await
+}
+
+pub fn router(app: AppState) -> Router<AppState> {
     Router::new()
         .route("/fed/v1/hello", post(hello))
         .route("/fed/v1/accept", post(accept))
         .route("/fed/v1/state", post(state_note))
         .layer(DefaultBodyLimit::max(MAX_FED_BODY))
+        .layer(axum::middleware::from_fn_with_state(app, fed_gate))
 }
 
 fn refuse(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiError {
@@ -702,10 +765,6 @@ fn refuse(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiEr
         code,
         message: m.into(),
     }
-}
-
-fn closed() -> ApiError {
-    refuse(StatusCode::NOT_FOUND, "not_found", "Not found.")
 }
 
 fn field<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
@@ -763,64 +822,90 @@ fn b64_field(m: &Map<String, Value>, k: &str) -> Res<Vec<u8>> {
 /// code hash, expires, used, taken back, tries, label
 type InviteRow = (String, i64, Option<i64>, Option<i64>, i64, Option<String>);
 
-/// `POST /fed/v1/hello` `{"invite_id","secret","card","card_sig","hello","sig"}`: relay B answers our invite.
-async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
-    let c = app.db.lock().unwrap();
-    sweep(&c)?;
-    if !fed_open(&c)? {
-        return Err(closed());
-    }
+fn gone() -> ApiError {
+    refuse(
+        StatusCode::UNAUTHORIZED,
+        "invite_gone",
+        "This invite is not valid any more (used, taken back, run out or tried too often). Ask for a new one.",
+    )
+}
+
+/// A refusal of a hello for an open invite: it costs the invite one of its five tries.
+fn count_try(
+    c: &Connection,
+    invite_id: &str,
+    code: &'static str,
+    status: StatusCode,
+    msg: &str,
+    why: &str,
+) -> ApiError {
+    let _ = c.execute(
+        "UPDATE partner_invites SET tries=tries+1 WHERE id=?1",
+        [invite_id],
+    );
+    log(
+        c,
+        None,
+        "in",
+        "hello",
+        "refused",
+        &format!("invite {invite_id}: {why}"),
+    );
+    refuse(status, code, msg)
+}
+
+/// A hello that passed every check that needs no network.
+struct HelloOk {
+    invite_id: String,
+    label: Option<String>,
+    card: Card,
+    served: String,
+    hello_bytes: Vec<u8>,
+    our_card_sha: String,
+}
+
+enum HelloStep {
+    /// The same hello again after it was stored (its answer was lost): answer as before.
+    Again,
+    Check(Box<HelloOk>),
+}
+
+fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
     let m = outer(
-        &body,
+        body,
         &["invite_id", "secret", "card", "card_sig", "hello", "sig"],
     )?;
-    let invite_id = field(&m, "invite_id");
+    let invite_id = field(&m, "invite_id").to_string();
     let inv: Option<InviteRow> = c
         .query_row(
             "SELECT code_hash, expires_at, used_at, cancelled_at, tries, label FROM partner_invites WHERE id=?1",
-            [invite_id],
+            [&invite_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .optional()?;
-    let gone = || {
-        refuse(
-            StatusCode::UNAUTHORIZED,
-            "invite_gone",
-            "This invite is not valid any more (used, taken back, run out or tried too often). Ask for a new one.",
-        )
-    };
+    // An unknown invite is not logged: anyone can send one (no log rows for strangers).
     let Some((hash, expires, used, cancelled, tries, label)) = inv else {
-        log(&c, None, "in", "hello", "refused", "unknown invite");
         return Err(gone());
     };
+    let secret_ok = ct_eq(&token_hash(field(&m, "secret")), &hash);
+    if used.is_some() && secret_ok {
+        let again = msgsig::b64url_decode_strict(field(&m, "hello")).map(|hb| sha_b64(&hb));
+        let same: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM partners WHERE invite_id=?1 AND conn_id=?2 AND state!='removed')",
+            params![invite_id, again.unwrap_or_default()],
+            |r| r.get(0),
+        )?;
+        if same {
+            return Ok(HelloStep::Again);
+        }
+    }
     if used.is_some() || cancelled.is_some() || expires <= now() || tries >= INVITE_TRIES {
-        log(
-            &c,
-            None,
-            "in",
-            "hello",
-            "refused",
-            &format!("invite {invite_id} not valid"),
-        );
         return Err(gone());
     }
     // From here every refusal costs the invite one of its five tries.
-    let fail = |code: &'static str, status: StatusCode, msg: &str, why: &str| {
-        let _ = c.execute(
-            "UPDATE partner_invites SET tries=tries+1 WHERE id=?1",
-            [invite_id],
-        );
-        log(
-            &c,
-            None,
-            "in",
-            "hello",
-            "refused",
-            &format!("invite {invite_id}: {why}"),
-        );
-        refuse(status, code, msg)
-    };
-    if !ct_eq(&token_hash(field(&m, "secret")), &hash) {
+    let fail =
+        |code, status, msg: &str, why: &str| count_try(c, &invite_id, code, status, msg, why);
+    if !secret_ok {
         return Err(fail(
             "bad_code",
             StatusCode::UNAUTHORIZED,
@@ -828,8 +913,7 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
             "wrong secret",
         ));
     }
-    let card_json = json!({"card": field(&m, "card"), "card_sig": field(&m, "card_sig")});
-    let served = json!({"card": card_json["card"], "sig": card_json["card_sig"]}).to_string();
+    let served = json!({"card": field(&m, "card"), "sig": field(&m, "card_sig")}).to_string();
     let card = match relaycard::verify_card(
         served.as_bytes(),
         &Expect {
@@ -847,7 +931,7 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
             ))
         }
     };
-    let me = me(&app, &c)?;
+    let me = me(app, c)?;
     if card.relay_id == me.relay_id || card.sign_key == me.sign_public {
         return Err(fail(
             "own_relay",
@@ -856,7 +940,7 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
             "own relay",
         ));
     }
-    if let Some(at) = blocked_at(&c, &card.sign_key)? {
+    if let Some(at) = blocked_at(c, &card.sign_key)? {
         return Err(fail(
             "blocked",
             StatusCode::FORBIDDEN,
@@ -864,44 +948,42 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
             "blocked key",
         ));
     }
-    let hello_bytes = b64_field(&m, "hello")?;
-    let sig = b64_field(&m, "sig")?;
-    let h = match read_statement(
+    let bad_hello = |why: &str| {
+        fail(
+            "bad_hello",
+            StatusCode::UNAUTHORIZED,
+            "The hello was refused.",
+            why,
+        )
+    };
+    let (Some(hello_bytes), Some(sig)) = (
+        msgsig::b64url_decode_strict(field(&m, "hello")),
+        msgsig::b64url_decode_strict(field(&m, "sig")),
+    ) else {
+        return Err(bad_hello("hello not base64url"));
+    };
+    let h = read_statement(
         &hello_bytes,
         &sig,
         &card.sign_key,
         "relay-hello",
         "relay-hello",
         &HELLO_FIELDS,
-    ) {
-        Ok(h) => h,
-        Err(e) => {
-            return Err(fail(
-                "bad_hello",
-                StatusCode::UNAUTHORIZED,
-                "The hello was refused.",
-                &format!("hello {}", e.code()),
-            ))
-        }
-    };
+    )
+    .map_err(|e| bad_hello(&format!("hello {}", e.code())))?;
     if field(&h, "invite_id") != invite_id
         || field(&h, "a_relay_id") != me.relay_id
         || field(&h, "a_sign_key") != b64(&me.sign_public)
         || field(&h, "b_card_sha256") != sha_b64(&card.bytes)
         || msgsig::b64url_decode_strict(field(&h, "nonce")).is_none_or(|n| n.len() != 16)
     {
-        return Err(fail(
-            "bad_hello",
-            StatusCode::UNAUTHORIZED,
-            "The hello does not name this invite, this relay and your card.",
-            "hello fields",
-        ));
+        return Err(bad_hello("hello fields"));
     }
     if !clock_ok(h["created_ms"].as_i64().unwrap_or(0)) {
         let _ = fail("clock", StatusCode::UNAUTHORIZED, "", "clock");
         return Err(clock_refusal());
     }
-    if live_by_relay(&c, &app.key, &card.relay_id)?.is_some() {
+    if live_by_relay(c, &app.key, &card.relay_id)?.is_some() || live_by_key(c, &card.sign_key)? {
         return Err(fail(
             "already_partner",
             StatusCode::CONFLICT,
@@ -909,13 +991,79 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
             "already a partner",
         ));
     }
-    // One transaction: the invite is used and the partner waits.
+    Ok(HelloStep::Check(Box::new(HelloOk {
+        invite_id,
+        label,
+        card,
+        served,
+        hello_bytes,
+        our_card_sha: sha_b64(&me.card_bytes),
+    })))
+}
+
+/// `POST /fed/v1/hello` `{"invite_id","secret","card","card_sig","hello","sig"}`: relay B answers our invite.
+/// Its card must also be served at its own address with the same key and relay id, so nobody can show another
+/// company's name, address or relay id under their own key.
+async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
+    let ok = || Json(json!({"ok": true, "state": "waiting"}));
+    let h = {
+        let c = app.db.lock().unwrap();
+        match hello_check(&app, &c, &body)? {
+            HelloStep::Again => return Ok(ok()),
+            HelloStep::Check(h) => h,
+        }
+    };
+    let served_there = fetch_served(&h.card.origin).await.and_then(|b| {
+        relaycard::verify_card(
+            &b,
+            &Expect {
+                origin: Some(&h.card.origin),
+                allow_loopback_http: test_loopback(),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.code().to_string())
+    });
+    let c = app.db.lock().unwrap();
+    match served_there {
+        Ok(there) if there.sign_key == h.card.sign_key && there.relay_id == h.card.relay_id => {}
+        Ok(_) => {
+            return Err(count_try(
+                &c,
+                &h.invite_id,
+                "bad_card",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The card at your relay's address has another code or relay id.",
+                "card at their address differs",
+            ))
+        }
+        Err(e) => {
+            return Err(count_try(
+                &c,
+                &h.invite_id,
+                "bad_card",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Your relay's card could not be fetched from its own address.",
+                &format!("card at their address: {e}"),
+            ))
+        }
+    }
+    // Again under the lock: the invite still open, no partner with this relay or key meanwhile.
+    if live_by_relay(&c, &app.key, &h.card.relay_id)?.is_some()
+        || live_by_key(&c, &h.card.sign_key)?
+    {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "already_partner",
+            "Your relay is already a partner of this relay (or waiting).",
+        ));
+    }
     let id = rand_id("pt_", 10);
-    let conn_id = sha_b64(&hello_bytes);
     let tx = c.unchecked_transaction()?;
     let n = tx.execute(
-        "UPDATE partner_invites SET used_at=?2 WHERE id=?1 AND used_at IS NULL",
-        params![invite_id, now()],
+        "UPDATE partner_invites SET used_at=?2 WHERE id=?1 AND used_at IS NULL AND cancelled_at IS NULL
+            AND expires_at > ?2 AND tries < ?3",
+        params![h.invite_id, now(), INVITE_TRIES],
     )?;
     if n != 1 {
         return Err(gone());
@@ -925,14 +1073,14 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
             state, label, created_at) VALUES(?1,?2,?3,?4,?5,'inviter',?6,?7,?8,'waiting',?9,?10)",
         params![
             id,
-            conn_id,
-            card.relay_id,
-            card.sign_key.to_vec(),
-            crypto::seal(&app.key, &card_aad(&id), served.as_bytes()),
-            invite_id,
-            sha_b64(&me.card_bytes),
-            sha_b64(&card.bytes),
-            label,
+            sha_b64(&h.hello_bytes),
+            h.card.relay_id,
+            h.card.sign_key.to_vec(),
+            crypto::seal(&app.key, &card_aad(&id), h.served.as_bytes()),
+            h.invite_id,
+            h.our_card_sha,
+            sha_b64(&h.card.bytes),
+            h.label,
             now()
         ],
     )?;
@@ -942,10 +1090,10 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
         "in",
         "hello",
         "ok",
-        &format!("invite {invite_id}"),
+        &format!("invite {}", h.invite_id),
     );
     tx.commit()?;
-    Ok(Json(json!({"ok": true, "state": "waiting"})))
+    Ok(ok())
 }
 
 /// The common checks of a statement from a partner (accept, state): body, the live partner it names, block list,
@@ -970,21 +1118,32 @@ fn partner_statement(
                 .map(str::to_string)
         })
         .unwrap_or_default();
-    let Some(row) = live_by_relay(c, &app.key, &claimed)? else {
-        log(c, None, "in", typ, "refused", "unknown partner");
-        return Err(refuse(
+    // Unknown sender, blocked key, unreadable stored card or wrong signature: one and the same answer, so a
+    // stranger cannot learn who our partners are or whom we blocked. Only known partners get a log line.
+    let unknown = || {
+        refuse(
             StatusCode::UNAUTHORIZED,
-            "unknown_partner",
-            "Not a partner of this relay.",
-        ));
+            "unknown_key",
+            "The signature does not match a partner of this relay.",
+        )
     };
+    let Some(row) = live_by_relay(c, &app.key, &claimed)? else {
+        return Err(unknown());
+    };
+    if row.card.is_none() {
+        log(
+            c,
+            Some(&row.id),
+            "in",
+            typ,
+            "refused",
+            "their stored card cannot be read",
+        );
+        return Err(unknown());
+    }
     if blocked_at(c, &row.sign_key)?.is_some() {
         log(c, Some(&row.id), "in", typ, "refused", "blocked key");
-        return Err(refuse(
-            StatusCode::FORBIDDEN,
-            "blocked",
-            "This relay's code is blocked here.",
-        ));
+        return Err(unknown());
     }
     let s = match read_statement(&bytes, &sig, &row.sign_key, typ, typ, fields) {
         Ok(s) => s,
@@ -995,11 +1154,7 @@ fn partner_statement(
                 e.code().to_string()
             };
             log(c, Some(&row.id), "in", typ, "refused", &why);
-            return Err(refuse(
-                StatusCode::UNAUTHORIZED,
-                "unknown_key",
-                "The signature does not match the code this relay knows.",
-            ));
+            return Err(unknown());
         }
     };
     let own = own_relay_id(c)?;
@@ -1028,10 +1183,6 @@ fn partner_statement(
 /// `POST /fed/v1/accept` `{"accept","sig"}`: the other admin confirmed the codes.
 async fn accept(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
-    sweep(&c)?;
-    if !fed_open(&c)? {
-        return Err(closed());
-    }
     let (row, s) = partner_statement(&app, &c, &body, "accept", "relay-accept", &ACCEPT_FIELDS)?;
     let (a, b) = if row.role == "inviter" {
         (&row.our_card_sha, &row.their_card_sha)
@@ -1076,10 +1227,6 @@ async fn accept(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
 /// `POST /fed/v1/state` `{"note","sig"}`: the other side paused, resumed or removed us.
 async fn state_note(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
-    sweep(&c)?;
-    if !fed_open(&c)? {
-        return Err(closed());
-    }
     let (row, s) = partner_statement(&app, &c, &body, "note", "relay-state", &STATE_FIELDS)?;
     let created = s["created_ms"].as_i64().unwrap_or(0);
     let st = field(&s, "state");
@@ -1202,21 +1349,16 @@ async fn admin_list(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value
     let code = our_code(&app, &c);
     let rows: Vec<Row> = c
         .prepare(&format!(
-            "SELECT {COLS} FROM partners WHERE state!='removed' OR end_why IN ('blocked','removed_by_them','not_accepted','expired')
-             ORDER BY created_at DESC LIMIT 500"
+            "SELECT {COLS} FROM partners WHERE state!='removed' OR end_why='blocked' OR ended_at > ?1
+             ORDER BY created_at DESC, rowid DESC LIMIT 500"
         ))?
-        .query_map([], row(&app.key))?
+        .query_map([now() - 7 * 86400], row(&app.key))?
         .collect::<Result<_, _>>()?;
-    // A removed partner shows only until a newer row for the same relay exists, and for 7 days.
+    // A removed partner shows for 7 days (a blocked one always), one line per relay: the newest.
     let mut seen = std::collections::HashSet::new();
     let items: Vec<Value> = rows
         .iter()
         .filter(|r| seen.insert(r.relay_id.clone()))
-        .filter(|r| {
-            r.state != "removed"
-                || r.end_why.as_deref() == Some("blocked")
-                || r.ended_at.is_some_and(|t| t > now() - 7 * 86400)
-        })
         .map(|r| row_json(r, &code))
         .collect();
     let invites: Vec<Value> = c
@@ -1366,6 +1508,13 @@ async fn admin_accept_invite(
         if card.sign_key == me.sign_public {
             return Err(invalid("This invite is from your own relay."));
         }
+        if live_by_relay(&c, &app.key, &card.relay_id)?.is_some()
+            || live_by_key(&c, &card.sign_key)?
+        {
+            return Err(conflict(
+                "You are already connected to this relay, or waiting for it.",
+            ));
+        }
         let mut nonce = [0u8; 16];
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce);
         let hv = json!({"v": 1, "type": "relay-hello", "invite_id": inv.invite_id, "a_relay_id": card.relay_id,
@@ -1410,12 +1559,12 @@ async fn admin_accept_invite(
         other => {
             c.execute("DELETE FROM partners WHERE id=?1", [&id])?;
             let (status, code, msg) = match &other {
-                Ok((_, v)) => {
-                    let code = v["error"]
-                        .as_str()
-                        .or(v["code"].as_str())
-                        .unwrap_or("refused")
-                        .to_string();
+                Ok((s, v)) => {
+                    let code = if *s == 404 {
+                        "not_found".to_string()
+                    } else {
+                        peer_code(v).to_string()
+                    };
                     let msg = match code.as_str() {
                         "invite_gone" | "not_found" => "This invite is not valid any more (used, taken back or run out). Ask their admin for a new one.".to_string(),
                         "bad_code" => "Their relay says the invite text is wrong. Copy it again from their admin.".to_string(),
@@ -1513,9 +1662,9 @@ async fn admin_log_csv(State(app): State<AppState>, h: HeaderMap) -> Res<impl In
     ))
 }
 
-fn state_body(me: &Me, r: &Row, st: &str) -> Value {
+fn state_body(me: &Me, r: &Row, st: &str, created_ms: i64) -> Value {
     let v = json!({"v": 1, "type": "relay-state", "conn_id": r.conn_id, "from_relay": me.relay_id,
-        "to_relay": r.relay_id, "state": st, "created_ms": now_ms()});
+        "to_relay": r.relay_id, "state": st, "created_ms": created_ms});
     let b = compact(&STATE_FIELDS, &v);
     json!({"note": b64(&b), "sig": sign(me, "relay-state", &b)})
 }
@@ -1534,18 +1683,20 @@ fn accept_body(me: &Me, r: &Row) -> Value {
 }
 
 /// `POST /admin/api/partners/:id/<confirm|pause|resume|remove|block>`. The change on our side is made first and at
-/// once; then the other relay is told. `told: false` = it could not be told now (the change stays).
+/// once, also when this relay's own keys are lost (then the other relay cannot be told: `told: false`); then the
+/// other relay is told.
 async fn admin_action(
     State(app): State<AppState>,
     h: HeaderMap,
     Path((id, action)): Path<(String, String)>,
 ) -> Res<Json<Value>> {
     crate::auth::admin(&app, &h)?;
-    let (origin, path, body, typ) = {
+    let note = {
         let c = app.db.lock().unwrap();
         sweep(&c)?;
         let r = get_row(&c, &app.key, &id)?.ok_or_else(|| not_found("No such partner."))?;
-        let me = me(&app, &c)?;
+        // Our keys are needed only to tell them; a local Remove, Block or Pause never waits for them.
+        let me = me(&app, &c);
         let origin = r
             .card
             .as_ref()
@@ -1553,12 +1704,30 @@ async fn admin_action(
             .unwrap_or_default();
         let t = now();
         let live = r.state != "removed";
-        let (path, body, typ) = match action.as_str() {
+        // A state note's time only moves forward, also for two clicks in one millisecond.
+        let next_ms = |c: &Connection| -> rusqlite::Result<i64> {
+            let ms = now_ms().max(r.us_note_ms + 1);
+            c.execute(
+                "UPDATE partners SET us_note_ms=?2 WHERE id=?1",
+                params![id, ms],
+            )?;
+            Ok(ms)
+        };
+        let what: Option<(&str, &str)> = match action.as_str() {
             "confirm" => {
                 if !live {
                     return Err(conflict(
                         "This partner was removed. Connect again with a new invite.",
                     ));
+                }
+                if r.card.is_none() || blocked_at(&c, &r.sign_key)?.is_some() {
+                    return Err(conflict(
+                        "This partner cannot be confirmed: its code is blocked or its stored card cannot be read. Remove it.",
+                    ));
+                }
+                if let Err(e) = &me {
+                    // Without our keys they would never get our accept: do not mark anything.
+                    return Err(conflict(e.message.clone()));
                 }
                 let active = r.theirs_ok;
                 c.execute(
@@ -1566,7 +1735,7 @@ async fn admin_action(
                     params![id, if active || r.state == "active" { "active" } else { "waiting" }, active.then_some(t)],
                 )?;
                 log(&c, Some(&id), "admin", "confirm", "ok", "codes match");
-                ("/fed/v1/accept", accept_body(&me, &r), "accept")
+                Some(("/fed/v1/accept", "accept"))
             }
             "pause" | "resume" => {
                 if r.state != "active" {
@@ -1580,11 +1749,7 @@ async fn admin_action(
                     params![id, p as i64],
                 )?;
                 log(&c, Some(&id), "admin", &action, "ok", "");
-                (
-                    "/fed/v1/state",
-                    state_body(&me, &r, if p { "paused" } else { "resumed" }),
-                    if p { "paused" } else { "resumed" },
-                )
+                Some(("/fed/v1/state", if p { "paused" } else { "resumed" }))
             }
             "remove" => {
                 if !live {
@@ -1595,7 +1760,7 @@ async fn admin_action(
                     params![id, t],
                 )?;
                 log(&c, Some(&id), "admin", "remove", "ok", "");
-                ("/fed/v1/state", state_body(&me, &r, "removed"), "removed")
+                Some(("/fed/v1/state", "removed"))
             }
             "block" => {
                 let name = r.card.as_ref().map(|c| c.name.clone());
@@ -1604,24 +1769,42 @@ async fn admin_action(
                      ON CONFLICT(key) DO NOTHING",
                     params![key_hash(&r.sign_key), r.relay_id, msgsig::fingerprint(&r.sign_key), name, t],
                 )?;
+                // Every partner row with this key ends, not only this one.
                 c.execute(
-                    "UPDATE partners SET state='removed', ended_at=COALESCE(ended_at, ?2), end_why='blocked' WHERE id=?1",
-                    params![id, t],
+                    "UPDATE partners SET state='removed', ended_at=?2, end_why='blocked'
+                     WHERE (id=?1 OR sign_key=?3) AND (state!='removed' OR id=?1)",
+                    params![id, t, r.sign_key.to_vec()],
                 )?;
                 log(&c, Some(&id), "admin", "block", "ok", "");
-                if !live {
-                    let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
-                    let mut v = row_json(&r, &our_code(&app, &c));
-                    v["told"] = false.into();
-                    return Ok(Json(v));
-                }
-                ("/fed/v1/state", state_body(&me, &r, "removed"), "removed")
+                live.then_some(("/fed/v1/state", "removed"))
             }
             _ => return Err(not_found("Unknown action.")),
         };
-        (origin, path, body, typ)
+        match (what, me) {
+            (None, _) => None,
+            (Some((path, typ)), Ok(me)) => {
+                let body = if path == "/fed/v1/accept" {
+                    accept_body(&me, &r)
+                } else {
+                    state_body(&me, &r, typ, next_ms(&c)?)
+                };
+                Some((origin, path, body, typ))
+            }
+            (Some((_, typ)), Err(e)) => {
+                let why = format!("this relay cannot sign: {}", e.message);
+                c.execute(
+                    "UPDATE partners SET last_fail=?2 WHERE id=?1",
+                    params![id, why],
+                )?;
+                log(&c, Some(&id), "out", typ, "failed", &why);
+                None
+            }
+        }
     };
-    let told = deliver(&app, &id, &origin, path, body, typ).await;
+    let told = match note {
+        Some((origin, path, body, typ)) => deliver(&app, &id, &origin, path, body, typ).await,
+        None => false,
+    };
     let c = app.db.lock().unwrap();
     let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
     let mut v = row_json(&r, &our_code(&app, &c));

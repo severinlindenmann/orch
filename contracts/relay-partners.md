@@ -159,14 +159,19 @@ bytes: new on every connect, so nothing of an earlier connection applies to a ne
    in constant time (`401 bad_code`); B's card (section 4, `422 bad_card`); B is not A itself; B's signing key is
    not blocked (`403 blocked`, with the date); the hello verifies with the key in B's card (`401 bad_hello`) and
    names this invite, A's relay id, A's signing key and the hash of B's card; `created_ms` within 5 minutes of A's
-   clock (`401 clock`); no partner that is not removed has B's relay id (`409 already_partner`). Every refusal
-   after the first check counts as a try. In **one transaction** A marks the invite used and stores B as
-   `waiting`. If the hello fails, B drops its waiting row.
+   clock (`401 clock`); no partner that is not removed has B's relay id or B's signing key
+   (`409 already_partner`). Then A fetches B's card from the **origin in B's card** (same rules as step 1) and
+   requires the same signing key and relay id there (`422 bad_card`), so nobody can show another company's name,
+   address or relay id under their own key. Every refusal after the first check counts as a try. In **one
+   transaction** A checks the invite is still open, marks it used and stores B as `waiting`. If the hello fails,
+   B drops its waiting row. The very same hello again (same invite, same bytes) after it was stored answers `200`
+   again and changes nothing, so a lost answer can be retried.
 4. Both admins see "Compare the code": their code next to ours. They read them to each other on a call.
 5. Each admin presses **The codes match** (`POST /admin/api/partners/<id>/confirm`). Their relay marks its own
-   yes and posts the accept to `/fed/v1/accept` on the other relay. The receiver checks the partner it names
-   (`401 unknown_partner`), the block list, the signature with the **pinned** key (`401 unknown_key`), that it is
-   addressed to it and to this connection (`401 wrong_connection`), its time (`clock`), and that it names the same
+   yes and posts the accept to `/fed/v1/accept` on the other relay. The receiver checks the partner it names, the
+   block list, that the stored card still reads, and the signature with the **pinned** key; every one of these
+   refusals is the same `401 unknown_key`, so a stranger cannot learn who our partners are or whom we blocked.
+   Then that it is addressed to it and to this connection (`401 wrong_connection`), its time (`clock`), and that it names the same
    invite and both card hashes. A partner is **`active` only when both admins confirmed**; the order does not
    matter. Pressing again resends the accept and changes nothing else.
 6. A partner still `waiting` after 24 hours is dropped (`removed`, why `expired`).
@@ -184,7 +189,10 @@ partner. A proxy that fakes a `200` cannot make anyone connected.
 | `block` | the signing key goes on the block list; `removed` (`blocked`) | `removed` |
 
 The change on our side is made first and stays, whether the note arrives or not (`told: false`, the failure in
-`last_fail` and the log). A state note is checked like an accept and must be **newer** than the last note from that
+`last_fail` and the log). Remove, Block and Pause also work when this relay's own keys are lost (then nothing can
+be told); The codes match needs them. Block ends **every** partner row with that signing key. The times of our
+notes only rise (`max(now, last + 1)`), so two clicks in one millisecond still arrive in order. Of the other
+relay's answer only a short code (`a-z` and `_`, at most 40) is kept, never its free text. A state note is checked like an accept and must be **newer** than the last note from that
 partner (`409 stale` otherwise), so a replayed or reordered note changes nothing.
 
 The block list keeps the key's hash for good: Remove, a new invite, either side inviting the other, or accepting
@@ -193,12 +201,15 @@ compared again on a call.
 
 ### 6.3 When the routes answer
 
-With no open invite and no partner that is not removed, every `/fed/v1/*` route answers `404`. Bodies are at most
-16 KB. Error bodies are `{"error": <code>, "message"}`.
+With no open invite and no partner that is not removed, every `/fed/v1/*` route answers exactly like a route that
+does not exist (`404`), whatever the method or body size: the check runs before anything else. Open routes take at
+most 120 calls a minute in all (`429` beyond), bodies of at most 16 KB, and error bodies `{"error": <code>,
+"message"}`. Refusals of strangers (an unknown invite id, an unknown partner) leave no log line.
 
 ## 7. What the admin sees
 
-`GET /admin/api/partners`: `items` (partners not removed, plus removed ones for 7 days and blocked ones), open
+`GET /admin/api/partners`: `items` (partners not removed, plus removed ones for 7 days and blocked ones; one line
+per relay, the newest), open
 `invites`, `blocked` keys, `our_code`. Each partner: `id`, `name`, `origin`, `relay_id` (from their card;
 untrusted text, always shown next to their code), `label`, `their_code`, `our_code`, `state`
 (`waiting`/`active`/`removed`), `shown`, `ours_ok`, `theirs_ok`, `paused_us`, `paused_them`, times, `end_why`,
@@ -221,4 +232,5 @@ untrusted text, always shown next to their code), `label`, `their_code`, `our_co
 Tables (additive): `partners` (their card sealed with the master key, AAD `partners|<id>`, read again with
 section 4 on every load), `partner_invites` (hash only), `blocked_keys` (never deleted), `fed_log`. The log
 holds time, partner, direction (`admin`, `in`, `out`, `local`), what, result and why; never a secret, never
-content. `GET /admin/api/partners/log.csv` exports it; a cell starting with `= + - @`, tab or CR gets a leading `'`.
+content; lines older than 90 days are dropped. A partner row's signing key is unique among partners that are not
+removed. `GET /admin/api/partners/log.csv` exports it; a cell starting with `= + - @`, tab or CR gets a leading `'`.

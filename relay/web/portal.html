@@ -640,7 +640,7 @@ function partnerSheet(p,after){let d;const refresh=async()=>{await orch.close(d)
  const name=p.name||hostOf(p.origin)||'Partner',acts=[];
  if(p.shown==='needs_you')acts.push(button('The codes match',async()=>{const r=await api('/partners/'+enc(p.id)+'/confirm','POST');toast(r.told===false?'Confirmed here. Their relay could not be told now: open it later and press Send again.':r.shown==='connected'?name+' is now a partner.':'Confirmed. Waiting for their admin to confirm too.',r.told===false?'error':'ok');await refresh()},'primary','Confirming…'),
   button('A group differs: refuse',async()=>{if(!await confirmDialog('Refuse '+name+'?','One different group means someone may be in between. Nothing was shared. To connect, they need a new invite.','Refuse'))return;await partnerAct(p,'remove','Refused.');await refresh()},'ghost danger'));
- if(p.shown==='waiting_them'&&p.last_fail)acts.push(button('Send again',async()=>{await partnerAct(p,'confirm','Sent again.');await refresh()},'outline','Sending…'));
+ if(p.ours_ok&&p.state!=='removed'&&p.last_fail)acts.push(button('Send again',async()=>{await partnerAct(p,'confirm','Sent again.');await refresh()},'outline','Sending…'));
  if(p.state==='active')acts.push(p.paused_us?button('Resume',async()=>{await partnerAct(p,'resume','Resumed.');await refresh()},'primary','Resuming…'):button('Pause',async()=>{await partnerAct(p,'pause','Paused. Nothing passes until you resume.');await refresh()},'outline','Pausing…'));
  const live=p.state!=='removed';
  d=sheet(name,el('div',{class:'row'},partnerChip(p)),sub([hostOf(p.origin),p.label?'Your name for them: '+p.label:null,p.accepted_at?'Partner since '+time(p.accepted_at):p.ended_at?'Ended '+time(p.ended_at):'Since '+time(p.created_at)].filter(Boolean).join(' · ')),

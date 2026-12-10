@@ -33,7 +33,7 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/", get(root_page))
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
-        .merge(crate::partners::router())
+        .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
         .route("/v1/whoami", get(whoami))
         .route("/v1/me", axum::routing::patch(patch_me))
@@ -343,7 +343,7 @@ async fn root_page() -> Response {
 }
 
 /// Unknown paths: the API answers JSON, everything else a friendly dark page.
-async fn not_found_page(uri: axum::http::Uri) -> Response {
+pub(crate) async fn not_found_page(uri: axum::http::Uri) -> Response {
     if uri.path().starts_with("/v1/") {
         return not_found("No such route.").into_response();
     }

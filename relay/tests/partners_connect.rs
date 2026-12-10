@@ -425,8 +425,8 @@ async fn a_hello_signed_by_another_key_or_off_clock_is_refused_and_counted() {
     // the right hello still works, once
     let good = hello_body(&b_card, &p, &a, &b.signer(), now_ms());
     assert_eq!(a.fed("/fed/v1/hello", &good).await.0, 200);
-    let (s, v) = a.fed("/fed/v1/hello", &good).await;
-    assert_eq!((s, v["error"].as_str()), (401, Some("invite_gone")), "{v}");
+    // the same hello again (its answer was lost) is answered the same, and stores nothing new
+    assert_eq!(a.fed("/fed/v1/hello", &good).await.0, 200);
     assert_eq!(a.list().await.len(), 1);
 }
 
@@ -632,7 +632,7 @@ async fn state_notes_are_signed_addressed_fresh_and_only_move_forward() {
     // a relay that is not B's partner (C), or C signing as A: refused
     assert_eq!(
         note(&c, &b, &conn, "removed", t + 3).await.1["error"],
-        "unknown_partner"
+        "unknown_key"
     );
     let v = json!({"v": 1, "type": "relay-state", "conn_id": conn, "from_relay": a.relay_id(),
         "to_relay": b.relay_id(), "state": "removed", "created_ms": t + 4});
@@ -792,5 +792,158 @@ async fn the_command_line_connects_two_relays_through_the_same_admin_api() {
     assert!(
         e.contains("not valid any more") || e.contains("blocked"),
         "{e}"
+    );
+}
+
+/// A card made by hand: `signer`'s keys (box key from `from`'s card), with another relay id and address.
+fn forged_card(from: &Relay, signer: &SigningKey, relay_id: &str, origin: &str) -> Value {
+    let served: Value =
+        serde_json::from_str(&from.app.relay_card.lock().unwrap().clone().unwrap()).unwrap();
+    let mut c: Value = serde_json::from_slice(
+        &URL_SAFE_NO_PAD
+            .decode(served["card"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    c["relay_id"] = json!(relay_id);
+    c["origin"] = json!(origin);
+    c["name"] = json!("Bigbank AG");
+    let fields = [
+        "v",
+        "type",
+        "relay_id",
+        "name",
+        "origin",
+        "sign_key",
+        "box_key",
+        "created_ms",
+        "seq",
+    ];
+    let bytes = partners::compact(&fields, &c);
+    let sig = signer.sign(&relaycard::signature_input("relay-card", &bytes));
+    json!({"card": URL_SAFE_NO_PAD.encode(&bytes), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())})
+}
+
+#[tokio::test]
+async fn a_hello_with_another_relays_address_or_relay_id_is_refused() {
+    // C holds the invite text and claims to be B (B's relay id and address) under C's own key.
+    let (a, b, c) = (relay().await, relay().await, relay().await);
+    let inv = a.invite("Bigbank").await;
+    let p = partners::parse_invite(inv["text"].as_str().unwrap()).unwrap();
+    let card = forged_card(&c, &c.signer(), &b.relay_id(), &b.base);
+    let (s, v) = a
+        .fed(
+            "/fed/v1/hello",
+            &hello_body(&card, &p, &a, &c.signer(), now_ms()),
+        )
+        .await;
+    assert_eq!((s, v["error"].as_str()), (422, Some("bad_card")), "{v}");
+    // only B's own card at B's own address passes; the refusal cost one try
+    assert!(a.list().await.is_empty());
+    let b_card: Value =
+        serde_json::from_str(&b.app.relay_card.lock().unwrap().clone().unwrap()).unwrap();
+    assert_eq!(
+        a.fed(
+            "/fed/v1/hello",
+            &hello_body(&b_card, &p, &a, &b.signer(), now_ms())
+        )
+        .await
+        .0,
+        200
+    );
+    let tries: i64 = a
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT tries FROM partner_invites", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tries, 1);
+}
+
+#[tokio::test]
+async fn closed_routes_look_like_no_route_whatever_the_method_or_size() {
+    let a = relay().await;
+    let missing = reqwest::get(format!("{}/fed/v1/nothing-here", a.base))
+        .await
+        .unwrap();
+    let (ms, mb) = (missing.status().as_u16(), missing.text().await.unwrap());
+    for (method, body) in [
+        ("GET", String::new()),
+        ("POST", "x".repeat(40_000)),
+        ("PUT", "{}".into()),
+    ] {
+        let r = reqwest::Client::new()
+            .request(
+                reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
+                format!("{}/fed/v1/hello", a.base),
+            )
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status().as_u16(), ms, "{method}");
+        assert_eq!(r.text().await.unwrap(), mb, "{method}");
+    }
+    // nothing was logged for strangers
+    let n: i64 = a
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM fed_log", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn remove_and_block_work_even_when_our_own_keys_are_lost() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    a.sql("DELETE FROM relay_keys");
+    let v = a.act(&ia, "pause").await;
+    assert_eq!(
+        (v["shown"].as_str(), v["told"].as_bool()),
+        (Some("paused_us"), Some(false))
+    );
+    assert!(
+        v["last_fail"].as_str().unwrap().contains("cannot sign"),
+        "{v}"
+    );
+    let v = a.act(&ia, "block").await;
+    assert_eq!(
+        (v["shown"].as_str(), v["told"].as_bool()),
+        (Some("blocked"), Some(false))
+    );
+    // confirming needs our keys: refused, nothing marked
+    let (c, d) = (relay().await, relay().await);
+    let (ic, _) = invite_and_accept(&c, &d).await;
+    c.sql("DELETE FROM relay_keys");
+    assert_eq!(
+        c.call("POST", &format!("/partners/{ic}/confirm"), None)
+            .await
+            .0,
+        409
+    );
+    assert_eq!(c.only().await["ours_ok"], false);
+}
+
+#[tokio::test]
+async fn pause_then_resume_in_the_same_millisecond_reaches_the_partner_in_order() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    for _ in 0..3 {
+        a.act(&ia, "pause").await;
+        a.act(&ia, "resume").await;
+    }
+    assert_eq!(b.only().await["shown"], "connected");
+    let (_, d) = a.call("GET", &format!("/partners/{ia}"), None).await;
+    assert!(
+        d["log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["result"] != "failed"),
+        "{d}"
     );
 }
