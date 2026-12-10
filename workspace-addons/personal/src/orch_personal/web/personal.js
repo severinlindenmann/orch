@@ -741,11 +741,17 @@
   }
   function openDelete(m) {
     $('delete-title').textContent = 'Delete this meeting from Personal?';
-    $('delete-more').textContent = 'Its transcript, summary and next steps leave Personal. Tickets already made stay. Your recorder on this computer still has it; delete it there too if you want it gone.';
+    $('delete-more').textContent = 'Its transcript, summary and next steps leave Personal. Your recorder on this computer still has it.';
     $('delete-what').textContent = m.title;
+    // one tick box, off by default, only when tickets hold the meeting; off = the tickets keep their copy
+    const on = (m.tickets_using || []).map(t => (m.keys || {})[t] || t);
+    $('delete-tickets').hidden = !on.length;
+    $('delete-from').checked = false;
+    $('delete-from-text').textContent = on.length ? 'Also take it off ' + on.length + (on.length === 1 ? ' ticket: ' : ' tickets: ') + on.join(', ') : '';
     $('delete-ok').onclick = async () => {
+      const fromTickets = !!on.length && $('delete-from').checked;
       $('delete-dialog').close();
-      try { await act('meet_delete', {id: m.id}); today = null; say('Deleted from Personal. Your recorder still has it.'); }
+      try { await act('meet_delete', {id: m.id, from_tickets: fromTickets}); today = null; say('Deleted from Personal. Your recorder still has it.'); }
       catch (e) { say(e.message); return; }
       if (location.hash === '#meetings') route(); else location.hash = '#meetings';  // one redraw, after it is gone
     };
@@ -784,12 +790,13 @@
     const box = el('section', 'banner ' + (s.status === 'stopped' ? 'error' : 'attn'));
     const title = s.status === 'stopped' ? 'The way in to ' + s.name + ' stopped working'
       : s.changed ? s.name + ' changed since you turned it on' : s.name + ' needs your permission';
-    const what = s.status === 'stopped'
-      ? (s.problem || 'Its self-check failed.') + ' What arrived before stays here; helpers cannot read new ' + INBOX[part].nouns + ' or draft until it works again.'
+    const stopped = s.status === 'stopped';
+    const what = stopped
+      ? (s.reason ? 'Its self-check failed with:' : (s.problem || 'Its self-check failed.') + ' What arrived before stays here; helpers cannot read new ' + INBOX[part].nouns + ' or draft until it works again.')
       : (s.problem || 'Allow access once on this computer, then try again.');
     const acts = el('div', 'row', button(s.changed ? 'Turn on again' : 'Try again', 'btn primary', () => wayAct(s.changed ? 'way_on' : 'way_check', s.way, s.name)));
     if (s.fix_ticket) acts.append(el('span', 'meta', 'A ticket to fix it: '), el('span', 'chip', keys[s.fix_ticket] || s.fix_ticket));
-    box.append(el('div', 'grow stack-sm', el('strong', null, title), el('p', null, what), acts));
+    box.append(el('div', 'grow stack-sm', el('strong', null, title), el('p', null, what), stopped && s.reason ? el('pre', 'code-block', s.reason) : null, acts));
     return box;
   }
   function inboxRow(part, r, cur, ready) {

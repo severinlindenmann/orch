@@ -18,10 +18,10 @@ def _lesson(extra="", at="2026-11-15T18:02:11Z", by="agent:claude", text="A less
     return f"---\nby: {by}\nat: {at}\n{extra}---\n{text}\n"
 
 
-def test_day_shows_the_local_day_and_falls_back_on_a_bad_date():
+def test_day_is_the_local_day_in_full_iso_and_falls_back_on_a_bad_date():
     iso = "2026-11-15T18:02:11Z"
     local = datetime(2026, 11, 15, 18, 2, 11, tzinfo=UTC).astimezone()
-    assert view._day(iso) == f"{local.day} {local.strftime('%b')}"
+    assert view._day(iso) == local.strftime("%Y-%m-%d")
     assert view._day("2026-11-15 nonsense") == "2026-11-15"
 
 
@@ -202,3 +202,64 @@ def test_a_person_name_with_a_space_can_edit(cli, ws):
     assert e["lesson"]["changed_by"] == "human:Severin Lindenmann"
     assert store.valid_actor("human:Severin Lindenmann")
     assert not store.valid_actor("human: x") and not store.valid_actor("human:a\tb")
+
+
+@pytest.fixture
+def zurich(monkeypatch):
+    import time
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("no time.tzset on this OS")
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_one_local_iso_day_in_the_list_and_on_the_page(cli, ws, zurich):
+    # saved 10 Dec 00:30 in Zurich (UTC+1) = 9 Dec 23:30 UTC: both must say 2026-12-10, not the UTC day
+    _write(ws, "l_aaaaaa.md", _lesson(at="2026-12-09T23:30:00Z", text="Late night lesson."))
+    _write(ws, "l_bbbbbb.md", _lesson(at="2025-01-01T10:00:00Z", text="Old and never reviewed."))
+    assert store.local_day("2026-12-09T23:30:00Z") == "2026-12-10"
+    assert store.local_day("2026-07-01T22:30:00Z") == "2026-07-02"  # summer time, UTC+2
+    code, out, _ = cli("list")
+    assert code == 0
+    assert "l_aaaaaa  2026-12-10  Late night lesson." in out
+    assert "2026-12-09" not in out
+    assert "l_bbbbbb  2025-01-01  Old and never reviewed.  [outdated: last reviewed 2025-01-01;" in out
+    items = {i["title"]: i for i in view.build(ws)["blocks"][0]["items"]}
+    assert items["Late night lesson."]["subtitle"] == "Added 2026-12-10 by Claude"
+    assert items["Old and never reviewed."]["subtitle"] == (
+        "Added 2025-01-01 by Claude · last reviewed 2025-01-01, check it still holds"
+    )
+
+
+def test_one_add_reads_the_lessons_once(cli, ws, monkeypatch):
+    for i in range(20):
+        _write(ws, f"l_{i:06d}.md", _lesson(at=f"2026-11-15T10:00:{i:02d}Z", text=f"Short {i}."))
+    parsed, listed, loads = [], [], []
+    real_parse, real_read, real_load = store._parse, store._read, store.load
+    monkeypatch.setattr(store, "_parse", lambda p: parsed.append(p.name) or real_parse(p))
+    monkeypatch.setattr(store, "_read", lambda r: listed.append(1) or real_read(r))
+    monkeypatch.setattr(store, "load", lambda r: loads.append(1) or real_load(r))
+    code, out, _ = cli("add", "A brand new lesson.", "--by", "agent:claude")
+    assert code == 0 and out.startswith("Saved."), out
+    assert len(listed) == 1  # the lessons were read once
+    assert loads == []  # and no second load() for the AGENTS text, the result or the Next line
+    assert len(parsed) == 20  # each existing file parsed once, the new one is not read back
+    # the same text again: still one read, and the answer says nothing changed
+    parsed.clear()
+    listed.clear()
+    code, out, _ = cli("add", "a brand new lesson.", "--by", "agent:claude")
+    assert code == 0 and out.startswith("Already saved"), out
+    assert len(listed) == 1 and len(parsed) == 21
+    assert real_load(ws)["lessons"][0]["text"] == "A brand new lesson."
+
+
+def test_add_gives_the_same_answer_as_a_fresh_load(cli, ws):
+    for i in range(3):
+        _write(ws, f"l_{i:06d}.md", _lesson(at=f"2026-11-15T10:00:{i:02d}Z", text=f"Short {i}."))
+    row, added, data = store.add_loaded(ws, "New one.", "agent:claude", None)
+    assert added and data == store.load(ws)
+    assert row == data["lessons"][0] and row["shown"] is True

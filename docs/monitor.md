@@ -104,6 +104,8 @@ are made writable first. This takes over the hand-made bridge `~/orch-dev/script
   20 seconds.
 - **Limits**: at most 3 actions an hour per rule, 10 stops an hour on the computer; a rule that hits its limit in two
   episodes in a row goes back to `trying` and says so on Home (self-brake).
+- **Suggestions** (the one-button cards) are dropped when their rule stops firing and after 24 hours; pressing one runs the same pause and limit checks as a rule's own action.
+- **Time budget**: all system tools (`ps`, `df`, `sysctl` ...) of one look share 20 seconds; a tool that does not answer is left out of that look and named by `orch monitor doctor`.
 - **`orch pause`** stops every stop and clean. It never lifts a hold (a full disk must still hold new starts).
 - **One action at a time** on the computer (a lock in the orch folder, across workspaces).
 - **Audit**: `.orch/addons/monitor/actions.jsonl`: the intent before, the result after, then a post-check. Program
@@ -129,6 +131,7 @@ orch monitor history [--span 1h|1d|30d]
 orch monitor clean --list | clean <entry|suggestion>
 orch monitor stop <suggestion>
 orch monitor start | stop | status | run      the background loop (orch start runs it)
+orch monitor doctor                   why it looks wrong: last failed look, size of its log and files
 orch monitor computers                other computers and their numbers
 orch monitor computer add <name> --ssh <host> | --winvm <clone> [--vm] [--production]
 orch monitor computer check|remove <name>

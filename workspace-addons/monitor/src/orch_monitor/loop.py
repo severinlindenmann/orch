@@ -6,6 +6,7 @@ background process, service.py); `orch monitor tick` runs one look by hand (test
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -123,10 +124,13 @@ def tick(
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
+    act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
     for f in act.force_pending(st, now):
         store.audit(root, {"do": "force", "pid": f["pid"], "name": f["name"], "ok": f.get("forced")})
 
     st["checked_at"] = now
+    if smp.errors:  # a system tool (df, ps ...) did not answer in time: the look goes on without its numbers
+        st["last_error"] = {"at": now, "error": "; ".join(smp.errors)[:300]}
     st["problems"] = cfg_bad + comp_bad + [f"{b['file']}: {b['error']}" for b in bad]
     doc = api.status_doc(root, smp, ctx, st, live=True, folders=folders, services=services)
     # Few disk writes for an always-on loop: state.json when something changed (or a 30 s heartbeat for
@@ -162,7 +166,11 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         t0 = time.monotonic()
         try:
             tick(root, mem)
-        except Exception:  # noqa: BLE001 - one bad look never ends the loop
+        except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
             traceback.print_exc()
+            with contextlib.suppress(Exception):  # `orch monitor doctor` shows it
+                st = store.state(root)
+                st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}
+                store.save_state(root, st)
         cfg, _ = config.read(root)
         time.sleep(max(1.0, cfg["every_s"] - (time.monotonic() - t0)))

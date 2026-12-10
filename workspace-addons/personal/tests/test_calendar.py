@@ -167,6 +167,30 @@ def test_titles_busy_and_nothing_per_calendar(added):
     assert d["data_note"]
 
 
+def test_a_title_with_a_secret_never_reaches_a_helper_but_the_time_stays_busy(added, reader):
+    key = "ghp_" + "a1B2c3D4e5" * 4
+    a = answer()
+    a["events"].append(
+        ev(WORK, "2026-11-18T14:00:00+01:00", "2026-11-18T15:00:00+01:00", f"Deploy, token {key}", ["Anna"])
+    )
+    a["calendars"][2]["title"] = f"Family {key}"
+    reader(a)
+    api.calendar_rule(added, person(), "Work", "titles", None)
+    api.calendar_rule(added, person(), FAM, "busy", None)
+    owner = json.dumps(api.calendar_week(added, person(), "2026-11-16", 7))
+    assert key in owner  # the person sees their own calendar as it is
+    d = api.calendar_week(added, helper(), "2026-11-16", 7)
+    assert key not in json.dumps(d) and "Kundentermin Helvetia Logistik" in json.dumps(d)
+    hidden = [e for e in d["events"] if e["start"] == "2026-11-18T14:00+01:00"]
+    assert (
+        len(hidden) == 1 and hidden[0]["title"] == "Busy" and hidden[0]["busy"] and "people" not in hidden[0]
+    )
+    assert "Calendar" in [c["title"] for c in d["calendars"]]
+    assert key not in json.dumps(api.calendar_calendars(added, helper()))
+    slots = api.calendar_free(added, helper(), "2026-11-18", 1, 60)["slots"]
+    assert all(not ("14:00" <= s["start"][11:16] < "15:00") for s in slots)
+
+
 def test_moving_a_calendar_down_hides_titles_at_once(added):
     api.calendar_rule(added, person(), "Work", "titles", None)
     assert "Release-Abstimmung" in json.dumps(api.calendar_week(added, helper(), "2026-11-16", 7))
@@ -274,6 +298,42 @@ def test_suggest_lands_in_needs_you_and_opens_only_on_the_persons_click(added):
     assert "DESCRIPTION" not in ics and "ATTENDEE" not in ics
     with pytest.raises(store.Refused, match="no longer open"):
         api.calendar_answer(added, person(), s["id"], True)
+
+
+@pytest.mark.skipif(not hasattr(__import__("time"), "tzset"), reason="TZ can only be switched on Unix")
+def test_suggested_times_are_shown_in_the_persons_own_time_zone(added, monkeypatch, capsys):
+    import time
+
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:  # monkeypatch puts TZ back at teardown; the C library needs its own tzset after that
+        api.calendar_rule(added, person(), "Work", "titles", None)
+        s = api.calendar_suggest(added, helper(), "Offerte", "2026-11-19T14:00+00:00", 60)  # sent in UTC
+        assert s["start"] == "2026-11-19T14:00+00:00"  # the stored value stays exact
+        needs = [n for n in api.today(added, person())["needs_you"] if n.get("suggestion") == s["id"]]
+        assert needs[0]["text"].startswith("Thu 19 Nov, 15:00,")
+        assert "suggested Thu 19 Nov, 15:00 for" in store.activity(added)[0]["what"]
+        monkeypatch.setenv("TZ", "America/New_York")
+        time.tzset()
+        assert api._when_words("2026-11-19T14:00+00:00") == "Thu 19 Nov, 09:00"
+    finally:
+        monkeypatch.delenv("TZ", raising=False)
+        time.tzset()
+
+
+def test_suggestions_file_keeps_only_the_newest_open_ones(added):
+    api.calendar_rule(added, person(), "Work", "titles", None)
+    n = cal.SUGGEST_OPEN + 7
+    ids = [
+        api.calendar_suggest(added, helper(), f"Idea {i}", "2026-11-19T15:00+01:00", 30)["id"]
+        for i in range(n)
+    ]
+    assert api.calendar_answer(added, person(), ids[-1], False)["state"] == "dismissed"
+    rows = json.loads((store.base(added) / "calendar" / "suggestions.json").read_text())
+    open_ids = [r["id"] for r in rows if r["state"] == "open"]
+    assert open_ids == ids[7 : n - 1]  # the oldest 7 are gone, the newest stay in order
+    assert [r["id"] for r in cal.suggestions(added)] == open_ids
+    assert [r["id"] for r in rows if r["state"] == "dismissed"] == [ids[-1]]
 
 
 def test_suggest_refused_when_rule_is_never(added):

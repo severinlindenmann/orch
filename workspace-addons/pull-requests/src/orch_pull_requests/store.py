@@ -11,11 +11,13 @@ and its branch deleted, so an error, a crash or a full write limit never leaves 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,11 +31,25 @@ PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull
 WAITING, RUNNING, MERGED, OUT = "waiting", "running", "merged", "out"
 FINISHED = (MERGED, OUT)
 LOCK_SECS = 10.0
+LOG_MAX = 1_000_000  # bytes: runner.log and watch.log are moved to NAME.1 (and NAME.1 to NAME.2) above this
 KEEP_FINISHED = 500  # finished entries kept for `queue list` and `queue audit` (a busy night: 64)
 
 
 def folder(root: Path) -> Path:
     return root / ".orch" / "addons" / "pull-requests"
+
+
+def rotate_log(path: Path, max_bytes: int | None = None, keep: int = 2) -> None:
+    """Before a background start opens its log for append: a log over max_bytes becomes path.1, the old .1 becomes
+    .2 (keep old files in all), the oldest is dropped. Same idea as Monitor's audit log; never raises."""
+    with contextlib.suppress(OSError):
+        if not path.exists() or path.stat().st_size <= (LOG_MAX if max_bytes is None else max_bytes):
+            return
+        for i in range(keep - 1, 0, -1):
+            old = path.with_name(f"{path.name}.{i}")
+            if old.exists():
+                os.replace(old, path.with_name(f"{path.name}.{i + 1}"))
+        os.replace(path, path.with_name(f"{path.name}.1"))
 
 
 def _file(root: Path) -> Path:
@@ -91,7 +107,12 @@ def read(root: Path, strict: bool = False, *, require_file: bool = False) -> lis
         or not all(isinstance(r, dict) and isinstance(r.get("url"), str) for r in rows)
     ):
         raise Refused("The merge queue entries cannot be read. Check the queue file.")
-    return [r for r in rows or [] if isinstance(r, dict) and isinstance(r.get("url"), str)]
+    out = [r for r in rows or [] if isinstance(r, dict) and isinstance(r.get("url"), str)]
+    for r in out:
+        # a file from before entries had an id: the same one on every read, kept at the next write
+        if not r.get("id"):
+            r["id"] = hashlib.sha1(f"{r['url']}|{r.get('added')}".encode()).hexdigest()[:12]
+    return out
 
 
 def _write(root: Path, rows: list[dict]) -> None:
@@ -221,7 +242,15 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
                     rows.remove(old)
                     _to_front(rows, old)
             return dict(old), False
-        row = {"url": url, "repo": repo, "number": number, "ticket": ticket, "by": by, "added": now()}
+        row = {
+            "id": uuid.uuid4().hex[:12],
+            "url": url,
+            "repo": repo,
+            "number": number,
+            "ticket": ticket,
+            "by": by,
+            "added": now(),
+        }
         row.update(extra, state=WAITING, why="waiting in line")
         if first:
             row["first"] = True
@@ -290,13 +319,17 @@ def back_to_front(root: Path, urls: list[str], why: str, not_before: float | Non
 
 
 def claim(root: Path, batch: list[dict]) -> list[dict]:
-    """Mark the batch running in one step; an entry taken out or added again meanwhile is left out."""
+    """Mark the batch running in one step; an entry taken out or added again meanwhile is left out. It is the
+    entry's own id that must still wait (two adds within one second have the same `added`); a batch entry
+    without an id (built by hand) is matched by its `added` time."""
 
     def go(rows):
         got = []
         for b in batch:
             row = find(rows, b["url"])
-            if row is None or row.get("state") != WAITING or row.get("added") != b.get("added"):
+            if row is None or row.get("state") != WAITING:
+                continue
+            if (row.get("id") != b["id"]) if b.get("id") else (row.get("added") != b.get("added")):
                 continue
             row.update(state=RUNNING, why="in the group being checked", taken=now())
             row.pop("not_before", None)

@@ -403,7 +403,7 @@ def _act(root: Path, op: str, args: dict):
     if op == "meet_agree":
         return api.meetings_agree(root, who, _s(args, "key"), args.get("yes") is True)
     if op == "meet_delete":
-        return api.meetings_delete(root, who, _s(args, "id"))
+        return api.meetings_delete(root, who, _s(args, "id"), args.get("from_tickets") is True)
     if op == "meet_tickets":
         steps = args.get("steps")
         if steps is not None and (

@@ -73,7 +73,7 @@ Unknown id → refused `No lesson <id>. See them: orch lessons list`.
 The page heading comes from the manifest (`label` "Lessons", `subtitle` "What your helpers learned. Each new helper reads
 these when it starts."). `header.link` "← Installed add-ons" → `app:settings/addons` (the page has no nav entry, so this
 is the way back). One `list` block, title "Saved lessons" (not the page heading again), `count`, one row per lesson:
-`title` = the text, `subtitle` = "Added 15 Nov by Claude" plus " · from DM1-12" when it has a ticket (local date; the
+`title` = the text, `subtitle` = "Added 2026-11-15 by Claude" plus " · from DM1-12" when it has a ticket (the local day, full ISO; the
 ticket key, else the id), `link` = the ticket id when present, `tickets` = that ticket (`id`, `key`, `title` without `<`
 or `>`) when its file reads, so the opened row links to it,
 `actions`: **Edit** = `{"op": "addon.prompt", "args": {"verb": "edit", "target": "<id>", "value": "<text>", "label": "Edit lesson"}}`,
