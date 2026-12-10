@@ -211,6 +211,11 @@ ENDED_TEXT = "Ended by itself without an error"
 NOT_LOADED_TEXT = "Not loaded on this computer, so nothing starts it again"
 
 
+def _stat(path: Path) -> os.stat_result:
+    """os.stat, on its own so a test can deny it for this check only (not for pytest itself)."""
+    return os.stat(path)
+
+
 def missing_folder(root: Path, rec: dict) -> str | None:
     """The service's own folder or the folder it shares, when it is gone (a removed working copy): such a job can
     never run, and launchd starts it again and again. Only a folder that is really not there counts; one the
@@ -223,7 +228,7 @@ def missing_folder(root: Path, rec: dict) -> str | None:
         dirs.append(Path(share["dir"]))
     for d in dirs:
         try:
-            os.stat(d)
+            _stat(d)
         except (FileNotFoundError, NotADirectoryError):
             return str(d)
         except (OSError, ValueError):  # PermissionError and the like: cannot tell, so not missing

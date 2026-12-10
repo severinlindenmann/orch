@@ -876,7 +876,7 @@ def test_a_folder_orch_may_not_look_at_is_not_called_missing(ws, monkeypatch):
     def denied(path, *a, **k):
         raise PermissionError(1, "Operation not permitted")
 
-    monkeypatch.setattr(watch.os, "stat", denied)
+    monkeypatch.setattr(watch, "_stat", denied)
     assert watch.missing_folder(ws, {"id": "x", "cwd": ".", "share": {"dir": "/Volumes/Private/x"}}) is None
 
 
