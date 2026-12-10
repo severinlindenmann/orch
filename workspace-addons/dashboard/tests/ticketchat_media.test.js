@@ -23,7 +23,8 @@ function context(list) {
   for (const f of ['chat.js', 'ticketchat.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages', f), 'utf8'), c);
   return {c, made, fetched};
 }
-const LIST = {available:true, files:[{name:'Screenshot 21-09.png', size:348160, mtime:'2026-12-10T08:00:00Z'}, {name:'stand-plan.pdf', size:98304, mtime:''}],
+const LIST = {available:true, files:[{name:'Screenshot 21-09.png', size:348160, mtime:'2026-12-10T08:00:00Z'}, {name:'stand-plan.pdf', size:98304, mtime:''},
+  {name:'stand', size:1, mtime:''}, {name:'menu, final.pdf', size:2048, mtime:''}],
   phone:[{name:'photo-1.jpg', size:1887436}, {name:'photo-2.jpg', size:2202010}, {name:'menu.pdf', size:4096}]};
 const ticket = {id:TID, updated_at:'2026-12-10T08:00:00Z', history:[]};
 async function media(text, who, list = LIST, e = {}) {
@@ -70,10 +71,10 @@ test('a file that is no longer on the ticket is its name only, nothing is loaded
   assert.deepEqual([m.items[0].picture, m.items[0].src, m.items[0].href], [false, '', '']);
 });
 
-test('the helper names a ticket file: the words stay and the file shows under them once it is known', async () => {
+test('the helper names a ticket file: its words name it plainly and the file shows under them once it is known', async () => {
   const text = `Both photos read well. The plan is in the file .orch/tickets/${TID}/artifacts/stand-plan.pdf. See also .orch/tickets/${TID}/artifacts/nothere.md`;
   const m = await media(text, HELPER);
-  assert.equal(m.text, text);
+  assert.equal(m.text, 'Both photos read well. The plan is in the file stand-plan.pdf. See also .orch/tickets/' + TID + '/artifacts/nothere.md', 'a shown file is named plainly');
   assert.deepEqual(m.items.map(x => x.name), ['stand-plan.pdf']);
   assert.equal(await media('No files here.', HELPER), null);
 });
@@ -95,4 +96,38 @@ test('a shared copy shows the text as it was (no file reads)', async () => {
   vm.runInContext('snapshot = true', c);
   assert.equal(c.tcMedia(ticket, {text:`From iPhone: Photo: .orch/tickets/${TID}/files/photo-1.jpg`}, PHONE), null);
   assert.equal(fetched.length, 0);
+});
+
+test('a helper names a file with a space or in bold; "stand" is not "stand-plan.pdf"', async () => {
+  const m = await media(`See **.orch/tickets/${TID}/artifacts/Screenshot 21-09.png** and .orch/tickets/${TID}/artifacts/stand-plan.pdf`, HELPER);
+  assert.deepEqual(m.items.map(x => x.name), ['Screenshot 21-09.png', 'stand-plan.pdf']);
+});
+
+test('a name with a comma in your own line is one file', async () => {
+  const m = await media('I added 2 files to this ticket: menu, final.pdf, stand-plan.pdf. Read them first.', YOU);
+  assert.deepEqual(m.items.map(x => [x.name, x.size]), [['menu, final.pdf', 2048], ['stand-plan.pdf', 98304]]);
+});
+
+test('when orch cannot list the files, a file added here is still shown (nothing counts as gone)', async () => {
+  const m = await media('I added a file to this ticket: Screenshot 21-09.png. Read it first.', YOU, {available:false, files:[], phone:[]});
+  assert.equal(m.items[0].picture, true);
+  assert.match(m.items[0].src, /Screenshot/);
+});
+
+test('a chat line that names no file never reads the file list', async () => {
+  const {c, fetched} = context(LIST);
+  assert.equal(c.tcMedia(ticket, {text:'All done, nothing to add.'}, HELPER), null);
+  assert.equal(c.tcMedia(ticket, {text:'Thanks'}, YOU), null);
+  assert.equal(fetched.length, 0);
+});
+
+test('Chat info lists the chat\'s pictures and files', async () => {
+  const {c} = context(LIST);
+  const t = {...ticket, history:[
+    {in_chat:true, by:'agent:relay from ph_iphone0001', via:'phone', at:'2026-12-10T08:00:00Z', text:`From iPhone: hi\nPhoto: .orch/tickets/${TID}/files/photo-1.jpg\nFile: .orch/tickets/${TID}/files/menu.pdf`},
+    {in_chat:true, by:'human:you', at:'2026-12-10T08:01:00Z', text:'I added a file to this ticket: Screenshot 21-09.png. Read it first.'}]};
+  c.tcChatMedia(t);
+  await new Promise(r => setImmediate(r));
+  const all = JSON.parse(JSON.stringify(c.tcChatMedia(t)));
+  assert.deepEqual(all.map(x => [x.name, x.picture]), [['photo-1.jpg', true], ['menu.pdf', false], ['Screenshot 21-09.png', true]]);
 });

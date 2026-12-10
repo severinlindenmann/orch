@@ -1113,7 +1113,7 @@ UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done'
    is up to 240 px wide, two stand side by side, from three on they are a grid of square tiles (nine shown; the ninth
    says how many more). Every picture has a height cap. Any other file is one row: an icon, its name and its size.
    UI.msgMedia(items, o) -> <div class="msg-media"> or null. items: [{name, src, picture, size (bytes or words), href,
-   alt}]; a picture needs src. o.scope: a page that repaints in place opens pictures with one click handler of its
+   alt}]; a picture needs src. o.grid: square tiles whatever the count (a list of a chat's media). o.scope: a page that repaints in place opens pictures with one click handler of its
    own (UI.msgMediaOpen) and passes true; without it a click opens this message's pictures. Text only by textContent.
    UI.msgMediaOpen(button, scope, o): opens every picture in scope (a whole chat), in order, at the one clicked.
    Gallery: Chat media. */
@@ -1123,7 +1123,7 @@ UI.msgMediaOpen=(button,scope,o)=>{o=o||{};if(!button||!UI.reviewViewer)return n
  const i=Math.max(0,all.indexOf(button));return UI.reviewViewer(all.map(b=>{const im=b.querySelector('img'),src=im?im.getAttribute('src'):'';return {label:b.dataset.name||'',src,open:src,preview:{type:'img',alt:im?im.alt:''}}}),i,{title:o.title||'Pictures in this chat',opener:button})};
 UI.msgMedia=(items,o)=>{o=o||{};items=(items||[]).filter(x=>x&&typeof x.name==='string'&&x.name);if(!items.length)return null;
  const pics=items.filter(x=>x.picture&&x.src),files=items.filter(x=>!(x.picture&&x.src)),box=el('div','msg-media');
- if(pics.length){const n=pics.length,g=el('div','msg-pics'+(n>=3?' grid':''));g.dataset.count=String(Math.min(n,3));
+ if(pics.length){const n=pics.length,g=el('div','msg-pics'+(n>=3||o.grid?' grid':''));g.dataset.count=String(o.grid?3:Math.min(n,3));
   pics.forEach((p,i)=>{const b=el('button','msg-pic'),more=i===MEDIA_SHOWN-1&&n>MEDIA_SHOWN?n-MEDIA_SHOWN:0;b.type='button';b.title=p.name;b.dataset.name=p.name;
    b.setAttribute('aria-label','Open '+p.name+' large'+(more?' ('+more+' more pictures)':''));if(i>=MEDIA_SHOWN)b.hidden=true;/* still in the viewer's row */
    const im=el('img');im.src=p.src;im.alt=p.alt||p.name;im.loading='lazy';im.decoding='async';b.append(im);

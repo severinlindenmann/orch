@@ -106,5 +106,6 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   from the phone sit in the message in their own shape: two side by side, a grid of square tiles from three on (nine
   shown, the ninth says how many more), a height cap on each. A PDF from the phone, the screenshot you added here and
   the plan the helper names follow the same rules; any file that is not a picture is one row with its name and size.
-  A click on a picture opens it large with Previous and Next over every picture of the chat. Master: `UI.msgMedia`
+  A click on a picture opens it large with Previous and Next over every picture of the chat; Chat info lists the
+  same pictures (Media) and files (Files), and a file the helper names is called by its name. Master: `UI.msgMedia`
   (widgets.js/css, gallery "Chat media"). Before, a photo showed as a line with a file path.

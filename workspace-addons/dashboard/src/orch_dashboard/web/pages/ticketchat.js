@@ -117,29 +117,46 @@ function tcLine(item, previous, g = null, t = null) {
 // you added here and the ticket files the helper names show in the bubble through the kit's UI.msgMedia; a picture
 // opens large among all pictures of the chat (one click handler below). Only files in this ticket's own folders.
 const TC_PICTURE = /\.(png|jpe?g|gif|webp)$/i;
-const tcFileLists = new Map();  // ticket id -> {stamp, data:{files, phone} | null}: names and sizes, read once per change
+const tcFileLists = new Map();  // ticket id -> {stamp, data:{files, phone} | null, retry}: names and sizes, read once per change
 function tcFileList(t) {
   const stamp = String(t.updated_at || '') + '|' + array(t.history).length, had = tcFileLists.get(t.id);
-  if (!had || had.stamp !== stamp) {
-    tcFileLists.set(t.id, {stamp, data:had?.data || null});
+  // a read that failed is tried again after a while, never on every repaint
+  if (!had || had.stamp !== stamp || (had.retry && Date.now() > had.retry)) {
+    const entry = {stamp, data:had?.data || null, retry:0};
+    tcFileLists.set(t.id, entry);
     if (tcFileLists.size > 50) tcFileLists.delete(tcFileLists.keys().next().value);
     if (typeof fetch === 'function') fetch('/api/artifacts/' + encodeURIComponent(t.id), {cache:'no-store', credentials:'same-origin'})
       .then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
-        const now = tcFileLists.get(t.id);
-        if (!d || !now || now.stamp !== stamp) return;
-        const same = JSON.stringify(now.data) === JSON.stringify(d);
-        now.data = d;
+        if (tcFileLists.get(t.id) !== entry) return;
+        if (!d) { entry.retry = Date.now() + 30000; return; }
+        const same = JSON.stringify(entry.data) === JSON.stringify(d);
+        entry.data = d;
         if (!same) render();
       });
   }
   return had?.data || null;
 }
 const tcSafeName = n => typeof n === 'string' && n.length > 0 && n.length <= 240 && !n.includes('/') && !n.includes('\\') && n !== '.' && n !== '..';
-// One file of the ticket as UI.msgMedia shows it; kind is the folder (files: what a phone sent; artifacts: added here).
+// The files of one folder the list knows (files: what a phone sent; artifacts: added here), or null when orch could not
+// list them (then nothing counts as gone).
+const tcKnown = (list, kind) => !list || (kind === 'artifacts' && list.available === false) ? null : array(kind === 'files' ? list.phone : list.files).filter(f => f && typeof f.name === 'string');
+// One file of the ticket as UI.msgMedia shows it.
 function tcMediaItem(t, kind, name, list) {
-  const rows = array(kind === 'files' ? list?.phone : list?.files), row = rows.find(f => f && f.name === name);
-  const gone = !!list && !row, picture = TC_PICTURE.test(name) && !gone;  // a file no longer there is its name only
+  const known = tcKnown(list, kind), row = known?.find(f => f.name === name);
+  const gone = !!known && !row, picture = TC_PICTURE.test(name) && !gone;  // a file no longer there is its name only
   return {name, picture, src:picture ? fileUrl(t.id, kind, name, false, row?.mtime ? row : null) : '', href:gone ? '' : fileUrl(t.id, kind, name, true), size:row?.size};
+}
+// The names in "a.png, b, c.pdf": the known names first (a name may hold ", "), else split at ", ".
+function tcNames(joined, known) {
+  const names = [], byLength = array(known).map(f => f.name).sort((x, y) => y.length - x.length);
+  let rest = joined;
+  while (rest) {
+    const hit = byLength.find(n => rest === n || rest.startsWith(n + ', '));
+    const name = hit || rest.split(', ')[0];
+    names.push(name);
+    rest = rest.slice(name.length + 2);
+  }
+  return names;
 }
 // The words of a phone part that is not a file (helpers.js phoneParts), as one plain line under the person's words.
 function tcPhoneWords(x) {
@@ -149,38 +166,59 @@ function tcPhoneWords(x) {
   if (x.type === 'pin') return x.n + '. ' + (x.where ? x.where + (x.said ? ': ' : '') : '') + x.said;
   return x.text || '';
 }
+const TC_ADDED = /(^|\n\n)I added (?:a file|\d+ files) to this ticket: ([^\n]+?)\.( The voice note came without written words\.)? Read (?:it|them) (?:first|and carry on)\.$/;
 // {text, items} for one chat line, or null when it names no file: the text without the file lines it replaces.
+// The ticket's file list is read only for a line that may name a file.
 function tcMedia(t, e, who) {
   if (snapshot || !window.UI?.msgMedia || !/^t_[a-z0-9]{6,16}$/.test(String(t?.id))) return null;
-  const text = tcPlain(e.text), list = tcFileList(t);
+  const text = tcPlain(e.text), folder = '.orch/tickets/' + t.id + '/';
   if (who.name === 'Your phone' || e.via === 'phone') {  // From <phone>: words, then Photo: / File: lines (relay _describe)
     const p = window.DashHelpers.phoneParts(text, t.id);
     if (!p || !p.parts.some(x => x.type === 'photo' || x.type === 'file' || x.type === 'sound')) return null;
+    const list = tcFileList(t);
     const items = p.parts.filter(x => ['photo', 'file', 'sound'].includes(x.type) && tcSafeName(x.name)).map(x => tcMediaItem(t, 'files', x.name, list));
     const words = [p.text, ...p.parts.filter(x => !['photo', 'file', 'sound'].includes(x.type)).map(tcPhoneWords)].filter(Boolean);
     return {text:words.join('\n'), items};
   }
   if (who.mine) {  // the dashboard's own line naming the files it added (ticket.js ticketTalkText)
-    const m = /(^|\n\n)I added (?:a file|\d+ files) to this ticket: ([^\n]+?)\.( The voice note came without written words\.)? Read (?:it|them) (?:first|and carry on)\.$/.exec(text);
-    const names = m ? m[2].split(', ') : [];
-    if (!m || !names.every(tcSafeName)) return null;
+    const m = TC_ADDED.exec(text);
+    if (!m) return null;
+    const list = tcFileList(t), names = tcNames(m[2], tcKnown(list, 'artifacts'));
+    if (!names.every(tcSafeName)) return null;
     return {text:text.slice(0, m.index).trim() + (m[3] ? '\n' + m[3].trim() : ''), items:names.map(n => tcMediaItem(t, 'artifacts', n, list))};
   }
-  // the helper names a file of this ticket: the words stay, the file is shown under them once it is known to be there
-  const seen = new Set(), items = [];
-  const rx = new RegExp('\\.orch/tickets/' + t.id + '/(files|artifacts)/([^\\s`\'"()<>\\[\\]/]+)', 'g');
-  for (const m of text.matchAll(rx)) {
-    const name = m[2].replace(/[.,;:!?]+$/, ''), key = m[1] + '/' + name;
-    if (seen.has(key) || !tcSafeName(name) || !list) continue;
-    seen.add(key);
-    if (array(m[1] === 'files' ? list.phone : list.files).some(f => f && f.name === name)) items.push(tcMediaItem(t, m[1], name, list));
+  // the helper names a file of this ticket: the words stay, each file it names is shown under them once it is known
+  // to be there (names are matched whole against the list, so a name with a space or in bold counts too)
+  if (!text.includes(folder)) return null;
+  const list = tcFileList(t), found = [];
+  for (const kind of ['files', 'artifacts']) {
+    for (const f of tcKnown(list, kind) || []) {
+      const at = text.indexOf(folder + kind + '/' + f.name);
+      const tail = text.slice(at + folder.length + kind.length + 1 + f.name.length).slice(0, 2);  // "plan" is not "plan.pdf"
+      if (at >= 0 && tcSafeName(f.name) && !/^[\w-]|^\.\w/.test(tail)) found.push({at, kind, name:f.name});
+    }
   }
-  return items.length ? {text, items} : null;
+  found.sort((a, b) => a.at - b.at);
+  // draft A: the words name the file plainly; the row under them opens it
+  const said = found.reduce((s, x) => s.split(folder + x.kind + '/' + x.name).join(x.name), text);
+  return found.length ? {text:said, items:found.map(x => tcMediaItem(t, x.kind, x.name, list))} : null;
+}
+// Every picture and file shown in the chat's messages, in order, for Chat info's Media and Files (draft A).
+function tcChatMedia(t) {
+  const g = tcGroupOf(t), seen = new Set(), out = [];
+  for (const item of tcItems(t)) {
+    if (item.kind !== 'line') continue;
+    for (const x of tcMedia(t, item.e, tcWho(item.e, g))?.items || []) {
+      const key = x.href || x.src || 'name:' + x.name;
+      if (!seen.has(key)) { seen.add(key); out.push(x); }
+    }
+  }
+  return out;
 }
 // A picture in a chat opens large among every picture of that chat, in order (kit UI.msgMediaOpen).
 if (typeof document === 'object') document.addEventListener?.('click', event => {
   const b = event.target?.closest?.('.msg-pic');
-  const scope = b?.closest?.('.chat-log, .review-panel-log');
+  const scope = b?.closest?.('.chat-log, .review-panel-log, [data-key="ticket-chat-shared"]');
   if (!scope || !window.UI?.msgMediaOpen) return;
   event.preventDefault();
   window.UI.msgMediaOpen(b, scope);
@@ -248,10 +286,14 @@ function tcSharedItems(t) {
     links:items.filter(it => it.type === 'link' || it.type === 'pr')};
 }
 function tcSharedBlock(t) {
-  const groups = tcSharedItems(t), total = groups.media.length + groups.files.length + groups.links.length;
+  const groups = tcSharedItems(t), chat = tcChatMedia(t);
+  const pics = chat.filter(x => x.picture && x.src), files = chat.filter(x => !(x.picture && x.src) && x.href);
+  const total = groups.media.length + groups.files.length + groups.links.length + pics.length + files.length;
   const tab = ['media', 'files', 'links'].includes(chatUi.infoTab) ? chatUi.infoTab : 'media';
   const words = {media:['Media', 'No media in this chat yet.'], files:['Files', 'No files in this chat yet.'], links:['Links', 'No links in this chat yet.']};
-  const list = groups[tab];
+  const list = groups[tab], fromChat = tab === 'media' && pics.length ? window.UI.msgMedia(pics, {scope:true, grid:true})
+    : tab === 'files' && files.length ? window.UI.msgMedia(files, {scope:true}) : null;
+  if (fromChat) fromChat.dataset.key = 'shared-chat-' + tab;
   return h('section', {'data-key':'ticket-chat-shared'}, h('h3', {className:'info-label'}, 'Media, links and files · ' + total),
     h('div', {className:'segmented info-tabs', role:'group', 'aria-label':'Media, links and files'}, ['media', 'files', 'links'].map(k =>
       h('button', {type:'button', className:'btn sm', 'aria-pressed':String(k === tab), 'data-chat-action':'info-tab', 'data-tab':k, 'data-key':'info-tab-' + k}, words[k][0]))),
@@ -259,7 +301,7 @@ function tcSharedBlock(t) {
       target:it.href && /^https:/.test(it.href) ? '_blank' : null, rel:it.href && /^https:/.test(it.href) ? 'noopener noreferrer' : null, 'data-key':'shared-' + it.key},
       h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl(it.type === 'link' || it.type === 'pr' ? 'link' : it.type === 'picture' ? 'image' : 'file')),
       h('span', {className:'grow'}, clean(it.title || it.name), it.meta ? chatText('span', 'meta', it.meta) : null))))
-      : chatText('p', 'meta', words[tab][1]));
+      : fromChat ? null : chatText('p', 'meta', words[tab][1]), fromChat);
 }
 // Who may do what here: per other workspace in the chat, what it may do without asking. An Always shows who gave it
 // and when, with Take back (a signed-in person's own click); everything else asks first. Money never has an Always.

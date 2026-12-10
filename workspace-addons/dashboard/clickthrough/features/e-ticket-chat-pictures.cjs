@@ -2,7 +2,7 @@
 // a ticket (written as the relay writes them: the files in the ticket's files folder, the lines "Photo: ..." in its
 // chat), the person added a screenshot here, the helper names a plan file. The person opens the ticket chat: the
 // photos are in the message in their own shape (two side by side, a grid from three on), never a line with a file
-// path; a file is one row with its name and size. A click opens a picture large with Previous and Next over every
+// path; a file is one row with its name and size. Chat info lists the same pictures (Media) and files (Files). A click opens a picture large with Previous and Next over every
 // picture of the chat; Esc closes it. At phone width nothing sticks out of the chat. All of it after a reload too.
 module.exports = {
   name: 'Chats page: pictures and files in the message',
@@ -47,7 +47,11 @@ module.exports = {
       await log.locator('.msg-pic').first().waitFor({ timeout: 20000 });
       must((await log.locator('.msg-pic').count()) === 6, when + ': the chat does not show its 6 pictures in the messages');
       const words = await log.innerText();
-      must(!words.includes('/files/'), when + ': a picture from the phone still shows as a line with a file path');
+      must(!words.includes('/files/') && !words.includes('/artifacts/'), when + ': a file still shows as a line with a file path');
+      must(words.includes('The plan is in stand-plan.pdf'), when + ': the helper\'s words do not name the file plainly');
+      const shared = page.locator('[data-key="ticket-chat-shared"]');
+      must(/Media, links and files · 8/.test(await shared.innerText()), when + ': Chat info does not count the 6 pictures and 2 files of the chat');
+      must((await shared.locator('.msg-pic').count()) === 6, when + ': Chat info Media does not show the chat\'s pictures');
       must(words.includes('Here are two photos of the flyer stand.'), when + ': the words of the phone message are gone');
       must((await log.locator('.msg-pics[data-count="2"] .msg-pic').count()) === 2, when + ': two photos do not stand side by side');
       must((await log.locator('.msg-pics.grid .msg-pic').count()) === 3, when + ': three photos are not a grid');
