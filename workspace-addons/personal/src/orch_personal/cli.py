@@ -410,7 +410,8 @@ def _calendar(root: Path, who: api.Who, args) -> int:
         return _emit(
             args,
             d,
-            "Suggested. The person sees it in Personal and adds it to their calendar if it suits them.",
+            f"Suggested {api._when_words(d['start'])}. "
+            "The person sees it in Personal and adds it to their calendar if it suits them.",
             "orch personal today",
         )
     if sub in ("accept", "decline"):

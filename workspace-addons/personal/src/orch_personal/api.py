@@ -228,6 +228,8 @@ def _when_words(iso: str) -> str:
         t = dt.datetime.fromisoformat(iso)
     except ValueError:
         return iso
+    if t.tzinfo is not None:
+        t = t.astimezone()  # the person's own time zone (this computer's), never the helper's offset or UTC
     return t.strftime("%a %d %b, %H:%M")
 
 

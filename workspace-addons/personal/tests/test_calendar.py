@@ -300,6 +300,27 @@ def test_suggest_lands_in_needs_you_and_opens_only_on_the_persons_click(added):
         api.calendar_answer(added, person(), s["id"], True)
 
 
+@pytest.mark.skipif(not hasattr(__import__("time"), "tzset"), reason="TZ can only be switched on Unix")
+def test_suggested_times_are_shown_in_the_persons_own_time_zone(added, monkeypatch, capsys):
+    import time
+
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:  # monkeypatch puts TZ back at teardown; the C library needs its own tzset after that
+        api.calendar_rule(added, person(), "Work", "titles", None)
+        s = api.calendar_suggest(added, helper(), "Offerte", "2026-11-19T14:00+00:00", 60)  # sent in UTC
+        assert s["start"] == "2026-11-19T14:00+00:00"  # the stored value stays exact
+        needs = [n for n in api.today(added, person())["needs_you"] if n.get("suggestion") == s["id"]]
+        assert needs[0]["text"].startswith("Thu 19 Nov, 15:00,")
+        assert "suggested Thu 19 Nov, 15:00 for" in store.activity(added)[0]["what"]
+        monkeypatch.setenv("TZ", "America/New_York")
+        time.tzset()
+        assert api._when_words("2026-11-19T14:00+00:00") == "Thu 19 Nov, 09:00"
+    finally:
+        monkeypatch.delenv("TZ", raising=False)
+        time.tzset()
+
+
 def test_suggestions_file_keeps_only_the_newest_open_ones(added):
     api.calendar_rule(added, person(), "Work", "titles", None)
     n = cal.SUGGEST_OPEN + 7
