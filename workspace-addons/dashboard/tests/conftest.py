@@ -132,6 +132,9 @@ elif a[1:] == ["view", "--json"]:
     if mode == "junk": print("not json")
     elif mode == "big": print('{{"x": "' + "a" * 300000 + '"}}')
     else: print((d / "view.json").read_text())
+elif a[1:3] == ["view", "--json"] and a[3:4] == ["--page"]:  # ORCH-3614: one page of a long list
+    (d / "asked.txt").write_text(a[4])
+    print((d / "view.json").read_text())
 else:
     sys.exit(2)
 """)

@@ -39,38 +39,55 @@ def test_view_shows_at_most_50_and_counts_all(cli, ws):
     for i in range(55):
         _write(ws, f"l_{i:06d}.md", _lesson(at=f"2026-11-15T10:00:{i:02d}Z", text=f"Short {i}."))
     _, v = jrun(cli, "view")
+    assert len(v["blocks"]) == 1
     block = v["blocks"][0]
     assert block["count"] == 55 and len(block["items"]) == 50
     assert block["items"][0]["title"] == "Short 54."
-    assert "This page shows 50 at a time; 5 older are on the next page." in v["notice"]
-    # W-052 (owner 28 Nov): the warning's button leads to the older lessons, never away from the page
-    assert v["header"]["link"] == {"label": "Show older lessons", "to": "app:addon/lessons"}
-    older = v["blocks"][1]
+    assert block["page"] == {"at": 1, "of": 2, "from": 0}
+    assert "notice" not in v  # the pager under the list says where you are; no warning for a long list
+    assert v["header"]["link"] == {"label": "← Add-ons", "to": "app:settings/addons"}
+    _, v2 = jrun(cli, "view", "--page", "2")
+    older = v2["blocks"][0]
     assert older["title"] == block["title"] and [i["title"] for i in older["items"]][-1] == "Short 0."
     assert all([a["action"]["args"]["verb"] for a in i["actions"]] == ["edit", "rm"] for i in older["items"])
-    assert "empty" not in older and "empty" in block
+    assert "empty" not in older and "empty" not in block
+    # a page past the end (lessons were deleted meanwhile) is the last page; page 0 or below is the first
+    assert jrun(cli, "view", "--page", "9")[1]["blocks"][0]["page"] == {"at": 2, "of": 2, "from": 50}
+    assert jrun(cli, "view", "--page", "0")[1]["blocks"][0]["page"]["at"] == 1
 
 
-def test_view_reaches_a_thousand_lessons_in_pages_and_says_what_is_left(cli, ws):
-    """W-052: 796 older lessons were hidden behind a button that left the page. Every page holds 50, a view holds 20
-    pages; beyond that the notice says how many show once newer ones are deleted. No delete-many."""
-    for i in range(1003):
+def test_view_of_1500_long_lessons_stays_under_the_dashboard_cap_and_reaches_every_lesson(ws, monkeypatch):
+    """ORCH-3614: 1,005 lessons were one 817 KB view, over the dashboard's 256 KB cap ("The answer was too large").
+    A view now holds one page of 50, so it stays small for any number of lessons, and every lesson is on a page."""
+    cap = 256 * 1024  # the dashboard's view cap (contracts/addon-manifest.md: max 256 KB stdout)
+    tickets = ws / ".orch" / "tickets"
+    tickets.mkdir(parents=True, exist_ok=True)
+    (tickets / "t_src0001.json").write_text(
+        json.dumps({"id": "t_src0001", "key": "ORCH-1", "title": "Ü" * 200}), encoding="utf-8"
+    )
+    for i in range(1500):
         _write(
             ws,
             f"l_{i:06d}.md",
-            _lesson(at=f"2026-11-{1 + i // 3600:02d}T{i // 60 % 24:02d}:{i % 60:02d}:00Z", text=f"L {i}."),
+            _lesson(
+                extra="ticket: t_src0001\n",
+                at=f"2026-11-{1 + i // 1440:02d}T{i // 60 % 24:02d}:{i % 60:02d}:00Z",
+                text=f"{i:04d} " + "ä" * 195,  # the longest lesson (200 characters), two bytes each
+            ),
         )
-    _, v = jrun(cli, "view")
-    assert len(v["blocks"]) == 20 and all(
-        len(b["items"]) == 50 and b["title"] == "Saved lessons" for b in v["blocks"]
-    )
-    assert v["blocks"][0]["count"] == 1003
-    assert (
-        "953 older are on the next pages." in v["notice"]
-        and "The oldest 3 show once newer ones are deleted." in v["notice"]
-    )
-    verbs = {a["action"]["args"]["verb"] for b in v["blocks"] for i in b["items"] for a in i["actions"]}
-    assert verbs == {"edit", "rm"}
+    data = store.load(ws)
+    monkeypatch.setattr(store, "load", lambda root: data)  # read the 1,500 files once, not once per page
+    seen = []
+    first = view.build(ws)
+    pages = first["blocks"][0]["page"]["of"]
+    assert pages == 30 and first["blocks"][0]["count"] == 1500
+    for k in range(1, pages + 1):
+        v = first if k == 1 else view.build(ws, k)
+        size = len(json.dumps(v, ensure_ascii=False).encode("utf-8"))
+        assert size < cap // 2, (k, size)
+        assert len(v["blocks"]) == 1 and v["blocks"][0]["page"] == {"at": k, "of": 30, "from": (k - 1) * 50}
+        seen += [i["actions"][0]["action"]["args"]["target"] for i in v["blocks"][0]["items"]]
+    assert len(seen) == len(set(seen)) == 1500
 
 
 def test_view_with_few_lessons_keeps_one_list_and_the_way_back(cli, ws):
