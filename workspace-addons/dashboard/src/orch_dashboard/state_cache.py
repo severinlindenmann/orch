@@ -5,7 +5,12 @@ step changed a file and every page request rebuilt the whole state). A change st
 open pages are told "changed" (Revisions.publish) only when the new copy is stored, so the answer they then fetch
 already holds it."""
 
+import contextlib
+import gzip
 import hashlib
+import json
+import os
+import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -39,6 +44,69 @@ BUILD_BURST = 10.0
 # changed, that request waits for one build begun after it, at most this long, instead of showing the old copy
 # (Windows walk R75: a ticket made after `orch init --recommended` started the dashboard was missing for seconds).
 REST_WAIT = 15.0
+# The first open right after a start (ORCH-3652): the warm build takes seconds on a big workspace (2.7 s at 6,000
+# tickets) and the first page waited for all of it. Each full build is kept in SAVED (the first one at once, then
+# at most every SAVE_EVERY seconds, one writer at a time); the next start answers its first requests with that copy
+# while the warm build runs, and the open page is told on its event stream when the new one is stored. Not .json:
+# the change watcher (events.Revisions) counts only .json files, so a save never looks like a change.
+SAVED = "last-state.gz"
+SAVE_EVERY = 60.0
+# an older copy is no stand-in (a person away for a day would see yesterday's page first): the first page waits
+SAVED_MAX_AGE = 24 * 3600.0
+# How long a first request waits for the saved copy to be read (the warm thread reads it before it builds)
+SAVED_READ_WAIT = 2.0
+
+
+def _code_mark() -> str:
+    """Which dashboard code made a copy: another install (`orch update`) may shape the state differently, and its
+    page would read the old copy's shape. The data module's file time and size, no version number to keep."""
+    from . import data
+
+    try:
+        st = os.stat(data.__file__)
+    except OSError:
+        return ""
+    return f"{st.st_mtime_ns}-{st.st_size}"
+
+
+def _saved_path(root: Path) -> Path:
+    from . import runfiles
+
+    return runfiles.run_dir(root, "dashboard") / SAVED
+
+
+def read_saved(root: Path) -> dict | None:
+    """The copy the last run of this dashboard kept, or None (none, another install, too old, broken)."""
+    try:
+        path = _saved_path(root)
+        if path.is_symlink() or not path.is_file():
+            return None
+        doc = json.loads(gzip.decompress(path.read_bytes()))
+    except Exception:  # noqa: BLE001 - a missing or broken copy only means the first page waits for the build
+        return None
+    if not isinstance(doc, dict) or doc.get("code") != _code_mark() or not isinstance(doc.get("state"), dict):
+        return None
+    at = doc.get("at")
+    if not isinstance(at, (int, float)) or not 0 <= time.time() - at <= SAVED_MAX_AGE:
+        return None
+    if not isinstance(doc["state"].get("tickets"), list):
+        return None
+    return {"state": doc["state"], "at": float(at)}
+
+
+def write_saved(root: Path, state: dict) -> None:
+    """Keep this copy for the next start (atomic: a new file in the same folder, then renamed over the old)."""
+    body = gzip.compress(json.dumps({"code": _code_mark(), "at": time.time(), "state": state}).encode(), 1)
+    path = _saved_path(root)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".last-state-", suffix=".tmp")  # not .json (see SAVED)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 class StateCache:
@@ -71,6 +139,13 @@ class StateCache:
         self.rest_since: float | None = (
             None  # a first request after a rest waits for a build begun after this
         )
+        # the last run's copy (ORCH-3652), served only until the first build of this run is stored (see warm())
+        self.saved: dict | None = None
+        self.looks: dict = {}  # fingerprint -> the ticket files of that look, for the last few builds
+        self.looking = False  # warm() looks for the copy (set by expect_saved() before requests)
+        self.saved_read = threading.Event()  # set once warm() has looked for the copy
+        self.saving = False  # one writer of SAVED at a time
+        self.saved_at: float | None = None  # when this run last wrote SAVED (monotonic)
         if revisions is not None:
             revisions.on_change = self._changed
 
@@ -88,9 +163,19 @@ class StateCache:
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
 
-    def _files_look(self):
+    def _files_look(self, tickets=None):
+        """The files' fingerprint. `tickets` (a dict): also filled with each ticket file's and run record's time and
+        size, when the watcher can say (see _tickets_same); left empty when it cannot."""
         try:
-            return self.revisions.fingerprint() if self.revisions is not None else None
+            if self.revisions is None:
+                return None
+            if tickets is None:
+                return self.revisions.fingerprint()
+            try:
+                return self.revisions.fingerprint(ticket_files=tickets)
+            except TypeError:  # a watcher that cannot list the ticket files: the plain look
+                tickets.clear()
+                return self.revisions.fingerprint()
         except OSError:
             return None
 
@@ -105,11 +190,23 @@ class StateCache:
             return None
 
     def _build(self):
-        sig = self._files_look()  # taken before the read: a change during the build makes the copy stale
+        tickets: dict = {}
+        sig = self._files_look(tickets)  # before the read: a change during the build makes the copy stale
         began = time.monotonic()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
         self.took = time.monotonic() - began
+        with self.lock:
+            self.looks[sig] = tickets  # the ticket files this build saw (see _tickets_same)
+            while len(self.looks) > 4:
+                self.looks.pop(next(iter(self.looks)))
         return state, sig, began
+
+    def _tickets_same(self, tickets: dict) -> bool:
+        """(with the lock held) No ticket file and no run record changed since the stored copy's build: what
+        changed since is something else (an add-on started after the dashboard wrote its run files and pid,
+        ORCH-3652). False when either side is unknown."""
+        seen = self.looks.get(self.sig) if self.sig is not None else None
+        return bool(tickets) and seen == tickets
 
     def _safety_age(self):
         """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
@@ -123,13 +220,79 @@ class StateCache:
             self.state, self.at, self.sig = state, time.monotonic(), sig
             if began is not None:
                 self.built_began = began
+                self.saved = None  # a build of this run: the last run's copy is never served again
             gen = self.gen
             self.stored.notify_all()
+        if began is not None:
+            self._save_soon(state)
         if self.revisions is not None and hasattr(self.revisions, "publish"):
             self.revisions.publish(f"s{gen}-{sig or ''}")  # the pages fetch now, and get this copy
 
-    def _served(self):
-        state, age = self.state, time.monotonic() - self.at
+    def expect_saved(self):
+        """Before the server answers its first request (server.warm): warm() looks for the last run's copy, so a
+        request that comes before the copy is read waits for that read (SAVED_READ_WAIT), not for a whole build."""
+        self.looking = self.orch_bin is not None
+
+    def warm(self):
+        """The start's warm build (server.warm, in a thread of its own): first the last run's copy is read, so the
+        first requests get it at once instead of waiting for this build (ORCH-3652), then the build."""
+        try:
+            if self.orch_bin is not None and self.state is None:
+                saved = read_saved(self.root)
+                with self.lock:
+                    if self.state is None:
+                        self.saved = saved
+        finally:
+            self.saved_read.set()
+        try:
+            self.get(request=False)  # not a request: the first page still checks the files
+        finally:
+            with self.lock:
+                self.saved = None  # stored or failed: a later request builds (or serves) this run's own copy
+                self.looking = False
+
+    def _save_soon(self, state):
+        """Keep a full build for the next start: the first at once, then at most every SAVE_EVERY seconds. Written by
+        one thread at a time, never by the request that stored the copy; a newer copy waits for the next build."""
+        if self.orch_bin is None:  # a snapshot or a test harness without orch: nothing to keep
+            return
+        now = time.monotonic()
+        with self.lock:
+            if self.saving or self.closed or (self.saved_at is not None and now - self.saved_at < SAVE_EVERY):
+                return
+            self.saving, self.saved_at = True, now
+
+        def write():
+            try:
+                write_saved(self.root, state)
+            except Exception:  # noqa: BLE001, S110 - a copy not kept only means the next first page waits
+                pass
+            finally:
+                with self.lock:
+                    self.saving = False
+
+        threading.Thread(target=write, daemon=True, name="state-save").start()
+
+    def _from_saved(self, since):
+        """The last run's copy while this run's first build runs (ORCH-3652), or None. The build's own copy is
+        published when stored and the open page fetches it then; this request does not wait for a build after the
+        rest either (the watcher it woke builds again when the files changed meanwhile)."""
+        if not self.looking:
+            return None  # no warm start: no copy is looked for, the request builds (as before)
+        self.saved_read.wait(SAVED_READ_WAIT)
+        with self.lock:
+            saved = self.saved
+            if saved is None or self.state is not None:
+                return None
+            if self.rest_since == since:
+                self.rest_since = None
+        out, _age = self._served(saved["state"], 0.0)
+        return out, max(0.0, time.time() - saved["at"])
+
+    def _served(self, state=None, at=None):
+        if state is None:
+            state, at = self.state, self.at
+        age = time.monotonic() - at
         out = {**state, "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
         if "auto_update_note" in state:  # the live page: read each time (it lives in the orch home, which
             from . import update  # no workspace change signals), and a new note changes the revision
@@ -195,6 +358,10 @@ class StateCache:
         """The copy for a page. request=False: the start's warm build, which does not count as somebody asking."""
         self._asked()
         since = self._rested(time.monotonic()) if request else None
+        if self.state is None and request:
+            early = self._from_saved(since)
+            if early is not None:
+                return early
         if self.state is None:
             with self.first:
                 if self.state is None:
@@ -204,15 +371,22 @@ class StateCache:
                     self.rest_since = None
         elif since is not None:
             # the first request after a rest (ORCH-3504): a new look at the files, not the watcher's last one (it
-            # has not looked while it rested); once per rest
+            # has not looked while it rested); once per rest. It waits for a build only when a ticket file or a
+            # run record changed (a ticket made meanwhile must be on the first page). Other changes (the first
+            # open after `orch start`: the add-ons that started after the dashboard wrote their run files and
+            # pids, ORCH-3652) get the copy at once; the build they start reaches the page on its event stream.
             with self.lock:
                 done = self._built_since(since)
-            if done or self._files_look() == self.sig:
-                with self.lock:
-                    if self.rest_since == since:
-                        self.rest_since = None
-            else:
+            tickets: dict = {}
+            look = None if done else self._files_look(tickets)
+            with self.lock:
+                same = done or look == self.sig or self._tickets_same(tickets)
+                if same and self.rest_since == since:
+                    self.rest_since = None
+            if not same:
                 self._wait_build(since)
+            elif look is not None and look != self.sig:
+                self.kick(urgent=True)
         with self.lock:
             served = self._served()
             stale = served[1] >= (MAX_AGE if self.revisions is None else self._safety_age())

@@ -515,3 +515,149 @@ def test_a_poll_that_holds_the_paused_copy_gets_the_resume_in_its_delta(ws):
     resumed, _ = cache._served()
     d = cache.answer(resumed, paused["rev"])
     assert d.get("delta") and "paused" in d["set"] and d["set"]["paused"] is None
+
+
+# ---- the first open right after a start (ORCH-3652) -------------------------------------------------------------
+
+
+def _held_build(monkeypatch, ws):
+    """The warm build waits for `release`; the real state of `ws` once it is let go."""
+    release, began = threading.Event(), threading.Event()
+    real = state_cache.load_state
+
+    def slow(*a, **kw):
+        kw["orch_bin"] = None  # the files only: no orch process in a unit test
+        began.set()
+        assert release.wait(10)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    return release, began
+
+
+def _warm(cache):
+    cache.expect_saved()  # what server.warm does before the server answers
+    t = threading.Thread(target=cache.warm, daemon=True)
+    t.start()
+    return t
+
+
+def test_the_first_page_after_a_start_gets_the_last_runs_copy_while_the_warm_build_runs(ws, monkeypatch):
+    """6,000 tickets: the first page waited 2.7 s for the warm build. The last run's copy answers it at once; the
+    build's copy replaces it when stored, and is kept for the next start."""
+    state_cache.write_saved(ws, {"tickets": [{"id": "t_old", "title": "From the last run"}], "rev": "old"})
+    release, began = _held_build(monkeypatch, ws)
+    cache = state_cache.StateCache(ws, "orch")
+    try:
+        t = _warm(cache)
+        assert began.wait(5)
+        t0 = time.monotonic()
+        early, age = cache.get()
+        assert time.monotonic() - t0 < 1.0
+        assert early["rev"] == "old" and _titles(early) == {"From the last run"}
+        assert "now" in early and 0 <= age < 60
+        release.set()
+        t.join(10)
+        now, _age = cache.get()
+        assert now["rev"] != "old" and "From the last run" not in _titles(now)
+        assert cache.saved is None
+        for _ in range(100):  # the build is kept in a thread of its own
+            kept = state_cache.read_saved(ws)
+            if kept and kept["state"]["rev"] == now["rev"]:
+                break
+            time.sleep(0.05)
+        assert kept["state"]["rev"] == now["rev"]
+    finally:
+        release.set()
+        cache.close()
+
+
+def test_a_copy_from_other_code_or_too_old_is_never_served(ws, monkeypatch):
+    """After `orch update` the page may read the state differently; a copy older than a day misleads more than a
+    short wait. Either way the first page waits for the build, as before."""
+    state_cache.write_saved(ws, {"tickets": [], "rev": "old"})
+    monkeypatch.setattr(state_cache, "_code_mark", lambda: "another install")
+    assert state_cache.read_saved(ws) is None
+    monkeypatch.undo()
+    state_cache.write_saved(ws, {"tickets": [], "rev": "old"})
+    assert state_cache.read_saved(ws) is not None
+    real_time = time.time
+    monkeypatch.setattr(state_cache.time, "time", lambda: real_time() + state_cache.SAVED_MAX_AGE + 60)
+    assert state_cache.read_saved(ws) is None
+    monkeypatch.undo()
+    (ws / ".orch" / "run" / "dashboard" / state_cache.SAVED).write_bytes(b"not gzip")
+    assert state_cache.read_saved(ws) is None
+
+
+def test_without_a_kept_copy_the_first_page_waits_for_the_warm_build(ws, monkeypatch):
+    release, began = _held_build(monkeypatch, ws)
+    cache = state_cache.StateCache(ws, "orch")
+    try:
+        t = _warm(cache)
+        assert began.wait(5)
+        got = {}
+        req = threading.Thread(target=lambda: got.update(state=cache.get()[0]))
+        req.start()
+        req.join(0.3)
+        assert req.is_alive()  # waits for the build: there is nothing older to show
+        release.set()
+        req.join(10)
+        t.join(10)
+        assert "Weekly report" in _titles(got["state"])
+    finally:
+        release.set()
+        cache.close()
+
+
+def test_the_copy_is_kept_at_most_once_a_minute_and_never_looks_like_a_change(ws, monkeypatch):
+    """A save on every build would write megabytes every few seconds while helpers work; the file is no .json, so
+    the change watcher does not count it (a save would start the next build)."""
+    from orch_dashboard import events
+
+    writes = []
+    monkeypatch.setattr(state_cache, "write_saved", lambda root, state: writes.append(state["rev"]))
+    cache = state_cache.StateCache(ws, "orch")
+    state = load_state(ws)
+    cache._store(state, "a", began=time.monotonic())
+    cache._store({**state, "rev": "second"}, "b", began=time.monotonic())
+    for _ in range(100):
+        if not cache.saving:
+            break
+        time.sleep(0.02)
+    assert writes == [state["rev"]]
+    monkeypatch.undo()
+    before = events.Revisions(ws).fingerprint()
+    state_cache.write_saved(ws, state)
+    assert events.Revisions(ws).fingerprint() == before
+    cache.close()
+
+
+def test_the_first_request_after_start_does_not_wait_for_add_ons_that_started_later(ws, monkeypatch):
+    """CI (2,000 tickets): the warm build was done when the page asked, but the add-ons that started after the
+    dashboard had written their run files, so the first request waited for a whole new build (2.5 s). Only a ticket
+    file or run record changed since makes it wait (ORCH-3504); anything else gets the copy at once and the build
+    it starts reaches the page on its stream."""
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)  # the start's warm build
+        warm_rev = cache.state["rev"]
+        release, began = _held_build(monkeypatch, ws)
+        run = ws / ".orch" / "run" / "services"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "insights.json").write_text('{"pid": 4242}')  # an add-on that started after the dashboard
+        t0 = time.monotonic()
+        state, _age = cache.get()
+        assert time.monotonic() - t0 < 1.0 and state["rev"] == warm_rev
+        assert began.wait(5)  # ... and a build of the new files started in the background
+        release.set()
+        _new_ticket(ws, "t_madelater9", "Made after the warm build")  # a ticket still waits (ORCH-3504)
+        cache.requested -= events.ATTENTION + 1
+        state, _age = cache.get()
+        assert "Made after the warm build" in _titles(state)
+    finally:
+        release.set()
+        revisions.close()
+        cache.close()

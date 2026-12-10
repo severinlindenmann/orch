@@ -58,6 +58,11 @@ elif args[0] == "ask" and "--take-back" in args:
     result = q
 elif args[0] == "ask":
     t = load(args[1])
+    if (
+        t.get("status") in ("done", "dropped") or (root / "refuse-asks").exists()
+    ):  # as the core: closed_ticket
+        print(json.dumps({"error": f"{t.get('key')} is closed; questions are not asked on it."}))
+        sys.exit(2)
     opts = [args[i + 1] for i, a in enumerate(args) if a == "--option"]
     # as the core: the same open question is not asked twice, the open one comes back
     same = [

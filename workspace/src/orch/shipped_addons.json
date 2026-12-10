@@ -89,6 +89,7 @@
    }
   ],
   "gitignore": [],
+  "leave": false,
   "name": "automation",
   "needs": true,
   "orch_api": 1,
@@ -254,6 +255,7 @@
   "gitignore": [
    ".orch/addons/browse/"
   ],
+  "leave": false,
   "name": "browse",
   "needs": false,
   "orch_api": 1,
@@ -352,6 +354,7 @@
    }
   ],
   "gitignore": [],
+  "leave": false,
   "name": "dashboard",
   "needs": false,
   "orch_api": 1,
@@ -473,6 +476,7 @@
    }
   ],
   "gitignore": [],
+  "leave": false,
   "name": "factory",
   "needs": true,
   "orch_api": 1,
@@ -605,6 +609,7 @@
    ".orch/cache/files/",
    ".orch/addons/files/"
   ],
+  "leave": false,
   "name": "files",
   "needs": false,
   "orch_api": 1,
@@ -704,6 +709,7 @@
    }
   ],
   "gitignore": [],
+  "leave": false,
   "name": "focus",
   "needs": true,
   "orch_api": 1,
@@ -810,6 +816,7 @@
    "claude-transcript/1"
   ],
   "gitignore": [],
+  "leave": false,
   "name": "insights",
   "needs": true,
   "orch_api": 1,
@@ -919,6 +926,7 @@
   "gitignore": [
    ".orch/addons/lessons/"
   ],
+  "leave": false,
   "name": "lessons",
   "needs": false,
   "orch_api": 1,
@@ -1058,6 +1066,7 @@
   "gitignore": [
    ".orch/addons/monitor/"
   ],
+  "leave": false,
   "name": "monitor",
   "needs": true,
   "orch_api": 1,
@@ -1165,6 +1174,7 @@
   "gitignore": [
    ".orch/addons/personal/"
   ],
+  "leave": false,
   "name": "personal",
   "needs": false,
   "orch_api": 1,
@@ -1340,6 +1350,7 @@
   "gitignore": [
    ".orch/addons/pull-requests/"
   ],
+  "leave": false,
   "merge_queue": {
    "add": [
     "queue",
@@ -1580,6 +1591,7 @@
   "gitignore": [
    ".orch/addons/services/"
   ],
+  "leave": true,
   "name": "services",
   "needs": true,
   "orch_api": 1,
@@ -1766,6 +1778,7 @@
   "gitignore": [
    ".orch/addons/sheets/"
   ],
+  "leave": false,
   "name": "sheets",
   "needs": false,
   "orch_api": 1,
@@ -1971,6 +1984,7 @@
    ".orch/skills-off.json",
    ".orch/skills-removed.json"
   ],
+  "leave": false,
   "name": "skills",
   "needs": false,
   "orch_api": 1,
@@ -2066,6 +2080,7 @@
    }
   ],
   "gitignore": [],
+  "leave": false,
   "name": "sync",
   "needs": true,
   "orch_api": 1,
@@ -2262,6 +2277,7 @@
   "gitignore": [
    ".orch/addons/usage/"
   ],
+  "leave": false,
   "name": "usage",
   "needs": true,
   "orch_api": 1,

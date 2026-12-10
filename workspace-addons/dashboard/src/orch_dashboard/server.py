@@ -2630,7 +2630,8 @@ def warm(srv) -> None:
 
     def build():
         try:
-            srv.state_cache.get(request=False)  # not a request: the first page still checks the files
+            # the last run's copy first, served to the first pages while this builds (ORCH-3652), then the build
+            srv.state_cache.warm()
         except Exception:  # noqa: BLE001, S110 - the first page builds it again and says what went wrong
             pass
         from . import ticketpages
@@ -2640,6 +2641,7 @@ def warm(srv) -> None:
         ticketpages.warm(srv.root)
         warm_views(srv)
 
+    srv.state_cache.expect_saved()
     threading.Thread(target=build, daemon=True, name="state-warm").start()
 
 
