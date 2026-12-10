@@ -360,7 +360,7 @@ if (typeof module === 'object' && module.exports) {
     }
     // the wall shows the same Runs on row (pages/livewall.js): it is drawn again when the pick changes
     const wallPaint = () => { if (typeof liveWallRepaint === 'function') liveWallRepaint(); };
-    window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, runsOn: () => runsOn('wall'), signedOut: liveSignedOut};
+    window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, runsOn: () => runsOn('wall'), signedOut: liveSignedOut, tool: () => runsOnNow()?.tool || ''};
     function place() {
       const el = bar.el; if (!el) return;
       const tab = document.getElementById('tabbar');

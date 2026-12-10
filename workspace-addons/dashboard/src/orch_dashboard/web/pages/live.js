@@ -26,7 +26,7 @@ function liveNewButtons() {
         disabled:grey, 'aria-describedby':grey ? 'live-sign-in' : null,
         title:open ? 'Already open: go to it' : n.what}, iconEl(open ? 'chevron-right' : 'plus'), h('span', {}, open ? 'Go to ' + n.title : n.say || n.title));  // every button has its icon (ORCH-1695): + starts, > goes to the open one
     }));
-  const notice = off && typeof signInNotice === 'function' ? signInNotice(state?.logins, 'live-sign-in') : null;
+  const notice = off && typeof signInNotice === 'function' ? signInNotice(state?.logins, 'live-sign-in', liveWin().LiveNew?.tool?.() || '') : null;
   if (notice) notice.id = 'live-sign-in';
   return notice ? fragment(buttons, notice) : buttons;
 }

@@ -378,7 +378,7 @@ function ticketForm(t, {host = null} = {}) {
   // ORCH-1852: Save ticket is the main button (and Enter with Cmd or Ctrl); Start now is the explicit, outlined
   // choice beside it, offered only when this workspace has a helper. Nothing starts a helper without that press.
   const startBtn = t || noHelper ? null : button('Start now', 'outline new-ticket-save-btn', () => { if (!created) startAfter = true; form.requestSubmit(); });
-  let startAfter = false;
+  let startAfter = false, startOff = false;  // startOff: the picked helper tool is not signed in (ORCH-3732)
   let go = null, startCell = null;
   if (!t) {
     // Save ticket and Start now side by side, each with one line under it saying what it does with the helper
@@ -398,7 +398,8 @@ function ticketForm(t, {host = null} = {}) {
       const logins = typeof state !== 'undefined' ? state?.logins : null, H = window.DashHelpers;
       const off = H?.helperStartReason ? H.helperStartReason(logins, helperChoice()) : '';
       const item = off ? H.helperSignedOut(logins, helperChoice()) : null;
-      startBtn.disabled = !!off;
+      startOff = !!off;
+      startBtn.disabled = !!(startOff || submit.disabled);  // a save in flight (or a ticket not yet made sure of) keeps it off: no second start
       startLine.id = 'new-ticket-start-why';
       if (off) startBtn.setAttribute('aria-describedby', startLine.id); else startBtn.removeAttribute('aria-describedby');
       startLine.textContent = off || who + ' begins at once. This may cost money.';
@@ -507,7 +508,7 @@ function ticketForm(t, {host = null} = {}) {
     // At once: the button that was pressed says what is happening (the helper start can take a while).
     const busy = startAfter && startBtn && !startBtn.hidden ? startBtn : submit, busyText = busy.textContent;
     busy.textContent = t || !startAfter ? 'Saving…' : 'Starting…'; busy.setAttribute('aria-busy', 'true'); if (startBtn) startBtn.disabled = true;
-    const idle = () => { launch?.fail(); launch = null; form.hidden = false; heads().forEach(n => { n.hidden = false; }); busy.textContent = busyText; busy.removeAttribute?.('aria-busy'); busy.ariaBusy = null; if (startBtn) startBtn.disabled = creationUnresolved; };
+    const idle = () => { launch?.fail(); launch = null; form.hidden = false; heads().forEach(n => { n.hidden = false; }); busy.textContent = busyText; busy.removeAttribute?.('aria-busy'); busy.ariaBusy = null; if (startBtn) startBtn.disabled = creationUnresolved || startOff; };
     togetherDone = false; epicProblems = [];
     // On the page the form steps aside for the starting moment at once (ORCH-1037); a refusal brings it back.
     if (onPage && window.UI?.launch) {

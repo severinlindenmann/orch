@@ -194,16 +194,21 @@ test('ORCH-3732: the notice says the one sentence with Sign in, never a terminal
   assert.equal(c.signInNotice({items:[{...NEVER, state:'works'}]}, 'x'), null);
   assert.equal(c.signInNotice({items:[{...NEVER, chosen:false}]}, 'x'), null, 'a tool not used here never blocks');
 });
-test('ORCH-3732: #sign-in lands on Home with the sign-in window of the chosen tool open', async () => {
-  const {c, dialogs} = context(() => ({state:'link', link:'https://auth.openai.com/x'}));
-  let rendered = 0;
+test('ORCH-3732: #sign-in lands on Home with the keyboard on Sign in; it never starts a sign-in by itself', async () => {
+  const {c, calls, dialogs} = context(() => ({state:'link', link:'https://auth.openai.com/x'}));
+  let rendered = 0, focused = '', asked = '';
+  const btn = {focus() { focused = 'yes'; }, scrollIntoView() {}};
   Object.assign(c, {location:{hash:'#sign-in'}, history:{replaceState:(a, b, h) => { c.location.hash = h; }}, render:() => { rendered++; },
-    state:{logins:{items:[NEVER]}}, setTimeout:f => { if (!c.ran) { c.ran = true; f(); } return 0; }});  // only the window's own opening, not its polling
+    state:{logins:{items:[NEVER]}}, setTimeout:f => { f(); return 0; }, CSS:{escape:x => x},
+    document:{querySelector:sel => { asked = sel; return btn; }}});
   vm.runInContext('signInRoute()', c);
   await flush();
   assert.equal(c.location.hash, '#home');
   assert.equal(rendered, 1);
-  assert.equal(dialogs[0]?.title, 'Sign in to Codex');
+  assert.equal(asked, ':is(button, a)[data-key="login-stopped-codex"]');
+  assert.equal(focused, 'yes');
+  assert.equal(dialogs.length, 0, 'no window and no sign-in without the person pressing Sign in');
+  assert.deepEqual(calls, []);
   vm.runInContext('signInRoute()', c);
-  assert.equal(dialogs.length, 1, 'once per #sign-in');
+  assert.equal(rendered, 1, 'once per #sign-in');
 });

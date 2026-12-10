@@ -261,16 +261,19 @@ function signInNotice(logins, key, helper = '') {
   return h('div', {className:'banner error', role:'status', 'data-key':key, 'data-sign-in':item.name},
     h('p', {className:'grow'}, text), signInAction(item, key + '-action'));
 }
-// #sign-in (Usage's Sign in, a link in a message): Home with the sign-in window of the chosen helper tool open.
+// #sign-in (Usage's Sign in, a link in a message): Home, with the keyboard on the Sign in of the chosen helper tool's
+// row in Blocked now. It never starts a sign-in by itself: only the person's press on Sign in does (outside review).
 let signInWanted = false;
 function signInRoute() {
   if (location.hash === '#sign-in') { signInWanted = true; history.replaceState(null, '', '#home'); if (typeof render === 'function') render(); }
   if (!signInWanted || typeof state === 'undefined' || !state?.logins) return;
   signInWanted = false;
   const item = window.DashHelpers?.helperSignedOut?.(state.logins);
-  // after the page change: the dashboard closes open windows on a page change (app.js), this one opens after it
-  if (item && item.renew && typeof renewLogin === 'function') setTimeout(() => renewLogin(item), 0);
-  else if (item) location.hash = '#settings/agent';
+  if (!item) return;
+  setTimeout(() => {  // after the page change has drawn Home (app.js)
+    const b = typeof document === 'object' ? document.querySelector(':is(button, a)[data-key="login-stopped-' + CSS.escape(item.name) + '"]') : null;
+    if (b) { b.focus(); b.scrollIntoView?.({block:'center'}); } else location.hash = '#settings/agent';
+  }, 0);
 }
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('hashchange', signInRoute);

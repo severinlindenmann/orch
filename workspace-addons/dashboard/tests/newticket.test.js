@@ -872,3 +872,14 @@ test('ORCH-3732: signed out, Start now is off with the sentence and Sign in; no 
   assert.equal(lines()[1], 'Claude begins at once. This may cost money.');
   assert.equal(walk(s.d).find(n => n.className === 'start-fix').hidden, true);
 });
+// Outside review (ORCH-3732): a state change while a save runs never turns Start now back on (no second start).
+test('ORCH-3732: Start now stays off while a save runs, also when the state changes meanwhile', async () => {
+  const H = require('../src/orch_dashboard/web/helpers.js');
+  const s = setupWith({agents:[{name:'claude', label:'Claude', chosen:true}]},
+    {DashHelpers:{scrubText:x => x, helperStartReason:H.helperStartReason, helperSignedOut:H.helperSignedOut}});
+  s.c.state.logins = {items:[]};
+  assert.equal(startNow(s).disabled, false);
+  saveBtn(s).disabled = true;  // what the submit sets while it saves
+  vm.runInContext('newTicketSay()', s.c);
+  assert.equal(startNow(s).disabled, true);
+});

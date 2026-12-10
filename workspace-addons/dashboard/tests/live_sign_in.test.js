@@ -14,11 +14,11 @@ function context(off) {
     for (const [k, v] of Object.entries(attrs || {})) { if (v == null) continue; if (['className', 'hidden', 'disabled'].includes(k)) n[k] = v; else n.attrs[k] = v; }
     return n; };
   const c = {h, fragment:(...k) => ({tag:'#frag', kids:k}), iconEl:() => null, liveSessions:() => [], liveBarNewOpen:() => null, state:{logins:{}},
-    signInNotice:() => ({tag:'div', attrs:{}, kids:['Codex is not signed in yet. Helpers start no new work until you sign in.', 'Sign in']}),
+    signInNotice:(logins, key, tool) => ({tag:'div', attrs:{}, tool, kids:['Codex is not signed in yet. Helpers start no new work until you sign in.', 'Sign in']}),
     window:{addEventListener() {}}, document:{addEventListener() {}}, addEventListener() {}};
   vm.createContext(c);
   try { vm.runInContext(SRC, c); } catch (_) { /* page code that needs the full dashboard is not used here */ }
-  c.window.LiveNew = {kinds:KINDS, signedOut:() => off};  // the bar's LiveNew (pages/livebar.js)
+  c.window.LiveNew = {kinds:KINDS, signedOut:() => off, tool:() => 'codex'};  // the bar's LiveNew (pages/livebar.js)
   return c;
 }
 const buttons = n => n.tag === '#frag' ? n.kids[0].kids : n.kids;
@@ -30,6 +30,7 @@ test('ORCH-3732: signed out, Start a helper, a chat and the manager are off; Ope
   assert.deepEqual(buttons(out).map(b => [b.attrs['data-live-new'], b.disabled === true]),
     [['empty', true], ['chat', true], ['terminal', false], ['manager', true]]);
   assert.equal(out.kids[1].id, 'live-sign-in');
+  assert.equal(out.kids[1].tool, 'codex', 'the notice names the tool of the Runs on row, the one the starts use');
 });
 test('ORCH-3732: signed in, every start is on and no notice', () => {
   const c = context('');
