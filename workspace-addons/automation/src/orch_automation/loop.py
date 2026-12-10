@@ -782,8 +782,6 @@ class Scheduler:
                             orchcli.set_ext(self.root, t, next_run=fmt(nxt))
                     continue
                 if is_due(cron, since, now, tz):
-                    if spec:
-                        upd["change_seen"] = mark
                     run_tid: str | None = tid
                     if sched.get("each_run") == "sub-ticket" and daily_or_slower(cron):
                         run_tid = self.occurrence(t, last_due(cron, now, tz), tz)
@@ -800,6 +798,10 @@ class Scheduler:
                         record_last_run(self.root, orchcli.ticket(self.root, tid) or t, now)
                     if res == "started":
                         started.append(run_tid)
+                    if spec and res in ("started", "pending"):
+                        # ORCH-3788: the change counts as seen only once core took the run; after a failed start
+                        # the next planned time starts it again without waiting for another change
+                        upd["change_seen"] = mark
                 nxt = next_after(cron, now, tz)
                 upd["next_run"] = fmt(nxt) if nxt else None
                 update_state(self.root, tid, **upd)
