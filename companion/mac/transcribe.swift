@@ -174,6 +174,56 @@ func serviceIn(_ file: URL) -> Service? {
     return Service(url: u.hasSuffix("/") ? String(u.dropLast()) : u, token: t)
 }
 
+/// Whether an address (numeric IPv4 or IPv6) is this Mac or the private network: loopback, 10/8, 172.16/12,
+/// 192.168/16, 100.64/10, fc00::/7, fe80::/10 (the same list as the workspace's check of a service address).
+func privateAddress(_ a: String) -> Bool {
+    let ip = a.split(separator: "%").first.map(String.init) ?? a
+    var v4 = in_addr()
+    if inet_pton(AF_INET, ip, &v4) == 1 {
+        let o = withUnsafeBytes(of: v4.s_addr) { Array($0) }
+        return o[0] == 127 || o[0] == 10 || (o[0] == 172 && (16..<32).contains(o[1])) || (o[0] == 192 && o[1] == 168)
+            || (o[0] == 100 && (64..<128).contains(o[1]))
+    }
+    var v6 = in6_addr()
+    guard inet_pton(AF_INET6, ip, &v6) == 1 else { return false }
+    let o = withUnsafeBytes(of: v6) { Array($0) }
+    if o[0..<15].allSatisfy({ $0 == 0 }) && o[15] == 1 { return true }  // ::1
+    if o[0..<10].allSatisfy({ $0 == 0 }) && o[10] == 0xff && o[11] == 0xff { return privateAddress("\(o[12]).\(o[13]).\(o[14]).\(o[15])") }
+    return (o[0] & 0xfe) == 0xfc || (o[0] == 0xfe && (o[1] & 0xc0) == 0x80)
+}
+
+/// Every address `host` resolves to (numeric). Blocks on the name lookup: never on the main thread.
+func addresses(_ host: String) -> [String] {
+    var hints = addrinfo()
+    hints.ai_socktype = SOCK_STREAM
+    var res: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return [] }
+    defer { freeaddrinfo(first) }
+    var out: [String] = []
+    var p: UnsafeMutablePointer<addrinfo>? = first
+    while let a = p {
+        var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        if getnameinfo(a.pointee.ai_addr, a.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 {
+            out.append(String(cString: buf))
+        }
+        p = a.pointee.ai_next
+    }
+    return out
+}
+
+/// A workspace-given service may use plain http only to this Mac or the private network (ORCH-3816 A), as orch
+/// Companion's own one: the key and the job key travel in its headers. https is always fine; for http every address
+/// the host resolves to must be private (`resolve` is the name lookup, swapped in the selftest). nil: the name is not
+/// found now (private network down?): nothing is sent, the caller waits as for a service that cannot be reached.
+func serviceSafe(_ svc: Service, resolve: (String) -> [String] = addresses) -> Bool? {
+    guard let u = URL(string: svc.url), let host = u.host else { return false }
+    if u.scheme == "https" { return true }
+    guard u.scheme == "http" else { return false }
+    if host == "localhost" { return true }
+    let found = resolve(host)
+    return found.isEmpty ? nil : found.allSatisfy(privateAddress)
+}
+
 enum Reply {
     case ok(Int, Data, [String: String])
     case unreachable
@@ -444,6 +494,14 @@ final class Transcriber {
         case .use(let s):
             svc = s
         }
+        switch serviceSafe(svc) {
+        case .some(true): break
+        case .some(false):
+            return blocked(dir, id, &j, info, "Transcript waits: the transcription service of this workspace uses plain "
+                + "http outside the private network. Ask its admin for an https address.")
+        case .none:
+            return down(dir, id, &j, info, words: "Transcript waits: the transcription service cannot be reached.", asked: nil)
+        }
         if j.refused == svc.tag && !force { return j.problem }
         j.refused = nil
         if j.pieces.isEmpty {
@@ -707,6 +765,18 @@ func transcribeSelftest() -> Int {
     check(retryDelay(1) == 60 && retryDelay(9) == 3600 && retryDelay(1, asked: 7200) == 3600 && retryDelay(2, asked: 10) == 120,
           "retry times")
     check(serviceIn(URL(fileURLWithPath: "/nonexistent")) == nil, "no wanted file, no service")
+    let tok = "ort_" + String(repeating: "a", count: 43)
+    func safe(_ url: String, _ ips: [String]) -> Bool? { serviceSafe(Service(url: url, token: tok), resolve: { _ in ips }) }
+    check(safe("https://t.example.org", ["203.0.113.5"]) == true && safe("http://localhost:8104", []) == true
+          && safe("http://127.0.0.1:8104", ["127.0.0.1"]) == true && safe("http://voice.wt:8104", ["100.90.1.2"]) == true
+          && safe("http://10.0.0.7:8104", ["10.0.0.7"]) == true && safe("http://[fd00::7]:8104", ["fd00::7"]) == true
+          && safe("http://box:8104", ["192.168.1.4", "fe80::1%en0"]) == true
+          && safe("http://[::ffff:10.1.1.1]", ["::ffff:10.1.1.1"]) == true,
+          "https anywhere; plain http to this Mac or the private network (ORCH-3816 A)")
+    check(safe("http://t.example.org", ["203.0.113.5"]) == false && safe("http://mixed:8104", ["10.0.0.7", "8.8.8.8"]) == false
+          && safe("http://172.32.0.1", ["172.32.0.1"]) == false && safe("http://[::ffff:8.8.8.8]", ["::ffff:8.8.8.8"]) == false
+          && safe("http://gone:8104", []) == nil,
+          "plain http to a public address is refused; a name not found now waits (nothing sent)")
     let pickDir = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: pickDir, withIntermediateDirectories: true)
     check(readPick(pickDir) == nil, "no pick yet: the call waits")
