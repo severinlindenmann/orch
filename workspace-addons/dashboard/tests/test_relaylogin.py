@@ -120,6 +120,7 @@ class Browser:
         self.port, self.host, self.scheme = port, host, scheme
         self.jar: dict[str, str] = {}
         self.page = None
+        self.verifier = "v" * 43  # what login.js keeps in this page's own storage (per origin)
 
     def req(self, method, path, body=None, origin=True):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -149,8 +150,12 @@ def _on(root):
     signin_relay.turn_on(root)
 
 
+def _check(v: str) -> str:
+    return hashlib.sha256(v.encode()).hexdigest()
+
+
 def _start(b):
-    r, out = b.req("POST", "/signin/relay/start", {})
+    r, out = b.req("POST", "/signin/relay/start", {"check": _check(b.verifier)})
     assert r.status == 200, out
     return json.loads(out)["url"]
 
@@ -158,7 +163,7 @@ def _start(b):
 def _key(b):
     """What session.js does on the way back: drop the code cookie, trade the code for the page key."""
     code = b.jar.pop("orch_relay_code")
-    r, out = b.req("POST", "/signin/relay/key", {"code": code})
+    r, out = b.req("POST", "/signin/relay/key", {"code": code, "verifier": b.verifier})
     assert r.status == 200 and r.getheader("Cache-Control") == "no-store", out
     b.page = json.loads(out)["secret"]
     return code
@@ -182,7 +187,9 @@ def test_the_way_back_code_trades_for_the_page_key_once(live):
     assert json.loads(out)["state"] == "signed-in"
     page = b.page
     b.page = None
-    r, out = b.req("POST", "/signin/relay/key", {"code": code})  # the same code again: spent
+    r, out = b.req(
+        "POST", "/signin/relay/key", {"code": code, "verifier": b.verifier}
+    )  # the same code again: spent
     assert r.status == 403 and out == b"This sign-in did not finish. Sign in again."
     assert page not in out.decode()
 
@@ -195,16 +202,44 @@ def test_the_code_needs_the_session_cookie_it_was_made_for(live):
     b = Browser(port)
     code = _back(b, relay)
     other = Browser(port)
-    r, _ = other.req("POST", "/signin/relay/key", {"code": code})  # no session cookie
+    r, _ = other.req("POST", "/signin/relay/key", {"code": code, "verifier": b.verifier})  # no session cookie
     assert r.status == 403
     b2 = Browser(port)
     code2 = _back(b2, relay)
     name = dashlogin.cookie_name(root)
     other.jar[name] = b.jar[name]  # b's session cookie with b2's code
-    r, _ = other.req("POST", "/signin/relay/key", {"code": code2})
+    r, _ = other.req("POST", "/signin/relay/key", {"code": code2, "verifier": b2.verifier})
     assert r.status == 403
-    r, _ = b2.req("POST", "/signin/relay/key", {"code": code2})  # spent by the wrong try
+    r, _ = b2.req("POST", "/signin/relay/key", {"code": code2, "verifier": b2.verifier})  # spent
     assert r.status == 403
+
+
+def test_both_cookies_without_the_page_verifier_give_no_key(live):
+    """Another server on this host gets every cookie of it (the session cookie and the code) and can send any
+    Origin from outside a browser; without the verifier from the page's own storage it gets no key."""
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code = _back(b, relay)
+    thief = Browser(port)
+    thief.jar = dict(b.jar)
+    for verifier in ("", "w" * 43):
+        r, out = thief.req("POST", "/signin/relay/key", {"code": code, "verifier": verifier})
+        assert r.status == 403 and out == b"This sign-in did not finish. Sign in again."
+    r, _ = b.req(
+        "POST", "/signin/relay/key", {"code": code, "verifier": b.verifier}
+    )  # spent by the wrong try
+    assert r.status == 403
+
+
+@pytest.mark.parametrize("body", [{}, {"check": "x" * 64}, {"check": "A" * 64}, {"check": 5}])
+def test_start_needs_the_page_check(live, body):
+    root, port, _ = live
+    _on(root)
+    b = Browser(port)
+    r, out = b.req("POST", "/signin/relay/start", body)
+    assert r.status == 400 and out == b"This page is out of date. Reload it and try again."
+    assert "orch_relay_flow" not in b.jar
 
 
 def test_an_ended_or_unknown_code_gives_no_key(live, monkeypatch):
@@ -214,12 +249,12 @@ def test_an_ended_or_unknown_code_gives_no_key(live, monkeypatch):
     _on(root)
     b = Browser(port)
     code = _back(b, relay)
-    for bad in ({"code": "x" * 43}, {"code": 5}, {}):
+    for bad in ({"code": "x" * 43, "verifier": b.verifier}, {"code": 5}, {"verifier": b.verifier}, {}):
         r, _ = b.req("POST", "/signin/relay/key", bad)
         assert r.status == 403
     real = time.time
     monkeypatch.setattr(relaylogin.time, "time", lambda: real() + relaylogin.CODE_LIFE + 1)
-    r, _ = b.req("POST", "/signin/relay/key", {"code": code})
+    r, _ = b.req("POST", "/signin/relay/key", {"code": code, "verifier": b.verifier})
     assert r.status == 403
 
 
@@ -234,7 +269,9 @@ def test_the_code_route_is_fenced(live):
     c.request("POST", "/signin/relay/key", json.dumps({"code": code}), h)
     r = c.getresponse()
     assert r.status == 403 and b"secret" not in r.read()
-    r, _ = b.req("POST", "/signin/relay/key", {"code": code})  # the refused try did not reach the code
+    r, _ = b.req(
+        "POST", "/signin/relay/key", {"code": code, "verifier": b.verifier}
+    )  # the refused try did not reach the code
     assert r.status == 200
 
 
@@ -251,7 +288,7 @@ def test_door_endpoint_reports_the_relay_only_when_on(live):
 
 def test_start_is_refused_while_the_door_is_off(live):
     _, port, _ = live
-    r, out = Browser(port).req("POST", "/signin/relay/start", {})
+    r, out = Browser(port).req("POST", "/signin/relay/start", {"check": _check("v" * 43)})
     assert r.status == 403 and b"does not sign in through the relay" in out
 
 
@@ -266,12 +303,13 @@ def test_start_sets_the_flow_cookie_and_answers_the_relay_page(live):
     assert "Max-Age=600" in raw
     flow = relay.flows[url.rsplit("/", 1)[1]]
     assert flow["return_to"] == f"https://{HOST}/signin/relay/back"
+    assert raw.split(";")[0].endswith("." + _check(b.verifier))  # the page's check rides with the flow
 
 
 def test_start_needs_https_off_this_computer(live):
     root, port, _ = live
     _on(root)
-    r, out = Browser(port, scheme="http").req("POST", "/signin/relay/start", {})
+    r, out = Browser(port, scheme="http").req("POST", "/signin/relay/start", {"check": _check("v" * 43)})
     assert r.status == 403 and b"https" in out
 
 
@@ -432,7 +470,7 @@ def test_unreachable_relay_is_said_in_one_line(live):
     root, port, relay = live
     _on(root)
     relay.down = True
-    r, out = Browser(port).req("POST", "/signin/relay/start", {})
+    r, out = Browser(port).req("POST", "/signin/relay/start", {"check": _check("v" * 43)})
     assert r.status == 503 and b"cannot be reached" in out and b"\n" not in out.strip()
 
 

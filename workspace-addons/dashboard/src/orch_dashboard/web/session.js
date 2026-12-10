@@ -86,16 +86,19 @@
   });
   // Back from Sign in with the relay (ORCH-3033): the server left a one-time code in a short cookie, never the page
   // key itself (ORCH-3724: browsers send a host's cookies to every port of it). The cookie is dropped at once and the
-  // code traded for this page's key, which goes into this page's storage; every other request of this load waits
+  // code traded (with the verifier login.js kept in this origin's storage) for this page's key, which goes into this
+  // page's storage; every other request of this load waits
   // for it (pendingSignIn), so the first ones (the sign-in chip's state too) already carry the key.
   (function relayKey() {
     var m = /(?:^|;\s*)orch_relay_code=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || "");
     if (!m) return;
     document.cookie = "orch_relay_code=; Path=/; Max-Age=0; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+    var verifier = "";  // login.js kept it in this origin's storage at the start: another port never has it
+    try { verifier = localStorage.getItem("orch_relay_verifier") || ""; localStorage.removeItem("orch_relay_verifier"); } catch (e) { verifier = ""; }
     var done = realFetch("/signin/relay/key", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: m[1] }),
+      body: JSON.stringify({ code: m[1], verifier: verifier }),
     }).then(function (r) {
       if (!r.ok) return;  // a spent or ended code: the page shows the sign-in screen (the cookie alone never acts)
       return r.json().then(function (j) {

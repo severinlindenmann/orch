@@ -6,18 +6,21 @@ signed in: a session record of orch.dashlogin (door "relay", 30 days from its la
 the relay on use). They act as themselves (`--by human:<name>`), like a person with a password.
 
 Routes:
-  POST /signin/relay/start -> {url}: the fence ran (Origin = this Host). Sets the browser's flow cookie
+  POST /signin/relay/start {check} -> {url}: the fence ran (Origin = this Host). Sets the browser's flow cookie
       (HttpOnly, SameSite=Lax: the way back is a top-level navigation from the relay's site; Path=/signin/relay,
-      10 minutes) and answers the relay page the browser goes to. Only over https, or on this computer's own
+      10 minutes; it also carries `check`, the sha256 of a verifier login.js keeps in this page's own storage)
+      and answers the relay page the browser goes to. Only over https, or on this computer's own
       address (Login 2's rule).
   GET /signin/relay/back?code=&state=: needs the flow cookie (cleared here). Signs in, sets the session cookie
       like the password door (HttpOnly, SameSite=Strict, Secure over https, 30 days) plus a one-time code for the
       page's script (a short cookie, never the page key itself: ORCH-3724), and goes to `/`: always `/`, never an
       address from the request. A problem: a small page with one line and "Try again".
-  POST /signin/relay/key {code} -> {secret}: session.js trades the one-time code for the page key, in the answer
-      body. The code works once, for 120 s, and only with the session cookie it was made for. Browsers send a
-      host's cookies to every port of that host, so the code cookie can reach another local page; it is spent by
-      the first load of `/`, and a code alone is never the key (pagesession: the key is never in a cookie).
+  POST /signin/relay/key {code, verifier} -> {secret}: session.js trades the one-time code for the page key, in
+      the answer body. The code works once, for 120 s, only with the session cookie it was made for and only with
+      the verifier whose sha256 the start carried. Browsers send a host's cookies to every port of that host, so
+      another local server can get both cookies (and send any Origin from outside a browser); the verifier lives
+      in localStorage, per origin, so only this dashboard's own page has it (PKCE's idea). The key itself is never
+      in a cookie (pagesession).
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import re
 import secrets
 import threading
 import time
@@ -37,14 +41,16 @@ START = "/signin/relay/start"
 BACK = "/signin/relay/back"
 FLOW_COOKIE = "orch_relay_flow"
 KEY = "/signin/relay/key"
+CHECK = re.compile(r"[0-9a-f]{64}")  # sha256 hex of the page's verifier
+OLD_PAGE = "This page is out of date. Reload it and try again."
 CODE_COOKIE = "orch_relay_code"  # a one-time code session.js reads and trades for the page key (not HttpOnly)
 CODE_LIFE = 120  # seconds a code (and its cookie) lives
 CODES_MAX = 256  # codes kept at once; the oldest leave first
 NO_KEY = "This sign-in did not finish. Sign in again."
 
-# sha256(code) -> (sha256(session cookie), page key, expires). In memory: a restart between the way back and the
+# sha256(code) -> (sha256(session cookie), sha256(verifier), page key, expires). In memory: a restart between the way back and the
 # first page load ends the hand-over, and the person signs in again (the cookie alone never acts).
-_codes: dict[str, tuple[str, str, float]] = {}
+_codes: dict[str, tuple[str, str, str, float]] = {}
 _codes_lock = threading.Lock()
 
 
@@ -52,26 +58,27 @@ def _sha(v: str) -> str:
     return hashlib.sha256(v.encode()).hexdigest()
 
 
-def _hand_over(cookie: str, page: str) -> str:
-    """A new one-time code that trades for `page` together with the session `cookie`."""
+def _hand_over(cookie: str, check: str, page: str) -> str:
+    """A new one-time code that trades for `page` together with the session `cookie` and the verifier of `check`."""
     code = secrets.token_urlsafe(32)
     now = time.time()
     with _codes_lock:
-        for k in [k for k, v in _codes.items() if v[2] <= now]:
+        for k in [k for k, v in _codes.items() if v[3] <= now]:
             del _codes[k]
         while len(_codes) >= CODES_MAX:
             del _codes[next(iter(_codes))]
-        _codes[_sha(code)] = (_sha(cookie), page, now + CODE_LIFE)
+        _codes[_sha(code)] = (_sha(cookie), check, page, now + CODE_LIFE)
     return code
 
 
-def _take(code: str, cookie: str) -> str | None:
-    """The page key for this code and session cookie, once; the code is spent by any try."""
+def _take(code: str, cookie: str, verifier: str) -> str | None:
+    """The page key for this code, session cookie and verifier, once; the code is spent by any try."""
     with _codes_lock:
         rec = _codes.pop(_sha(code), None)
-    if rec is None or rec[2] <= time.time():
+    if rec is None or rec[3] <= time.time():
         return None
-    return rec[1] if hmac.compare_digest(rec[0], _sha(cookie)) else None
+    ok = hmac.compare_digest(rec[0], _sha(cookie)) & hmac.compare_digest(rec[1], _sha(verifier))
+    return rec[2] if ok else None
 
 
 def _mods():
@@ -108,14 +115,16 @@ def start_post(h):
         return pwlogin._text(
             h, 403, "Sign-in only works over https. Open the https address of this dashboard."
         )
+    body = tokenlogin._read_json(h, limit=500)
+    check = body.get("check") if body else None
+    if not isinstance(check, str) or not CHECK.fullmatch(check):
+        return pwlogin._text(h, 400, OLD_PAGE)
     try:
         url, binding = sr.start(h.root, _origin(h))
     except sr.Refused as e:
         return pwlogin._text(h, 503 if isinstance(e, sr.Unreachable) else 403, str(e))
     secure = "; Secure" if _origin(h).startswith("https://") else ""
-    cookie = (
-        f"{FLOW_COOKIE}={binding}; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age={sr.FLOW_LIFE}{secure}"
-    )
+    cookie = f"{FLOW_COOKIE}={binding}.{check}; HttpOnly; SameSite=Lax; Path=/signin/relay; Max-Age={sr.FLOW_LIFE}{secure}"
     return pwlogin._json(h, 200, {"url": url}, {"Set-Cookie": cookie})
 
 
@@ -150,12 +159,13 @@ def back_get(h, query: str):
         c = SimpleCookie(h.headers.get("Cookie") or "").get(FLOW_COOKIE)
     except Exception:  # noqa: BLE001 - a broken cookie header is no cookie
         c = None
-    if c is None or not c.value:
+    binding, _, check = (c.value if c is not None else "").partition(".")
+    if not binding or not CHECK.fullmatch(check):
         return _problem(h, sr.BAD_BROWSER, clear)
     if len(q) > 3 or "error" in q:  # the person stopped at the relay, or something else came back
         return _problem(h, sr.ENDED, clear)
     try:
-        person = sr.finish(h.root, code, state, c.value, host=h.headers.get("Host") or "")
+        person = sr.finish(h.root, code, state, binding, host=h.headers.get("Host") or "")
     except sr.Refused as e:
         return _problem(h, str(e), clear)
     https = person["origin"].startswith("https://")
@@ -171,7 +181,7 @@ def back_get(h, query: str):
     cookies = [
         *(x + secure for x in clear),
         f"{dl.cookie_name(h.root)}={s['cookie']}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}",
-        f"{CODE_COOKIE}={_hand_over(s['cookie'], s['page'])}; SameSite=Strict; Path=/; Max-Age={CODE_LIFE}{secure}",
+        f"{CODE_COOKIE}={_hand_over(s['cookie'], check, s['page'])}; SameSite=Strict; Path=/; Max-Age={CODE_LIFE}{secure}",
     ]
     return h._send(
         303,
@@ -197,14 +207,15 @@ def key_post(h):
     if getattr(h, "_frame", None):
         return pwlogin._text(h, 403, "This request was refused.")
     body = tokenlogin._read_json(h, limit=500)
-    code = body.get("code") if isinstance(body, dict) else None
+    code = body.get("code") if body else None
+    verifier = body.get("verifier") if body else None
     try:
         c = SimpleCookie(h.headers.get("Cookie") or "").get(dl.cookie_name(h.root))
     except Exception:  # noqa: BLE001 - a broken cookie header is no cookie
         c = None
-    if not isinstance(code, str) or not code or c is None or not c.value:
+    if not all(isinstance(x, str) and x for x in (code, verifier)) or c is None or not c.value:
         return pwlogin._text(h, 403, NO_KEY)
-    page = _take(code, c.value)
+    page = _take(code, c.value, verifier)
     if page is None:
         return pwlogin._text(h, 403, NO_KEY)
     return pwlogin._json(h, 200, {"secret": page}, {"Referrer-Policy": "no-referrer"})

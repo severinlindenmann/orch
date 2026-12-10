@@ -9,7 +9,7 @@ const vm = require('node:vm');
 
 function load(cookie, answer) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'orch_dashboard', 'web', 'session.js'), 'utf8');
-  const sent = [], saved = {}, cookies = [];
+  const sent = [], saved = { orch_relay_verifier: 'v'.repeat(43) }, cookies = [];
   let release;
   const gate = new Promise((r) => { release = r; });
   const window = {
@@ -26,7 +26,7 @@ function load(cookie, answer) {
   const loc = { hash: '', pathname: '/', search: '', href: 'https://ws.example/', origin: 'https://ws.example', protocol: 'https:', reload() {} };
   const ctx = {
     window, document, location: loc, history: { replaceState() {} }, navigator: {},
-    localStorage: { getItem: (k) => saved[k] || '', setItem: (k, v) => { saved[k] = v; } },
+    localStorage: { getItem: (k) => saved[k] || '', setItem: (k, v) => { saved[k] = v; }, removeItem: (k) => { delete saved[k]; } },
     sessionStorage: { getItem: () => '', removeItem() {}, setItem() {} },
     Headers: class { constructor() { this.got = {}; } set(k, v) { this.got[k] = v; } }, URL, Object, JSON, Promise,
   };
@@ -41,7 +41,8 @@ test('the one-time code is traded for the page key before any other request', as
   const p = load('other=1; orch_relay_code=' + code, ok);
   assert.ok(p.cookies.some((c) => c.startsWith('orch_relay_code=;') && c.includes('Max-Age=0') && c.includes('Secure')));
   assert.deepStrictEqual(p.sent.map((s) => s.u), ['/signin/relay/key']);
-  assert.match(p.sent[0].body, new RegExp('"code":"' + code + '"'));
+  assert.deepStrictEqual(JSON.parse(p.sent[0].body), { code, verifier: 'v'.repeat(43) });  // the verifier of this origin
+  assert.strictEqual(p.saved.orch_relay_verifier, undefined);  // used once
   const early = p.window.fetch('/api/state');  // a script asks while the trade runs: it waits
   await new Promise((r) => setTimeout(r, 5));
   assert.strictEqual(p.sent.length, 1);
