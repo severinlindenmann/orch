@@ -40,7 +40,7 @@ def _running_elsewhere(root: Path) -> dict | None:
         rec = service._record(root)
         if not rec or rec.get("pid") == os.getpid():  # nothing recorded, or our own record: leave it alone
             return None
-        cur = service.running(root)
+        cur = service.running(root, slow_ok=True)  # a busy one still holds its port (ORCH-3703)
     except (RuntimeError, OSError):
         return None
     return cur if cur and cur.get("pid") != os.getpid() else None
@@ -282,7 +282,7 @@ def _open(args, root: Path) -> int:
 
     if tickets.agent_tool() is not None and not pagelaunch.is_test_workspace(root):
         return fail(f"Only a person can sign in. Run {OPEN_COMMAND} in your own terminal.", "agent")
-    cur = service.running(root)
+    cur = service.running(root, patient=True)  # the sign-in link goes only to a proven dashboard
     if not cur:
         return fail("The dashboard is not running. Start it with: orch start", "not running")
     local = service.url(cur["port"])
@@ -363,7 +363,7 @@ def _service(args, root: Path) -> int:
             out({"stopped": False, "note": note}, note)
     else:
         try:
-            cur = service.running(root)
+            cur = service.running(root, slow_ok=True)
         except RuntimeError:
             cur = None
         data = {"running": bool(cur), **({"pid": cur["pid"], "url": service.url(cur["port"])} if cur else {})}

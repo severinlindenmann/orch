@@ -138,14 +138,24 @@ def _record(root: Path) -> dict | None:
     return {"pid": pid, "port": port, "nonce": nonce, "started": started}
 
 
-def running(root: Path) -> dict | None:
-    """{pid, port} of THIS workspace's background dashboard, verified (see module doc); else None (file dropped)."""
+def running(root: Path, *, slow_ok: bool = False, patient: bool = False) -> dict | None:
+    """{pid, port} of THIS workspace's background dashboard, verified (see module doc); else None (file dropped).
+    Our own recorded process whose server only answers slowly (ORCH-3703) keeps its record: `slow_ok` callers
+    (start, status) get it with "slow": True so no second dashboard starts; others get None. `patient` asks again
+    for up to ANSWER_WAIT s first (before a sign-in link is sent to that port)."""
     rec = _record(root)
-    got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]) if rec else False
-    if (
-        got is True or got == SLOW
-    ):  # SLOW: our own process, only busy (ORCH-3703): keep it, never start a second
+    if not rec:
+        runfiles.remove(_dir(root) / "server.json")
+        return None
+    got = (
+        _is_ours_patient(root, rec)
+        if patient
+        else _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
+    )
+    if got is True:
         return {"pid": rec["pid"], "port": rec["port"]}
+    if got == SLOW:  # our own busy process: never dropped, never proven either
+        return {"pid": rec["pid"], "port": rec["port"], "slow": True} if slow_ok else None
     runfiles.remove(_dir(root) / "server.json")  # stale or not ours: ignored, rewritten on the next start
     return None
 
@@ -225,7 +235,9 @@ def start(root: Path, port: int | None = None) -> dict:
             port = kept_port(root)
         except remote.Invalid as e:
             raise RuntimeError(f"{e} Fix it: orch dashboard start --port <number>, or --port auto.") from None
-    cur = running(root)
+    cur = running(root, slow_ok=True)  # a busy one is ours too: never a second dashboard (ORCH-3703)
+    if cur and cur.get("slow"):
+        return {"pid": cur["pid"], "port": cur["port"]}
     prefer = None
     moved = bool(cur and port and cur["port"] != port)
     if (

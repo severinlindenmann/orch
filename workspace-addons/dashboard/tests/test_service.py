@@ -475,8 +475,12 @@ def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, m
     monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
     monkeypatch.setattr(service, "ident", lambda port, c: None)  # busy: no answer within 2 s
     monkeypatch.setattr(service, "ANSWER_WAIT", 0.3)
-    assert service.running(ws) == {"pid": 4242, "port": 8430}  # still ours: no second dashboard is started
-    assert (service._dir(ws) / "server.json").exists()
+    assert service.running(ws) is None  # not proven: no sign-in link goes there
+    assert (service._dir(ws) / "server.json").exists()  # but the record stays
+    # still ours: start and status see it, so no second dashboard is started
+    assert service.running(ws, slow_ok=True) == {"pid": 4242, "port": 8430, "slow": True}
+    assert service.start(ws) == {"pid": 4242, "port": 8430}
+    assert service.running(ws, patient=True) is None
     assert service.stop(ws) == "not verified" and kills == []  # never signalled without the proof
     assert (service._dir(ws) / "server.json").exists()  # a later stop can still find it
     # once it answers with the proof, it stops
