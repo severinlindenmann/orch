@@ -215,7 +215,8 @@ pub fn msg_json(key: &Key, m: &Msg) -> Value {
 
 /// The message as a receiver gets it, or `None` when the relay cannot open it (ORCH-3731, owner's pick): it is held
 /// back from every inbox, list and feed, so no receiver acks it empty, and the relay log names it so the admin can
-/// fix the key. It stays stored (not acked) and is handed out as usual once it opens again.
+/// fix the key. It stays stored and unacked: the inbox hands it out once it opens again; lists and feeds that a
+/// reader already paged past show it on a fresh read only.
 pub fn deliverable_json(key: &Key, m: &Msg) -> Option<Value> {
     match try_open(key, m) {
         Some((body, extra)) => Some(msg_json_of(m, body, extra)),
@@ -235,7 +236,20 @@ pub fn open_deliverable(key: &Key, m: &Msg) -> Option<(Value, Map<String, Value>
     v
 }
 
+/// Logs a held-back message once per id while the relay runs (inbox long-polls and feeds read it again and again).
 fn held_back(m: &Msg) {
+    static LOGGED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+        std::sync::Mutex::new(None);
+    {
+        let mut seen = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = seen.get_or_insert_with(Default::default);
+        if seen.len() >= 10_000 {
+            seen.clear();
+        }
+        if !seen.insert(m.id.clone()) {
+            return;
+        }
+    }
     tracing::error!(
         "message {} from {} to {} cannot be opened (wrong master key or damaged row); held back, not delivered",
         m.id,
