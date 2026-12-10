@@ -1945,7 +1945,7 @@ def run_last(t: dict, q: dict, card: dict, root: Path | None = None) -> dict:
     rows = t.get("run_attempts") if isinstance(t.get("run_attempts"), dict) else {}
     last = rows.get(q["id"]) if isinstance(rows.get(q["id"]), dict) else None
     out: dict = {"phone_run": runcard.phone_ok(q)}
-    if (card.get("run") or {}).get("class") == "login":
+    if (card.get("run") or {}).get("class") in ("login", "copy"):  # copy: Run in terminal (ORCH-3600)
         out["run_terminal"] = runcard.terminal_ok(root, q)
         now = runcard.login_now(t, q["id"])
         if now:

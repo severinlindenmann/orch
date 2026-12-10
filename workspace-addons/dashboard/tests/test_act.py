@@ -2317,6 +2317,7 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
     monkeypatch.setattr(actions, "_run", lambda argv, **k: seen.update(argv=argv) or R())
     monkeypatch.setattr(actions, "_run_with_fds", lambda argv, fds, **k: seen.update(argv=argv) or R())
     for op, args in (("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64, "confirmed": True}),
+                     ("card.term", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64}),
                      ("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}),
                      ("run.allow.remove", {"entry": "a_0123456789"})):  # fmt: skip
         with pytest.raises(actions.NeedsPerson):
@@ -2328,6 +2329,12 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
     assert argv[:4] == ["run", "once", "t_abcdef", "q1"] and "--confirmed" in argv and "dashboard" in argv
     with pytest.raises(actions.BadRequest):  # never without the person's confirm
         actions.build_argv("card.once", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64})
+    # ORCH-3600: Run in terminal opens the card's window, the command waiting for the person's Enter there
+    argv = actions.build_argv("card.term", {"ticket": "t_abcdef", "key": "q1", "digest": "a" * 64})
+    assert (
+        argv[:4] == ["review", "run", "t_abcdef", "q1"] and "--terminal" in argv and "--confirmed" not in argv
+    )
+    assert "card.term" in actions.PERSON_GRANT_OPS
     assert actions.build_argv("run.allow.remove", {"entry": "a_0123456789"})[:3] == [
         "run",
         "allow-remove",

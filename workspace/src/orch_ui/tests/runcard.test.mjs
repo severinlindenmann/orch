@@ -341,3 +341,84 @@ test('no Run once on the phone, for orch commands, or without the page offering 
   assert.ok(!UI.runCard(copyItem(), {}).btns().includes('Run once'));
   assert.equal(UI.runCard(copyItem(), {once: () => ({ok: true}), started: 'j_abcdefghij'}).dataset.state, 'started');
 });
+
+// ORCH-3600 (owner picked draft A on ORCH-3255): Run in terminal on a card with a command orch did not check.
+const draftAItem = () => ({kind: 'run', no_label: "Don't make the key", ok_label: 'I ran it',
+  run: {command: 'bash tools/add-newsletter-key.sh', cwd: '~/workspace-demo', class: 'copy', changes: 'Makes one key and stores it in the shared vault', undo: 'Delete newsletter-key in the shared vault'}});
+
+test('draft A: a copy card with termRun shows the terminal box, Changes, Undo and the decline button', () => {
+  const {UI} = load();
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true, terminal: 't_term01'}), no: async () => ({ok: true})});
+  assert.equal(c.dataset.state, 'ready');
+  assert.ok(c.className.includes('run-term-card'));
+  const text = c.textContent;
+  assert.match(text, /Runs in ~\/workspace-demo/);
+  assert.match(text, /Changes.*Makes one key/);
+  assert.match(text, /Undo.*Delete newsletter-key/);
+  assert.match(text, /Terminal on this page · ~\/workspace-demo/);
+  assert.match(text, /\$ bash tools\/add-newsletter-key\.sh/);
+  assert.match(text, /orch did not check this command/);
+  assert.deepEqual(c.btns().filter(b => b !== 'Copy'), ['Run in terminal', "Don't make the key"]);
+  assert.equal(c.all(n => n.innerHTMLSets > 0).length, 0);
+});
+
+test('draft A: the click opens the terminal in the card, typed and waiting for Enter', async () => {
+  const {UI} = load();
+  const mounted = [];
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true, terminal: 't_term01'}), mount: (host, id) => { mounted.push(id); return true; }});
+  c.byAct('term').click();
+  assert.equal(c.dataset.state, 'opening');
+  await tick(); await tick();
+  assert.equal(c.dataset.state, 'live');
+  assert.deepEqual(mounted, ['t_term01']);
+  assert.match(c.textContent, /Typed into the terminal on this page\. Press Enter there and type your password when it asks\. The card answers itself when it ends well\./);
+  assert.match(c.textContent, /Waiting for your Enter/);
+  assert.equal(c.byClass('is-waiting').length, 1);
+});
+
+test('draft A: a refused click says why and the card stays ready', async () => {
+  const {UI} = load();
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: false, error: 'Only the owner can run a "!" command.'})});
+  c.byAct('term').click();
+  await tick(); await tick();
+  assert.equal(c.dataset.state, 'ready');
+  assert.match(c.textContent, /Only the owner/);
+});
+
+test('draft A: running, failed with its output, and done with the evidence line', () => {
+  const {UI} = load();
+  const live = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), underway: {state: 'running', terminal: 't_term01'}, mount: () => true});
+  assert.equal(live.dataset.state, 'live');
+  assert.match(live.textContent, /Running/);
+  const failed = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), last: {exit: 1, output: 'Wrong password.', error: 'It ended with exit code 1. Nothing was marked as done.'}});
+  assert.equal(failed.dataset.state, 'failed');
+  assert.match(failed.textContent, /Exit 1/);
+  assert.match(failed.textContent, /Wrong password\./);
+  assert.ok(failed.btns().includes('Run it again'));
+  const done = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), ticket: 'DT-72', ran: {at: new Date(2026, 11, 10, 9, 41).toISOString(), output: 'Key made.\nStored in the shared vault as newsletter-key.'}});
+  assert.equal(done.dataset.state, 'done');
+  assert.match(done.textContent, /Exit 0/);
+  assert.match(done.textContent, /I ran it · You ran it at 09:41 · what it printed is saved as evidence on DT-72 \(never the password\)/);
+  assert.ok(!done.btns().includes("Don't make the key"));
+});
+
+test('draft A: a phone keeps the copy card (the phone never runs it)', () => {
+  const {UI} = load();
+  const c = UI.runCard(draftAItem(), {phone: true, termRun: async () => ({ok: true})});
+  assert.ok(!c.className.includes('run-term-card'));
+});
+
+test('draft A: typing off shows the switch while the terminal is open', () => {
+  const {UI} = load();
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), underway: {state: 'waiting', terminal: 't_term01'}, mount: () => true,
+    typing: {on: () => false, set: async () => ({ok: true}), watch() {}}});
+  assert.ok(c.byAct('typing'));
+  assert.match(c.textContent, /Turn on typing to run it here/);
+});
+
+test('draft A: Run once stays on a card that has it (it leads to orch\'s confirm)', () => {
+  const {UI} = load();
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), once: async () => ({ok: true}), no: async () => ({ok: true})});
+  assert.deepEqual(c.btns().filter(b => b !== 'Copy'), ['Run in terminal', 'Run once', "Don't make the key"]);
+  assert.equal(c.byAct('once').textContent, 'Run once');
+});
