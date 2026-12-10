@@ -35,7 +35,7 @@ module.exports = {
       '  ("agent:relay from ph_iphone0001", "phone", "From iPhone: Here are two photos of the flyer stand. Does the logo read well from the door?\\nPhoto: " + F + "photo-1.png\\nPhoto: " + F + "photo-2.png"),',
       '  ("agent:relay from ph_iphone0001", "phone", "From iPhone: Three more from the door, and the price list\\nPhoto: " + F + "door-1.png\\nPhoto: " + F + "door-2.png\\nPhoto: " + F + "door-3.png\\nFile: " + F + "price-list.pdf"),',
       '  ("human:you", None, "Maybe this one as well\\n\\nI added a file to this ticket: Screenshot 21-09.png. Read it first."),',
-      '  ("agent:claude", None, "Both photos read well from the door. The plan is in .orch/tickets/" + tid + "/artifacts/stand-plan.pdf"),',
+      '  ("agent:helper", None, "Both photos read well from the door. The plan is in .orch/tickets/" + tid + "/artifacts/stand-plan.pdf"),',
       ']',
       'for by, via, text in lines:',
       '    tickets.apply_op(root, tid, lambda tk, by=by, via=via, text=text: tickets.add_history(tk, by, text, via, chat=True), by=by)',
