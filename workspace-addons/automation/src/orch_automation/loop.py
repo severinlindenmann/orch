@@ -423,9 +423,12 @@ class Scheduler:
             if running:  # ORCH-827: watched to its end (the role page shows how long each run took)
                 continue
             del self.watch[tid]
-            took = 0
+            # a live run has no log (core's start answer says "log": None): it took at least until now, never 0
+            # seconds (ORCH-3792: an hour-long session was asked about as 'stopped within 10 seconds')
+            took = 0 if w.get("log") else max(0, round(time.time() - w["t0"]))
             try:
-                took = max(0, round(os.stat(self.root / w["log"]).st_mtime - w["t0"])) if w.get("log") else 0
+                if w.get("log"):
+                    took = max(0, round(os.stat(self.root / w["log"]).st_mtime - w["t0"]))
             except OSError:
                 pass
             t = orchcli.ticket(self.root, tid)
