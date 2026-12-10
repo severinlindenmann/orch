@@ -795,3 +795,141 @@ def test_systemd_last_exit_reads_the_code_of_a_run_that_exited(monkeypatch):
     assert d.last_exit(_spec()) is None
     out["text"] = "ExecMainCode=0\nExecMainStatus=0\n"  # never ran to an end
     assert d.last_exit(_spec()) is None
+
+
+# ---------------------------------------------------------------- not loaded, folder gone, closed ticket (ORCH-3659)
+
+
+def _record(ws, sid="budget", **fields):
+    p = ws / ".orch/addons/services/services" / f"{sid}.json"
+    rec = json.loads(p.read_text(encoding="utf-8"))
+    rec.update(fields)
+    p.write_text(json.dumps(rec), encoding="utf-8")
+
+
+def _set_ticket(ws, tid, **fields):
+    p = ws / "fake-tickets" / f"{tid}.json"
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t.update(fields)
+    p.write_text(json.dumps(t), encoding="utf-8")
+
+
+def test_a_job_that_is_not_loaded_is_shown_once_as_stopped_not_failing_n_times(cli, fake, ws, clock, orch):
+    _add(cli)
+    fake.not_loaded.add("budget")  # e.g. after a login with auto off: launchd does not know the label
+    said = []
+    for i in range(12):
+        clock["t"] = T0 + 60 * (i + 1)
+        code, out = jrun(cli, "check")
+        assert code == 0
+        res = out["checked"][0]
+        assert res["failing"] is False and res["health"]["text"] == watch.NOT_LOADED_TEXT
+        said.append(res.get("did"))
+    assert [d for d in said if d] == [f"Budget guard: {watch.NOT_LOADED_TEXT}."]  # said once, not every pass
+    assert not orch.asks() and _state(ws)["watch"]["events"] == []
+    _code, out = jrun(cli, "list")
+    row = out["services"][0]
+    assert row["state"] == "stopped" and row["failing"] is False and row["question"] is None
+    assert row["health"]["text"] == watch.NOT_LOADED_TEXT  # no "it failed 9 times in the last 10 minutes"
+
+
+def test_an_old_failing_count_of_a_job_that_is_not_loaded_is_not_shown(cli, fake, ws, clock, orch):
+    _add(cli)
+    fake.not_loaded.add("budget")
+    p = ws / ".orch/addons/services/state/budget.json"
+    st = json.loads(p.read_text(encoding="utf-8"))
+    st["watch"] = {"events": [T0 - 60 * i for i in range(9)], "failing": True, "checked_at": watch._iso(T0)}
+    p.write_text(json.dumps(st), encoding="utf-8")  # what an older orch left: failing, 9 invented events
+    _code, out = jrun(cli, "list")
+    row = out["services"][0]
+    assert row["state"] == "stopped" and row["health"]["text"] == watch.NOT_LOADED_TEXT
+
+
+def test_a_missing_folder_stops_the_restart_loop_once_and_asks_nothing(cli, fake, ws, clock, orch, tmp_path):
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    gone = tmp_path / "removed working copy"
+    _record(ws, share={"dir": str(gone), "mark": "x"})
+    fake.entries["budget"]["running"] = False
+    for i in range(6):
+        clock["t"] = T0 + 60 * (i + 1)
+        _crash(fake)  # launchd starts it again and again, it exits at once: the folder is not there
+        res = _check(cli)
+        assert res["failing"] is False
+        assert res["health"]["text"] == f"Its folder {gone} is missing"
+    assert [c for c in fake.calls if c[0] == "stop"] == [
+        ("stop", "budget")
+    ]  # taken off the computer's list once
+    assert not orch.asks()
+    _code, out = jrun(cli, "list")
+    row = out["services"][0]
+    assert row["state"] == "stopped" and row["health"]["text"] == f"Its folder {gone} is missing"
+    # the folder is back: the job is not loaded any more, so it is stopped (not failing) until it is started
+    gone.mkdir()
+    clock["t"] = T0 + 600
+    res = _check(cli)
+    assert res["failing"] is False and res["health"]["text"] == watch.NOT_LOADED_TEXT
+    assert len([c for c in fake.calls if c[0] == "stop"]) == 1 and not orch.asks()
+
+
+def test_a_folder_orch_may_not_look_at_is_not_called_missing(ws, monkeypatch):
+    def denied(path, *a, **k):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(watch.os, "stat", denied)
+    assert watch.missing_folder(ws, {"id": "x", "cwd": ".", "share": {"dir": "/Volumes/Private/x"}}) is None
+
+
+def test_a_closed_ticket_gets_no_question_the_services_ticket_gets_it_once(cli, fake, ws, clock, orch):
+    _set_ticket(ws, "t_abc123", status="done")
+    _make_failing(cli, fake, clock)
+    asks = orch.asks()
+    assert len(asks) == 1 and asks[0]["args"][1] != "DM1-12"  # never on the closed ticket
+    own = orch.ticket(asks[0]["args"][1])
+    assert own["title"] == "Services: Budget guard keeps stopping" and len(own["questions"]) == 1
+    for i in range(5):
+        clock["t"] = T0 + 240 + 60 * i
+        _crash(fake)
+        _check(cli)
+    assert len(orch.asks()) == 1  # the open question stays the one question
+    _code, out = jrun(cli, "list")
+    assert out["services"][0]["question"]["ticket"] == own["id"]
+
+
+def test_a_refused_question_is_not_asked_again_on_every_pass(cli, fake, ws, clock, orch):
+    (ws / "refuse-asks").write_text(
+        "", encoding="utf-8"
+    )  # every ticket refuses (closed, or the core says no)
+    _make_failing(cli, fake, clock)
+    assert len(orch.asks()) == 1
+    for i in range(50):  # 50 more minutes of passes: no second try within the hour
+        clock["t"] = T0 + 240 + 60 * i
+        _crash(fake)
+        code, out = jrun(cli, "check")
+        assert code == 0 and "error" not in out["checked"][0]
+    assert len(orch.asks()) == 1
+    clock["t"] = T0 + 180 + watch.ASK_PAUSE
+    _check(cli)
+    assert len(orch.asks()) == 2  # tried again after an hour, not 58 times an hour
+
+
+def test_a_missing_folder_on_a_tool_that_cannot_say_loaded_is_stopped_and_said_once(
+    cli, fake, ws, clock, orch, tmp_path, monkeypatch
+):
+    """systemd and Windows never say `loaded`: after the stop the job still reads not loaded=None (review)."""
+    _add(cli)
+    _record(ws, share={"dir": str(tmp_path / "gone"), "mark": "x"})
+    fake.entries["budget"]["running"] = False
+    real_stop = fake.stop
+
+    def stop_like_systemd(spec):
+        real_stop(spec)
+        fake.not_loaded.discard(spec.sid)
+
+    monkeypatch.setattr(fake, "stop", stop_like_systemd)
+    did = []
+    for i in range(5):
+        clock["t"] = T0 + 60 * (i + 1)
+        did.append(_check(cli).get("did"))
+    assert [c for c in fake.calls if c[0] == "stop"] == [("stop", "budget")]
+    assert len([d for d in did if d]) == 1 and not orch.asks()

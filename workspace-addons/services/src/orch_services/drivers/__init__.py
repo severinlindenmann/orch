@@ -47,6 +47,9 @@ class Status:
     pid: int | None = None
     since: str | None = None  # RFC 3339 UTC, when the platform says it
     starting: bool = False  # not running yet, but the platform is still launching it (slow start under load)
+    # False: the computer's service tool does not have the job loaded at all (launchd), so nothing will start it
+    # again by itself; None: the platform cannot say. A job that is not loaded is stopped, not failing (ORCH-3659).
+    loaded: bool | None = None
 
 
 class Driver:
