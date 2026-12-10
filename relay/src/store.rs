@@ -844,9 +844,10 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
     let ids: Vec<String> = st
         .query_map([cutoff, at - 86400], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    // ORCH-3729: the row goes first, the file after; an error never leaves a row whose file is gone
     for id in &ids {
-        let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
         c.execute("DELETE FROM blobs WHERE id=?1", [id])?;
+        let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
     }
     c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
     c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;

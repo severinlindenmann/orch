@@ -604,10 +604,13 @@ async fn del_group(
 ) -> Res<StatusCode> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();
-    let affected = groups::delete(&c, &id)?;
+    // ORCH-3729: all of it or nothing (a failure midway rolls back)
+    let tx = c.unchecked_transaction()?;
+    let affected = groups::delete(&tx, &id)?;
     if !affected.is_empty() {
-        store::bump_and_hint(&c, &app.key, &affected)?;
+        store::bump_and_hint(&tx, &app.key, &affected)?;
     }
+    tx.commit()?;
     drop(c);
     app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
@@ -662,6 +665,12 @@ async fn put_rules(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Re
         if !store::ws_exists(&c, f) || !store::ws_exists(&c, t) {
             return Err(invalid("Every rule needs two existing workspaces."));
         }
+        // ORCH-3729: a switch of the wrong type is refused, never read as off
+        for k in ["text", "files", "delegate", "start"] {
+            if !r[k].is_null() && !r[k].is_boolean() {
+                return Err(invalid(format!("`{k}` must be true or false.")));
+            }
+        }
         let b = |k: &str| r[k].as_bool().unwrap_or(false);
         new.insert(
             (f.to_string(), t.to_string()),
@@ -669,9 +678,11 @@ async fn put_rules(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Re
         );
     }
     let old = all_rules(&c)?;
-    c.execute("DELETE FROM rules", [])?;
+    // ORCH-3729: the old list is replaced in one go (a failure midway keeps it whole)
+    let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM rules", [])?;
     for ((f, t), x) in &new {
-        c.execute(
+        tx.execute(
             "INSERT INTO rules(from_id,to_id,text,files,delegate,start) VALUES(?1,?2,?3,?4,?5,?6)",
             params![f, t, x[0], x[1], x[2], x[3]],
         )?;
@@ -684,8 +695,9 @@ async fn put_rules(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Re
         }
     }
     if !affected.is_empty() {
-        store::bump_and_hint(&c, &app.key, &affected)?;
+        store::bump_and_hint(&tx, &app.key, &affected)?;
     }
+    tx.commit()?;
     drop(c);
     app.notify.notify_waiters();
     Ok(Json(rules_json(&new)))
@@ -979,17 +991,20 @@ fn save_shared(app: &AppState, kind: &str, name: &str, value: &Value) -> Res<i64
         [name],
         |r| r.get(0),
     )?;
-    let ver = shared::put_item(&c, &app.key, kind, name, value)?;
+    // ORCH-3729: the item, its default groups and the hint go together or not at all
+    let tx = c.unchecked_transaction()?;
+    let ver = shared::put_item(&tx, &app.key, kind, name, value)?;
     // A new tool goes to the members of every group whose defaults include its kind (an update changes no one's access).
     if is_new {
-        groups::grant_new_item(&c, kind, name)?;
+        groups::grant_new_item(&tx, kind, name)?;
     }
     // The transcription service has one place (ORCH-3437): the old voice memo setting goes once it is saved here.
     if kind == "credentials" && name == shared::MEETING_SERVICE {
-        crate::transcribe::remove_legacy_service(&c)?;
+        crate::transcribe::remove_legacy_service(&tx)?;
     }
-    let affected = shared::assigned_ws(&c, kind, name);
-    store::bump_and_hint(&c, &app.key, &affected)?;
+    let affected = shared::assigned_ws(&tx, kind, name);
+    store::bump_and_hint(&tx, &app.key, &affected)?;
+    tx.commit()?;
     drop(c);
     app.notify.notify_waiters();
     Ok(ver)
@@ -1053,8 +1068,14 @@ async fn assign(
         .collect::<Result<_, _>>()?;
     let mut want = vec![];
     for kind in shared::KINDS {
+        // ORCH-3729: a field of the wrong type is refused, never read as an empty list (that took everything away)
+        if !v[kind].is_null() && !v[kind].is_array() {
+            return Err(invalid(format!("`{kind}` must be a list of names.")));
+        }
         for n in v[kind].as_array().cloned().unwrap_or_default() {
-            let n = n.as_str().unwrap_or("").to_string();
+            let Some(n) = n.as_str().map(str::to_string) else {
+                return Err(invalid(format!("`{kind}` must be a list of names.")));
+            };
             let exists: bool = c.query_row(
                 &format!(
                     "SELECT EXISTS(SELECT 1 FROM {} WHERE name=?1)",
@@ -1070,14 +1091,17 @@ async fn assign(
         }
     }
     let (added, missing) = needed_skills(&c, &app.key, &had, &mut want)?;
-    c.execute("DELETE FROM assign WHERE ws=?1", [&ws])?;
+    // ORCH-3729: the old list is replaced in one go (a failure midway keeps the workspace's tools)
+    let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM assign WHERE ws=?1", [&ws])?;
     for (k, n) in want {
-        c.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO assign(ws,kind,name) VALUES(?1,?2,?3)",
             params![ws, k, n],
         )?;
     }
-    store::bump_and_hint(&c, &app.key, &[ws])?;
+    store::bump_and_hint(&tx, &app.key, &[ws])?;
+    tx.commit()?;
     drop(c);
     app.notify.notify_waiters();
     Ok(Json(json!({"added": added, "missing": missing})))

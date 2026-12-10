@@ -494,11 +494,15 @@ async fn post_message_v2(
             match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
                 crate::msgv2::Out::V2(mut m) => {
                     chk.attach(&mut m);
-                    chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                    // ORCH-3729: the row and its index lines go in together, or a retry is answered as a
+                    // duplicate of a row that reaches nobody
+                    let tx = c.unchecked_transaction()?;
+                    chk.store(&tx, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                    crate::feed::after_old_store(&tx, &app.key, &m)?;
+                    tx.commit()?;
                     if to_device(&m) {
                         store::note_phone_path(&c, &me, true); // ORCH-3183: v2, but not to `person`
                     }
-                    crate::feed::after_old_store(&c, &app.key, &m)?;
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
                     match crate::msgv2::push_form(&m) {
                         Some(q) => (q, true),
@@ -601,6 +605,10 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Workspace uploads held in memory at the same time (each up to 100 MB).
+pub const UPLOADS_AT_ONCE: usize = 4;
+static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
+
 async fn post_blob(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -620,6 +628,8 @@ async fn post_blob(
             return Err(too_large("Files can be at most 100 MB."));
         }
     }
+    // ORCH-3729: at most UPLOADS_AT_ONCE uploads are held in memory at a time; the others wait their turn.
+    let _turn = UPLOADS.acquire().await.map_err(internal)?;
     // Stream the body; the cap is enforced while streaming. The buffer is sealed in place.
     let mut buf: Vec<u8> = Vec::new();
     let mut hasher = Sha256::new();
@@ -640,10 +650,15 @@ async fn post_blob(
         .await
         .map_err(internal)?;
     drop(buf);
-    app.db.lock().unwrap().execute(
+    let stored = app.db.lock().unwrap().execute(
         "INSERT INTO blobs(id,uploader,size,sha256,created_at) VALUES(?1,?2,?3,?4,?5)",
         params![id, me, size as i64, sha, now()],
-    )?;
+    );
+    if let Err(e) = stored {
+        // ORCH-3729: no row, no file (the purge lists blobs from the database and would never find it)
+        let _ = tokio::fs::remove_file(app.blob_path(&id)).await;
+        return Err(e.into());
+    }
     Ok((
         StatusCode::CREATED,
         Json(json!({"blob_id": id, "size": size, "sha256": sha})),
