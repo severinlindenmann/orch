@@ -238,6 +238,10 @@ struct Journal: Codable {
     var deletes: [String] = []  // "<Service.tag> <job id>": finished jobs whose DELETE did not go through yet
 }
 
+/// The longest one piece waits for its job (ORCH-3798): 30 minutes plus twice its length, then it goes back to
+/// the line (the job is deleted on the service) and the next recordings get their turn.
+func pieceWaitLimit(_ seconds: Double) -> Double { 1800 + 2 * seconds }
+
 final class Transcriber {
     let home: URL
     let keys: KeyStore
@@ -251,6 +255,7 @@ final class Transcriber {
     var asleep: () -> Set<String> = { [] }
     var testRetry: Double?
     var poll: (first: Double, later: Double) = (5, 15)
+    var pieceWait: Double?  // tests: a short wait for one piece's job
     var onChange: (() -> Void)?
 
     init(home: URL, keys: KeyStore) { self.home = home; self.keys = keys }
@@ -625,6 +630,12 @@ final class Transcriber {
                 default: break  // waiting, running
                 }
             }
+            if Date().timeIntervalSince(began) > (pieceWait ?? pieceWaitLimit(p.seconds)) {
+                // a job that never finishes never holds up every later transcript: back to the line, tried again later
+                p.job = nil; keys.remove(kid)
+                forget(svc, jid, &j)
+                return .down(busy: true, asked: nil)
+            }
             Thread.sleep(forTimeInterval: Date().timeIntervalSince(began) < 60 ? poll.first : poll.later)
         }
     }
@@ -695,5 +706,6 @@ func transcribeSelftest() -> Int {
     check(!writePick(pickDir, []) && readPick(pickDir) == nil, "an empty pick is never saved")
     check(writePick(pickDir, ["a1", "b2"]) && readPick(pickDir) == ["a1", "b2"], "a pick is saved and read back")
     try? FileManager.default.removeItem(at: pickDir)
+    check(pieceWaitLimit(300) == 2400 && pieceWaitLimit(0) == 1800, "one piece waits at most 30 min plus twice its length")
     return failed
 }
