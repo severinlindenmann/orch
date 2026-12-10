@@ -553,6 +553,62 @@ def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int
     return emit(args, res, f"{word}. Next: orch monitor log")
 
 
+def _size(p: Path) -> int:
+    try:
+        return p.stat().st_size
+    except OSError:
+        return 0
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1_000_000:.1f} MB" if n >= 100_000 else f"{n / 1000:.0f} KB"
+
+
+def cmd_doctor(args, root: Path) -> int:
+    """Why Monitor looks wrong: is the loop running, the last look that failed, and how big its files are."""
+    from . import runfiles, service
+
+    st = store.state(root)
+    err = st.get("last_error") if isinstance(st.get("last_error"), dict) else None
+    pid = service.running_pid(root)
+    try:
+        log = runfiles.run_dir(root, "monitor") / "monitor.log"
+    except RuntimeError:
+        log = None
+    base = store.base(root)
+    sizes = {
+        "log": _size(log) if log else 0,
+        "audit": _size(base / "actions.jsonl") + _size(base / "actions.1.jsonl"),
+        "state": _size(base / "state.json"),
+    }
+    last_ok = st.get("checked_at")
+    data = {
+        "running": bool(pid),
+        **({"pid": pid} if pid else {}),
+        "last_look_at": api.iso(last_ok),
+        "last_error": {"at": api.iso(err.get("at")), "error": str(err.get("error", ""))} if err else None,
+        "log_bytes": sizes["log"],
+        "audit_bytes": sizes["audit"],
+        "state_bytes": sizes["state"],
+    }
+    lines = ["Monitor's loop is running." if pid else "Monitor's loop is not running. Start it: orch monitor start"]
+    lines.append(f"Last look: {data['last_look_at'] or 'none yet'}.")
+    if err:
+        newer = isinstance(last_ok, (int, float)) and isinstance(err.get("at"), (int, float)) and last_ok > err["at"]
+        lines.append(
+            f"Last error ({data['last_error']['at']}): {data['last_error']['error']}"
+            + (" Looks work again since." if newer else "")
+        )
+    else:
+        lines.append("No look has failed.")
+    lines.append(
+        f"Log {_mb(sizes['log'])}, actions {_mb(sizes['audit'])}, state {_mb(sizes['state'])}"
+        + (" (log: .orch/run/monitor/monitor.log)." if log else ".")
+    )
+    nxt = "orch monitor tick (one look by hand)" if err else "orch monitor"
+    return emit(args, data, "\n".join(lines) + f"\nNext: {nxt}")
+
+
 def cmd_clean_list(args, root: Path) -> int:
     out = []
     for e, label in catalogue.ALL.items():
@@ -843,6 +899,7 @@ def parser() -> argparse.ArgumentParser:
     cp.add_argument("--winvm", help="a winvm clone (read only while it runs; never started)")
     cp.add_argument("--vm", action="store_true", help="it is a virtual computer, not a server")
     cp.add_argument("--production", action="store_true", help="a production server: rules only warn there")
+    s("doctor", "why Monitor looks wrong: the last failed look and how big its files are")
     s("view", "the dashboard tab (orch)")
     s("needs", "rows for orch needs (orch)")
     s("before-start", "may a new helper start now (orch)")
@@ -878,6 +935,8 @@ def main(argv: list[str] | None = None) -> int:
 
             doc = loop.tick(root, wait_remote=True)
             return emit(args, doc, now_text(doc))
+        if args.cmd == "doctor":
+            return cmd_doctor(args, root)
         if args.cmd == "computers":
             return cmd_computers(args, root)
         if args.cmd == "computer":
