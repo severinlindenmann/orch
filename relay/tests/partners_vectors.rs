@@ -101,3 +101,72 @@ fn purposes_and_fields() {
     // a relay statement can never pass as a workspace statement: the purposes do not overlap
     assert!(p.iter().all(|x| !msgsig::PURPOSES.contains(x)));
 }
+
+/// ORCH-3384: the hello, accept and state statements (contracts/relay-partners.md section 6).
+#[test]
+fn statements() {
+    let v = vectors();
+    let cases = v["statements"].as_array().unwrap();
+    assert!(cases.len() >= 30);
+    for c in cases {
+        let name = c["name"].as_str().unwrap();
+        let purpose = c["purpose"].as_str().unwrap();
+        let fields: Vec<&str> = c["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_str().unwrap())
+            .collect();
+        let want_fields: &[&str] = match purpose {
+            "relay-hello" => &orch_relay::partners::HELLO_FIELDS,
+            "relay-accept" => &orch_relay::partners::ACCEPT_FIELDS,
+            "relay-state" => &orch_relay::partners::STATE_FIELDS,
+            _ => panic!("{name}: unknown purpose"),
+        };
+        assert_eq!(fields, want_fields, "{name}");
+        let key: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(c["key"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let bytes = URL_SAFE_NO_PAD
+            .decode(c["bytes"].as_str().unwrap())
+            .unwrap();
+        let sig = URL_SAFE_NO_PAD.decode(c["sig"].as_str().unwrap()).unwrap();
+        let got =
+            orch_relay::partners::read_statement(&bytes, &sig, &key, purpose, purpose, want_fields);
+        let want = c["result"].as_str().unwrap();
+        match got {
+            Ok(_) => assert_eq!(want, "ok", "{name}: passed, the vector says {want}"),
+            Err(e) => assert_eq!(e.code(), want, "{name}: {e:?}"),
+        }
+    }
+    // the connection id is the SHA-256 of the hello bytes
+    let k = &v["connect"];
+    let hb = URL_SAFE_NO_PAD
+        .decode(k["hello_bytes"].as_str().unwrap())
+        .unwrap();
+    use sha2::Digest;
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(&hb)),
+        k["conn_id"].as_str().unwrap()
+    );
+}
+
+#[test]
+fn invites() {
+    for i in vectors()["invites"].as_array().unwrap() {
+        let text = i["text"].as_str().unwrap();
+        let got = orch_relay::partners::parse_invite(text);
+        if i["ok"].as_bool().unwrap() {
+            let p = got.unwrap_or_else(|| panic!("refused: {text}"));
+            assert_eq!(p.origin, i["origin"].as_str().unwrap());
+            assert_eq!(p.relay_id, i["relay_id"].as_str().unwrap());
+            assert_eq!(p.fingerprint, i["fingerprint"].as_str().unwrap());
+            assert_eq!(p.invite_id, i["invite_id"].as_str().unwrap());
+            assert_eq!(p.secret, i["secret"].as_str().unwrap());
+        } else {
+            assert!(got.is_none(), "passed: {text}");
+        }
+    }
+}
