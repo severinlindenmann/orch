@@ -959,3 +959,55 @@ def test_case_clash_keep_my_name_ends_the_pause(machines):
     assert not run(b).get("paused")  # the same remote: the choice holds
     with pytest.raises(repo.Refused, match="no name clash"):
         pause.resolve_case(b, NEW_NAME, plain_args(), now=NOW)
+
+
+def test_an_allowed_deletion_keeps_later_left_out_files_out(root):
+    """ORCH-3833: the allowed deletion of t_abc123 must not forget the 'leave it out' of a later path, and the
+    deletion record is spent only when the step really goes through."""
+    from test_step import configure
+
+    from orch_sync import records
+
+    configure(root)
+    save(root)
+    other = "tickets/t_def456.json"
+    save(root, other, {**ticket(), "id": "t_def456"})
+    for n in range(6):  # enough files that one ticket deletion is no mass removal
+        save(root, f"tickets/t_def456/artifacts/n{n}.txt", b"plain")
+    secret = "tickets/t_def456/artifacts/zz key.txt"
+    save(root, secret, SECRET)
+    assert run(root)["paused"]["files"] == [secret]
+    pause.leave_out(root, secret, plain_args(), now=NOW)
+    assert not success(root).get("paused")
+    held = step.entries(root, "HEAD")[TICKET][1]
+    entry = records.make(root, "delete", f"t_abc123:{held}", {"ticket": "t_abc123", "blob": held})
+    step.write(root, "run/sync/allow-delete.json", step.encoded({"t_abc123": entry}))
+    repo.safe(root, TICKET).unlink()
+    result = run(root)
+    assert not result.get("paused") and not result.get("last_error"), result
+    assert TICKET not in tracked(root) and not repo.safe(root, TICKET).exists()
+    assert secret not in tracked(root) and repo.safe(root, secret).read_bytes() == SECRET
+    assert cli.read(root, "allow-delete") == {}
+
+
+def test_an_allowed_deletion_stays_when_the_step_pauses(root):
+    """ORCH-3833: a pause later in the same pass keeps the person's deletion record for the next pass."""
+    from test_step import configure
+
+    from orch_sync import records
+
+    configure(root)
+    save(root)
+    other = "tickets/t_def456.json"
+    save(root, other, {**ticket(), "id": "t_def456"})
+    for n in range(6):
+        save(root, f"tickets/t_def456/artifacts/n{n}.txt", b"plain")
+    success(root)
+    held = step.entries(root, "HEAD")[TICKET][1]
+    entry = records.make(root, "delete", f"t_abc123:{held}", {"ticket": "t_abc123", "blob": held})
+    step.write(root, "run/sync/allow-delete.json", step.encoded({"t_abc123": entry}))
+    repo.safe(root, TICKET).unlink()
+    secret = "tickets/t_def456/artifacts/zz key.txt"
+    save(root, secret, SECRET)
+    assert run(root)["paused"]["files"] == [secret]
+    assert "t_abc123" in cli.read(root, "allow-delete")  # not spent: the step did not go through

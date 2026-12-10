@@ -236,6 +236,7 @@ def stage(root, head, index, state, now):
     generals, preserved = set(), set()
     odd = 0
     left = cli.read(root, "left-out")  # Leave it out (pause.leave_out): checked per path against its bytes
+    spent = set()  # allowed ticket deletions used in this pass (ORCH-3833)
     for path in sorted(names):
         if any(path.startswith(f"tickets/{tid}/") for tid in preserved):
             continue  # The index already contains HEAD's artifacts.
@@ -292,9 +293,7 @@ def stage(root, head, index, state, now):
                         allowed = cli.read(root, "allow-delete").get(Path(path).stem)
                         target = f"{Path(path).stem}:{old[path][1]}"
                         if records.ok(root, "delete", target, allowed):
-                            left = cli.read(root, "allow-delete")
-                            left.pop(Path(path).stem, None)
-                            write(root, "run/sync/allow-delete.json", encoded(left))
+                            spent.add(Path(path).stem)  # the record goes only once the step went through
                             repo.git(root, "update-index", "--force-remove", "--", path, index=index)
                             continue
                         write(root, path, blob(root, old[path]))
@@ -343,6 +342,11 @@ def stage(root, head, index, state, now):
     validate_tree(root, tree)  # every byte, including unchanged staged blobs
     held = {Path(p).stem for p in entries(root, tree) if paths.TICKET.fullmatch(p)}
     renumber(root, index, now, held=held, live=True)
+    if spent:  # every check passed: the person's deletion records are used up
+        allowed_deletes = cli.read(root, "allow-delete")
+        for tid in spent:
+            allowed_deletes.pop(tid, None)
+        write(root, "run/sync/allow-delete.json", encoded(allowed_deletes))
     return repo.git(root, "write-tree", index=index).stdout.decode().strip()
 
 
