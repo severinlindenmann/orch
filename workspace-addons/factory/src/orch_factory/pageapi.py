@@ -6,11 +6,12 @@ from __future__ import annotations
 import os
 import re
 import stat
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import ask, authority, autopilot, flow, handover, orchcli, render, service, watch
+from . import ask, authority, autopilot, flow, handover, measure, orchcli, render, service, watch
 from .render import clean
 from .store import Refused, Store, clock, no_links
 
@@ -478,19 +479,56 @@ def _derive(root, store, ticket, tickets):
     return d
 
 
+_remeasuring: set = set()  # keys measured again in the background right now (one at a time per key)
+_remeasure_lock = threading.Lock()
+
+
+def _kept_minutes(key, compute):
+    """Measured minutes kept per key (ORCH-3584): the first are measured now; ones older than MEASURE_TTL are given at
+    once while one thread measures again (a third of a second per ticket on a record of 4,000 runs, and the page asks
+    every 15 s). compute() gives the minutes or None: the record could not be read, which is kept the same way (a
+    record with one unreadable run measured again on every read)."""
+    seen = _measured.get(key)
+    if seen is None:
+        value = compute()
+        _measured[key] = (time.monotonic(), value)
+        return value
+    if time.monotonic() - seen[0] >= MEASURE_TTL:
+        with _remeasure_lock:
+            start = key not in _remeasuring
+            _remeasuring.add(key)
+        if start:
+
+            def work():
+                try:
+                    _measured[key] = (time.monotonic(), compute())
+                except Exception:  # noqa: BLE001, S110 - the kept value stays; the next read tries again
+                    pass
+                finally:
+                    with _remeasure_lock:
+                        _remeasuring.discard(key)
+
+            threading.Thread(target=work, daemon=True, name="factory-measure").start()
+    return seen[1]
+
+
 def _show_measured(root, d):
     """The shown active time is measured from core's record, as `next` and the watcher do; the cached value is only
     what is left when nobody measured (watcher off) or the record can't be read (never a made-up 0 %)."""
     if d.get("phase") != "started" or d.get("kind") != "run":
         return
-    key = (str(root), d["tid"])
-    seen = _measured.get(key)
-    if seen and time.monotonic() - seen[0] < MEASURE_TTL:
-        d["used"] = seen[1]
-        return
-    flow._measure(root, d)
-    if d.get("measured"):
-        _measured[key] = (time.monotonic(), d["used"])
+    fresh = (str(root), d["tid"]) not in _measured
+
+    def compute():
+        mine = dict(d)  # measured on a copy: a renewal in the background never changes an answer being built
+        flow._measure(root, mine)
+        return mine["used"] if mine.get("measured") else None
+
+    used = _kept_minutes((str(root), d["tid"]), compute)
+    if used is not None:
+        d["used"] = used
+        if fresh:
+            d["measured"] = True
 
 
 def _day(row):
@@ -561,7 +599,11 @@ def _workspace_name(root):
 
 
 def _day_limit(root, store, tickets, journal):
-    status = autopilot.day_status(root, store, tickets, journal)
+    def minutes(ids, since):  # kept and renewed in the background like each order's time (_kept_minutes)
+        key = (str(root), "day", tuple(ids), since.isoformat())
+        return _kept_minutes(key, lambda: measure.active_minutes(root, ids, since=since))
+
+    status = autopilot.day_status(root, store, tickets, journal, minutes=minutes)
     if status is None:
         return None
     return {**status, "warning": autopilot.day_warning(status)}

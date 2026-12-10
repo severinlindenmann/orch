@@ -150,6 +150,36 @@ def test_a_good_view_is_kept_and_renewed_in_the_background(ws, fake_orch, monkey
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 3  # after an action: pulled before answering
 
 
+def test_a_view_minutes_old_is_served_at_once_while_it_renews(ws, fake_orch, monkeypatch):
+    """ORCH-3584: the first open after a few quiet minutes waited for `orch <name> view` (3 s for Services on a
+    big workspace). The open tab asks again every 15 s, so a view up to VIEW_KEEP old is served at once."""
+    from orch_dashboard import views
+
+    p = ViewPuller(ws, str(fake_orch))
+    runs = []
+    real = p._run
+    monkeypatch.setattr(p, "_run", lambda name, *a: runs.append(name) or real(name, *a))
+    assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1
+    p.last["scheduler"]["fetched"] -= 10 * 60
+    assert views.VIEW_KEEP > 10 * 60
+    monkeypatch.setattr(p, "_renew", lambda name: runs.append(("renew", name)))
+    assert p.pull("scheduler")["state"] == "ok" and runs == ["scheduler", ("renew", "scheduler")]
+
+
+def test_the_start_pulls_each_drawn_view_once(ws, fake_orch):
+    """ORCH-3584: the dashboard pulls every add-on tab's view once after its first state, so the first open after a
+    start does not wait for the add-on's command."""
+    from types import SimpleNamespace
+
+    from orch_dashboard import server
+
+    p = ViewPuller(ws, str(fake_orch))
+    server.warm_views(SimpleNamespace(root=ws, puller=p))
+    assert set(p.last) == {"scheduler"}
+    assert p.pull("scheduler")["state"] == "ok"
+    server.warm_views(SimpleNamespace(root=ws))  # a server without a puller: nothing to do
+
+
 def test_a_page_of_a_long_list_is_its_own_view(ws, fake_orch):
     """ORCH-3614: page k > 1 runs `orch <name> view --json --page k` and is kept apart from page 1; page 1 runs the
     plain command (an add-on without --page never sees the flag); an action forgets every page."""
