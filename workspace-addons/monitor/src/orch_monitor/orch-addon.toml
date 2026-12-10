@@ -21,6 +21,12 @@ subtitle = "This computer's processor, memory, disks and helper programs, and wh
 icon = "chart"
 order = 38
 
+# The Monitor page (page C, owner pick of 9 Dec; ORCH-3681): the dashboard's Monitor entry shows it, served by the
+# background process (server.py, GET /). Without this the entry fell back to the plain view (`orch monitor view`).
+[page]
+path = "/"
+label = "Open Monitor"
+
 # The dashboard runs these as the person: `orch monitor act <verb> --by X --json -- <target>`.
 [acts.on]
 summary = "Turn a rule on (a stop or clean rule after its try run)"

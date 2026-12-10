@@ -51,6 +51,31 @@ as nothing, never as a false alarm.
 | `clean` | `<computer>:<entry>` (from M1: the entry) | What can go (entries that are not removed by themselves) |
 | `on` / `off` | a rule `id` | Rules (a person's act: `who = "people"`) |
 
+## The dashboard tab (`orch monitor view --json`, ORCH-3681)
+
+`cli.view_doc` sends the four numbers, Needs a look, then the blocks of `charts.py`, then the rules table:
+
+- **How busy, last 24 hours** (chart, half): one bar per hour, the busiest processor and memory reading of the hour.
+- **Disk free, last 30 days** (chart, half): one bar per day, the lowest free space of the orch disk that day.
+- **What Monitor did lately** (list): the newest 8 tells, waits, cleans, suggestions and stops (checks, clears and
+  rule edits are left out), the rule's title plus only what it adds.
+
+Hours and days without a reading are left out, never drawn as zero; a history shorter than the span says
+"Since <time>" as the chart's quiet text. No history at all shows the chart's empty state.
+
+## The live card and the dashboard entry (ORCH-3681, owner 10 Dec)
+
+The dashboard's Monitor entry shows this page (`[page] path = "/"` in `orch-addon.toml`); before it fell back to the
+plain view (`orch monitor view`), so page C was never seen. The "Last hour" card is a live card: per number a big
+value with its unit, one state word (`page.STATE`), a line under it and an area chart (`UI.areaChart`, master kit) on a
+fixed scale with the built-in rule's limit dashed (processor and memory 90%, disk 20 GB free). A switch Hour · Day ·
+Month redraws the charts; the big numbers stay "now". Disk in the Hour view is a capacity bar (it hardly moves in an
+hour). The page model's `views.this.ranges` (`charts.ranges`) holds the three spans: hour = every reading, day = the
+busiest reading per hour (lowest free disk), month = the same per local day, each `{start, end, step, first, points}`.
+A short history is drawn from where it starts ("History starts ..." under the row), never stretched or shown as zero.
+Only this computer has a history: another computer shows no trend. "What happened" uses `charts.action_line`, the same
+words as the dashboard view; the same line twice in a row is one row with "2×".
+
 ## Where the news shows (one cause, one row)
 
 - **Home** (`needs = true`): `monitor:hold:<computer>` (helpers wait; tone bad; the stop button; `phone: true`),
