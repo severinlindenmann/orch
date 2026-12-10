@@ -30,7 +30,7 @@ jobs:
     # ORCH-3184: GitHub's Xcode 27 image (label xcode-27, arm64, Xcode 27.0-27.2); macos-latest (macOS 26) has Xcode 26.x
     # only, and App Store Connect needs the iOS 27 SDK.
     runs-on: xcode-27
-    # archive and upload ~15-25 min, then testflight_asc.py waits up to ~40 min for Apple's processing
+    # archive and upload ~15-25 min, then testflight_asc.py waits up to 30 min for Apple's processing and the group add
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
