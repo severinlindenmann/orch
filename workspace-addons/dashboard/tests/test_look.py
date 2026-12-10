@@ -228,11 +228,19 @@ def test_web_files_are_served_and_hooked(server):
         ("look-colors.css", "data-c=teal"),
     ):
         assert marker in urllib.request.urlopen(f"{server}/{name}").read().decode(), name
+    import re
+
+    from orch_dashboard import server as srv_mod
+
     page = urllib.request.urlopen(f"{server}/").read().decode()
+    # the page's scripts may come joined as bundles (ORCH-3569 step 4): each bundle stands for its files, in order
+    refs = []
+    for ref in re.findall(r'(?:src|href)="([^"?]+)', page):
+        refs.extend(srv_mod.bundle_parts(ref) if srv_mod.BUNDLE_NAME.fullmatch(ref) else [ref])
     for tag in ("look-icons.js", "look.js", "places.js", "switcher.js", "kit/widgets.css", "look-colors.css"):
-        assert tag in page
-    assert page.index("look.js") < page.index("app.js")
-    assert page.index("places.js") < page.index("switcher.js")
+        assert tag in refs, tag
+    assert refs.index("look.js") < refs.index("app.js")
+    assert refs.index("places.js") < refs.index("switcher.js")
 
 
 def test_place_id_is_a_hash_of_the_local_id_never_the_id(tmp_path):
