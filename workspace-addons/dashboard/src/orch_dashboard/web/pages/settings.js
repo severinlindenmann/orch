@@ -1816,27 +1816,15 @@ async function loadAddon(id, manual = false) {
   if (shownAddon() === id) paintAddon(id);
   if (addonAgain.delete(id)) await loadAddon(id);
 }
-// The view of an add-on tab costs the server about half a second the first time. Fetch each once in the background
-// (a quiet start after the first screen, one at a time) so the first click has something to show; a menu entry that
-// is hovered is fetched at once. The page add-ons (own web page) and the native Sync card have no view to fetch.
-let addonsWarmed = false;
+// The view of an add-on tab costs the server 0.5-4 s the first time (`orch <name> view`). The server pulls each once
+// when it starts (server.warm_views); a menu entry that is hovered is fetched at once, so the click finds it ready.
+// ORCH-3569: the page no longer fetches every add-on's view after each load (over the private address that was
+// 1.5-3.9 s per add-on on every page, Review included): an add-on's data comes when it is pointed at or opened.
+// The page add-ons (own web page) and the native Sync card have no view to fetch.
 const warmable = id => { const a = addons().find(a => a.name === id); return !!a && !!a.dashboard && !a.page && a.dashboard.panel !== 'browser' && !(id === SYNC && syncNative()); };
 async function warmAddonView(id) {
   if (snapshot || addonViews[id] || addonBusy.has(id) || !warmable(id)) return;
   await loadAddon(id);
-}
-function warmAddons() {
-  if (addonsWarmed || snapshot || !state) return;
-  const queue = addons().map(a => a.name).filter(warmable);
-  if (!addons().length) return;  // the add-ons are not known yet: look again at the next render
-  addonsWarmed = true;
-  const step = async () => {
-    const id = queue.shift();
-    if (id === undefined) return;
-    await warmAddonView(id);
-    setTimeout(step, 400);
-  };
-  setTimeout(step, 1500);
 }
 function startAddon(id) {
   clearInterval(addonTimer);
