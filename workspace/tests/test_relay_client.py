@@ -3891,3 +3891,21 @@ def test_an_unreadable_seen_list_is_never_reset(proj, run, rel):
     p.write_bytes(before)
     assert run("relay", "inbox")[0] == 0
     assert {"m_seen000000000001", "m_seen000000000002"} <= set(relay.seen(proj))
+
+
+def test_a_resend_of_an_id_that_waits_in_the_outbox_is_no_error(proj, run, rel, monkeypatch):
+    """ORCH-3724: a result text has a fixed id; sent again while its first copy still waits in the outbox,
+    the O_EXCL write raised FileExistsError and stopped the result loop for every other ticket."""
+    from orch import relay
+    from orch.errors import Refused
+
+    connect(run, rel)
+
+    def down(root, raw):
+        raise Refused("Can't reach relay.example right now. Check your internet and try again.")
+
+    monkeypatch.setattr(relay, "_post_message", down)
+    first = relay.send_text(proj, PEER, "Finished: X", view=False)
+    again = relay.send_text(proj, PEER, "Finished: X", view=False, mid=first["id"])
+    assert first["sent"] is False and again["sent"] is False and again["id"] == first["id"]
+    assert [f.stem for f in (proj / ".orch/outbox").glob("m_*.json")] == [first["id"]]

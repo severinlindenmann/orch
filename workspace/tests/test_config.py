@@ -416,3 +416,17 @@ def test_an_unreadable_permissions_file_is_never_wiped(proj, tmp_path):
     config._copies_set(proj, "copies", "off")
     assert config.permissions(other) == "full" and config.permissions(proj) == "ask"
     assert config._copies_get(other, "copies") == "always" and config._copies_get(proj, "copies") == "off"
+
+
+def test_a_config_saved_with_a_byte_order_mark_reads(proj):
+    """ORCH-3724: Notepad and Set-Content -Encoding utf8 write a BOM; config.toml then read as 'not valid
+    TOML' and about ten getters silently used their defaults."""
+    p = proj / ".orch" / "config.toml"
+    p.parent.mkdir(exist_ok=True)
+    p.write_bytes(b'\xef\xbb\xbf[workspace]\nagent = "a"\n')
+    assert config.read(proj)["workspace"]["agent"] == "a"
+    config.set_key(proj, "workspace", "agent", "b")
+    assert config.read(proj)["workspace"]["agent"] == "b"
+    p.write_bytes(b"[workspace\n")
+    with pytest.raises(config.Refused, match="UTF-8"):
+        config.read(proj)

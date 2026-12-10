@@ -852,7 +852,10 @@ def _message(
         if type_ == "question" and isinstance(sealed.get("envelope"), dict):
             _note_signed_question(root, msg["id"], sealed["envelope"])
     raw = json.dumps(sealed).encode("utf-8")
-    path = _write_outbox(root, msg["id"], raw)
+    try:
+        path = _write_outbox(root, msg["id"], raw)
+    except FileExistsError:  # this id waits in the outbox already: the next flush sends it (ORCH-3724)
+        return {**msg, "sent": False}
     from orch import relay_view
 
     relay_view.record_sent(root, cut_links(root, msg))  # the sent log never keeps a link's key or token

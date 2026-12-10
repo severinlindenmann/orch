@@ -19,7 +19,7 @@ from pathlib import Path
 from orch import procs
 from orch.errors import LockBusy, Refused
 
-NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
 _HEADER = re.compile(r"^\s*\[\[?\s*([^\]\[]+?)\s*\]\]?\s*(#.*)?$")
 
 
@@ -60,9 +60,12 @@ def read(root: Path) -> dict:
     if not p.is_file():
         return {}
     try:
-        return tomllib.loads(p.read_text(encoding="utf-8"))
+        # utf-8-sig: Notepad and Set-Content -Encoding utf8 put a byte order mark first (ORCH-3724)
+        return tomllib.loads(p.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-        raise Refused(f"{p} is not valid TOML ({e}). Fix it, or remove the line you added last.") from None
+        raise Refused(
+            f"{p} is not valid TOML ({e}). Fix it (save it as UTF-8), or remove the line you added last."
+        ) from None
 
 
 # ---- THE trust rule: orch runs a settings-supplied agent command only if THIS person approved exactly that
@@ -1415,7 +1418,7 @@ def set_key(root: Path, table: str, key: str, value: str | int | bool | None) ->
 
 def _set_key(root: Path, table: str, key: str, value: str | int | bool | None) -> None:
     p = path(root)
-    lines = _drop_retired(p.read_text(encoding="utf-8").splitlines(keepends=True) if p.is_file() else [])
+    lines = _drop_retired(p.read_text(encoding="utf-8-sig").splitlines(keepends=True) if p.is_file() else [])
     if value is None and not any(re.match(rf"^\s*{re.escape(key)}\s*=", x) for x in lines):
         return
     p.parent.mkdir(parents=True, exist_ok=True)
