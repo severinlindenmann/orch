@@ -133,7 +133,7 @@ for (const size of SIZES) {
     } finally { await context.close(); }
   });
 
-  test(`${name}: Tickets with nothing below shows no More below`, {timeout: 60_000}, async () => {
+  test(`${name}: Tickets with nothing below shows no More below`, {timeout: 60_000}, async t => {
     const context = await openContext(browser, makeState(true), size), page = await context.newPage();
     try {
       await page.goto(BASE + '/#tickets');
@@ -146,7 +146,7 @@ for (const size of SIZES) {
         const rows = [...document.querySelectorAll('main a[href^="#ticket/"]')].filter(e => e.getClientRects().length);
         return rows.every(e => e.getBoundingClientRect().bottom <= lb);
       });
-      if (!fits) return;  // at this size three tickets do not fit above the Live bar: nothing to check here
+      if (!fits) return t.skip('three tickets do not fit above the Live bar at this size');
       assert.equal(await page.evaluate(under), null, 'no More below pill when every ticket shows');
     } finally { await context.close(); }
   });
