@@ -179,8 +179,29 @@ func lowerFirst(_ s: String) -> String { s.prefix(1).lowercased() + String(s.dro
 /// How long a recording is, in words ("32 min", "3 h 7 min").
 func minutesWords(_ m: Int) -> String { m >= 60 ? (m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min") : "\(m) min" }
 
+/// How long a waiting transcript has waited, put in its Needs you line so a stuck one shows (ORCH-3816 F). `since`
+/// is when the recording ended. Under 2 minutes the line stays as it is.
+func waitedLine(_ reason: String, since: Date, now: Date = Date()) -> String {
+    let m = Int(now.timeIntervalSince(since) / 60)
+    guard m >= 2 else { return reason }
+    let w = m < 60 ? "\(m) min" : m < 48 * 60 ? "\(m / 60) h" : "\(m / (24 * 60)) days"
+    let head = "Transcript waits: "
+    return reason.hasPrefix(head) ? "Transcript has waited \(w): " + reason.dropFirst(head.count) : "Waiting \(w) · " + reason
+}
+
 func selftest() -> Int32 {
     var failed = 0
+    let ended = Date(timeIntervalSince1970: 1_800_000_000)
+    for (after, want) in [(60.0, "Transcript waits: the service is busy."),
+                          (12 * 60.0, "Transcript has waited 12 min: the service is busy."),
+                          (3 * 3600.0 + 59, "Transcript has waited 3 h: the service is busy."),
+                          (3 * 86400.0, "Transcript has waited 3 days: the service is busy.")] {
+        let got = waitedLine("Transcript waits: the service is busy.", since: ended, now: ended.addingTimeInterval(after))
+        if got != want { failed += 1; print("FAIL waited line: \(got)") }
+    }
+    if waitedLine("Busy", since: ended, now: ended.addingTimeInterval(600)) != "Waiting 10 min · Busy" {
+        failed += 1; print("FAIL waited line without the usual start")
+    }
     for (call, c, want) in [(true, Consent.agreed, true), (true, .asked, false), (true, .declined, false),
                             (false, .agreed, false)] as [(Bool, Consent, Bool)] {
         if mayRecord(call: call, consent: c) != want { failed += 1; print("FAIL mayRecord(\(call), \(c))") }
@@ -1341,7 +1362,11 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         // Needs you: the newest recording whose transcript failed or waits with a reason, then one to pick for
         let tp = watcher.transcriber.problem
         let stuck = meetings.list.first { $0.transcript == "failed" } ?? (tp == nil ? nil : meetings.list.first { $0.transcript == "waiting" })
-        let reason = stuck?.transcript == "failed" ? "The transcript could not be made · the recording is kept" : tp
+        var reason = stuck?.transcript == "failed" ? "The transcript could not be made · the recording is kept" : tp
+        // how long it has waited (since the recording ended), so a stuck one is seen (ORCH-3816 F)
+        if let m = stuck, m.transcript == "waiting", let r = reason {
+            reason = waitedLine(r, since: m.started.addingTimeInterval(Double(m.minutes * 60)))
+        }
         if let reason {
             let name = stuck.map { "\(meetingTitle($0)), \(meetingWhen($0.started))" }
             transcriptItem.attributedTitle = menuRow(name.map { "Try Again: \($0)" } ?? "Try Again", reason)
@@ -1437,7 +1462,12 @@ final class MenuApp: NSObject, NSApplicationDelegate {
         refresh(watcher.menuWords)
         transcriptWindow.onDelete = { [weak self] m in guard let self else { return }; self.meetings.delete(m, keys: self.watcher.keys) }
         meetings.refresh()
-        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.meetings.refresh() }
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.meetings.refresh()
+            // a waiting transcript's "has waited" time stays current (ORCH-3816 F)
+            if !self.transcriptItem.isHidden { self.refresh(self.watcher.menuWords) }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.refreshRemotes() }
         Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.refreshRemotes() }
         updater.onStatus = { [weak self] _ in self?.settings.refresh() }
