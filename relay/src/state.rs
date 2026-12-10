@@ -85,8 +85,15 @@ impl Db {
     pub fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, std::convert::Infallible> {
         Ok(self.0.lock().unwrap_or_else(|poisoned| {
             tracing::error!("database lock was held by a request that panicked; going on");
+            let c = poisoned.into_inner();
+            // a write it left open (a SAVEPOINT without its RELEASE) is undone before anyone else uses it
+            if !c.is_autocommit() {
+                if let Err(e) = c.execute_batch("ROLLBACK") {
+                    tracing::error!("could not undo the open write: {e}");
+                }
+            }
             self.0.clear_poison();
-            poisoned.into_inner()
+            c
         }))
     }
 }
