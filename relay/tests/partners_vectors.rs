@@ -111,7 +111,12 @@ fn statements() {
     for c in cases {
         let name = c["name"].as_str().unwrap();
         let purpose = c["purpose"].as_str().unwrap();
-        let fields: Vec<&str> = c["fields"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+        let fields: Vec<&str> = c["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_str().unwrap())
+            .collect();
         let want_fields: &[&str] = match purpose {
             "relay-hello" => &orch_relay::partners::HELLO_FIELDS,
             "relay-accept" => &orch_relay::partners::ACCEPT_FIELDS,
@@ -119,10 +124,17 @@ fn statements() {
             _ => panic!("{name}: unknown purpose"),
         };
         assert_eq!(fields, want_fields, "{name}");
-        let key: [u8; 32] = URL_SAFE_NO_PAD.decode(c["key"].as_str().unwrap()).unwrap().try_into().unwrap();
-        let bytes = URL_SAFE_NO_PAD.decode(c["bytes"].as_str().unwrap()).unwrap();
+        let key: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(c["key"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let bytes = URL_SAFE_NO_PAD
+            .decode(c["bytes"].as_str().unwrap())
+            .unwrap();
         let sig = URL_SAFE_NO_PAD.decode(c["sig"].as_str().unwrap()).unwrap();
-        let got = orch_relay::partners::read_statement(&bytes, &sig, &key, purpose, purpose, want_fields);
+        let got =
+            orch_relay::partners::read_statement(&bytes, &sig, &key, purpose, purpose, want_fields);
         let want = c["result"].as_str().unwrap();
         match got {
             Ok(_) => assert_eq!(want, "ok", "{name}: passed, the vector says {want}"),
@@ -131,9 +143,14 @@ fn statements() {
     }
     // the connection id is the SHA-256 of the hello bytes
     let k = &v["connect"];
-    let hb = URL_SAFE_NO_PAD.decode(k["hello_bytes"].as_str().unwrap()).unwrap();
+    let hb = URL_SAFE_NO_PAD
+        .decode(k["hello_bytes"].as_str().unwrap())
+        .unwrap();
     use sha2::Digest;
-    assert_eq!(URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(&hb)), k["conn_id"].as_str().unwrap());
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(&hb)),
+        k["conn_id"].as_str().unwrap()
+    );
 }
 
 #[test]

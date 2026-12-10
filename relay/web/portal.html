@@ -13,8 +13,8 @@
 'use strict';
 // The visible name of the problems page lives only here; rename it in this one line.
 const PROBLEMS_LABEL='Report a problem';
-const screens=[['overview','Overview'],['workspaces','Workspaces'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['signatures','Signatures'],['add','Add workspace',true]];
-function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',workspaces:'workspace',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
+const screens=[['overview','Overview'],['workspaces','Workspaces'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['partners','Partners'],['signatures','Signatures'],['add','Add workspace',true]];
+function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',workspaces:'workspace',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',partners:'link',problems:'file'})[k]||k,16);return span.firstElementChild}
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
 let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], toastTimer;
 try{token=sessionStorage.getItem('orch_admin')||''}catch{}
@@ -621,6 +621,72 @@ async function signaturesPage(v){
   lv.node,sw,relayCode(rc));
  const sync=openSync(v,id=>rows.find(w=>w.workspace===id),openSig,()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
+// ---------- partners (ORCH-3384, contracts/relay-partners.md 5-8; layout A of ORCH-3440) ----------
+// Another company's relay. Connected only after both admins read their codes to each other and both pressed
+// "The codes match". Names, addresses and log lines come from the other relay: text nodes only (el()).
+const PARTNER_SHOWN={needs_you:['Compare the code','warning'],waiting_them:['Waiting for them','outline'],connected:['Connected','success'],paused_us:['Paused by you','warning'],paused_them:['Paused by them','warning'],removed:['Removed','outline'],blocked:['Blocked','danger']};
+const PARTNER_END={removed_by_you:'Removed by you',removed_by_them:'Removed by them',not_accepted:'They did not accept',expired:'Not accepted within 24 hours',blocked:'Blocked by you'};
+function partnerChip(p){const [t,c]=PARTNER_SHOWN[p.shown]||[p.shown,'outline'];return el('span',{class:'chip '+c},p.shown==='removed'&&PARTNER_END[p.end_why]||t)}
+const hostOf=o=>String(o||'').replace(/^https?:\/\//,'');
+function codeBlock(label,code,host){return el('div',{class:'grow'},sub(label),el('pre',{class:'copy-box full mono'},code||'—'),host?sub(host):null)}
+function partnerCompare(p){return el('div',{class:'stack'},el('p',{},'Call their admin. They read their code to you: check it against theirs below. Then read yours to them. Every group must be the same.'),
+ el('div',{class:'row'},codeBlock('Their code',p.their_code,null),codeBlock('Your code',p.our_code,null)))}
+const PARTNER_LOG={invite:'Invite made',invite_take_back:'Invite taken back',hello:'Invite answered',confirm:'Codes confirmed here',accept:'Codes confirmed',paused:'Paused',resumed:'Resumed',removed:'Removed',pause:'Paused here',resume:'Resumed here',remove:'Removed here',block:'Blocked here',expire:'Ran out',state:'Note',accept_invite:'Invite answered'};
+function partnerLog(lines){if(!lines||!lines.length)return sub('Nothing yet.');
+ return el('ul',{class:'stack plain'},lines.map(l=>el('li',{class:'meta'},time(l.at)+' · '+({in:'From them',out:'To them',admin:'You',local:'This relay'}[l.dir]||l.dir)+' · '+(PARTNER_LOG[l.type]||l.type)+(l.result==='ok'?'':' · '+(l.result==='failed'?'not delivered':'refused')+(l.why?': '+l.why:'')))))}
+async function partnerLogCsv(){const r=await fetch('/admin/api/partners/log.csv',{headers:{'X-Orch-Admin':token},cache:'no-store'});if(!r.ok)throw Error('The log could not be loaded. Try again.');const url=URL.createObjectURL(await r.blob());const a=el('a',{href:url,download:'partner-log.csv'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function partnerAct(p,action,done){const r=await api('/partners/'+enc(p.id)+'/'+action,'POST');toast(r.told===false?done+' Their relay could not be told now; it stays this way here.':done,r.told===false?'error':'ok');return r}
+function partnerSheet(p,after){let d;const refresh=async()=>{await orch.close(d);if(after)await after()};
+ const name=p.name||hostOf(p.origin)||'Partner',acts=[];
+ if(p.shown==='needs_you')acts.push(button('The codes match',async()=>{const r=await api('/partners/'+enc(p.id)+'/confirm','POST');toast(r.told===false?'Confirmed here. Their relay could not be told now: open it later and press Send again.':r.shown==='connected'?name+' is now a partner.':'Confirmed. Waiting for their admin to confirm too.',r.told===false?'error':'ok');await refresh()},'primary','Confirming…'),
+  button('A group differs: refuse',async()=>{if(!await confirmDialog('Refuse '+name+'?','One different group means someone may be in between. Nothing was shared. To connect, they need a new invite.','Refuse'))return;await partnerAct(p,'remove','Refused.');await refresh()},'ghost danger'));
+ if(p.shown==='waiting_them'&&p.last_fail)acts.push(button('Send again',async()=>{await partnerAct(p,'confirm','Sent again.');await refresh()},'outline','Sending…'));
+ if(p.state==='active')acts.push(p.paused_us?button('Resume',async()=>{await partnerAct(p,'resume','Resumed.');await refresh()},'primary','Resuming…'):button('Pause',async()=>{await partnerAct(p,'pause','Paused. Nothing passes until you resume.');await refresh()},'outline','Pausing…'));
+ const live=p.state!=='removed';
+ d=sheet(name,el('div',{class:'row'},partnerChip(p)),sub([hostOf(p.origin),p.label?'Your name for them: '+p.label:null,p.accepted_at?'Partner since '+time(p.accepted_at):p.ended_at?'Ended '+time(p.ended_at):'Since '+time(p.created_at)].filter(Boolean).join(' · ')),
+  p.state==='waiting'?partnerCompare(p):el('div',{class:'row'},codeBlock('Their code',p.their_code,null),codeBlock('Your code',p.our_code,null)),
+  p.shown==='waiting_them'?sub('You confirmed. They still need to press "The codes match" on their relay.'):null,
+  p.paused_them?sub('Their admin paused this partner. Only they can resume it.'):null,
+  p.last_fail?el('p',{class:'meta'},el('span',{class:'chip warning'},'Not reachable'),' Last try: '+p.last_fail):null,
+  acts.length?el('div',{class:'actions'},acts):null,
+  el('h3',{},'Log'),sub('Who did what and when; never any content.'),partnerLog(p.log),el('div',{class:'actions'},button('Export the log',()=>partnerLogCsv(),'ghost')),
+  live||p.shown!=='blocked'?el('div',{class:'danger-zone stack'},
+   live?button('Remove '+name,async()=>{if(!await confirmDialog('Remove '+name+'?','This forgets their relay. To connect again you need a new invite and a call.','Remove'))return;await partnerAct(p,'remove','Removed.');await refresh()},'ghost danger'):null,
+   p.shown!=='blocked'?button('Block their code',async()=>{if(!await confirmDialog('Block '+name+'?','This removes them and refuses their relay’s code for good, also with a new invite. Use it when their relay was taken over or does not behave.','Block'))return;await partnerAct(p,'block','Blocked.');await refresh()},'ghost danger'):null):null);
+ return d}
+function inviteResult(box,r){box.replaceChildren(el('div',{class:'banner attn'},'Copy this invite now. It is shown only once.'),
+ el('div',{class:'copy-wrap'},el('pre',{class:'copy-box full',id:'partner-invite'},r.text),button('Copy invite',()=>copy(r.text),'primary')),
+ sub('Works once, until '+time(r.expires_at)+'.'),
+ el('ol',{class:'stack'},el('li',{},'Send it to their admin any way you like. Alone it is useless.'),el('li',{},'Their admin pastes it on their relay: Partners > Accept invite.'),el('li',{},'Then call them and read your codes to each other. Your code: '),el('pre',{class:'copy-box full mono'},r.our_code)))}
+function addPartnerSheet(){const result=el('div',{class:'stack'});let d;
+ const f=form(async f=>{const r=await api('/partners/invites','POST',{label:f.elements.label.value.trim()||null});f.hidden=true;inviteResult(result,r);result.querySelector('button')?.focus()},
+  sub('Two steps: send them an invite, then compare one code with their admin on a call. Nothing passes before both of you confirmed.'),
+  field('Their company name (only you see it)',input('label','',{maxLength:80,placeholder:'e.g. Pilatus Logistik',autocomplete:'off'})),submit('Make invite'));
+ d=sheet('Add partner',f,result,el('hr',{'aria-hidden':'true'}),el('p',{class:'meta'},'Got an invite from them instead? ',button('Accept invite',async()=>{await orch.close(d);acceptInviteSheet()},'ghost')));d.onclosed=()=>{if(lastRoute==='partners')route()};f.elements.label.focus()}
+function acceptInviteSheet(){let d;
+ const f=form(async f=>{const t=f.elements.invite.value.trim();if(!t)throw new FieldError('Paste the invite text.','invite');const p=await api('/partners/accept','POST',{invite:t});await orch.close(d);await route();setParams({open:p.id},true)},
+  sub('Paste the invite text their admin sent. Your relay fetches their relay’s card and checks it matches the invite.'),
+  field('Invite text',chk(el('textarea',{name:'invite',rows:4,placeholder:'orch-partner:1:…',autocomplete:'off',spellcheck:false}),needs('Paste the invite text.'))),submit('Check the invite'));
+ d=sheet('Accept invite',f);f.elements.invite.focus()}
+const PARTNER_FILTERS=[['','All',()=>true],['needs','Needs you',p=>p.shown==='needs_you'],['live','Connected',p=>p.state==='active'],['ended','Ended',p=>p.state==='removed']];
+async function partnersPage(v){
+ const [data,rc]=await Promise.all([api('/partners'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.items||[];
+ const lv=listView({label:'Partners',search:'partnerSearch',find:'Find a partner',filters:PARTNER_FILTERS.map(([k,l])=>[k,l]),more:15,noun:['partner','partners'],cols:[['Partner','title-cell'],['Address'],['State'],['Last contact']],id:p=>p.id,
+  load:(s,offset,limit)=>{const t=s.q.toLocaleLowerCase(),base=rows.filter(p=>[p.name,p.label,p.origin].some(x=>String(x||'').toLocaleLowerCase().includes(t)));return localPage(base,PARTNER_FILTERS.map(([k,,fn])=>[k,fn]),s,offset,limit)},
+  cells:p=>[el('span',{},el('strong',{},p.name||hostOf(p.origin)),p.label&&p.label!==p.name?el('span',{class:'muted'},' · '+p.label):null),hostOf(p.origin),partnerChip(p),p.last_ok_at?ago(p.last_ok_at):'–'],
+  none:()=>empty('No partners yet','A partner is another company’s relay. Make an invite, send it to their admin, then compare one code on a call.',button('Add partner',()=>addPartnerSheet(),'primary'))});
+ await lv.draw();if(v!==epoch)return;
+ const needs=rows.filter(p=>p.shown==='needs_you');
+ const invites=(data.invites||[]).filter(i=>i.state==='open');
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Partners'),el('p',{class:'muted'},'Other companies’ relays you trust. Both admins compare one code on a call before anything can pass.')),
+  needs.length?panel('Needs you · '+needs.length,...needs.map(p=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},p.name||hostOf(p.origin)),sub('Compare the code with their admin on a call.')),button('Compare the code',()=>setParams({open:p.id},true),'primary')))):null,
+  lv.node,
+  invites.length?panel('Invites you sent · '+invites.length,...invites.map(i=>el('div',{class:'card-row'},el('div',{class:'grow'},el('strong',{},i.label?'Invite for “'+i.label+'”':'Invite'),sub('Made '+time(i.created_at)+' · works once, until '+time(i.expires_at))),
+   button('Take back',async()=>{await api('/partners/invites/'+enc(i.id),'DELETE');toast('Invite taken back. It no longer works.');await route()},'ghost')))):null,
+  panel('Got an invite from them?',el('div',{class:'form-body'},el('p',{},'Paste their invite text. Your relay checks it matches their relay, then you compare the codes on a call.'),el('div',{class:'actions'},button('Accept invite',()=>acceptInviteSheet(),'outline')))),
+  relayCode(rc));
+ const sync=openSync(v,async id=>{const p=rows.find(x=>x.id===id);if(!p)return null;return api('/partners/'+enc(id)).catch(e=>{if(e.status===404)return null;throw e})},p=>partnerSheet(p,()=>route()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
+}
 // ---------- subscribers ----------
 const subscriberKinds=[['updates','Updates','Started, working, notes — can be a lot'],['questions','Questions','Asked by helpers'],['results','Results','Done, failed, stopped'],['files','Files','Evidence files attached to results']];
 const subscriberPath=s=>'/subscribers/'+enc(s.id);
@@ -1023,7 +1089,7 @@ function refreshAllowed(){
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }
-async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,problems:problemsPage}[key])(v);}
+async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,partners:partnersPage,problems:problemsPage}[key])(v);}
 async function refreshVisible(){
  if(refreshRunning||!refreshAllowed())return;
  const v=epoch,hash=location.hash,seen=activity,x=window.scrollX,y=window.scrollY;
@@ -1041,7 +1107,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVis
 setInterval(refreshVisible,60000);
 let lastRoute=null,loadingTimer;
 // The one main action of a page sits in the top bar (ORCH-3440): a link, or a panel that opens on the page.
-const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New code or link',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
+const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New code or link',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
 async function route(){
  refreshDraft=null;
 document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');

@@ -50,7 +50,10 @@ async fn relay_in(dir: &std::path::Path, keep: Option<tempfile::TempDir>) -> Rel
         update_note: dir.join("update-note.json"),
     };
     let app = App::new(cfg, [7u8; 32], Arc::new(FakePusher::default())).unwrap();
-    assert!(app.relay_card.lock().unwrap().is_some(), "test relay serves a card");
+    assert!(
+        app.relay_card.lock().unwrap().is_some(),
+        "test relay serves a card"
+    );
     tokio::spawn(
         axum::serve(
             pl,
@@ -100,13 +103,16 @@ impl Relay {
     }
 
     async fn invite(&self, label: &str) -> Value {
-        let (s, v) = self.call("POST", "/partners/invites", Some(json!({"label": label}))).await;
+        let (s, v) = self
+            .call("POST", "/partners/invites", Some(json!({"label": label})))
+            .await;
         assert_eq!(s, 201, "{v}");
         v
     }
 
     async fn accept(&self, text: &str) -> (u16, Value) {
-        self.call("POST", "/partners/accept", Some(json!({"invite": text}))).await
+        self.call("POST", "/partners/accept", Some(json!({"invite": text})))
+            .await
     }
 
     async fn list(&self) -> Vec<Value> {
@@ -122,7 +128,9 @@ impl Relay {
     }
 
     async fn act(&self, id: &str, action: &str) -> Value {
-        let (s, v) = self.call("POST", &format!("/partners/{id}/{action}"), None).await;
+        let (s, v) = self
+            .call("POST", &format!("/partners/{id}/{action}"), None)
+            .await;
         assert_eq!(s, 200, "{action}: {v}");
         v
     }
@@ -163,7 +171,10 @@ async fn invite_and_accept(a: &Relay, b: &Relay) -> (String, String) {
     let (s, pb) = b.accept(inv["text"].as_str().unwrap()).await;
     assert_eq!(s, 201, "{pb}");
     let pa = a.only().await;
-    (pa["id"].as_str().unwrap().into(), pb["id"].as_str().unwrap().into())
+    (
+        pa["id"].as_str().unwrap().into(),
+        pb["id"].as_str().unwrap().into(),
+    )
 }
 
 async fn connect(a: &Relay, b: &Relay) -> (String, String) {
@@ -181,7 +192,10 @@ async fn both_admins_confirm_the_codes_before_partners_are_connected() {
 
     let inv = a.invite("Pilatus Logistik").await;
     let text = inv["text"].as_str().unwrap();
-    assert!(text.starts_with("orch-partner:1:http://127.0.0.1:"), "{text}");
+    assert!(
+        text.starts_with("orch-partner:1:http://127.0.0.1:"),
+        "{text}"
+    );
     assert_eq!(inv["our_code"], a.code());
     // the invite secret is never stored, only its hash
     let stored: String = a
@@ -229,8 +243,16 @@ async fn both_admins_confirm_the_codes_before_partners_are_connected() {
 
     // the log has the steps on both sides, never a secret
     let (_, d) = a.call("GET", &format!("/partners/{ia}"), None).await;
-    let kinds: Vec<&str> = d["log"].as_array().unwrap().iter().map(|l| l["type"].as_str().unwrap()).collect();
-    assert!(kinds.contains(&"hello") && kinds.contains(&"confirm") && kinds.contains(&"accept"), "{kinds:?}");
+    let kinds: Vec<&str> = d["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["type"].as_str().unwrap())
+        .collect();
+    assert!(
+        kinds.contains(&"hello") && kinds.contains(&"confirm") && kinds.contains(&"accept"),
+        "{kinds:?}"
+    );
     let csv = reqwest::Client::new()
         .get(format!("{}/admin/api/partners/log.csv", a.admin))
         .header("X-Orch-Admin", ADMIN)
@@ -254,12 +276,22 @@ async fn wrong_expired_taken_back_and_over_tried_invites_are_refused() {
     let wrong = text.replace(&parsed.secret, &URL_SAFE_NO_PAD.encode([1u8; 32]));
     for _ in 0..5 {
         let (s, v) = b.accept(&wrong).await;
-        assert_eq!((s, v["error"].as_str()), (502, Some("refused_by_them")), "{v}");
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (502, Some("refused_by_them")),
+            "{v}"
+        );
         assert!(v["message"].as_str().unwrap().contains("wrong"), "{v}");
     }
     let (s, v) = b.accept(&text).await;
     assert_eq!(s, 502, "{v}");
-    assert!(v["message"].as_str().unwrap().contains("not valid any more"), "{v}");
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("not valid any more"),
+        "{v}"
+    );
     assert!(a.list().await.is_empty() && b.list().await.is_empty());
 
     // expired after 24 h
@@ -267,11 +299,23 @@ async fn wrong_expired_taken_back_and_over_tried_invites_are_refused() {
     a.sql("UPDATE partner_invites SET expires_at = expires_at - 86401");
     let (s, v) = b.accept(inv["text"].as_str().unwrap()).await;
     assert_eq!(s, 502, "{v}");
-    assert!(v["message"].as_str().unwrap().contains("not valid any more"), "{v}");
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("not valid any more"),
+        "{v}"
+    );
 
     // taken back
     let inv = a.invite("x").await;
-    let (s, _) = a.call("DELETE", &format!("/partners/invites/{}", inv["id"].as_str().unwrap()), None).await;
+    let (s, _) = a
+        .call(
+            "DELETE",
+            &format!("/partners/invites/{}", inv["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
     assert_eq!(s, 200);
     let (s, _) = b.accept(inv["text"].as_str().unwrap()).await;
     assert_eq!(s, 502);
@@ -289,21 +333,43 @@ async fn an_invite_whose_code_does_not_match_the_relay_at_that_address_is_refuse
     let inv = a.invite("x").await;
     let p = partners::parse_invite(inv["text"].as_str().unwrap()).unwrap();
     // someone swapped the address for their own relay (C), keeping A's code: C's card does not match
-    let fake = partners::invite_text(&c.base, &p.relay_id, &p.fingerprint, &p.invite_id, &p.secret);
+    let fake = partners::invite_text(
+        &c.base,
+        &p.relay_id,
+        &p.fingerprint,
+        &p.invite_id,
+        &p.secret,
+    );
     let (s, v) = b.accept(&fake).await;
-    assert_eq!((s, v["error"].as_str()), (422, Some("card_mismatch")), "{v}");
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (422, Some("card_mismatch")),
+        "{v}"
+    );
     // or swapped the code
     let fake = partners::invite_text(&p.origin, &p.relay_id, &c.code(), &p.invite_id, &p.secret);
     let (s, v) = b.accept(&fake).await;
-    assert_eq!((s, v["error"].as_str()), (422, Some("card_mismatch")), "{v}");
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (422, Some("card_mismatch")),
+        "{v}"
+    );
     assert!(a.list().await.is_empty() && b.list().await.is_empty());
     // the real invite still works (a refused card costs A's invite nothing: it never reached A)
     assert_eq!(b.accept(inv["text"].as_str().unwrap()).await.0, 201);
 }
 
 /// A hello made by hand: B's card, the hello signed by `key`.
-fn hello_body(b_card: &Value, inv: &partners::InviteText, a: &Relay, key: &SigningKey, created_ms: i64) -> Value {
-    let card_bytes = URL_SAFE_NO_PAD.decode(b_card["card"].as_str().unwrap()).unwrap();
+fn hello_body(
+    b_card: &Value,
+    inv: &partners::InviteText,
+    a: &Relay,
+    key: &SigningKey,
+    created_ms: i64,
+) -> Value {
+    let card_bytes = URL_SAFE_NO_PAD
+        .decode(b_card["card"].as_str().unwrap())
+        .unwrap();
     let a_key = a.signer().verifying_key().to_bytes();
     let h = json!({"v": 1, "type": "relay-hello", "invite_id": inv.invite_id, "a_relay_id": inv.relay_id,
         "a_sign_key": URL_SAFE_NO_PAD.encode(a_key),
@@ -327,11 +393,22 @@ async fn a_hello_signed_by_another_key_or_off_clock_is_refused_and_counted() {
     let (a, b) = (relay().await, relay().await);
     let inv = a.invite("x").await;
     let p = partners::parse_invite(inv["text"].as_str().unwrap()).unwrap();
-    let b_card: Value = serde_json::from_str(&b.app.relay_card.lock().unwrap().clone().unwrap()).unwrap();
+    let b_card: Value =
+        serde_json::from_str(&b.app.relay_card.lock().unwrap().clone().unwrap()).unwrap();
     let other = SigningKey::from_bytes(&[9u8; 32]);
-    let (s, v) = a.fed("/fed/v1/hello", &hello_body(&b_card, &p, &a, &other, now_ms())).await;
+    let (s, v) = a
+        .fed(
+            "/fed/v1/hello",
+            &hello_body(&b_card, &p, &a, &other, now_ms()),
+        )
+        .await;
     assert_eq!((s, v["error"].as_str()), (401, Some("bad_hello")), "{v}");
-    let (s, v) = a.fed("/fed/v1/hello", &hello_body(&b_card, &p, &a, &b.signer(), now_ms() - 600_000)).await;
+    let (s, v) = a
+        .fed(
+            "/fed/v1/hello",
+            &hello_body(&b_card, &p, &a, &b.signer(), now_ms() - 600_000),
+        )
+        .await;
     assert_eq!((s, v["error"].as_str()), (401, Some("clock")), "{v}");
     // a well-signed hello with an extra field in the outer body: refused before anything
     let mut extra = hello_body(&b_card, &p, &a, &b.signer(), now_ms());
@@ -358,7 +435,10 @@ async fn pause_is_two_flags_and_each_side_resumes_only_its_own() {
     let (a, b) = (relay().await, relay().await);
     let (ia, ib) = connect(&a, &b).await;
     let v = a.act(&ia, "pause").await;
-    assert_eq!((v["shown"].as_str(), v["told"].as_bool()), (Some("paused_us"), Some(true)));
+    assert_eq!(
+        (v["shown"].as_str(), v["told"].as_bool()),
+        (Some("paused_us"), Some(true))
+    );
     assert_eq!(b.only().await["shown"], "paused_them");
     b.act(&ib, "pause").await;
     assert_eq!(a.only().await["paused_them"], true);
@@ -371,7 +451,12 @@ async fn pause_is_two_flags_and_each_side_resumes_only_its_own() {
     // a waiting partner cannot be paused
     let c = relay().await;
     let (ic, _) = invite_and_accept(&c, &relay().await).await;
-    assert_eq!(c.call("POST", &format!("/partners/{ic}/pause"), None).await.0, 409);
+    assert_eq!(
+        c.call("POST", &format!("/partners/{ic}/pause"), None)
+            .await
+            .0,
+        409
+    );
 }
 
 #[tokio::test]
@@ -381,11 +466,18 @@ async fn pause_takes_effect_on_our_side_even_when_the_partner_cannot_be_told() {
     // B lost its partner rows (say a restored old backup): it answers every /fed/v1 call with 404
     b.sql("UPDATE partners SET state='removed'");
     let v = a.act(&ia, "pause").await;
-    assert_eq!((v["shown"].as_str(), v["told"].as_bool()), (Some("paused_us"), Some(false)));
+    assert_eq!(
+        (v["shown"].as_str(), v["told"].as_bool()),
+        (Some("paused_us"), Some(false))
+    );
     assert!(v["last_fail"].as_str().unwrap().contains("404"), "{v}");
     let (_, d) = a.call("GET", &format!("/partners/{ia}"), None).await;
     assert_eq!(d["paused_us"], true);
-    assert!(d["log"].as_array().unwrap().iter().any(|l| l["result"] == "failed"));
+    assert!(d["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l["result"] == "failed"));
 }
 
 #[tokio::test]
@@ -393,21 +485,41 @@ async fn remove_ends_the_partner_on_both_sides_and_closes_the_routes() {
     let (a, b) = (relay().await, relay().await);
     let (ia, ib) = connect(&a, &b).await;
     let v = a.act(&ia, "remove").await;
-    assert_eq!((v["shown"].as_str(), v["told"].as_bool()), (Some("removed"), Some(true)));
+    assert_eq!(
+        (v["shown"].as_str(), v["told"].as_bool()),
+        (Some("removed"), Some(true))
+    );
     let pb = b.only().await;
-    assert_eq!((pb["state"].as_str(), pb["end_why"].as_str()), (Some("removed"), Some("removed_by_them")));
+    assert_eq!(
+        (pb["state"].as_str(), pb["end_why"].as_str()),
+        (Some("removed"), Some("removed_by_them"))
+    );
     // nothing open any more on either side
     assert_eq!(a.fed("/fed/v1/state", &json!({})).await.0, 404);
     assert_eq!(b.fed("/fed/v1/accept", &json!({})).await.0, 404);
     // a removed partner cannot be confirmed again or paused
-    assert_eq!(b.call("POST", &format!("/partners/{ib}/confirm"), None).await.0, 409);
-    assert_eq!(a.call("POST", &format!("/partners/{ia}/pause"), None).await.0, 409);
+    assert_eq!(
+        b.call("POST", &format!("/partners/{ib}/confirm"), None)
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        a.call("POST", &format!("/partners/{ia}/pause"), None)
+            .await
+            .0,
+        409
+    );
     // connect again: a new invite, a new connection id, both confirm again
     let (ja, _) = connect(&a, &b).await;
     assert_ne!(ja, ia);
     let l = a.list().await;
     assert_eq!(l[0]["shown"], "connected");
-    assert_eq!(l.len(), 1, "the old removed row of the same relay is not listed: {l:?}");
+    assert_eq!(
+        l.len(),
+        1,
+        "the old removed row of the same relay is not listed: {l:?}"
+    );
 }
 
 #[tokio::test]
@@ -422,7 +534,10 @@ async fn declining_a_waiting_partner_shows_not_accepted_on_the_other_side() {
     let (_, _) = invite_and_accept(&c, &d).await;
     d.sql("UPDATE partners SET created_at = created_at - 86401");
     let pd = d.only().await;
-    assert_eq!((pd["state"].as_str(), pd["end_why"].as_str()), (Some("removed"), Some("expired")));
+    assert_eq!(
+        (pd["state"].as_str(), pd["end_why"].as_str()),
+        (Some("removed"), Some("expired"))
+    );
 }
 
 #[tokio::test]
@@ -434,7 +549,10 @@ async fn block_keeps_the_key_out_until_it_has_new_keys() {
     let (ia, _) = connect(&a, &b).await;
     let old_code = b.code();
     let v = a.act(&ia, "block").await;
-    assert_eq!((v["shown"].as_str(), v["told"].as_bool()), (Some("blocked"), Some(true)));
+    assert_eq!(
+        (v["shown"].as_str(), v["told"].as_bool()),
+        (Some("blocked"), Some(true))
+    );
     assert_eq!(b.only().await["end_why"], "removed_by_them");
     let (_, l) = a.call("GET", "/partners", None).await;
     assert_eq!(l["blocked"][0]["code"], old_code.as_str());
@@ -452,7 +570,9 @@ async fn block_keeps_the_key_out_until_it_has_new_keys() {
 
     // B's keys are lost and made new: a new code, it can connect again (after both admins compare it)
     b.sql("DELETE FROM relay_keys");
-    let (s, nk) = b.call("POST", "/relay-keys/new", Some(json!({"confirm": "lost"}))).await;
+    let (s, nk) = b
+        .call("POST", "/relay-keys/new", Some(json!({"confirm": "lost"})))
+        .await;
     assert_eq!(s, 200, "{nk}");
     assert_ne!(b.code(), old_code);
     let (s, v) = b.accept(inv["text"].as_str().unwrap()).await;
@@ -465,9 +585,14 @@ async fn note(from: &Relay, to: &Relay, conn_id: &str, st: &str, created_ms: i64
     let v = json!({"v": 1, "type": "relay-state", "conn_id": conn_id, "from_relay": from.relay_id(),
         "to_relay": to.relay_id(), "state": st, "created_ms": created_ms});
     let b = partners::compact(&partners::STATE_FIELDS, &v);
-    let sig = from.signer().sign(&relaycard::signature_input("relay-state", &b));
-    to.fed("/fed/v1/state", &json!({"note": URL_SAFE_NO_PAD.encode(&b), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())}))
-        .await
+    let sig = from
+        .signer()
+        .sign(&relaycard::signature_input("relay-state", &b));
+    to.fed(
+        "/fed/v1/state",
+        &json!({"note": URL_SAFE_NO_PAD.encode(&b), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())}),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -486,18 +611,35 @@ async fn state_notes_are_signed_addressed_fresh_and_only_move_forward() {
     assert_eq!(b.only().await["paused_them"], true);
     // the same note again, or an older one: refused
     assert_eq!(note(&a, &b, &conn, "paused", t).await.1["error"], "stale");
-    assert_eq!(note(&a, &b, &conn, "resumed", t - 1).await.1["error"], "stale");
+    assert_eq!(
+        note(&a, &b, &conn, "resumed", t - 1).await.1["error"],
+        "stale"
+    );
     assert_eq!(b.only().await["paused_them"], true);
     // another connection id, too old, an unknown state
-    assert_eq!(note(&a, &b, "x", "resumed", t + 1).await.1["error"], "wrong_connection");
-    assert_eq!(note(&a, &b, &conn, "resumed", t - 400_000).await.1["error"], "clock");
-    assert_eq!(note(&a, &b, &conn, "active", t + 2).await.1["error"], "bad_field");
+    assert_eq!(
+        note(&a, &b, "x", "resumed", t + 1).await.1["error"],
+        "wrong_connection"
+    );
+    assert_eq!(
+        note(&a, &b, &conn, "resumed", t - 400_000).await.1["error"],
+        "clock"
+    );
+    assert_eq!(
+        note(&a, &b, &conn, "active", t + 2).await.1["error"],
+        "bad_field"
+    );
     // a relay that is not B's partner (C), or C signing as A: refused
-    assert_eq!(note(&c, &b, &conn, "removed", t + 3).await.1["error"], "unknown_partner");
+    assert_eq!(
+        note(&c, &b, &conn, "removed", t + 3).await.1["error"],
+        "unknown_partner"
+    );
     let v = json!({"v": 1, "type": "relay-state", "conn_id": conn, "from_relay": a.relay_id(),
         "to_relay": b.relay_id(), "state": "removed", "created_ms": t + 4});
     let bytes = partners::compact(&partners::STATE_FIELDS, &v);
-    let sig = c.signer().sign(&relaycard::signature_input("relay-state", &bytes));
+    let sig = c
+        .signer()
+        .sign(&relaycard::signature_input("relay-state", &bytes));
     let (s, r) = b
         .fed("/fed/v1/state", &json!({"note": URL_SAFE_NO_PAD.encode(&bytes), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())}))
         .await;
@@ -506,9 +648,14 @@ async fn state_notes_are_signed_addressed_fresh_and_only_move_forward() {
     assert_eq!(note(&a, &c, &conn, "removed", t + 5).await.0, 404);
     assert_eq!(b.only().await["shown"], "paused_them");
     // a note signed under another purpose does not pass
-    let bytes = partners::compact(&partners::STATE_FIELDS, &json!({"v": 1, "type": "relay-state", "conn_id": conn,
-        "from_relay": a.relay_id(), "to_relay": b.relay_id(), "state": "removed", "created_ms": t + 6}));
-    let sig = a.signer().sign(&relaycard::signature_input("relay-accept", &bytes));
+    let bytes = partners::compact(
+        &partners::STATE_FIELDS,
+        &json!({"v": 1, "type": "relay-state", "conn_id": conn,
+        "from_relay": a.relay_id(), "to_relay": b.relay_id(), "state": "removed", "created_ms": t + 6}),
+    );
+    let sig = a
+        .signer()
+        .sign(&relaycard::signature_input("relay-accept", &bytes));
     let (s, _) = b
         .fed("/fed/v1/state", &json!({"note": URL_SAFE_NO_PAD.encode(&bytes), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())}))
         .await;
@@ -525,17 +672,25 @@ async fn an_accept_for_other_cards_or_before_the_hello_does_not_connect() {
         .db
         .lock()
         .unwrap()
-        .query_row("SELECT conn_id, invite_id FROM partners", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row("SELECT conn_id, invite_id FROM partners", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
     let v = json!({"v": 1, "type": "relay-accept", "conn_id": conn, "invite_id": invite, "from_relay": a.relay_id(),
         "to_relay": b.relay_id(), "a_card_sha256": URL_SAFE_NO_PAD.encode([0u8; 32]),
         "b_card_sha256": URL_SAFE_NO_PAD.encode([0u8; 32]), "created_ms": now_ms()});
     let bytes = partners::compact(&partners::ACCEPT_FIELDS, &v);
-    let sig = a.signer().sign(&relaycard::signature_input("relay-accept", &bytes));
+    let sig = a
+        .signer()
+        .sign(&relaycard::signature_input("relay-accept", &bytes));
     let (s, r) = b
         .fed("/fed/v1/accept", &json!({"accept": URL_SAFE_NO_PAD.encode(&bytes), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())}))
         .await;
-    assert_eq!((s, r["error"].as_str()), (401, Some("wrong_connection")), "{r}");
+    assert_eq!(
+        (s, r["error"].as_str()),
+        (401, Some("wrong_connection")),
+        "{r}"
+    );
     assert_eq!(b.only().await["theirs_ok"], false);
     // B confirming alone does not connect either
     assert_eq!(b.act(&ib, "confirm").await["shown"], "waiting_them");
@@ -555,7 +710,13 @@ fn csv_cells_cannot_start_a_formula() {
 #[test]
 fn invite_text_reads_back_and_refuses_damage() {
     let s = URL_SAFE_NO_PAD.encode([5u8; 32]);
-    let t = partners::invite_text("https://relay.acme.example:8443", "rl_aaaaaaaaaa", "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS", "pi_bbbbbbbbbb", &s);
+    let t = partners::invite_text(
+        "https://relay.acme.example:8443",
+        "rl_aaaaaaaaaa",
+        "JBRS ZARY YEX1 F697 KNRW 2R1X WZ1D XHSS",
+        "pi_bbbbbbbbbb",
+        &s,
+    );
     let p = partners::parse_invite(&format!("  {t}\n")).unwrap();
     assert_eq!(p.origin, "https://relay.acme.example:8443");
     assert_eq!(p.fingerprint, "JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS");
@@ -565,8 +726,14 @@ fn invite_text_reads_back_and_refuses_damage() {
         t.replace("rl_aaaaaaaaaa", "rl_aaa"),
         t.replace("pi_bbbbbbbbbb", "pi_BBBBBBBBBB"),
         t.replace(&s, "short"),
-        t.replace("https://relay.acme.example:8443", "https://relay.acme.example/x"),
-        t.replace("https://relay.acme.example:8443", "HTTPS://relay.acme.example:8443"),
+        t.replace(
+            "https://relay.acme.example:8443",
+            "https://relay.acme.example/x",
+        ),
+        t.replace(
+            "https://relay.acme.example:8443",
+            "HTTPS://relay.acme.example:8443",
+        ),
     ] {
         assert!(partners::parse_invite(&bad).is_none(), "{bad}");
     }
@@ -579,27 +746,51 @@ async fn the_command_line_connects_two_relays_through_the_same_admin_api() {
     let run = |r: &Relay, args: Vec<String>| {
         let url = r.admin.clone();
         async move {
-            let Cmd::Admin(adm) = parse(&args).unwrap() else { panic!("not admin") };
+            let Cmd::Admin(adm) = parse(&args).unwrap() else {
+                panic!("not admin")
+            };
             run_admin_at(adm, &url, ADMIN).await
         }
     };
     let w = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    let out = run(&a, w(&["admin", "partners", "invite", "Pilatus", "AG"])).await.unwrap();
-    let text = out.lines().find(|l| l.starts_with("orch-partner:1:")).unwrap().to_string();
-    let out = run(&b, w(&["admin", "partners", "accept", &text])).await.unwrap();
+    let out = run(&a, w(&["admin", "partners", "invite", "Pilatus", "AG"]))
+        .await
+        .unwrap();
+    let text = out
+        .lines()
+        .find(|l| l.starts_with("orch-partner:1:"))
+        .unwrap()
+        .to_string();
+    let out = run(&b, w(&["admin", "partners", "accept", &text]))
+        .await
+        .unwrap();
     assert!(out.contains(&a.code()) && out.contains(&b.code()), "{out}");
     let ib = b.only().await["id"].as_str().unwrap().to_string();
     let ia = a.only().await["id"].as_str().unwrap().to_string();
-    run(&a, w(&["admin", "partners", "confirm", &ia])).await.unwrap();
-    let out = run(&b, w(&["admin", "partners", "confirm", &ib])).await.unwrap();
+    run(&a, w(&["admin", "partners", "confirm", &ia]))
+        .await
+        .unwrap();
+    let out = run(&b, w(&["admin", "partners", "confirm", &ib]))
+        .await
+        .unwrap();
     assert!(out.contains("Connected"), "{out}");
     let out = run(&a, w(&["admin", "partners", "list"])).await.unwrap();
-    assert!(out.contains("1 partner") && out.contains("Connected"), "{out}");
-    let out = run(&a, w(&["admin", "partners", "block", &ia])).await.unwrap();
+    assert!(
+        out.contains("1 partner") && out.contains("Connected"),
+        "{out}"
+    );
+    let out = run(&a, w(&["admin", "partners", "block", &ia]))
+        .await
+        .unwrap();
     assert!(out.contains("Blocked"), "{out}");
     let csv = run(&a, w(&["admin", "partners", "log"])).await.unwrap();
     assert!(csv.contains("\"block\""), "{csv}");
     // a refused invite says what to do next
-    let e = run(&b, w(&["admin", "partners", "accept", &text])).await.unwrap_err();
-    assert!(e.contains("not valid any more") || e.contains("blocked"), "{e}");
+    let e = run(&b, w(&["admin", "partners", "accept", &text]))
+        .await
+        .unwrap_err();
+    assert!(
+        e.contains("not valid any more") || e.contains("blocked"),
+        "{e}"
+    );
 }

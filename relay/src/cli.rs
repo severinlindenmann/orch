@@ -577,7 +577,11 @@ const SHOWN: [(&str, &str); 7] = [
 
 fn shown_words(v: &Value) -> &'static str {
     let s = v["shown"].as_str().unwrap_or("");
-    SHOWN.iter().find(|(k, _)| *k == s).map(|x| x.1).unwrap_or("Unknown")
+    SHOWN
+        .iter()
+        .find(|(k, _)| *k == s)
+        .map(|x| x.1)
+        .unwrap_or("Unknown")
 }
 
 fn partner_line(p: &Value) -> String {
@@ -599,8 +603,14 @@ async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
         Partners::List => {
             let (_, v) = c.call(Method::GET, "/admin/api/partners").await?;
             let items = v["items"].as_array().cloned().unwrap_or_default();
-            out.push_str(&format!("Your relay's code: {}\n", v["our_code"].as_str().unwrap_or("")));
-            out.push_str(&format!("{}\n", plural(items.len() as i64, "partner", "partners")));
+            out.push_str(&format!(
+                "Your relay's code: {}\n",
+                v["our_code"].as_str().unwrap_or("")
+            ));
+            out.push_str(&format!(
+                "{}\n",
+                plural(items.len() as i64, "partner", "partners")
+            ));
             for p in &items {
                 out.push_str(&partner_line(p));
             }
@@ -615,7 +625,11 @@ async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
         }
         Partners::Invite(label) => {
             let (_, v) = c
-                .call_with(Method::POST, "/admin/api/partners/invites", Some(serde_json::json!({"label": label})))
+                .call_with(
+                    Method::POST,
+                    "/admin/api/partners/invites",
+                    Some(serde_json::json!({"label": label})),
+                )
                 .await?;
             out.push_str(&format!(
                 "Send this invite text to the other relay's admin (it works once, until {}):\n\n{}\n\nThen call them and read your codes to each other. Your code: {}\n",
@@ -626,7 +640,11 @@ async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
         }
         Partners::Accept(text) => {
             let (_, v) = c
-                .call_with(Method::POST, "/admin/api/partners/accept", Some(serde_json::json!({"invite": text})))
+                .call_with(
+                    Method::POST,
+                    "/admin/api/partners/accept",
+                    Some(serde_json::json!({"invite": text})),
+                )
                 .await?;
             out.push_str(&format!(
                 "{} ({}) is waiting. Call their admin and read your codes to each other.\n  their code: {}\n  your code:  {}\nWhen they match: orch-relay admin partners confirm {}\n",
@@ -639,7 +657,10 @@ async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
         }
         Partners::Act(id, act) => {
             let (_, v) = c
-                .call(Method::POST, &format!("/admin/api/partners/{}/{}", enc(&id), enc(&act)))
+                .call(
+                    Method::POST,
+                    &format!("/admin/api/partners/{}/{}", enc(&id), enc(&act)),
+                )
                 .await?;
             out.push_str(&partner_line(&v));
             if v["told"] == Value::Bool(false) {
@@ -753,8 +774,16 @@ mod tests {
             AdminWhat::GroupsRemove("g1".into())
         );
         assert_eq!(
-            a(&["admin", "partners", "accept", "orch-partner:1:https://r.example:rl_a:X:pi_b:s"]).what,
-            AdminWhat::Partners(Partners::Accept("orch-partner:1:https://r.example:rl_a:X:pi_b:s".into()))
+            a(&[
+                "admin",
+                "partners",
+                "accept",
+                "orch-partner:1:https://r.example:rl_a:X:pi_b:s"
+            ])
+            .what,
+            AdminWhat::Partners(Partners::Accept(
+                "orch-partner:1:https://r.example:rl_a:X:pi_b:s".into()
+            ))
         );
         assert_eq!(
             a(&["admin", "partners", "block", "pt_1"]).what,

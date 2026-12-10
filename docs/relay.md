@@ -193,6 +193,24 @@ stood (only a hash of the id is kept, 90 days).
 History of workspaces deleted before this (rows that name a `ws_…` id no longer in `workspaces`, and log lines of
 subscribers that no longer exist): `POST /admin/api/cleanup?dry_run=1` counts it, `POST /admin/api/cleanup` removes it.
 
+## Partners: connect with another company's relay
+
+A partner is another company's relay you trust (ORCH-3384). Nothing of your workspaces is visible to a partner, and
+nothing passes, until later steps add links between single workspaces.
+
+1. **Partners > Add partner**: give their company a name (only you see it) and copy the invite text. It works once,
+   for 24 hours. Send it to their admin any way you like.
+2. Their admin pastes it on their relay: **Partners > Accept invite**. Their relay checks the invite matches your
+   relay's card.
+3. Call their admin. Read your codes to each other (8 groups of 4). Each of you presses **The codes match**. Only
+   when both did, the partner shows **Connected**. If one group differs, press **A group differs: refuse**.
+4. **Pause** stops the partner at once (their pause stays theirs). **Remove** ends it on both sides. **Block** also
+   refuses their relay's code for good; they can only come back with new keys and a new call.
+
+The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`.
+The partner log (who did what, never content) is on the partner's panel and as CSV. Contract:
+`contracts/relay-partners.md`.
+
 ## Command line
 `orch-relay --help` (`-h`) prints help, `--version` (`-V`) the version; neither reads settings, opens the data folder
 or binds a port. Unknown arguments are refused (exit 2). The server refuses to start as root (`--allow-root` or
