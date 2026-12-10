@@ -37,7 +37,6 @@ import json
 import os
 import re
 import secrets
-import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -385,6 +384,8 @@ def _write_accounts(
     root: Path, accounts: list[dict], together: list[dict] | None = None, kept: list | None = None
 ) -> None:
     """`kept`: rows that could not be read, written back after the accounts exactly as they were found."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     d = usage_dir(root)
     doc: dict = {"schema": SCHEMA, "accounts": accounts + list(kept or [])}
     if together:
@@ -393,15 +394,7 @@ def _write_accounts(
     if box is not None:
         box["data"] = copy.deepcopy(doc)
         return
-    body = json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".accounts.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(body)
-        os.replace(tmp, d / "accounts.json")
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    statefile.write_json(d / "accounts.json", doc, indent=1)  # Windows: a reader holding it is waited out
 
 
 def _append_history(root: Path, rows: list[dict]) -> None:
