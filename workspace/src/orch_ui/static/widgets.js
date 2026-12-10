@@ -151,7 +151,7 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
  const liveHost=()=>{if(hostEl&&hostFor===termId)return hostEl;hostFor=termId;const host=hostEl=el('div','run-term-live'),msg=el('div','term-b'),note=el('div','','Opening the terminal\u2026');msg.append(note);host.append(msg);
   const tryMount=n=>{if(hostEl!==host)return;if(!root.isConnected&&root.isConnected!==undefined){if(n<100)setTimeout(()=>tryMount(n+1),100);return}
    let ok=false;try{ok=!!o.mount(host,termId)}catch(e){ok=false}
-   if(ok){if(msg.parentNode===host)msg.remove()}else if(n<20)setTimeout(()=>tryMount(n+1),250);else note.textContent='The terminal shows in the panel beside this card.'};
+   if(ok){if(msg.parentNode===host)msg.remove()}else if(n<20)setTimeout(()=>tryMount(n+1),250);else{note.textContent='The terminal shows in the panel beside this card.';if(o.show){const b=btn('ghost sm','Show terminal',()=>o.show(termId));b.dataset.act='show';msg.append(b)}}};
   if(root.isConnected===undefined)tryMount(0);else setTimeout(()=>tryMount(0),0);return host};
  const box=()=>{const live=st==='live',t=el('div','term run-out run-term'+(live&&(!o.underway||o.underway.state!=='running')?' is-waiting':'')),h=el('div','term-h'),right=el('span','run-right');
   h.append(el('span','','Terminal on this page \u00b7 '+cwd));
@@ -181,7 +181,6 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   const row=el('div','run-row');
   if(st==='ready'||st==='opening'||st==='failed'){const b=btn((o.primary?'primary':'outline')+' sm','',open);b.dataset.act='term';
    if(st==='opening'){b.disabled=true;b.setAttribute('aria-busy','true');b.append(el('span','spinner'),el('span','','Opening\u2026'))}else{b.textContent=st==='failed'?'Run it again':'Run in terminal';if(pending)b.disabled=true}row.append(b)}
-  if(st==='live'&&o.show&&termId){const b=btn('ghost sm','Show terminal',()=>o.show(termId));b.dataset.act='show';row.append(b)}
   if(st!=='done'&&st!=='left'){const n=btn('outline sm run-leave',noLabel,leave);n.dataset.act='no';if(pending||st==='opening')n.disabled=true;row.append(n)}
   if(row.children&&row.children.length||row.childNodes&&row.childNodes.length)body.push(row);
   if(st==='done'){const l=el('p','meta run-result');l.append(el('strong','',okLabel),' \u00b7 You ran it'+(at?' at '+at:'')+' \u00b7 what it printed is saved as evidence'+(o.ticket?' on '+o.ticket:'')+' (never the password)');body.push(l)}

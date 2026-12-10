@@ -867,7 +867,9 @@ def login_now(t: dict, qid: str) -> dict | None:
     row = rows.get(qid) if isinstance(rows.get(qid), dict) else None
     if not row or row.get("state") not in ("starting", "waiting", "running"):
         return None
-    limit = SIGNIN_START if row["state"] == "starting" else max(SIGNIN_TIMEOUT, CARDRUN_TIMEOUT) + 60
+    limit = {"starting": SIGNIN_START, "waiting": CARDRUN_ENTER + 60}.get(
+        row["state"], max(SIGNIN_TIMEOUT, CARDRUN_TIMEOUT) + 60
+    )
     if _age(row.get("at" if row["state"] == "starting" else "started")) > limit:
         return None
     return {"at": row.get("at"), "state": row["state"], "terminal": row.get("terminal")}
@@ -1253,19 +1255,42 @@ def _pty_run(argv: list[str], cwd: str, env: dict, timeout: float) -> tuple[int 
     winch = signal.signal(signal.SIGWINCH, fit) if hasattr(signal, "SIGWINCH") else None
     end = time.monotonic() + timeout
     code: int | None = None
+    reaped = False
+
+    def stop() -> None:  # the command and what it started (its own session's process group), then reaped
+        nonlocal reaped
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+        for _ in range(20):
+            with contextlib.suppress(ChildProcessError):
+                if os.waitpid(pid, os.WNOHANG)[0]:
+                    reaped = True
+                    return
+            time.sleep(0.1)
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(pid, 0)
+        reaped = True
+
+    open_out = True
+    typed = bytearray()  # keys sent and not yet seen echoed: never kept in the saved output
     try:
         if tty_in:
             tty.setraw(0)  # every key (Ctrl+C too) goes to the command's terminal
         while True:
             if time.monotonic() > end:
-                with contextlib.suppress(OSError):
-                    os.killpg(pid, signal.SIGTERM)
-                time.sleep(2)
-                with contextlib.suppress(OSError):
-                    os.killpg(pid, signal.SIGKILL)
-                with contextlib.suppress(ChildProcessError):
-                    os.waitpid(pid, 0)
+                stop()
                 return None, bytes(buf)
+            if not open_out:  # its terminal closed: wait for its end, still within the time it has
+                with contextlib.suppress(ChildProcessError):
+                    done, status = os.waitpid(pid, os.WNOHANG)
+                    if done:
+                        reaped = True
+                        code = os.waitstatus_to_exitcode(status)
+                        break
+                time.sleep(0.1)
+                continue
             try:
                 ready, _, _ = select.select([fd, 0] if tty_in else [fd], [], [], 0.2)
             except InterruptedError:  # a size change
@@ -1276,18 +1301,22 @@ def _pty_run(argv: list[str], cwd: str, env: dict, timeout: float) -> tuple[int 
                 except OSError:
                     data = b""
                 if not data:
-                    break
+                    open_out = False
+                    continue
                 os.write(1, data)
+                keep = _unecho(data, typed)
                 if len(buf) < CARDRUN_SAVE_MAX:
-                    buf.extend(data[: CARDRUN_SAVE_MAX - len(buf)])
+                    buf.extend(keep[: CARDRUN_SAVE_MAX - len(buf)])
             if 0 in ready:
                 with contextlib.suppress(OSError):
                     data = os.read(0, 1024)
                     if data:
                         os.write(fd, data)
-        _, status = os.waitpid(pid, 0)
-        code = os.waitstatus_to_exitcode(status)
+                        typed.extend(data.replace(b"\r", b"\r\n"))  # what the terminal echoes back
+                        del typed[:-4096]
     finally:
+        if not reaped:  # left early (an error, this runner stopped): the command does not run on alone
+            stop()
         if winch is not None:
             signal.signal(signal.SIGWINCH, winch)
         if old is not None:
@@ -1295,6 +1324,20 @@ def _pty_run(argv: list[str], cwd: str, env: dict, timeout: float) -> tuple[int 
         with contextlib.suppress(OSError):
             os.close(fd)
     return code, bytes(buf)
+
+
+def _unecho(data: bytes, typed: bytearray) -> bytes:
+    """The output without the echo of what the person typed: when the output goes on with exactly the keys
+    sent (the terminal echoes them), that part is left out of what is kept; the screen still shows it. Output
+    that is not the echo (echo off, a password prompt) forgets the keys, so nothing else is cut."""
+    n = 0
+    while n < min(len(data), len(typed)) and data[n] == typed[n]:
+        n += 1
+    if n:
+        del typed[:n]
+        return data[n:]
+    typed.clear()
+    return data
 
 
 def _enter(ask) -> bool:
@@ -1365,9 +1408,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         end("refused", None, 0.0, str(e))
         raise
     _set_row(root, tid, qid, {**base, "state": "waiting"}, by)
-    head = (
-        f"orch: {spec['cwd']}\norch: press Enter to run it. Close this window or press Ctrl+C to leave it.\n"
-    )
+    head = f"orch: {spec['cwd']}\norch: press Enter to run it, or Ctrl+C to leave it.\n"
     if ask is None:
 
         def ask():
@@ -1376,7 +1417,8 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
             def show(
                 *_,
             ):  # again after every size change: the page sizes this window to the card (a phone too)
-                sys.stdout.write("\x1b[H\x1b[2J" + head.replace("\n", "\r\n") + f"\r\n$ {spec['command']} ")
+                clear = "\x1b[H\x1b[2J\x1b[3J"  # the screen and what scrolled off: one copy of the lines
+                sys.stdout.write(clear + head.replace("\n", "\r\n") + f"\r\n$ {spec['command']} ")
                 sys.stdout.flush()
 
             prev = signal.signal(signal.SIGWINCH, show) if hasattr(signal, "SIGWINCH") else None
@@ -1407,9 +1449,10 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         say(f"orch: {e}")
         return end("refused", None, 0.0, str(e))
     exe = taken["exe"]
+    base["started"] = datetime.now(UTC).isoformat(timespec="seconds")  # its time counts from here on
     _set_row(root, tid, qid, {**base, "state": "running"}, by)
     with contextlib.suppress(Refused, OSError):
-        tickets.note_history(root, tid, by, f"Ran the card's command in the terminal: {spec['command']}",
+        tickets.note_history(root, tid, by, f"Started the card's command in the terminal: {spec['command']}",
                              SIGNIN_VIA)  # fmt: skip
     t0 = time.monotonic()
     try:

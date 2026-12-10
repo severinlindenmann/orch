@@ -282,3 +282,25 @@ def test_a_real_terminal_run_with_a_password_prompt(tk, run, here):
 
 def test_plain_output_drops_terminal_codes():
     assert runcard.plain_output("\x1b[1mbold\x1b[0m\r\n10%\r50%\r100%\n\x07") == "bold\n100%\n"
+
+
+@POSIX
+def test_a_command_that_closes_its_terminal_is_still_stopped_at_the_timeout(tmp_path):
+    import time
+
+    t0 = time.monotonic()
+    code, _ = runcard._pty_run(["/bin/sh", "-c", "exec >&- 2>&- <&-; sleep 30"], str(tmp_path),
+                               {"PATH": "/usr/bin:/bin"}, 1)  # fmt: skip
+    assert code is None and time.monotonic() - t0 < 10
+    code, out = runcard._pty_run(
+        ["/bin/sh", "-c", "echo hi; exit 4"], str(tmp_path), {"PATH": "/usr/bin:/bin"}, 10
+    )
+    assert code == 4 and b"hi" in out
+
+
+def test_what_the_person_typed_is_left_out_of_what_is_kept():
+    typed = bytearray(b"my-code\r\n")
+    assert runcard._unecho(b"my-co", typed) == b""  # the echo may come in parts
+    assert runcard._unecho(b"de\r\nThanks\r\n", typed) == b"Thanks\r\n" and not typed
+    typed = bytearray(b"s3cret\r\n")  # echo off: the next output is not the echo and stays whole
+    assert runcard._unecho(b"\r\nAll stored.\r\n", typed) == b"\r\nAll stored.\r\n" and not typed
