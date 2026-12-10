@@ -2198,7 +2198,7 @@ def ask_for_changes(
             raise Refused("This ticket is not waiting for your review.")
         if guard is not None:
             guard(ticket)
-        item = {"id": _next_step_id(ticket), "text": note, "done": False, "evidence": []}
+        item = {"id": _next_step_id(root, ticket), "text": note, "done": False, "evidence": []}
         if not role:
             item["origin"] = "change_request"  # structured: the dashboard shows "You asked: <note>"
         ticket["checklist"].append(item)
@@ -3930,12 +3930,12 @@ def _next_id(items: list[dict], prefix: str) -> str:
     return f"{prefix}{max(nums, default=0) + 1}"
 
 
-def _next_step_id(ticket: dict) -> str:
+def _next_step_id(root: Path, ticket: dict) -> str:
     """The next step id, never one a removed step had (ORCH-3725): its history lines would read as the new
     step. The removal's own history line keeps the number."""
     gone = [
         int(m.group(1))
-        for h in ticket.get("history") or ()
+        for h in history.lines(root, ticket)
         if isinstance(h, dict) and (m := _REMOVED_STEP.match(str(h.get("text", ""))))
     ]
     nxt = _next_id(ticket["checklist"], "c")
@@ -3991,7 +3991,7 @@ def check_add(root: Path, tid: str, text: str, by: str, covers: str | None = Non
     no_secret(root, {"text": text}, "task")
 
     def op(ticket):
-        item = {"id": _next_step_id(ticket), "text": text.strip(), "done": False, "evidence": []}
+        item = {"id": _next_step_id(root, ticket), "text": text.strip(), "done": False, "evidence": []}
         if covers:
             item["covers"] = covers
         ticket["checklist"].append(item)
