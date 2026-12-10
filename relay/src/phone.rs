@@ -3,7 +3,7 @@ use crate::api::parse_body;
 use crate::auth;
 use crate::error::*;
 use crate::state::AppState;
-use crate::store::{self, msg_from_row, msg_json, MSG_COLS};
+use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
@@ -127,25 +127,23 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
         Some(caps) => crate::msgv2::set_caps(&tx, &pid, caps)?,
         None => crate::msgv2::clear_caps(&tx, &pid)?,
     }
-    tx.commit()?;
-    let (list, dev_name): (String, String) = c.query_row(
+    // ORCH-3731: the reply is built inside the same transaction; an error before the commit leaves the code
+    // unused, and nothing can fail after it (the phone always gets the token of a spent code).
+    let (list, dev_name): (String, String) = tx.query_row(
         "SELECT workspaces,name FROM phones WHERE id=?1",
         [&pid],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     // Its workspaces now list this phone (refresh) and may send to it.
-    store::bump_and_hint(&c, &app.key, &store::parse_ws_list(&list))?;
+    store::bump_and_hint(&tx, &app.key, &store::parse_ws_list(&list))?;
     let ws: Vec<Value> = store::parse_ws_list(&list)
         .iter()
-        .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
+        .filter_map(|w| store::ws_name(&tx, w).map(|n| json!({"id": w, "name": n})))
         .collect();
-    Ok((
-        StatusCode::CREATED,
-        Json(
-            json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
-            "msg": crate::msgv2::caps_or_v1(&c, &pid)}),
-        ),
-    ))
+    let reply = json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
+        "msg": crate::msgv2::caps_or_v1(&tx, &pid)});
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(reply)))
 }
 
 async fn register_push(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<StatusCode> {
@@ -248,10 +246,7 @@ async fn questions(
         .and_then(|l| l.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 100);
-    let after = q
-        .get("after")
-        .and_then(|c| decode_cursor(c))
-        .unwrap_or(i64::MAX);
+    let after = after_cursor(&q)?;
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     let rows: Vec<store::Msg> = open_questions(&c, &pid, &ws)?
@@ -262,7 +257,10 @@ async fn questions(
     let rows = &rows[..rows.len().min(limit)];
     let items: Vec<Value> = rows
         .iter()
-        .map(|m| json!({"message": msg_json(&app.key, m), "workspace_name": store::ws_name(&c, &m.from)}))
+        .filter_map(|m| {
+            let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
+            Some(json!({"message": msg, "workspace_name": store::ws_name(&c, &m.from)}))
+        })
         .collect();
     let next = if more {
         rows.last().map(|m| encode_cursor(m.seq))
@@ -270,6 +268,17 @@ async fn questions(
         None
     };
     Ok(Json(json!({"items": items, "next": next})))
+}
+
+/// The `after` cursor of a newest-first list (`next` of the page before); none = from the newest. ORCH-3731: a
+/// cursor that does not read is refused, never taken for "from the newest" (a client would repeat page one).
+fn after_cursor(q: &HashMap<String, String>) -> Res<i64> {
+    match q.get("after").filter(|a| !a.is_empty()) {
+        None => Ok(i64::MAX),
+        Some(a) => decode_cursor(a).ok_or_else(|| {
+            invalid("`after` is not a cursor of this list. Use `next` from the page before, or leave it out.")
+        }),
+    }
 }
 
 /// `GET /v1/phone/messages`: text messages between this phone and the workspaces on its list, newest first:
@@ -284,10 +293,7 @@ async fn messages(
         .and_then(|l| l.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 100);
-    let after = q
-        .get("after")
-        .and_then(|c| decode_cursor(c))
-        .unwrap_or(i64::MAX);
+    let after = after_cursor(&q)?;
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     // Filter by sender/peer and time in SQL (indexed); broadcasts only from after this phone paired (L3).
@@ -308,7 +314,8 @@ async fn messages(
     rows.truncate(limit);
     let items: Vec<Value> = rows
         .iter()
-        .map(|m| {
+        .filter_map(|m| {
+            let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
             let own = m.from == pid;
             let peer = if own { &m.to } else { &m.from };
             // Receipts exist on the phone's own texts only.
@@ -321,8 +328,10 @@ async fn messages(
                 (true, Some(t)) => Value::from(fmt_time(t)),
                 _ => Value::Null,
             };
-            json!({"message": msg_json(&app.key, m), "workspace_name": store::ws_name(&c, peer),
-                "delivered_at": delivered_at, "client_id": client_id})
+            Some(
+                json!({"message": msg, "workspace_name": store::ws_name(&c, peer),
+                "delivered_at": delivered_at, "client_id": client_id}),
+            )
         })
         .collect();
     let next = if more {
@@ -398,14 +407,15 @@ async fn items(
     rows.truncate(limit);
     let items: Vec<Value> = rows
         .iter()
-        .map(|m| {
-            // the workspace the item belongs to: the other side, or for a command card its target
+        .filter_map(|m| {
+            let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
+                                                             // the workspace the item belongs to: the other side, or for a command card its target
             let peer = if m.from == pid || m.typ.starts_with("m2:command:") {
                 &m.to
             } else {
                 &m.from
             };
-            json!({"message": msg_json(&app.key, m), "workspace_name": store::ws_name(&c, peer)})
+            Some(json!({"message": msg, "workspace_name": store::ws_name(&c, peer)}))
         })
         .collect();
     let next = rows.last().map(|m| encode_cursor(m.seq));
@@ -445,6 +455,7 @@ async fn updates(
     if ticket.is_some() && workspace.is_none() {
         return Err(invalid("`ticket` needs `workspace`."));
     }
+    // ORCH-3730: the lock is held for the reads only; payloads are opened with it released (see `batch` below)
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     // A workspace that is not on the list answers like an unknown one: an empty list.
@@ -468,7 +479,6 @@ async fn updates(
     )?;
     let list_json = serde_json::to_string(&list).unwrap_or("[]".into());
     // Walk the filtered view newest first, in batches, and keep the texts with `body.update`.
-    let mut st = c.prepare(UPDATES_SQL)?;
     let mut cursor = i64::MAX;
     if let (Some(a), Some(t), Some(w)) = (after, ticket, workspace) {
         // `after` must be an update of this ticket in this phone's view; its seq is the cursor (no walking).
@@ -492,13 +502,20 @@ async fn updates(
     // grouped: the newest ticket_view of each ticket (a newer update without one keeps the last snapshot)
     let mut views: Vec<Value> = vec![];
     let mut extra = 0;
-    'scan: loop {
-        let rows: Vec<store::Msg> = st
+    drop(c);
+    let batch = |cursor: i64| -> rusqlite::Result<Vec<store::Msg>> {
+        let c = app.db.lock().unwrap();
+        let mut st = c.prepare_cached(UPDATES_SQL)?;
+        let rows = st
             .query_map(
                 params![pid, list_json, since, ticket, cursor, 200i64],
                 msg_from_row,
             )?
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, _>>();
+        rows
+    };
+    'scan: loop {
+        let rows: Vec<store::Msg> = batch(cursor)?;
         let Some(last) = rows.last() else { break };
         cursor = last.seq;
         for m in rows {
@@ -572,6 +589,7 @@ async fn updates(
     } else {
         None
     };
+    let c = app.db.lock().unwrap();
     let items: Vec<Value> = out
         .iter()
         .enumerate()
@@ -612,7 +630,10 @@ async fn blob(
              OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
                WHERE v.blob_id=?1 AND m.type IN ('text','question') AND b.uploader=m.from_addr
                  AND m.from_addr IN (SELECT value FROM json_each(?2))
-                 AND ((m.to_addr='phones' AND m.stored_at>=?3) OR m.to_addr=?4))",
+                 AND ((m.to_addr='phones' AND m.stored_at>=?3) OR m.to_addr=?4))
+             OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
+               WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr AND m.stored_at>=?3
+                 AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value WHERE f.dev=1))",
             params![id, serde_json::to_string(&ws).unwrap_or("[]".into()), since, pid],
             |r| r.get(0),
         )?;
@@ -749,6 +770,55 @@ async fn answer(
             .optional()?;
         if let Some(p) = prev {
             let (b, _) = store::open_payload(&app.key, &p);
+            // ORCH-3731: the same answer again from this phone (a retry after a lost reply, without or with
+            // another client_id) is a duplicate: the same signed bytes, or the same words when unsigned
+            if p.from == pid {
+                let stored: Option<String> = c
+                    .query_row(
+                        "SELECT sig_digest FROM messages WHERE id=?1",
+                        [&p.id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                let same = match envelope.as_ref().and_then(|e| e["signed"].as_str()) {
+                    Some(signed) => {
+                        use base64::Engine;
+                        use sha2::{Digest, Sha256};
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD
+                            .decode(signed)
+                            .ok()
+                            .is_some_and(|bytes| stored == Some(hex::encode(Sha256::digest(bytes))))
+                    }
+                    // unsigned: the same words, the same verdict and discard, and nothing else in the request
+                    None => {
+                        let plain = v.as_object().is_some_and(|o| {
+                            o.keys().all(|k| {
+                                matches!(
+                                    k.as_str(),
+                                    "question_message_id"
+                                        | "answer"
+                                        | "client_id"
+                                        | "verdict"
+                                        | "discard"
+                                )
+                            })
+                        });
+                        let flag = |x: &Value| x == &json!(true);
+                        stored.is_none()
+                            && plain
+                            && b["answer"].as_str() == Some(text)
+                            && b["verdict"] == v["verdict"]
+                            && flag(&b["discard"]) == flag(&v["discard"])
+                    }
+                };
+                if same {
+                    return Ok((
+                        StatusCode::OK,
+                        Json(json!({"id": p.id, "client_id": cid, "duplicate": true})),
+                    ));
+                }
+            }
             return Err(already_answered(format!(
                 "This question was already answered: {}.",
                 b["answer"].as_str().unwrap_or("")
@@ -1743,9 +1813,10 @@ pub fn add_signed(payload: &mut Value, q: &Value) {
     }
 }
 
-/// Send one payload to each (sandbox, device token); a dead token is forgotten.
+/// Send one payload to each (sandbox, device token), all phones at once (ORCH-3727: one slow phone never waits
+/// for another); a dead token is forgotten.
 pub async fn send_pushes(app: &AppState, targets: Vec<(bool, String)>, payload: &Value) {
-    for (sandbox, token) in targets {
+    let sends = targets.into_iter().map(|(sandbox, token)| async move {
         if let Err(e) = app.pusher.send(sandbox, &token, payload).await {
             tracing::warn!("push failed: {}", e.message);
             if e.dead_token {
@@ -1756,7 +1827,19 @@ pub async fn send_pushes(app: &AppState, targets: Vec<(bool, String)>, payload: 
                 );
             }
         }
-    }
+    });
+    futures_util::future::join_all(sends).await;
+}
+
+/// How long a send request waits for its pushes before it answers (ORCH-3727). The message is stored already;
+/// a push still running then goes on by itself, so a stalled connection to Apple never holds up the reply.
+pub const PUSH_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// `push_message` for a send request: started on its own task, waited for at most `PUSH_WAIT`.
+pub async fn push_soon(app: &AppState, q: &Value) {
+    let (app, q) = (app.clone(), q.clone());
+    let task = tokio::spawn(async move { push_message(&app, &q).await });
+    let _ = tokio::time::timeout(PUSH_WAIT, task).await;
 }
 
 /// `GET /v1/phone/speech/<message_id>`: the text read aloud as mp3 (see `speech::generate`).
