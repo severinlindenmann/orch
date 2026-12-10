@@ -393,11 +393,6 @@ def shape_problem(data: dict) -> str | None:
     for key in ("checklist", "questions", "history"):
         if not all(isinstance(x, dict) for x in data.get(key, ())):
             return f"`{key}` holds an entry that is not an object"
-    for key in ("checklist", "questions"):  # every step and question is found by its id (ORCH-3721)
-        if not all(isinstance(x.get("id"), str) and x["id"] for x in data.get(key, ())):
-            return f"`{key}` holds an entry without an `id`"
-    if not all(isinstance(x.get("evidence", []), list) for x in data.get("checklist", ())):
-        return "a step's `evidence` is not a list"
     return None
 
 

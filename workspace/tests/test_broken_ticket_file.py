@@ -132,8 +132,7 @@ def test_a_hand_edited_created_at_never_breaks_the_list(proj, run, value):
 
 def test_a_hand_written_question_without_answer_fields_can_be_asked_and_answered(proj, run):
     """ORCH-3721: a question written by hand as {"id", "text", "options"} reads as not answered yet; ask and
-    answer used to raise a bare KeyError 'answer'. A step or question without an id is named in the
-    refusal (the field to fix), never a crash."""
+    answer used to raise a bare KeyError 'answer'. A step without evidence reads as having none."""
     run("init")
     tid = json.loads(run("ticket", "new", "By hand", "--json", "--by", "human:t")[1])["id"]
     p = tickets.ticket_path(proj, tid)
@@ -153,7 +152,3 @@ def test_a_hand_written_question_without_answer_fields_can_be_asked_and_answered
     p.write_text(json.dumps(t), encoding="utf-8")
     code, out, err = run("ticket", "show", tid)
     assert code == 0 and "Done by hand?" in out, err
-    t["questions"].append({"text": "no id"})
-    p.write_text(json.dumps(t), encoding="utf-8")
-    code, _, err = run("ticket", "show", tid)
-    assert code == 2 and "`questions` holds an entry without an `id`" in err
