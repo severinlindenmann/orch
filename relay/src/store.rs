@@ -185,26 +185,66 @@ pub fn get_msg(c: &Connection, id: &str) -> rusqlite::Result<Option<Msg>> {
     .optional()
 }
 
-/// The encrypted part of a message: `{body, extra}` (extra = unknown top-level fields, kept).
-pub fn open_payload(key: &Key, m: &Msg) -> (Value, Map<String, Value>) {
-    let v: Value = crypto::open(key, &m.id, &m.payload)
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_else(|| {
-            // ORCH-3731: never silent; what the receiver gets instead is the owner's pick (ticket ORCH-3731)
-            tracing::error!(
-                "message {} cannot be opened (wrong master key or damaged row); served empty",
-                m.id
-            );
-            json!({"body": {}, "extra": {}})
-        });
-    (
+/// The encrypted part of a message, or `None` when it cannot be opened (wrong master key or a damaged row).
+fn try_open(key: &Key, m: &Msg) -> Option<(Value, Map<String, Value>)> {
+    let v: Value =
+        crypto::open(key, &m.id, &m.payload).and_then(|b| serde_json::from_slice(&b).ok())?;
+    Some((
         v["body"].clone(),
         v["extra"].as_object().cloned().unwrap_or_default(),
-    )
+    ))
+}
+
+/// The encrypted part of a message: `{body, extra}` (extra = unknown top-level fields, kept).
+/// For the relay's own checks; one that cannot be opened is logged and read as empty. What a receiver gets is
+/// `deliverable_json`, which holds such a message back.
+pub fn open_payload(key: &Key, m: &Msg) -> (Value, Map<String, Value>) {
+    try_open(key, m).unwrap_or_else(|| {
+        tracing::error!(
+            "message {} cannot be opened (wrong master key or damaged row); read as empty",
+            m.id
+        );
+        (json!({}), Map::new())
+    })
 }
 
 pub fn msg_json(key: &Key, m: &Msg) -> Value {
     let (body, extra) = open_payload(key, m);
+    msg_json_of(m, body, extra)
+}
+
+/// The message as a receiver gets it, or `None` when the relay cannot open it (ORCH-3731, owner's pick): it is held
+/// back from every inbox, list and feed, so no receiver acks it empty, and the relay log names it so the admin can
+/// fix the key. It stays stored (not acked) and is handed out as usual once it opens again.
+pub fn deliverable_json(key: &Key, m: &Msg) -> Option<Value> {
+    match try_open(key, m) {
+        Some((body, extra)) => Some(msg_json_of(m, body, extra)),
+        None => {
+            held_back(m);
+            None
+        }
+    }
+}
+
+/// The encrypted part of a message a receiver may be handed, or `None` when it is held back (see `deliverable_json`).
+pub fn open_deliverable(key: &Key, m: &Msg) -> Option<(Value, Map<String, Value>)> {
+    let v = try_open(key, m);
+    if v.is_none() {
+        held_back(m);
+    }
+    v
+}
+
+fn held_back(m: &Msg) {
+    tracing::error!(
+        "message {} from {} to {} cannot be opened (wrong master key or damaged row); held back, not delivered",
+        m.id,
+        m.from,
+        m.to
+    );
+}
+
+fn msg_json_of(m: &Msg, body: Value, extra: Map<String, Value>) -> Value {
     // a v2 message (message-standard.md) is handed out as its envelope
     if m.typ.starts_with("m2:") {
         if let Some(v) = extra.get("msg2") {

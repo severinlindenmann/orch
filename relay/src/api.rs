@@ -1,7 +1,7 @@
 //! Public listener: workspace API, public routes. Phone routes are in phone.rs.
 use crate::error::*;
 use crate::state::AppState;
-use crate::store::{self, msg_from_row, msg_json, MSG_COLS};
+use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
 use crate::{auth, crypto, rules};
 use axum::body::{Body, Bytes};
@@ -561,16 +561,20 @@ async fn inbox(
             let rows: Vec<store::Msg> = st
                 .query_map(params![me, after, limit], msg_from_row)?
                 .collect::<Result<_, _>>()?;
-            let last = rows.last().map(|m| m.seq);
+            // a full page goes on after its last row, also when some of it was held back
+            let last = (rows.len() as i64 == limit)
+                .then(|| rows.last().map(|m| m.seq))
+                .flatten();
             (
                 rows.iter()
-                    .map(|m| msg_json(&app.key, m))
+                    // ORCH-3731: one the relay cannot open is held back, never handed out empty to be acked
+                    .filter_map(|m| store::deliverable_json(&app.key, m))
                     .collect::<Vec<_>>(),
                 last,
             )
         };
-        if !items.is_empty() || Instant::now() >= deadline {
-            let next = if items.len() as i64 == limit {
+        if !items.is_empty() || last.is_some() || Instant::now() >= deadline {
+            let next = if last.is_some() {
                 last.map(encode_cursor)
             } else {
                 None

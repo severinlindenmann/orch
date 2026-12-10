@@ -3,7 +3,7 @@ use crate::api::parse_body;
 use crate::auth;
 use crate::error::*;
 use crate::state::AppState;
-use crate::store::{self, msg_from_row, msg_json, MSG_COLS};
+use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Query, State};
@@ -257,7 +257,10 @@ async fn questions(
     let rows = &rows[..rows.len().min(limit)];
     let items: Vec<Value> = rows
         .iter()
-        .map(|m| json!({"message": msg_json(&app.key, m), "workspace_name": store::ws_name(&c, &m.from)}))
+        .filter_map(|m| {
+            let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
+            Some(json!({"message": msg, "workspace_name": store::ws_name(&c, &m.from)}))
+        })
         .collect();
     let next = if more {
         rows.last().map(|m| encode_cursor(m.seq))
@@ -311,7 +314,8 @@ async fn messages(
     rows.truncate(limit);
     let items: Vec<Value> = rows
         .iter()
-        .map(|m| {
+        .filter_map(|m| {
+            let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
             let own = m.from == pid;
             let peer = if own { &m.to } else { &m.from };
             // Receipts exist on the phone's own texts only.
@@ -324,8 +328,10 @@ async fn messages(
                 (true, Some(t)) => Value::from(fmt_time(t)),
                 _ => Value::Null,
             };
-            json!({"message": msg_json(&app.key, m), "workspace_name": store::ws_name(&c, peer),
-                "delivered_at": delivered_at, "client_id": client_id})
+            Some(
+                json!({"message": msg, "workspace_name": store::ws_name(&c, peer),
+                "delivered_at": delivered_at, "client_id": client_id}),
+            )
         })
         .collect();
     let next = if more {
@@ -401,14 +407,15 @@ async fn items(
     rows.truncate(limit);
     let items: Vec<Value> = rows
         .iter()
-        .map(|m| {
-            // the workspace the item belongs to: the other side, or for a command card its target
+        .filter_map(|m| {
+            let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
+                                                             // the workspace the item belongs to: the other side, or for a command card its target
             let peer = if m.from == pid || m.typ.starts_with("m2:command:") {
                 &m.to
             } else {
                 &m.from
             };
-            json!({"message": msg_json(&app.key, m), "workspace_name": store::ws_name(&c, peer)})
+            Some(json!({"message": msg, "workspace_name": store::ws_name(&c, peer)}))
         })
         .collect();
     let next = rows.last().map(|m| encode_cursor(m.seq));

@@ -20,7 +20,7 @@ use crate::fanout::{self, Fold, Settle};
 use crate::msgsig;
 use crate::msgv2::{self, Out, SCHEMA_V2};
 use crate::state::AppState;
-use crate::store::{self, msg_from_row, msg_json, MSG_COLS};
+use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -1094,7 +1094,8 @@ fn page(
     let next = out.last().map(|m| m.seq);
     let items = out
         .iter()
-        .map(|m| {
+        .filter_map(|m| {
+            let msg = store::deliverable_json(key, m)?; // ORCH-3731: held back when it cannot be opened
             // the workspace the item belongs to: the other side of a device write, a command card's target
             let peer = if fanout::is_device(&m.from) || m.typ.starts_with("m2:command:") {
                 &m.to
@@ -1102,14 +1103,14 @@ fn page(
                 &m.from
             };
             let mut it = json!({"cursor": encode_cursor(m.seq), "workspace_name": store::ws_name(c, peer),
-                "message": msg_json(key, m)});
+                "message": msg});
             // who sent it, so a card says who asks even when that workspace is not on the device's list (ORCH-2854)
             if !fanout::is_device(&m.from) {
                 if let Some(n) = store::ws_name(c, &m.from) {
                     it["from_name"] = n.into();
                 }
             }
-            it
+            Some(it)
         })
         .collect();
     Ok((items, next, more))

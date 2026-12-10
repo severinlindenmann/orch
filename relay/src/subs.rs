@@ -437,7 +437,10 @@ fn event_of(
     m: &Msg,
     s: &Sub,
 ) -> rusqlite::Result<Option<Value>> {
-    let (body, extra) = store::open_payload(key, m);
+    // ORCH-3731: a message the relay cannot open makes no event (held back, logged)
+    let Some((body, extra)) = store::open_deliverable(key, m) else {
+        return Ok(None);
+    };
     let tkey = extra
         .get("key")
         .and_then(crate::rules::ticket_key)
@@ -533,7 +536,10 @@ fn event_v2(
     m: &Msg,
     s: &Sub,
 ) -> rusqlite::Result<Option<Value>> {
-    let mut msg = store::msg_json(key, m);
+    // ORCH-3731: a message the relay cannot open makes no event (held back, logged)
+    let Some(mut msg) = store::deliverable_json(key, m) else {
+        return Ok(None);
+    };
     if msg["schema"] != msgv2::SCHEMA_V2 {
         return Ok(None);
     }
