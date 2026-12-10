@@ -35,15 +35,39 @@ if (Test-Path $repo) {
 } else {
     $spec = "git+$r@$ref#subdirectory=workspace"
 }
-$py = @()
-$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-if ($arch -eq "ARM64") {
-    # cryptography ships no ARM64 Windows build; an x64 Python runs it through Windows' built-in emulation.
-    $py = @("--python", "cpython-3.13-windows-x86_64-none")
+# orch runs on a uv-managed x64 Python 3.13 on every Windows: cryptography ships no ARM64 Windows build, and an x64
+# Python runs it through Windows' built-in emulation there.
+$pyRequest = "cpython-3.13-windows-x86_64-none"
+# uv also makes a link folder (cpython-3.13-...) that points to the newest 3.13.x. A standard user's link is
+# "untrusted" for programs started over SSH: Windows then refuses to go through it (os error 448), so uv stops
+# and a Python reached through the link cannot start. orch is therefore pointed at the real 3.13.x folder.
+# This exit code is not checked: uv may stop at the link after the Python itself is in place; the folder check
+# below names the real failure.
+uv python install $pyRequest
+$pyExit = $LASTEXITCODE
+$pyRoot = (uv python dir)
+$pyHome = $null
+if ($pyRoot -and (Test-Path -LiteralPath $pyRoot)) {
+    $pyHome = Get-ChildItem -LiteralPath $pyRoot -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^cpython-3\.13\.(\d+)-windows-x86_64-none$' -and -not $_.LinkType -and (Test-Path -LiteralPath (Join-Path $_.FullName "python.exe")) } |
+        Sort-Object { [int]($_.Name -replace '^cpython-3\.13\.(\d+)-.*$', '$1') } -Descending | Select-Object -First 1
 }
-uv tool install --reinstall --refresh @py $spec
+if (-not $pyHome) {
+    throw "orch install stopped while installing Python with uv (exit code $pyExit; its details are above). Next: check the internet connection, then run the install line again."
+}
+if ($pyExit -ne 0) {
+    Write-Host "Python is in place; the uv error above is only about its shortcut folder, which orch does not need. The install goes on."
+}
+$pyLink = Join-Path $pyRoot $pyRequest
+$link = Get-Item -LiteralPath $pyLink -Force -ErrorAction SilentlyContinue
+# Only a link this window cannot go through is taken away (it is of no use here); Directory.Delete removes the
+# link itself, never the Python it points to. A working link stays for the person's other uv projects.
+if ($link -and $link.LinkType -and -not (Test-Path -LiteralPath (Join-Path $pyLink "python.exe"))) {
+    [IO.Directory]::Delete($pyLink)
+}
+uv tool install --reinstall --refresh --python (Join-Path $pyHome.FullName "python.exe") $spec
 if ($LASTEXITCODE -ne 0) {
-    throw "orch install stopped while installing orch with uv (exit code $LASTEXITCODE; its details are above). Next: read uv's lines above for the reason, then run the install line again."
+    throw "orch install stopped while installing orch with uv (exit code $LASTEXITCODE; its details are above). Next: read uv's lines above for the reason, then run the install line again; if they say 'untrusted mount point' (os error 448), run it once in a PowerShell window on this computer's own screen instead of over SSH."
 }
 # The install record is written here, by this installer, into orch's own tool environment (no orch command does).
 $toolDir = Join-Path (uv tool dir) "orch-workspace"
