@@ -99,3 +99,12 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - The Chat list has no Tickets, Workspaces or Groups headings any more: ticket chats, workspace chats and groups are one
   list ordered by their last message, like a messenger. Your helper stays pinned on top, Finished groups stay apart at
   the end. The headings are taken out of every chat mockup; the rows keep their sample order.
+
+## Pictures in the chat message (ORCH-3603, owner picked draft A on ORCH-3413, 10 Dec)
+
+- `chat-pictures.html` (new): a ticket chat from the running dashboard (click-through e-ticket-chat-pictures). Photos
+  from the phone sit in the message in their own shape: two side by side, a grid of square tiles from three on (nine
+  shown, the ninth says how many more), a height cap on each. A PDF from the phone, the screenshot you added here and
+  the plan the helper names follow the same rules; any file that is not a picture is one row with its name and size.
+  A click on a picture opens it large with Previous and Next over every picture of the chat. Master: `UI.msgMedia`
+  (widgets.js/css, gallery "Chat media"). Before, a photo showed as a line with a file path.

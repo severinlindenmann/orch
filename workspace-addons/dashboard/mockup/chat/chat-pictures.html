@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en" data-density="desktop"><head>
+<!-- Pictures in the chat message (ORCH-3603; the owner picked draft A on ORCH-3413), as the product draws it: photos the
+     phone sent sit in the message in their own shape (two side by side, a grid from three on, a height cap), a file
+     is one row with its name and size (from the phone, added here, or named by the helper); a click on a picture
+     opens it large with Previous and Next over every picture of the chat (kit UI.msgMedia, UI.reviewViewer). Made
+     from the running dashboard (click-through e-ticket-chat-pictures); the pictures are the kit's samples. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Ticket chat with pictures · orch</title>
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/tokens.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/components.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/motion.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/interaction.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/widgets.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/fileviewer.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/composer.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/docs.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/results.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/term.css">
+<link rel="stylesheet" href="../../../../workspace/src/orch_ui/static/browser.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/style.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/pages/home.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/pages/tickets.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/pages/ticket.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/pages/newticket.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/pages/settings.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/pages/chat.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/look-colors.css">
+<link rel="stylesheet" href="../../src/orch_dashboard/web/pages/desktop.css">
+</head>
+<body class="has-shell">
+<a class="skip-link btn primary" href="#content" data-skip="">Skip to content</a>
+<div class="shell">
+<aside class="sidebar" id="side-menu" aria-label="Workspace navigation">
+<div class="side-head"><a class="brand" href="../home/home.html" aria-label="orch home"><svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"></path><circle cx="11" cy="12" r="3" fill="currentColor"></circle><circle cx="19" cy="5" r="2" fill="var(--brand)"></circle></svg><span class="brand-word">orch</span></a><button type="button" class="btn ghost icon sm side-toggle" id="side-toggle" aria-controls="side-menu" aria-expanded="true" aria-label="Close menu" title="Close menu"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16m7-11-3 3 3 3"></path></svg></span></button></div>
+<div class="workspace ws-switch" role="button" tabindex="0" aria-haspopup="menu" aria-expanded="false" data-testid="ws-switch"><span class="ws-badge-slot"><span class="wsb s32" data-c="slate" role="img" aria-label="Pilatus"><b>P</b></span></span><span class="ws-text"><strong id="workspace-name">Pilatus</strong><span class="meta">Workspace</span></span><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ws-chev"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"></path></svg></div>
+<div class="sidebar-scroll">
+<nav id="side-nav" aria-label="Main"><a class="nav-item" href="../home/home.html" aria-label="Home"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10H3z"></path><path d="M9 20v-7h6v7"></path></svg></span><span class="nav-label">Home</span></a><a class="nav-item" href="../board/board.html" aria-label="Tickets"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16m6-16v16"></path></svg></span><span class="nav-label">Tickets</span></a><a class="nav-item" href="../review/review.html" aria-label="Review, 2 need you"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="m8 12 3 3 5-6"></path></svg></span><span class="nav-label">Review</span><span class="count" title="2 need you" aria-label="2 need you">2</span></a><a class="nav-item" href="chat.html" aria-label="Chat, 1 unread" aria-current="page"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12H9l-5 4z"></path><path d="M8 8h8m-8 4h5"></path></svg></span><span class="nav-label">Chat</span><span class="count" aria-label="2 unread">2</span></a></nav>
+<div id="side-addons"><div class="nav-addons" data-key="nav-addons"><p class="eyebrow">Add-ons</p><nav aria-label="Add-ons" data-key="nav-pinned"><div class="nav-row" data-key="nav-row-insights"><a class="nav-item" href="../insights/insights.html" aria-label="Insights"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"></path></svg></span><span class="nav-label">Insights</span></a></div><div class="nav-row" data-key="nav-row-skills"><a class="nav-item" href="../skills/skills.html" aria-label="Skills"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 8h18"></path></svg></span><span class="nav-label">Skills</span></a></div></nav><button type="button" class="nav-item nav-more" data-key="nav-more" aria-expanded="false" aria-label="More (1)"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg></span><span class="nav-label">More (1)</span></button></div></div>
+<p class="meta side-mode" id="workspace-mode"></p>
+</div>
+<div class="side-foot person-row">
+<div id="side-person" class="person-switch"><details class="menu person-menu" data-menu-ready="true"><summary class="nav-item" aria-label="Pick your name, signed in. Switch person" title="Signed in" data-testid="person-switch" aria-haspopup="menu"><span class="avatar sm" aria-hidden="true">Y<span class="dot ok" aria-hidden="true"></span></span><span class="nav-label pick" data-testid="person-pick"><strong>Pick your name</strong></span><span class="grow"></span><span class="chev" aria-hidden="true"></span></summary><div class="menu-pop" role="menu"><p class="eyebrow">You are</p><button type="button" class="menu-item" data-person-add="" data-testid="person-add" role="menuitem">Add person</button></div></details><span class="sr-only session-state" role="status" data-testid="session-state" data-state="signed-in">Signed in</span></div>
+
+<nav id="side-settings" class="side-settings" aria-label="Settings"><a class="nav-item nav-icon-only" href="../settings/settings.html" aria-label="Settings" title="Settings"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path></svg></span></a><a class="nav-item nav-icon-only" href="../docs/docs.html" aria-label="Documentation" title="Documentation"><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"></path></svg></span></a></nav>
+</div>
+</aside>
+<div class="shell-body">
+<header class="topbar"><a class="topbar-ws" id="topbar-ws" href="../home/home.html" aria-label="Home" data-look="[null,null,&quot;Pilatus&quot;]"><span class="wsb s26" data-c="slate" role="img" aria-label="Pilatus"><b>P</b></span></a><span class="meta breadcrumb"><span id="crumb">Chat</span><span id="updated"> · Updated just now</span></span><a class="badge needs" id="topbar-build" href="../settings/settings.html">Test version</a><span class="topbar-actions"><button type="button" class="btn ghost sm" id="report-problem" data-action="report-problem" aria-label="Report a problem"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4m8-4v4M5 10h14M6 6h12a1 1 0 0 1 1 1v4a7 7 0 0 1-14 0V7a1 1 0 0 1 1-1z"></path><path d="M12 18v4"></path></svg><span class="btn-word-wide">Report a problem</span></button><button type="button" class="btn ghost sm" id="open-agent" data-action="open-agent" aria-label="Chat" hidden=""><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2 6 7 3-7 2-2 7-2-7-7-2 7-3z"></path></svg><span class="btn-word-wide">Chat</span></button><button type="button" class="btn outline sm" id="new-ticket"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New ticket</button><button type="button" class="btn ghost sm mobile-menu" id="menu-toggle" aria-expanded="false" aria-controls="side-menu">Menu</button></span></header>
+<div id="connection" class="banner attn" role="status" hidden=""></div>
+<p id="page-said" class="sr-only" role="status" aria-live="polite">Chat</p>
+<main id="content" class="page" tabindex="-1" aria-label="Dashboard"><section class="chat-page chat-frame chat-with-side chat-thread-open" data-key="chat-page"><aside class="chat-list" aria-label="Chat" data-key="chat-list"><div class="chat-list-head"><h1 class="chat-list-title" data-key="chat-list-title">Chat</h1><button type="button" class="btn outline sm" data-chat-action="contacts" data-key="new-chat"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span>New chat</button></div><input type="search" class="chat-search" data-key="chat-search" data-chat-input="search" aria-label="Search chats" placeholder="Search chats" value=""><button type="button" class="chat-list-row chat-pinned" data-key="row-chat" data-chat-action="select" data-id="chat"><span class="presence" data-key="helper-pic"><span class="avatar chat-avatar chat-helper-pic" aria-hidden="true"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path></svg></span></span><span class="presence-dot ready" aria-hidden="true"></span></span><span class="chat-row-text"><strong class="">Your helper</strong><small class="chat-row-preview">No messages yet.</small></span><span class="chat-row-time"></span></button><hr class="chat-list-rule"><button type="button" class="chat-list-row" data-chat-action="select-ticket" data-id="t_a4nf3n" data-key="row-t_a4nf3n" aria-current="true"><span class="chat-row-text"><strong class="">Flyer stand at the entrance</strong><small class="chat-row-preview">PIL-5 · <span class="">Backlog</span></small><small class="chat-row-preview">Both photos read well from the door.</small></span><span class="chat-row-time">11:17</span></button><button type="button" class="chat-list-row" data-chat-action="select-ticket" data-id="t_5htem8" data-key="row-t_5htem8"><span class="chat-row-text"><strong class="">Plan the team lunch</strong><small class="chat-row-preview">PIL-1 · <span class="chat-needs-you">Waiting for your answer</span></small><small class="chat-row-preview">Which restaurant?</small></span><span class="chat-row-time">11:17</span></button></aside><div class="chat-main" data-key="ticket-chat-t_a4nf3n"><header class="chat-thread-head" data-key="thread-head"><div class="chat-head-top"><button type="button" class="chat-button chat-back" data-chat-action="back" data-key="back">‹ Chats</button><span class="avatar chat-avatar chat-ticket-pic" aria-hidden="true"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a3 3 0 0 0 0-6z"></path><path d="M10 9h4m-4 3h4m-4 3h2"></path></svg></span></span><div class="chat-head-text"><h2 data-key="chat-title" tabindex="-1" title="Flyer stand at the entrance">Flyer stand at the entrance</h2><p class="chat-head-meta">PIL-5 · You and your helper</p></div><span class="status-word">Backlog</span><a class="btn ghost icon sm" href="#ticket/t_a4nf3n" data-key="ticket-chat-open-ticket" aria-label="Open the ticket" title="Open the ticket"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg></span></a></div></header><div class="chat-log" data-key="log-t_a4nf3n" role="log" aria-live="polite" aria-label="Ticket chat"><div class="day-line" data-key="day-m_6nzbdiqm7nvn5ngj"><span>Today</span></div><article class="thread-line msg-row" data-key="message-m_6nzbdiqm7nvn5ngj" data-message-id="m_6nzbdiqm7nvn5ngj" tabindex="-1"><span class="avatar chat-avatar" aria-hidden="true" style="color: var(--warning); background-color: color-mix(in srgb, var(--warning) 14%, transparent);">YP</span><div class="msg-bubble"><div class="thread-line-head msg-from" data-key="who-m_6nzbdiqm7nvn5ngj">Your phone</div><div class="thread-line-text chat-message-text">Here are two photos of the flyer stand. Does the logo read well from the door?</div><div class="msg-media"><div class="msg-pics" data-count="2"><button class="msg-pic" type="button" title="photo-1.png" data-name="photo-1.png" aria-label="Open photo-1.png large"><img src="../../../../workspace/src/orch_ui/static/samples/sample-poster.svg" alt="photo-1.png" loading="lazy" decoding="async"></button><button class="msg-pic" type="button" title="photo-2.png" data-name="photo-2.png" aria-label="Open photo-2.png large"><img src="../../../../workspace/src/orch_ui/static/samples/sample-sign.svg" alt="photo-2.png" loading="lazy" decoding="async"></button></div></div><span class="msg-time">from your phone · 11:17</span></div></article><article class="thread-line msg-row cont" data-key="message-m_olx42aeydep5on3i" data-message-id="m_olx42aeydep5on3i" tabindex="-1"><span class="avatar chat-avatar" aria-hidden="true" style="color: var(--warning); background-color: color-mix(in srgb, var(--warning) 14%, transparent);">YP</span><div class="msg-bubble"><div class="thread-line-text chat-message-text">Three more from the door, and the price list</div><div class="msg-media"><div class="msg-pics grid" data-count="3"><button class="msg-pic" type="button" title="door-1.png" data-name="door-1.png" aria-label="Open door-1.png large"><img src="../../../../workspace/src/orch_ui/static/demo-image.svg" alt="door-1.png" loading="lazy" decoding="async"></button><button class="msg-pic" type="button" title="door-2.png" data-name="door-2.png" aria-label="Open door-2.png large"><img src="../../../../workspace/src/orch_ui/static/samples/sample-poster.svg" alt="door-2.png" loading="lazy" decoding="async"></button><button class="msg-pic" type="button" title="door-3.png" data-name="door-3.png" aria-label="Open door-3.png large"><img src="../../../../workspace/src/orch_ui/static/samples/sample-sign.svg" alt="door-3.png" loading="lazy" decoding="async"></button></div><div class="msg-files"><a class="file-chip msg-file" href="../../../../workspace/src/orch_ui/static/samples/sample-summary.pdf" download="price-list.pdf"><span class="msg-file-ic" aria-hidden="true"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"></path><path d="M14 3v5h5"></path></svg></span><span class="msg-file-words"><span class="msg-file-name">price-list.pdf</span><span class="meta">96 KB</span></span></a></div></div><span class="msg-time">from your phone · 11:17</span></div></article><article class="thread-line msg-row mine" data-key="message-m_0e7y8xpm5dzl1eau" data-message-id="m_0e7y8xpm5dzl1eau" tabindex="-1"><span class="avatar chat-avatar" aria-hidden="true" style="color: var(--warning); background-color: color-mix(in srgb, var(--warning) 14%, transparent);">Y</span><div class="msg-bubble"><div class="thread-line-text chat-message-text">Maybe this one as well</div><div class="msg-media"><div class="msg-pics" data-count="1"><button class="msg-pic" type="button" title="Screenshot 21-09.png" data-name="Screenshot 21-09.png" aria-label="Open Screenshot 21-09.png large"><img src="../../../../workspace/src/orch_ui/static/demo-image.svg" alt="Screenshot 21-09.png" loading="lazy" decoding="async"></button></div></div><span class="msg-time">11:17</span></div></article><article class="thread-line msg-row" data-key="message-m_75blqg5923uiqku7" data-message-id="m_75blqg5923uiqku7" tabindex="-1"><span class="avatar chat-avatar chat-helper-pic" aria-hidden="true"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path></svg></span></span><div class="msg-bubble"><div class="thread-line-head msg-from" data-key="who-m_75blqg5923uiqku7">Your helper</div><div class="thread-line-text chat-message-text"><article class="fv-md"><p>Both photos read well from the door. The plan is in .orch/tickets/t_a4nf3n/artifacts/stand-plan.pdf</p></article></div><div class="msg-media"><div class="msg-files"><a class="file-chip msg-file" href="../../../../workspace/src/orch_ui/static/samples/sample-summary.pdf" download="stand-plan.pdf"><span class="msg-file-ic" aria-hidden="true"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"></path><path d="M14 3v5h5"></path></svg></span><span class="msg-file-words"><span class="msg-file-name">stand-plan.pdf</span><span class="meta">4 KB</span></span></a></div></div><span class="msg-time">11:17</span></div></article></div><div class="chat-composer-area" data-key="composer-t_a4nf3n"><div class="chat-box-host composer-pill attachment-composer composer-row" data-chat-box="t_a4nf3n" data-key="chat-box-t_a4nf3n" data-label="Message your helper about this ticket" data-attach="yes" data-max="2000" data-blocked="no" data-layout="row" id="chat-box-t_a4nf3n"><form><label class="sr-only" for="chat-box-t_a4nf3n-message">Message your helper about this ticket</label><div class="staged-files" role="group" aria-label="Added, not sent yet"></div><div class="composer-line"><button class="btn ghost icon sm" type="button" data-attach="" aria-label="Attach" title="Attach"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-8 8a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7"></path></svg></button><input type="file" multiple="" hidden="" accept=".txt,.md,.csv,.tsv,.json,.log,.yml,.yaml,.toml,.ini,.png,.jpg,.jpeg,.gif,.webp,.webm,.ogg,.m4a,.mp3,.wav,.pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.rtf"><textarea id="chat-box-t_a4nf3n-message" rows="1" maxlength="2000" placeholder="Message your helper about this ticket" data-thread="t_a4nf3n"></textarea><span data-voice-slot="" hidden=""></span><button class="btn primary sm" type="submit" data-key="send">Send</button></div><p class="attachment-error" role="alert"></p><p class="meta composer-hint">Enter to send</p><p class="meta" data-delivery="" role="status"></p></form><div class="attachment-drop" hidden="">Drop to add to your message</div></div></div></div><aside class="pane-side" aria-label="Chat info" data-key="ticket-chat-panel"><p class="eyebrow">Chat info</p><div class="info-hero"><span class="avatar chat-ticket-pic" aria-hidden="true"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a3 3 0 0 0 0-6z"></path><path d="M10 9h4m-4 3h4m-4 3h2"></path></svg></span></span><h3><a href="#ticket/t_a4nf3n" data-key="ticket-chat-panel-title">Flyer stand at the entrance</a></h3><p class="">PIL-5 · Pilatus</p><p class="status-word">Backlog</p></div><section data-key="ticket-chat-shared"><h3 class="info-label">Media, links and files · 0</h3><div class="segmented info-tabs" role="group" aria-label="Media, links and files"><button type="button" class="btn sm" aria-pressed="true" data-chat-action="info-tab" data-tab="media" data-key="info-tab-media">Media</button><button type="button" class="btn sm" aria-pressed="false" data-chat-action="info-tab" data-tab="files" data-key="info-tab-files">Files</button><button type="button" class="btn sm" aria-pressed="false" data-chat-action="info-tab" data-tab="links" data-key="info-tab-links">Links</button></div><p class="meta">No media in this chat yet.</p></section><section data-key="ticket-chat-info"><h3 class="info-label" tabindex="-1">2 in this chat</h3><div class="info-card"><div class="info-row" data-key="info-you"><span class="avatar chat-avatar" aria-hidden="true" style="color: var(--warning); background-color: color-mix(in srgb, var(--warning) 14%, transparent);">Y</span><span class="grow">You<span class="meta">Person · that is you</span></span></div><div class="info-row" data-key="info-helper"><span class="avatar chat-avatar" aria-hidden="true" style="color: var(--info); background-color: color-mix(in srgb, var(--info) 14%, transparent);">P<span class="avatar-spark">✦</span></span><span class="grow">Pilatus helper<span class="meta">Pilatus · started here</span></span></div></div></section><section data-key="ticket-chat-rights"><h3 class="info-label">Who may do what here</h3><div class="info-card"><div class="info-row" data-key="right-money"><span class="info-tile" aria-hidden="true"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></span></span><span class="grow"><strong>Spending money</strong> always asks you</span></div></div></section><p class="info-foot"><span class="ic-wrap"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg></span><span>Only people in this chat can open what is shared here.</span></p></aside></section></main>
+<div id="keep" data-keep=""></div>
+</div>
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<nav class="tabbar" aria-label="Main" id="tabbar" data-testid="tabbar"><a href="../home/home.html" data-tab="home" aria-label="Home"><span class="tab-label">Home</span></a><a href="../board/board.html" data-tab="tickets" aria-label="Tickets"><span class="tab-label">Tickets</span></a><a href="../review/review.html" data-tab="review" aria-label="Review, 2 need you"><span class="tab-label">Review</span><span class="count">2</span></a><button type="button" aria-controls="side-menu" data-tab="more" data-testid="tabbar-more" aria-label="More" aria-expanded="false" data-current="page"><span class="tab-label">More</span></button></nav></body></html>

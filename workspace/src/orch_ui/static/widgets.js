@@ -1108,4 +1108,31 @@ UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done'
   card.append(body);set(!!(key&&subOpen.has(key)))}
  if(key){const was=subSeen.get(key);if(was==='running'&&state!=='running')card.classList.add('subagent-just');subSeen.set(key,state);if(subSeen.size>200)subSeen.delete(subSeen.keys().next().value)}
  return card};
+/* Pictures and files in a chat message (ORCH-3603; the owner picked draft A on ORCH-3413): pictures sit in the bubble
+   in their own shape, as on the phone; a click opens them large with Previous and Next (UI.reviewViewer). One picture
+   is up to 240 px wide, two stand side by side, from three on they are a grid of square tiles (nine shown; the ninth
+   says how many more). Every picture has a height cap. Any other file is one row: an icon, its name and its size.
+   UI.msgMedia(items, o) -> <div class="msg-media"> or null. items: [{name, src, picture, size (bytes or words), href,
+   alt}]; a picture needs src. o.scope: a page that repaints in place opens pictures with one click handler of its
+   own (UI.msgMediaOpen) and passes true; without it a click opens this message's pictures. Text only by textContent.
+   UI.msgMediaOpen(button, scope, o): opens every picture in scope (a whole chat), in order, at the one clicked.
+   Gallery: Chat media. */
+const MEDIA_SHOWN=9;
+UI.sizeWords=n=>typeof n!=='number'||!isFinite(n)||n<0?'':n<1024?n+' B':n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
+UI.msgMediaOpen=(button,scope,o)=>{o=o||{};if(!button||!UI.reviewViewer)return null;const all=[...((scope||button.parentNode).querySelectorAll('.msg-pic'))];
+ const i=Math.max(0,all.indexOf(button));return UI.reviewViewer(all.map(b=>{const im=b.querySelector('img'),src=im?im.getAttribute('src'):'';return {label:b.dataset.name||'',src,open:src,preview:{type:'img',alt:im?im.alt:''}}}),i,{title:o.title||'Pictures in this chat',opener:button})};
+UI.msgMedia=(items,o)=>{o=o||{};items=(items||[]).filter(x=>x&&typeof x.name==='string'&&x.name);if(!items.length)return null;
+ const pics=items.filter(x=>x.picture&&x.src),files=items.filter(x=>!(x.picture&&x.src)),box=el('div','msg-media');
+ if(pics.length){const n=pics.length,g=el('div','msg-pics'+(n>=3?' grid':''));g.dataset.count=String(Math.min(n,3));
+  pics.forEach((p,i)=>{const b=el('button','msg-pic'),more=i===MEDIA_SHOWN-1&&n>MEDIA_SHOWN?n-MEDIA_SHOWN:0;b.type='button';b.title=p.name;b.dataset.name=p.name;
+   b.setAttribute('aria-label','Open '+p.name+' large'+(more?' ('+more+' more pictures)':''));if(i>=MEDIA_SHOWN)b.hidden=true;/* still in the viewer's row */
+   const im=el('img');im.src=p.src;im.alt=p.alt||p.name;im.loading='lazy';im.decoding='async';b.append(im);
+   if(more){const m=el('span','msg-pic-more','+'+more);m.setAttribute('aria-hidden','true');b.append(m)}
+   if(!o.scope)b.onclick=()=>UI.msgMediaOpen(b,box,{title:'Pictures in this message'});g.append(b)});box.append(g)}
+ if(files.length){const list=el('div','msg-files');files.forEach(f=>{const a=el(f.href?'a':'span','file-chip msg-file');
+   if(f.href){a.href=f.href;a.setAttribute('download',String(f.name).split('/').pop())}
+   const ic=el('span','msg-file-ic');ic.setAttribute('aria-hidden','true');if(window.icon)ic.innerHTML=window.icon(f.picture?'image':'file',18);
+   const words=el('span','msg-file-words'),size=typeof f.size==='number'?UI.sizeWords(f.size):String(f.size||'');
+   words.append(el('span','msg-file-name',f.name));if(size)words.append(el('span','meta',size));a.append(ic,words);list.append(a)});box.append(list)}
+ return box};
 })();

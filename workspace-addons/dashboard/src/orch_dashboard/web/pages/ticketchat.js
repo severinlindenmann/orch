@@ -106,11 +106,85 @@ function tcLineShell(item, previous, g, ...body) {
       ...body,
       chatText('span', 'msg-time', [e.via === 'phone' ? 'from your phone' : '', tcWhen(e.at, true)].filter(Boolean).join(' · '))));
 }
-function tcLine(item, previous, g = null) {
+function tcLine(item, previous, g = null, t = null) {
   // O-19 (owner, 28 Nov; chat.js chatBody): a helper's long line is a short entry with Open message, a person's stays as written
-  const who = tcWho(item.e, g);
-  return tcLineShell(item, previous, g, chatBody(tcPlain(item.e.text), {helper:!!who.helper, summary:item.e.summary, who:who.name, when:tcWhen(item.e.at, true), key:'message-' + item.key}));
+  const who = tcWho(item.e, g), media = t ? tcMedia(t, item.e, who) : null, text = media ? media.text : tcPlain(item.e.text);
+  return tcLineShell(item, previous, g,
+    text.trim() ? chatBody(text, {helper:!!who.helper, summary:item.e.summary, who:who.name, when:tcWhen(item.e.at, true), key:'message-' + item.key}) : null,
+    media?.items.length ? window.UI.msgMedia(media.items, {scope:true}) : null);
 }
+// ---- Pictures and files in a message (ORCH-3603; the owner picked draft A on ORCH-3413): what the phone sent, what
+// you added here and the ticket files the helper names show in the bubble through the kit's UI.msgMedia; a picture
+// opens large among all pictures of the chat (one click handler below). Only files in this ticket's own folders.
+const TC_PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+const tcFileLists = new Map();  // ticket id -> {stamp, data:{files, phone} | null}: names and sizes, read once per change
+function tcFileList(t) {
+  const stamp = String(t.updated_at || '') + '|' + array(t.history).length, had = tcFileLists.get(t.id);
+  if (!had || had.stamp !== stamp) {
+    tcFileLists.set(t.id, {stamp, data:had?.data || null});
+    if (tcFileLists.size > 50) tcFileLists.delete(tcFileLists.keys().next().value);
+    if (typeof fetch === 'function') fetch('/api/artifacts/' + encodeURIComponent(t.id), {cache:'no-store', credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+        const now = tcFileLists.get(t.id);
+        if (!d || !now || now.stamp !== stamp) return;
+        const same = JSON.stringify(now.data) === JSON.stringify(d);
+        now.data = d;
+        if (!same) render();
+      });
+  }
+  return had?.data || null;
+}
+const tcSafeName = n => typeof n === 'string' && n.length > 0 && n.length <= 240 && !n.includes('/') && !n.includes('\\') && n !== '.' && n !== '..';
+// One file of the ticket as UI.msgMedia shows it; kind is the folder (files: what a phone sent; artifacts: added here).
+function tcMediaItem(t, kind, name, list) {
+  const rows = array(kind === 'files' ? list?.phone : list?.files), row = rows.find(f => f && f.name === name);
+  const gone = !!list && !row, picture = TC_PICTURE.test(name) && !gone;  // a file no longer there is its name only
+  return {name, picture, src:picture ? fileUrl(t.id, kind, name, false, row?.mtime ? row : null) : '', href:gone ? '' : fileUrl(t.id, kind, name, true), size:row?.size};
+}
+// The words of a phone part that is not a file (helpers.js phoneParts), as one plain line under the person's words.
+function tcPhoneWords(x) {
+  if (x.type === 'voice') return x.transcript ? '“' + x.transcript + '”' : 'Voice message (nothing could be understood)';
+  if (x.type === 'location') return 'Location' + (x.label ? ': ' + x.label : '') + ' ' + x.url;
+  if (x.type === 'feedback') return (x.approve ? '👍 Looks good on ' : 'Changes wanted on ') + x.title;
+  if (x.type === 'pin') return x.n + '. ' + (x.where ? x.where + (x.said ? ': ' : '') : '') + x.said;
+  return x.text || '';
+}
+// {text, items} for one chat line, or null when it names no file: the text without the file lines it replaces.
+function tcMedia(t, e, who) {
+  if (snapshot || !window.UI?.msgMedia || !/^t_[a-z0-9]{6,16}$/.test(String(t?.id))) return null;
+  const text = tcPlain(e.text), list = tcFileList(t);
+  if (who.name === 'Your phone' || e.via === 'phone') {  // From <phone>: words, then Photo: / File: lines (relay _describe)
+    const p = window.DashHelpers.phoneParts(text, t.id);
+    if (!p || !p.parts.some(x => x.type === 'photo' || x.type === 'file' || x.type === 'sound')) return null;
+    const items = p.parts.filter(x => ['photo', 'file', 'sound'].includes(x.type) && tcSafeName(x.name)).map(x => tcMediaItem(t, 'files', x.name, list));
+    const words = [p.text, ...p.parts.filter(x => !['photo', 'file', 'sound'].includes(x.type)).map(tcPhoneWords)].filter(Boolean);
+    return {text:words.join('\n'), items};
+  }
+  if (who.mine) {  // the dashboard's own line naming the files it added (ticket.js ticketTalkText)
+    const m = /(^|\n\n)I added (?:a file|\d+ files) to this ticket: ([^\n]+?)\.( The voice note came without written words\.)? Read (?:it|them) (?:first|and carry on)\.$/.exec(text);
+    const names = m ? m[2].split(', ') : [];
+    if (!m || !names.every(tcSafeName)) return null;
+    return {text:text.slice(0, m.index).trim() + (m[3] ? '\n' + m[3].trim() : ''), items:names.map(n => tcMediaItem(t, 'artifacts', n, list))};
+  }
+  // the helper names a file of this ticket: the words stay, the file is shown under them once it is known to be there
+  const seen = new Set(), items = [];
+  const rx = new RegExp('\\.orch/tickets/' + t.id + '/(files|artifacts)/([^\\s`\'"()<>\\[\\]/]+)', 'g');
+  for (const m of text.matchAll(rx)) {
+    const name = m[2].replace(/[.,;:!?]+$/, ''), key = m[1] + '/' + name;
+    if (seen.has(key) || !tcSafeName(name) || !list) continue;
+    seen.add(key);
+    if (array(m[1] === 'files' ? list.phone : list.files).some(f => f && f.name === name)) items.push(tcMediaItem(t, m[1], name, list));
+  }
+  return items.length ? {text, items} : null;
+}
+// A picture in a chat opens large among every picture of that chat, in order (kit UI.msgMediaOpen).
+if (typeof document === 'object') document.addEventListener?.('click', event => {
+  const b = event.target?.closest?.('.msg-pic');
+  const scope = b?.closest?.('.chat-log, .review-panel-log');
+  if (!scope || !window.UI?.msgMediaOpen) return;
+  event.preventDefault();
+  window.UI.msgMediaOpen(b, scope);
+});
 function tcQuestion(t, item, previous, g = null) {
   const q = item.q;
   if (q.answer != null || snapshot) return tcLineShell(item, previous, g, chatText('div', 'thread-line-text', q.text));
@@ -158,7 +232,7 @@ function tcThread(t) {
   const items = tcItems(t), g = tcGroupOf(t);
   return h('div', {className:'chat-main', 'data-key':'ticket-chat-' + t.id}, tcHeader(t),
     h('div', {className:'chat-log', 'data-key':'log-' + t.id, role:'log', 'aria-live':'polite', 'aria-label':'Ticket chat'},
-      items.length ? items.map((item, i) => fragment(item.at && (!items[i - 1]?.at || chatDayWord(items[i - 1].at) !== chatDayWord(item.at)) ? chatDayLine(chatDayWord(item.at), item.key) : null, item.kind === 'line' ? tcLine(item, items[i - 1], g) : item.kind === 'answer' ? tcAnswer(item, items[i - 1], g) : item.kind === 'event' ? chatText('div', 'chat-system sys-line', item.text) : tcQuestion(t, item, items[i - 1], g)))
+      items.length ? items.map((item, i) => fragment(item.at && (!items[i - 1]?.at || chatDayWord(items[i - 1].at) !== chatDayWord(item.at)) ? chatDayLine(chatDayWord(item.at), item.key) : null, item.kind === 'line' ? tcLine(item, items[i - 1], g, t) : item.kind === 'answer' ? tcAnswer(item, items[i - 1], g) : item.kind === 'event' ? chatText('div', 'chat-system sys-line', item.text) : tcQuestion(t, item, items[i - 1], g)))
         : chatText('p', 'chat-empty', 'No messages yet. Write to your helper below.')),
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'chat') : null,  // the helper's browser, small and live (ORCH-1494)
     tcComposer(t));
