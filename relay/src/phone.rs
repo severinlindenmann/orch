@@ -783,7 +783,27 @@ async fn answer(
                             .ok()
                             .is_some_and(|bytes| stored == Some(hex::encode(Sha256::digest(bytes))))
                     }
-                    None => stored.is_none() && b["answer"].as_str() == Some(text),
+                    // unsigned: the same words, the same verdict and discard, and nothing else in the request
+                    None => {
+                        let plain = v.as_object().is_some_and(|o| {
+                            o.keys().all(|k| {
+                                matches!(
+                                    k.as_str(),
+                                    "question_message_id"
+                                        | "answer"
+                                        | "client_id"
+                                        | "verdict"
+                                        | "discard"
+                                )
+                            })
+                        });
+                        let flag = |x: &Value| x == &json!(true);
+                        stored.is_none()
+                            && plain
+                            && b["answer"].as_str() == Some(text)
+                            && b["verdict"] == v["verdict"]
+                            && flag(&b["discard"]) == flag(&v["discard"])
+                    }
                 };
                 if same {
                     return Ok((
