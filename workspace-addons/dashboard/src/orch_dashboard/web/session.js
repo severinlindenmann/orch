@@ -102,7 +102,8 @@
     }).then(function (r) {
       if (!r.ok) return;  // a spent or ended code: the page shows the sign-in screen (the cookie alone never acts)
       return r.json().then(function (j) {
-        try { localStorage.setItem(KEY, j.secret || ""); sessionStorage.removeItem(KEY); } catch (e) { /* no storage: watch-only */ }
+        if (!j || typeof j.secret !== "string" || !j.secret) return;  // never put an empty key over a good one
+        try { localStorage.setItem(KEY, j.secret); sessionStorage.removeItem(KEY); } catch (e) { /* no storage: watch-only */ }
       });
     }).catch(function () { /* offline: the page shows the sign-in screen */ });
     pendingSignIn = done.then(function () { pendingSignIn = null; });
