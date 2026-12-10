@@ -126,11 +126,13 @@ def _lock(root: Path):
         try:
             os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError) as e:  # PermissionError: Windows, lock being deleted now
             with contextlib.suppress(OSError):
                 if time.time() - lock.stat().st_mtime > 30:
                     lock.unlink()
                     continue
+            if isinstance(e, PermissionError) and not lock.exists() and not os.access(lock.parent, os.W_OK):
+                raise  # not a lock being deleted: a real permission error, reported as before
             if time.monotonic() > end:
                 raise CheckupError("Busy, try again.", "busy") from None
             time.sleep(0.02)
@@ -707,6 +709,7 @@ def accept(root: Path, pid: str) -> dict:
         if doc["kind"] == "skill.new" and name in skill_names(root):
             raise CheckupError("A skill with that name exists now.", "conflict")
         folder, kept = skills_dir(root) / name, _kept(root, pid)
+        made_folder = not folder.exists()
         before: dict[str, str | None] = {}
         try:
             for f in doc["change"]["files"]:
@@ -722,6 +725,9 @@ def accept(root: Path, pid: str) -> dict:
                     _put(folder, f["path"], f["after"].encode("utf-8"))
         except (OSError, CheckupError):
             _restore(folder, kept, before)
+            if made_folder:  # a failed new skill leaves no empty folder that would block its name
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
             raise CheckupError(
                 "The change could not be written. Nothing was changed.", "not_available"
             ) from None

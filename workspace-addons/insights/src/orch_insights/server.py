@@ -72,6 +72,7 @@ def chosen_person(root):
 # is, an older one is served at once while one read in the background renews it, and the service reads them all
 # once when it starts (warm), so a page opens on answers it already has.
 KEPT_FRESH = 30.0  # seconds an answer is served without reading again
+KEPT_LIVES = 600.0  # seconds a kept answer lives when it can not be renewed
 KEPT_WAIT = 15.0  # seconds a request waits for a first answer (the dashboard gives an add-on 20 s)
 KEPT_TIMEOUT = 90  # seconds a kept read may take: it runs beside the requests, never in their way
 COUNTS = ("record", "counts", "--days", "30", "--json")
@@ -96,6 +97,9 @@ def kept_read(root, orch_bin, argv, wait=None):
     key = (str(root), str(orch_bin), tuple(argv))
     with _KEPT_LOCK:
         hit = _KEPT.get(key)
+        if hit and time.monotonic() - hit[0] >= KEPT_LIVES:
+            del _KEPT[key]
+            hit = None  # too old to show: wait for a new read like a first one
         if hit and time.monotonic() - hit[0] < KEPT_FRESH:
             return hit[1]
         job = _RENEWING.get(key)
