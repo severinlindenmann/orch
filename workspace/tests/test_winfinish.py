@@ -509,14 +509,16 @@ def test_finisher_stops_the_services_then_starts_them_again(tmp_path):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake orch is a shell script")
 def test_started_the_services_line_keeps_an_umlaut_path_for_windows_readers(tmp_path):
-    """ORCH-3630: the R78 walk read 'Test W\u00c3\u00b6rkspace' in finish.log. The finisher writes UTF-8; a log with
-    no BOM is read as cp1252 by Windows PowerShell 5.1. A new log starts with one BOM, so it reads as typed."""
+    """ORCH-3630: the R78 walk read 'Test W\u00c3\u00b6rkspace' in finish.log. The finisher writes UTF-8;
+    a log with no BOM is read as cp1252 by Windows PowerShell 5.1. A new log starts with one BOM, so it
+    reads as typed."""
     job, calls = _with_services(tmp_path)
     ws = tmp_path / "Test W\u00f6rkspace"
     ws.mkdir()
     job["services"] = [str(ws)]
     assert _run_finisher(tmp_path, job).returncode == 0
-    assert calls.read_text(encoding="utf-8").split() == ["stop", "Test", "W\u00f6rkspace", "start", "Test", "W\u00f6rkspace"]
+    folder = ["Test", "W\u00f6rkspace"]
+    assert calls.read_text(encoding="utf-8").split() == ["stop", *folder, "start", *folder]
     raw = winfinish.log_path(tmp_path).read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf") and raw.count(b"\xef\xbb\xbf") == 1  # one BOM, at the start only
     line = f"started the services in {ws} again"
