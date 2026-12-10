@@ -163,3 +163,10 @@ def test_action_line_is_the_same_on_the_tab_and_the_page():
     a = {"rule": "b-clean", "do": "clean", "freed_gb": 0.1, "target": "folders:pytest-temp"}
     assert charts.action_line(a, titles) == "Clean old test temp folders: 0.1 GB freed."
     assert "pytest-temp" not in charts.action_line(a, titles)
+
+
+def test_ranges_keep_the_oldest_bucket_inside_the_window():
+    early = NOW - 86400 + 600  # its hour started before the 24 h window
+    r = charts.ranges([_pt(early, cpu=50), _pt(NOW - 60)], [], NOW)["day"]
+    assert r["points"][0]["t"] == round(NOW - 86400) and r["points"][0]["cpu"] == 50
+    assert all(p["t"] >= r["start"] for p in r["points"])

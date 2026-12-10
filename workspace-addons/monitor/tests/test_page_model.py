@@ -230,7 +230,7 @@ def test_live_tiles_have_a_big_number_a_state_word_and_what_their_chart_draws(bu
     assert by["Processor"]["chart"] == {"key": "cpu", "max": 100, "limit": 90}
     assert by["Memory"]["state"] == "Nearly full" and by["Memory"]["sub"].endswith(" used")
     assert by["Disk"]["unit"] == "GB free" and by["Disk"]["chart"]["limit"] == 20
-    assert by["Disk"]["chart"]["max"] > by["Disk"]["chart"]["limit"]
+    assert by["Disk"]["chart"]["max"] > by["Disk"]["chart"]["limit"] and by["Disk"]["chart"]["now"] > 0
     assert by["Helpers"]["sub"] == "2 wait to start" and by["Helpers"]["state"] == "New ones wait"
     assert all(n["state"] for n in nums)
 
@@ -269,3 +269,9 @@ def test_a_processor_hold_says_processor_not_memory():
     status["holding"] = [{"rule": "b-cpu-hold", "why": "Processor overloaded: new helpers wait", "since": None}]
     v = page.build(page.from_api(status))["views"]["this"]
     assert "processor is overloaded" in v["sentence"]["say"] and "memory" not in v["sentence"]["say"]
+
+
+def test_a_memory_hold_with_download_in_its_words_stays_memory():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    status["holding"] = [{"rule": "r_x", "why": "Memory short while a download runs", "since": None}]
+    assert "memory" in page.build(page.from_api(status))["views"]["this"]["sentence"]["say"]

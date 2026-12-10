@@ -123,7 +123,11 @@ def ranges(minutes: list[dict], quarters: list[dict], now: float) -> dict:
         if key is None:
             out = [{"t": round(p["t"]), **{k: _num(p.get(k)) for k in KEYS}} for p in pts]
         else:  # a bucket's point sits at the bucket's start and covers `step` seconds
-            out = [_bucket_point(key(rows[0]["t"]), rows) for rows in _buckets(pts, lambda t: str(key(t))).values()]
+            # the oldest bucket starts before the window: it sits at the window's start, or a chart would drop it
+            out = [
+                _bucket_point(max(key(rows[0]["t"]), start), rows)
+                for rows in _buckets(pts, lambda t: str(key(t))).values()
+            ]
         first = round(pts[0]["t"]) if pts else None
         return {"start": round(start), "end": round(now), "step": step, "first": first, "points": out[-200:]}
 

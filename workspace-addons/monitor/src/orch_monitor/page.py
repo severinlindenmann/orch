@@ -63,7 +63,7 @@ DISK_LIMIT_GB = 20  # the built-in "Disk getting full" rule: under 20 GB free
 def _tile(n: dict[str, Any], big: str, unit: str, sub: str | None, chart: dict[str, Any]) -> dict[str, Any]:
     """The live card's tile (ORCH-3681): a big number with its unit, one state word, a line under it and what its
     chart draws (`chart.key` in the page's `ranges`, a fixed scale `max`, the rule's `limit`)."""
-    n.update(big=big, unit=unit, state=STATE[n["label"]][n["tone"]], chart=chart)
+    n.update(big=big, unit=unit, state=STATE[n["label"]].get(n["tone"], "Fine"), chart=chart)
     if sub:
         n["sub"] = sub
     return n
@@ -139,7 +139,12 @@ def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
             w.gb(free).removesuffix(" GB"),
             "GB free",
             sub.strip(" ·") or None,
-            {"key": "disk_free_gb", "max": round(size or max(free, 1), 1), "limit": DISK_LIMIT_GB},
+            {
+                "key": "disk_free_gb",
+                "max": round(size or max(free, 1), 1),
+                "limit": DISK_LIMIT_GB,
+                "now": round(free, 1),
+            },
         )
     run = int(h.get("running") or 0)
     _tile(
@@ -505,7 +510,7 @@ def from_api(
             why="disk"
             if "disk" in why.lower()
             else "processor"
-            if re.search(r"processor|load", why, re.IGNORECASE)
+            if re.search(r"\b(processor|cpu|load)\b", why, re.IGNORECASE)
             else "memory",
             since=holding[0].get("since"),
             waiting=int(status.get("waiting") or 0),

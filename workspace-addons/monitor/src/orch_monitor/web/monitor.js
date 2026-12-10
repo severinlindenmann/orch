@@ -125,7 +125,7 @@
     return v => Math.round(v) + '%';
   }
   function capacity(n) {
-    const used = 100 - Math.max(0, Math.min(100, Number(n.big) / Math.max(1e-9, n.chart.max) * 100));
+    const used = 100 - Math.max(0, Math.min(100, (Number(n.chart.now) || 0) / Math.max(1e-9, n.chart.max) * 100));
     const bar = h('div', {className: 'mon-cap ' + (TONE[n.tone] || ''), role: 'img', 'aria-label': n.label + ': ' + n.value + (n.sub ? ', ' + n.sub : '')});
     bar.style.setProperty('--used', used.toFixed(1) + '%');
     if (n.chart.limit && n.chart.max > n.chart.limit) bar.style.setProperty('--limit', (100 - n.chart.limit / n.chart.max * 100).toFixed(1) + '%');
