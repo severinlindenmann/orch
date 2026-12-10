@@ -181,6 +181,9 @@ UI.runTermCard=(item,o)=>{o=o||{};item=item||{};const r=item.run||{},cmd=String(
   const row=el('div','run-row');
   if(st==='ready'||st==='opening'||st==='failed'){const b=btn((o.primary?'primary':'outline')+' sm','',open);b.dataset.act='term';
    if(st==='opening'){b.disabled=true;b.setAttribute('aria-busy','true');b.append(el('span','spinner'),el('span','','Opening\u2026'))}else{b.textContent=st==='failed'?'Run it again':'Run in terminal';if(pending)b.disabled=true}row.append(b)}
+  /* Run once stays (ORCH-3274): it turns this card into the copy card at orch's own confirm step */
+  if(typeof o.once==='function'&&(st==='ready'||st==='failed')){const b=btn('ghost sm','Run once',()=>{const c=UI.runCard(item,{...o,termRun:undefined});
+   if(root.replaceWith){root.replaceWith(c);const k=c.querySelector&&c.querySelector('[data-act="once"]');if(k)k.click()}});b.dataset.act='once';if(pending)b.disabled=true;row.append(b)}
   if(st!=='done'&&st!=='left'){const n=btn('outline sm run-leave',noLabel,leave);n.dataset.act='no';if(pending||st==='opening')n.disabled=true;row.append(n)}
   if(row.children&&row.children.length||row.childNodes&&row.childNodes.length)body.push(row);
   if(st==='done'){const l=el('p','meta run-result');l.append(el('strong','',okLabel),' \u00b7 You ran it'+(at?' at '+at:'')+' \u00b7 what it printed is saved as evidence'+(o.ticket?' on '+o.ticket:'')+' (never the password)');body.push(l)}

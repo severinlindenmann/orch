@@ -415,3 +415,10 @@ test('draft A: typing off shows the switch while the terminal is open', () => {
   assert.ok(c.byAct('typing'));
   assert.match(c.textContent, /Turn on typing to run it here/);
 });
+
+test('draft A: Run once stays on a card that has it (it leads to orch\'s confirm)', () => {
+  const {UI} = load();
+  const c = UI.runCard(draftAItem(), {termRun: async () => ({ok: true}), once: async () => ({ok: true}), no: async () => ({ok: true})});
+  assert.deepEqual(c.btns().filter(b => b !== 'Copy'), ['Run in terminal', 'Run once', "Don't make the key"]);
+  assert.equal(c.byAct('once').textContent, 'Run once');
+});
