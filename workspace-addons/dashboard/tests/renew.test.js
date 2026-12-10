@@ -181,7 +181,7 @@ test('ORCH-3732: Sign in is outlined and opens the sign-in window; a tool orch c
   assert.equal(dialogs[0].title, 'Sign in to Codex');
   assert.deepEqual(calls[0], {op:'logins.renew', args:{name:'codex'}});
   const link = c.signInAction({...NEVER, renew:false}, 'k2');
-  assert.equal(link.tag, 'a'); assert.equal(link.attrs.href, '#settings/agent'); assert.equal(link.text, 'Sign in');
+  assert.equal(link.tag, 'a'); assert.equal(link.attrs.href, '#settings/helper'); assert.equal(link.text, 'Sign in');
   c.snapshot = true;
   assert.equal(c.signInAction(NEVER, 'k'), null);
 });
