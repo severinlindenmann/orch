@@ -709,13 +709,13 @@ final class AppModel {
         } catch { handle(error) }
     }
 
-    /// No network yet (cold start) or the relay is unreachable: worth one quiet retry before the offline banner.
     /// The phone did not reach the relay at all (ORCH-3698: the client turns a URLError into `RelayError.network`).
     static func isNoConnection(_ error: Error) -> Bool {
         if error is URLError { return true }
         if case RelayError.network = error { return true }
         return false
     }
+    /// No network yet (cold start) or the relay is unreachable: worth one quiet retry before the offline banner.
     private static func isOffline(_ error: Error) -> Bool {
         if error is URLError { return true }
         if case RelayError.network = error { return true }
