@@ -89,10 +89,10 @@ BAD_NAME = "Your relay name has characters this workspace cannot show. Ask your 
 
 
 class TooMany(Refused):
-    """Too many sign-ins were started from this client address: `wait` seconds until the next may start."""
+    """Too many sign-in attempts came from this client address: `wait` seconds until the next may start."""
 
     def __init__(self, wait: int):
-        super().__init__("Too many sign-ins were started from here. Wait a few minutes, then try again.")
+        super().__init__("Too many sign-in attempts came from here. Wait a few minutes, then try again.")
         self.wait = max(1, int(wait))
 
 
@@ -352,7 +352,7 @@ def start(root: Path, origin: str, addr: str) -> tuple[str, str]:
     """Start a sign-in for a browser on `origin` (scheme://host[:port], the address the browser used; the
     relay decides whether it may send people back there) from the client address `addr`. Returns (the relay
     page to send the browser to, the value for the browser's cookie). Raises TooMany when `addr` started too
-    many sign-ins (ADDR_STARTS); UNKNOWN = not known (one shared budget); "" = not counted."""
+    many sign-in attempts (ADDR_STARTS); UNKNOWN = not known (one shared budget); "" = not counted."""
     if not door_on(root):
         raise Refused(NOT_ON)
     clean = origin_of(origin)

@@ -212,7 +212,7 @@ def test_start_from_another_site_is_refused(live):
 
 
 def test_one_address_cannot_use_up_the_workspace_sign_in_budget(live):
-    """ORCH-3684: a script starts 25 sign-ins from one address (it can set Origin). It gets its small budget,
+    """ORCH-3684: a script starts sign-in 25 times from one address (it can set Origin). It gets its small budget,
     then 429 without the relay being asked; a person on another address still signs in."""
     root, port, relay = live
     _on(root)
@@ -224,7 +224,7 @@ def test_one_address_cannot_use_up_the_workspace_sign_in_budget(live):
     assert all(r.status == 429 and int(r.getheader("Retry-After")) > 0 for r in over)
     assert len(relay.flows) == len(ok)  # the relay was asked only within the budget (it allows 20 open)
     r, out = Browser(port, addr="203.0.113.9").req("POST", "/signin/relay/start", {})
-    assert r.status == 429 and b"Too many sign-ins were started from here" in out
+    assert r.status == 429 and b"Too many sign-in attempts came from here" in out
     # a left-most X-Forwarded-For entry is the caller's own words: only the proxy's (right-most) one counts
     r, _ = Browser(port, addr="198.51.100.1, 203.0.113.9").req("POST", "/signin/relay/start", {})
     assert r.status == 429

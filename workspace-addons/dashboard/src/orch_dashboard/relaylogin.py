@@ -62,7 +62,7 @@ def _origin(h) -> str:
 def client_addr(h) -> str:
     """The browser's address: the socket peer; when the peer is this computer (the TLS proxy in front), the
     right-most `X-Forwarded-For` entry, the one the proxy added (the relay's own rule, signin_pages.rs).
-    Without a usable X-Forwarded-For from this computer: signin_relay.UNKNOWN, one shared budget (a browser on
+    Without a usable X-Forwarded-For from a loopback peer: signin_relay.UNKNOWN, one shared budget (a browser on
     this computer, or a proxy that does not say who called; Host is the caller's own words, so it exempts
     nothing). One proxy hop is trusted."""
     try:
