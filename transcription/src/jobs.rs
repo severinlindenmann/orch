@@ -98,8 +98,13 @@ pub struct Jobs {
     keys: Mutex<HashMap<String, [u8; 32]>>,
     /// Serialises changes to the files (create, status, delete).
     lock: Mutex<()>,
+    /// Every job's status as last saved (ORCH-3816 D): counts and "is there work" without reading the folder.
+    index: Mutex<HashMap<String, Meta>>,
     pub wake: Notify,
 }
+
+/// An upload being written (`<id>.in.part`, before the job lock): the cleanup leaves it this long.
+const PART_KEEP_SECS: u64 = 30 * 60;
 
 pub fn valid_id(id: &str) -> bool {
     id.len() == 18
@@ -132,6 +137,20 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// Write a new file only the service's user can read (no temp name: the caller renames it when it is complete).
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path)?;
+    f.write_all(data)
+}
+
 impl Jobs {
     /// Open the job folder. Jobs that were waiting or running lost their key with the old process: `needs_key`.
     pub fn open(data_dir: &Path) -> Jobs {
@@ -139,6 +158,7 @@ impl Jobs {
             dir: data_dir.join("jobs"),
             keys: Mutex::new(HashMap::new()),
             lock: Mutex::new(()),
+            index: Mutex::new(HashMap::new()),
             wake: Notify::new(),
         };
         let _ = std::fs::create_dir_all(&j.dir);
@@ -170,7 +190,21 @@ impl Jobs {
                 }
             }
         }
+        let all = j.all();
+        *j.index() = all.into_iter().map(|m| (m.id.clone(), m)).collect();
         j
+    }
+
+    fn index(&self) -> std::sync::MutexGuard<'_, HashMap<String, Meta>> {
+        self.index.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Busy when `owner` has its 4 open jobs, or `size` more would overfill the store (from the index).
+    fn full(&self, owner: &str, size: u64) -> bool {
+        let idx = self.index();
+        let open = || idx.values().filter(|m| m.open());
+        open().filter(|m| m.owner == owner).count() >= MAX_OPEN_PER_CALLER
+            || open().map(|m| m.size).sum::<u64>() + size > MAX_STORED
     }
 
     fn path(&self, id: &str, ext: &str) -> PathBuf {
@@ -178,7 +212,9 @@ impl Jobs {
     }
 
     fn save(&self, m: &Meta) -> std::io::Result<()> {
-        write_atomic(&self.path(&m.id, "json"), &serde_json::to_vec(m).unwrap())
+        write_atomic(&self.path(&m.id, "json"), &serde_json::to_vec(m).unwrap())?;
+        self.index().insert(m.id.clone(), m.clone());
+        Ok(())
     }
 
     fn load(&self, id: &str) -> Option<Meta> {
@@ -216,20 +252,17 @@ impl Jobs {
     }
 
     fn remove_files(&self, id: &str) {
-        for ext in ["in", "out", "json", "tmp"] {
+        for ext in ["in", "out", "json", "tmp", "in.part"] {
             let _ = std::fs::remove_file(self.path(id, ext));
         }
         self.keys.lock().unwrap().remove(id);
+        self.index().remove(id);
     }
 
-    /// Before reading an upload: Busy when the caller has its 4 open jobs or the store is full.
+    /// Before reading an upload: Busy when the caller has its 4 open jobs or the store is full. From memory: no
+    /// folder read on the request thread.
     pub fn room_for(&self, owner: &str) -> Result<(), JobError> {
-        let all = self.all();
-        if all.iter().filter(|m| m.owner == owner && m.open()).count() >= MAX_OPEN_PER_CALLER {
-            return Err(JobError::Busy);
-        }
-        let stored: u64 = all.iter().filter(|m| m.open()).map(|m| m.size).sum();
-        if stored + MAX_BLOB as u64 > MAX_STORED {
+        if self.full(owner, MAX_BLOB as u64) {
             return Err(JobError::Busy);
         }
         Ok(())
@@ -250,18 +283,23 @@ impl Jobs {
         let (header, _) = opf1::open(&key, blob).ok_or(JobError::BadBlob)?;
         let ext = audio::hint_for(header.kind.split(';').next().unwrap_or("").trim())
             .ok_or(JobError::BadBlob)?;
-        let _g = self.lock.lock().unwrap();
-        let all = self.all();
-        if all.iter().filter(|m| m.owner == owner && m.open()).count() >= MAX_OPEN_PER_CALLER {
-            return Err(JobError::Busy);
+        // The recording (up to 200 MB) goes to disk before the job lock (ORCH-3816 C): status calls, the worker and
+        // other uploads never wait for that write. It becomes `<id>.in` under the lock only when there is room.
+        let id = new_id();
+        let part = self.path(&id, "in.part");
+        if let Err(e) = write_private(&part, blob) {
+            let _ = std::fs::remove_file(&part);
+            tracing::error!("job upload cannot be written: {e}");
+            return Err(JobError::Io);
         }
-        let stored: u64 = all.iter().filter(|m| m.open()).map(|m| m.size).sum();
-        if stored + blob.len() as u64 > MAX_STORED {
+        let _g = self.lock.lock().unwrap();
+        if self.full(owner, blob.len() as u64) {
+            let _ = std::fs::remove_file(&part);
             return Err(JobError::Busy);
         }
         let t = now();
         let m = Meta {
-            id: new_id(),
+            id,
             owner: owner.into(),
             status: Status::Waiting,
             created_at: t,
@@ -273,18 +311,20 @@ impl Jobs {
             cut_at: None,
             error: None,
         };
-        write_atomic(&self.path(&m.id, "in"), blob).map_err(|_| JobError::Io)?;
-        self.save(&m).map_err(|_| JobError::Io)?;
+        if std::fs::rename(&part, self.path(&m.id, "in")).is_err() || self.save(&m).is_err() {
+            self.remove_files(&m.id);
+            return Err(JobError::Io);
+        }
         self.keys.lock().unwrap().insert(m.id.clone(), key);
         drop(_g);
         self.wake.notify_one();
         Ok(m)
     }
 
-    /// A job waits or runs: it keeps the model in memory.
+    /// A job waits or runs: it keeps the model in memory. From memory (asked every few seconds).
     pub fn has_work(&self) -> bool {
-        self.all()
-            .iter()
+        self.index()
+            .values()
             .any(|m| matches!(m.status, Status::Waiting | Status::Running))
     }
 
@@ -337,6 +377,17 @@ impl Jobs {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let id = name.split('.').next().unwrap_or("");
+                // an upload still being written has no status file yet: left alone while it is young
+                let young = || {
+                    e.metadata()
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age.as_secs() < PART_KEEP_SECS)
+                };
+                if name.ends_with(".in.part") && valid_id(id) && young() {
+                    continue;
+                }
                 if !valid_id(id) || !self.path(id, "json").exists() {
                     let _ = std::fs::remove_file(e.path());
                 }
@@ -486,7 +537,11 @@ async fn run_one(app: &Arc<App>, m: &Meta, key: [u8; 32]) -> Result<Ran, &'stati
     let mut segments = vec![];
     for (a, b) in pieces(&samples) {
         // deleted or its token removed meanwhile: stop, do not spend more time on it
-        if !app.jobs.still_there(&m.id) {
+        let (a2, id) = (app.clone(), m.id.clone());
+        if !tokio::task::spawn_blocking(move || a2.jobs.still_there(&id))
+            .await
+            .unwrap_or(false)
+        {
             return Err("deleted");
         }
         // Fair line: a short call waiting for the slot gets it before our next piece.
@@ -595,7 +650,12 @@ pub async fn unloader(app: Arc<App>, idle: Duration) {
 /// The job worker: runs waiting jobs one by one.
 pub async fn worker(app: Arc<App>) {
     loop {
-        match app.jobs.next() {
+        // file work on the blocking pool, never on the async threads that answer calls (ORCH-3816 C)
+        let a = app.clone();
+        let next = tokio::task::spawn_blocking(move || a.jobs.next())
+            .await
+            .unwrap_or(None);
+        match next {
             Some((m, key)) => {
                 let started = std::time::Instant::now();
                 let out = run_one(&app, &m, key).await;
@@ -605,7 +665,8 @@ pub async fn worker(app: Arc<App>) {
                     if out.is_ok() { "done" } else { "failed" },
                     started.elapsed().as_secs_f64()
                 );
-                app.jobs.finish(m, out);
+                let a = app.clone();
+                let _ = tokio::task::spawn_blocking(move || a.jobs.finish(m, out)).await;
             }
             None => {
                 let _ =
@@ -651,6 +712,88 @@ mod tests {
         assert_eq!(p[1], (p[0].1, s.len()));
         // short audio: one piece
         assert_eq!(pieces(&s[..60 * rate]), vec![(0, 60 * rate)]);
+    }
+
+    fn sealed(key: &[u8; 32]) -> (String, Vec<u8>) {
+        use base64::Engine as _;
+        let k = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key);
+        (k, opf1::seal(key, "rec", "audio/wav", &[1u8; 4096]))
+    }
+
+    #[test]
+    fn an_upload_is_written_before_the_job_lock() {
+        // ORCH-3816 C: a 200 MB write never holds the lock that status calls, the worker and other uploads need
+        let d = tempfile::tempdir().unwrap();
+        let j = Arc::new(Jobs::open(d.path()));
+        let (k, blob) = sealed(&[3u8; 32]);
+        let g = j.lock.lock().unwrap();
+        let j2 = j.clone();
+        let t = std::thread::spawn(move || j2.create("o", Some(&k), &blob, None));
+        let dir = d.path().join("jobs");
+        let part = || {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().ends_with(".in.part"))
+        };
+        let mut waited = 0;
+        while !part() && waited < 500 {
+            std::thread::sleep(Duration::from_millis(10));
+            waited += 1;
+        }
+        assert!(
+            part(),
+            "the recording is on disk while the lock is still held"
+        );
+        drop(g);
+        let m = t.join().unwrap().unwrap();
+        assert!(dir.join(format!("{}.in", m.id)).exists());
+        assert!(!part());
+    }
+
+    #[test]
+    fn the_cleanup_leaves_an_upload_being_written() {
+        let d = tempfile::tempdir().unwrap();
+        let j = Jobs::open(d.path());
+        let p = j.path("j_aaaaaaaaaaaaaaaa", "in.part");
+        std::fs::write(&p, b"x").unwrap();
+        j.sweep(None, now());
+        assert!(p.exists(), "a young upload stays");
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(PART_KEEP_SECS + 60))
+            .unwrap();
+        drop(f);
+        j.sweep(None, now());
+        assert!(!p.exists(), "an old one is a leftover");
+    }
+
+    #[test]
+    fn work_and_room_are_known_without_reading_the_folder() {
+        // ORCH-3816 D: has_work (every few seconds) and room_for (every upload) use the index
+        let d = tempfile::tempdir().unwrap();
+        let j = Jobs::open(d.path());
+        assert!(!j.has_work());
+        let (k, blob) = sealed(&[4u8; 32]);
+        let mut ids = vec![];
+        for _ in 0..MAX_OPEN_PER_CALLER {
+            ids.push(j.create("o", Some(&k), &blob, None).unwrap().id);
+        }
+        assert!(j.has_work());
+        assert_eq!(j.room_for("o"), Err(JobError::Busy));
+        assert_eq!(j.room_for("other"), Ok(()));
+        // the folder is not read: a status file gone behind its back changes nothing
+        std::fs::remove_file(j.path(&ids[0], "json")).unwrap();
+        assert_eq!(j.room_for("o"), Err(JobError::Busy));
+        // the job's own changes do
+        j.delete("o", &ids[1]).unwrap();
+        assert_eq!(j.room_for("o"), Ok(()));
+        // a restart builds the index from the folder
+        let j = Jobs::open(d.path());
+        assert_eq!(j.room_for("o"), Ok(()));
+        assert!(
+            !j.has_work(),
+            "after a restart the jobs wait for their keys"
+        );
     }
 
     #[test]
