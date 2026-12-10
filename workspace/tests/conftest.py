@@ -264,6 +264,19 @@ def _no_own_terminal_host(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_background_band(request, monkeypatch):
+    """normalprio.low reads the kernel priority of a pid. Tests fake running services with made-up pids
+    (100, 4242): on a Mac one of them can be a real process in the background band, and the update would then
+    restart that add-on too (red develop a218ca57, ORCH-3667). Nobody is in the band by default; the tests of
+    the band set normalprio.low themselves, test_normalprio.py reads the real one."""
+    if request.module.__name__.endswith("test_normalprio"):
+        return
+    from orch import normalprio
+
+    monkeypatch.setattr(normalprio, "low", lambda pid: False)
+
+
+@pytest.fixture(autouse=True)
 def _unsigned_let_in_for_older_tests(request, monkeypatch):
     """Unsigned messages from workspaces are refused by default (ORCH-2764). Most tests hand over plain
     messages from a fake peer: for them the default is off; the tests of the default (marked
