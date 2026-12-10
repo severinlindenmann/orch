@@ -891,6 +891,28 @@ def test_a_closed_ticket_leaves_the_line(proj, new_ticket, run):
     assert tickets.load(proj, a)["key"] not in out.split("in this order:")[1]
 
 
+def test_the_line_reads_only_pending_files_that_changed(proj, new_ticket, monkeypatch):
+    """ORCH-3584: the dashboard asks for the line on every state request; a settled pending file whose stat did
+    not change is not read again, a changed one is."""
+    a, b, quiet = new_ticket("a"), new_ticket("b"), new_ticket("quiet")
+    runs.pending_add(proj, quiet, "human:tester", "message", "hello")  # a pending file with no start in line
+    _in_line(proj, a)
+    old = time.time() - 60  # every file settled
+    for f in (runs.run_dir(proj) / "pending").glob("t_*.jsonl"):
+        os.utime(f, (old, old))
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [a]
+    reads = []
+    real = runs.undelivered
+    monkeypatch.setattr(runs, "undelivered", lambda root, tid: reads.append(tid) or real(root, tid))
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [a]
+    assert reads == []  # nothing changed: no file read
+    _in_line(proj, b)  # a new file, and one written just now: both read
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [a, b]
+    assert reads == [b]
+    runs_live.leave_line(proj, a)  # rewritten: read again, and out of the line
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+
+
 def test_a_dropped_ticket_leaves_the_line_and_an_older_place_is_never_shown(proj, new_ticket):
     a, b = new_ticket("a"), new_ticket("b")
     _in_line(proj, a)
