@@ -369,4 +369,50 @@ def test_crash_while_replacing_keeps_the_old_config(proj, monkeypatch):
     with pytest.raises(OSError):
         config.set_key(proj, "workspace", "agent", "b")
     assert p.read_bytes() == before
-    assert [x.name for x in p.parent.iterdir()] == ["config.toml"]
+    assert [x.name for x in p.parent.iterdir() if x.name != "run"] == ["config.toml"]  # run: the lock
+
+
+_WRITER = """
+import sys
+from pathlib import Path
+from orch import config
+root, i = Path(sys.argv[1]), int(sys.argv[2])
+for n in range(15):
+    config.set_key(root, "t", f"k{i}_{n}", n)
+"""
+
+
+def test_two_config_writes_at_once_keep_every_key(proj):
+    """ORCH-3719: the read, change and replace of config.toml happen under one lock: four writers at once
+    keep all 60 keys (before: about a third were lost)."""
+    import subprocess
+
+    procs = [subprocess.Popen([sys.executable, "-c", _WRITER, str(proj), str(i)]) for i in range(4)]
+    assert all(p.wait(timeout=120) == 0 for p in procs)
+    got = config.read(proj)["t"]
+    assert len(got) == 60 and got["k3_14"] == 14
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="chmod 000 does not stop this reader")
+def test_an_unreadable_permissions_file_is_never_wiped(proj, tmp_path):
+    """ORCH-3719: a permissions.json that is there but can't be read right now refuses the write; before, it
+    was read as empty and the write dropped every other workspace's entry."""
+    other = tmp_path / "other ws"
+    other.mkdir()
+    config.set_permissions(other, "full")
+    config._copies_set(other, "copies", "always")
+    files = (config._perm_file(), config._copies_file())
+    for p in files:
+        p.chmod(0)
+    try:
+        with pytest.raises(config.Refused, match="could not read"):
+            config.set_permissions(proj, "ask")
+        with pytest.raises(config.Refused, match="could not read"):
+            config._copies_set(proj, "copies", "off")
+    finally:
+        for p in files:
+            p.chmod(0o600)
+    config.set_permissions(proj, "ask")
+    config._copies_set(proj, "copies", "off")
+    assert config.permissions(other) == "full" and config.permissions(proj) == "ask"
+    assert config._copies_get(other, "copies") == "always" and config._copies_get(proj, "copies") == "off"
