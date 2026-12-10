@@ -154,7 +154,7 @@ def build() -> dict:
             empty = view.build(Path(tmp), running=True, now=_ts(AT), tz=UTC)
         finally:
             poll.tickets = orig_tickets
-    with tempfile.TemporaryDirectory() as tmp:  # GitHub not signed in yet (ORCH-3736: one filled button, Ask a helper)
+    with tempfile.TemporaryDirectory() as tmp:  # GitHub not signed in yet (ORCH-3736: one filled button, Ask in Chat)
         root = Path(tmp) / "billing"
         (root / ".orch" / "tickets").mkdir(parents=True)
         poll.tickets = lambda _root: []

@@ -169,10 +169,11 @@ def test_github_trouble_is_the_notice(prws):
     # ORCH-3736 (B2): one filled button, and it starts the connection: the notice's header link (Chat with a
     # helper), no Try again (the watcher reads GitHub again every minute) and only a quiet link in the empty card
     assert "button" not in v and "button" not in v.get("header", {})
-    assert v["header"]["link"] == {"label": "Ask a helper", "to": "app:chat"}
+    assert v["header"]["link"] == {"label": "Ask in Chat", "to": "app:chat"}
     assert v["blocks"][0]["type"] == "list"  # nothing readable: the empty state, not an empty table
     empty = v["blocks"][0]["empty"]
     assert "button" not in empty and empty["link"] == {"label": "Open tickets", "to": "app:tickets"}
+    assert empty["text"] == view.NOT_CONNECTED_EMPTY  # nothing can show up before GitHub is connected
     assert not [b for b in v["blocks"] if b["type"] == "footnote"]  # no merge-queue words before it works
 
 

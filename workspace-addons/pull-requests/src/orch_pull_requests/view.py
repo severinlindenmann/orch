@@ -12,11 +12,12 @@ from . import prread as gh
 
 # D5: the notice when GitHub is not set up or not signed in (no command, nothing about "this computer")
 NOT_CONNECTED = (
-    "Pull requests is not connected to GitHub yet. Ask a helper in Chat to connect it: this page fills in by itself"
-    " once it is connected."
+    "GitHub is not connected yet. Ask a helper in Chat to connect it. This page fills in within a minute after that."
 )
+EMPTY_TEXT = "Add a pull request link to a ticket and it shows up here with its checks."
+NOT_CONNECTED_EMPTY = "Once GitHub is connected, pull requests linked from tickets show up here with their checks."
 # ORCH-3736 (B2): the not-connected page's one filled button starts the connection: Chat, where a helper connects it
-ASK_HELPER = {"label": "Ask a helper", "to": "app:chat"}
+ASK_HELPER = {"label": "Ask in Chat", "to": "app:chat"}
 
 REPOS_SHOWN = 8  # kept for older callers; the page shows one table of every open pull request
 MOST_ROWS = 100
@@ -672,7 +673,7 @@ def build(
                 "items": [],
                 "empty": {
                     "title": "No pull requests yet",
-                    "text": "Add a pull request link to a ticket and it shows up here with its checks.",
+                    "text": NOT_CONNECTED_EMPTY if not_connected else EMPTY_TEXT,
                     # not connected: the notice holds the page's one filled button (B2), this stays a quiet link
                     ("link" if not_connected else "button"): {"label": "Open tickets", "to": "app:tickets"},
                 },

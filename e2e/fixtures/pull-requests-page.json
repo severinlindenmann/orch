@@ -1678,7 +1678,7 @@
        "label": "Open tickets",
        "to": "app:tickets"
       },
-      "text": "Add a pull request link to a ticket and it shows up here with its checks.",
+      "text": "Once GitHub is connected, pull requests linked from tickets show up here with their checks.",
       "title": "No pull requests yet"
      },
      "items": [],
@@ -1690,11 +1690,11 @@
    "generated_at": "2026-11-17T09:41:00Z",
    "header": {
     "link": {
-     "label": "Ask a helper",
+     "label": "Ask in Chat",
      "to": "app:chat"
     }
    },
-   "notice": "Pull requests is not connected to GitHub yet. Ask a helper in Chat to connect it: this page fills in by itself once it is connected.",
+   "notice": "GitHub is not connected yet. Ask a helper in Chat to connect it. This page fills in within a minute after that.",
    "notice_tone": "warn",
    "schema": "orch.addon-view/1"
   },
