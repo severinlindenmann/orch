@@ -613,6 +613,8 @@
     if (/not logged in|\/login\b|log ?in again|\b401\b|unauthori[sz]ed|authentication/i.test(s)) return 'its login needs renewing';
     // a slow start (runs_live.check_starting: the tool may still come up): it never said it was up, it did not stop
     if (/has not started up after/i.test(s)) return 'it is taking too long to start';
+    // ORCH-3658: the start check ran out of time with no other cause found: it did not stop, it did not come up
+    if (/did not start in time|no agent session appeared/i.test(s)) return 'it did not start in time';
     return 'it stopped right away';  // anything else (paths, commands, tokens) is never shown
   }
 

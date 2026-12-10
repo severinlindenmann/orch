@@ -965,8 +965,11 @@ def test_a_slow_start_does_not_read_as_stopped():
         )
         == slow
     )
-    # the run was ended (runs.check_start_timeout): that one really stopped
-    assert r("Couldn't start the agent: no agent session appeared") == "it stopped right away"
+    # the run was ended (runs.check_start_timeout) because it ran out of time: it did not stop (ORCH-3658)
+    assert r("Couldn't start the agent: it did not start in time") == "it did not start in time"
+    older = "Couldn't start the agent: no agent session appeared"  # lines written before ORCH-3658
+    assert r(older) == "it did not start in time"
+    assert r("Couldn't start the agent: segfault") == "it stopped right away"
 
 
 @node
