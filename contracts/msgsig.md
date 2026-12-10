@@ -83,7 +83,7 @@ kept on the phone and on by default (ORCH-2764) until a person turns it off; the
 On: a message without an envelope is refused (`missing_signature`) from every workspace, accepted or not. No relay
 flag and no message can change it.
 
-**Fields of a `msg`** (unknown fields are refused, never ignored; else `bad_field`):
+**Fields of a `msg`** (unknown fields outside `ext` are refused, never ignored; else `bad_field`):
 
 | Field | Rule |
 |---|---|
@@ -99,6 +99,21 @@ flag and no message can change it.
 | `question_id`, `question_sha256` | `answer` only and then required (with `reply_to`): the question's id and the SHA-256 hex of the question's signed bytes. After the checks below the receiver acts on an answer only when both match a question it asked that `from` and that is still open (the receiving code's job, not the format's) |
 | `expires_ms` | `allow`, `delegate`, `start` only and then required: `created_ms < expires_ms ≤ created_ms + 3600000`. `allow` also needs `reply_to` |
 | `files` | on `text`, `file`, `question`, `answer`; required on `file`: 1 to 20 entries of exactly `{"blob_id": "b_…", "size": <0..100 MiB>, "sha256": "<64 hex>"}`, each blob once. A receiver checks size and hash in quarantine before anything opens the file; a file not listed here is refused |
+| `ext` | optional, an object (else `bad_field`): what a newer orch adds, see **Newer senders** below |
+
+**Newer senders** (ORCH-3713, R3.1: an older peer ignores unknown fields). `ext` is signed like every other
+field. A receiver reads only the `ext` keys it knows, by name, and ignores the rest; it never merges `ext` into
+the message (an `ext.to` or `ext.expires_ms` is no `to` or expiry). A newer orch puts every field an older
+receiver may safely ignore there, also what belongs to one file (keyed by its `blob_id`). `ext` never widens or
+narrows what a message permits (no allow, start, answer, expiry, origin or permission meaning): such a change is a
+new top-level field or a new `v`, which an older receiver still refuses. Receivers from before `ext` (orch before
+this change, relay and phone the same) refuse it: no sender writes `ext` until they are gone.
+A message whose signature verified with a key the receiver accepted and whose fields are right but for what a
+newer orch adds (an unknown top-level or file-entry key, a whole-number `v` above 1) is still refused with
+`bad_field`, but the workspace counts it on the contact as `newer_format` ("from a newer orch: update orch on this
+computer"), never as Not valid: the sender signed it, this side is old. Any other field fault in the same object
+stays a plain `bad_field` (Not valid). Examples: `good_ext`, `good_ext_shadowing_keys`, `field_ext_not_object`,
+`field_unknown_top_field`, `field_newer_version` in the vectors (`newer` marks the ones a workspace counts this way).
 
 **Who checks what, in this order** (the code returned is the one the vectors expect):
 

@@ -1694,3 +1694,58 @@ def test_chatty_held_sender_does_not_postpone_refresh(ws, monkeypatch):
     assert not relay._settle_due(ws, PEER)
     now[0] = 1600
     assert relay._settle_due(ws, PEER)
+
+
+def test_a_field_from_a_newer_orch_is_refused_as_needing_an_update_never_not_valid(ws, run, rel, person):
+    """ORCH-3713 (R3.1): a validly signed message carrying a top-level field this orch does not know is
+    refused, but counted as "from a newer orch", never as Not valid."""
+    accept(ws, PEER)
+    m = signed_msg(SEED_PEER, later_field={"x": 1})
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws)
+    assert msgtrust.refused(ws)[-1]["code"] == msgtrust.NEWER_FORMAT
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "accepted" and c["not_valid"] == 0 and c["newer"] == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"v": 2},
+        {
+            "type_": "file",
+            "files": [{"blob_id": "b_0000000000000001", "size": 1, "sha256": "0" * 64, "name": "a"}],
+        },
+    ],
+)
+def test_a_newer_version_or_file_field_counts_as_newer(ws, person, extra):
+    accept(ws, PEER)
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, **extra))
+    assert (v.kind, v.code) == ("refused", msgtrust.NEWER_FORMAT)
+
+
+def test_an_unknown_field_with_another_fault_stays_not_valid(ws, person):
+    accept(ws, PEER)
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, origin="robot", later_field=1))
+    assert (v.kind, v.code) == ("refused", "bad_field")
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "not_valid" and c["newer"] == 0
+
+
+def test_a_forged_message_with_an_unknown_field_stays_not_valid(ws, person):
+    accept(ws, PEER)
+    forged = signed_msg(SEED_EVIL, later_field=1)
+    forged["envelope"]["key_id"] = msgsig.key_id(_pub(SEED_PEER))
+    v = msgtrust.check_incoming(ws, forged)
+    assert (v.kind, v.code) == ("refused", "bad_signature")
+
+
+def test_ext_is_signed_ignored_where_unknown_and_never_merged(ws, person):
+    accept(ws, PEER)
+    m = signed_msg(SEED_PEER, ext={"later": 1, "to": "ws_contoso001", "type": "allow", "expires_ms": 1})
+    m["ext"] = {"forged": True}  # what the relay's JSON says outside the signature is never passed on
+    v = msgtrust.check_incoming(ws, m)
+    assert v.kind == "ok"
+    assert v.message["ext"] == {"later": 1, "to": "ws_contoso001", "type": "allow", "expires_ms": 1}
+    assert v.message["to"] == WS and v.message["type"] == "text" and "expires_ms" not in v.message["signed"]

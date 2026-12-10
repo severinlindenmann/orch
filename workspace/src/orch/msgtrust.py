@@ -56,6 +56,9 @@ HELD_PER_CONTACT = 50
 HELD_TOTAL = 500
 # held until the next refresh: the sender's key is not (yet) in our copy of the relay's list (ORCH-2749)
 NOT_LISTED = "not_listed"
+# a validly signed message from a newer orch with a field this one does not know (ORCH-3713): refused, but
+# this side is old, nothing was forged; counted as such, never as Not valid
+NEWER_FORMAT = "newer_format"
 REFUSED_KEEP = 100
 # Made by the relay itself, never signed: a closed list (relay-api.md). None of them is an allow, a person's
 # answer, a start or a trust change (test_msgtrust.py checks each).
@@ -187,7 +190,10 @@ def _contact(st: dict, peer: str) -> dict:
 
 
 # a refusal code in plain words, with what to do (orch relay contacts refused)
-REFUSED_WORDS = {"missing_signature": "unsigned: the sender needs an orch update"}
+REFUSED_WORDS = {
+    "missing_signature": "unsigned: the sender needs an orch update",
+    NEWER_FORMAT: "from a newer orch: update orch on this computer",
+}
 
 # The shipped default (ORCH-2764). tests/conftest.py turns it off for the older tests that hand over unsigned
 # messages; the tests of the default turn it back on.
@@ -500,6 +506,7 @@ _SIGNED_SAYS = (
     "files",
     "origin",
     "created_ms",
+    "ext",  # only the signed one goes on, never an `ext` the relay's JSON carries
 )
 
 
@@ -612,9 +619,11 @@ def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: st
     return "changed" if c.get("keys") else "not_accepted"
 
 
-def _refuse(st: dict, m: dict, code: str, peer: str | None = None) -> Verdict:
+def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool = False) -> Verdict:
     frm = str(m.get("from", ""))
     who = peer or frm
+    if code == "bad_field" and newer:
+        code = NEWER_FORMAT
     rec = {
         "at": _iso(_now_ms()),
         "from": clean_untrusted(frm, 40),
@@ -630,6 +639,13 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None) -> Verdict:
         c = _contact(st, who)
         c["unsigned"] = int(c.get("unsigned", 0)) + 1
         c["last_unsigned"] = rec["at"]
+        return Verdict("refused", code, m, who)
+    if code == NEWER_FORMAT and _PEER.fullmatch(who):
+        # only reached after the signature verified with a key this side accepted for `who` (the fields are
+        # read after the signature; a first contact's key that fails is unknown_key): the sender signed it
+        c = _contact(st, who)
+        c["newer"] = int(c.get("newer", 0)) + 1
+        c["last_newer"] = rec["at"]
         return Verdict("refused", code, m, who)
     if code in NOT_VALID_CODES and _PEER.fullmatch(who):
         c = _contact(st, who)
@@ -687,7 +703,7 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
             if stale:
                 return _refuse(st, m, stale, author)
             return Verdict("held", "author_not_accepted", m, author)
-        return _refuse(st, m, e.code, author)
+        return _refuse(st, m, e.code, author, e.newer)
     if not _author_bound(s, m, host, author, g, o, chat_groups, phone_view):
         return _refuse(st, m, "author_mismatch", author)
     stale = _author_stale(s, now_ms)
@@ -868,7 +884,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             s = _check(root, st, m, env, {frm: _accepted(st, frm)}, now_ms, me)
         except msgsig.SigError as e:
             if e.code != "unknown_key":
-                return _refuse(st, m, e.code)
+                return _refuse(st, m, e.code, newer=e.newer)
             why = _try_hint(root, st, m, env, frm, now_ms, me)
             if why is None and hold_unlisted:
                 return Verdict("held", NOT_LISTED, m, frm)
@@ -1202,6 +1218,7 @@ def contacts(root: Path) -> list[dict]:
                 "held": counts.get(peer, 0),
                 "not_valid": int((st["contacts"].get(peer) or {}).get("not_valid", 0)),
                 "unsigned": int(c.get("unsigned", 0)),  # refused unsigned: it needs an update (ORCH-2764)
+                "newer": int(c.get("newer", 0)),  # from a newer orch: this side needs an update (ORCH-3713)
             }
         )
     return out

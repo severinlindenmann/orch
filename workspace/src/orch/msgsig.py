@@ -71,9 +71,13 @@ class SigError(Exception):
     bad_signature, bad_json, bad_field, wrong_sender, from_self, wrong_to, future, expired, too_old,
     replayed)."""
 
-    def __init__(self, code: str, why: str = ""):
+    def __init__(self, code: str, why: str = "", newer: bool = False):
         super().__init__(f"{code}: {why}" if why else code)
         self.code = code
+        # bad_field only: a well-formed v1 message but for what a newer orch adds (an unknown top-level or
+        # file-entry key, or a whole-number `v` above 1). The receiver counts it as "needs an orch update
+        # here", never as Not valid (contract: Newer senders; ORCH-3713)
+        self.newer = newer
 
 
 # ---------------------------------------------------------------- keys
@@ -335,7 +339,9 @@ _TOP_FIELDS = {
     "question_sha256",
     "expires_ms",
     "files",
+    "ext",
 }
+_FILE_FIELDS = {"blob_id", "size", "sha256"}
 
 
 def _is_int(v: Any) -> bool:
@@ -364,16 +370,34 @@ def numbers(d: dict, *names: str) -> list[float | int | None]:
 
 
 def check_fields(m: dict) -> dict:
-    """Field rules of a `msg` signed object; returns it or raises SigError('bad_field')."""
+    """Field rules of a `msg` signed object; returns it or raises SigError('bad_field').
+    What a newer orch adds outside `ext` (an unknown top-level or file-entry key, a whole-number `v` above
+    1) stays refused; when all else is right it is marked `newer` (not forged; this side is old)."""
+    if not isinstance(m, dict):
+        raise SigError("bad_field", "not an object")
+    unknown = sorted(set(m) - _TOP_FIELDS)
+    v = m.get("v")
+    newer_v = _is_int(v) and v > 1
+    known = {k: x for k, x in m.items() if k in _TOP_FIELDS}
+    if newer_v:
+        known["v"] = 1
+    file_extra = _check_known(known)  # a plain bad_field when anything else is wrong
+    if unknown:
+        raise SigError("bad_field", f"unknown field {unknown[0]}", newer=True)
+    if newer_v:
+        raise SigError("bad_field", "v", newer=True)
+    if file_extra:
+        raise SigError("bad_field", f"unknown file field {file_extra}", newer=True)
+    return m
+
+
+def _check_known(m: dict) -> str | None:
+    """The rules of the known fields; returns the first unknown file-entry key (None: there is none)."""
 
     def bad(why: str):
         raise SigError("bad_field", why)
 
-    if not isinstance(m, dict):
-        bad("not an object")
-    extra = set(m) - _TOP_FIELDS
-    if extra:
-        bad(f"unknown field {sorted(extra)[0]}")
+    file_extra = None
     for k in ("v", "id", "from", "to", "type", "created_ms", "origin", "body"):
         if k not in m:
             bad(f"missing {k}")
@@ -420,6 +444,8 @@ def check_fields(m: dict) -> dict:
         bad("a phone signs only as a person")
     if not isinstance(m["body"], dict):
         bad("body")
+    if "ext" in m and not isinstance(m["ext"], dict):
+        bad("ext")
     if "ticket" in m and (not isinstance(m["ticket"], str) or not _RE_TICKET.fullmatch(m["ticket"])):
         bad("ticket")
     if "reply_to" in m and (not isinstance(m["reply_to"], str) or not _RE_MSG.fullmatch(m["reply_to"])):
@@ -456,8 +482,10 @@ def check_fields(m: dict) -> dict:
             bad("files")
         seen = set()
         for f in files:
-            if not isinstance(f, dict) or set(f) != {"blob_id", "size", "sha256"}:
+            if not isinstance(f, dict) or not _FILE_FIELDS <= set(f):
                 bad("file fields")
+            if file_extra is None and set(f) - _FILE_FIELDS:
+                file_extra = sorted(set(f) - _FILE_FIELDS)[0]
             if (
                 not isinstance(f["blob_id"], str)
                 or not _RE_BLOB.fullmatch(f["blob_id"])
@@ -471,7 +499,7 @@ def check_fields(m: dict) -> dict:
                 bad("file sha256")
     elif typ == "file":
         bad("file needs files")
-    return m
+    return file_extra
 
 
 # ---------------------------------------------------------------- envelope, sign, verify
