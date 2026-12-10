@@ -291,6 +291,9 @@ func bundleVersion(_ app: URL) -> String? {
     return (NSDictionary(contentsOf: plist)?["CFBundleShortVersionString"]) as? String
 }
 
+/// After an update was held back by a call: the next look (a call rarely lasts longer; the look repeats until it ends).
+let callRetry: TimeInterval = 300
+
 final class Updater {
     var timer: Timer?
     var retry: Timer?
@@ -347,7 +350,7 @@ final class Updater {
     func check() {
         guard myTeam() == ourTeam, allowedUpdateURL(latestURL), allowedUpdateURL(releasesURL), begin() else { return }
         DispatchQueue.main.async { self.retry?.invalidate(); self.retry = nil }
-        if busy() { end(); say("Updates: waiting until the call ends"); return }
+        if busy() { end(); waitForCall(); return }
         look(latestURL, pick: pickLatest) { [weak self] rel, first in
             guard let self else { return }
             if let rel, newer(rel.version, than: version) { self.install(rel.zip, version: rel.version); return }
@@ -370,6 +373,16 @@ final class Updater {
                 else if api != nil || rel != nil { self.end(); self.say("Up to date (\(version))") }
                 else { self.failed(second) }
             }
+        }
+    }
+
+    /// During a call nothing installs; a new look follows a few minutes later (ORCH-3802), not at the next daily
+    /// one. Queued on main after check()'s own cancel of the old retry, so this one stays.
+    func waitForCall() {
+        say("Updates: waiting until the call ends")
+        DispatchQueue.main.async { [weak self] in
+            self?.retry?.invalidate()
+            self?.retry = Timer.scheduledTimer(withTimeInterval: callRetry, repeats: false) { _ in self?.check() }
         }
     }
 
@@ -418,7 +431,7 @@ final class Updater {
                 return
             }
             if DispatchQueue.main.sync(execute: { self.busy() }) {
-                self.say("Updates: waiting until the call ends")
+                self.waitForCall()
                 return
             }
             do {
@@ -486,6 +499,13 @@ func updaterSelftest() -> Int {
         if listDue(last: last, now: now) != want { failed += 1; print("FAIL listDue(\(last), \(now))") }
     }
     if updateEvery < 24 * 3600 { failed += 1; print("FAIL updateEvery: more than once a day") }
+    // held back by a call: tried again in a few minutes, not at the next daily look
+    let held = Updater()
+    held.waitForCall()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    let next = held.retry?.fireDate.timeIntervalSinceNow ?? 0
+    if !(next > callRetry - 30 && next <= callRetry) { failed += 1; print("FAIL a held-back update is not tried again soon") }
+    held.retry?.invalidate()
     for (u, want) in [("https://github.com/severinlindenmann/orch/releases/download/companion-v1.0.0/a.zip", true),
                       ("https://objects.githubusercontent.com/x", true),
                       ("https://release-assets.githubusercontent.com/x", true),
