@@ -4762,8 +4762,12 @@ def ext_set(
     by: str,
     if_revision: int | None = None,
     schema: dict | None = None,
+    replace: bool = False,
 ) -> dict:
-    """Merge `data` into ext.<addon>. `schema` = the ticket_ext schema of the add-on when it is active."""
+    """Merge `data` into ext.<addon>. `schema` = the ticket_ext schema of the add-on when it is active.
+    `replace`: `data` is the whole new block, so a key it leaves out is gone (ORCH-3598: an add-on that swaps
+    one key for another, like a repeat's one script for a group, must not get the old key back before the
+    check)."""
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", addon):
         raise Refused("An add-on key is lowercase letters, digits or -.")
     try:
@@ -4776,7 +4780,8 @@ def ext_set(
     def op(ticket):
         ext = ticket.setdefault("ext", {})
         cur = ext.get(addon)
-        merged = {**cur, **obj} if isinstance(cur, dict) else obj  # keep fields this call does not mention
+        # keep fields this call does not mention, unless the call is the whole block
+        merged = {**cur, **obj} if isinstance(cur, dict) and not replace else obj
         if schema is not None:
             validate_ext(schema, merged, addon)  # small schema check; no subprocess
         ext[addon] = merged
@@ -4784,7 +4789,9 @@ def ext_set(
 
     def only_off(ticket) -> bool:
         block = _repeat_block(ticket, addon, schema)
-        return block is not None and repeat_off_only(block[0], {**block[0], **obj}, block[1])
+        if block is None:
+            return False
+        return repeat_off_only(block[0], obj if replace else {**block[0], **obj}, block[1])
 
     return apply_op(root, tid, op, if_revision=if_revision, by=by, closed_ok=only_off)[0]
 

@@ -861,3 +861,22 @@ test('ORCH-3205: the meta line says how many pictures are not on the phone, and 
   assert.equal(meta(check('b', {ticket:'PER-56', phoneMissing:1})).querySelector('.swipe-phone-missing').textContent, "1 picture didn't reach your phone");
   assert.equal(meta(check('c', {ticket:'PER-56'})).querySelectorAll('.swipe-phone-missing').length, 0);
 });
+test('ORCH-3597: two cards the Reviewer marked ready give two different rows, and each card names its ticket', () => {
+  const ready = 'Ready for you to accept: Close it if it looks right, or press Keep working.';
+  const a = {...check('r1'), title: ready, reviewerAsk: true, ticket: 'MA-1', ticketTitle: 'Plakat Herbstkampagne gestalten', lane: 'look', laneName: 'Look at the result'};
+  const b = {...check('r2'), title: ready, reviewerAsk: true, ticket: 'MA-3', ticketTitle: 'Flyer Messe', lane: 'look', laneName: 'Look at the result'};
+  const {d, host} = deck([a, b], {listTitle: 'Needs you'});
+  const list = new N('div'); d.drawList(list);
+  assert.deepEqual(list.querySelectorAll('.review-row-title').map(x => x.textContent), ['Plakat Herbstkampagne gestalten', 'Flyer Messe']);
+  assert.deepEqual(list.querySelectorAll('.review-row-sub').map(x => x.textContent), ['Ready for you to accept · MA-1', 'Ready for you to accept · MA-3']);
+  const card = host.querySelectorAll('.swipe-card').find(c => !c.className.includes('under'));
+  assert.equal(card.querySelector('.swipe-head').children.find(x => x.tag === 'h3').textContent, ready, "the Reviewer's words stay the title");
+  assert.equal(card.querySelector('.swipe-ticket').textContent, 'Plakat Herbstkampagne gestalten', 'the ticket name beside them');
+  assert.match(card.querySelector('.swipe-meta').textContent, /MA-1/, 'and its key');
+  // a result card titled by what changed keeps that title in its row; the card still names its ticket
+  const c = {...check('r3'), title: 'The banner is drawn.', ticket: 'MA-4', ticketTitle: 'Banner'};
+  const one = deck([c, draft('r4')]);
+  const l2 = new N('div'); one.d.drawList(l2);
+  assert.equal(l2.querySelectorAll('.review-row-title')[0].textContent, 'The banner is drawn.');
+  assert.equal(one.host.querySelector('.swipe-ticket').textContent, 'Banner');
+});

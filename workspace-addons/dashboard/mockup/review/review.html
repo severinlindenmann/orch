@@ -54,12 +54,14 @@ const items=new URLSearchParams(location.search).has('one')?[window.SWIPE_ONE]:w
    Next five / All, cards that wait for one cause as one row with Open, no Compare; then the merge line and the Reviewer's line. */
 let listFrom=0,listAll=false,listCur='';const listOpen=new Set(),CAUSE={'helper:unmerged':'Pull request not merged'};
 const mk=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n};
-const causeOf=it=>it.cause&&CAUSE[it.cause]?{key:'cause:'+it.cause,label:CAUSE[it.cause]}:{key:'title:'+it.kind+':'+String(it.title).toLowerCase(),label:it.title};
+/* ORCH-3597: a card that leads with the Reviewer's words is named by its ticket in the list */
+const rowName=it=>it.reviewerAsk&&it.ticketTitle&&it.ticketTitle!==it.title?it.ticketTitle:it.title;
+const causeOf=it=>it.cause&&CAUSE[it.cause]?{key:'cause:'+it.cause,label:CAUSE[it.cause]}:{key:'title:'+it.kind+':'+String(rowName(it)).toLowerCase(),label:rowName(it)};
 function drawSide(follow){if(!deck)return;const wait=deck.items.map((it,i)=>({it,i,now:i===deck.index,c:causeOf(it)})).filter(x=>!deck.answers[x.it.id]),n=new Map(),rows=[],gs=new Map();
  wait.forEach(x=>n.set(x.c.key,(n.get(x.c.key)||0)+1));
  wait.forEach(x=>{if(n.get(x.c.key)<2){rows.push(x);return}let g=gs.get(x.c.key);if(!g){g={group:x.c.key,label:x.c.label,rows:[],now:false};gs.set(x.c.key,g);rows.push(g)}g.rows.push(x);g.now=g.now||x.now});
  const row=(x,sub)=>{const w=mk('div','review-queue-item'+(sub?' sub':'')),b=mk('button','btn ghost review-queue-row'+(x.now?' is-now':''));w.setAttribute('role','listitem');b.type='button';b.title=x.it.title;if(x.now)b.setAttribute('aria-current','true');
-  b.append(mk('span','review-queue-title',x.it.title));if(x.it.ticket)b.append(mk('span','meta',x.it.ticket));b.onclick=()=>deck.jump(x.i);w.append(b);return w};
+  b.append(mk('span','review-queue-title',rowName(x.it)));if(x.it.ticket)b.append(mk('span','meta',x.it.ticket));b.onclick=()=>deck.jump(x.i);w.append(b);return w};
  const list=mk('div','review-group');list.setAttribute('role','list');list.setAttribute('aria-label','Waiting');
  /* five rows at a time; the five shown are the ones that hold the card on screen when it changes */
  const at=rows.findIndex(r=>r.now),cur=at>=0?String((rows[at].group?rows[at].rows.find(x=>x.now):rows[at]).it.id):'';

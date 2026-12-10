@@ -751,3 +751,54 @@ def test_a_start_that_fails_says_why(ws, person, monkeypatch):
         "failed",
         "the script could not be started (PermissionError)",
     )
+
+
+def test_a_repeat_switches_between_one_script_and_a_group_both_ways(ws, person, capsys):
+    """ORCH-3598: core merges ext data with what is there, so the old `script` (or `group`) came back next to the
+    new one and the schema refused the switch. Both directions work, also after an --off in between."""
+    for n in ("a", "b", "c"):
+        assert cli.main(["--dir", str(ws), "script", "add", n, "--", "true"]) == 0
+    add_ticket(ws, "t_grp00040")
+    rep = ["--dir", str(ws), "repeat", "t_grp00040", "every 15 minutes"]
+    assert cli.main([*rep, "--script", "a"]) == 0
+    assert tk(ws, "t_grp00040")["ext"]["automation"]["script"] == "a"
+    assert cli.main(["--dir", str(ws), "repeat", "t_grp00040", "--off"]) == 0
+    assert cli.main([*rep, "--script", "a", "--script", "b", "--script", "c"]) == 0
+    a = tk(ws, "t_grp00040")["ext"]["automation"]
+    assert a["recurring"] is True and set(a["group"]) == {"a", "b", "c"} and "script" not in a
+    # ORCH-3516 still holds: one script off keeps the others
+    assert cli.main(["--dir", str(ws), "repeat", "t_grp00040", "--script", "c", "--off"]) == 0
+    a = tk(ws, "t_grp00040")["ext"]["automation"]
+    assert a["recurring"] is True and set(a["group"]) == {"a", "b"}
+    # back to one script, while the group is on
+    assert cli.main([*rep, "--script", "b"]) == 0
+    a = tk(ws, "t_grp00040")["ext"]["automation"]
+    assert a["recurring"] is True and a["script"] == "b" and "group" not in a
+    # and an agent instead of the script drops the script
+    assert cli.main([*rep, "--agent", "claude"]) == 0
+    a = tk(ws, "t_grp00040")["ext"]["automation"]
+    assert a["agent"] == "claude" and "script" not in a and "group" not in a
+
+
+def test_a_refused_repeat_says_what_to_do_not_the_schema(ws, person, capsys, monkeypatch):
+    """ORCH-3598 (R8.4): a schema refusal from core is no reason a person can act on; one plain sentence instead."""
+    from orch_automation import orchcli
+
+    monkeypatch.setattr(orchcli._REFUSED, "error", None, raising=False)  # restored after the test
+
+    def refused(*a, **kw):
+        orchcli._REFUSED.error = "ext.automation: {'recurring': True} should not be valid under {'anyOf': [{"
+        return False
+
+    assert cli.main(["--dir", str(ws), "script", "add", "a", "--", "true"]) == 0
+    add_ticket(ws, "t_grp00041")
+    monkeypatch.setattr(orchcli, "set_ext", refused)
+    capsys.readouterr()
+    assert cli.main(["--dir", str(ws), "repeat", "t_grp00041", "every 15 minutes", "--script", "a"]) == 2
+    said = capsys.readouterr()
+    text = said.out + said.err
+    assert "anyOf" not in text and "should not be valid" not in text
+    assert "turn it off with orch automation repeat t_grp00041 --off and set it again" in text
+    # core's own plain words still reach the person
+    orchcli._REFUSED.error = "This ticket is closed, so the agent can't change it."
+    assert orchcli.refusal("x") == "This ticket is closed, so the agent can't change it."
