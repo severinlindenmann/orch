@@ -270,3 +270,33 @@ def test_review_key_reads_head_and_tip_with_real_git(tmp_path):
     git("branch", "orch/t_abcdef")
     key = data._review_key(tmp_path, "t_abcdef")
     assert key is not None and key[1] == "t_abcdef" and key[2] == key[3] and len(key[2]) >= 40
+
+
+@pytest.mark.parametrize("work", ["x", {"bring_back": "waiting"}, ["a"], {"bring_back": ["waiting"]}])
+def test_orch_3701_a_hand_edited_work_never_breaks_the_list(tmp_path, monkeypatch, work):
+    example = Path(__file__).resolve().parents[3] / "contracts/examples/ticket/valid-bring-back.json"
+    odd = json.loads(example.read_text())
+    odd["work"] = work
+    good = json.loads(example.read_text())
+    good["id"] = "t_bbbbbb"
+    monkeypatch.setattr(data, "run_orch", lambda *a: [odd, good])
+    rows, skipped = data.load_tickets(tmp_path, "orch")
+    assert skipped == 0 and len(rows) == 2
+    assert "bring_back" not in next(r for r in rows if r["id"] == odd["id"])
+
+
+def test_orch_3701_a_ticket_that_cannot_be_shaped_is_skipped_not_the_list(tmp_path, monkeypatch):
+    example = Path(__file__).resolve().parents[3] / "contracts/examples/ticket/valid-bring-back.json"
+    good = json.loads(example.read_text())
+    bad = {**good, "id": "t_cccccc"}
+    real = data._shape_ticket
+
+    def shape(root, orch_bin, t, *a, **k):
+        if t["id"] == "t_cccccc":
+            raise AttributeError("'str' object has no attribute 'get'")
+        return real(root, orch_bin, t, *a, **k)
+
+    monkeypatch.setattr(data, "_shape_ticket", shape)
+    monkeypatch.setattr(data, "run_orch", lambda *a: [good, bad])
+    rows, skipped = data.load_tickets(tmp_path, "orch")
+    assert skipped == 1 and [r["id"] for r in rows] == [good["id"]]

@@ -2701,6 +2701,9 @@ async function lookupTicket(id, entry) {
   for (;;) {
     try {
       const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
+      // ORCH-3709: the sign-in ended: the sign-in notice says so (session.js); never poll on, never "ticket gone".
+      // Forgotten, so the next look after the sign-in starts again.
+      if (res.status === 401 || res.status === 403) { ticketLookups.delete(id); return; }
       if (res.ok) { mutation++; accept(await res.json()); if (ticketOf(id)) { ticketLookups.delete(id); return; } }
     } catch (_) { /* Try again until the time is up. */ }
     if (Date.now() >= stop) break;

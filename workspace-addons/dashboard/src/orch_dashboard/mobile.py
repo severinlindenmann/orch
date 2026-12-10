@@ -101,7 +101,13 @@ def _group_say(a):
     )
 
 
-ARTIFACT_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
+# one file name of the ticket's artifacts: any letters, spaces and umlauts (R1.6, ORCH-3709), never a folder, a drive,
+# a control character, or a name an option or Windows would read otherwise
+ARTIFACT_NAME = re.compile(r"[^\x00-\x1f\x7f/\\:\-. ][^\x00-\x1f\x7f/\\:]{0,199}")
+
+
+def _artifact_name_ok(name) -> bool:
+    return isinstance(name, str) and bool(ARTIFACT_NAME.fullmatch(name)) and not name.endswith((" ", "."))
 
 
 def _group_share(a):
@@ -112,7 +118,7 @@ def _group_share(a):
     acts = _actions()
     acts._only(a, ("ticket", "file", "confirm"))
     tid, name = _group_ticket(a), a.get("file")
-    if not (isinstance(name, str) and ARTIFACT_NAME.fullmatch(name) and ".." not in name):
+    if not _artifact_name_ok(name):
         raise _bad("Choose a file of this ticket.")
     flags = ["--click"] + (["--unchecked-ok"] if acts._flag(a.get("confirm")) else [])
     return ["relay", "group", "share", tid, f".orch/tickets/{tid}/artifacts/{name}"], flags, []
