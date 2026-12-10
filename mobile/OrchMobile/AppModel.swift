@@ -660,7 +660,7 @@ final class AppModel {
             if case RelayError.api(let status, _, _) = error, status == 401 || status == 404 || status == 410 {
                 inviteNeedsReplacement = true
                 message = InviteWording.expired
-            } else if error is URLError {
+            } else if Self.isNoConnection(error) {
                 message = "Can't reach the server. Check your connection, then tap Connect this phone again."
             } else { message = error.localizedDescription }
         }
@@ -710,6 +710,12 @@ final class AppModel {
     }
 
     /// No network yet (cold start) or the relay is unreachable: worth one quiet retry before the offline banner.
+    /// The phone did not reach the relay at all (ORCH-3698: the client turns a URLError into `RelayError.network`).
+    static func isNoConnection(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        if case RelayError.network = error { return true }
+        return false
+    }
     private static func isOffline(_ error: Error) -> Bool {
         if error is URLError { return true }
         if case RelayError.network = error { return true }
@@ -1364,13 +1370,17 @@ final class AppModel {
     /// `team: true` in the reply), then the text stands alone and the app says so.
     @discardableResult
     func addToTicketChat(workspace: String, ticket: String, add: Workspace, waitTries: Int = 6) async -> TeamAddOutcome? {
-        var request = SendRequest(to: workspace, clientId: UUID().uuidString.lowercased(),
+        let idKey = Self.teamKey(workspace, ticket) + "|" + add.id
+        var request = SendRequest(to: workspace, clientId: teamAddClientId(workspace: workspace, ticket: ticket, add: add.id),
                                   text: TeamChatRules.addText(WorkspaceAlias.name(for: add)), ticket: ticket,
                                   team: TeamChoice(add: add.id))
         do {
             try request.validate()
             request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
-            let receipt = try await client.send(request)
+            let receipt: SendReceipt
+            do { receipt = try await client.send(request) }
+            catch { if !Self.isRetryable(error) { teamAddClientIds[idKey] = nil }; throw error }
+            teamAddClientIds[idKey] = nil   // the relay has it: a later Add is a new ask
             await refresh(quiet: true)
             guard receipt.team == true else { message = TeamChatRules.notReady; announcement = message; return nil }
             let key = Self.teamKey(workspace, ticket)
@@ -1392,6 +1402,14 @@ final class AppModel {
             }
             return .asked
         } catch { handle(error); return nil }
+    }
+    /// One client_id per Add until the relay took it or refused it (ORCH-3698): a tap again after a lost reply is the same
+    /// text (the relay answers it as a duplicate), not a second "Add X".
+    @ObservationIgnored private var teamAddClientIds: [String: String] = [:]
+    func teamAddClientId(workspace: String, ticket: String, add: String) -> String {
+        let key = Self.teamKey(workspace, ticket) + "|" + add
+        if let id = teamAddClientIds[key] { return id }
+        let id = UUID().uuidString.lowercased(); teamAddClientIds[key] = id; return id
     }
     /// The ticket's workspace's note on the person's Add text (ORCH-2814), newest first.
     func teamNote(replyingTo id: String, from workspace: String) -> String? {
@@ -1641,7 +1659,7 @@ final class AppModel {
             credentialStore.delete(); PhoneKey.delete(); trust.clear(); if !useMock { TrustStore.savePhoneId(nil) }; reset()
             message = SignOutWording.revoked(notSent: lost)
         }
-        else if error is URLError { message = "Can't reach the server. Check your connection, then try again." }
+        else if Self.isNoConnection(error) { message = "Can't reach the server. Check your connection, then try again." }
         else if error is RelayError { message = error.localizedDescription }
         else { message = "Something went wrong. Try again in a moment." }
         errorTick += 1; announcement = message

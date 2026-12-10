@@ -254,6 +254,7 @@ final class Outbox {
         self.directory = directory; self.phone = phone
         IndexWriter.queue.sync {}      // a write from an earlier Outbox on this folder must have landed before we read it
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        BackupExclusion.exclude(directory)
         // No owner (not paired, or the pairing could not be read): read nothing, so nothing is dropped as another phone's.
         guard !phone.isEmpty else { return }
         if let d = try? Data(contentsOf: indexURL), let all = try? JSONDecoder().decode([OutboxItem].self, from: d) {
@@ -536,7 +537,14 @@ final class Outbox {
         items[i].voice?.writing = nil
         save(); return true
     }
-    func discard(_ clientId: String) { items.removeAll { $0.clientId == clientId }; removeFolder(clientId); save() }
+    /// Drops an item and its files. Extra voice takes waiting for it (`joinAfter`) go with it: their topic will never
+    /// exist, so they could never be sent (ORCH-3698).
+    func discard(_ clientId: String) {
+        let gone = Set([clientId] + items.filter { $0.joinAfter == clientId }.map(\.clientId))
+        items.removeAll { gone.contains($0.clientId) }
+        for id in gone { removeFolder(id) }
+        save()
+    }
     /// Try a refused message again (same client_id).
     func retry(_ clientId: String) {
         guard let i = items.firstIndex(where: { $0.clientId == clientId }) else { return }
@@ -550,6 +558,7 @@ final class Outbox {
         flushWrites()
         do { try fm.removeItem(at: directory) } catch { Self.log.error("outbox wipe failed: \(error.localizedDescription, privacy: .public)") }
         do { try fm.createDirectory(at: directory, withIntermediateDirectories: true) } catch { Self.log.error("outbox recreate failed: \(error.localizedDescription, privacy: .public)") }
+        BackupExclusion.exclude(directory)
     }
 
     /// Items the relay now lists (by `client_id`) are done: drop them and their files. Call after every `/messages` load.

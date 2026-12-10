@@ -114,6 +114,7 @@ extension AppModel {
             // ORCH-3535 (issue 4459): a pull still running sets the cursor at its end; the stream goes on from there
             // instead of reading the same rows a second time
             if feedPulling { try? await Task.sleep(for: .seconds(1)); continue }
+            let opened = Date()
             do {
                 flushLive()
                 let stream = try await relayClient.feedLive(after: feedCursor)
@@ -123,12 +124,18 @@ extension AppModel {
                     if Task.isCancelled { flushLive(); return }
                 }
                 flushLive()
-                failures += 1
+                failures = Self.liveFailures(failures, cleanEndAfter: Date().timeIntervalSince(opened))
             } catch RelayError.unauthorized { flushLive(); return }
             catch RelayError.api(let status, _, _) where status == 404 || status == 429 { flushLive(); return }
             catch { flushLive(); failures += 1 }
             try? await Task.sleep(for: .seconds(2 << min(failures, 4)))
         }
+    }
+
+    /// The failure count after a stream that ended without an error (ORCH-3698): one that stayed open a while (a network
+    /// change, a proxy closing an idle line) was fine and starts the count again; only one that ended at once counts.
+    nonisolated static func liveFailures(_ failures: Int, cleanEndAfter seconds: TimeInterval) -> Int {
+        seconds >= 10 ? 0 : failures + 1
     }
 
     /// A live item waits up to `liveBatchDelay` for the ones after it; a long burst is shown every 100 items. Copying and

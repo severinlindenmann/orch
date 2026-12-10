@@ -133,4 +133,87 @@ final class BugBundleMobileTests: XCTestCase {
         XCTAssertTrue(AppModel.isRetryable(PhoneKey.Locked()))
         XCTAssertEqual(AppModel.v2Problem(PhoneKey.Locked(), workspace: "W"), "Unlock your iPhone, then try again.")
     }
+
+    // MARK: ORCH-3698 bundle
+
+    private func voiceDraft(_ name: String) throws -> MessageDraft {
+        let f = dir.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 64).write(to: f)
+        return MessageDraft(voice: DraftVoice(url: f, duration: 3, transcript: "more", lang: "en", langSource: .detected))
+    }
+
+    func testORCH3698_1DiscardingTheFirstTakeDropsItsExtraTakes() throws {
+        let box = Outbox(directory: dir.appendingPathComponent("outbox"), phone: "ph_a")
+        let first = try box.enqueue(voiceDraft("a.m4a"), to: .newTopic(workspace: "ws_abcdefghij"))
+        let take = try box.enqueue(voiceDraft("b.m4a"), to: .newTopic(workspace: "ws_abcdefghij"), joinAfter: first.clientId)
+        let other = try box.enqueue(voiceDraft("c.m4a"), to: .newTopic(workspace: "ws_abcdefghij"), joinAfter: "another-first")
+        box.discard(first.clientId)
+        XCTAssertNil(box.item(clientId: take.clientId), "its topic will never exist: the take goes too")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: box.folder(take.clientId).path), "with its audio")
+        XCTAssertNotNil(box.item(clientId: other.clientId), "another topic's take stays")
+    }
+
+    func testORCH3698_2AStreamThatStayedOpenDoesNotCountAsAFailure() {
+        XCTAssertEqual(AppModel.liveFailures(4, cleanEndAfter: 45), 0, "a proxy closing an idle line after a while")
+        XCTAssertEqual(AppModel.liveFailures(4, cleanEndAfter: 0.5), 5, "a stream that ends at once still counts")
+        var n = 0
+        for _ in 0..<20 { n = AppModel.liveFailures(n, cleanEndAfter: 60) }
+        XCTAssertLessThan(n, 5, "many quiet reconnects never stop the live feed")
+    }
+
+    func testORCH3698_3NoConnectionIsSeenAsTheRealClientSaysIt() {
+        XCTAssertTrue(AppModel.isNoConnection(RelayError.network("Could not reach your workspace server. Check your connection.")))
+        XCTAssertTrue(AppModel.isNoConnection(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(AppModel.isNoConnection(RelayError.api(status: 404, code: "not_found", message: "")))
+        XCTAssertFalse(AppModel.isNoConnection(RelayError.unauthorized))
+    }
+
+    func testORCH3698_4SnapshotAndOutboxStayOutOfTheBackup() throws {
+        let outboxDir = dir.appendingPathComponent("outbox")
+        _ = Outbox(directory: outboxDir, phone: "ph_a")
+        XCTAssertEqual(try outboxDir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        let url = LocalSnapshotStore.url(besideOutbox: outboxDir)
+        let snapshot = LocalSnapshot(phoneId: "ph_a", savedAt: Date(), workspaces: [], questions: [], questionLog: [:], messages: [],
+                                     updates: [], answers: [:], messagesNext: nil)
+        LocalSnapshotStore.save(snapshot, to: url)
+        LocalSnapshotStore.flush(at: url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    func testORCH3698_5AddKeepsOneClientIdUntilTheRelayTookIt() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let reports = try XCTUnwrap(model.workspaces.first { $0.id == MockRelay.reports })
+        let ws = MockRelay.pilatus, t = "t_7k3f9q"
+        let id = model.teamAddClientId(workspace: ws, ticket: t, add: reports.id)
+        XCTAssertEqual(model.teamAddClientId(workspace: ws, ticket: t, add: reports.id), id, "a tap again is the same Add")
+
+        await mock.queueSendFailures([503])   // relay busy: the Add is tried again with the same id
+        _ = await model.addToTicketChat(workspace: ws, ticket: t, add: reports, waitTries: 1)
+        _ = await model.addToTicketChat(workspace: ws, ticket: t, add: reports, waitTries: 1)
+        let sent = await mock.requests
+        XCTAssertEqual(sent.last?.clientId, id)
+        XCTAssertNotEqual(model.teamAddClientId(workspace: ws, ticket: t, add: reports.id), id, "taken: a later Add is a new ask")
+    }
+
+    func testORCH3698_6ADroppedDictationLeavesNoTempAudio() {
+        let tmp = URL(fileURLWithPath: "/tmp/orch-voice-x.m4a")
+        XCTAssertEqual(VoiceInput.leftoverAudio(mode: .live, recording: true, file: tmp), tmp)
+        XCTAssertNil(VoiceInput.leftoverAudio(mode: .live, recording: false, file: tmp), "being written down: finish deletes it")
+        XCTAssertNil(VoiceInput.leftoverAudio(mode: .file(tmp), recording: true, file: tmp), "a file standing in for the mic stays")
+    }
+
+    func testORCH3698_7ThePlayedListKeepsTheNewest() {
+        var list: [String] = []
+        for i in 0..<2100 { list = SpeechPlayer.keepNewest(list, adding: "m\(i)") }
+        XCTAssertEqual(list.count, 2000)
+        XCTAssertEqual(list.first, "m100")
+        XCTAssertEqual(list.last, "m2099")
+        list = SpeechPlayer.keepNewest(list, adding: "m100")
+        XCTAssertEqual(list.count, 2000)
+        XCTAssertEqual(list.last, "m100", "played again: newest")
+    }
 }
