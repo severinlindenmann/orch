@@ -110,6 +110,22 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   const txt = items.find((m) => m.type === 'text' && m.body.text === 'Please keep it short.');
   must(ans && ans.from === d.j.phone_id && ans.body.answered_by === 'human:Max laptop', 'workspace got the answer from the browser id, answered_by human:Max laptop');
   must(txt && txt.from === d.j.phone_id && txt.ticket === 't_aaaaaa', 'workspace got the text from the browser id on the ticket');
+  // ORCH-3623: with the relay's "signed only" switch on, a text still goes out, carrying the browser's envelope.
+  must((await admin('PUT', '/admin/api/signing-keys/settings', { require_signed: true })).s === 200, 'signed only turned on');
+  await page.getByPlaceholder(/Message your helper/).fill('Sent while signed only is on');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.locator('.msg.me p', { hasText: 'Sent while signed only is on' }).first().waitFor();
+  const sinbox = (await inboxOf(ws)).find((m) => m.type === 'text' && m.body.text === 'Sent while signed only is on');
+  must(sinbox && sinbox.from === d.j.phone_id && sinbox.envelope && sinbox.envelope.key_id, 'a text from the browser passes signed only, with its envelope');
+  // A browser without a key that the relay refuses says what to do instead of the relay's code.
+  await page.route('**/v1/phone/send', (r) => r.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"missing_signature","message":"The message signature was refused (missing_signature)."}' }));
+  await page.getByPlaceholder(/Message your helper/).fill('Refused text');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.getByText('This browser cannot send here yet.').waitFor();
+  must(true, 'a refused unsigned text says how to send');
+  await page.unroute('**/v1/phone/send');
+  await page.getByPlaceholder(/Message your helper/).fill('');
+  must((await admin('PUT', '/admin/api/signing-keys/settings', { require_signed: false })).s === 200, 'signed only turned off again');
   const ref = await wsCall(ws, 'GET', '/v1/refresh');
   const me = ((ref.workspaces && ref.workspaces.phones) || []).find((p) => p.id === d.j.phone_id);
   must(me && me.kind === 'browser' && me.name === 'Max laptop', 'refresh lists it as kind browser ' + JSON.stringify(ref).slice(0, 300));
