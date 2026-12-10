@@ -146,22 +146,60 @@ def _linked(html: bytes) -> list[str]:
     return re.findall(r'(?:src|href)="([^"#][^"]*)"', html.decode())
 
 
+def _files(links: list[str]) -> list[str]:
+    """The page's own files in the order they load: each bundle opened up into the files it joins."""
+    out = []
+    for link in links:
+        name = link.split("?")[0]
+        out.extend(srv_mod.bundle_parts(name) if srv_mod.BUNDLE_NAME.fullmatch(name) else [name])
+    return out
+
+
 @pytest.mark.parametrize("page", ["index.html", "signin.html"])
 def test_the_page_links_every_own_file_with_its_content_version(page):
     links = _linked(srv_mod.versioned_page(web_file(page)))
-    assert len(links) > 10
+    assert len(links) > 3
     for link in links:
         name, _, v = link.partition("?v=")
+        if srv_mod.BUNDLE_NAME.fullmatch(name):  # a bundle: its name is its content version
+            assert (
+                name[7 : 7 + srv_mod.VERSION_LEN]
+                == srv_mod.content_tag(srv_mod.bundle_body(name))[: srv_mod.VERSION_LEN]
+            ), link
+            continue
         raw = srv_mod.page_asset(name)
         assert v == srv_mod.content_tag(raw)[: srv_mod.VERSION_LEN], link
+
+
+@pytest.mark.parametrize("page", ["index.html", "signin.html"])
+def test_bundles_run_the_same_files_in_the_same_order_and_mode(page):
+    """ORCH-3569 step 4: 68 script tags became about 14 requests. Opened up, the bundles are the page's scripts in
+    their order; a bundle is the files joined as they are, all of one mode (strict or not), none that looks at
+    document.currentScript, and a tag with attributes (defer) stays its own."""
+    import re
+
+    raw = web_file(page)
+    before = [m.decode() for m in re.findall(rb'<script src="([^"]+)"', raw)]
+    after_links = re.findall(r'<script src="([^"]+)"', srv_mod.versioned_page(raw).decode())
+    assert _files(after_links) == before
+    bundles = [x for x in after_links if srv_mod.BUNDLE_NAME.fullmatch(x)]
+    if page == "index.html":
+        assert len(after_links) <= 20 < len(before)
+        assert '<script src="update.js?v=' in srv_mod.versioned_page(raw).decode()  # defer: its own tag
+    for name in bundles:
+        parts = srv_mod.bundle_parts(name)
+        bodies = [srv_mod.page_asset(p) for p in parts]
+        assert len(parts) > 1 and srv_mod.bundle_body(name) == b"\n;\n".join(bodies) + b"\n"
+        assert len({srv_mod._strict(b) for b in bodies}) == 1, parts
+        assert not [p for p, b in zip(parts, bodies) if b"currentScript" in b]
 
 
 def test_a_file_asked_for_with_its_version_is_kept_for_good_and_others_are_checked(server):
     code, html, h, _ = _get(server, "/")
     # the page itself: never kept, always the newest set
     assert code == 200 and h["cache-control"] == "no-store"
-    links = [x for x in _linked(html) if "?v=" in x]
-    assert {x.split("?")[0] for x in links} >= {"app.js", "kit/components.js", "pages/review.js", "style.css"}
+    links = [x for x in _linked(html) if "?v=" in x or srv_mod.BUNDLE_NAME.fullmatch(x)]
+    assert set(_files(links)) >= {"app.js", "kit/components.js", "pages/review.js", "style.css"}
     for link in links:
         code, _body, h, _ = _get(server, "/" + link, {"Accept-Encoding": "gzip"})
         assert code == 200 and h["cache-control"] == srv_mod.IMMUTABLE, link
@@ -170,19 +208,26 @@ def test_a_file_asked_for_with_its_version_is_kept_for_good_and_others_are_check
     for ask in ("/app.js?v=0000000000000000", "/app.js", "/app.js?x=1"):
         code, _, h, _ = _get(server, ask)
         assert code == 200 and h["cache-control"] == STATIC_CACHE, ask
+    assert _get(server, "/bundle-0000000000000000.js")[0] == 404  # no such bundle
 
 
 def test_a_changed_file_gets_a_new_address_in_the_page(server, monkeypatch):
+    def holding(html, file):
+        return next(x for x in _linked(html) if file in _files([x]))
+
     _, before, _, _ = _get(server, "/")
+    old = holding(before, "app.js")
+    old_body = _get(server, "/" + old)[1]
     real = srv_mod.web_file
     monkeypatch.setattr(srv_mod, "web_file", lambda n: real(n) + b"\n// new\n" if n == "app.js" else real(n))
     _, after, _, _ = _get(server, "/")
-    old = next(x for x in _linked(before) if x.startswith("app.js?v="))
-    new = next(x for x in _linked(after) if x.startswith("app.js?v="))
+    new = holding(after, "app.js")
     assert old != new
-    # the old address is no longer kept for good
-    assert _get(server, "/" + old)[2]["cache-control"] == STATIC_CACHE
-    assert _get(server, "/" + new)[2]["cache-control"] == srv_mod.IMMUTABLE
+    got = _get(server, "/" + new)
+    assert got[2]["cache-control"] == srv_mod.IMMUTABLE and got[1].endswith(b"// new\n\n")
+    # the old address never answers the new content: a page from before the change gets what it linked
+    again = _get(server, "/" + old)
+    assert again[1] == old_body or again[2]["cache-control"] == STATIC_CACHE
 
 
 def test_the_page_files_write_no_debug_line_each(server, monkeypatch):
@@ -224,3 +269,27 @@ def test_the_page_files_never_look_at_the_sign_in_store(server, monkeypatch):
     assert looks == []
     _get(server, "/api/state")
     assert "/api/state" in looks
+
+
+def test_files_that_would_change_when_joined_are_not_joined(monkeypatch):
+    """A file joins the bundle before it only when one script behaves as the files did apart: same mode, no top-level
+    name declared twice (hoisting), no `typeof` of a later const (dead zone), no currentScript, nothing missing."""
+    files = {
+        "a.js": b"'use strict';\nfunction one() {}\nconst A = 1;\n",
+        "b.js": b"// note\n'use strict'\nconst B = typeof Later;\n",
+        "c.js": b"'use strict';\nconst Later = 2;\n",  # b tests it with typeof: a new bundle
+        "d.js": b"'use strict';\nfunction one() {}\n",  # c's bundle has no `one`: joins c
+        "e.js": b"\xef\xbb\xbf'use strict';\nfunction one() {}\n",  # BOM, strict; `one` again: new bundle
+        "f.js": b"function loose() {}\n",  # not strict: new bundle
+        "g.js": b"'use strict';\nconst me = document.currentScript;\n",  # alone
+        "h.js": b"'use strict' + x;\n",  # not a directive
+    }
+    monkeypatch.setattr(srv_mod, "page_asset", lambda n: files[n])
+    html = "".join(f'<script src="{n}"></script>\n' for n in files).encode()
+    import re
+
+    tags = re.findall(r'<script src="([^"]+)"', srv_mod.bundled_page(html).decode())
+    groups = [list(srv_mod.bundle_parts(t)) if srv_mod.BUNDLE_NAME.fullmatch(t) else [t] for t in tags]
+    assert groups == [["a.js", "b.js"], ["c.js", "d.js"], ["e.js"], ["f.js"], ["g.js"], ["h.js"]]
+    assert srv_mod._strict(files["e.js"]) and srv_mod._strict(b"'use strict'\nfoo()")
+    assert not srv_mod._strict(files["h.js"])
