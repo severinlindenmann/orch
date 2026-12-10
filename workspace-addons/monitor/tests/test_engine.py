@@ -1,0 +1,298 @@
+"""The loop with recorded samples: holds, try runs, stops inside the guard rails, notices, audit, documents."""
+
+import json
+import os
+import signal
+from pathlib import Path
+
+import jsonschema
+import pytest
+
+from orch_monitor import act, api, cli, loop, owned, rules, store
+from orch_monitor.sample import Disk, Proc, Sample
+
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
+T0 = 2_000_000_000.0
+UID = os.getuid() if hasattr(os, "getuid") else None
+
+
+def P(pid, ppid, name, age=1000.0, rss=1024.0):
+    return Proc(pid, ppid, UID, rss, 5.0, age, name, name)
+
+
+def smp(t, mem_avail=8.0, free=100.0, procs=()):
+    return Sample(
+        t=t,
+        cores=4,
+        cpu_pct=20.0,
+        load=(1.0, 1.0, 1.0),
+        memory_total_gb=16.0,
+        memory_available_gb=mem_avail,
+        pressure_level="normal",
+        swap_used_gb=0.0,
+        disks=[Disk("main", "/", "Main disk", False, 400.0, free)],
+        procs=list(procs),
+    )
+
+
+@pytest.fixture
+def env(ws, monkeypatch):
+    root, ticket = ws
+    tid = ticket["id"]
+    notices, signals, runs = [], [], []
+    monkeypatch.setattr(act, "orch_call", lambda r, a, timeout=30: notices.append(a) or (0, "{}"))
+    monkeypatch.setattr(act, "_send", lambda pid, force: signals.append((pid, force)) or True)
+    monkeypatch.setattr(act, "_still_same", lambda pid, start: True)
+    monkeypatch.setattr(owned, "live_runs", lambda r: list(runs))
+    monkeypatch.setattr(loop.sample, "orch_disk", lambda r, ds: ds[0] if ds else None)
+    mem = loop.Memory()
+    mem.folders = {e: {"size_gb": 0.0, "count": 0, "can_go_gb": 0.0, "measured_at": T0} for e in loop.catalogue.ALL}
+    mem.folders_at = T0 + 10**6  # no folder walk in these tests
+    return {"root": root, "tid": tid, "notices": notices, "signals": signals, "runs": runs, "mem": mem}
+
+
+def tick(env, t, **kw):
+    return loop.tick(env["root"], env["mem"], now=t, smp=smp(t, **kw))
+
+
+def test_memory_pressure_holds_new_helpers_and_lifts_by_itself(env, monkeypatch):
+    root = env["root"]
+    for i in range(7):
+        doc = tick(env, T0 + i * 60, mem_avail=1.0)  # 93.8% pressure for 6 minutes
+    assert doc["holding"] and doc["holding"][0]["rule"] == "b-memory-busy"
+    monkeypatch.setattr("time.time", lambda: T0 + 6 * 60 + 1)
+    assert cli.before_start(root)["go"] is False
+    assert "Monitor:" in cli.before_start(root)["why"]
+    rows = cli.needs_rows(root)
+    assert rows[0]["kind"] == "monitor:hold" and rows[0]["phone"] is True and rows[0]["tone"] == "bad"
+    doc = tick(env, T0 + 7 * 60, mem_avail=4.0)  # 75%: under the clear level
+    assert doc["holding"] == []
+    monkeypatch.setattr("time.time", lambda: T0 + 7 * 60 + 1)
+    assert cli.before_start(root) == {"go": True}
+
+
+def test_no_loop_never_blocks_a_start(env):
+    assert cli.before_start(env["root"]) == {"go": True}
+
+
+def test_pause_never_lifts_a_disk_hold(env, monkeypatch):
+    monkeypatch.setattr(act, "paused", lambda r: True)
+    doc = tick(env, T0, free=5.0)
+    doc = tick(env, T0 + 61, free=5.0)
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+
+
+def _sim_rule(root, tid, state="trying", **kw):
+    r = rules.validate(
+        {
+            "id": "r_sim00001",
+            "title": "No more than 1 Simulator",
+            "watch": {"programs": "Simulator"},
+            "when": {"metric": "count", "over": 1, "for": "0s"},
+            "then": {"do": "stop", "pick": "oldest", "keep": 1},
+            "tell": "starter",
+            "ticket": tid,
+            "made_by": "agent:claude",
+            **kw,
+        }
+    )
+    r["state"] = state
+    if state == "on":
+        r["allowed_by"] = "human:test"
+        r["allowed_hash"] = rules.content_hash(r)
+    store.save_rule(root, r)
+    return r
+
+
+def _sims(env):
+    env["runs"][:] = [{"ticket": env["tid"], "run": "r1", "roots": [10]}]
+    return [
+        P(10, 1, "claude"),
+        P(11, 10, "Simulator", age=900),
+        P(12, 10, "Simulator", age=300),
+        P(30, 1, "Simulator", age=5000),
+    ]
+
+
+def test_try_run_records_and_stops_nothing(env):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"])
+    tick(env, T0, procs=procs)
+    assert env["signals"] == []
+    tries = [a for a in store.actions(env["root"]) if a.get("try")]
+    assert tries and tries[0]["count"] == 1 and tries[0]["names"] == ["Simulator"]
+    assert api.rules_doc(env["root"])["rules"][-1]["tries"] == 1
+
+
+def test_on_rule_stops_the_oldest_own_program_politely_and_tells_the_ticket(env):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    tick(env, T0, procs=procs)
+    assert env["signals"] == [(11, False)]  # oldest of the run, polite; pid 30 (the person's) untouched
+    assert any(a[0] == "log" and a[1] == env["tid"] and "Monitor stopped 1 program" in a[2] for a in env["notices"])
+    st = store.state(env["root"])
+    assert next(iter(st["pending_stops"].values()))["pid"] == 11
+    # 20 s later it still runs: forced, after the same start check
+    procs2 = [p for p in procs]
+    for p in procs2:
+        p.age_s += 25
+    tick(env, T0 + 25, procs=procs2)
+    assert (11, True) in env["signals"]
+
+
+def test_a_changed_rule_goes_back_to_trying(env):
+    procs = _sims(env)
+    r = _sim_rule(env["root"], env["tid"], state="on")
+    r["then"]["keep"] = 0  # edited by hand after the yes
+    store.save_rule(env["root"], r)
+    tick(env, T0, procs=procs)
+    assert env["signals"] == []
+    assert store.find_rule(env["root"], r["id"])["state"] == "trying"
+
+
+def test_pause_stops_every_stop(env, monkeypatch):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    monkeypatch.setattr(act, "paused", lambda r: True)
+    tick(env, T0, procs=procs)
+    assert env["signals"] == []
+    assert any(a.get("skipped") == "orch pause is on" for a in store.actions(env["root"]))
+
+
+def test_three_actions_an_hour_then_the_rule_goes_back_to_trying(env):
+    root = env["root"]
+    _sim_rule(root, env["tid"], state="on")
+    t = T0
+    pid = 100
+    for episode in range(6):
+        env["runs"][:] = [{"ticket": env["tid"], "run": "r1", "roots": [10]}]
+        procs = [P(10, 1, "claude"), P(pid, 10, "Simulator", age=50), P(pid + 1, 10, "Simulator", age=40)]
+        tick(env, t, procs=procs)  # fires and acts (or hits the limit)
+        tick(env, t + 1, procs=[P(10, 1, "claude")])  # programs gone: the episode ends
+        t += 120
+        pid += 10
+    stops = [s for s in env["signals"] if not s[1]]
+    assert len(stops) == 3  # at most 3 an hour
+    assert store.find_rule(root, "r_sim00001")["state"] == "trying"  # limit hit in two episodes in a row
+
+
+def test_never_a_program_without_a_launch_record_unless_wide(env):
+    env["runs"][:] = []
+    procs = [P(30, 1, "Simulator", age=5000), P(31, 1, "Simulator", age=100)]
+    _sim_rule(env["root"], env["tid"], state="on")
+    tick(env, T0, procs=procs)
+    assert env["signals"] == []
+
+
+def test_suggest_makes_a_card_and_a_person_presses_it(env, monkeypatch):
+    root, tid = env["root"], env["tid"]
+    env["runs"][:] = []
+    sim = P(12, 1, "Simulator", age=2000)
+    st = store.state(root)
+    st["owned"] = {
+        "12:x": {
+            "pid": 12,
+            "start": round(T0 - 2000),
+            "ticket": tid,
+            "run": "r0",
+            "name": "Simulator",
+            "run_ended": T0 - 1000,
+        }
+    }
+    store.save_state(root, st)
+    tick(env, T0, procs=[sim])
+    doc = tick(env, T0 + 601, procs=[P(12, 1, "Simulator", age=2601)])
+    alert = next(a for a in doc["alerts"] if a["rule"] == "b-leftover-programs")
+    assert alert["verb"] == "stop" and alert["ticket"] == tid
+    row = next(r for r in cli.needs_rows(root) if r["kind"] == "monitor:suggest")
+    assert row["actions"][0] == {"label": "Stop them", "verb": "stop", "target": alert["proposal"]}
+    assert any("Suggestion: orch monitor stop" in a[2] for a in env["notices"] if a[0] == "log")
+    # the person presses it
+    from orch_monitor import sample as smod
+
+    monkeypatch.setattr(smod, "take", lambda *a, **k: smp(T0 + 602, procs=[P(12, 1, "Simulator", age=2602)]))
+    monkeypatch.setattr(cli, "is_person", lambda who: True)
+    monkeypatch.setattr("time.time", lambda: T0 + 602)
+    rc = cli.main(["act", "stop", "--by", "human:test", "--json", "--", alert["proposal"]])
+    assert rc == 0 and env["signals"] == [(12, False)]
+    assert alert["proposal"] not in store.state(root)["proposals"]
+
+
+def test_a_helper_may_not_press_someone_elses_suggestion(env, monkeypatch, capsys):
+    root = env["root"]
+    st = store.state(root)
+    st["proposals"]["s_00000001"] = {
+        "verb": "stop",
+        "rule": "b-leftover-programs",
+        "target": "x",
+        "members": [{"pid": 12, "start": 1, "name": "S", "ticket": "t_other1"}],
+    }
+    store.save_state(root, st)
+    monkeypatch.setenv("ORCH_RUN", "r9")
+    monkeypatch.setenv("ORCH_TICKET", env["tid"])
+    assert cli.main(["stop", "s_00000001", "--json"]) == 2
+    assert "Only a person" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_documents_match_their_contracts(env):
+    procs = _sims(env)
+    for i in range(3):
+        doc = tick(env, T0 + i * 60, procs=procs, mem_avail=1.0)
+    jsonschema.validate(doc, json.loads((CONTRACTS / "addons/monitor/status.schema.json").read_text()))
+    jsonschema.validate(cli.needs_rows(env["root"]), json.loads((CONTRACTS / "needs.schema.json").read_text()))
+    view = cli.view_doc(env["root"])
+    jsonschema.validate(view, json.loads((CONTRACTS / "addon-view.schema.json").read_text()))
+    assert doc["helpers"][0]["ticket"] == env["tid"] and doc["helpers"][0]["count"] == 2
+
+
+def test_audit_hides_secrets_and_is_capped(env, monkeypatch):
+    root = env["root"]
+    store.audit(root, {"rule": "r_x", "do": "stop", "names": ["tool --token=ghp_" + "a" * 36]})
+    text = (store.base(root) / "actions.jsonl").read_text()
+    assert "ghp_" + "a" * 36 not in text
+    monkeypatch.setattr(store, "AUDIT_MAX", 200)
+    for _ in range(10):
+        store.audit(root, {"rule": "r_x", "do": "tell", "pad": "x" * 50})
+    assert (store.base(root) / "actions.jsonl").stat().st_size < 1000
+    assert (store.base(root) / "actions.1.jsonl").exists()
+
+
+def test_sample_tiers_stay_capped(env, monkeypatch):
+    monkeypatch.setattr(store, "MINUTES_KEEP", 10)
+    last = {}
+    for i in range(40):
+        store.add_sample(env["root"], {"t": T0 + i * 60, "cpu": 1}, last)
+    n = len((store.base(env["root"]) / "minutes.jsonl").read_text().splitlines())
+    assert n <= 12
+
+
+def test_helper_rule_ends_with_its_ticket(env, monkeypatch):
+    root, tid = env["root"], env["tid"]
+    _sim_rule(root, tid)
+    tick(env, T0)
+    assert store.find_rule(root, "r_sim00001") is not None
+    from orch import tickets
+
+    real = tickets.load
+    monkeypatch.setattr(tickets, "load", lambda r, t: {**real(r, t), "status": "done"} if t == tid else real(r, t))
+    tick(env, T0 + 10)
+    assert store.find_rule(root, "r_sim00001") is None
+    assert any(a.get("do") == "ended" for a in store.actions(root))
+
+
+def test_signal_helper_is_polite_first(monkeypatch):
+    sent = []
+    monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    if os.name != "nt":
+        act._signal(4242, False)
+        act._signal(4242, True)
+        assert sent == [(4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+
+
+def test_the_loop_writes_state_only_when_something_changed(env, monkeypatch):
+    writes = []
+    real = store.save_state
+    monkeypatch.setattr(store, "save_state", lambda r, s: writes.append(1) or real(r, s))
+    for i in range(6):  # calm numbers that move a little every 10 s
+        tick(env, T0 + i * 10, mem_avail=8.0 + (i % 2) * 0.1)
+    assert len(writes) <= 3  # the first look, a minute value, at most one heartbeat

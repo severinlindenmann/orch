@@ -1,0 +1,480 @@
+"""Local collectors: one Sample of this computer (processor, memory, load, every disk, the process table).
+
+Standard library and the system's own read-only tools only (`ps`, `df`, `sysctl`, `vm_stat`, /proc, Windows API):
+no extra package to install (R8.5), no admin rights. Pure data: nothing here writes or signals. A collector that
+cannot read something leaves that number None; the rules then skip it (never a false alarm on a missing number).
+
+Command lines of processes are read only to match patterns in memory: a Sample keeps the program name, never its
+arguments or environment (concept §10: no command lines stored).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+GB = 1024**3
+WINDOWS = os.name == "nt"
+MAC = sys.platform == "darwin"
+MIN_DISK_GB = 1.0  # smaller volumes (system helpers, mounted images) are not disks a person thinks of
+_run = subprocess.run  # tests patch this name
+
+
+@dataclass
+class Proc:
+    pid: int
+    ppid: int
+    uid: int | None
+    rss_mb: float
+    cpu: float
+    age_s: float | None
+    name: str
+    args: str = field(default="", repr=False)  # in memory only, never stored or sent
+
+
+@dataclass
+class Disk:
+    id: str
+    mount: str
+    label: str
+    external: bool
+    total_gb: float
+    free_gb: float
+    device: str = ""
+
+    @property
+    def free_pct(self) -> float:
+        return round(100.0 * self.free_gb / self.total_gb, 1) if self.total_gb else 0.0
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "mount": self.mount,
+            "label": self.label,
+            "external": self.external,
+            "total_gb": round(self.total_gb, 1),
+            "free_gb": round(self.free_gb, 1),
+            "free_pct": self.free_pct,
+        }
+
+
+@dataclass
+class Sample:
+    t: float
+    cores: int
+    cpu_pct: float | None
+    load: tuple[float, float, float] | None
+    memory_total_gb: float | None
+    memory_available_gb: float | None
+    pressure_level: str | None  # normal | warn | critical (macOS, Linux PSI); None when the OS says nothing
+    swap_used_gb: float | None
+    disks: list[Disk]
+    procs: list[Proc]
+
+    @property
+    def memory_pct(self) -> float | None:
+        """Memory pressure as a percent: the part of memory that is NOT available (cache and inactive pages count
+        as available, like Activity Monitor's pressure and Linux MemAvailable). Never plain "used"."""
+        if not self.memory_total_gb or self.memory_available_gb is None:
+            return None
+        return round(max(0.0, min(100.0, 100.0 * (1 - self.memory_available_gb / self.memory_total_gb))), 1)
+
+    @property
+    def load_per_core(self) -> float | None:
+        return round(self.load[0] / max(1, self.cores), 2) if self.load else None
+
+
+# ---------------------------------------------------------------- tools
+
+
+def _out(argv: list[str], timeout: float = 10) -> str:
+    """stdout of a fixed system tool, '' when it is missing, fails or takes too long. C locale: stable numbers."""
+    exe = argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0], path="/usr/sbin:/usr/bin:/bin:/sbin")
+    if not exe:
+        return ""
+    try:
+        r = _run(
+            [exe, *argv[1:]],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "LC_ALL": "C", "LANG": "C"},
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+# ---------------------------------------------------------------- processor
+
+
+class CpuMeter:
+    """Processor busy in percent between two reads (Linux /proc/stat, Windows GetSystemTimes). macOS has no cheap
+    counter without a native module: there it is the sum of the process table's %CPU over the cores (what `top`
+    shows), capped at 100."""
+
+    def __init__(self):
+        self._prev: tuple[float, float] | None = None
+
+    def _times(self) -> tuple[float, float] | None:
+        """(idle, total) since boot, or None."""
+        if WINDOWS:
+            ft = [ctypes.c_ulonglong() for _ in range(3)]
+            try:
+                if not ctypes.windll.kernel32.GetSystemTimes(*(ctypes.byref(x) for x in ft)):
+                    return None
+            except (AttributeError, OSError):
+                return None
+            idle, kernel, user = (x.value for x in ft)
+            return float(idle), float(kernel + user)  # kernel time includes idle time
+        line = _read("/proc/stat").splitlines()[:1]
+        if not line or not line[0].startswith("cpu "):
+            return None
+        nums = [float(x) for x in line[0].split()[1:]]
+        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)  # idle + iowait
+        return idle, sum(nums[:8])
+
+    def read(self, procs: list[Proc], cores: int) -> float | None:
+        if MAC or (not WINDOWS and not os.path.exists("/proc/stat")):
+            if not procs:
+                return None
+            return round(min(100.0, sum(p.cpu for p in procs) / max(1, cores)), 1)
+        now = self._times()
+        if now is None:
+            return None
+        prev, self._prev = self._prev, now
+        if prev is None or now[1] <= prev[1]:
+            return None
+        return round(max(0.0, min(100.0, 100.0 * (1 - (now[0] - prev[0]) / (now[1] - prev[1])))), 1)
+
+
+def load() -> tuple[float, float, float] | None:
+    try:
+        a, b, c = os.getloadavg()
+        return round(a, 2), round(b, 2), round(c, 2)
+    except (AttributeError, OSError):  # Windows has no load average
+        return None
+
+
+# ---------------------------------------------------------------- memory
+
+
+def memory() -> tuple[float | None, float | None, str | None, float | None]:
+    """(total GB, available GB, pressure level, swap used GB)."""
+    if WINDOWS:
+        return _memory_windows()
+    if MAC:
+        return _memory_mac()
+    return parse_meminfo(_read("/proc/meminfo"), _read("/proc/pressure/memory"))
+
+
+def parse_meminfo(text: str, psi: str = "") -> tuple[float | None, float | None, str | None, float | None]:
+    kb = {}
+    for line in text.splitlines():
+        k, _, v = line.partition(":")
+        parts = v.split()
+        if parts and parts[0].isdigit():
+            kb[k.strip()] = int(parts[0])
+    total = kb.get("MemTotal")
+    avail = kb.get("MemAvailable")
+    if avail is None and total is not None:
+        avail = kb.get("MemFree", 0) + kb.get("Cached", 0) + kb.get("Buffers", 0)
+    swap = (kb["SwapTotal"] - kb.get("SwapFree", 0)) if "SwapTotal" in kb else None
+    level = None
+    m = re.search(r"some avg10=([0-9.]+)", psi)
+    if m:  # Linux PSI: share of time some task waited for memory in the last 10 s
+        v = float(m.group(1))
+        level = "critical" if v >= 40 else "warn" if v >= 10 else "normal"
+    g = 1024**2
+    return (
+        total / g if total else None,
+        avail / g if avail is not None else None,
+        level,
+        swap / g if swap is not None else None,
+    )
+
+
+def parse_mac_memory(sysctl: str) -> tuple[float | None, float | None, str | None, float | None]:
+    """`sysctl -n hw.memsize kern.memorystatus_level kern.memorystatus_vm_pressure_level vm.swapusage`."""
+    lines = sysctl.strip().splitlines()
+    total = avail = swap = None
+    level = None
+    if lines and lines[0].strip().isdigit():
+        total = int(lines[0]) / GB
+    if len(lines) > 1 and lines[1].strip().isdigit() and total:
+        avail = total * int(lines[1]) / 100.0  # memorystatus_level: percent of memory available
+    if len(lines) > 2 and lines[2].strip().isdigit():
+        level = {1: "normal", 2: "warn", 4: "critical"}.get(int(lines[2]))
+    if len(lines) > 3:
+        m = re.search(r"used = ([0-9.]+)([MG])", lines[3])
+        if m:
+            swap = float(m.group(1)) / (1024 if m.group(2) == "M" else 1)
+    return total, avail, level, swap
+
+
+def _memory_mac():
+    return parse_mac_memory(
+        _out(
+            [
+                "sysctl",
+                "-n",
+                "hw.memsize",
+                "kern.memorystatus_level",
+                "kern.memorystatus_vm_pressure_level",
+                "vm.swapusage",
+            ]
+        )
+    )
+
+
+def _memory_windows():
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    s = MEMORYSTATUSEX()
+    s.dwLength = ctypes.sizeof(s)
+    try:
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+            return None, None, None, None
+    except (AttributeError, OSError):
+        return None, None, None, None
+    swap = max(0, (s.ullTotalPageFile - s.ullAvailPageFile) - (s.ullTotalPhys - s.ullAvailPhys))
+    return s.ullTotalPhys / GB, s.ullAvailPhys / GB, None, swap / GB
+
+
+# ---------------------------------------------------------------- disks
+
+_SKIP_MOUNTS = ("/System/", "/private/", "/dev", "/proc", "/sys", "/run/user", "/snap/", "/boot", "/var/lib/")
+_EXTERNAL = ("/Volumes/", "/media/", "/mnt/", "/run/media/")
+
+
+def parse_df(text: str) -> list[Disk]:
+    """`df -kP` (POSIX): every real disk once. Mounted system helpers, images and pseudo file systems are left out;
+    disks under /Volumes, /media, /mnt and /run/media count as external."""
+    out: list[Disk] = []
+    seen: set[str] = set()
+    for line in text.splitlines()[1:]:
+        m = re.match(r"^(\S+(?: \S+)*?)\s+(\d+)\s+(\d+)\s+(\d+)\s+\d+%\s+(/.*)$", line)
+        if not m:
+            continue
+        dev, total, _used, avail, mount = m.groups()
+        if not dev.startswith("/dev/") or mount in seen:
+            continue
+        if mount != "/" and any(mount == s.rstrip("/") or mount.startswith(s) for s in _SKIP_MOUNTS):
+            continue
+        if "/loop" in dev or int(total) * 1024 < MIN_DISK_GB * GB:
+            continue
+        seen.add(mount)
+        external = any(mount.startswith(s) for s in _EXTERNAL)
+        label = "Main disk" if mount == "/" else (mount.rstrip("/").rsplit("/", 1)[-1] or mount)
+        out.append(
+            Disk(
+                id=disk_id(mount),
+                mount=mount,
+                label=label[:60],
+                external=external,
+                total_gb=int(total) * 1024 / GB,
+                free_gb=int(avail) * 1024 / GB,
+                device=dev,
+            )
+        )
+    return out
+
+
+def disk_id(mount: str) -> str:
+    """A stable plain id for a mount: "main" for /, else the mount's words joined by dashes ("volumes-backup")."""
+    if mount in ("/", "C:\\", "C:/"):
+        return "main"
+    s = re.sub(r"[^a-z0-9]+", "-", mount.lower()).strip("-")
+    return (s or "disk")[:48]
+
+
+def _disks_windows() -> list[Disk]:
+    out: list[Disk] = []
+    try:
+        k = ctypes.windll.kernel32
+        mask = k.GetLogicalDrives()
+    except (AttributeError, OSError):
+        return out
+    system = (os.environ.get("SystemDrive") or "C:").upper()[:2]
+    for i in range(26):
+        if not mask & (1 << i):
+            continue
+        root = f"{chr(65 + i)}:\\"
+        kind = k.GetDriveTypeW(root)
+        if kind not in (2, 3, 4):  # removable, fixed, network
+            continue
+        free, total = ctypes.c_ulonglong(), ctypes.c_ulonglong()
+        if not k.GetDiskFreeSpaceExW(root, ctypes.byref(free), ctypes.byref(total), None):
+            continue
+        if total.value < MIN_DISK_GB * GB:
+            continue
+        out.append(
+            Disk(
+                id="main" if root[:2] == system else disk_id(root),
+                mount=root,
+                label=root[:2],
+                external=kind != 3,  # removable or network; a second fixed drive (D:) is inside
+                total_gb=total.value / GB,
+                free_gb=free.value / GB,
+            )
+        )
+    return out
+
+
+def disks() -> list[Disk]:
+    if WINDOWS:
+        return _disks_windows()
+    return parse_df(_out(["df", "-kP"]))
+
+
+def disk_of(path: Path, all_disks: list[Disk]) -> Disk | None:
+    """The disk a folder is on: the longest mount that is a prefix of its real path; the main disk when none."""
+    try:
+        p = str(Path(path).resolve())
+    except OSError:
+        p = str(path)
+    best = None
+    for d in all_disks:
+        m = d.mount
+        if (p == m.rstrip("/\\") or p.startswith(m if m.endswith(("/", "\\")) else m + os.sep)) and (
+            best is None or len(m) > len(best.mount)
+        ):
+            best = d
+    return best or next((d for d in all_disks if d.id == "main"), None)
+
+
+def orch_disk(path: Path, all_disks: list[Disk]) -> Disk | None:
+    """The disk orch's workspace is on, measured directly (shutil) when no listed disk holds it."""
+    d = disk_of(path, all_disks)
+    if d is not None:
+        return d
+    try:
+        u = shutil.disk_usage(path)
+    except OSError:
+        return None
+    return Disk(
+        id="main",
+        mount=str(Path(path).anchor or "/"),
+        label="Main disk",
+        external=False,
+        total_gb=u.total / GB,
+        free_gb=u.free / GB,
+    )
+
+
+# ---------------------------------------------------------------- processes
+
+
+def parse_etime(s: str) -> float | None:
+    """ps etime `[[dd-]hh:]mm:ss` in seconds."""
+    m = re.fullmatch(r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)", s.strip())
+    if not m:
+        return None
+    d, h, mi, se = (int(x or 0) for x in m.groups())
+    return float(((d * 24 + h) * 60 + mi) * 60 + se)
+
+
+def parse_ps(text: str) -> list[Proc]:
+    """`ps -axo pid=,ppid=,uid=,rss=,pcpu=,etime=,args=`."""
+    out: list[Proc] = []
+    for line in text.splitlines():
+        parts = line.split(None, 6)
+        if len(parts) < 7 or not (parts[0].isdigit() and parts[1].isdigit()):
+            continue
+        try:
+            rss, cpu = int(parts[3]) / 1024.0, float(parts[4])
+        except ValueError:
+            continue
+        args = parts[6].strip()
+        out.append(
+            Proc(
+                pid=int(parts[0]),
+                ppid=int(parts[1]),
+                uid=int(parts[2]) if parts[2].lstrip("-").isdigit() else None,
+                rss_mb=round(rss, 1),
+                cpu=cpu,
+                age_s=parse_etime(parts[5]),
+                name=program_name(args),
+                args=args,
+            )
+        )
+    return out
+
+
+def program_name(args: str) -> str:
+    """The program's file name without folder (the first word of its command line); never its arguments."""
+    first = args.split(" ", 1)[0] if not args.startswith('"') else args[1:].split('"', 1)[0]
+    if "/Applications/" in args or ".app/Contents/" in args:  # a Mac app: its bundle name reads better
+        m = re.search(r"/([^/]+)\.app/Contents/", args)
+        if m:
+            return m.group(1)[:80]
+    return (re.split(r"[\\/]", first)[-1] or first)[:80]
+
+
+def processes() -> list[Proc]:
+    if WINDOWS:
+        try:
+            from orch.procs import _win_processes  # (pid, ppid, exe name) from the system snapshot
+        except ImportError:
+            return []
+        try:
+            return [Proc(pid, ppid, None, 0.0, 0.0, None, name[:80], name) for pid, ppid, name in _win_processes()]
+        except (OSError, ValueError, AttributeError):
+            return []
+    # -ww: Linux ps cuts args at 80 columns when piped, so a pattern late in a long line was never seen
+    exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
+    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
+
+
+# ---------------------------------------------------------------- one sample
+
+
+def cores() -> int:
+    return os.cpu_count() or 1
+
+
+def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
+    meter = meter or CpuMeter()
+    procs = processes() if with_procs else []
+    n = cores()
+    total, avail, level, swap = memory()
+    return Sample(
+        t=time.time(),
+        cores=n,
+        cpu_pct=meter.read(procs, n),
+        load=load(),
+        memory_total_gb=total,
+        memory_available_gb=avail,
+        pressure_level=level,
+        swap_used_gb=swap,
+        disks=disks(),
+        procs=procs,
+    )

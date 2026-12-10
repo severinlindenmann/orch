@@ -47,7 +47,7 @@ Run the web tests with npm run test:web; plain npm test skips them.
 | `orch lessons review <id> [--by <actor>]` | Marks the lesson as still true (`reviewed_by`/`reviewed_at`); text unchanged. `{"lesson": …}` |
 | `orch lessons rm <id>` | Deletes that one file. `{"removed": "<id>"}` |
 | `orch lessons act edit\|rm --by <actor> [--value "<text>"] --json -- <id>` | The dashboard's buttons (`addon.act`); same as `edit` / `rm`, recorded as `--by` |
-| `orch lessons view` | Dashboard page blocks (`addon-view.schema.json`), read only |
+| `orch lessons view [--page <k>]` | Dashboard page blocks (`addon-view.schema.json`), read only: one page of 50 lessons, newest first (page 1 when not given; a page past the end is the last one) |
 
 Text output of every write ends with the next step (R2.7), e.g. `Saved. Helpers read it from their next start.`
 While the lessons are over 3 KB, `add` and `edit` (text and `--json` field `next`) say: `Lessons are over 3 KB; helpers see only the newest. Merge or remove old ones with orch lessons edit / orch lessons rm.` The helper does it; nothing waits for the person.
@@ -80,6 +80,9 @@ or `>`) when its file reads, so the opened row links to it,
 **Delete** (`tone` `bad`, no confirm: a routine step) = `{"op": "addon.act", "args": {"verb": "rm", "target": "<id>"}}`.
 `empty`: title "No lessons yet", text "Your helper adds a lesson when it learns something the next helper should know.",
 `link` "Open tickets" to `app:tickets` (the one next step, R7.2).
+Pages (ORCH-3614): a view holds one page of at most 50 rows, never all lessons (1,005 lessons were 817 KB, over the
+dashboard's 256 KB view cap). With more than 50 lessons the block has `page` `{"at": k, "of": n, "from": (k-1)*50}`
+and the dashboard's Previous page / Next page ask for `orch lessons view --json --page <k>`. `count` is all lessons.
 Over the cap: `notice` "The list is too long: helpers see only the newest lessons. Shorten or delete old ones.",
 `notice_tone` `warn`. Else, when files could not be read: `notice` "2 lesson files could not be read and are left out.
 Fix or delete them in the folder .orch/addons/lessons." (singular for one), `notice_tone` `warn`.

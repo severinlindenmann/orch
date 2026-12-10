@@ -80,6 +80,11 @@
         "span": { "enum": ["half"], "description": "Optional: two consecutive `half` blocks are drawn side by side (stacked on a narrow window)." },
         "compact": { "type": "boolean", "description": "Optional: one line per row; `meta` cells in columns, `actions` shown on hover or focus." },
         "above": { "type": "boolean", "description": "Optional: the heading sits above the card instead of inside it." },
+        "page": { "type": "object", "required": ["at", "of", "from"], "additionalProperties": false, "description": "Optional (ORCH-3614): this list is page `at` of `of` pages the add-on keeps (one page per view, for lists too long to send at once); `from` rows come before it. The dashboard draws Previous page / Next page under it and asks for page k at `/api/addon/<name>?page=k`, which runs `orch <name> view --json --page k`. Only an add-on whose view command takes `--page` sets it; a page past the end answers with the last page. A consumer that knows nothing of it draws the one page.", "properties": {
+          "at": { "type": "integer", "minimum": 1 },
+          "of": { "type": "integer", "minimum": 1 },
+          "from": { "type": "integer", "minimum": 0 }
+        } },
         "fold": { "type": "integer", "minimum": 0, "maximum": 50, "description": "Optional (ORCH-3484): the list's pages are joined into one list that shows its first N rows, then 'Show all <count>' (and 'Show less'); 0 shows only the heading until opened." },
         "menu": { "type": "boolean", "description": "Optional, with `compact` (ORCH-3484): the row's first action stays visible, the rest and the `detail` facts go into a '...' menu (a sheet on a phone); a pin action (`link.pin`, `app.pin` and their unpin) is also drawn as a pin button at the row's start." },
         "sort": { "type": "boolean", "description": "Optional (ORCH-3484): a sort choice on the list (Newest first, Name, Ends soonest), by the items' `when`; shown while the list is open." },

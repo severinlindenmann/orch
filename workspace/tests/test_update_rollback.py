@@ -205,6 +205,101 @@ def test_finisher_tries_again_when_orch_held_its_files(tmp_path):
     assert not (tmp_path / "tools" / "orch-workspace.orch-backup").exists()
 
 
+# uv's first run: an orch is started while uv replaces the tool folder (the person ran a command right after
+# the install line). It keeps running and holds Scripts\; uv has removed part of orch and fails "Access is
+# denied". Later runs install the new orch.
+_UV_WITH_A_NEW_ORCH = (
+    "import os,sys,subprocess\n"
+    "flag, env, pidfile = sys.argv[1:4]\n"
+    "if not os.path.exists(flag):\n"
+    "    open(flag,'w').close(); os.remove(os.path.join(env,'orch_entry.py'))\n"
+    "    p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(300)'],stdin=subprocess.DEVNULL,"
+    "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)\n"
+    "    open(pidfile,'w').write(str(p.pid))\n"
+    "    sys.stderr.write('error: failed to remove directory `'+env+'/Scripts`: '\n"
+    "                     'Access is denied. (os error 5)')\n"
+    "    sys.exit(2)\n"
+    "open(os.path.join(env,'orch_entry.py'),'w').write('NEW = True')\n"
+)
+
+
+def _job_with_a_new_orch(tmp_path, restore_wait):
+    env = tmp_path / "tools" / "orch-workspace"
+    (env / "Scripts").mkdir(parents=True)
+    (env / "orch_entry.py").write_text("OLD = True")
+    (tmp_path / "finish.py").write_text(winfinish.FINISHER, encoding="utf-8")
+    pidfile = tmp_path / "new-orch.pid"
+    job = {
+        "uv": [sys.executable, "-c", _UV_WITH_A_NEW_ORCH, str(tmp_path / "tried"), str(env), str(pidfile)],
+        "free": [str(env)],
+        "wait": 20,
+        "grace": 0,
+        "restore_wait": restore_wait,
+        "uv_timeout": 30,
+        "registry": None,
+        "then": [],
+        "backup": {"env": str(env), "bins": []},
+        "log": str(tmp_path / "finish.log"),
+        "done": "orch updated",
+        "pending": str(tmp_path / "finish.pending"),
+        "test_held": [str(env)],
+        "test_held_by_file": str(pidfile),
+    }
+    (tmp_path / "finish.pending").write_text("1")
+    (tmp_path / "job.json").write_text(json.dumps(job))
+    return env, pidfile, job
+
+
+def _run_and_stop_the_new_orch(tmp_path, pidfile):
+    try:
+        return subprocess.run([sys.executable, "-I", str(tmp_path / "finish.py"), str(tmp_path / "job.json")])
+    finally:
+        if pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text()), 9)
+            except OSError:
+                pass
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX simulates the held folder with a pid")
+def test_an_orch_started_during_the_replace_is_stopped_and_the_new_orch_goes_in(tmp_path):
+    """ORCH-3628 (R78 walk): an orch started while the finisher replaces orch holds the folder, so uv fails
+    halfway and the old orch can not be put back while it runs. The finisher stops it, puts the old orch back,
+    tries again and ends with the new orch; no copy stays in uv's tools folder."""
+    env, pidfile, _ = _job_with_a_new_orch(tmp_path, restore_wait=30)
+    r = _run_and_stop_the_new_orch(tmp_path, pidfile)
+    log = (tmp_path / "finish.log").read_text()
+    assert r.returncode == 0, log
+    assert "still runs from orch's folder" in log and "the old orch was put back" in log
+    assert "trying again (2 of 3)" in log and log.rstrip().endswith("RESULT ok: orch updated")
+    assert (env / "orch_entry.py").read_text() == "NEW = True"
+    assert not _alive(int(pidfile.read_text()))
+    assert sorted(p.name for p in (tmp_path / "tools").iterdir()) == ["orch-workspace"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX simulates the held folder with a pid")
+def test_when_the_old_orch_can_not_be_put_back_the_next_try_installs_the_new_one(tmp_path):
+    """ORCH-3628: the put-back runs out of time while the new orch still holds the folder. The finisher keeps
+    the copy (never copies the half-replaced orch over it), stops the holder, installs the new orch and only
+    then drops the copy: orch works afterwards and no *.orch-backup folder stays."""
+    env, pidfile, _ = _job_with_a_new_orch(tmp_path, restore_wait=0)
+    r = _run_and_stop_the_new_orch(tmp_path, pidfile)
+    log = (tmp_path / "finish.log").read_text()
+    assert r.returncode == 0, log
+    assert "the old orch could NOT be put back" in log and "trying again (2 of 3)" in log
+    assert log.rstrip().endswith("RESULT ok: orch updated")
+    assert (env / "orch_entry.py").read_text() == "NEW = True"
+    assert sorted(p.name for p in (tmp_path / "tools").iterdir()) == ["orch-workspace"]
+
+
 def test_a_failed_restore_keeps_the_copy(tmp_path):
     from orch import keepold
 
