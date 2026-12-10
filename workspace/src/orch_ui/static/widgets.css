@@ -1965,6 +1965,10 @@ button.gtree-row:hover{background:var(--surface-2)}
 .run-out .term-b>.c{overflow-wrap:normal;word-break:normal}
 .run-right{display:inline-flex;align-items:center;gap:var(--s2);color:var(--text-muted)}
 .run-err{color:var(--danger)}
+.run-term.is-waiting{border-color:var(--brand);box-shadow:0 0 0 2px var(--brand-soft)}
+.run-term-live{flex:none;height:280px;min-height:0;display:flex;flex-direction:column}
+.run-term-live>.term{flex:1;min-height:0;border:0;border-radius:0}
+@media(max-width:720px){.run-term-live{height:240px}}
 .swipe-run{flex:0 0 auto;padding:0 var(--s4) var(--s3)}
 @media(max-width:720px){
  .run-fact{grid-template-columns:1fr;gap:0;align-items:start}

@@ -49,6 +49,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import UTC, datetime
@@ -68,6 +69,10 @@ LOGIN_DIRS = (*SAFE_DIRS, "~/.local/bin", "~/.npm-global/bin")
 SIGNIN_START = 5 * 60  # seconds the terminal has to start the sign-in after the click
 SIGNIN_TIMEOUT = 15 * 60  # seconds a sign-in may take before it is stopped
 SIGNIN_VIA = "terminal"
+CARDRUN_TIMEOUT = 30 * 60  # seconds a command run in the card's terminal window may take (ORCH-3600)
+CARDRUN_ENTER = 15 * 60  # seconds the window waits for the person's Enter before it closes without running
+CARDRUN_ENV = "ORCH_CARDRUN"  # the window's one-time code (never passed on to the command)
+CARDRUN_SAVE_MAX = 256 * 1024  # bytes of the command's output kept as evidence on the ticket
 OK_LABEL = "I ran it"
 # the card's other answer: orch's own words, one of these (never a helper's, which could look like "I ran it")
 NO_LABELS = ("Not now", "Leave it off for now", "Leave it as it is", "Skip it", "Do it later")
@@ -409,10 +414,13 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         if undo_words:
             spec["undo"] = undo_words
         return spec
-    if not _other_op(argv):  # shown with Copy only: the person runs it in their own terminal
-        # no helper words on it: orch did not check this command, and the card says so (UNCHECKED)
-        _line(changes, "changes"), _line(undo, "undo")  # still checked as one plain line each
+    if not _other_op(argv):  # Copy, Run once, Run in terminal: the person reads it and runs it
+        # the helper's own words (draft A, ORCH-3600: Changes and Undo lines); the card says orch did not
+        # check this command (UNCHECKED), so they are the helper's word, never orch's
         spec.update({"class": "copy", "exe": None})
+        for k, v in (("changes", _line(changes, "changes")), ("undo", _line(undo, "undo"))):
+            if v:
+                spec[k] = v
         return spec
     _line(changes, "changes"), _line(undo, "undo")  # orch writes the words for an allowed shape
     words, undo_words = other_words(argv)
@@ -627,6 +635,7 @@ def run(
     via: str = "cli",
     confirmed: bool = False,
     timeout: float = TIMEOUT,
+    terminal: bool = False,
 ) -> dict:
     """Run a run card's command for the person and answer it. Returns {ok, exit, output, answered, ...}.
     A failure (exit not 0, a timeout, a setting that did not change) saves the attempt on the ticket and
@@ -639,13 +648,16 @@ def run(
     tickets.load(root, tid)  # a plain ticket id before the lock file is named after it
     with _Lock(root, tid, qid):
         try:
-            spec = _checked(root, tid, qid, digest, by=by, person=person, via=via, confirmed=confirmed)
+            spec = _checked(root, tid, qid, digest, by=by, person=person, via=via, confirmed=confirmed,
+                            terminal=terminal)  # fmt: skip
         except Refused as e:
             _log(root, {**attempt, "refused": str(e)})
             raise
         attempt.update(digest=digest, argv=spec["argv"], cls=spec["class"])
         if spec["class"] == "login":
             return _start_signin(root, tid, qid, digest, spec, attempt)
+        if spec["class"] == "copy":  # checked above: only with terminal (ORCH-3600)
+            return _start_signin(root, tid, qid, digest, spec, attempt, kind="cardrun")
         argv = [*_orch_argv(), *spec["argv"][1:], "--by", by] if spec["class"] == "orch" else [
             spec["exe"], *spec["argv"][1:]]  # fmt: skip
         code, out, secs = _exec(argv, Path(spec["cwd"]), timeout)
@@ -681,7 +693,16 @@ def run(
 
 
 def _checked(
-    root: Path, tid: str, qid: str, digest, *, by: str, person: bool, via: str, confirmed: bool
+    root: Path,
+    tid: str,
+    qid: str,
+    digest,
+    *,
+    by: str,
+    person: bool,
+    via: str,
+    confirmed: bool,
+    terminal: bool = False,
 ) -> dict:
     """Every check before a run, read fresh under the lock. Returns the card's spec, or Refused."""
     from orch import tickets
@@ -704,8 +725,12 @@ def _checked(
         _refuse("The phone runs only orch's own commands. Run this one at your computer.")
     if spec["class"] == "login" and (why := signin_blocked(root, spec)):
         _refuse(why)
-    if spec["class"] == "copy":
+    if spec["class"] == "copy" and not terminal:
         _refuse("This command runs in your own terminal: copy it and run it there.")
+    if terminal and spec["class"] != "copy":
+        _refuse("Run in terminal is for a command orch did not check. Use Run it now.")
+    if terminal and (why := cardrun_blocked(root)):
+        _refuse(why)
     if spec["class"] == "other" and not confirmed:
         _refuse("This is not an orch command: confirm it first (it runs exactly as shown).")
     return spec
@@ -739,6 +764,8 @@ def error_words(reason: str | None, code, spec: dict | None = None) -> str | Non
         return "The sign-in did not start in the terminal. Click Run it now again."
     if reason == "check":
         return "The sign-in ended, but its login check is not green. Nothing was marked as done."
+    if reason == "cardrun-timeout":
+        return "It took longer than 30 minutes and was stopped. It may have run partly."
     if reason == "signin-timeout":
         return "The sign-in took longer than 15 minutes and was stopped. Nothing was marked as done."
     if reason == "unchanged":
@@ -810,12 +837,15 @@ def signin_blocked(root: Path | None, spec: dict) -> str | None:
 
 
 def terminal_ok(root: Path | None, q) -> bool:
-    """The card's Run it now opens the Focus terminal (a sign-in orch can check, on a computer that can)."""
+    """The card's Run it now opens the Focus terminal (a sign-in orch can check, on a computer that can), or
+    its Run in terminal opens the card's own window there (a command orch did not check, ORCH-3600)."""
     card = card_of(q)
     spec = card.get("run") if card else None
-    if not isinstance(spec, dict) or spec.get("class") != "login":
+    if not isinstance(spec, dict) or spec.get("class") not in ("login", "copy"):
         return False
     with contextlib.suppress(Exception):
+        if spec["class"] == "copy":
+            return cardrun_blocked(root) is None
         return signin_blocked(root, spec) is None
     return False
 
@@ -835,9 +865,11 @@ def login_now(t: dict, qid: str) -> dict | None:
     """The card's sign-in under way: {at, state, terminal} while the terminal starts it or it runs."""
     rows = t.get("run_attempts") if isinstance(t.get("run_attempts"), dict) else {}
     row = rows.get(qid) if isinstance(rows.get(qid), dict) else None
-    if not row or row.get("state") not in ("starting", "running"):
+    if not row or row.get("state") not in ("starting", "waiting", "running"):
         return None
-    limit = SIGNIN_START if row["state"] == "starting" else SIGNIN_TIMEOUT + 60
+    limit = {"starting": SIGNIN_START, "waiting": CARDRUN_ENTER + 60}.get(
+        row["state"], max(SIGNIN_TIMEOUT, CARDRUN_TIMEOUT) + 60
+    )
     if _age(row.get("at" if row["state"] == "starting" else "started")) > limit:
         return None
     return {"at": row.get("at"), "state": row["state"], "terminal": row.get("terminal")}
@@ -894,47 +926,60 @@ def _set_row(root: Path, tid: str, qid: str, row: dict | None, by: str, *, expec
     tickets.apply_op(root, tid, op, by=by)
 
 
-def _start_signin(root: Path, tid: str, qid: str, digest: str, spec: dict, attempt: dict) -> dict:
-    """Open the plain terminal and start `orch review signin` in a new window of it (no shell). The window
-    gets a one-time code in its environment; the ticket keeps only its hash, so only that window answers
-    the card."""
+def _start_signin(
+    root: Path, tid: str, qid: str, digest: str, spec: dict, attempt: dict, kind: str = "login"
+) -> dict:
+    """Open the plain terminal and start `orch review signin` (a sign-in) or `orch review termrun` (a command
+    orch did not check, kind "cardrun", ORCH-3600) in a new window of it (no shell). The window gets a
+    one-time code in its environment; the ticket keeps only its hash, so only that window answers the card."""
     from orch import runs_live, sessions, tickets
 
     by = attempt["by"]
-    if login_now(tickets.load(root, tid), qid):  # under the card's lock: one sign-in per card at a time
-        _refuse("The sign-in runs in the terminal already. Finish it there.")
-    check = login_check(root, spec["argv"])
-    exe = _login_exe(root, spec["argv"][0])
+    cardrun = kind == "cardrun"
+    if login_now(tickets.load(root, tid), qid):  # under the card's lock: one window per card at a time
+        _refuse("It runs in the terminal already. Finish it there." if cardrun
+                else "The sign-in runs in the terminal already. Finish it there.")  # fmt: skip
+    if cardrun:
+        check, exe = None, cardrun_exe(spec)
+    else:
+        check, exe = login_check(root, spec["argv"]), _login_exe(root, spec["argv"][0])
     term = sessions.new(root, "terminal", by)
     if not term.get("shell"):
         _refuse("The plain terminal could not start. Copy the command and run it in your own terminal.")
     nonce = secrets.token_urlsafe(24)
     # the proof of the click lives in the guarded orch home (never the ticket file a helper may write);
     # the ticket only says what the card shows
-    claim = {"ticket": tid, "question": qid, "by": by, "digest": digest, "exe": exe, "check": check["name"]}
+    claim = {"ticket": tid, "question": qid, "by": by, "digest": digest, "exe": exe,
+             "check": check["name"] if check else None, "kind": kind}  # fmt: skip
     _put_claim(root, nonce, {**claim, "terminal": term["id"], "at": attempt["at"]})
     row = {"at": attempt["at"], "by": by, "ok": None, "state": "starting",
            "terminal": term["id"]}  # fmt: skip
     _set_row(root, tid, qid, row, by)
-    env = ["-e", f"ORCH_SIGNIN={nonce}", "-e", f"ORCH_ROOT={root}"]
+    env = ["-e", f"{CARDRUN_ENV if cardrun else 'ORCH_SIGNIN'}={nonce}", "-e", f"ORCH_ROOT={root}"]
     for k in ("ORCH_HOME", "ORCH_HOME_STRICT"):  # the same orch home as this orch
         if os.environ.get(k):
             env += ["-e", f"{k}={os.environ[k]}"]
+    window = sessions.CARDRUN_WINDOW if cardrun else sessions.SIGNIN_WINDOW
     r = runs_live.tmux(
-        root, "new-window", "-t", f"={term['id']}:", "-n", sessions.SIGNIN_WINDOW, "-c", spec["cwd"], *env,
+        root, "new-window", "-t", f"={term['id']}:", "-n", window, "-c", spec["cwd"], *env,
         "--",
-        *_orch_argv(), "review", "signin", tid, qid,
+        *_orch_argv(), "review", "termrun" if cardrun else "signin", tid, qid,
     )  # fmt: skip
+    what = "the command" if cardrun else "the sign-in"
     if r.returncode != 0:
         _take_claim(root, nonce)
         with contextlib.suppress(Refused, OSError, ValueError):
             _set_row(root, tid, qid, None, by)
-        _log(root, {**attempt, "refused": "the terminal did not start the sign-in"})
-        _refuse("The terminal could not start the sign-in. Copy the command and run it in your own terminal.")
-    _log(root, {**attempt, "terminal": term["id"], "check": check["name"], "started": True})
+        _log(root, {**attempt, "refused": f"the terminal did not start {what}"})
+        _refuse(f"The terminal could not start {what}. Copy the command and run it in your own terminal.")
+    _log(root, {**attempt, "terminal": term["id"], "check": claim["check"], "started": True})
     with contextlib.suppress(Refused, OSError):
-        tickets.note_history(root, tid, by, f"Started the card's sign-in in the terminal: {spec['command']}",
-                             attempt.get("via"))  # fmt: skip
+        line = (
+            "Opened the card's command in the terminal"
+            if cardrun
+            else "Started the card's sign-in in the terminal"
+        )
+        tickets.note_history(root, tid, by, f"{line}: {spec['command']}", attempt.get("via"))
     return {
         "ok": True,
         "exit": None,
@@ -1011,7 +1056,12 @@ def signin(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, wait
     tickets.load(root, tid)  # a plain ticket id
     # the code works once, only for the click that made it (this card), and only soon after it
     taken = _take_claim(root, nonce)
-    if not taken or taken.get("ticket") != tid or taken.get("question") != qid:
+    if (
+        not taken
+        or taken.get("ticket") != tid
+        or taken.get("question") != qid
+        or taken.get("kind", "login") != "login"
+    ):
         _refuse(PERSON_REFUSAL)
     by = str(taken.get("by") or "")
     if not history.is_person_line(by):  # the claim orch wrote at the click: who clicked
@@ -1099,6 +1149,352 @@ def signin(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, wait
             runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
                                               "decision": q.get("decision")}, by)  # fmt: skip
         say("\norch: " + words + " The card is answered.")
+    if wait is not None:
+        wait()
+    return rc
+
+
+# ------------------------------------------------------------------ the card's terminal (ORCH-3600)
+# Owner picked draft A (ORCH-3255 / ORCH-3455, 9 Dec): a card with a command orch did not check shows a
+# terminal on the page with the command typed, in the workspace folder. The person's click (the one-time
+# person grant and the card's digest, as Run it now) opens a window of the plain terminal that runs `orch
+# review termrun` (no shell): it shows the command and waits for the person's Enter there, then runs
+# exactly the card's argument list on this terminal (a real terminal, so a password prompt works). Exit 0
+# answers the card "I ran it" with the last lines and keeps what it printed (secret-looking lines hidden,
+# never what the person typed) as a file on the ticket; anything else leaves the card open with the output.
+# The phone, a helper, a script or the Reviewer never start it.
+
+_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+
+
+def cardrun_blocked(root: Path | None) -> str | None:
+    """Why a card's command cannot open in the page's terminal here (one plain line), None when it can."""
+    if root is None:
+        return "No workspace."
+    if os.name == "nt":
+        return (
+            "On Windows a card cannot run a command in the terminal yet: copy it and run it in your terminal."
+        )
+    if not _tmux_here():
+        return "No terminal on this page, because tmux is not installed: copy it and run it in your terminal."
+    return None
+
+
+def cardrun_exe(spec: dict) -> str:
+    """The program the card's command starts, by absolute path: a path is taken in the card's folder, a name
+    is looked up in the system and tool folders (never the PATH a helper may have changed). Bound at the
+    click and checked again in the window."""
+    from orch import runonce
+
+    prog = str(spec["argv"][0])
+    if "/" in prog:
+        cand = Path(os.path.expanduser(prog))
+        if not cand.is_absolute():
+            cand = Path(spec["cwd"]) / cand
+        found = str(cand) if cand.is_file() and os.access(cand, os.X_OK) else None
+    else:
+        found = shutil.which(prog, path=os.pathsep.join(runonce._path_dirs()))  # noqa: SLF001
+    if not found:
+        _refuse(f"{prog} was not found on this computer. Copy the command and run it in your own terminal.")
+    return os.path.realpath(found)
+
+
+def plain_output(text: str) -> str:
+    """What a terminal program printed, as plain text: colours and terminal codes out, a line redrawn with a
+    carriage return kept as it ended."""
+    text = _ANSI.sub("", text).replace("\r\n", "\n")
+    text = "\n".join(line.rsplit("\r", 1)[-1] for line in text.split("\n"))
+    return "".join(c for c in text if c in "\n\t" or c >= " ")
+
+
+def _cardrun_env(root: Path) -> dict:
+    """The command's environment: orch's small fixed one with the tool folders on PATH, a real terminal."""
+    from orch import runonce
+
+    env = runonce.job_env(root)
+    env.pop("NO_COLOR", None)
+    env["TERM"] = os.environ.get("TERM") if os.environ.get("TERM", "dumb") != "dumb" else "xterm-256color"
+    return env
+
+
+def _pty_run(argv: list[str], cwd: str, env: dict, timeout: float) -> tuple[int | None, bytes]:
+    """Run argv on a new pseudo terminal joined to this one: what it prints shows here and is kept (at most
+    CARDRUN_SAVE_MAX bytes, the rest still read), the keys typed here go to it (never kept). It gets its own
+    session; at the timeout its process group is stopped. Returns (exit code, or a negative signal number,
+    or None on a timeout; the bytes it printed)."""
+    import fcntl
+    import pty
+    import select
+    import struct
+    import termios
+    import tty
+
+    pid, fd = pty.fork()
+    if pid == 0:  # the child: its own session on the new terminal
+        try:
+            os.chdir(cwd)
+            os.execve(argv[0], argv, env)
+        finally:
+            os._exit(127)
+    buf = bytearray()
+    tty_in = os.isatty(0)
+    old = termios.tcgetattr(0) if tty_in else None
+
+    def fit(
+        *_,
+    ):  # this window's size to the command's terminal, now and after every change (the page sizes it)
+        with contextlib.suppress(OSError):
+            if tty_in:
+                fcntl.ioctl(
+                    fd,
+                    termios.TIOCSWINSZ,
+                    fcntl.ioctl(0, termios.TIOCGWINSZ, struct.pack("HHHH", 0, 0, 0, 0)),
+                )
+
+    fit()
+    winch = signal.signal(signal.SIGWINCH, fit) if hasattr(signal, "SIGWINCH") else None
+    end = time.monotonic() + timeout
+    code: int | None = None
+    reaped = False
+
+    def stop() -> None:  # posix-only: _pty_run runs only where cardrun_blocked let it (no Windows)
+        nonlocal reaped
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGTERM)
+        for _ in range(20):
+            with contextlib.suppress(ChildProcessError):
+                if os.waitpid(pid, os.WNOHANG)[0]:
+                    reaped = True
+                    return
+            time.sleep(0.1)
+        with contextlib.suppress(OSError):
+            os.killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(pid, 0)
+        reaped = True
+
+    open_out = True
+    typed = bytearray()  # keys sent and not yet seen echoed: never kept in the saved output
+    try:
+        if tty_in:
+            tty.setraw(0)  # every key (Ctrl+C too) goes to the command's terminal
+        while True:
+            if time.monotonic() > end:
+                stop()
+                return None, bytes(buf)
+            if not open_out:  # its terminal closed: wait for its end, still within the time it has
+                with contextlib.suppress(ChildProcessError):
+                    done, status = os.waitpid(pid, os.WNOHANG)
+                    if done:
+                        reaped = True
+                        code = os.waitstatus_to_exitcode(status)
+                        break
+                time.sleep(0.1)
+                continue
+            try:
+                ready, _, _ = select.select([fd, 0] if tty_in else [fd], [], [], 0.2)
+            except InterruptedError:  # a size change
+                continue
+            if fd in ready:
+                try:
+                    data = os.read(fd, 8192)
+                except OSError:
+                    data = b""
+                if not data:
+                    open_out = False
+                    continue
+                os.write(1, data)
+                keep = _unecho(data, typed)
+                if len(buf) < CARDRUN_SAVE_MAX:
+                    buf.extend(keep[: CARDRUN_SAVE_MAX - len(buf)])
+            if 0 in ready:
+                with contextlib.suppress(OSError):
+                    data = os.read(0, 1024)
+                    if data:
+                        os.write(fd, data)
+                        typed.extend(data.replace(b"\r", b"\r\n"))  # what the terminal echoes back
+                        del typed[:-4096]
+    finally:
+        if not reaped:  # left early (an error, this runner stopped): the command does not run on alone
+            stop()
+        if winch is not None:
+            signal.signal(signal.SIGWINCH, winch)
+        if old is not None:
+            termios.tcsetattr(0, termios.TCSAFLUSH, old)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+    return code, bytes(buf)
+
+
+def _unecho(data: bytes, typed: bytearray) -> bytes:
+    """The output without the echo of what the person typed: when the output goes on with exactly the keys
+    sent (the terminal echoes them), that part is left out of what is kept; the screen still shows it. Output
+    that is not the echo (echo off, a password prompt) forgets the keys, so nothing else is cut."""
+    n = 0
+    while n < min(len(data), len(typed)) and data[n] == typed[n]:
+        n += 1
+    if n:
+        del typed[:n]
+        return data[n:]
+    typed.clear()
+    return data
+
+
+def _enter(ask) -> bool:
+    """Show the command and wait for the person's Enter on this terminal. True: run it."""
+    import termios
+
+    with contextlib.suppress(OSError, termios.error):
+        if os.isatty(0):
+            termios.tcflush(0, termios.TCIFLUSH)  # keys typed before the prompt never start it
+    try:
+        line = ask()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return line is not None and line.strip() == ""
+
+
+def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask=None, wait=None,
+            timeout: float = CARDRUN_TIMEOUT, run_argv=None) -> int:  # fmt: skip
+    """`orch review termrun` in the window the card's Run in terminal opened (ORCH-3600): check the click's
+    claim and the card again, show the command, wait for Enter, run it here and answer the card "I ran it" for
+    the person who clicked when it ended with exit 0. Returns the exit code for the window (0 = answered)."""
+    from orch import runs_live, tickets
+
+    opened = datetime.now(UTC).isoformat(timespec="seconds")
+    if not nonce:
+        _refuse(PERSON_REFUSAL)
+    tickets.load(root, tid)  # a plain ticket id
+    taken = _take_claim(root, nonce)
+    if (
+        not taken
+        or taken.get("ticket") != tid
+        or taken.get("question") != qid
+        or taken.get("kind") != "cardrun"
+    ):
+        _refuse(PERSON_REFUSAL)
+    by = str(taken.get("by") or "")
+    if not history.is_person_line(by):
+        _refuse(PERSON_REFUSAL)
+    base = {"at": taken.get("at"), "by": by, "ok": None, "terminal": taken.get("terminal"), "started": opened}
+    attempt = {"at": opened, "by": by, "via": SIGNIN_VIA, "ticket": tid, "question": qid, "cls": "copy"}
+
+    def card() -> dict:
+        q = next((x for x in tickets.load(root, tid).get("questions") or [] if x.get("id") == qid), None)
+        if q is None or q.get("answer") is not None or card_of(q) is None:
+            _refuse(f"{qid} is answered already or has no command.")
+        if tickets.question_digest(q) != taken.get("digest"):
+            _refuse(CHANGED)
+        spec = check_spec(root, card_of(q).get("run"))
+        if spec["class"] != "copy":
+            _refuse("That card's command is not one to run in the terminal.")
+        if cardrun_exe(spec) != taken.get("exe"):
+            _refuse("The program changed since you clicked. Click Run in terminal again.")
+        return spec
+
+    def end(reason: str | None, code, secs: float, tail: str) -> int:
+        ok = reason is None
+        done = {**base, "ok": ok, "exit": code, "secs": round(secs, 1), "output": tail, "reason": reason,
+                "state": None}  # fmt: skip
+        with contextlib.suppress(Refused, OSError, ValueError):
+            _set_row(root, tid, qid, done, by)
+        _log(root, {**attempt, "exit": code, "secs": round(secs, 1), "ok": ok, "reason": reason})
+        return 0 if ok else 1
+
+    try:
+        spec = card()
+    except Refused as e:
+        say(f"orch: {e}")
+        end("refused", None, 0.0, str(e))
+        raise
+    _set_row(root, tid, qid, {**base, "state": "waiting"}, by)
+    head = f"orch: {spec['cwd']}\norch: press Enter to run it, or Ctrl+C to leave it.\n"
+    if ask is None:
+
+        def ask():
+            import select
+
+            def show(
+                *_,
+            ):  # again after every size change: the page sizes this window to the card (a phone too)
+                clear = "\x1b[H\x1b[2J\x1b[3J"  # the screen and what scrolled off: one copy of the lines
+                sys.stdout.write(clear + head.replace("\n", "\r\n") + f"\r\n$ {spec['command']} ")
+                sys.stdout.flush()
+
+            prev = signal.signal(signal.SIGWINCH, show) if hasattr(signal, "SIGWINCH") else None
+            try:
+                show()
+                end = time.monotonic() + CARDRUN_ENTER
+                while True:  # select wakes on a size change too (EINTR); then it waits on
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        raise EOFError  # nobody pressed Enter: the window closes, nothing ran
+                    with contextlib.suppress(InterruptedError):
+                        if select.select([sys.stdin], [], [], left)[0]:
+                            return sys.stdin.readline() or None
+            finally:
+                if prev is not None:
+                    signal.signal(signal.SIGWINCH, prev)
+    else:
+        say(head)
+    if not _enter(ask):
+        with contextlib.suppress(Refused, OSError, ValueError):
+            _set_row(root, tid, qid, None, by)  # nothing ran: the card is as it was
+        _log(root, {**attempt, "reason": "left", "ok": None})
+        say("\norch: not run. The card stays open.")
+        return 1
+    try:
+        spec = card()  # the card again right before it runs (it may have changed or been answered meanwhile)
+    except Refused as e:
+        say(f"orch: {e}")
+        return end("refused", None, 0.0, str(e))
+    exe = taken["exe"]
+    base["started"] = datetime.now(UTC).isoformat(timespec="seconds")  # its time counts from here on
+    _set_row(root, tid, qid, {**base, "state": "running"}, by)
+    with contextlib.suppress(Refused, OSError):
+        tickets.note_history(root, tid, by, f"Started the card's command in the terminal: {spec['command']}",
+                             SIGNIN_VIA)  # fmt: skip
+    t0 = time.monotonic()
+    try:
+        code, raw = (run_argv or _pty_run)([exe, *spec["argv"][1:]], spec["cwd"], _cardrun_env(root), timeout)
+    except OSError as e:
+        say(f"\norch: it did not start: {e.strerror or e}")
+        return end("exit", None, time.monotonic() - t0, "")
+    secs = time.monotonic() - t0
+    text = masked(root, plain_output(raw.decode("utf-8", "replace")))
+    tail = _tail(text)
+    if code is None:
+        say("\norch: " + error_words("cardrun-timeout", None))
+        rc = end("cardrun-timeout", None, secs, tail)
+    elif code != 0:
+        say("\norch: " + error_words("exit", code))
+        rc = end("exit", code, secs, tail)
+    else:
+        saved = None
+        with contextlib.suppress(Refused, OSError, ValueError):
+            head = f"$ {spec['command']}\n# in {spec['cwd']}, exit 0, {round(secs, 1)} s, run by {by}\n\n"
+            saved = tickets.attach(root, tid, f"card-run-{qid}.txt", (head + text).encode("utf-8"), by).get(
+                "name"
+            )
+        d = {
+            "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
+            "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
+            "ran": {"at": opened, "exit": 0, "secs": round(secs, 1), "output": tail,
+                    "digest": taken.get("digest"), **({"file": saved} if saved else {})},
+        }  # fmt: skip
+        try:
+            tickets.answer(root, tid, qid, OK_LABEL, by, SIGNIN_VIA,
+                           expected_question_digest=taken.get("digest"), decision=d, person=True,
+                           ran=True)  # fmt: skip
+        except Refused as e:
+            say(f"\norch: it ran, but the card could not be answered: {e}")
+            return end("refused", 0, secs, tail)
+        rc = end(None, 0, secs, tail)
+        with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
+            q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
+            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
+                                              "decision": q.get("decision")}, by)  # fmt: skip
+        say("\norch: it ended well. The card is answered; what it printed is saved on the ticket.")
     if wait is not None:
         wait()
     return rc

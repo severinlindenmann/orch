@@ -258,3 +258,7 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   more; its one Later opens times only: Later today (back of the list, as the up key does), Tomorrow, Next Monday, In a
   week (the ticket is parked until then and the card leaves Review). Other cards keep the plain Later. Plain choices list
   the suggested one first, as Home and the ticket page do.
+- 10 Dec (ORCH-3600, owner picked draft A on ORCH-3255): card r1c is a command orch did not check, run in a terminal on
+  the card: the command with Copy, "Runs in", the helper's Changes and Undo lines, the terminal box ("Terminal on this
+  page", "Waiting for your Enter"), Run in terminal and the decline button (orch's own word: Not now). After exit 0 the
+  card says "I ran it · You ran it at 09:41 · what it printed is saved as evidence on DT-72 (never the password)".

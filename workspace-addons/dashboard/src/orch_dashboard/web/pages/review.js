@@ -315,6 +315,39 @@ async function runCardTypeIn(cmd) {
   if (typeof liveLayerPhone === 'function' && liveLayerPhone()) window.LiveLayer?.place?.('full');
   return {ok:true, terminal:r.id};
 }
+// Run in terminal on a card with a command orch did not check (ORCH-3600, owner picked draft A on ORCH-3255): the
+// person's click (op card.term) has the core open the card's own window in the plain terminal, the command waiting for
+// Enter there; the card mounts that terminal inside itself (LiveTerm.mount, the same one stream per session) and asks
+// for typing in it. Typing into the plain terminal is the owner's setting: this click turns it on first, as Run in
+// terminal did before (ORCH-3197); a person who may not gets the server's one sentence. Only where the page has the
+// live view and the core says this computer can (run_terminal).
+const runCardTermOk = q => !snapshot && q?.run_terminal === true && q?.card?.run?.class === 'copy' && !!window.LiveTerm?.mount;
+async function runCardTermRun({ticket, key, digest}) {
+  if (state?.settings?.terminal_typing_on !== true) {
+    const t = await act('terminal-typing.set', {on:true}, {quiet:true});
+    if (!t.ok) return {ok:false, error:String(t.text || 'Typing did not turn on.').slice(0, 300)};
+    if (state?.settings) state.settings.terminal_typing_on = true;
+  }
+  const r = await act('card.term', {ticket, key, digest}, {quiet:true});
+  if (!r.ok) return {ok:false, error:String(r.text || 'The terminal did not open. Copy the command instead.').slice(0, 300)};
+  const res = r.state?.run_result || {};
+  if (!res.ok || !res.terminal) return {ok:false, error:String(res.error || 'The terminal did not open. Copy the command instead.').slice(0, 300)};
+  try { await window.LiveSessions?.refresh?.(); } catch (e) { /* the card mounts it anyway */ }
+  runCardWantTyping = true;
+  return {ok:true, terminal:res.terminal};
+}
+// The live terminal inside the card; typing in it at once after the person's own click (runCardWantTyping). The page's
+// redraw leaves a mounted host alone (mounts, app.js): it keeps the terminal while the card around it is redrawn.
+function runCardMount(host, id) {
+  if (!window.LiveTerm?.mount) return false;
+  const ok = window.LiveTerm.mount(host, id, 'the terminal', true);
+  if (ok && typeof mounts === 'object') {
+    for (const [h, m] of mounts) if (m?.runTerm && !h.isConnected) mounts.delete(h);
+    mounts.set(host, {runTerm:true, update() {}, destroy() {}});
+  }
+  if (ok) runCardWantTypingIn(id);
+  return ok;
+}
 // The plain terminal's session id (a sign-in card's terminal), from the page's sessions.
 const runCardTermId = q => (q?.run_login?.terminal) || array(state?.sessions).find(x => x?.kind === 'terminal')?.id || '';
 // "Turn on typing to sign in here" on a sign-in card (ORCH-865): the person's own click turns on typing in the plain
@@ -375,6 +408,9 @@ function runCardNode(ticketId, q, o = {}) {
     } : undefined,
     typed: runCardTypeInOk() ? runCardTypedAt(typedKey) : undefined,
     run: ({confirmed}) => runCardClick({ticket:ticketId, key, digest:q.digest, confirmed}),
+    termRun: runCardTermOk(q) ? () => runCardTermRun({ticket:ticketId, key, digest:q.digest}) : undefined,
+    mount: runCardTermOk(q) ? runCardMount : undefined,
+    ticket: (typeof ticketOf === 'function' && ticketOf(ticketId)?.key) || undefined,
     once: snapshot ? undefined : async () => {
       const r = await act('card.once', {ticket:ticketId, key, digest:q.digest, confirmed:true}, {quiet:true});
       if (!r.ok) return {ok:false, error:String(r.text || 'It did not start. Try again.').slice(0, 300)};
@@ -433,6 +469,13 @@ function reviewApi() {
       return runCardClick({ticket:m[1], key:m[2], digest, confirmed});
     },
     showTerminal: id => runCardTerminal(id),
+    // Run in terminal (ORCH-3600): the card's own window, the command waiting for Enter; the card mounts the terminal
+    termRun: snapshot ? undefined : async ({id, digest}) => {
+      const m = REVIEW_ID.exec(String(id || ''));
+      if (!m || !m[1]) return {ok:false, error:'That card is not here any more.'};
+      return runCardTermRun({ticket:m[1], key:m[2], digest});
+    },
+    mountTerminal: snapshot ? undefined : (host, id) => runCardMount(host, id),
     typeIn: runCardTypeInOk() ? cmd => runCardTypeIn(cmd) : undefined,
     typing: row => runCardTyping(row, {node:null}),
     hold: (it, verdict) => { reviewHold(it); acceptHold(it, verdict); },
