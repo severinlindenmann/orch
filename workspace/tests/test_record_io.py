@@ -5,6 +5,7 @@ here without changing or importing that consumer.
 """
 
 import ast
+import contextlib
 import errno
 import json
 import os
@@ -175,6 +176,8 @@ SAFE_ATTRIBUTE_CALLS = {
     "result['delete_detail'].append",
     "result['delete_run'].append",
     "result['fold_first'].append",
+    "out['busy'].append",
+    "out['failed'].append",
     "runs.append",
     "self._append",
     "self._commit",
@@ -192,6 +195,7 @@ SAFE_ATTRIBUTE_CALLS = {
     "stored.get",
     "super().__init__",
     "time.time_ns",
+    "time.monotonic",  # ORCH-3657: drain_spooled's budget
     "unreadable.append",
     "uuid.uuid4",
     "_BODY_VALIDATOR.is_valid",
@@ -268,6 +272,7 @@ ERROR_BOUNDARIES = {
     "run_lines",
     "_pending_count",
     "apply_retention",
+    "drain_spooled",  # ORCH-3657: one run's problem is reported (_report) and the next run goes on
     "read_detail",
     "_commit",
     "_drain",
@@ -1312,6 +1317,82 @@ def test_retention_skips_pending_run_and_other_runs_proceed(store):
     assert folds == ["r_other1"]
     assert runfile(ws).exists()
     assert list((record.record_dir(ws) / "pending" / RUN).iterdir())
+
+
+def test_ended_run_with_a_leftover_pending_folder_is_written_by_the_next_read(store):
+    """ORCH-3657: a run ended with lines still in pending/<run>/ (its lock was busy for its last writes, and
+    nothing of the run writes again). The next read (drain_spooled) commits them: the run is no longer
+    'pending', retention can fold it, and the spool is empty."""
+    ws, writer = store
+    writer.append(event(kind="run.state", via="core", used=None, data={"state": "done"}))
+    writer._spool(event(id="late-1"), None, False)
+    writer._spool(event(id="late-2"), None, False)
+    assert record.read_run(ws, RUN).reason == "pending"
+    result = record.drain_spooled(ws, writer.drain)
+    assert result == {"written": 2, "busy": [], "failed": []}
+    read = record.read_run(ws, RUN)
+    assert (read.status, read.reason, read.pending) == ("ok", None, 0)
+    assert {"late-1", "late-2"} <= {e.get("id") for e in read.value}
+    assert record.drain_spooled(ws, writer.drain)["written"] == 0  # nothing twice
+    folds = []
+    record.apply_retention(ws, "2030-01-01T00:00:00Z", 1, 1, lambda r, es: folds.append(r))
+    assert folds == [RUN]
+
+
+def test_drain_spooled_takes_over_a_lock_file_a_killed_writer_left(store):
+    """ORCH-3657 (seen in ORCH Development): the run's writer was killed and left runs/<run>.lock behind,
+    with lines still spooled. The lock file is stale (no holder, old), so the next read takes it over and
+    writes the lines; a zero wait never did."""
+    ws, writer = store
+    writer.append(event(kind="run.state", via="core", used=None, data={"state": "done"}))
+    writer._spool(event(id="late"), None, False)
+    lock = record.record_dir(ws) / "runs" / f"{RUN}.lock"
+    lock.touch()
+    old = time.time() - 3600
+    os.utime(lock, (old, old))
+    assert record.drain_spooled(ws, writer.drain) == {"written": 1, "busy": [], "failed": []}
+    assert record.read_run(ws, RUN).reason is None
+
+
+def test_drain_spooled_leaves_a_run_that_still_writes(store):
+    """ORCH-3657: a run whose lock is held right now still writes: its own writer commits its lines."""
+    ws, writer = store
+    writer.append(event(id="first"))
+    writer._spool(event(id="waiting"), None, False)
+    with record._lock(ws, RUN):
+        result = record.drain_spooled(ws, writer.drain)
+    assert result == {"written": 0, "busy": [RUN], "failed": []}
+    assert record.read_run(ws, RUN).reason == "pending"
+
+
+def test_drain_spooled_never_makes_a_run_from_a_planted_folder(store):
+    """ORCH-3657 review: a spool folder of a run that has no run file is left (stays 'pending'), so a planted
+    folder can never create a run."""
+    ws, writer = store
+    writer._spool(event(run="r_planted1", id="x"), None, False)
+    assert record.drain_spooled(ws, writer.drain)["written"] == 0
+    assert not (record.record_dir(ws) / "runs" / "r_planted1.jsonl").exists()
+
+
+def test_drain_spooled_waits_no_longer_than_its_budget(store):
+    """ORCH-3657 review: many runs behind held locks cost one budget, not a wait each."""
+    ws, writer = store
+    runs = [f"r_busy{n:04d}" for n in range(6)]
+    for run in runs:
+        writer.append(event(run=run, id="first"))
+        writer._spool(event(run=run, id="late"), None, False)
+    with contextlib.ExitStack() as held:
+        for run in runs:
+            held.enter_context(record._lock(ws, run))
+        start = time.monotonic()
+        result = record.drain_spooled(ws, writer.drain, lock_wait=0.25, budget=0.3)
+        took = time.monotonic() - start
+    assert result["busy"] == runs and took < 1.0
+
+
+def test_drain_spooled_with_no_spool_folder(store):
+    ws, writer = store
+    assert record.drain_spooled(ws, writer.drain) == {"written": 0, "busy": [], "failed": []}
 
 
 def test_retention_preflights_pending_folder(store):

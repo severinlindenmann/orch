@@ -247,12 +247,24 @@ def prepare(counts):
     counts = validated(counts)
     if counts is None:
         return {"error": ERROR, "complete": False}
-    if not counts["complete"] or counts["unavailable"]:
+    partial = not counts["complete"] or bool(counts["unavailable"])
+    if partial and not only_pending(counts):
         return {"error": PARTIAL, "complete": False}
     inventory = _inventory(counts)
     entries = _entries(counts, inventory)
     rows = {key: _row(item, inventory.get(key, {}), counts["generated_at"]) for key, item in entries.items()}
-    return {"counts": counts, "inventory": inventory, "entries": entries, "rows": rows}
+    return {
+        "counts": counts, "inventory": inventory, "entries": entries, "rows": rows,
+        "partial": PARTIAL if partial else None,
+    }  # fmt: skip
+
+
+def only_pending(counts):
+    """ORCH-3657: every problem is lines a run still has to write (it writes them itself; orch writes those of a
+    run that ended at the next read). The lines that were read are genuine, so the numbers show, with the
+    'may be low' line; anything else that could not be read still shows nothing (fail closed)."""
+    problems = counts["unavailable"]
+    return bool(problems) and all(p["status"] == "ok" and p["reason"] == "pending" for p in problems)
 
 
 def lost_view(counts):
@@ -337,7 +349,8 @@ def build_overview(counts) -> dict:
         "days": days_view(counts),
         "started": _started(counts),
         "tickets": counts["tickets"],
-        "complete": True,
+        "complete": ready["partial"] is None,
+        "partial": ready["partial"],
         "since": counts["since"],
         "sharing": {"on": sharing, "chip": "Sharing counts with your admin" if sharing else None},
         "needs": cards,

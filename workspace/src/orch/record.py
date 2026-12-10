@@ -2015,6 +2015,46 @@ class RecordWriter:
                 _report(self.workspace, error, "folder", run, "writer")
 
 
+def drain_spooled(workspace, drain, *, lock_wait=0.25, budget=2.0) -> dict:
+    """ORCH-3657: commit the spooled lines (pending/<run>/) of every run whose lock is free now. A line is
+    spooled when its run's lock was busy and is written only by the next write of the same run, so the last
+    lines of a run that has ended waited for good and every reader counted the run as 'pending'. A reader or
+    a sweep calls this first, with a writer's drain (RecordWriter.drain). A run whose lock is held (it still
+    writes) is left to its own writer and named in `busy`. Entries that are not valid are refused with an
+    alert (the writer's drain), so `written` counts every entry that left the spool: committed or refused.
+    Never raises for one run's problem. `lock_wait` is short but not 0: a lock file a killed writer left
+    behind (the usual way a run's last lines stay spooled) is taken over in the same wait, once found stale.
+    `budget`: seconds all waits of one call may take together (planted folders behind held locks must not
+    stall a read); a run past it is tried without waiting. Only runs that have a run file are drained: a
+    spool folder of a run that never wrote a line stays 'pending' (planted folders never make a run).
+    """
+    out = dict(written=0, busy=[], failed=[])
+    try:
+        names = _entries(workspace, ("pending",))
+        written = set(_entries(workspace, ("runs",)))
+    except (RecordTampered, RecordUnavailable) as error:
+        if not (isinstance(error, RecordUnavailable) and error.reason == "missing"):
+            _report(workspace, error, "folder", None, "writer")
+        return out
+    deadline = time.monotonic() + budget
+    for run in sorted(n for n in names if re.fullmatch(_RUN, n)):
+        try:
+            before = _pending_count(workspace, run)
+            if not before or run + ".jsonl" not in written:
+                continue
+            wait = min(lock_wait, max(0.0, deadline - time.monotonic()))
+            with _lock(workspace, run, wait) as check_lock:
+                check_lock()
+                drain(run, check_lock=check_lock)
+                out["written"] += before - _pending_count(workspace, run)
+        except RecordBusy:
+            out["busy"].append(run)
+        except (RecordTampered, RecordUnavailable) as error:
+            _report(workspace, error, "folder", run, "writer")
+            out["failed"].append(run)
+    return out
+
+
 def _spool_parts(pending, run):
     """(event, detail payload bytes or None, default_id) of a spool entry, or RecordInvalid."""
     event = pending["event"]
