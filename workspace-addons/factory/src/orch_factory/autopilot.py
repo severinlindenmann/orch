@@ -49,7 +49,7 @@ def grants(store, tickets, journal=None):
     return result
 
 
-def day_status(root, store, tickets, journal=None):
+def day_status(root, store, tickets, journal=None, minutes=None):
     """The per-day autopilot limit as a WARNING only (owner 15 Nov): {limit, used, reached} in minutes of measured
     active work today over the running orders, or None when no live grant sets active_min_per_day or the time can't
     be read. Nothing is ever blocked by this."""
@@ -67,7 +67,8 @@ def day_status(root, store, tickets, journal=None):
         if ext.get("role") == "order" and ext.get("stage") not in ("shipped", "cancelled"):
             ids += [t["id"], *[c for c in ext.get("crew", []) if isinstance(c, str)]]
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-    used = measure.active_minutes(root, ids, since=midnight)
+    # minutes(ids, since): the page's kept measure (pageapi._day_limit); by default measured now
+    used = minutes(ids, midnight) if minutes else measure.active_minutes(root, ids, since=midnight)
     if used is None:
         return None
     limit = min(limits)

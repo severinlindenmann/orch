@@ -1390,6 +1390,33 @@ def test_budget_health_is_measured_when_the_page_reads_it(ws, run, srv):
     assert code == 200 and by[order]["budget"]["used"] == 12
 
 
+def test_an_old_measurement_is_shown_while_it_is_measured_again(ws, run, srv, monkeypatch):
+    """ORCH-3584: a home read measured every started order again after MEASURE_TTL (about a second on a big record)
+    and the page waited for it; now the last measured time is shown and one thread measures again."""
+    from orch_factory import flow
+
+    order, _ = started(ws, run)
+    old = (time.monotonic() - pageapi.MEASURE_TTL - 1, 7)
+    monkeypatch.setattr(pageapi, "_measured", {(str(w), order): old for w in (ws, ws.resolve())})
+    measured, go = threading.Event(), threading.Event()
+
+    def slow(root, d):
+        go.wait(5)  # the answer must not wait for this
+        d.update(used=9, measured=True)
+        measured.set()
+
+    monkeypatch.setattr(flow, "_measure", slow)
+    by = {o["id"]: o for o in get(srv, "/api/home")[1]["orders"]}
+    assert by[order]["budget"]["used"] == 7 and not measured.is_set()
+    go.set()
+    assert measured.wait(5)
+    for _ in range(100):
+        if 9 in [v[1] for v in pageapi._measured.values()]:
+            break
+        time.sleep(0.02)
+    assert 9 in [v[1] for v in pageapi._measured.values()]
+
+
 def test_needs_lists_a_draft_that_waits_for_you_by_the_page_rule(ws, run):
     """ORCH-479: Home and Review list (and count) a ready draft like the Factory page does: the same draftWaiting rule,
     one row per order and version, in the needs contract's shape."""
