@@ -364,3 +364,75 @@ def test_two_requests_at_the_same_moment_start_one_build(tmp_path, monkeypatch):
         assert cache.sig == "b"
     finally:
         cache.close()
+
+
+def test_a_page_nobody_clicks_on_gets_a_twentieth_of_the_time(tmp_path, monkeypatch):
+    """ORCH-3671: a tab left open on a workspace where helpers change files all the time kept the dashboard at a
+    quarter of a processor (and near a whole one while a build was slow) for hours. Once nobody clicked for
+    IDLE_AFTER, each build is followed by a rest of 19 times its cost; a click makes them prompt again."""
+    builds = []
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.1)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.0)
+    monkeypatch.setattr(state_cache, "IDLE_AFTER", 0.0)  # nobody clicked since the start
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.credit = 0.0
+    cache.get()
+    end = _churn(cache)
+    try:
+        assert _until(lambda: len(builds) >= 4, 20)
+        gaps = [b - a for a, b in itertools.pairwise(builds[2:4])]
+        assert min(gaps) >= 0.1 / state_cache.IDLE_SHARE - 0.1, f"builds {gaps} apart"
+        monkeypatch.setattr(state_cache, "IDLE_AFTER", 60.0)
+        n = len(builds)
+        cache.active()  # somebody clicks on the page
+        assert _until(lambda: len(builds) >= n + 3, 6)
+        after = builds[n + 2] - builds[n + 1]  # MIN_GAP and the build: a quarter of the time again
+        assert after < 0.1 / state_cache.BUILD_SHARE + state_cache.MIN_GAP + 0.4, (
+            f"builds {after:.2f} s apart"
+        )
+    finally:
+        end()
+        cache.close()
+
+
+def test_the_watcher_looks_less_often_while_nobody_acts_even_when_files_change(tmp_path, monkeypatch):
+    """ORCH-3671: helpers change some file every few seconds, so a look rarely finds nothing new and the watcher
+    stayed at REST_FACTOR: a tenth of a processor for a tab nobody used. While the state cache says nobody acted
+    on a page (idle), every rest is QUIET_FACTOR times the look before it."""
+
+    class Slow(Counted):
+        def __init__(self, root):
+            super().__init__(root)
+            self.took = []
+
+        def fingerprint(self, ticket_files=None):
+            began = time.monotonic()
+            time.sleep(0.02)
+            news = self.root / ".orch" / "tickets" / f"t_{len(self.looks):06d}.json"
+            news.write_text("{}")  # every look finds a change
+            try:
+                return super().fingerprint(ticket_files)
+            finally:
+                self.took.append(time.monotonic() - began)
+
+    monkeypatch.setattr(events, "ATTENTION", 60)
+    rev = Slow(_ws(tmp_path))
+    rev.on_change = lambda _tid: None
+    rev.idle = lambda: True
+    assert rev.join()
+    try:
+        assert _until(lambda: len(rev.looks) >= 4, 60)
+        for i in (1, 2):
+            gap = rev.looks[i + 1] - rev.looks[i]
+            assert gap >= events.QUIET_FACTOR * rev.took[i], (
+                f"look {gap:.2f} s after one of {rev.took[i]:.3f} s"
+            )
+    finally:
+        rev.leave()
+        rev.close()

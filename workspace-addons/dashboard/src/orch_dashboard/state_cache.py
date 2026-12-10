@@ -39,6 +39,12 @@ MIN_GAP = 0.5
 # (A build that lands seconds late redraws the page under the person's next click; a click-through failed on that.)
 BUILD_SHARE = 0.25
 BUILD_BURST = 10.0
+# ORCH-3671: an open page nobody clicked on for IDLE_AFTER seconds (a tab left open overnight, a phone on the
+# table) gets IDLE_SHARE instead: on a workspace where helpers change files all the time the builds otherwise took
+# a quarter of a processor for hours. A single changed ticket still reaches the page at once (the quick copy in
+# _changed), and the next click is back at BUILD_SHARE with the budget full.
+IDLE_AFTER = 300.0
+IDLE_SHARE = 0.05
 # The first request after a rest (ORCH-3504): nobody asked for ATTENTION seconds (or never, the copy is the warm
 # one built at start), so no watcher looked at the files meanwhile and the copy may be minutes old. When the files
 # changed, that request waits for one build begun after it, at most this long, instead of showing the old copy
@@ -127,6 +133,7 @@ class StateCache:
         self.ended = 0.0  # when the last background build ended (MIN_GAP)
         self.credit = BUILD_BURST  # seconds of building left in the budget; below 0 the next build waits
         self.credit_at = time.monotonic()  # when the budget was last filled up
+        self.clicked = time.monotonic()  # a person's last action (active()), or the start (IDLE_AFTER)
         self.urgent = False  # a person clicked: the next build rests MIN_GAP only
         self.wake = threading.Event()  # ends the builder's rest early (a click, close)
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
@@ -148,6 +155,7 @@ class StateCache:
         self.saved_at: float | None = None  # when this run last wrote SAVED (monotonic)
         if revisions is not None:
             revisions.on_change = self._changed
+            revisions.idle = self.idle
 
     def _changed(self, tid):
         """Publish a single changed ticket and its run without waiting for unrelated workspace reads."""
@@ -484,10 +492,26 @@ class StateCache:
                     self.tried_began = began  # a request waiting after a rest goes on, also when this failed
                     self.stored.notify_all()
 
+    def active(self):
+        """A person acted on a page (any click the server takes): the builds go back to BUILD_SHARE, and a
+        builder resting at IDLE_SHARE looks at its budget again."""
+        with self.lock:
+            self._credit()  # the time until now still counts at the share it had
+            self.clicked = time.monotonic()
+        self.wake.set()
+
+    def idle(self) -> bool:
+        """Nobody acted on a page for IDLE_AFTER seconds (the watcher asks too, see events.Revisions.idle)."""
+        return time.monotonic() - self.clicked >= IDLE_AFTER
+
+    def _share(self, now):
+        """(with the lock held) The share of the time builds may take: less once nobody clicked for a while."""
+        return BUILD_SHARE if now - self.clicked < IDLE_AFTER else IDLE_SHARE
+
     def _credit(self):
-        """The budget now (with the lock held): it fills up by BUILD_SHARE of the time that passed."""
+        """The budget now (with the lock held): it fills up by the share (_share) of the time that passed."""
         now = time.monotonic()
-        self.credit = min(BUILD_BURST, self.credit + (now - self.credit_at) * BUILD_SHARE)
+        self.credit = min(BUILD_BURST, self.credit + (now - self.credit_at) * self._share(now))
         self.credit_at = now
         return self.credit
 
@@ -496,7 +520,7 @@ class StateCache:
         clicked."""
         while True:
             with self.lock:
-                owed = 0.0 if self.urgent else max(0.0, -self._credit() / BUILD_SHARE)
+                owed = 0.0 if self.urgent else max(0.0, -self._credit() / self._share(time.monotonic()))
                 rest = max(MIN_GAP - (time.monotonic() - self.ended), owed)
                 self.wake.clear()
                 if rest <= 0 or self.closed:
@@ -523,6 +547,7 @@ class StateCache:
             self.lock
         ):  # a person works on the page: the builds that follow (this click's, and the one for the
             self.credit, self.credit_at = BUILD_BURST, time.monotonic()  # files it changed) do not wait
+            self.clicked = self.credit_at
         self.kick(urgent=True)
 
     def invalidate(self, state: dict):
