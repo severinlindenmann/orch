@@ -30,6 +30,10 @@ ENTRY_WORDS = {
     "run-logs": "old run logs",
     "simulators": "unused Simulators",
     "browser-profiles": "test browser profiles",
+    "vm-run-logs": "old Windows test run folders",
+    "simulators-unavailable": "unused Simulators",
+    "uv-cache": "unused Python packages",
+    "npm-cache": "unused npm packages",
 }
 
 

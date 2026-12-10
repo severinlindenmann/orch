@@ -51,6 +51,18 @@ as nothing, never as a false alarm.
 | `clean` | `<computer>:<entry>` (from M1: the entry) | What can go (entries that are not removed by themselves) |
 | `on` / `off` | a rule `id` | Rules (a person's act: `who = "people"`) |
 
+## The dashboard tab (`orch monitor view --json`, ORCH-3681)
+
+`cli.view_doc` sends the four numbers, Needs a look, then the blocks of `charts.py`, then the rules table:
+
+- **How busy, last 24 hours** (chart, half): one bar per hour, the busiest processor and memory reading of the hour.
+- **Disk free, last 30 days** (chart, half): one bar per day, the lowest free space of the orch disk that day.
+- **What Monitor did lately** (list): the newest 8 tells, waits, cleans, suggestions and stops (checks, clears and
+  rule edits are left out), the rule's title plus only what it adds.
+
+Hours and days without a reading are left out, never drawn as zero; a history shorter than the span says
+"Since <time>" as the chart's quiet text. No history at all shows the chart's empty state.
+
 ## Where the news shows (one cause, one row)
 
 - **Home** (`needs = true`): `monitor:hold:<computer>` (helpers wait; tone bad; the stop button; `phone: true`),
