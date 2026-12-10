@@ -699,6 +699,9 @@ def test_whole_state_bytes_are_made_once_per_copy(ws, monkeypatch):
         monkeypatch.setattr(
             cache, "kick", lambda *a, **kw: None
         )  # no background build stores a new copy meanwhile
+        end = time.monotonic() + 30
+        while cache.busy and time.monotonic() < end:  # one the first get started may still run: let it store
+            time.sleep(0.05)
         made = []
         real = state_cache.zlib.compressobj
         monkeypatch.setattr(state_cache.zlib, "compressobj", lambda *a: made.append(1) or real(*a))
@@ -715,13 +718,19 @@ def test_whole_state_bytes_are_made_once_per_copy(ws, monkeypatch):
         assert json.loads(gz.decompress(cache.body(newer, True)[0]))["rev"] == "changed" and len(made) == 2
         alone = {"rev": "x", "other": 1}  # not a copy of the stored state: encoded whole, still right
         assert json.loads(cache.body(alone, False)[0]) == alone
+        assert json.loads(gz.decompress(cache.body(alone, True)[0])) == alone
+        noted = {
+            **newer,
+            "auto_update_note": {"at": 1},
+            "rev": newer["rev"] + "-u1",
+        }  # a page's own keys change
+        assert json.loads(gz.decompress(cache.body(noted, True)[0])) == noted and len(made) == 2
     finally:
         cache.close()
 
 
-def test_page_loads_of_one_copy_get_the_same_bytes(server):
-    """Two whole-state answers of one copy over HTTP decode to the same revision (a browser reads the spliced
-    gzip stream like any other)."""
+def test_page_loads_get_valid_gzip_of_the_state(server):
+    """Whole-state answers over HTTP are valid gzip of the state (the kept stream plus each page's own keys)."""
     import gzip as gz
 
     def load():
@@ -732,4 +741,4 @@ def test_page_loads_of_one_copy_get_the_same_bytes(server):
     a, ha = load()
     b, _hb = load()
     assert ha["Content-Encoding"] == "gzip"
-    assert json.loads(gz.decompress(a))["rev"] == json.loads(gz.decompress(b))["rev"]
+    assert json.loads(gz.decompress(a))["rev"] and json.loads(gz.decompress(b))["rev"]
