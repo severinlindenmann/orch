@@ -1257,7 +1257,7 @@ def _pty_run(argv: list[str], cwd: str, env: dict, timeout: float) -> tuple[int 
     code: int | None = None
     reaped = False
 
-    def stop() -> None:  # the command and what it started (its own session's process group), then reaped
+    def stop() -> None:  # posix-only: _pty_run runs only where cardrun_blocked let it (no Windows)
         nonlocal reaped
         with contextlib.suppress(OSError):
             os.killpg(pid, signal.SIGTERM)
