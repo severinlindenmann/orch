@@ -575,7 +575,13 @@ def verify(env: Any, purpose: str, keys: Iterable[tuple[str, bytes]]) -> tuple[s
     except ValueError as err:
         raise SigError("bad_json", str(err)) from None
     if purpose == "msg":
-        check_fields(m)
+        try:
+            check_fields(m)
+        except SigError as err:
+            if err.newer and m.get("from") not in owners:
+                # signed as someone else: never "from a newer orch", whatever else it carries
+                raise SigError("bad_field", str(err)) from None
+            raise
         if m["from"] not in owners:
             raise SigError("wrong_sender")
         return m["from"], m

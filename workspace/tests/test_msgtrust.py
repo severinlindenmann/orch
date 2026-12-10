@@ -1749,3 +1749,14 @@ def test_ext_is_signed_ignored_where_unknown_and_never_merged(ws, person):
     assert v.kind == "ok"
     assert v.message["ext"] == {"later": 1, "to": "ws_contoso001", "type": "allow", "expires_ms": 1}
     assert v.message["to"] == WS and v.message["type"] == "text" and "expires_ms" not in v.message["signed"]
+
+
+def test_an_unknown_field_signed_as_another_workspace_stays_not_valid(ws, person):
+    """A peer whose key we accepted signs as someone else and adds an unknown field: never "newer"."""
+    accept(ws, PEER)
+    s = signed_msg(SEED_PEER, frm=OTHER, later_field=1)
+    s["from"] = PEER  # the relay names the real caller
+    v = msgtrust.check_incoming(ws, s)
+    assert (v.kind, v.code) == ("refused", "bad_field")
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "not_valid" and c["newer"] == 0

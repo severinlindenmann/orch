@@ -111,8 +111,8 @@ this change, relay and phone the same) refuse it: no sender writes `ext` until t
 A message whose signature verified with a key the receiver accepted and whose fields are right but for what a
 newer orch adds (an unknown top-level or file-entry key, a whole-number `v` above 1) is still refused with
 `bad_field`, but the workspace counts it on the contact as `newer_format` ("from a newer orch: update orch on this
-computer"), never as Not valid: the sender signed it, this side is old. Any other field fault in the same object
-stays a plain `bad_field` (Not valid). Examples: `good_ext`, `good_ext_shadowing_keys`, `field_ext_not_object`,
+computer"), never as Not valid: the sender signed it, this side is old. Any other field fault in the same object,
+or a signed `from` that is not the owner of the key that verified, stays a plain `bad_field` (Not valid). Examples: `good_ext`, `good_ext_shadowing_keys`, `field_ext_not_object`,
 `field_unknown_top_field`, `field_newer_version` in the vectors (`newer` marks the ones a workspace counts this way).
 
 **Who checks what, in this order** (the code returned is the one the vectors expect):
