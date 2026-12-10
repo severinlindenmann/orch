@@ -403,6 +403,8 @@ function ticketForm(t, {host = null} = {}) {
       startLine.id = 'new-ticket-start-why';
       if (off) startBtn.setAttribute('aria-describedby', startLine.id); else startBtn.removeAttribute('aria-describedby');
       startLine.textContent = off || who + ' begins at once. This may cost money.';
+      // nothing is prepared while the tool is not signed in: Save ticket says so, no cost promised (picture critique)
+      if (off) saveLine.textContent = 'Goes to Tickets as you wrote it. Nothing starts until you sign in.';
       const fix = off && item && typeof signInAction === 'function' ? signInAction(item, 'new-ticket-sign-in') : null;
       if (fix) startFix.replaceChildren(fix); else startFix.replaceChildren();
       startFix.hidden = !fix;

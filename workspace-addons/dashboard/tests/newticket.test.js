@@ -862,6 +862,7 @@ test('ORCH-3732: signed out, Start now is off with the sentence and Sign in; no 
   const lines = () => walk(s.d).filter(n => n.className.includes('new-ticket-what')).map(n => n.textContent);
   assert.equal(startNow(s).disabled, true, 'Start now is off while Codex is not signed in');
   assert.equal(lines()[1], 'Codex is not signed in yet. Helpers start no new work until you sign in.');
+  assert.equal(lines()[0], 'Goes to Tickets as you wrote it. Nothing starts until you sign in.', 'no plan or cost promised');
   assert.equal(startNow(s)['aria-describedby'], 'new-ticket-start-why');
   const fix = walk(s.d).find(n => n.className === 'start-fix');
   assert.equal(fix.hidden, false); assert.equal(text(fix), 'Sign in');
