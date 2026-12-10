@@ -107,3 +107,10 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - Every add-on page top carries the one Settings button (`.settings-btn`); it opens `settings/addon-detail.html`
   (one list: on or off, options, Remove with what stays; "Back to <page>").
 - Empty pages use `.page-empty` (home `?state=empty`, lessons empty view): one sentence and the first step.
+
+## Slow answers (ORCH-3772, owner 10 Dec 2026)
+
+- A slow answer is never a banner over the page: the page would move down. It is one calm word after the page name in
+  the top bar ("Workspace is slow", "<Add-on> is slow"), a small amber dot, muted text; the longer words sit in its
+  hover text and for screen readers. An add-on's word is a button that tries again (`addon-slow.html`).
+- Offline and error keep their banner (`offline.html`): there something really does not work.
