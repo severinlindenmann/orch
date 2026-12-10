@@ -540,6 +540,37 @@ def test_decide_needs_a_grant(ws, run):
     assert run("next", order)["step"] == "wait"
 
 
+def test_decide_retry_writes_the_history_line_a_failed_log_left_out(ws, run, monkeypatch):
+    """ORCH-3790: the journal row was written, the history line was refused (ticket busy). The retry writes the
+    line, so the stop counts as decided instead of standing still."""
+    noon = (datetime.now().astimezone() + timedelta(days=1)).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+    monkeypatch.setenv("FACTORY_NOW", noon.astimezone(UTC).isoformat())
+    autopilot_order(ws, run)
+    order, q = waiting_stop(
+        ws, run, {"title": "Wording", "tag": "routine"}, {"title": "Colour", "tag": "taste"}
+    )
+    (ws / "fail-log").write_text("1")
+    run("decide", order, q, "--answer", "Continue", "--why", "Same as the house rule", code=2)
+    assert [r["type"] for r in Store(ws).journal_read()].count("decided") == 1
+    assert run("next", order)["step"] != "start-crew"  # no line: the stop is still open
+    (ws / "fail-log").unlink()
+    assert (
+        run("decide", order, q, "--answer", "Continue", "--why", "Same as the house rule")["answer"]
+        == "Continue"
+    )
+    t = core(ws, "ticket", "show", order)
+    lines = [h for h in t["history"] if h["text"] == "Decided by agent:factory · Same as the house rule"]
+    assert len(lines) == 1
+    assert run("next", order)["step"] == "start-crew"
+    run(
+        "decide", order, q, "--answer", "Continue", "--why", "Same as the house rule"
+    )  # a third call: no second line
+    t = core(ws, "ticket", "show", order)
+    assert [h["text"] for h in t["history"]].count("Decided by agent:factory · Same as the house rule") == 1
+
+
 def test_decide_under_a_human_grant(ws, run, monkeypatch):
     # A fixed noon tomorrow: run at 23:59 the decision and the view fell on two days and "decided today" read 0
     # (ORCH-390). FACTORY_NOW only moves forward, so tomorrow is the earliest fixed day it takes.

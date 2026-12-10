@@ -184,6 +184,11 @@ def decide(root, order, qid, answer, why):
         done = next((r for r in rows if r["order"] == ticket["id"] and r["q"] == qid), None)
         if done:
             if done["answer"] == answer:
+                # ORCH-3790: the history line is what makes the decision count (flow.decided_ok). When writing it
+                # failed last time, the retry writes it now instead of answering "done" with the stop still open.
+                line = f"Decided by agent:factory · {done.get('why', '')}"
+                if not any(h.get("text") == line for h in authority.history(ticket)):
+                    orchcli.call(root, "log", ticket["id"], line, write=True)
                 return {"order": ticket["id"], "q": qid, "answer": answer, "by": "agent:factory"}
             raise Refused("This was already decided differently.", "not_allowed")
         d = flow.derive(root, store, ticket, tickets)
