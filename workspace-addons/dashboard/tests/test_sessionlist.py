@@ -100,3 +100,20 @@ def test_ORCH_3673_a_list_that_could_not_be_read_is_not_kept(monkeypatch, tmp_pa
     assert sessionlist.listing(tmp_path, "orch", "t_abcdef")["available"] is False
     sessionlist.listing(tmp_path, "orch", "t_abcdef")
     assert len(calls) == 2
+
+
+def test_ORCH_3673_a_read_that_began_before_a_click_is_not_kept(monkeypatch, tmp_path):
+    _ticket(tmp_path)
+    calls = []
+
+    def fake(orch_bin, args, root, timeout=5.0):
+        calls.append(args)
+        if len(calls) == 1:
+            sessionlist.forget()  # a click lands while the first read runs
+        return {"sessions": [GOOD]}
+
+    monkeypatch.setattr(sessionlist, "run_orch", fake)
+    sessionlist.forget()
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    assert len(calls) == 2

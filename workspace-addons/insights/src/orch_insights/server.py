@@ -103,10 +103,18 @@ def kept_read(root, orch_bin, argv, wait=None):
         if hit and time.monotonic() - hit[0] < KEPT_FRESH:
             return hit[1]
         job = _RENEWING.get(key)
-        if job is None:
-            job = _RENEWING[key] = {"done": threading.Event(), "value": None, "generation": _FORGOTTEN[0]}
+        # a request with no answer to show never waits for the lane: a renewal still queued there (a click forgot
+        # the answer it renews) gives way to a read of its own
+        if job is None or (hit is None and job["lane"]):
+            lane = hit is not None
+            job = _RENEWING[key] = {
+                "done": threading.Event(),
+                "value": None,
+                "generation": _FORGOTTEN[0],
+                "lane": lane,
+            }
             threading.Thread(
-                target=_renew, args=(key, job, root, orch_bin, list(argv), hit is not None), daemon=True
+                target=_renew, args=(key, job, root, orch_bin, list(argv), lane), daemon=True
             ).start()
     if hit:  # older than KEPT_FRESH: served while the read above renews it
         return hit[1]
@@ -118,7 +126,12 @@ def _renew(key, job, root, orch_bin, argv, in_lane=False):
     try:
         if in_lane:
             with _RENEW_LANE:
-                got = read_json(root, orch_bin, argv, KEPT_TIMEOUT)
+                # a click forgot the answers while this one waited: its result would not be kept, so no read
+                got = (
+                    read_json(root, orch_bin, argv, KEPT_TIMEOUT)
+                    if job["generation"] == _FORGOTTEN[0]
+                    else None
+                )
         else:
             got = read_json(root, orch_bin, argv, KEPT_TIMEOUT)
         job["value"] = got

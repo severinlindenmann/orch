@@ -197,3 +197,32 @@ def test_ORCH_3673_old_answers_are_renewed_one_at_a_time_first_answers_at_once(w
             break
         time.sleep(0.05)
     assert not server._RENEWING and most[0] <= 2
+
+
+def test_ORCH_3673_after_a_click_a_request_does_not_wait_behind_a_queued_renewal(ws, monkeypatch):
+    hold, calls = threading.Event(), []
+
+    def read_json(root, orch_bin, argv, timeout=10):
+        calls.append(list(argv))
+        if argv[0] == "slow":
+            hold.wait(5)
+        return {"argv": list(argv)}
+
+    monkeypatch.setattr(server, "read_json", read_json)
+    hold.set()
+    server.kept_read(ws, None, ("slow", "--json"))  # nothing kept yet: not in the lane
+    server.kept_read(ws, None, server.COUNTS)
+    hold.clear()
+    monkeypatch.setattr(server, "KEPT_FRESH", 0.0)
+    server.kept_read(ws, None, ("slow", "--json"))  # an old answer: its renewal takes the lane and holds it
+    server.kept_read(ws, None, server.COUNTS)  # queued behind it
+    server.forget_counts()  # a click
+    started = time.monotonic()
+    assert server.read_counts(ws) == {"argv": list(server.COUNTS)}  # its own read, not the queued one
+    assert time.monotonic() - started < 2
+    hold.set()
+    for _ in range(100):
+        if not server._RENEWING:
+            break
+        time.sleep(0.05)
+    assert calls.count(list(server.COUNTS)) == 2  # the queued renewal of a forgotten answer read nothing

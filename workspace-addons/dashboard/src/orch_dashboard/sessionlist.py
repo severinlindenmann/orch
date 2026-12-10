@@ -25,6 +25,7 @@ KEEP_SECONDS = 15.0
 MAX_KEPT = 500
 _KEPT: dict[tuple[str, str], tuple[float, tuple | None, dict]] = {}
 _LOCK = threading.Lock()
+_FORGOTTEN = [0]  # how many times a click forgot the kept lists: a read that began before one is not kept
 
 
 def _s(v, n: int) -> str:
@@ -47,6 +48,7 @@ def _now() -> float:
 def forget() -> None:
     """A click may start, stop or reopen a session: the next ask reads again."""
     with _LOCK:
+        _FORGOTTEN[0] += 1
         _KEPT.clear()
 
 
@@ -58,9 +60,12 @@ def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
         hit = _KEPT.get(key)
         if hit and hit[1] == mark and _now() - hit[0] < KEEP_SECONDS:
             return hit[2]
+        generation = _FORGOTTEN[0]
     out = _listing(root, orch_bin, tid)
     if out["available"]:
         with _LOCK:
+            if generation != _FORGOTTEN[0]:
+                return out
             if len(_KEPT) >= MAX_KEPT:
                 _KEPT.clear()
             _KEPT[key] = (_now(), mark, out)
