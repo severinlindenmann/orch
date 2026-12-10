@@ -9,7 +9,8 @@ Routes:
   POST /signin/relay/start -> {url}: the fence ran (Origin = this Host). Sets the browser's flow cookie
       (HttpOnly, SameSite=Lax: the way back is a top-level navigation from the relay's site; Path=/signin/relay,
       10 minutes) and answers the relay page the browser goes to. Only over https, or on this computer's own
-      address (Login 2's rule).
+      address (Login 2's rule). Each client address has its own budget of starts (orch.signin_relay
+      ADDR_STARTS, ORCH-3684): over it, 429 with Retry-After, and the relay is not asked.
   GET /signin/relay/back?code=&state=: needs the flow cookie (cleared here). Signs in, sets the session cookie
       like the password door (HttpOnly, SameSite=Strict, Secure over https, 30 days) plus the page key for the
       page's script (a short cookie the page moves into its own storage at once), and goes to `/`: always `/`,
@@ -19,6 +20,7 @@ Routes:
 from __future__ import annotations
 
 import html
+import ipaddress
 import time
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
@@ -26,6 +28,9 @@ from urllib.parse import parse_qs
 from . import pwlogin, tokenlogin
 
 START = "/signin/relay/start"
+UNKNOWN = (
+    "?"  # orch.signin_relay.UNKNOWN: a caller whose address is not known (kept here: orch may be missing)
+)
 BACK = "/signin/relay/back"
 FLOW_COOKIE = "orch_relay_flow"
 PAGE_COOKIE = (
@@ -54,6 +59,33 @@ def _origin(h) -> str:
     return (h.headers.get("Origin") or "").strip().lower()
 
 
+def client_addr(h) -> str:
+    """The browser's address: the socket peer; when the peer is this computer (the TLS proxy in front), the
+    right-most `X-Forwarded-For` entry, the one the proxy added (the relay's own rule, signin_pages.rs).
+    Without a usable X-Forwarded-For from a loopback peer: signin_relay.UNKNOWN, one shared budget (a browser on
+    this computer, or a proxy that does not say who called; Host is the caller's own words, so it exempts
+    nothing). One proxy hop is trusted."""
+    try:
+        peer = str(h.client_address[0])
+    except (AttributeError, IndexError, TypeError):
+        return UNKNOWN
+    try:
+        ip = ipaddress.ip_address(peer.split("%", 1)[0])
+    except ValueError:
+        return peer
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped  # a dual-stack server sees ::ffff:127.0.0.1
+    if not ip.is_loopback:
+        return peer
+    entries = [e.strip() for v in (h.headers.get_all("X-Forwarded-For") or []) for e in v.split(",")]
+    try:
+        if entries:
+            return str(ipaddress.ip_address(entries[-1]))
+    except ValueError:
+        pass
+    return UNKNOWN
+
+
 def start_post(h):
     """POST /signin/relay/start: the relay page to send this browser to."""
     sr, _ = _mods()
@@ -69,7 +101,9 @@ def start_post(h):
             h, 403, "Sign-in only works over https. Open the https address of this dashboard."
         )
     try:
-        url, binding = sr.start(h.root, _origin(h))
+        url, binding = sr.start(h.root, _origin(h), client_addr(h))
+    except sr.TooMany as e:
+        return pwlogin._text(h, 429, str(e), {"Retry-After": str(e.wait)})
     except sr.Refused as e:
         return pwlogin._text(h, 503 if isinstance(e, sr.Unreachable) else 403, str(e))
     secure = "; Secure" if _origin(h).startswith("https://") else ""
