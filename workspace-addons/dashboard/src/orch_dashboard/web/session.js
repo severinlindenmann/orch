@@ -84,14 +84,26 @@
     if (!spend(false)) return;
     if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
   });
-  // Back from Sign in with the relay (ORCH-3033): the server left this page's key in a short cookie. It moves into
-  // this page's storage here, before any other script fetches, so the first requests (the sign-in chip's state too)
-  // already carry it; the cookie is dropped at once.
+  // Back from Sign in with the relay (ORCH-3033): the server left a one-time code in a short cookie, never the page
+  // key itself (ORCH-3724: browsers send a host's cookies to every port of it). The cookie is dropped at once and the
+  // code traded for this page's key, which goes into this page's storage; every other request of this load waits
+  // for it (pendingSignIn), so the first ones (the sign-in chip's state too) already carry the key.
   (function relayKey() {
-    var m = /(?:^|;\s*)orch_relay_page=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || "");
+    var m = /(?:^|;\s*)orch_relay_code=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || "");
     if (!m) return;
-    try { localStorage.setItem(KEY, m[1]); sessionStorage.removeItem(KEY); } catch (e) { /* no storage: watch-only */ }
-    document.cookie = "orch_relay_page=; Path=/; Max-Age=0; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+    document.cookie = "orch_relay_code=; Path=/; Max-Age=0; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+    var done = realFetch("/signin/relay/key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: m[1] }),
+    }).then(function (r) {
+      if (!r.ok) return;  // a spent or ended code: the page shows the sign-in screen (the cookie alone never acts)
+      return r.json().then(function (j) {
+        try { localStorage.setItem(KEY, j.secret || ""); sessionStorage.removeItem(KEY); } catch (e) { /* no storage: watch-only */ }
+      });
+    }).catch(function () { /* offline: the page shows the sign-in screen */ });
+    pendingSignIn = done.then(function () { pendingSignIn = null; });
+    window.orchSignIn = pendingSignIn;
   })();
   spend(true);
   // A refused sign-in link: the sign-in screen says the link no longer works and how to get in (ask for a new

@@ -11,14 +11,22 @@ Routes:
       10 minutes) and answers the relay page the browser goes to. Only over https, or on this computer's own
       address (Login 2's rule).
   GET /signin/relay/back?code=&state=: needs the flow cookie (cleared here). Signs in, sets the session cookie
-      like the password door (HttpOnly, SameSite=Strict, Secure over https, 30 days) plus the page key for the
-      page's script (a short cookie the page moves into its own storage at once), and goes to `/`: always `/`,
-      never an address from the request. A problem: a small page with one line and "Try again".
+      like the password door (HttpOnly, SameSite=Strict, Secure over https, 30 days) plus a one-time code for the
+      page's script (a short cookie, never the page key itself: ORCH-3724), and goes to `/`: always `/`, never an
+      address from the request. A problem: a small page with one line and "Try again".
+  POST /signin/relay/key {code} -> {secret}: session.js trades the one-time code for the page key, in the answer
+      body. The code works once, for 120 s, and only with the session cookie it was made for. Browsers send a
+      host's cookies to every port of that host, so the code cookie can reach another local page; it is spent by
+      the first load of `/`, and a code alone is never the key (pagesession: the key is never in a cookie).
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
+import secrets
+import threading
 import time
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
@@ -28,10 +36,42 @@ from . import pwlogin, tokenlogin
 START = "/signin/relay/start"
 BACK = "/signin/relay/back"
 FLOW_COOKIE = "orch_relay_flow"
-PAGE_COOKIE = (
-    "orch_relay_page"  # the page key, read once by session.js (not HttpOnly: the page script keeps it)
-)
-PAGE_COOKIE_LIFE = 120
+KEY = "/signin/relay/key"
+CODE_COOKIE = "orch_relay_code"  # a one-time code session.js reads and trades for the page key (not HttpOnly)
+CODE_LIFE = 120  # seconds a code (and its cookie) lives
+CODES_MAX = 256  # codes kept at once; the oldest leave first
+NO_KEY = "This sign-in did not finish. Sign in again."
+
+# sha256(code) -> (sha256(session cookie), page key, expires). In memory: a restart between the way back and the
+# first page load ends the hand-over, and the person signs in again (the cookie alone never acts).
+_codes: dict[str, tuple[str, str, float]] = {}
+_codes_lock = threading.Lock()
+
+
+def _sha(v: str) -> str:
+    return hashlib.sha256(v.encode()).hexdigest()
+
+
+def _hand_over(cookie: str, page: str) -> str:
+    """A new one-time code that trades for `page` together with the session `cookie`."""
+    code = secrets.token_urlsafe(32)
+    now = time.time()
+    with _codes_lock:
+        for k in [k for k, v in _codes.items() if v[2] <= now]:
+            del _codes[k]
+        while len(_codes) >= CODES_MAX:
+            del _codes[next(iter(_codes))]
+        _codes[_sha(code)] = (_sha(cookie), page, now + CODE_LIFE)
+    return code
+
+
+def _take(code: str, cookie: str) -> str | None:
+    """The page key for this code and session cookie, once; the code is spent by any try."""
+    with _codes_lock:
+        rec = _codes.pop(_sha(code), None)
+    if rec is None or rec[2] <= time.time():
+        return None
+    return rec[1] if hmac.compare_digest(rec[0], _sha(cookie)) else None
 
 
 def _mods():
@@ -131,7 +171,7 @@ def back_get(h, query: str):
     cookies = [
         *(x + secure for x in clear),
         f"{dl.cookie_name(h.root)}={s['cookie']}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}",
-        f"{PAGE_COOKIE}={s['page']}; SameSite=Strict; Path=/; Max-Age={PAGE_COOKIE_LIFE}{secure}",
+        f"{CODE_COOKIE}={_hand_over(s['cookie'], s['page'])}; SameSite=Strict; Path=/; Max-Age={CODE_LIFE}{secure}",
     ]
     return h._send(
         303,
@@ -144,6 +184,30 @@ def back_get(h, query: str):
             "Referrer-Policy": "no-referrer",
         },
     )
+
+
+def key_post(h):
+    """POST /signin/relay/key {code}: the page key for the one-time code of the way back (session.js)."""
+    sr, dl = _mods()
+    if sr is None:
+        return pwlogin._text(h, 404, "Sign-in through the relay is not available in this install.")
+    why = h._fence(at_login=True)
+    if why:
+        return pwlogin._text(h, 403, why)
+    if getattr(h, "_frame", None):
+        return pwlogin._text(h, 403, "This request was refused.")
+    body = tokenlogin._read_json(h, limit=500)
+    code = body.get("code") if isinstance(body, dict) else None
+    try:
+        c = SimpleCookie(h.headers.get("Cookie") or "").get(dl.cookie_name(h.root))
+    except Exception:  # noqa: BLE001 - a broken cookie header is no cookie
+        c = None
+    if not isinstance(code, str) or not code or c is None or not c.value:
+        return pwlogin._text(h, 403, NO_KEY)
+    page = _take(code, c.value)
+    if page is None:
+        return pwlogin._text(h, 403, NO_KEY)
+    return pwlogin._json(h, 200, {"secret": page}, {"Referrer-Policy": "no-referrer"})
 
 
 def name_of(tok: dict | None) -> str | None:

@@ -3,8 +3,8 @@
 // empty page. Which screen comes from GET /signin/door:
 // - the relay door (ORCH-3033), when the owner pinned it: only "Sign in with <relay>" (UI.doorRelay); a relay that
 //   cannot be reached is said in one line, never a silent fallback to another door. Back from the relay the server
-//   leaves this page's key in a short cookie (orch_relay_page): session.js (the first script) moves it into this
-//   page's storage and drops the cookie.
+//   leaves a one-time code in a short cookie (orch_relay_code): session.js (the first script) drops the cookie and
+//   trades the code for this page's key (POST /signin/relay/key, ORCH-3724).
 // - the password door (ORCH-3035), once someone here signs in with a password: name + password, then the
 //   authenticator code or a recovery code (UI.doorPassword). After a sign-in with a recovery code the page asks for a
 //   new authenticator at once. A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup).
