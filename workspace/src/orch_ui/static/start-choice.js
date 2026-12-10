@@ -74,8 +74,8 @@
     if (o.align) wrap.dataset.align = o.align;
     const whyLine = el('p', 'start-why');
     whyLine.hidden = true;
-    /* o.fix(reason): the page's one way out of a greyed start (ORCH-3732: Sign in when the helper tool is not signed
-       in), shown under the reason; null when the reason has none (already in line, no tool) */
+    /* o.fix(reason): the page's one way out of a greyed start (ORCH-3732: the Sign in button of a helper tool that
+       needs it), shown under the reason; null when the reason has none (already in line, no tool) */
     const fixSlot = el('span', 'start-fix');
     fixSlot.hidden = true;
     host.replaceChildren(wrap, whyLine, fixSlot);
