@@ -348,11 +348,16 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
     free = tg["target"] - running
     if free <= 0 or tg["held"]:
         return res
-    picks = candidates(root)[: min(free, MAX_STARTS)]
+    want = min(free, MAX_STARTS)
+    found = candidates(root)
     if dry_run:
-        res["would"] = picks
+        res["would"] = found[:want]
         return res
-    for c in picks:
+    # a ticket refused on every pass (its daily cap, a login) no longer keeps its place: the next one in line
+    # is tried in its stead, up to a few tries a pass (ORCH-3725)
+    for c in found[: want * 3]:
+        if len(res["started"]) >= want:
+            break
         if runs_live._full(root) or runs_live._held(root, BY):
             break  # a start now would only wait in line
         try:

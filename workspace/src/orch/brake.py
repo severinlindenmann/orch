@@ -146,10 +146,17 @@ def count_start(root: Path, tid: str, by: str) -> None:
     A start refused because a helper already works, or one that waits in line, is not counted (#1293)."""
     if is_person(by):
         return
-    now = time.time()
-    starts, capped = _load(now, root)
-    starts[tid] = [*starts.get(tid, []), now]
-    _write(_starts_path(root), {"starts": starts, "capped": capped})
+    with _counting(root):
+        now = time.time()
+        starts, capped = _load(now, root)
+        starts[tid] = [*starts.get(tid, []), now]
+        _write(_starts_path(root), {"starts": starts, "capped": capped})
+
+
+def _counting(root: Path):
+    """One reader-writer of starts.json at a time: two automatic starts at once each read the same count and
+    one was lost, so the cap could be passed (ORCH-3725)."""
+    return tickets._locked(root, "brake-starts")
 
 
 def check_start(root: Path, tid: str, by: str, count: bool = True) -> None:
@@ -161,20 +168,24 @@ def check_start(root: Path, tid: str, by: str, count: bool = True) -> None:
     rec = paused(root)
     if rec is not None:
         raise Refused(paused_words(rec))
-    now = time.time()
-    starts, capped = _load(now, root)
-    mine = starts.get(tid, [])
-    if len(mine) >= CAP_PER_DAY:
-        msg = (
-            f"This ticket already ran {CAP_PER_DAY} times on its own today; "
-            "start it yourself or wait until tomorrow."
-        )
-        if tid not in capped:  # one history line the first time the cap is hit
+    msg = (
+        f"This ticket already ran {CAP_PER_DAY} times on its own today; "
+        "start it yourself or wait until tomorrow."
+    )
+    with _counting(root):
+        now = time.time()
+        starts, capped = _load(now, root)
+        mine = starts.get(tid, [])
+        over = len(mine) >= CAP_PER_DAY
+        first = over and tid not in capped  # one history line the first time the cap is hit
+        if first:
             capped[tid] = now
             _write(_starts_path(root), {"starts": starts, "capped": capped})
-            with contextlib.suppress(Exception):
-                tickets.log(root, tid, msg, "agent:automation")
+        elif not over and count:
+            starts[tid] = [*mine, now]
+            _write(_starts_path(root), {"starts": starts, "capped": capped})
+    if first:  # after the count lock: the ticket's own lock is never taken inside it
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, msg, "agent:automation")
+    if over:
         raise Refused(msg)
-    if count:
-        starts[tid] = [*mine, now]
-        _write(_starts_path(root), {"starts": starts, "capped": capped})

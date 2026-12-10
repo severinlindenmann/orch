@@ -451,7 +451,10 @@ def _read_ticket(p: Path, tid: str) -> dict:
             return fill_missing(data)
         except (ValueError, PermissionError) as e:  # Windows: a sharing violation while a file is swapped in
             live = syncgate.live_holder(_root_of(p)) is not None
-            if attempt == 3 or not live:
+            # on Windows a read that overlaps another writer's os.replace fails for a moment: tried again
+            # like a sync step's swap (ORCH-3725)
+            swap = _WINDOWS and isinstance(e, PermissionError)
+            if attempt == 3 or not (live or swap):
                 if isinstance(e, PermissionError):
                     raise Refused(
                         f"Ticket {tid} can't be read: another program has its file open (a sync app like"
@@ -462,6 +465,9 @@ def _read_ticket(p: Path, tid: str) -> dict:
                 raise Refused(f"Ticket {tid} can't be read. " + broken_file(p.name)) from None
         time.sleep(0.1)
     raise AssertionError("unreachable")
+
+
+_WINDOWS = os.name == "nt"
 
 
 def _root_of(p: Path) -> Path:
@@ -585,7 +591,13 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
         except (
             FileExistsError,
             PermissionError,
-        ):  # Windows: a lock being deleted refuses with PermissionError
+        ) as e:  # Windows: a lock being deleted refuses with PermissionError
+            if isinstance(e, PermissionError) and not os.access(lock.parent, os.W_OK):
+                # a read-only folder is no busy ticket: waiting 5 s would not help (ORCH-3725)
+                raise Refused(
+                    f"orch can't write in {lock.parent} (the folder is read-only). Make it writable, then "
+                    "try again."
+                ) from None
             if time.monotonic() > end:
                 raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
             try:
@@ -1092,6 +1104,13 @@ def ensure_manager(root: Path, by: str) -> str:
 
     if tid := manager_id(root):
         return tid
+    with _locked(root, "once-manager"):  # two first calls at once make one ticket (ORCH-3725)
+        if tid := manager_id(root):
+            return tid
+        return _make_manager(root, by, harness)
+
+
+def _make_manager(root: Path, by: str, harness) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
@@ -1139,6 +1158,13 @@ def ensure_session(root: Path, kind: str, by: str) -> str:
         raise Refused(f"No such session without a ticket: {kind}.")
     if tid := session_id(root, kind):
         return tid
+    with _locked(root, f"once-{kind}"):  # two first calls at once make one ticket (ORCH-3725)
+        if tid := session_id(root, kind):
+            return tid
+        return _make_session(root, kind, by, harness)
+
+
+def _make_session(root: Path, kind: str, by: str, harness) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
@@ -1167,6 +1193,13 @@ def ensure_general(root: Path, by: str) -> str:
     if tid := general_id(root):
         harness.protect_local(root)  # older workspaces: the Chat ticket file stays out of git from now on
         return tid
+    with _locked(root, "once-general"):  # two first calls at once make one ticket (ORCH-3725)
+        if tid := general_id(root):
+            return tid
+        return _make_general(root, by, harness)
+
+
+def _make_general(root: Path, by: str, harness) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
@@ -2165,7 +2198,7 @@ def ask_for_changes(
             raise Refused("This ticket is not waiting for your review.")
         if guard is not None:
             guard(ticket)
-        item = {"id": _next_id(ticket["checklist"], "c"), "text": note, "done": False, "evidence": []}
+        item = {"id": _next_step_id(ticket), "text": note, "done": False, "evidence": []}
         if not role:
             item["origin"] = "change_request"  # structured: the dashboard shows "You asked: <note>"
         ticket["checklist"].append(item)
@@ -2774,7 +2807,13 @@ PARENT_DEPTH = 50  # a parent chain longer than this is broken data: never follo
 def set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: int | None = None) -> dict:
     """ORCH-156: put a ticket that already exists under another one (an epic, a release) or take it out
     (`parent` None or empty). Refused: itself, a ticket that does not exist, or one of its own sub-tickets
-    (a loop). One history line on the ticket and one on each parent it joins or leaves."""
+    (a loop). One history line on the ticket and one on each parent it joins or leaves. One move at a time
+    in the workspace: two at once (A under B, B under A) each passed the loop check (ORCH-3725)."""
+    with _locked(root, "parents", wait=15.0):
+        return _set_parent(root, tid, parent, by, if_revision)
+
+
+def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: int | None) -> dict:
     me = load(root, tid)
     new = None
     if isinstance(parent, str) and parent.strip():
@@ -3883,9 +3922,24 @@ def set_outcome(root: Path, tid: str, by: str, **parts) -> dict:
     return apply_op(root, tid, op, by=by)[0]
 
 
+_REMOVED_STEP = re.compile(r"Removed step c([0-9]+) ")
+
+
 def _next_id(items: list[dict], prefix: str) -> str:
     nums = [int(i["id"][1:]) for i in items if re.fullmatch(prefix + r"[0-9]+", str(i.get("id", "")))]
     return f"{prefix}{max(nums, default=0) + 1}"
+
+
+def _next_step_id(ticket: dict) -> str:
+    """The next step id, never one a removed step had (ORCH-3725): its history lines would read as the new
+    step. The removal's own history line keeps the number."""
+    gone = [
+        int(m.group(1))
+        for h in ticket.get("history") or ()
+        if isinstance(h, dict) and (m := _REMOVED_STEP.match(str(h.get("text", ""))))
+    ]
+    nxt = _next_id(ticket["checklist"], "c")
+    return f"c{max(int(nxt[1:]), max(gone, default=0) + 1)}"
 
 
 # ---------------------------------------------------------------- checklist
@@ -3937,7 +3991,7 @@ def check_add(root: Path, tid: str, text: str, by: str, covers: str | None = Non
     no_secret(root, {"text": text}, "task")
 
     def op(ticket):
-        item = {"id": _next_id(ticket["checklist"], "c"), "text": text.strip(), "done": False, "evidence": []}
+        item = {"id": _next_step_id(ticket), "text": text.strip(), "done": False, "evidence": []}
         if covers:
             item["covers"] = covers
         ticket["checklist"].append(item)
@@ -5060,6 +5114,8 @@ def ask(
     said_ref = (said or "").strip() or None
     due_at = parse_time(due) if due and due.strip() else None
 
+    same: list[dict] = []
+
     def op(ticket):
         for old in ticket["questions"]:  # the same open question is not asked twice
             if (
@@ -5068,7 +5124,8 @@ def ask(
                 and old["options"] == list(options)
                 and old.get("ideas") == ideas
             ):
-                return old
+                same.append(old)
+                return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         if check is not None:
             _item(ticket, check)
         quoted = None
@@ -5124,7 +5181,8 @@ def ask(
         add_history(ticket, by, f"Asked {q['id']}, waiting")
         return q
 
-    return apply_op(root, tid, op, by=by)
+    t, q = apply_op(root, tid, op, by=by)
+    return t, (same[0] if same else q)
 
 
 GROUP_MAX = 80
