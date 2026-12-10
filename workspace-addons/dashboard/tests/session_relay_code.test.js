@@ -11,12 +11,12 @@ function load(cookie, answer) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'orch_dashboard', 'web', 'session.js'), 'utf8');
   const sent = [], saved = { orch_relay_verifier: 'v'.repeat(43) }, cookies = [];
   let release;
-  const gate = new Promise((r) => { release = r; });
+  const held = new Promise((r) => { release = r; });
   const window = {
     addEventListener() {},
     fetch: (u, i) => {
       sent.push({ u: String(u), body: i && i.body, key: i && i.headers && i.headers.got && i.headers.got['X-Orch-Page'] });
-      if (String(u) === '/signin/relay/key') return gate.then(() => answer);
+      if (String(u) === '/signin/relay/key') return held.then(() => answer);
       return Promise.resolve({ ok: true, status: 200 });
     },
   };
