@@ -114,12 +114,14 @@ BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share")
 _BIG_READS = threading.BoundedSemaphore(1)
 
 
-def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, raw: int) -> str:
+def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, raw: int, gzipped: bool) -> str:
     """Server-Timing for /api/state (ORCH-3569): where an answer's time went, seen in the browser's waterfall.
-    wait = for a state build, diff = only what changed, json = encode, gzip = compress; raw = bytes before gzip."""
+    wait = for a state build, diff = only what changed, json = encode, gzip = compress (only when it ran);
+    raw = bytes before gzip."""
     ms = lambda a, b: f"{max(0.0, (b - a) * 1000):.1f}"
     parts = [f"wait;dur={ms(t0, wait)}", f"diff;dur={ms(wait, diff)}", f"json;dur={ms(diff, enc)}"]
-    parts.append(f"gzip;dur={ms(enc, end)}")
+    if gzipped:
+        parts.append(f"gzip;dur={ms(enc, end)}")
     parts.append(f'raw;desc="{raw} bytes"')
     return ", ".join(parts)
 
@@ -1409,7 +1411,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 body = gzip.compress(body, 3)
                 hdr["Content-Encoding"] = "gzip"
                 hdr["Vary"] = "Accept-Encoding"
-            hdr["Server-Timing"] = state_timing(t0, t_wait, t_diff, t_json, time.perf_counter(), raw)
+            hdr["Server-Timing"] = state_timing(
+                t0, t_wait, t_diff, t_json, time.perf_counter(), raw, "Content-Encoding" in hdr
+            )
             return self._send(200, body, "application/json", hdr)
         if path == "/api/tickets":  # one page of tickets, searched and filtered here (ORCH-523)
             from . import ticketpages
