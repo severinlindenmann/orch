@@ -1890,3 +1890,24 @@ def test_the_same_late_always_twice_says_it_once(ws, run, rel, person):
     inbox(run)
     hist = tickets.load(ws, tid)["history"]
     assert sum("the next task asks them again" in str(h) for h in hist) == 1
+
+
+def test_a_late_allow_marked_as_a_helpers_changes_nothing(ws, run, rel, person):
+    from orch import tickets
+
+    accept(ws, PEER)
+    tid = tickets.create(ws, "Quarterly report", "human:tester")["id"]
+    sent = relay._message(ws, PEER, "delegate", {"text": "Run it"}, tid)
+    late = signed_msg(
+        SEED_PEER,
+        type_="allow",
+        origin="helper",
+        body={"mode": "permanent", "kind": "delegate", "token": "ora_" + "t" * 22},
+        reply_to=sent["id"],
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    got = relay.receipts(ws)["got"].get(sent["id"]) or {}
+    assert got.get("state") != "allowed"
+    assert not any("asks them again" in str(h) for h in tickets.load(ws, tid)["history"])

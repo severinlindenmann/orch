@@ -1272,10 +1272,27 @@ def refused(root: Path) -> list[dict]:
     return list(_load(root).get("refused", []))
 
 
-def was_taken(root: Path, frm: str, mid: str) -> bool:
-    """Whether the message (from, id) was taken here before (the replay list): a copy the relay hands over
-    again after its hour is refused as expired, but it was handled already (ORCH-3711)."""
-    return f"{frm}/{mid}" in (_load(root).get("seen") or {})
+def late_signed(root: Path, m: dict) -> dict | None:
+    """ORCH-3711: the signed object of a 1:1 delegate, start or allow from a workspace that check_incoming
+    refused as `expired` (the signature, sender and `to` are checked before the time), but only when it
+    also passes every check that comes after the time there (outer fields as signed, an allow is a
+    person's, not before the floor) and that (from, id) was not taken here before (a copy the relay handed
+    over again late). Else None: nothing is said about it."""
+    try:
+        s = msgsig.read_strict_json(msgsig.read_envelope(m.get("envelope")).signed)
+        msgsig.check_fields(s)
+    except (msgsig.SigError, ValueError):
+        return None
+    if s.get("type") not in msgsig.EXPIRING_TYPES or not isinstance(s.get("to"), str):
+        return None  # a group's copy has its own notes
+    if not str(s.get("from", "")).startswith("ws_") or not _outer_matches(m, s):
+        return None
+    if s["type"] == "allow" and s.get("origin") != "person":
+        return None
+    st = _load(root)
+    if s["created_ms"] < st.get("floor_ms", 0) or f"{s['from']}/{s['id']}" in (st.get("seen") or {}):
+        return None
+    return s
 
 
 def require_person(what: str, root: Path | None = None, by: str | None = None) -> None:

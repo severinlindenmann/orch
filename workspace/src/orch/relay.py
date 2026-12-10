@@ -3248,37 +3248,18 @@ NOT_STARTED_LATE = (
 )
 
 
-def _late_signed(m: dict) -> dict | None:
-    """The signed fields of a message the trust check refused as `expired`. That check verifies the signature
-    before the time, so these are the sender's own words; the unsigned outer fields are never used."""
-    from orch import msgsig
-
-    try:
-        e = msgsig.read_envelope(m.get("envelope"))
-        s = msgsig.read_strict_json(e.signed)
-        msgsig.check_fields(s)
-    except (msgsig.SigError, ValueError):
-        return None
-    if s.get("type") not in msgsig.EXPIRING_TYPES or not isinstance(s.get("to"), str):
-        return None  # a group's copy has its own notes
-    frm = s.get("from")
-    return s if isinstance(frm, str) and frm.startswith("ws_") else None
-
-
 def _tell_expired(root: Path, m: dict) -> None:
     """Never silent (R3.1): a delegate or start that came too late is answered with a failure update, so the
     sender's ticket says Not started (one id per message: a second pull of the same message is dropped by the
     relay). A late allow: the task runs on their side; our ticket says Allowed and, for an Always, that the
     next task asks again (its token is not kept from a message refused here). Never fails the pull."""
-    s = _late_signed(m)
-    if s is None:
-        return
-    frm, mid = s["from"], s["id"]
     from orch import msgtrust
 
     try:
-        if msgtrust.was_taken(root, frm, mid):
-            return  # taken in time; the relay only handed it over again after its hour
+        s = msgtrust.late_signed(root, m)
+        if s is None:
+            return
+        frm, mid = s["from"], s["id"]
         if s["type"] in ("delegate", "start"):
             fid = _result_id("expired", mid, 0, frm)
             if fid in posted_ids(root) or (_outbox(root) / f"{fid}.json").exists():
@@ -3290,16 +3271,16 @@ def _tell_expired(root: Path, m: dict) -> None:
         if not isinstance(reply_to, str):
             return
         late = {"from": frm, "reply_to": reply_to}
-        e = _receipt_for(root, late)
-        if e is None or e.get("type") not in ("delegate", "start"):
+        ours = _receipt_for(root, late)
+        if ours is None or ours.get("type") not in ("delegate", "start"):
             return
-        before = receipts(root)["got"].get(e["id"])
+        before = receipts(root)["got"].get(ours["id"])
         if isinstance(before, dict) and before.get("state") in ("allowed", "failed", "result", "declined"):
             return  # already said (the same late allow again, or the task went on)
         with locked(root):
             _note_task_state(root, late, "allowed")
         body = s.get("body") if isinstance(s.get("body"), dict) else {}
-        if body.get("mode") == "permanent" and isinstance(e.get("ticket"), str):
+        if body.get("mode") == "permanent" and isinstance(ours.get("ticket"), str):
             who = _shown_name(root, frm, "the other workspace")
             line = (
                 f"{who} chose Always, but it reached us after more than an hour: "
@@ -3307,7 +3288,7 @@ def _tell_expired(root: Path, m: dict) -> None:
             )
             tickets.apply_op(
                 root,
-                e["ticket"],
+                ours["ticket"],
                 lambda t: tickets.add_history(t, RECEIPT_BY, line, "relay"),
                 by=tickets.SYSTEM,
             )
