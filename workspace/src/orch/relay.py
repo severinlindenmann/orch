@@ -38,7 +38,7 @@ from orch import (
 from orch import (
     home as orch_home,
 )
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
 ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -290,8 +290,25 @@ def _seen_path(root: Path) -> Path:
     return root / ".orch" / "inbox-seen.json"
 
 
-def seen(root: Path) -> dict:
-    return net.read_json(_seen_path(root), {})
+def seen(root: Path, strict: bool = True) -> dict:
+    """{message id: when it was handled}. A missing file is empty. A file that is there but cannot be read
+    right now (antivirus, OneDrive, a half-synced copy) refuses (ORCH-3722): read as empty, the next
+    _mark_seen wrote one id over the whole list and every saved message ran again. strict=False (a view that
+    only shows): empty instead."""
+    p = _seen_path(root)
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        if not strict:
+            return {}
+        why = e.strerror if isinstance(e, OSError) and e.strerror else "it is not valid JSON"
+        raise Refused(
+            f"orch could not read {p} just now ({why}), so it handles no message this time. If a program "
+            "holds it, try again in a moment; if it stays broken, put back a copy from your backup."
+        ) from None
+    return doc if isinstance(doc, dict) else {}
 
 
 def _mark_seen(root: Path, mid: str) -> bool:
@@ -835,7 +852,10 @@ def _message(
         if type_ == "question" and isinstance(sealed.get("envelope"), dict):
             _note_signed_question(root, msg["id"], sealed["envelope"])
     raw = json.dumps(sealed).encode("utf-8")
-    path = _write_outbox(root, msg["id"], raw)
+    try:
+        path = _write_outbox(root, msg["id"], raw)
+    except FileExistsError:  # this id waits in the outbox already: the next flush sends it (ORCH-3724)
+        return {**msg, "sent": False}
     from orch import relay_view
 
     relay_view.record_sent(root, cut_links(root, msg))  # the sent log never keeps a link's key or token
@@ -4225,13 +4245,15 @@ def _hint_applied(root: Path, m: dict) -> bool:
 def auto_refresh(root: Path) -> bool:
     """When the admin's "new settings are waiting" notice is pending, do what `orch relay refresh` does.
     The refresh marks the notices seen. Nothing pending: no call. A failed refresh keeps the notice."""
+    done_ids = seen(root)
     for f in (root / ".orch" / "inbox").glob("m_*.json"):
+        if f.stem in done_ids:
+            continue
         m = net.read_json(f, None)
         if (
             isinstance(m, dict)
             and m.get("id") == f.stem
             and m.get("type") == "refresh-hint"
-            and f.stem not in seen(root)
             and not _hint_applied(root, m)
         ):
             try:
@@ -4456,14 +4478,12 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         _, arrival = _pull(root, wait)
     d = root / ".orch" / "inbox"
     pending = []
+    done_ids = seen(root)  # read once for the whole folder (ORCH-3722: once per file was seconds)
     for f in d.glob("m_*.json"):  # everything saved and not yet seen, also from earlier pulls
+        if f.stem in done_ids:
+            continue  # handled: not even read again
         m = net.read_json(f, None)
-        if (
-            isinstance(m, dict)
-            and m.get("id") == f.stem
-            and f.stem not in seen(root)
-            and f"{m.get('from')}/{f.stem}" not in seen(root)
-        ):
+        if isinstance(m, dict) and m.get("id") == f.stem and f"{m.get('from')}/{f.stem}" not in done_ids:
             pending.append(m)
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         from orch import commands
@@ -4573,6 +4593,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):
                         try:
                             note, applied = _phone_text(root, m, _phone_final(root, m["id"]))
+                        except LockBusy:
+                            continue  # a helper holds the ticket right now: the next pull tries again
                         except Transient:
                             _phone_try_again(root, m["id"])
                             continue  # not marked seen: the next pull tries again (the last one finishes it)
@@ -4598,8 +4620,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):  # another reader may have handled it meanwhile
                         try:
                             note, applied = _route_peer_text(root, m)
-                        except OSError:
-                            continue  # not marked seen: the next pull tries again (every step is idempotent)
+                        except (OSError, LockBusy):
+                            # not marked seen: the next pull tries again (every step is idempotent); a ticket
+                            # a helper holds right now is no bad message (ORCH-3710)
+                            continue
                         except (Refused, ValueError, KeyError, TypeError) as e:
                             # one bad message never blocks the ones behind it: it is marked seen with a note
                             note = f"could not pass on this message: {clean_untrusted(str(e), 200)}"
@@ -4614,7 +4638,7 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):  # another reader may have handled it meanwhile
                         try:
                             note, applied = _note_peer_status(root, m)
-                        except OSError:
+                        except (OSError, LockBusy):
                             continue  # not marked seen: the next pull tries again (idempotent by id)
                         except (Refused, ValueError, KeyError, TypeError) as e:
                             note = f"could not note this status: {clean_untrusted(str(e), 200)}"
