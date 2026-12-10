@@ -27,3 +27,12 @@ def test_an_unreadable_state_file_is_kept_never_overwritten_with_one_ticket(ws):
     update_state(ws, "t_new00001", last_run="y")
     assert json.loads((d / "state.json").read_text()) == {"t_new00001": {"last_run": "y"}}
     assert "t_keep0002" in (d / "state.json.broken").read_text()  # the old file is there to fix by hand
+
+
+def test_the_lock_works_without_the_core_installed(ws, monkeypatch):
+    """The add-on also runs on its own (`uv run --project automation`), where `orch` is not importable."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "orch.procs", None)  # import orch.procs -> ImportError
+    update_state(ws, "t_alone001", last_run="x")
+    assert load_state(ws)["t_alone001"] == {"last_run": "x"}

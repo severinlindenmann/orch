@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -108,13 +109,54 @@ def save_state(root: Path, state: dict) -> None:
             os.unlink(tmp)
 
 
+def file_lock(path: Path, wait: float = 10.0):
+    """Core's one file lock (orch.procs.file_lock: Windows, macOS, Linux); the same lock of our own when the add-on
+    runs without the core installed next to it. Yields False when it could not be had within `wait` seconds."""
+    try:
+        from orch.procs import file_lock as core_lock
+    except ImportError:
+        return _own_lock(path, wait)
+    return core_lock(path, wait=wait)
+
+
+@contextlib.contextmanager
+def _own_lock(path: Path, wait: float):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as f:
+        end = time.monotonic() + wait
+        got = False
+        while not got:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                got = True
+            except OSError:
+                if time.monotonic() > end:
+                    break
+                time.sleep(0.01)
+        try:
+            yield got
+        finally:
+            if got and os.name == "nt":
+                import msvcrt
+
+                with contextlib.suppress(OSError):
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def update_state(root: Path, tid: str, **kw) -> None:
     """Change one ticket's keys. The loop, `script run` and the dashboard all write state.json: one lock around
     read, change and replace, so no process drops another one's change (ORCH-3789)."""
-    from orch.procs import file_lock  # core's one file lock (Windows, macOS, Linux)
-
     d = sdir(root)
-    with file_lock(d / "state.lock", wait=10.0) as got:
+    with file_lock(d / "state.lock") as got:
         if not got:
             raise RuntimeError("The automation state is busy in another process. Try again in a moment.")
         st = _read_for_update(d)
