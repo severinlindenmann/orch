@@ -532,8 +532,19 @@ def _template_files(name: str) -> dict[str, bytes]:
     }
 
 
+_REFRESHED: set[str] = set()
+
+
+def reset_template_refresh() -> None:
+    """Forget which workspaces were refreshed in this process (tests; the next found() refreshes again)."""
+    _REFRESHED.clear()
+
+
 def _refresh_templates(root: Path) -> None:
     """Refresh recognized, unchanged shipped copies. An edited or unknown folder always wins.
+
+    Once per process and workspace: found() runs on every status, ask and live look, and a refresh reads every
+    shipped template and fingerprints every installed copy (ORCH-3823). A new Personal process refreshes again.
 
     Historical hashes were taken from this repository's shipped Companion/Outlook templates (ORCH-3125).
     New copies keep their template hash in ways.json, outside the person's program folder.
@@ -542,6 +553,10 @@ def _refresh_templates(root: Path) -> None:
 
     if not folder(root).is_dir() or folder(root).is_symlink():
         return
+    key = str(root)
+    if key in _REFRESHED:
+        return
+    _REFRESHED.add(key)
     package = resources.files("orch_personal")
     known = json.loads(package.joinpath("way_template_hashes.json").read_text(encoding="utf-8"))
     for template in package.joinpath("way_templates").iterdir():

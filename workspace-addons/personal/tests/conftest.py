@@ -30,6 +30,14 @@ def stored_keys(monkeypatch):
     return needles
 
 
+@pytest.fixture(autouse=True)
+def fresh_process_memos():
+    """Memos kept once per process (way template refresh) start empty in every test."""
+    from orch_personal import ways
+
+    ways.reset_template_refresh()
+
+
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     root = tmp_path / "ws"
