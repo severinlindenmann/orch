@@ -117,3 +117,49 @@ def test_action_list_is_short_and_has_an_empty_state():
     empty = charts.actions_list([], {})
     assert empty["items"] == [] and empty["empty"]["title"] == "Nothing done yet"
     _validate([empty])
+
+
+# ---- the Monitor page's live card: Hour, Day and Month (ORCH-3681, owner 10 Dec) ----
+
+
+def test_ranges_hour_keeps_every_reading_at_its_time():
+    pts = [_pt(NOW - 7200), _pt(NOW - 1800, cpu=55), _pt(NOW - 60, cpu=12)]
+    r = charts.ranges(pts, [], NOW)["hour"]
+    assert r["start"] == round(NOW - 3600) and r["end"] == round(NOW) and r["step"] == 0
+    assert [p["cpu"] for p in r["points"]] == [55, 12]  # older than an hour: left out
+    assert r["first"] == round(NOW - 1800)  # a short hour is drawn from where it starts
+
+
+def test_ranges_day_is_busiest_per_hour_at_the_hours_start_and_lowest_free_disk():
+    h = int((NOW - 3 * 3600) // 3600) * 3600
+    pts = [_pt(h + 300, cpu=10, disk=90), _pt(h + 900, cpu=80, mem=5, disk=70), _pt(h + 1200, cpu=None, disk=80)]
+    r = charts.ranges(pts, [], NOW)["day"]
+    assert r["step"] == 3600 and len(r["points"]) == 1
+    p = r["points"][0]
+    assert p["t"] == h and p["cpu"] == 80 and p["mem"] == 20 and p["disk_free_gb"] == 70
+    assert r["first"] == round(h + 300)  # "History starts" names the real first reading
+
+
+def test_ranges_month_buckets_per_local_day_from_the_quarter_tier():
+    day1 = time.mktime((2026, 12, 8, 0, 0, 0, 0, 0, -1))
+    q = [_pt(day1 + 3600, cpu=30, disk=150), _pt(day1 + 7200, cpu=60, disk=140), _pt(NOW - 900, cpu=5, disk=120)]
+    r = charts.ranges([], q, NOW)["month"]
+    assert r["step"] == 86400
+    assert [(p["t"], p["cpu"], p["disk_free_gb"]) for p in r["points"]] == [
+        (round(day1), 60, 140),
+        (round(time.mktime((2026, 12, 10, 0, 0, 0, 0, 0, -1))), 5, 120),
+    ]
+
+
+def test_ranges_without_history_are_empty_not_zero():
+    r = charts.ranges([], [], NOW)
+    assert all(r[k]["points"] == [] and r[k]["first"] is None for k in ("hour", "day", "month"))
+    bad = charts.ranges([{"t": NOW - 60, "cpu": float("nan"), "mem": -1, "helpers": True}], [], NOW)["hour"]
+    assert bad["points"][0]["cpu"] is None and bad["points"][0]["mem"] is None and bad["points"][0]["helpers"] is None
+
+
+def test_action_line_is_the_same_on_the_tab_and_the_page():
+    titles = {"b-clean": "Clean old test temp folders"}
+    a = {"rule": "b-clean", "do": "clean", "freed_gb": 0.1, "target": "folders:pytest-temp"}
+    assert charts.action_line(a, titles) == "Clean old test temp folders: 0.1 GB freed."
+    assert "pytest-temp" not in charts.action_line(a, titles)

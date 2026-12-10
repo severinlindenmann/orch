@@ -99,6 +99,56 @@ def disk_chart(points: list[dict], now: float) -> dict:
     }
 
 
+KEYS = ("cpu", "mem", "helpers", "disk_free_gb")
+LOWEST = {"disk_free_gb"}  # free space: the lowest of a bucket; the rest: the highest (busiest)
+
+
+def _bucket_point(t: float, rows: list[dict]) -> dict:
+    p: dict = {"t": round(t)}
+    for k in KEYS:
+        vs = [v for r in rows if (v := _num(r.get(k))) is not None]
+        p[k] = (min(vs) if k in LOWEST else max(vs)) if vs else None
+    return p
+
+
+def ranges(minutes: list[dict], quarters: list[dict], now: float) -> dict:
+    """The live card's three spans for the Monitor page (ORCH-3681, owner 10 Dec: charts on the live numbers):
+    hour = every reading of the last hour, day = the busiest reading per hour (lowest free disk), month = the same per
+    day. Each: {start, end, first (the oldest reading's time or None), points: [{t, cpu, mem, helpers, disk_free_gb}]}.
+    Points sit at their true time; a span with a short history is drawn from where it starts, never stretched."""
+
+    def span(points: list[dict], span_s: int, step: int, key: Callable[[float], float] | None) -> dict:
+        start = now - span_s
+        pts = [p for p in points if isinstance(p.get("t"), (int, float)) and start <= p["t"] <= now + 60]
+        if key is None:
+            out = [{"t": round(p["t"]), **{k: _num(p.get(k)) for k in KEYS}} for p in pts]
+        else:  # a bucket's point sits at the bucket's start and covers `step` seconds
+            out = [_bucket_point(key(rows[0]["t"]), rows) for rows in _buckets(pts, lambda t: str(key(t))).values()]
+        first = round(pts[0]["t"]) if pts else None
+        return {"start": round(start), "end": round(now), "step": step, "first": first, "points": out[-200:]}
+
+    def local_midnight(t: float) -> float:
+        lt = time.localtime(t)
+        return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
+
+    return {
+        "hour": span(minutes, 3600, 0, None),
+        "day": span(minutes, 86400, 3600, lambda t: int(t // 3600) * 3600),
+        "month": span(quarters or minutes, DAYS * 86400, 86400, local_midnight),
+    }
+
+
+def action_line(a: dict, titles: dict) -> str:
+    """One action of the audit in plain words, the same on the dashboard tab and on the Monitor page."""
+    target = str(a.get("target") or "")
+    if target.startswith("computer:"):  # 'computer:this' says nothing; another computer by its name
+        other = None if target == "computer:this" else target.split(":", 1)[1]
+        a = {**a, "target": other, "other": other}
+    elif target.startswith("folders:"):  # a clean names its entry in plain words ('test folders'), not the id
+        a = {**a, "entry": a.get("entry") or target.split(":", 1)[1], "target": None}
+    return _row_text(a, titles)[:200]
+
+
 def _row_text(a: dict, titles: dict) -> str:
     """The rule's title and only what it adds: rule titles already say what happens ('... new helpers wait')."""
     if a.get("try") or a.get("skipped") or a.get("do") == "stop":
@@ -118,12 +168,6 @@ def actions_list(actions: list[dict], titles: dict) -> dict:
     for a in actions:
         if a.get("do") not in DID or not a.get("rule"):
             continue
-        target = str(a.get("target") or "")
-        if target.startswith("computer:"):  # 'computer:this' says nothing; another computer by its name
-            other = None if target == "computer:this" else target.split(":", 1)[1]
-            a = {**a, "target": other, "other": other}
-        elif target.startswith("folders:"):  # a clean names its entry in plain words ('test folders'), not the id
-            a = {**a, "entry": a.get("entry") or target.split(":", 1)[1], "target": None}
         at = a.get("at") or ""
         when = None
         try:
@@ -131,7 +175,7 @@ def actions_list(actions: list[dict], titles: dict) -> dict:
             when = f"{_day(t)} {time.strftime('%H:%M', time.localtime(t))}"
         except ValueError:
             pass
-        it = {"title": _row_text(a, titles)[:200]}
+        it = {"title": action_line(a, titles)}
         if when:
             it["subtitle"] = when
         items.append(it)
