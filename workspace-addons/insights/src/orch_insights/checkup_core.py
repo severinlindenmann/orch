@@ -25,6 +25,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .look import needs_look
+
 
 def _orch_cmd() -> list[str]:
     """How orch is started: this Python's own orch where the launcher must not be (orch.exe on Windows, or no orch
@@ -554,7 +556,9 @@ def _cases(root: Path, doc: dict, before: dict, after: dict) -> dict:
         words = set(_WORD.findall(f"{t.get('title', '')} {t.get('done_when', '') or ''}".lower()))
         was = _score(words, f"{doc['target']['name']} {old_fm.get('description', '')}")
         now = _score(words, f"{doc['target']['name']} {new_fm.get('description', '')}")
-        if not touched and before.get("SKILL.md") == after.get("SKILL.md"):  # by content, not by path spelling
+        if not touched and before.get("SKILL.md") == after.get(
+            "SKILL.md"
+        ):  # by content, not by path spelling
             res, say = "same", "SKILL.md was not changed, so the skill fits this ticket as before."
         elif problems:
             res, say = "worse", problems[0]
@@ -880,20 +884,20 @@ def finder(root: Path, days: int = 30) -> dict:
     used = {(i.get("kind"), i.get("name")) for i in items if i.get("uses")}
     found = []
     for i in items:
-        uses, failed = i.get("uses") or 0, i.get("failed") or 0
+        uses, failed, refused = i.get("uses") or 0, i.get("failed") or 0, i.get("refused") or 0
         if (
             i.get("kind") == "skill"
             and i.get("source") in ("workspace", "admin")
-            and (failed >= 2 or (uses and failed / uses >= 0.3))
+            and needs_look("skill", uses, failed, refused)
         ):
             found.append(
                 {
                     "kind": "skill.fix",
                     "name": i["name"],
-                    "text": f"skill {i['name']} failed {failed} of {uses} times",
+                    "text": f"skill {i['name']} failed {failed + refused} of {uses} times",
                 }
             )
-        if i.get("kind") == "key" and (i.get("refused") or 0) > 0:
+        if i.get("kind") == "key" and needs_look("key", uses, failed, refused):
             found.append(
                 {
                     "kind": "key.ask_admin",

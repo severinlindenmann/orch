@@ -79,7 +79,9 @@ def _options(key, current, can_act, locked=False):
     if key == "insights.keep_days" and current is not None and current not in KEYS[key][1]:
         # set by hand (`orch record settings set insights.keep_days 60`): shown first and picked, never silently 30
         days = f"{current} day" if current == "1" else f"{current} days"
-        options.append({"value": current, "label": f"{days} (set by hand)", "selected": True, "disabled": False})
+        options.append(
+            {"value": current, "label": f"{days} (set by hand)", "selected": True, "disabled": False}
+        )
     for value in KEYS[key][1]:
         disabled = locked or (not can_act and value != current)
         selected = value == current

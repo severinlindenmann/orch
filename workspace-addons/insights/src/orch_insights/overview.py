@@ -7,6 +7,8 @@ from importlib import resources
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from .look import needs_look
+
 SCHEMA = json.loads(resources.files("orch_insights").joinpath("answer.schema.json").read_text())
 FORMATS = FormatChecker()
 
@@ -112,10 +114,7 @@ def _health(item, generated):
         return "unknown"
     if item["seen"] == "not_seen":
         return "idle"
-    bad = item["failed"] + item["refused"]
-    if (item["uses"] >= 3 and bad >= 1 and bad / item["uses"] >= 0.2) or (
-        item["kind"] in ("key", "mcp") and item["refused"] > 0
-    ):
+    if needs_look(item["kind"], item["uses"], item["failed"], item["refused"]):
         return "look"
     if item["first_seen"]:
         age = datetime.fromisoformat(generated) - datetime.fromisoformat(item["first_seen"])
