@@ -21,10 +21,12 @@ actor MockRelay: RelayAPI {
     var offline = false
     enum SpeechMode { case ok, capReached, off, failed }
     var speechMode: SpeechMode = .ok
-    private var uploadFailures: [Int] = [], sendFailures: [Int] = []
+    private var uploadFailures: [Int] = [], sendFailures: [Int] = [], answerFailures: [Int] = []
     /// Test hooks: the next upload / send calls fail with these statuses (one status per call), then work again.
     func queueUploadFailures(_ s: [Int]) { uploadFailures = s }
     func queueSendFailures(_ s: [Int]) { sendFailures = s }
+    /// The next answers are refused with these statuses (ORCH-3694), one per answer.
+    func queueAnswerFailures(_ s: [Int]) { answerFailures = s }
     private(set) var uploadCalls = 0
     /// Test hook (ORCH-3540): while on, every upload hangs like a big video on a slow network (at most 10 s).
     private var holdingUploads = false
@@ -726,6 +728,7 @@ actor MockRelay: RelayAPI {
         // Simulator evidence hook `-mockFailAnswers YES`: reads work, sending an answer fails like no network (the card stays "Saved on this phone").
         if UserDefaults.standard.bool(forKey: "mockFailAnswers") { throw URLError(.notConnectedToInternet) }
         answerRequests.append(r)
+        if !answerFailures.isEmpty { let s = answerFailures.removeFirst(); throw RelayError.api(status: s, code: "invalid", message: "This answer does not fit the question.") }
         if let id = clientIds[r.clientId] { return SendReceipt(id: id, clientId: r.clientId, duplicate: true) }
         guard all.contains(where: { $0.id == r.questionMessageId }) else { throw RelayError.api(status: 404, code: "not_found", message: "Question not found.") }
         // Simulator evidence hook `-mockRace YES`: another phone answered "DATE" a moment before this one.

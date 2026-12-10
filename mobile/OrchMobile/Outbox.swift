@@ -447,10 +447,20 @@ final class Outbox {
         item.questionTicket = question.message.ticket
     }
 
+    /// The answer already queued for this question, if it still counts. A refused one (ORCH-3694: "Not sent", the card is
+    /// open again) that the relay surely never stored is dropped, so a new answer to the question can take its place.
+    private func liveAnswer(to questionId: String) -> OutboxItem? {
+        guard let existing = items.first(where: { $0.kind == .answer && $0.questionMessageId == questionId }) else { return nil }
+        guard existing.failure != nil, existing.mayBeStored != true, existing.sentMessageId == nil else { return existing }
+        discard(existing.clientId)
+        return nil
+    }
+
     /// Queue an answer to a question. The same `client_id` is used on every retry; one answer per question is queued.
+    /// A refused earlier answer is replaced (new `client_id`).
     @discardableResult
     func enqueueAnswer(question: Question, answer: String, discard: Bool = false, now: Date = Date()) -> OutboxItem {
-        if let existing = items.first(where: { $0.kind == .answer && $0.questionMessageId == question.id }) { return existing }
+        if let existing = liveAnswer(to: question.id) { return existing }
         var item = OutboxItem(clientId: UUID().uuidString.lowercased(), phone: phone, kind: .answer, workspace: question.message.from,
                               createdAt: ISO8601DateFormatter().string(from: now), questionMessageId: question.id, answer: answer)
         if discard { item.discard = true }
@@ -478,7 +488,7 @@ final class Outbox {
     /// (copied; uploaded before the answer is sent). Throws `VerdictProblem`; nothing is queued then.
     @discardableResult
     func enqueueAnswer(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], now: Date = Date()) throws -> OutboxItem {
-        if let existing = items.first(where: { $0.kind == .answer && $0.questionMessageId == question.id }) { return existing }
+        if let existing = liveAnswer(to: question.id) { return existing }
         let clientId = UUID().uuidString.lowercased()
         let pending = try answerFiles(files, clientId: clientId)
         do { try Self.checkVerdict(Self.wireVerdict(verdict, files: pending, dummy: true), for: question) } catch { removeFolder(clientId); throw error }
