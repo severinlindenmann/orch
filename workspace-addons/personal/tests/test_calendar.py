@@ -276,6 +276,23 @@ def test_suggest_lands_in_needs_you_and_opens_only_on_the_persons_click(added):
         api.calendar_answer(added, person(), s["id"], True)
 
 
+def test_accept_stays_open_when_calendar_cannot_be_opened(added, monkeypatch):
+    import subprocess
+
+    api.calendar_rule(added, person(), "Work", "titles", None)
+    s = api.calendar_suggest(added, helper(), "Offerte", "2026-11-19T15:00+01:00", 60)
+    monkeypatch.delenv("ORCH_PERSONAL_CALENDAR_READER", raising=False)
+    for boom in (FileNotFoundError("open"), subprocess.TimeoutExpired("open", 30)):
+
+        def fail(*a, _b=boom, **k):
+            raise _b
+
+        monkeypatch.setattr(subprocess, "run", fail)
+        with pytest.raises(store.Refused, match="Open this file yourself: .*suggested-"):
+            api.calendar_answer(added, person(), s["id"], True)
+        assert any(r["id"] == s["id"] for r in cal.suggestions(added))  # still open, not lost
+
+
 def test_suggest_refused_when_rule_is_never(added):
     api.calendar_rule(added, person(), None, None, "never")
     with pytest.raises(store.Refused, match="does not let helpers suggest"):

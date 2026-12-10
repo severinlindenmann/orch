@@ -634,10 +634,10 @@ def close_suggestion(root: Path, sid: str, accept: bool) -> dict:
         row = next((r for r in rows if r.get("id") == sid and r.get("state") == "open"), None)
         if not row:
             raise Refused("That suggestion is no longer open.")
+        if accept:  # open first: if Calendar cannot be opened the suggestion stays open
+            _open_in_calendar(root, row)
         row["state"] = "accepted" if accept else "dismissed"
         store._atomic_write(_sugg_file(root), json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
-    if accept:
-        _open_in_calendar(root, row)
     return row
 
 
@@ -670,7 +670,13 @@ def _open_in_calendar(root: Path, row: dict) -> None:
     f.write_text(ics(row), encoding="utf-8")
     if os.environ.get("ORCH_PERSONAL_CALENDAR_READER"):  # tests: never open an app
         return
-    subprocess.run(["/usr/bin/open", "-a", "Calendar", str(f)], capture_output=True, timeout=30, check=False)
+    try:
+        done = subprocess.run(["/usr/bin/open", "-a", "Calendar", str(f)], capture_output=True, timeout=30, check=False)
+        failed = done.returncode != 0
+    except (OSError, subprocess.SubprocessError):  # no /usr/bin/open (Linux, Windows) or it hung
+        failed = True
+    if failed:
+        raise Refused(f"Calendar did not open. Open this file yourself: {f}")
 
 
 def parse_day(text: str | None, zone: ZoneInfo | None = None) -> dt.date:
