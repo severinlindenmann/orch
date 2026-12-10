@@ -1,7 +1,7 @@
 """Out of macOS's background band (ORCH-3615).
 
 Until ORCH-3569 every add-on start ran in a launchd job of ProcessType Background. What that job left running
-(the dashboard, automation, the helper tmux server) and everything those start runs at scheduler priority 4,
+(the dashboard, automation, the helper tmux server) and everything those start runs at kernel priority 4,
 where macOS holds back every file write while the disk is busy. The fix of the start job does not reach
 processes that already run: a process cannot lift itself out of the band (setpriority, QoS and the I/O policy
 all stay; probed under a Background job), and its children inherit it. What does work: posix_spawn with the
@@ -29,7 +29,7 @@ _SETSIGMASK = 0x08  # POSIX_SPAWN_SETSIGMASK
 
 
 def priority(pid: int) -> int | None:
-    """The scheduler priority `ps -o pri` shows for this process; None when it cannot be read."""
+    """The kernel priority `ps -o pri` shows for this process; None when it cannot be read."""
     if sys.platform != "darwin" or not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
     try:
