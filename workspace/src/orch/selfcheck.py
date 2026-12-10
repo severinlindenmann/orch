@@ -54,10 +54,11 @@ def run_orch(argv: list[str], root: Path) -> tuple[int, str]:
 
 
 def _twice(run: Runner, argv: list[str], root: Path, ok: Callable[[int, str], bool]) -> tuple[bool, int]:
-    """Run one probe; when it fails, once more after RETRY_PAUSE. (passed, exit code of the last try)."""
+    """Run one probe; when it fails, once more after RETRY_PAUSE. (passed, exit code of the last try). One
+    that already waited TIMEOUT is not run again: a second wait would only make a slow update slower."""
     rc, out = run(argv, root)
-    if ok(rc, out):
-        return True, rc
+    if ok(rc, out) or rc == TIMED_OUT:
+        return ok(rc, out), rc
     time.sleep(RETRY_PAUSE)
     rc, out = run(argv, root)
     return ok(rc, out), rc

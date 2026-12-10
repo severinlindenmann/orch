@@ -367,10 +367,13 @@ def test_a_probe_with_no_answer_says_the_computer_may_be_busy(tmp_path):
     class Slow(Fake):
         def __call__(self, argv, root):
             if argv == ["alpha", "list", "--json"]:
+                self.asked.append(argv)
                 return selfcheck.TIMED_OUT, "timed out"
             return super().__call__(argv, root)
 
-    got = {r["name"]: r for r in selfcheck.run_checks(tmp_path, Slow(), no_servers)}
+    slow = Slow()
+    got = {r["name"]: r for r in selfcheck.run_checks(tmp_path, slow, no_servers)}
+    assert slow.asked.count(["alpha", "list", "--json"]) == 1  # it already waited 60 s: no second wait
     why = got["Factory list"]["why"]
     assert why.startswith("the Factory list does not open (no answer within 60 s")
     assert "run orch update again later" in why
