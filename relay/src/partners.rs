@@ -1,0 +1,1399 @@
+//! Relay partners, part 2: two relays connect (ORCH-3384, contracts/relay-partners.md sections 5-8).
+//!
+//! Admin A makes a one-time invite (24 h, five tries, only its hash is kept) and gives the invite text to admin B.
+//! Relay B fetches A's card, checks it against the code and relay id in the invite, and sends a signed hello with
+//! its own card. Both relays now hold a `waiting` partner. The two admins read their codes to each other on a call,
+//! and each presses "The codes match" on their own page; each relay then sends a signed accept. A partner is
+//! `active` only when both admins confirmed. Pause, resume and remove are signed state notes; their effect on our
+//! side is at once and local, the note only tells the other side. Block keeps the partner's signing key on a list
+//! that Remove and a new invite never lift.
+//!
+//! Nothing here carries messages or names a workspace: that is ORCH-3385/3386. Until a relay has an open invite or
+//! a partner, every `/fed/v1/*` route answers `404`.
+use crate::crypto;
+use crate::error::*;
+use crate::msgsig;
+use crate::relaycard::{self, Card, Expect};
+use crate::state::AppState;
+use crate::util::*;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use ed25519_dalek::Signer;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+pub const INVITE_PREFIX: &str = "orch-partner:1:";
+/// An invite works once, for 24 hours, and dies after five failed tries.
+pub const INVITE_TTL: i64 = 24 * 3600;
+pub const INVITE_TRIES: i64 = 5;
+/// A partner that is still `waiting` after 24 hours is dropped ("Not accepted").
+pub const WAITING_TTL: i64 = 24 * 3600;
+/// Statements carry their time; more than five minutes off is refused (`clock`).
+pub const CLOCK_SKEW_MS: i64 = 300_000;
+/// Body cap of every `/fed/v1/*` call in this part.
+pub const MAX_FED_BODY: usize = 16 * 1024;
+const MAX_ANSWER: usize = 64 * 1024;
+const MAX_LABEL: usize = 80;
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub const HELLO_FIELDS: [&str; 8] = [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce",
+];
+pub const ACCEPT_FIELDS: [&str; 9] = [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms",
+];
+pub const STATE_FIELDS: [&str; 7] = [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms",
+];
+pub const NOTE_STATES: [&str; 3] = ["paused", "resumed", "removed"];
+
+/// Test relays only: `ORCH_RELAY_TEST_PARTNER_LOOPBACK=1` lets a relay serve a card for, and talk to, an
+/// `http://127.0.0.1:<port>` address, so two relays on one machine can be partners in a test. Read once; a real
+/// relay never sets it.
+pub fn test_loopback() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("ORCH_RELAY_TEST_PARTNER_LOOPBACK").as_deref() == Ok("1");
+        if on {
+            tracing::warn!("relay partners may use http://127.0.0.1 (test relay only)");
+        }
+        on
+    })
+}
+
+fn b64(b: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(b)
+}
+
+fn sha_b64(b: &[u8]) -> String {
+    b64(&Sha256::digest(b))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Compact JSON in the given field order (the signed bytes of a statement).
+pub fn compact(fields: &[&str], v: &Value) -> Vec<u8> {
+    let mut out = b"{".to_vec();
+    for (i, f) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        out.extend(serde_json::to_vec(f).unwrap_or_default());
+        out.push(b':');
+        out.extend(serde_json::to_vec(&v[*f]).unwrap_or_default());
+    }
+    out.push(b'}');
+    out
+}
+
+/// Why a statement is refused; `code()` is the contract's code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StmtError {
+    BadJson,
+    BadField(&'static str),
+    BadSignature,
+}
+
+impl StmtError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            StmtError::BadJson => "bad_json",
+            StmtError::BadField(_) => "bad_field",
+            StmtError::BadSignature => "bad_signature",
+        }
+    }
+}
+
+/// Read signed statement bytes: strict JSON, exactly `fields`, `v` = 1, `type` = `typ`, then the signature by
+/// `key` under `purpose`. Field values are checked by the caller after this.
+pub fn read_statement(
+    bytes: &[u8],
+    sig: &[u8],
+    key: &[u8; 32],
+    purpose: &str,
+    typ: &str,
+    fields: &[&str],
+) -> Result<Map<String, Value>, StmtError> {
+    if bytes.len() > MAX_FED_BODY {
+        return Err(StmtError::BadField("size"));
+    }
+    let m = msgsig::read_strict_json(bytes).map_err(|_| StmtError::BadJson)?;
+    if m.len() != fields.len() || fields.iter().any(|f| !m.contains_key(*f)) {
+        return Err(StmtError::BadField("fields"));
+    }
+    if !(m["v"].is_i64() && m["v"].as_i64() == Some(1)) {
+        return Err(StmtError::BadField("v"));
+    }
+    if m["type"].as_str() != Some(typ) {
+        return Err(StmtError::BadField("type"));
+    }
+    let created = m["created_ms"].as_i64();
+    if !m["created_ms"].is_i64() || !created.is_some_and(|n| (0..=msgsig::MAX_SAFE_INT).contains(&n))
+    {
+        return Err(StmtError::BadField("created_ms"));
+    }
+    for (k, v) in &m {
+        if !matches!(k.as_str(), "v" | "created_ms") && !v.is_string() {
+            return Err(StmtError::BadField("fields"));
+        }
+    }
+    if sig.len() != 64 || !msgsig::verify_raw(key, &relaycard::signature_input(purpose, bytes), sig)
+    {
+        return Err(StmtError::BadSignature);
+    }
+    Ok(m)
+}
+
+// ------------------------------------------------------------------ the invite text
+
+/// The parts of an invite text `orch-partner:1:<origin>:<relay_id>:<code>:<invite_id>:<secret>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteText {
+    pub origin: String,
+    pub relay_id: String,
+    /// The code without spaces (32 Crockford characters).
+    pub fingerprint: String,
+    pub invite_id: String,
+    pub secret: String,
+}
+
+pub fn invite_text(origin: &str, relay_id: &str, fingerprint: &str, id: &str, secret: &str) -> String {
+    format!(
+        "{INVITE_PREFIX}{origin}:{relay_id}:{}:{id}:{secret}",
+        fingerprint.replace(' ', "")
+    )
+}
+
+/// Read an invite text (spaces and line breaks around it are dropped). `None` = not an invite text.
+pub fn parse_invite(text: &str) -> Option<InviteText> {
+    let t: String = text.split_whitespace().collect();
+    let rest = t.strip_prefix(INVITE_PREFIX)?;
+    let mut parts = rest.rsplitn(5, ':');
+    let secret = parts.next()?.to_string();
+    let invite_id = parts.next()?.to_string();
+    let fingerprint = parts.next()?.to_string();
+    let relay_id = parts.next()?.to_string();
+    let origin = parts.next()?;
+    let ok_fp = fingerprint.len() == 32
+        && fingerprint
+            .bytes()
+            .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
+    let ok_secret = msgsig::b64url_decode_strict(&secret).is_some_and(|b| b.len() == 32);
+    if !(valid_id(&relay_id, "rl_", 10) && valid_id(&invite_id, "pi_", 10) && ok_fp && ok_secret)
+    {
+        return None;
+    }
+    let origin = relaycard::normalize_origin(origin).filter(|o| o == origin)?;
+    Some(InviteText {
+        origin,
+        relay_id,
+        fingerprint,
+        invite_id,
+        secret,
+    })
+}
+
+// ------------------------------------------------------------------ database
+
+pub fn init(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS partners(id TEXT PRIMARY KEY, conn_id TEXT NOT NULL, relay_id TEXT NOT NULL,
+            sign_key BLOB NOT NULL, card BLOB NOT NULL, role TEXT NOT NULL, invite_id TEXT NOT NULL,
+            our_card_sha TEXT NOT NULL, their_card_sha TEXT NOT NULL, state TEXT NOT NULL,
+            ours_ok INTEGER NOT NULL DEFAULT 0, theirs_ok INTEGER NOT NULL DEFAULT 0,
+            paused_us INTEGER NOT NULL DEFAULT 0, paused_them INTEGER NOT NULL DEFAULT 0,
+            them_note_ms INTEGER NOT NULL DEFAULT 0, label TEXT, created_at INTEGER NOT NULL, accepted_at INTEGER,
+            ended_at INTEGER, end_why TEXT, last_ok_at INTEGER, last_fail TEXT);
+         CREATE UNIQUE INDEX IF NOT EXISTS partners_live ON partners(relay_id) WHERE state!='removed';
+         CREATE TABLE IF NOT EXISTS partner_invites(id TEXT PRIMARY KEY, label TEXT, code_hash TEXT NOT NULL,
+            created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER, cancelled_at INTEGER,
+            tries INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS blocked_keys(key TEXT PRIMARY KEY, relay_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL, name TEXT, blocked_at INTEGER NOT NULL, reason TEXT);
+         CREATE TABLE IF NOT EXISTS fed_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+            partner TEXT, link TEXT, dir TEXT NOT NULL, from_addr TEXT, to_addr TEXT, type TEXT NOT NULL,
+            size INTEGER, result TEXT NOT NULL, why TEXT);
+         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);",
+    )
+}
+
+/// One audit line: who did what, never content.
+pub fn log(c: &Connection, partner: Option<&str>, dir: &str, typ: &str, result: &str, why: &str) {
+    let _ = c.execute(
+        "INSERT INTO fed_log(at, partner, dir, type, result, why) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![now(), partner, dir, typ, result, (!why.is_empty()).then_some(why)],
+    );
+}
+
+fn key_hash(k: &[u8]) -> String {
+    sha256_hex(k)
+}
+
+/// When a key was blocked, if it was.
+pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
+    c.query_row(
+        "SELECT blocked_at FROM blocked_keys WHERE key=?1",
+        [key_hash(key)],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// Drop what ran out: waiting partners after 24 h become `removed` ("Not accepted").
+pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
+    let t = now();
+    let gone: Vec<String> = c
+        .prepare("SELECT id FROM partners WHERE state='waiting' AND created_at < ?1")?
+        .query_map([t - WAITING_TTL], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in gone {
+        c.execute(
+            "UPDATE partners SET state='removed', ended_at=?2, end_why='expired' WHERE id=?1",
+            params![id, t],
+        )?;
+        log(c, Some(&id), "local", "expire", "ok", "not accepted within 24 hours");
+    }
+    Ok(())
+}
+
+/// Is any `/fed/v1/*` route open: an invite that can still be used, or a partner that is not removed.
+fn fed_open(c: &Connection) -> rusqlite::Result<bool> {
+    let t = now();
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM partner_invites WHERE used_at IS NULL AND cancelled_at IS NULL
+            AND expires_at > ?1 AND tries < ?2)
+         OR EXISTS(SELECT 1 FROM partners WHERE state!='removed')",
+        params![t, INVITE_TRIES],
+        |r| r.get(0),
+    )
+}
+
+fn own_relay_id(c: &Connection) -> rusqlite::Result<String> {
+    c.query_row("SELECT v FROM meta WHERE k='relay_id'", [], |r| r.get(0))
+}
+
+pub struct Row {
+    pub id: String,
+    pub conn_id: String,
+    pub relay_id: String,
+    pub sign_key: [u8; 32],
+    pub card: Option<Card>,
+    pub role: String,
+    pub invite_id: String,
+    pub our_card_sha: String,
+    pub their_card_sha: String,
+    pub state: String,
+    pub ours_ok: bool,
+    pub theirs_ok: bool,
+    pub paused_us: bool,
+    pub paused_them: bool,
+    pub them_note_ms: i64,
+    pub label: Option<String>,
+    pub created_at: i64,
+    pub accepted_at: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub end_why: Option<String>,
+    pub last_ok_at: Option<i64>,
+    pub last_fail: Option<String>,
+}
+
+const COLS: &str = "id, conn_id, relay_id, sign_key, card, role, invite_id, our_card_sha, their_card_sha, state,
+    ours_ok, theirs_ok, paused_us, paused_them, them_note_ms, label, created_at, accepted_at, ended_at, end_why,
+    last_ok_at, last_fail";
+
+fn card_aad(id: &str) -> String {
+    format!("partners|{id}")
+}
+
+/// Their stored card: sealed at rest (partner-written), read again with the full card check.
+fn open_card(master: &crypto::Key, id: &str, sealed: &[u8]) -> Option<Card> {
+    let body = crypto::open(master, &card_aad(id), sealed)?;
+    relaycard::verify_card(
+        &body,
+        &Expect {
+            allow_loopback_http: test_loopback(),
+            ..Default::default()
+        },
+    )
+    .ok()
+}
+
+fn row(master: &crypto::Key) -> impl Fn(&rusqlite::Row) -> rusqlite::Result<Row> + '_ {
+    move |r| {
+        let id: String = r.get(0)?;
+        let key: Vec<u8> = r.get(3)?;
+        let sealed: Vec<u8> = r.get(4)?;
+        Ok(Row {
+            card: open_card(master, &id, &sealed),
+            id,
+            conn_id: r.get(1)?,
+            relay_id: r.get(2)?,
+            sign_key: <[u8; 32]>::try_from(key).unwrap_or([0u8; 32]),
+            role: r.get(5)?,
+            invite_id: r.get(6)?,
+            our_card_sha: r.get(7)?,
+            their_card_sha: r.get(8)?,
+            state: r.get(9)?,
+            ours_ok: r.get::<_, i64>(10)? != 0,
+            theirs_ok: r.get::<_, i64>(11)? != 0,
+            paused_us: r.get::<_, i64>(12)? != 0,
+            paused_them: r.get::<_, i64>(13)? != 0,
+            them_note_ms: r.get(14)?,
+            label: r.get(15)?,
+            created_at: r.get(16)?,
+            accepted_at: r.get(17)?,
+            ended_at: r.get(18)?,
+            end_why: r.get(19)?,
+            last_ok_at: r.get(20)?,
+            last_fail: r.get(21)?,
+        })
+    }
+}
+
+pub fn get_row(c: &Connection, master: &crypto::Key, id: &str) -> rusqlite::Result<Option<Row>> {
+    c.query_row(
+        &format!("SELECT {COLS} FROM partners WHERE id=?1"),
+        [id],
+        row(master),
+    )
+    .optional()
+}
+
+/// The partner that is not removed with this relay id.
+pub fn live_by_relay(
+    c: &Connection,
+    master: &crypto::Key,
+    relay_id: &str,
+) -> rusqlite::Result<Option<Row>> {
+    c.query_row(
+        &format!("SELECT {COLS} FROM partners WHERE relay_id=?1 AND state!='removed'"),
+        [relay_id],
+        row(master),
+    )
+    .optional()
+}
+
+/// What the admin sees: one word for the partner's state.
+pub fn shown(r: &Row) -> &'static str {
+    match r.state.as_str() {
+        "waiting" if !r.ours_ok => "needs_you",
+        "waiting" => "waiting_them",
+        "active" if r.paused_us => "paused_us",
+        "active" if r.paused_them => "paused_them",
+        "active" => "connected",
+        _ if r.end_why.as_deref() == Some("blocked") => "blocked",
+        _ => "removed",
+    }
+}
+
+fn opt_time(t: Option<i64>) -> Value {
+    t.map(|t| Value::String(fmt_time(t))).unwrap_or(Value::Null)
+}
+
+pub fn row_json(r: &Row, our_code: &str) -> Value {
+    let (name, origin) = r
+        .card
+        .as_ref()
+        .map(|c| (c.name.clone(), c.origin.clone()))
+        .unwrap_or_default();
+    json!({
+        "id": r.id,
+        "name": name,
+        "origin": origin,
+        "relay_id": r.relay_id,
+        "label": r.label,
+        "role": if r.role == "inviter" { "invited_them" } else { "invited_us" },
+        "state": r.state,
+        "shown": shown(r),
+        "their_code": msgsig::fingerprint(&r.sign_key),
+        "our_code": our_code,
+        "ours_ok": r.ours_ok,
+        "theirs_ok": r.theirs_ok,
+        "paused_us": r.paused_us,
+        "paused_them": r.paused_them,
+        "created_at": fmt_time(r.created_at),
+        "accepted_at": opt_time(r.accepted_at),
+        "ended_at": opt_time(r.ended_at),
+        "end_why": r.end_why,
+        "last_ok_at": opt_time(r.last_ok_at),
+        "last_fail": r.last_fail,
+    })
+}
+
+// ------------------------------------------------------------------ our own keys and card
+
+struct Me {
+    relay_id: String,
+    sign: ed25519_dalek::SigningKey,
+    sign_public: [u8; 32],
+    /// The served card body `{"card","sig"}` and its signed bytes.
+    card_body: String,
+    card_bytes: Vec<u8>,
+}
+
+fn me(app: &AppState, c: &Connection) -> Res<Me> {
+    let Some(relaycard::KeyState::Ready(k)) = relaycard::load(c, &app.key)? else {
+        return Err(conflict(
+            "This relay's keys are lost, so it cannot connect to partners. See Signatures > Your relay's code.",
+        ));
+    };
+    let Some(card_body) = app.relay_card.lock().unwrap().clone() else {
+        return Err(conflict(
+            "This relay has no card: its public address (ORCH_RELAY_PUBLIC_ORIGIN) must be an https address.",
+        ));
+    };
+    let card = relaycard::verify_card(
+        card_body.as_bytes(),
+        &Expect {
+            allow_loopback_http: test_loopback(),
+            ..Default::default()
+        },
+    )
+    .map_err(|_| internal("own card unreadable"))?;
+    if card.sign_key != k.sign_public {
+        return Err(internal("own card does not match the keys"));
+    }
+    Ok(Me {
+        relay_id: own_relay_id(c)?,
+        sign: k.sign.clone(),
+        sign_public: k.sign_public,
+        card_body,
+        card_bytes: card.bytes,
+    })
+}
+
+fn sign(me: &Me, purpose: &str, bytes: &[u8]) -> String {
+    b64(&me
+        .sign
+        .sign(&relaycard::signature_input(purpose, bytes))
+        .to_bytes())
+}
+
+// ------------------------------------------------------------------ talking to the other relay
+
+/// Is this an address we may call: public https (looked up on every call), or with the test switch on,
+/// `http://127.0.0.1:<port>`.
+fn reachable(origin: &str) -> Result<reqwest::Url, String> {
+    let u = reqwest::Url::parse(origin).map_err(|_| "not an address".to_string())?;
+    if test_loopback()
+        && u.scheme() == "http"
+        && u.host() == Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST))
+        && u.port().is_some()
+    {
+        return Ok(u);
+    }
+    crate::subs_push::check_url(origin)
+        .map_err(|_| "their address must be a public https address".to_string())
+}
+
+async fn client_for(u: &reqwest::Url) -> Result<reqwest::Client, String> {
+    let local = u.scheme() == "http";
+    let mut b = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .https_only(!local)
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(TIMEOUT);
+    if let Some(url::Host::Domain(host)) = u.host() {
+        let addrs =
+            crate::subs_push::resolve_public(host, u.port_or_known_default().unwrap_or(443))
+                .await?;
+        b = b.resolve_to_addrs(host, &addrs);
+    }
+    b.build().map_err(|_| "could not start the request".to_string())
+}
+
+async fn read_capped(mut r: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    while let Some(chunk) = r.chunk().await.map_err(|_| "the answer broke off".to_string())? {
+        out.extend_from_slice(&chunk);
+        if out.len() > cap {
+            return Err("the answer is too big".into());
+        }
+    }
+    Ok(out)
+}
+
+/// Fetch and check the card at `origin` against what the invite says.
+async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
+    let unreachable = |why: String| ApiError {
+        status: StatusCode::BAD_GATEWAY,
+        code: "not_reachable",
+        message: format!("Their relay could not be reached ({why}). Check the invite text and try again."),
+    };
+    let u = reachable(&format!("{}{}", inv.origin, relaycard::CARD_PATH)).map_err(unreachable)?;
+    let client = client_for(&u).await.map_err(unreachable)?;
+    let r = client
+        .get(u)
+        .header("user-agent", "orch-relay")
+        .send()
+        .await
+        .map_err(|_| unreachable("no answer".into()))?;
+    if !r.status().is_success() {
+        return Err(unreachable(format!("it answered {}", r.status().as_u16())));
+    }
+    let body = read_capped(r, 2 * relaycard::MAX_CARD_BYTES).await.map_err(unreachable)?;
+    relaycard::verify_card(
+        &body,
+        &Expect {
+            origin: Some(&inv.origin),
+            fingerprint: Some(&inv.fingerprint),
+            relay_id: Some(&inv.relay_id),
+            allow_loopback_http: test_loopback(),
+        },
+    )
+    .map(|card| (card, body))
+    .map_err(|e| ApiError {
+        status: StatusCode::UNPROCESSABLE_ENTITY,
+        code: "card_mismatch",
+        message: format!(
+            "This invite does not match the relay at that address ({}). Ask their admin for a new invite.",
+            e.code()
+        ),
+    })
+}
+
+/// POST a statement to the other relay. `Ok((status, answer))` when it answered at all.
+async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value), String> {
+    let u = reachable(&format!("{origin}{path}"))?;
+    let client = client_for(&u).await?;
+    let r = client
+        .post(u)
+        .header("user-agent", "orch-relay")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                "no answer within 10 s".to_string()
+            } else {
+                "could not connect".to_string()
+            }
+        })?;
+    let s = r.status().as_u16();
+    let b = read_capped(r, MAX_ANSWER).await?;
+    Ok((s, serde_json::from_slice(&b).unwrap_or(Value::Null)))
+}
+
+/// Send a signed state note (or accept) and record how it went on the partner row.
+async fn deliver(app: &AppState, id: &str, origin: &str, path: &str, body: Value, typ: &str) -> bool {
+    let res = post_to(origin, path, &body).await;
+    let c = app.db.lock().unwrap();
+    let (ok, why) = match &res {
+        Ok((200, _)) => (true, String::new()),
+        Ok((s, v)) => (
+            false,
+            format!(
+                "their relay refused it ({s} {})",
+                v["error"].as_str().or(v["code"].as_str()).unwrap_or("")
+            )
+            .trim_end()
+            .trim_end_matches('(')
+            .to_string(),
+        ),
+        Err(e) => (false, e.clone()),
+    };
+    let why = why.replace(" ()", "");
+    if ok {
+        let _ = c.execute(
+            "UPDATE partners SET last_ok_at=?2, last_fail=NULL WHERE id=?1",
+            params![id, now()],
+        );
+    } else {
+        let _ = c.execute(
+            "UPDATE partners SET last_fail=?2 WHERE id=?1",
+            params![id, why],
+        );
+    }
+    log(&c, Some(id), "out", typ, if ok { "ok" } else { "failed" }, &why);
+    ok
+}
+
+// ------------------------------------------------------------------ public routes (/fed/v1/*)
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/fed/v1/hello", post(hello))
+        .route("/fed/v1/accept", post(accept))
+        .route("/fed/v1/state", post(state_note))
+        .layer(DefaultBodyLimit::max(MAX_FED_BODY))
+}
+
+fn refuse(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiError {
+    ApiError {
+        status,
+        code,
+        message: m.into(),
+    }
+}
+
+fn closed() -> ApiError {
+    refuse(StatusCode::NOT_FOUND, "not_found", "Not found.")
+}
+
+fn field<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
+    m.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn clock_ok(created_ms: i64) -> bool {
+    (created_ms - now_ms()).abs() <= CLOCK_SKEW_MS
+}
+
+fn clock_refusal() -> ApiError {
+    refuse(
+        StatusCode::UNAUTHORIZED,
+        "clock",
+        format!("The clocks of the two relays differ by more than 5 minutes (our time: {} ms).", now_ms()),
+    )
+}
+
+/// The outer body `{"<name>": "<b64 signed bytes>", "sig": "<b64>"}` (+ the hello's extra fields).
+fn outer(body: &[u8], fields: &[&str]) -> Res<Map<String, Value>> {
+    let m = msgsig::read_strict_json(body)
+        .map_err(|_| refuse(StatusCode::UNPROCESSABLE_ENTITY, "bad_json", "The body is not strict JSON."))?;
+    if m.len() != fields.len()
+        || fields.iter().any(|f| !m.get(*f).is_some_and(Value::is_string))
+    {
+        return Err(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bad_field",
+            format!("The body must have exactly: {}.", fields.join(", ")),
+        ));
+    }
+    Ok(m)
+}
+
+fn b64_field(m: &Map<String, Value>, k: &str) -> Res<Vec<u8>> {
+    msgsig::b64url_decode_strict(field(m, k)).ok_or_else(|| {
+        refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bad_field",
+            format!("{k} is not base64url."),
+        )
+    })
+}
+
+/// `POST /fed/v1/hello` `{"invite_id","secret","card","card_sig","hello","sig"}`: relay B answers our invite.
+async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
+    let c = app.db.lock().unwrap();
+    sweep(&c)?;
+    if !fed_open(&c)? {
+        return Err(closed());
+    }
+    let m = outer(&body, &["invite_id", "secret", "card", "card_sig", "hello", "sig"])?;
+    let invite_id = field(&m, "invite_id");
+    let inv: Option<(String, i64, Option<i64>, Option<i64>, i64, Option<String>)> = c
+        .query_row(
+            "SELECT code_hash, expires_at, used_at, cancelled_at, tries, label FROM partner_invites WHERE id=?1",
+            [invite_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+        )
+        .optional()?;
+    let gone = || {
+        refuse(
+            StatusCode::UNAUTHORIZED,
+            "invite_gone",
+            "This invite is not valid any more (used, taken back, run out or tried too often). Ask for a new one.",
+        )
+    };
+    let Some((hash, expires, used, cancelled, tries, label)) = inv else {
+        log(&c, None, "in", "hello", "refused", "unknown invite");
+        return Err(gone());
+    };
+    if used.is_some() || cancelled.is_some() || expires <= now() || tries >= INVITE_TRIES {
+        log(&c, None, "in", "hello", "refused", &format!("invite {invite_id} not valid"));
+        return Err(gone());
+    }
+    // From here every refusal costs the invite one of its five tries.
+    let fail = |code: &'static str, status: StatusCode, msg: &str, why: &str| {
+        let _ = c.execute(
+            "UPDATE partner_invites SET tries=tries+1 WHERE id=?1",
+            [invite_id],
+        );
+        log(&c, None, "in", "hello", "refused", &format!("invite {invite_id}: {why}"));
+        refuse(status, code, msg)
+    };
+    if !ct_eq(&token_hash(field(&m, "secret")), &hash) {
+        return Err(fail(
+            "bad_code",
+            StatusCode::UNAUTHORIZED,
+            "The invite text is wrong. Copy it again from their admin.",
+            "wrong secret",
+        ));
+    }
+    let card_json = json!({"card": field(&m, "card"), "card_sig": field(&m, "card_sig")});
+    let served = json!({"card": card_json["card"], "sig": card_json["card_sig"]}).to_string();
+    let card = match relaycard::verify_card(
+        served.as_bytes(),
+        &Expect {
+            allow_loopback_http: test_loopback(),
+            ..Default::default()
+        },
+    ) {
+        Ok(card) => card,
+        Err(e) => {
+            return Err(fail(
+                "bad_card",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Your relay's card was refused.",
+                &format!("card {}", e.code()),
+            ))
+        }
+    };
+    let me = me(&app, &c)?;
+    if card.relay_id == me.relay_id || card.sign_key == me.sign_public {
+        return Err(fail(
+            "own_relay",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This is the relay's own invite.",
+            "own relay",
+        ));
+    }
+    if let Some(at) = blocked_at(&c, &card.sign_key)? {
+        return Err(fail(
+            "blocked",
+            StatusCode::FORBIDDEN,
+            &format!("This relay's code was blocked on {}.", fmt_time(at)),
+            "blocked key",
+        ));
+    }
+    let hello_bytes = b64_field(&m, "hello")?;
+    let sig = b64_field(&m, "sig")?;
+    let h = match read_statement(&hello_bytes, &sig, &card.sign_key, "relay-hello", "relay-hello", &HELLO_FIELDS)
+    {
+        Ok(h) => h,
+        Err(e) => {
+            return Err(fail(
+                "bad_hello",
+                StatusCode::UNAUTHORIZED,
+                "The hello was refused.",
+                &format!("hello {}", e.code()),
+            ))
+        }
+    };
+    if field(&h, "invite_id") != invite_id
+        || field(&h, "a_relay_id") != me.relay_id
+        || field(&h, "a_sign_key") != b64(&me.sign_public)
+        || field(&h, "b_card_sha256") != sha_b64(&card.bytes)
+        || msgsig::b64url_decode_strict(field(&h, "nonce")).is_none_or(|n| n.len() != 16)
+    {
+        return Err(fail(
+            "bad_hello",
+            StatusCode::UNAUTHORIZED,
+            "The hello does not name this invite, this relay and your card.",
+            "hello fields",
+        ));
+    }
+    if !clock_ok(h["created_ms"].as_i64().unwrap_or(0)) {
+        let _ = fail("clock", StatusCode::UNAUTHORIZED, "", "clock");
+        return Err(clock_refusal());
+    }
+    if live_by_relay(&c, &app.key, &card.relay_id)?.is_some() {
+        return Err(fail(
+            "already_partner",
+            StatusCode::CONFLICT,
+            "Your relay is already a partner of this relay (or waiting). Its admin must remove it first.",
+            "already a partner",
+        ));
+    }
+    // One transaction: the invite is used and the partner waits.
+    let id = rand_id("pt_", 10);
+    let conn_id = sha_b64(&hello_bytes);
+    let tx = c.unchecked_transaction()?;
+    let n = tx.execute(
+        "UPDATE partner_invites SET used_at=?2 WHERE id=?1 AND used_at IS NULL",
+        params![invite_id, now()],
+    )?;
+    if n != 1 {
+        return Err(gone());
+    }
+    tx.execute(
+        "INSERT INTO partners(id, conn_id, relay_id, sign_key, card, role, invite_id, our_card_sha, their_card_sha,
+            state, label, created_at) VALUES(?1,?2,?3,?4,?5,'inviter',?6,?7,?8,'waiting',?9,?10)",
+        params![
+            id,
+            conn_id,
+            card.relay_id,
+            card.sign_key.to_vec(),
+            crypto::seal(&app.key, &card_aad(&id), served.as_bytes()),
+            invite_id,
+            sha_b64(&me.card_bytes),
+            sha_b64(&card.bytes),
+            label,
+            now()
+        ],
+    )?;
+    log(&tx, Some(&id), "in", "hello", "ok", &format!("invite {invite_id}"));
+    tx.commit()?;
+    Ok(Json(json!({"ok": true, "state": "waiting"})))
+}
+
+/// The common checks of a statement from a partner (accept, state): body, the live partner it names, block list,
+/// signature by its pinned key, addressed to us, its connection, its time.
+fn partner_statement(
+    app: &AppState,
+    c: &Connection,
+    body: &[u8],
+    name: &str,
+    typ: &str,
+    fields: &[&str],
+) -> Res<(Row, Map<String, Value>)> {
+    let m = outer(body, &[name, "sig"])?;
+    let bytes = b64_field(&m, name)?;
+    let sig = b64_field(&m, "sig")?;
+    // Find the partner by the relay id it claims; nothing else is used before the signature.
+    let claimed = msgsig::read_strict_json(&bytes)
+        .ok()
+        .and_then(|x| x.get("from_relay").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    let Some(row) = live_by_relay(c, &app.key, &claimed)? else {
+        log(c, None, "in", typ, "refused", "unknown partner");
+        return Err(refuse(StatusCode::UNAUTHORIZED, "unknown_partner", "Not a partner of this relay."));
+    };
+    if blocked_at(c, &row.sign_key)?.is_some() {
+        log(c, Some(&row.id), "in", typ, "refused", "blocked key");
+        return Err(refuse(StatusCode::FORBIDDEN, "blocked", "This relay's code is blocked here."));
+    }
+    let s = match read_statement(&bytes, &sig, &row.sign_key, typ, typ, fields) {
+        Ok(s) => s,
+        Err(e) => {
+            let why = if e == StmtError::BadSignature {
+                "signature does not match their code (new keys on their side?)".to_string()
+            } else {
+                e.code().to_string()
+            };
+            log(c, Some(&row.id), "in", typ, "refused", &why);
+            return Err(refuse(StatusCode::UNAUTHORIZED, "unknown_key", "The signature does not match the code this relay knows."));
+        }
+    };
+    let own = own_relay_id(c)?;
+    if field(&s, "to_relay") != own || field(&s, "conn_id") != row.conn_id {
+        log(c, Some(&row.id), "in", typ, "refused", "not for this connection");
+        return Err(refuse(StatusCode::UNAUTHORIZED, "wrong_connection", "This is not for this relay or this connection."));
+    }
+    if !clock_ok(s["created_ms"].as_i64().unwrap_or(0)) {
+        log(c, Some(&row.id), "in", typ, "refused", "clock");
+        return Err(clock_refusal());
+    }
+    Ok((row, s))
+}
+
+/// `POST /fed/v1/accept` `{"accept","sig"}`: the other admin confirmed the codes.
+async fn accept(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
+    let c = app.db.lock().unwrap();
+    sweep(&c)?;
+    if !fed_open(&c)? {
+        return Err(closed());
+    }
+    let (row, s) = partner_statement(&app, &c, &body, "accept", "relay-accept", &ACCEPT_FIELDS)?;
+    let (a, b) = if row.role == "inviter" {
+        (&row.our_card_sha, &row.their_card_sha)
+    } else {
+        (&row.their_card_sha, &row.our_card_sha)
+    };
+    if field(&s, "invite_id") != row.invite_id
+        || field(&s, "a_card_sha256") != a
+        || field(&s, "b_card_sha256") != b
+    {
+        log(&c, Some(&row.id), "in", "relay-accept", "refused", "cards or invite differ");
+        return Err(refuse(StatusCode::UNAUTHORIZED, "wrong_connection", "The accept names other cards or another invite."));
+    }
+    if row.state == "waiting" {
+        let active = row.ours_ok;
+        c.execute(
+            "UPDATE partners SET theirs_ok=1, state=?2, accepted_at=?3, last_ok_at=?4 WHERE id=?1",
+            params![
+                row.id,
+                if active { "active" } else { "waiting" },
+                active.then_some(now()),
+                now()
+            ],
+        )?;
+    }
+    log(&c, Some(&row.id), "in", "accept", "ok", "");
+    let r = get_row(&c, &app.key, &row.id)?.ok_or_else(|| internal("row gone"))?;
+    Ok(Json(json!({"ok": true, "state": r.state})))
+}
+
+/// `POST /fed/v1/state` `{"note","sig"}`: the other side paused, resumed or removed us.
+async fn state_note(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
+    let c = app.db.lock().unwrap();
+    sweep(&c)?;
+    if !fed_open(&c)? {
+        return Err(closed());
+    }
+    let (row, s) = partner_statement(&app, &c, &body, "note", "relay-state", &STATE_FIELDS)?;
+    let created = s["created_ms"].as_i64().unwrap_or(0);
+    let st = field(&s, "state");
+    if !NOTE_STATES.contains(&st) {
+        log(&c, Some(&row.id), "in", "state", "refused", "unknown state");
+        return Err(refuse(StatusCode::UNPROCESSABLE_ENTITY, "bad_field", "Unknown state."));
+    }
+    // Notes only move forward: an older or replayed note changes nothing.
+    if created <= row.them_note_ms {
+        log(&c, Some(&row.id), "in", "state", "refused", "older than the last note");
+        return Err(refuse(StatusCode::CONFLICT, "stale", "An older note than the last one."));
+    }
+    match (st, row.state.as_str()) {
+        ("removed", _) => {
+            let why = if row.state == "waiting" { "not_accepted" } else { "removed_by_them" };
+            c.execute(
+                "UPDATE partners SET state='removed', ended_at=?2, end_why=?3, them_note_ms=?4 WHERE id=?1",
+                params![row.id, now(), why, created],
+            )?;
+        }
+        ("paused", "active") | ("resumed", "active") => {
+            c.execute(
+                "UPDATE partners SET paused_them=?2, them_note_ms=?3, last_ok_at=?4 WHERE id=?1",
+                params![row.id, (st == "paused") as i64, created, now()],
+            )?;
+        }
+        _ => {
+            log(&c, Some(&row.id), "in", "state", "refused", &format!("{st} while {}", row.state));
+            return Err(refuse(StatusCode::CONFLICT, "wrong_state", "Not possible in this state."));
+        }
+    }
+    log(&c, Some(&row.id), "in", st, "ok", "");
+    Ok(Json(json!({"ok": true})))
+}
+
+// ------------------------------------------------------------------ admin API
+
+pub fn admin_router() -> Router<AppState> {
+    Router::new()
+        .route("/admin/api/partners", get(admin_list))
+        .route("/admin/api/partners/invites", post(admin_invite))
+        .route(
+            "/admin/api/partners/invites/:id",
+            axum::routing::delete(admin_cancel_invite),
+        )
+        .route("/admin/api/partners/accept", post(admin_accept_invite))
+        .route("/admin/api/partners/log.csv", get(admin_log_csv))
+        .route("/admin/api/partners/:id", get(admin_get))
+        .route("/admin/api/partners/:id/:action", post(admin_action))
+}
+
+fn our_code(app: &AppState, c: &Connection) -> String {
+    match relaycard::load(c, &app.key) {
+        Ok(Some(relaycard::KeyState::Ready(k))) => msgsig::fingerprint(&k.sign_public),
+        _ => String::new(),
+    }
+}
+
+fn invite_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    let expires: i64 = r.get(3)?;
+    let used: Option<i64> = r.get(4)?;
+    let cancelled: Option<i64> = r.get(5)?;
+    let tries: i64 = r.get(6)?;
+    let state = if used.is_some() {
+        "used"
+    } else if cancelled.is_some() {
+        "taken_back"
+    } else if tries >= INVITE_TRIES {
+        "too_many_tries"
+    } else if expires <= now() {
+        "expired"
+    } else {
+        "open"
+    };
+    Ok(json!({
+        "id": r.get::<_, String>(0)?,
+        "label": r.get::<_, Option<String>>(1)?,
+        "created_at": fmt_time(r.get(2)?),
+        "expires_at": fmt_time(expires),
+        "state": state,
+        "tries": tries,
+    }))
+}
+
+/// `GET /admin/api/partners`: partners (not removed, plus the blocked ones), recent invites, our code.
+async fn admin_list(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
+    crate::auth::admin(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    sweep(&c)?;
+    let code = our_code(&app, &c);
+    let rows: Vec<Row> = c
+        .prepare(&format!(
+            "SELECT {COLS} FROM partners WHERE state!='removed' OR end_why IN ('blocked','removed_by_them','not_accepted','expired')
+             ORDER BY created_at DESC LIMIT 500"
+        ))?
+        .query_map([], row(&app.key))?
+        .collect::<Result<_, _>>()?;
+    // A removed partner shows only until a newer row for the same relay exists, and for 7 days.
+    let mut seen = std::collections::HashSet::new();
+    let items: Vec<Value> = rows
+        .iter()
+        .filter(|r| seen.insert(r.relay_id.clone()))
+        .filter(|r| {
+            r.state != "removed"
+                || r.end_why.as_deref() == Some("blocked")
+                || r.ended_at.is_some_and(|t| t > now() - 7 * 86400)
+        })
+        .map(|r| row_json(r, &code))
+        .collect();
+    let invites: Vec<Value> = c
+        .prepare(
+            "SELECT id, label, created_at, expires_at, used_at, cancelled_at, tries FROM partner_invites
+             WHERE used_at IS NULL AND (cancelled_at IS NULL) AND expires_at > ?1 ORDER BY created_at DESC LIMIT 50",
+        )?
+        .query_map([now() - 7 * 86400], invite_json)?
+        .collect::<Result<_, _>>()?;
+    let blocked: Vec<Value> = c
+        .prepare("SELECT relay_id, fingerprint, name, blocked_at FROM blocked_keys ORDER BY blocked_at DESC LIMIT 200")?
+        .query_map([], |r| {
+            Ok(json!({"relay_id": r.get::<_, String>(0)?, "code": r.get::<_, String>(1)?,
+                "name": r.get::<_, Option<String>>(2)?, "blocked_at": fmt_time(r.get(3)?)}))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(Json(json!({"items": items, "invites": invites, "blocked": blocked, "our_code": code})))
+}
+
+/// `POST /admin/api/partners/invites` `{"label"?}`: a new one-time invite; the text is shown once.
+async fn admin_invite(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<(StatusCode, Json<Value>)> {
+    crate::auth::admin(&app, &h)?;
+    let v = if body.is_empty() { json!({}) } else { crate::api::parse_body(&body)? };
+    let label = match v.get("label") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.trim().is_empty() => None,
+        Some(Value::String(s)) if s.trim().chars().count() <= MAX_LABEL && !s.chars().any(char::is_control) => {
+            Some(s.trim().to_string())
+        }
+        _ => return Err(invalid(format!("The name for the invite is 1 to {MAX_LABEL} characters."))),
+    };
+    let c = app.db.lock().unwrap();
+    let me = me(&app, &c)?;
+    let card = relaycard::verify_card(
+        me.card_body.as_bytes(),
+        &Expect {
+            allow_loopback_http: test_loopback(),
+            ..Default::default()
+        },
+    )
+    .map_err(|_| internal("own card"))?;
+    let id = rand_id("pi_", 10);
+    let secret = rand_token("", 32);
+    let t = now();
+    c.execute(
+        "INSERT INTO partner_invites(id, label, code_hash, created_at, expires_at) VALUES(?1,?2,?3,?4,?5)",
+        params![id, label, token_hash(&secret), t, t + INVITE_TTL],
+    )?;
+    log(&c, None, "admin", "invite", "ok", &format!("invite {id}"));
+    let text = invite_text(&card.origin, &me.relay_id, &card.fingerprint(), &id, &secret);
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({"id": id, "label": label, "text": text, "our_code": card.fingerprint(),
+            "origin": card.origin, "name": card.name, "expires_at": fmt_time(t + INVITE_TTL)})),
+    ))
+}
+
+/// `DELETE /admin/api/partners/invites/:id`: take an invite back.
+async fn admin_cancel_invite(State(app): State<AppState>, h: HeaderMap, Path(id): Path<String>) -> Res<Json<Value>> {
+    crate::auth::admin(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    let n = c.execute(
+        "UPDATE partner_invites SET cancelled_at=?2 WHERE id=?1 AND used_at IS NULL AND cancelled_at IS NULL",
+        params![id, now()],
+    )?;
+    if n == 0 {
+        return Err(not_found("No open invite with that id."));
+    }
+    log(&c, None, "admin", "invite_take_back", "ok", &format!("invite {id}"));
+    Ok(Json(json!({"ok": true})))
+}
+
+/// `POST /admin/api/partners/accept` `{"invite": "<text>"}`: we got an invite. Checks their card against the
+/// invite, sends our hello; both relays now wait for both admins to confirm the codes.
+async fn admin_accept_invite(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<(StatusCode, Json<Value>)> {
+    crate::auth::admin(&app, &h)?;
+    let v = crate::api::parse_body(&body)?;
+    let inv = v
+        .get("invite")
+        .and_then(Value::as_str)
+        .and_then(parse_invite)
+        .ok_or_else(|| invalid("This is not an invite text. Copy the whole text their admin sent, from orch-partner: to the end."))?;
+    {
+        let c = app.db.lock().unwrap();
+        sweep(&c)?;
+        let me = me(&app, &c)?;
+        if inv.relay_id == me.relay_id {
+            return Err(invalid("This invite is from your own relay. Send it to the other relay's admin."));
+        }
+        if live_by_relay(&c, &app.key, &inv.relay_id)?.is_some() {
+            return Err(conflict("You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first."));
+        }
+    }
+    let (card, their_body) = fetch_card(&inv).await?;
+    let (id, hello_body) = {
+        let c = app.db.lock().unwrap();
+        let me = me(&app, &c)?;
+        if let Some(at) = blocked_at(&c, &card.sign_key)? {
+            log(&c, None, "admin", "accept_invite", "refused", "blocked key");
+            return Err(refuse(
+                StatusCode::FORBIDDEN,
+                "blocked",
+                format!("You blocked this relay's code on {}. It cannot connect again with the same code.", fmt_time(at)),
+            ));
+        }
+        if card.sign_key == me.sign_public {
+            return Err(invalid("This invite is from your own relay."));
+        }
+        let mut nonce = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce);
+        let hv = json!({"v": 1, "type": "relay-hello", "invite_id": inv.invite_id, "a_relay_id": card.relay_id,
+            "a_sign_key": b64(&card.sign_key), "b_card_sha256": sha_b64(&me.card_bytes), "created_ms": now_ms(),
+            "nonce": b64(&nonce)});
+        let hb = compact(&HELLO_FIELDS, &hv);
+        let our: Value = serde_json::from_str(&me.card_body).map_err(|_| internal("own card"))?;
+        let id = rand_id("pt_", 10);
+        let tx = c.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO partners(id, conn_id, relay_id, sign_key, card, role, invite_id, our_card_sha, their_card_sha,
+                state, created_at) VALUES(?1,?2,?3,?4,?5,'invitee',?6,?7,?8,'waiting',?9)",
+            params![
+                id,
+                sha_b64(&hb),
+                card.relay_id,
+                card.sign_key.to_vec(),
+                crypto::seal(&app.key, &card_aad(&id), &their_body),
+                inv.invite_id,
+                sha_b64(&me.card_bytes),
+                sha_b64(&card.bytes),
+                now()
+            ],
+        )?;
+        tx.commit()?;
+        let body = json!({"invite_id": inv.invite_id, "secret": inv.secret, "card": our["card"], "card_sig": our["sig"],
+            "hello": b64(&hb), "sig": sign(&me, "relay-hello", &hb)});
+        (id, body)
+    };
+    let res = post_to(&inv.origin, "/fed/v1/hello", &hello_body).await;
+    let c = app.db.lock().unwrap();
+    match res {
+        Ok((200, _)) => {
+            c.execute("UPDATE partners SET last_ok_at=?2 WHERE id=?1", params![id, now()])?;
+            log(&c, Some(&id), "out", "hello", "ok", "");
+            let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
+            Ok((StatusCode::CREATED, Json(row_json(&r, &our_code(&app, &c)))))
+        }
+        other => {
+            c.execute("DELETE FROM partners WHERE id=?1", [&id])?;
+            let (status, code, msg) = match &other {
+                Ok((_, v)) => {
+                    let code = v["error"].as_str().or(v["code"].as_str()).unwrap_or("refused").to_string();
+                    let msg = match code.as_str() {
+                        "invite_gone" | "not_found" => "This invite is not valid any more (used, taken back or run out). Ask their admin for a new one.".to_string(),
+                        "bad_code" => "Their relay says the invite text is wrong. Copy it again from their admin.".to_string(),
+                        "blocked" => "Their relay has blocked your relay's code.".to_string(),
+                        "clock" => "The clocks of the two relays differ by more than 5 minutes. Set the server's clock.".to_string(),
+                        "already_partner" => "Their relay already has your relay as a partner. Ask their admin to remove it first.".to_string(),
+                        _ => format!("Their relay refused the invite ({code}). Ask their admin for a new invite."),
+                    };
+                    (StatusCode::BAD_GATEWAY, "refused_by_them", msg)
+                }
+                Err(e) => (
+                    StatusCode::BAD_GATEWAY,
+                    "not_reachable",
+                    format!("Their relay could not be reached ({e}). Try again."),
+                ),
+            };
+            log(&c, None, "out", "hello", "failed", &msg);
+            Err(refuse(status, code, msg))
+        }
+    }
+}
+
+/// `GET /admin/api/partners/:id`: one partner with its last 20 log lines.
+async fn admin_get(State(app): State<AppState>, h: HeaderMap, Path(id): Path<String>) -> Res<Json<Value>> {
+    crate::auth::admin(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    sweep(&c)?;
+    let r = get_row(&c, &app.key, &id)?.ok_or_else(|| not_found("No such partner."))?;
+    let mut v = row_json(&r, &our_code(&app, &c));
+    v["log"] = log_lines(&c, Some(&id), 20)?.into();
+    Ok(Json(v))
+}
+
+fn log_lines(c: &Connection, partner: Option<&str>, limit: i64) -> rusqlite::Result<Vec<Value>> {
+    let mut st = c.prepare(
+        "SELECT seq, at, partner, dir, type, result, why FROM fed_log WHERE (?1 IS NULL OR partner=?1)
+         ORDER BY seq DESC LIMIT ?2",
+    )?;
+    let rows = st
+        .query_map(params![partner, limit], |r| {
+            Ok(json!({"seq": r.get::<_, i64>(0)?, "at": fmt_time(r.get(1)?), "partner": r.get::<_, Option<String>>(2)?,
+                "dir": r.get::<_, String>(3)?, "type": r.get::<_, String>(4)?, "result": r.get::<_, String>(5)?,
+                "why": r.get::<_, Option<String>>(6)?}))
+        })?
+        .collect();
+    rows
+}
+
+/// A CSV cell: quoted, and a leading `= + - @` (or tab / CR) made harmless for spreadsheets.
+pub fn csv_cell(s: &str) -> String {
+    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{s}")
+    } else {
+        s.to_string()
+    };
+    format!("\"{}\"", s.replace('"', "\"\""))
+}
+
+/// `GET /admin/api/partners/log.csv`: the whole partner log (no content, ever).
+async fn admin_log_csv(State(app): State<AppState>, h: HeaderMap) -> Res<impl IntoResponse> {
+    crate::auth::admin(&app, &h)?;
+    let c = app.db.lock().unwrap();
+    let mut out = String::from("time,partner,direction,what,result,why\n");
+    for l in log_lines(&c, None, 100_000)?.iter().rev() {
+        let s = |k: &str| l[k].as_str().unwrap_or("").to_string();
+        out.push_str(
+            &[s("at"), s("partner"), s("dir"), s("type"), s("result"), s("why")]
+                .iter()
+                .map(|x| csv_cell(x))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        out.push('\n');
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"partner-log.csv\""),
+        ],
+        out,
+    ))
+}
+
+fn state_body(me: &Me, r: &Row, st: &str) -> Value {
+    let v = json!({"v": 1, "type": "relay-state", "conn_id": r.conn_id, "from_relay": me.relay_id,
+        "to_relay": r.relay_id, "state": st, "created_ms": now_ms()});
+    let b = compact(&STATE_FIELDS, &v);
+    json!({"note": b64(&b), "sig": sign(me, "relay-state", &b)})
+}
+
+fn accept_body(me: &Me, r: &Row) -> Value {
+    let (a, b) = if r.role == "inviter" {
+        (&r.our_card_sha, &r.their_card_sha)
+    } else {
+        (&r.their_card_sha, &r.our_card_sha)
+    };
+    let v = json!({"v": 1, "type": "relay-accept", "conn_id": r.conn_id, "invite_id": r.invite_id,
+        "from_relay": me.relay_id, "to_relay": r.relay_id, "a_card_sha256": a, "b_card_sha256": b,
+        "created_ms": now_ms()});
+    let bytes = compact(&ACCEPT_FIELDS, &v);
+    json!({"accept": b64(&bytes), "sig": sign(me, "relay-accept", &bytes)})
+}
+
+/// `POST /admin/api/partners/:id/<confirm|pause|resume|remove|block>`. The change on our side is made first and at
+/// once; then the other relay is told. `told: false` = it could not be told now (the change stays).
+async fn admin_action(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+) -> Res<Json<Value>> {
+    crate::auth::admin(&app, &h)?;
+    let (origin, path, body, typ) = {
+        let c = app.db.lock().unwrap();
+        sweep(&c)?;
+        let r = get_row(&c, &app.key, &id)?.ok_or_else(|| not_found("No such partner."))?;
+        let me = me(&app, &c)?;
+        let origin = r.card.as_ref().map(|c| c.origin.clone()).unwrap_or_default();
+        let t = now();
+        let live = r.state != "removed";
+        let (path, body, typ) = match action.as_str() {
+            "confirm" => {
+                if !live {
+                    return Err(conflict("This partner was removed. Connect again with a new invite."));
+                }
+                let active = r.theirs_ok;
+                c.execute(
+                    "UPDATE partners SET ours_ok=1, state=?2, accepted_at=COALESCE(accepted_at, ?3) WHERE id=?1",
+                    params![id, if active || r.state == "active" { "active" } else { "waiting" }, active.then_some(t)],
+                )?;
+                log(&c, Some(&id), "admin", "confirm", "ok", "codes match");
+                ("/fed/v1/accept", accept_body(&me, &r), "accept")
+            }
+            "pause" | "resume" => {
+                if r.state != "active" {
+                    return Err(conflict("Only a connected partner can be paused or resumed."));
+                }
+                let p = action == "pause";
+                c.execute("UPDATE partners SET paused_us=?2 WHERE id=?1", params![id, p as i64])?;
+                log(&c, Some(&id), "admin", &action, "ok", "");
+                ("/fed/v1/state", state_body(&me, &r, if p { "paused" } else { "resumed" }), if p { "paused" } else { "resumed" })
+            }
+            "remove" => {
+                if !live {
+                    return Err(conflict("This partner is already removed."));
+                }
+                c.execute(
+                    "UPDATE partners SET state='removed', ended_at=?2, end_why='removed_by_you' WHERE id=?1",
+                    params![id, t],
+                )?;
+                log(&c, Some(&id), "admin", "remove", "ok", "");
+                ("/fed/v1/state", state_body(&me, &r, "removed"), "removed")
+            }
+            "block" => {
+                let name = r.card.as_ref().map(|c| c.name.clone());
+                c.execute(
+                    "INSERT INTO blocked_keys(key, relay_id, fingerprint, name, blocked_at, reason) VALUES(?1,?2,?3,?4,?5,'admin')
+                     ON CONFLICT(key) DO NOTHING",
+                    params![key_hash(&r.sign_key), r.relay_id, msgsig::fingerprint(&r.sign_key), name, t],
+                )?;
+                c.execute(
+                    "UPDATE partners SET state='removed', ended_at=COALESCE(ended_at, ?2), end_why='blocked' WHERE id=?1",
+                    params![id, t],
+                )?;
+                log(&c, Some(&id), "admin", "block", "ok", "");
+                if !live {
+                    let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
+                    let mut v = row_json(&r, &our_code(&app, &c));
+                    v["told"] = false.into();
+                    return Ok(Json(v));
+                }
+                ("/fed/v1/state", state_body(&me, &r, "removed"), "removed")
+            }
+            _ => return Err(not_found("Unknown action.")),
+        };
+        (origin, path, body, typ)
+    };
+    let told = deliver(&app, &id, &origin, path, body, typ).await;
+    let c = app.db.lock().unwrap();
+    let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
+    let mut v = row_json(&r, &our_code(&app, &c));
+    v["told"] = told.into();
+    Ok(Json(v))
+}

@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 
 pub const CARD_PATH: &str = "/.well-known/orch-relay";
 /// Purposes of relay statements (msgsig framing, own list so a relay signature can never pass as a workspace's).
-pub const PURPOSES: [&str; 7] = [
+pub const PURPOSES: [&str; 8] = [
     "relay-card",
     "relay-hello",
     "relay-accept",
@@ -36,6 +36,7 @@ pub const PURPOSES: [&str; 7] = [
     "relay-answer",
     "relay-link",
     "relay-withdraw",
+    "relay-state",
 ];
 pub const MAX_CARD_BYTES: usize = 4096;
 pub const MAX_NAME_CHARS: usize = 80;
@@ -358,6 +359,7 @@ pub fn build_card(c: &Connection, master: &Key, origin: &str) -> Option<String> 
     let body = card_body(c, master, origin)?.to_string();
     let check = Expect {
         origin: Some(origin),
+        allow_loopback_http: crate::partners::test_loopback(),
         ..Default::default()
     };
     match verify_card(body.as_bytes(), &check) {

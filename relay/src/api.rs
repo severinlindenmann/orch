@@ -33,6 +33,7 @@ pub fn router(app: AppState) -> Router {
         )
         .route("/", get(root_page))
         .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
+        .merge(crate::partners::router())
         .merge(app_routes())
         .route("/v1/whoami", get(whoami))
         .route("/v1/me", axum::routing::patch(patch_me))
