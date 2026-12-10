@@ -10,8 +10,10 @@ const kit = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui
 // page draws the list (compact rows, the kit's .review-queue-row); a row shows its title up to two lines, the whole
 // title on hover.
 test('a list row shows the whole title on hover and wraps to two lines instead of one cut line', () => {
-  assert.match(review, /review-queue-row[^\n]*title:clean\(x\.it\.title\)/);
-  assert.match(kit, /r\.dataset\.item=it\.id;r\.title=it\.title;/);
+  // ORCH-3597: the hover is the whole title; a card that leads with the Reviewer's words adds the ticket's name to it
+  assert.match(review, /review-queue-row[^\n]*title:tip/);
+  assert.match(review, /tip = name === clean\(x\.it\.title\) \? name : name \+ ': ' \+ clean\(x\.it\.title\)/);
+  assert.match(kit, /r\.dataset\.item=it\.id;r\.title=askRow\(it\)\?it\.ticketTitle\+': '\+it\.title:it\.title;/);
   const rule = css.split('\n').find(l => l.startsWith('.review-queue-row>.review-queue-title{'));
   assert.ok(rule);
   assert.match(rule, /-webkit-line-clamp:2/);
