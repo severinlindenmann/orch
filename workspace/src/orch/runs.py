@@ -810,8 +810,12 @@ def claim(
     busy_text: str | None = None,
     folder: Path | None = None,
     prepare: bool = False,
+    hand: bool = False,
+    retry_of: str | None = None,
 ) -> dict:
     """Take the claim on a ticket, or raise Busy. A busy ticket queues `busy_text` as input (same lock).
+    hand: `orch run claim` with no process of orch's (a session or a sprint job works on it): its start
+    is never judged by the start timeout (ORCH-3658).
     folder: where the agent works when that is not the workspace root (a separate copy); it goes in the
     record. prepare: a prepare-only run (ORCH-738): the ticket stays in Backlog, marked Preparing."""
     ticket = tickets.load(root, tid)
@@ -858,6 +862,12 @@ def claim(
         rec = _new_record(tid, by, agent, mode, ticket, reason, Path(folder) if folder else root)
         if pid:
             rec["pid"], rec["pid_started"] = pid, pid_started(pid)
+        if hand:
+            rec["hand"] = True
+        if (
+            retry_of
+        ):  # the one retry of a start that ran out of time: in the record from the start (ORCH-3658)
+            rec["retry_of"] = retry_of
         if prepare:
             rec["prepare"] = True
         if any(not i.get("delivered_at") for i in _pending_read(root, tid)):
@@ -1058,6 +1068,52 @@ def start_timeout_seconds() -> float:
         return START_TIMEOUT_SECONDS
 
 
+LOAD_FACTOR_MAX = 3.0  # a busy computer gives a start up to this many times the limit (ORCH-3658)
+
+
+def load_now() -> tuple[float | None, int]:
+    """(1-minute load average or None where there is none, processor count)."""
+    cores = os.cpu_count() or 1
+    try:
+        return os.getloadavg()[0], cores
+    except (AttributeError, OSError):  # Windows has no load average
+        return None, cores
+
+
+def load_factor() -> float:
+    """How much longer a start may take on this computer now: 1 when the load is at most one per core, up to
+    LOAD_FACTOR_MAX when it is higher (a host at load 10-30 with sprint jobs starts its tool in 80 s+)."""
+    load, cores = load_now()
+    if not load:
+        return 1.0
+    return max(1.0, min(LOAD_FACTOR_MAX, load / cores))
+
+
+def start_state(rec: dict, at: float | None = None) -> dict:
+    """What the start looked like when it was judged, for the debug log (no text of the agent's)."""
+    at = time.time() if at is None else at
+    pid = rec.get("pid")
+    try:
+        waited = round(at - _parse(rec["started_at"]), 1)
+    except (KeyError, ValueError):
+        waited = None
+    load, cores = load_now()
+    return {
+        "mode": rec.get("mode"),
+        "agent": rec.get("agent"),
+        "waited_s": waited,
+        "limit_s": round(_limit(rec), 1),
+        "load1": round(load, 1) if load is not None else None,
+        "cores": cores,
+        "wrapper": "none"
+        if not isinstance(pid, int)
+        else ("alive" if _running(pid, rec.get("pid_started")) else "gone"),
+        "agent_pid": bool(rec.get("agent_pid")),
+        "live_state": (rec.get("live") or {}).get("state"),
+        "retry": bool(rec.get("retry_of")),
+    }
+
+
 def agent_up(rec: dict) -> bool:
     """The agent of this claim is going: its process exists (one turn at a time) or the live tool is up."""
     if rec.get("agent_pid") or rec.get("up"):
@@ -1103,7 +1159,12 @@ def start_failure_reason(root: Path, rec: dict) -> str:
 
         if syncgate.live_holder(root) is not None:
             return "orch is syncing"
-    return "no agent session appeared"
+    return TIMED_OUT
+
+
+TIMED_OUT = (
+    "it did not start in time"  # nothing else was found: the agent only did not come up before the limit
+)
 
 
 def _log_detail(root: Path, rec: dict) -> str:
@@ -1149,13 +1210,22 @@ def _live_pane_has_output(root: Path, tid: str, rec: dict | None = None, at: flo
     return False
 
 
-def _stuck(rec: dict, at: float) -> bool:
-    """No agent after the limit (a live tool gets three times as long: it is a whole terminal start-up)."""
-    limit = start_timeout_seconds() * (3 if rec.get("mode") == "live" else 1)
+def _limit(rec: dict) -> float:
+    """The start limit for this run now: a live tool gets three times as long (a whole terminal start-up), and
+    a busy computer up to LOAD_FACTOR_MAX times more (ORCH-3658)."""
+    limit = start_timeout_seconds() * (3 if rec.get("mode") == "live" else 1) * load_factor()
     if rec.get("mode") == "live":
         limit = max(limit, LIVE_START_FLOOR_SECONDS)
+    return limit
+
+
+def _stuck(rec: dict, at: float) -> bool:
+    """No agent after the limit. A claim made by hand (orch run claim with no process: a session or a sprint
+    job works on it) has no start to judge: it is never stuck here (ORCH-3658)."""
+    if rec.get("hand"):
+        return False
     try:
-        return not agent_up(rec) and at - _parse(rec["started_at"]) >= limit
+        return not agent_up(rec) and at - _parse(rec["started_at"]) >= _limit(rec)
     except (KeyError, ValueError):
         return False
 
@@ -1163,7 +1233,8 @@ def _stuck(rec: dict, at: float) -> bool:
 def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | None:
     """`orch run status` and Chat (polled): a run that had START_TIMEOUT_SECONDS and still has no agent
     is ended, and a person is told why (the ticket waits with the reason; in Chat a message from the workspace
-    replaces "is thinking"). Returns the text said, else None. Never raises."""
+    replaces "is thinking"). Returns the text said, else None (also when the one retry of a start that ran
+    out of time is going). Never raises."""
     at = time.time() if at is None else at
     try:
         rec = read(root, tid)
@@ -1172,11 +1243,21 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
             return None
         if rec.get("mode") == "live" and _live_pane_has_output(root, tid, rec, at):
             return None
-        text = f"Couldn't start the agent: {start_failure_reason(root, rec)}"
+        reason = start_failure_reason(root, rec)
+        text = f"Couldn't start the agent: {reason}"
         with locked(root, tid):  # decide and release in one step: a run that got its agent meanwhile stays
             cur = read(root, tid)
             if not cur or cur["run"] != rec["run"] or not _stuck(cur, at):
                 return None
+            diag.log(  # what the start looked like, so the cause can be read later (ORCH-3658)
+                "run.start_timeout",
+                "warn",
+                root=root,
+                ticket=tid,
+                run=rec["run"],
+                reason=reason,
+                **start_state(cur, at),
+            )
             from orch import diag_incident
 
             diag_incident.capture(
@@ -1185,6 +1266,11 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
             _release_locked(root, tid, cur)
         runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec["by"])
         _stop_leftovers(root, tid, rec)  # only after the claim is really gone
+        if reason == TIMED_OUT and _retry_start(root, tid, rec, at):
+            return None  # a new start is going: nothing failed for the person yet
+        other = read(root, tid)
+        if other and other["run"] != rec["run"]:  # someone took the ticket meanwhile: it is not waiting
+            return None
         _say_start_failed(root, tid, rec, text)
         return text
     except Exception as e:  # noqa: BLE001 - never fails the status call that asks, but is never silent
@@ -1192,6 +1278,37 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
             f"orch: could not check whether {tid} got its agent: {e.__class__.__name__}: {e}", file=sys.stderr
         )
         return None
+
+
+def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
+    """A start that only ran out of time is started again ONCE on its own (ORCH-3658): never a retry, a
+    prepare run or Chat. True when the new start is going (the ticket stays Working), else False (it waits
+    as before)."""
+    if rec.get("retry_of") or rec.get("prepare") or tickets.is_general(root, tid):
+        return False
+    st = start_state(rec, at)
+    try:
+        start(
+            root,
+            tid,
+            rec.get("by") or "orch",
+            agent=rec.get("agent"),
+            mode=rec.get("mode"),
+            _retry_of=rec["run"],
+        )
+    except Exception as e:  # noqa: BLE001 - the retry may be refused (limit, busy): the ticket then waits
+        diag.log(
+            "run.start_retry_refused", "warn", root=root, ticket=tid, run=rec["run"], why=e.__class__.__name__
+        )
+        return False
+    with contextlib.suppress(Exception):
+        tickets.log(
+            root,
+            tid,
+            f"The helper did not start within {int(st['waited_s'] or 0)} s; starting it once more",
+            "orch",
+        )
+    return True
 
 
 def _stop_leftovers(root: Path, tid: str, rec: dict) -> None:
@@ -2125,6 +2242,7 @@ def start(
     prepare: bool = False,
     _prepare: bool = False,
     model: str | None = None,
+    _retry_of: str | None = None,
 ) -> dict:
     """Start (or continue) the agent on a ticket. mode None = live in tmux when the agent and the machine can,
     else one turn at a time (oneshot). agent: a registry name for this run instead of [workspace] agent.
@@ -2286,6 +2404,7 @@ def start(
             take_over=take_over,
             busy_text=None if _prepare else text,
             prepare=_prepare,
+            **({"retry_of": _retry_of} if _retry_of else {}),
             # until the wrapper is spawned this process holds the claim: when it is killed (the dashboard
             # cuts a slow Start off; on Windows that gives no clean-up) the claim reads dead at once and the
             # next Start replaces it, instead of looking alive for the whole lease (ORCH-2362)
