@@ -3587,3 +3587,30 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
   .mrow-acts .mrow-main{display:none}
   .mrow-more{width:44px;height:44px}
 }
+
+/* A helper's own subagent in the Chat (ORCH-3564, UI.subagent): left side, one card per task */
+.subagent{align-self:flex-start;width:min(560px,100%);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden}
+.subagent[data-state=running]{border-color:color-mix(in srgb,var(--info) 45%,var(--border))}
+.subagent-head{display:flex;align-items:center;gap:12px;padding:8px 12px}
+.subagent-ico{flex:none;width:28px;height:28px;border-radius:var(--radius);display:grid;place-items:center;background:var(--surface-3)}
+.subagent-ico .st{width:18px;height:18px}
+.subagent[data-state=running] .subagent-ico{background:var(--info-soft)}.subagent[data-state=running] .st{color:var(--info)}
+.subagent[data-state=done] .subagent-ico{background:var(--success-soft)}.subagent[data-state=done] .st{color:var(--success)}
+.subagent[data-state=failed] .subagent-ico{background:var(--danger-soft)}.subagent[data-state=failed] .st{color:var(--danger)}
+.subagent-ttl{flex:1;min-width:0}
+.subagent-name{font-weight:600;overflow-wrap:anywhere}
+.subagent-engine{margin-left:8px;vertical-align:1px}
+.subagent-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.subagent-clock{font-variant-numeric:tabular-nums}
+.subagent-more{flex:none}
+.subagent .progress.subagent-line{max-width:none;margin:0;height:2px;border-radius:0}
+.subagent-teaser{margin:0 12px 8px 52px;padding:0;color:var(--text-muted);font-size:var(--fs-meta);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.subagent.open .subagent-teaser{display:none}
+.subagent-body{border-top:1px solid var(--border);padding:12px 16px 16px;background:var(--surface)}
+.subagent-report{overflow-wrap:anywhere}.subagent-report>:first-child{margin-top:0}.subagent-report>:last-child{margin-bottom:0}
+.subagent-foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--border)}
+.subagent-tech{margin:8px 0 0;font-family:var(--font-mono)}.subagent-tech>span{display:block;overflow-wrap:anywhere}
+.subagent.subagent-just{animation:orch-status-ok var(--dur-settle) var(--ease-move) 1}
+@keyframes orch-status-ok{50%{box-shadow:0 0 0 2px var(--success)}}
+@media (prefers-reduced-motion:reduce){.subagent .st.working .arc,.subagent .progress.subagent-line>span,.subagent.subagent-just{animation:none}}
+@media (max-width:480px){.subagent-teaser{margin-left:12px}.subagent-sub{white-space:normal}}

@@ -18,6 +18,16 @@
     [13, 'Files, screenshots and voice in the message box', 'Attach files, paste or drop a screenshot, and see each one as a small preview before you send. Speak instead of typing: the words land in the box for you to check and edit, never sent by themselves.', 'Attachments to a helper message exist today (the composer: paste a screenshot or drop files, up to 25 MB each). Voice needs the relay turned on, which has a speech-to-text key, so the microphone only shows then. To build and to check: recording in the browser and the text coming back.', 'Medium', 'previews before sending; voice is new', { page: 'focus', view: 'zoom', cur: 'ORCH-228', term: false, att: true, voice: 'done' }]
   ];
   var HIST = [['Yesterday 16:40', 'step 2 of 4', 'Made the sketch, then stopped'], ['12 Nov 10:15', 'step 1 of 4', 'Read the ticket and asked about the size of the job'], ['11 Nov 09:02', 'step 1 of 4', 'First try, went off track']];
+  /* ORCH-3564 (FERN-50, the owner's pick: variant A): a helper's own subagents as one small card each (UI.subagent) */
+  var SUB = {
+    run: { name: 'Check Home at 1280', engine: 'Claude', state: 'running', at: new Date(Date.now() - 178e3).toISOString(), since: new Date(Date.now() - 178e3).toISOString() },
+    done: { name: 'Check Home at 390', engine: 'Claude', state: 'done', at: '2026-12-09T13:28:00Z', end: '2026-12-09T13:34:00Z',
+      teaser: 'All 4 checks passed. The Home page fits 390 wide; the ticket list wraps, the top bar keeps its two buttons.',
+      text: '**Home at 390**\n\n- No sideways scroll: **passed**.\n- Ticket list wraps to one column: **passed**.\n- Top bar keeps New ticket and Search: **passed**.\n- Pictures saved: `home-390.png`.',
+      tech: { task: 'abead45a137a7875a', tool: 'toolu_0155P4MX9PiEipTD9KBi4Y55', file: '…/tasks/abead45a137a7875a.output' } },
+    fail: { name: 'Second look at the change', engine: 'Codex', state: 'failed', at: '2026-12-09T13:36:00Z',
+      teaser: 'Ended without output: it could not write the report file.', text: 'The run ended without output. It could not write `review.md` (the folder is read-only). The helper tries again in its own folder.', tech: { task: 'b77e' } }
+  };
   /* ORCH-3273: what the helper did before an answer and what came out (the Chat's look "cards") */
   var TALK = {
     did: [{ id: 'd1', words: 'Read home.css', state: 'ok' }, { id: 'd2', words: 'Edited home.css', state: 'ok', plus: 4, minus: 1, cmd: '', out: '' },
@@ -56,7 +66,7 @@
     { k: 'ORCH-228', t: 'Phone width and zoom', kind: 'ticket', s: 'run', tool: 't1', model: 'Opus', up: 38, step: [4, 5], now: 'Opening the pull request.',
       lines: ['⏺ All 3 widths pass: 1280, 1920 and 390.', '⏺ Bash(git push -u origin fix/phone-width)', '  ⎿ branch fix/phone-width set up to track origin', '⏺ Writing the pull request text.', '⏺ Bash(gh pr create --base develop --draft)', '  ⎿ Creating pull request…'],
       feed: ['  ⎿ pull request 1318 opened as a draft', '⏺ Linking the pull request to the ticket.', '  ⎿ linked', '⏺ Waiting for the checks: 3 of 12 green.', '⏺ Waiting for the checks: 7 of 12 green.', '⏺ Waiting for the checks: 11 of 12 green.'],
-      chat: [['e', 'Step 3 done: the page fits a phone at 390', '14:31'], ['h', 'The Home page no longer scrolls sideways on a phone. Here is the picture.', '14:40', 0, 0], ['h', 'Opening the pull request now. I will tell you when the checks are green.', '15:02', 0, 4, [], '', TALK]],
+      chat: [['e', 'Step 3 done: the page fits a phone at 390', '14:31'], ['h', 'I started two subagents to check the Home page at 390 and at 1280 in parallel.', '14:32', 0, 0], ['n', SUB.run, '14:33'], ['n', SUB.done, '14:34'], ['n', SUB.fail, '14:36'], ['h', 'The Home page no longer scrolls sideways on a phone. Here is the picture.', '14:40', 0, 0], ['h', 'Opening the pull request now. I will tell you when the checks are green.', '15:02', 0, 4, [], '', TALK]],
       files: [['img', 'home-390.png', 'Picture · 14:39'], ['html', 'phone-widths.html', 'Page · before and after'], ['chart', 'Width check', 'Chart · 3 widths'], ['table', 'widths.csv', 'Table · 3 rows', [['1280', 'fits'], ['1920', 'fits'], ['390', 'fits']]], ['pr', 'Pull request 1318', 'Draft · 3 of 12 checks green', [['State', 'Draft'], ['Checks', '3 of 12 green'], ['Changes', '6 files']]], ['link', 'Notes on phone widths', 'Link · team wiki']] },
     { k: 'ORCH-232', t: 'Insights and usage counts', kind: 'ticket', s: 'run', tool: 't2', sum: true, up: 22, step: [2, 6], now: 'Running the tests.',
       lines: ['⏺ Bash(node --test tests/insights.test.js)', '  ⎿ ✔ counts skills per day (41 ms)', '  ⎿ ✔ counts keys that were never used (9 ms)', '  ⎿ ✔ empty workspace shows zero, not an error (6 ms)'],
@@ -328,6 +338,12 @@
      names the outcome, and what came out as the kit's result widgets (UI.activity, UI.resultStrip, UI.result, UI.resultRow) */
   function talkFill(root) {
     if (!window.UI || !UI.activity) return;
+    (root || document).querySelectorAll('[data-sub]').forEach(function (el) {
+      if (el.dataset.filled || !UI.subagent) return; el.dataset.filled = '1';
+      var p = el.dataset.sub.split('|'), m = by(p[0]).chat[+p[1]];
+      if (m) el.append(UI.subagent(m[1], { key: 'mk-sub-' + el.dataset.sub, md: window.FileViewer ? function (t) { return FileViewer.renderMd(t); } : null,
+        time: function (t) { return t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : ''; }, onAsk: function () {} }));
+    });
     (root || document).querySelectorAll('[data-talk]').forEach(function (el) {
       if (el.dataset.filled) return; el.dataset.filled = '1';
       var p = el.dataset.talk.split('|'), m = by(p[0]).chat[+p[1]], x = m && m[7];
@@ -348,6 +364,7 @@
   function chatMsgs(s) {
     return s.chat.filter(function (m) { return !(s.q && m[3]); }).map(function (m, i) {
       if (m[0] === 'e') return '<p class="mw-ev meta"><span aria-hidden="true">✓</span> ' + esc(m[1]) + ' · ' + esc(m[2]) + '</p>';
+      if (m[0] === 'n') return '<div class="mw-sub" data-sub="' + esc(s.k) + '|' + s.chat.indexOf(m) + '"></div>';
       var f = m[4] !== undefined && s.files && s.files[m[4]] && m[1].indexOf('picture') + m[1].indexOf('pull request') > -2 ? s.files[m[4]] : null;
       var sent = (m[5] || []).map(function (x) { return '<div class="mw-inmsg">' + widget(s.sent[x], 'sent:' + s.k, x, true) + '</div>'; }).join('');
       var tk = m[7] ? esc(s.k) + '|' + s.chat.indexOf(m) : '';
