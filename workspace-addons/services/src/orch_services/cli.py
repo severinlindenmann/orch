@@ -1,4 +1,4 @@
-"""orch services list|check|found|add|share|adopt|start|stop|restart|auto|remove|log|act|view|status (contract: contracts/addons/services/README.md)."""
+"""orch services list|check|found|add|share|adopt|start|stop|restart|auto|remove|leave|log|act|view|status (contract: contracts/addons/services/README.md)."""
 
 from __future__ import annotations
 
@@ -716,6 +716,47 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     return _emit(args, {"service": row, "next": nxt}, nxt)
 
 
+def cmd_leave(args, root: Path) -> int:
+    """`orch uninstall` (manifest `leave = true`): stop and remove every entry this add-on put in the computer's
+    service tool for this workspace, so nothing of orch keeps running or starts again at the next sign-in, and the
+    orch tool folder can be removed (ORCH-3664: a running keeper held it on Windows). The logs stay. Adopted jobs were
+    not made by orch: they are left as they are. Any service that cannot be removed: exit 2 with the one next step."""
+    recs, bad = store.load_all(root)
+    if bad:
+        raise Refused(
+            f"{bad} service file(s) in {store.records_dir(root)} cannot be read, so orch cannot remove their"
+            " services. Remove them with orch services remove <id> (orch services list), then run orch uninstall"
+            " again."
+        )
+    own = [r for r in recs if r.get("adopted") is None]
+    removed: list[str] = []
+    failed: list[tuple[dict, str]] = []
+    if own:
+        drv = _driver()
+        wid = _workspace_id(root)
+        for rec in own:
+            try:
+                _same_kind(drv, rec)
+                drv.uninstall(_spec(root, rec, wid, strict=False))
+            except (Refused, OSError, subprocess.SubprocessError) as e:
+                failed.append((rec, _plain_reason(e)))
+                continue
+            store.delete(root, rec["id"])
+            removed.append(rec["name"])
+    if failed:
+        rec, why = failed[0]
+        raise Refused(
+            f"Could not remove the service {rec['name']}: {why} Remove it with: orch services remove {rec['id']}"
+            ", then run orch uninstall again."
+        )
+    nxt = (
+        f"Stopped and removed {len(removed)} service(s): {', '.join(removed)}."
+        if removed
+        else "No services to remove."
+    )
+    return _emit(args, {"removed": removed, "next": nxt}, nxt)
+
+
 def cmd_log(args, root: Path) -> int:
     rec = store.get(root, args.id)
     n = args.lines
@@ -1019,6 +1060,8 @@ def run(args) -> int:
         if len(args.target) != 1:
             raise Refused("Say which service: orch services act <verb> -- <id>")
         return cmd_simple(args, root, args.verb, args.target[0])
+    if cmd == "leave":
+        return cmd_leave(args, root)
     if cmd == "log":
         return cmd_log(args, root)
     if cmd == "needs":  # W-054 A: Home hears of a failing service only when work depends on it
@@ -1097,6 +1140,7 @@ def main(argv=None) -> int:
     s.add_argument("--by")
     p("view")
     p("needs")
+    p("leave")
     want_json = "--json" in argv
     try:
         args = ap.parse_args(argv)
