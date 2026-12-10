@@ -254,7 +254,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             partner TEXT, link TEXT, dir TEXT NOT NULL, from_addr TEXT, to_addr TEXT, type TEXT NOT NULL,
             size INTEGER, result TEXT NOT NULL, why TEXT);
          CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);
-         CREATE INDEX IF NOT EXISTS fed_log_dir ON fed_log(dir, seq);",
+         CREATE INDEX IF NOT EXISTS fed_log_dir ON fed_log(dir, seq);
+         CREATE INDEX IF NOT EXISTS fed_log_at ON fed_log(at);",
     )
 }
 
@@ -781,22 +782,68 @@ fn fed_admit(relay: &str) -> bool {
     w.1 <= FED_CALLS_PER_MINUTE
 }
 
-/// In front of every `/fed/v1/*` route, before the body is read and before the method is checked: closed (no
-/// open invite, no partner) answers exactly like a route that does not exist; then the rate cap.
+/// The `/fed/v1/*` calls clean the partner log at most this often (seconds); the admin pages still clean it on
+/// every load.
+pub const FED_SWEEP_EVERY: i64 = 60;
+
+/// Per relay (keyed like `fed_admit`): when the gate last cleaned the log, and whether the last look at the
+/// database found the routes open. A call over the cap is answered from this alone, with no database work.
+#[derive(Default)]
+struct GateMemo {
+    swept_at: Option<i64>,
+    open: bool,
+}
+
+fn gate_memo<T>(relay: &str, f: impl FnOnce(&mut GateMemo) -> T) -> T {
+    static MEMO: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, GateMemo>>,
+    > = std::sync::OnceLock::new();
+    let mut m = MEMO
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    f(m.entry(relay.to_string()).or_default())
+}
+
+/// Is a sweep due for this relay; if so it counts as done now. A clock that stepped back sweeps again at once.
+fn fed_sweep_due(relay: &str, t: i64) -> bool {
+    gate_memo(relay, |g| {
+        let due = g
+            .swept_at
+            .is_none_or(|at| !(0..FED_SWEEP_EVERY).contains(&(t - at)));
+        if due {
+            g.swept_at = Some(t);
+        }
+        due
+    })
+}
+
+/// In front of every `/fed/v1/*` route, before the body is read and before the method is checked. The rate cap
+/// comes first and needs no database: over it, a relay whose routes were open at the last look answers 429, a
+/// closed one answers exactly like a route that does not exist. Under it: the log is cleaned at most once a
+/// minute, then closed (no open invite, no partner) answers like a route that does not exist.
 async fn fed_gate(
     State(app): State<AppState>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let open = {
-        let c = app.db.lock().unwrap();
-        sweep(&c).is_ok() && fed_open(&c).unwrap_or(false)
-    };
-    if !open {
+    let relay = app.cfg.public_url.as_str();
+    if !fed_admit(relay) {
+        if gate_memo(relay, |g| g.open) {
+            return rate_limited().into_response();
+        }
         return crate::api::not_found_page(req.uri().clone()).await;
     }
-    if !fed_admit(&app.cfg.public_url) {
-        return rate_limited().into_response();
+    let open = {
+        let c = app.db.lock().unwrap();
+        if fed_sweep_due(relay, now()) {
+            let _ = sweep(&c);
+        }
+        fed_open(&c).unwrap_or(false)
+    };
+    gate_memo(relay, |g| g.open = open);
+    if !open {
+        return crate::api::not_found_page(req.uri().clone()).await;
     }
     next.run(req).await
 }

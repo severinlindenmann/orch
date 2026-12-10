@@ -1044,3 +1044,88 @@ async fn the_partner_log_keeps_at_most_its_row_cap() {
         admin_before
     );
 }
+
+fn old_log_line(r: &Relay) {
+    r.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO fed_log(at, dir, type, result) VALUES(1, 'in', 'hello', 'refused')",
+            [],
+        )
+        .unwrap();
+}
+
+fn old_log_lines(r: &Relay) -> i64 {
+    r.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM fed_log WHERE at=1", [], |x| x.get(0))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn calls_over_the_cap_are_refused_without_waiting_for_the_database() {
+    // ORCH-3686: a flood must not queue on the one database lock the workspace API, inbox and admin share.
+    let a = relay().await;
+    a.invite("Flood").await;
+    let mut n = 0;
+    while a.fed("/fed/v1/hello", &json!({})).await.0 != 429 {
+        n += 1;
+        assert!(n <= 2 * partners::FED_CALLS_PER_MINUTE, "never capped");
+    }
+    // Hold the database lock in another thread: the next call over the cap must not wait for it.
+    let db = a.app.clone();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _c = db.db.lock().unwrap();
+        held_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    });
+    held_rx.recv().unwrap();
+    let t0 = std::time::Instant::now();
+    let s = a.fed("/fed/v1/hello", &json!({})).await.0;
+    let waited = t0.elapsed();
+    holder.join().unwrap();
+    assert_eq!(s, 429);
+    assert!(
+        waited < std::time::Duration::from_secs(2),
+        "waited {waited:?}"
+    );
+}
+
+#[tokio::test]
+async fn outside_calls_clean_the_partner_log_at_most_once_a_minute() {
+    let a = relay().await;
+    a.invite("Sweep").await;
+    old_log_line(&a);
+    a.fed("/fed/v1/hello", &json!({})).await;
+    assert_eq!(old_log_lines(&a), 0, "the first call cleans");
+    old_log_line(&a);
+    for _ in 0..5 {
+        a.fed("/fed/v1/hello", &json!({})).await;
+    }
+    assert_eq!(old_log_lines(&a), 1, "no second clean within the minute");
+    // the admin page still cleans on every load
+    a.list().await;
+    assert_eq!(old_log_lines(&a), 0);
+}
+
+#[tokio::test]
+async fn the_partner_log_is_cleaned_by_time_through_an_index() {
+    let a = relay().await;
+    let plan: Vec<String> = a
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .prepare("EXPLAIN QUERY PLAN DELETE FROM fed_log WHERE at < ?1")
+        .unwrap()
+        .query_map([0], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(plan.iter().any(|p| p.contains("fed_log_at")), "{plan:?}");
+}
