@@ -1,0 +1,168 @@
+"""The check loop: a cheap program, never AI (R4.6). Every `every_s` seconds (default 10): one sample, the launch
+records, every rule on every target, the actions inside the guard rails, the page's document. Folder sizes are
+measured every 15 minutes with a time budget (never a walk of the whole disk). One loop per workspace (the
+background process, service.py); `orch monitor tick` runs one look by hand (tests, a person checking).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+
+from . import act, api, catalogue, config, judge, owned, remote, sample, store, targets
+
+FOLDERS_EVERY_S = 900
+HEARTBEAT_S = 30
+EPISODES_MAX = 2000
+
+
+class Memory:
+    """What the loop keeps in memory between ticks (the rest is in state.json)."""
+
+    def __init__(self):
+        self.meter = sample.CpuMeter()
+        self.last_rows: dict = {}
+        self.folders: dict = {}
+        self.folders_at = 0.0
+        self.state_text = ""
+        self.state_at = 0.0
+        self.now_key = ""
+        self.now_at = 0.0
+        self.board = remote.Board()  # the other computers' looks (ORCH-3578)
+
+
+def _ended(root: Path, rule: dict, now: float) -> bool:
+    ends = rule.get("ends", "never")
+    if ends == "never" or rule.get("builtin"):
+        return False
+    if ends == "ticket_done":
+        tid = rule.get("ticket")
+        if not tid:
+            return False
+        try:
+            from orch import tickets
+
+            return tickets.load(root, tid).get("status") in ("done", "dropped")
+        except Exception:  # noqa: BLE001 - a ticket that can not be read ends nothing
+            return False
+    return time.strftime("%Y-%m-%d", time.gmtime(now)) > str(ends)[:10]
+
+
+def measure_folders(root: Path, mem: Memory, now: float, force: bool = False) -> dict:
+    if force or now - mem.folders_at >= FOLDERS_EVERY_S or not mem.folders:
+        mem.folders = {e: {**catalogue.measure(e, root), "measured_at": now} for e in catalogue.ALL}
+        mem.folders_at = now
+    return mem.folders
+
+
+def tick(
+    root: Path,
+    mem: Memory | None = None,
+    now: float | None = None,
+    smp: sample.Sample | None = None,
+    wait_remote: bool = False,
+) -> dict:
+    """One look. Returns the status document it saved. Other computers are looked at in the background (once a
+    minute each); `wait_remote` waits for those looks (a look by hand: `orch monitor tick`)."""
+    root = Path(root)
+    mem = mem or Memory()
+    smp = smp or sample.take(mem.meter)
+    now = smp.t if now is None else now
+    cfg, cfg_bad = config.read(root)
+    st = store.state(root)
+
+    runs_now = owned.live_runs(root)
+    helper_pids = {p for r in runs_now for p in r["roots"]}
+    helper_pids |= owned.ancestors(os.getpid(), smp.procs)  # never Monitor's own parents
+    st["owned"] = owned.update(st["owned"], runs_now, smp.procs, now)
+
+    folders = measure_folders(root, mem, now)
+    services = {s["name"]: targets.service_up(s, smp.procs) for s in cfg["services"]}
+    od = sample.orch_disk(root, smp.disks)
+    computers, comp_bad = remote.load(root)
+    if mem.board.refresh(computers, now, wait=wait_remote):
+        remote.save_looks(root, mem.board.looks)
+    ctx = targets.Ctx(
+        sample=smp,
+        now=now,
+        owned=st["owned"],
+        helper_pids=helper_pids,
+        helpers=len(runs_now),
+        folders=folders,
+        services=services,
+        history=store.series(root, targets.TREND_WINDOW_S),
+        orch_disk=od.id if od else None,
+        computers=computers,
+        looks=dict(mem.board.looks),
+    )
+
+    all_rules, bad = store.all_rules(root)
+    episodes = st.setdefault("episodes", {})
+    seen_keys: set = set()
+    for rule in all_rules:
+        if _ended(root, rule, now):
+            if store.remove_rule(root, rule["id"]):
+                store.audit(root, {"rule": rule["id"], "do": "ended", "why": rule.get("ends")})
+            continue
+        if rule["state"] == "off":
+            continue
+        for tg in targets.build(rule, ctx):
+            key = f"{rule['id']}|{tg['key']}"
+            seen_keys.add(key)
+            event, ep = judge.step(rule, tg["values"].get(rule["when"]["metric"]), episodes.get(key), now)
+            act.handle(root, rule, tg, event, ep, st, ctx, now)
+            episodes[key] = ep
+    # targets that went away (a program group whose programs ended): their episode and alert end too
+    for key in [k for k in episodes if k not in seen_keys]:
+        ep = episodes.pop(key)
+        if ep.get("firing"):
+            st.get("alerts", {}).pop(key, None)
+            st.get("holds", {}).pop(key, None)
+    if len(episodes) > EPISODES_MAX:
+        for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
+            episodes.pop(k)
+    for f in act.force_pending(st, now):
+        store.audit(root, {"do": "force", "pid": f["pid"], "name": f["name"], "ok": f.get("forced")})
+
+    st["checked_at"] = now
+    st["problems"] = cfg_bad + comp_bad + [f"{b['file']}: {b['error']}" for b in bad]
+    doc = api.status_doc(root, smp, ctx, st, live=True, folders=folders, services=services)
+    # Few disk writes for an always-on loop: state.json when something changed (or a 30 s heartbeat for
+    # before-start), now.json when what a person sees changed (or every 30 s for the numbers).
+    calm = {k: v for k, v in st.items() if k not in ("checked_at", "episodes")}  # the live numbers alone do not count
+    calm["episodes"] = {k: {x: y for x, y in e.items() if x != "value"} for k, e in st.get("episodes", {}).items()}
+    text = json.dumps(calm, sort_keys=True, default=str)
+    if text != mem.state_text or now - mem.state_at >= HEARTBEAT_S or now < mem.state_at:
+        store.save_state(root, st)
+        mem.state_text, mem.state_at = text, now
+    key = json.dumps([doc["sentence"], doc["holding"], doc["alerts"]], sort_keys=True, default=str)
+    if key != mem.now_key or now - mem.now_at >= HEARTBEAT_S or now < mem.now_at:
+        store.save_now(root, doc)
+        mem.now_key, mem.now_at = key, now
+    store.add_sample(root, api.row(smp, ctx), mem.last_rows)
+    return doc
+
+
+def run_forever(root: Path, stop=None) -> None:
+    """The background loop. Each look is guarded: one that fails is logged and the next one runs (no restart loop
+    of its own: the process is started only by `orch monitor start` / `orch start`, ORCH-2372)."""
+    mem = Memory()
+    try:
+        _forever(root, mem, stop)
+    finally:
+        mem.board.close()
+
+
+def _forever(root: Path, mem: Memory, stop) -> None:
+    import traceback
+
+    while not (stop and stop()):
+        t0 = time.monotonic()
+        try:
+            tick(root, mem)
+        except Exception:  # noqa: BLE001 - one bad look never ends the loop
+            traceback.print_exc()
+        cfg, _ = config.read(root)
+        time.sleep(max(1.0, cfg["every_s"] - (time.monotonic() - t0)))

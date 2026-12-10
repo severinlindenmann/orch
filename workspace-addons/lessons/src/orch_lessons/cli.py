@@ -145,7 +145,7 @@ def run(args) -> int:
     if cmd == "view":
         from .view import build
 
-        print(json.dumps(build(root), ensure_ascii=False))
+        print(json.dumps(build(root, args.page), ensure_ascii=False))
         return 0
     raise Refused(f"Unknown command {cmd}.")
 
@@ -174,7 +174,9 @@ def main(argv=None) -> int:
     s = p("review")
     s.add_argument("id")
     s.add_argument("--by")
-    p("view")
+    s = p("view")
+    # ORCH-3614: one page of 50 per view (the dashboard asks for page k); 1,000+ lessons never go out at once
+    s.add_argument("--page", type=int, default=1)
     s = p("act")
     s.add_argument("verb", choices=("edit", "rm"))
     s.add_argument("target")
