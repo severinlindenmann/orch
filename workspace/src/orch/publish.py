@@ -453,33 +453,7 @@ def _bundle_path(rel: str) -> str:
     return rel
 
 
-def _texts_of(data: bytes) -> list[str]:
-    """Every reading of a file that is scanned; always the plain UTF-8 text, so never empty (binary files
-    are scanned too). Extra readings: the text with its NUL bytes dropped (ASCII inside UTF-16/32 at any
-    alignment, tar and database files with NUL padding) and the byte-order-mark or NUL-parity decode."""
-    views = [data.decode("utf-8", "replace")]
-    if b"\0" in data:
-        views.append(data.replace(b"\0", b"").decode("utf-8", "replace"))
-    for bom, codec in (
-        (b"\xff\xfe\0\0", "utf-32"),
-        (b"\0\0\xfe\xff", "utf-32"),
-        (b"\xff\xfe", "utf-16"),
-        (b"\xfe\xff", "utf-16"),
-    ):
-        if data.startswith(bom):
-            views.append(data.decode(codec, "replace"))
-    head = data[:8192]
-    n = len(head) // 2
-    if n >= 8:  # BOM-less UTF-16: NULs sit at one parity only (ASCII text)
-        even, odd = head[0 : 2 * n : 2].count(0), head[1 : 2 * n : 2].count(0)
-        if max(even, odd) >= 0.4 * n and min(even, odd) <= 0.02 * n:
-            views.append(data.decode("utf-16-le" if odd > even else "utf-16-be", "replace"))
-    return views
-
-
 LIST_FILES = 20  # a refusal names up to this many files with a secret, then counts the rest
-CHUNK = secretscan.MAX_BYTES // 2
-OVERLAP = 16384  # longer than any token pattern; a PEM block over this is still caught by its header line
 
 
 def scan_names(root: Path | None, names: list[str], outer: str | None = None, what: str = "file") -> None:
@@ -517,33 +491,22 @@ def scan_files(
     every file with a hit (ORCH-3210), so one run shows all there is to fix."""
     scan_names(root, [n for n, _ in items], outer, what)
     hits: dict[tuple[str, int, str], None] = {}
+    inside: set[str] = set()
     for name, data in items:
-        code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
-        test = secretscan.is_test(name)  # a test file: its test values are no secrets (ORCH-2573)
-        markup = secretscan.is_markup(name)  # a web page: its script code is read as code (ORCH-3206)
-        style = secretscan.is_style(name)  # a style sheet: its selectors are read as code (ORCH-3452)
-        for blob, labels in secretscan.passes(data):  # a picture's proven data runs skip only the label rules
-            for text in _texts_of(blob):
-                # chunks with an overlap, so a big file is scanned in full and no token is cut in two
-                pos = 0
-                while True:
-                    end = min(pos + CHUNK, len(text))
-                    line0 = text.count("\n", 0, pos)
-                    for f in secretscan.find(
-                        text[pos:end],
-                        root,
-                        strict=False,
-                        labels=labels,
-                        code=code,
-                        shape=True,
-                        test=test,
-                        markup=markup and not pos,  # a later chunk may start inside a comment
-                        style=style and not pos,
-                    ):
-                        hits[(name, f["line"] + line0, f["kind"])] = None
-                    if end >= len(text):
-                        break
-                    pos = end - OVERLAP
+        # the one scan of file bytes (ORCH-3718, R4.3): the same as a relay send, packed files (zip, docx,
+        # gzip, tar) read inside too. By name: program code needs a literal (ORCH-2499), a test file's test
+        # values are no secrets (ORCH-2573), a web page's scripts and a style sheet's selectors read as code
+        # (ORCH-3206, ORCH-3452); a picture's proven data runs skip only the label rules (passes).
+        try:
+            found, packed = secretscan.scan_file(data, root, name=name, test=secretscan.is_test(name))
+        except Exception:  # noqa: BLE001 - a scan that cannot run (or a container over the budget) never passes
+            raise Refused(
+                f"orch could not check the {what} for secrets, so nothing was shared. Try again."
+            ) from None
+        for f in found:
+            hits[(name, f["line"], f["kind"])] = None
+        if packed:
+            inside.add(name)
     if not hits:
         return
     by_file: dict[str, list[tuple[int, str]]] = {}  # ORCH-3210: one refusal names every file, not the first
@@ -553,7 +516,8 @@ def scan_files(
     def one(name: str) -> str:
         (line, kind), rest = by_file[name][0], len(by_file[name]) - 1
         more = f" (and {rest} more)" if rest else ""
-        return f"{secretscan.WORDS.get(kind, 'a secret')} on line {line}{more}"
+        where = "in a file inside it on line" if name in inside else "on line"
+        return f"{secretscan.WORDS.get(kind, 'a secret')} {where} {line}{more}"
 
     many = len(by_file) > 1
     remove = "remove them from the files" if many else "remove it from the file"

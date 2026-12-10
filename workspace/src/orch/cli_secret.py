@@ -279,6 +279,18 @@ def _scan(args, root: Path) -> None:
         if found:
             break
     if not found:
+        # then the one scan of file bytes a relay send and a publish upload run (ORCH-3718, R4.3): packed
+        # files (zip, docx, gzip, tar) inside too, every encoding. The plain read above stays first and
+        # stricter: this command is how a helper checks a text before it goes anywhere.
+        try:
+            found, _inside = secretscan.scan_file(
+                data, root, name=path.name if path is not None else None, strict=True
+            )
+        except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
+            err = Refused("orch could not finish the scan, so nothing was found safe. Scan smaller parts.")
+            err.extra = {"code": "scan_failed"}
+            raise err from None
+    if not found:
         print(json.dumps({"found": []}) if getattr(args, "json", False) else "No secrets found.")
         return
     err = Refused(secretscan.refusal(found, root))
