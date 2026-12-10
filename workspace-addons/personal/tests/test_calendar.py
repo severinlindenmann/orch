@@ -276,6 +276,21 @@ def test_suggest_lands_in_needs_you_and_opens_only_on_the_persons_click(added):
         api.calendar_answer(added, person(), s["id"], True)
 
 
+def test_suggestions_file_keeps_only_the_newest_open_ones(added):
+    api.calendar_rule(added, person(), "Work", "titles", None)
+    n = cal.SUGGEST_OPEN + 7
+    ids = [
+        api.calendar_suggest(added, helper(), f"Idea {i}", "2026-11-19T15:00+01:00", 30)["id"]
+        for i in range(n)
+    ]
+    assert api.calendar_answer(added, person(), ids[-1], False)["state"] == "dismissed"
+    rows = json.loads((store.base(added) / "calendar" / "suggestions.json").read_text())
+    open_ids = [r["id"] for r in rows if r["state"] == "open"]
+    assert open_ids == ids[7 : n - 1]  # the oldest 7 are gone, the newest stay in order
+    assert [r["id"] for r in cal.suggestions(added)] == open_ids
+    assert [r["id"] for r in rows if r["state"] == "dismissed"] == [ids[-1]]
+
+
 def test_suggest_refused_when_rule_is_never(added):
     api.calendar_rule(added, person(), None, None, "never")
     with pytest.raises(store.Refused, match="does not let helpers suggest"):

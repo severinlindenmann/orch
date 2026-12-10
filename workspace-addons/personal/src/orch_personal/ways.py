@@ -176,32 +176,8 @@ def saved(root: Path) -> dict[str, dict]:
 def _file_lock(root: Path, name: str = "ways.lock", lock: threading.Lock | None = None):
     """ways.json is written by the CLI and the page server: one writer at a time across processes and threads.
     Meetings uses the same with its own file and lock."""
-    f = store.base(root) / name
-    f.parent.mkdir(parents=True, exist_ok=True)
-    with lock or _LOCK, open(f, "a+") as fh:
-        if os.name == "nt":
-            import msvcrt
-
-            while True:
-                try:
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    continue
-            try:
-                yield
-            finally:
-                fh.seek(0)
-                with contextlib.suppress(OSError):
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    with store.file_lock(store.base(root) / name, lock or _LOCK):
+        yield
 
 
 def _update(root: Path, slug: str, **fields) -> dict:
