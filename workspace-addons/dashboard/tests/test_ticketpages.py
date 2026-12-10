@@ -350,7 +350,15 @@ def test_warm_up_waits_and_gives_way(ws, monkeypatch):
     ticketpages._POOL.clear()
     pauses = []
     real_sleep = time.sleep
-    monkeypatch.setattr(ticketpages.time, "sleep", lambda s: pauses.append(s) or real_sleep(0))
+    def fake_sleep(s):
+        # time.sleep is patched for the whole process: count only the warm-up's own pauses, not those of a
+        # thread an earlier test left running (the dashboard's update ticker sleeps 60)
+        if threading.current_thread().name == "ticket-rows":
+            pauses.append(s)
+            return real_sleep(0)
+        return real_sleep(min(s, 0.05))
+
+    monkeypatch.setattr(ticketpages.time, "sleep", fake_sleep)
     ticketpages.warm(ws, delay=0.5)
     for th in threading.enumerate():
         if th.name == "ticket-rows":
