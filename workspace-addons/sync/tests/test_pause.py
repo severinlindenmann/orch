@@ -1011,3 +1011,23 @@ def test_an_allowed_deletion_stays_when_the_step_pauses(root):
     save(root, secret, SECRET)
     assert run(root)["paused"]["files"] == [secret]
     assert "t_abc123" in cli.read(root, "allow-delete")  # not spent: the step did not go through
+
+
+@pytest.mark.parametrize("stray", ["README.md", "tickets/x.txt"])
+def test_a_pause_with_no_file_to_choose_clears_when_the_remote_changes(machines, stray):
+    """ORCH-3830: a remote file orch does not accept pauses with no file to choose; once the stray file is gone
+    from the remote (the remote moved), sync looks again instead of staying paused for good."""
+    a, b, bare = both(machines)
+    save(a, stray, b"not an orch file")
+    repo.git(a, "add", "-f", "--", stray)
+    tip = hostile(a, bare, ["commit", "-m", "stray file"]).decode()
+    paused = run(b)["paused"]
+    assert paused and paused["files"] == [] and paused["remote_sha"] == tip, paused
+    assert run(b)["paused"]  # the same remote: it stays
+    repo.git(a, "rm", "--cached", "-q", "--", stray)
+    edit(a, title="After the clean-up")
+    repo.git(a, "add", "--", TICKET)
+    hostile(a, bare, ["commit", "-m", "remove the stray file"])
+    state = run(b)
+    assert not state.get("paused") and not state.get("last_error"), state
+    assert load(b)["title"] == "After the clean-up"

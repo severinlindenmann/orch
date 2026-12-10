@@ -751,7 +751,8 @@ def step_lock(root):
 
 
 def _remote_moved(root, paused, remote_allowed):
-    """A history pause (no files) clears by itself once the remote is no longer the commit it was about."""
+    """A pause with no file to choose (a history pause, or remote files orch does not accept) clears by itself
+    once the remote is no longer the commit it was about."""
     try:
         settings = cli.DEFAULTS | cli.read(root, "settings")
         if settings["mode"] != "remote" or not remote_allowed or not settings.get("remote"):
@@ -768,7 +769,9 @@ def _run(root, reason, now, remote_allowed):
     paused = pause.verified_pause(root, previous)  # a planted or edited pause is none: look again
     previous = {**previous, "paused": paused}
     if paused:
-        if not (paused.get("kind") == pause.HISTORY and _remote_moved(root, paused, remote_allowed)):
+        # ORCH-3830: a pause with no file to choose has no answer here; a remote change is its way out
+        nothing_to_choose = paused.get("kind") == pause.HISTORY or not paused["files"]
+        if not (nothing_to_choose and _remote_moved(root, paused, remote_allowed)):
             return previous
         previous = {**previous, "paused": None}  # the remote changed: look again
     state = previous | {"last_error": None, "skipped": [], "notices": [], "reason": reason}
