@@ -418,6 +418,8 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// snapshot. An older full page never replaces a newer one; an older light one never overlays a newer snapshot.
     private var fullRevs: [String: Int] = [:]
     private var anyRevs: [String: Int] = [:]
+    /// The newest full page's revision of "<workspace>|<ticket>" (ORCH-3541: Load on open ends when a newer one came).
+    func fullRev(_ key: String) -> Int? { fullRevs[key] }
 
     /// Values only move forward (§6.2); a lower or equal `rev` is old news.
     static let order: [String: Int] = ["open": 0, "read": 1, "allowed": 2, "answered": 3, "refused": 3, "started": 4,
@@ -544,7 +546,10 @@ struct V2Fold: Codable, Equatable, Sendable {
                                      view: TicketSnapshot?, at: String?) {
         let key = "\(m.from)|\(t)"
         let old = tickets[key]
-        let merged = view.map { $0.overlaid(on: old?.ticketView).keepingChat(of: old?.ticketView).keepingLinkKeys(of: old?.ticketView) }
+        let merged = view.map {
+            $0.overlaid(on: old?.ticketView).keepingChat(of: old?.ticketView).keepingLinkKeys(of: old?.ticketView)
+                .keepingLoadedFiles(of: old?.ticketView)
+        }
             ?? old?.ticketView
         let when = at ?? m.createdAt
         tickets[key] = TicketUpdate(id: m.id, workspace: m.from, workspaceName: m.workspaceName ?? old?.workspaceName ?? "",

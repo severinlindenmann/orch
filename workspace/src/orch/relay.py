@@ -3705,6 +3705,10 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     who = _line(name_of(root, frm), 100) or _line(frm, 100)
     if "move" in body:  # ORCH-3430: the person's Move on the phone, never a message in Chat
         return _phone_move(root, msg, who), ""
+    if body.get("load") is True:  # ORCH-3541: Load on open, never a message in Chat; answered by sync_loads
+        from orch import phone_view
+
+        return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid), ""
     by = _by_relay(frm)
     # A phone may address General by ticket id instead of body.general; both belong in the Chat day log.
     general = (body.get("general") is True and not msg.get("ticket")) or _is_general(root, msg.get("ticket"))
@@ -4171,6 +4175,8 @@ def sync_phone_views(root: Path) -> None:
     """Best effort: task changes of tickets the phone follows go out quietly (phone_view.sync)."""
     from orch import phone_view
 
+    with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
+        phone_view.sync_loads(root)  # ORCH-3541: a ticket the person opened on the phone goes first
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         phone_view.sync_open(root)
         phone_view.sync(root)
@@ -4663,6 +4669,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         from orch import commands
 
         commands.run_allowed(root)  # an open_chat an Always let in with this pull: orch does it now
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, TimeoutError):
+        from orch import phone_view
+
+        phone_view.sync_loads(root)  # ORCH-3541: a load of this pull is answered now
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         ask_no_answer(root)  # last: an answer that came with this pull is counted first
     return out

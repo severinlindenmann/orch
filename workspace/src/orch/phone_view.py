@@ -949,13 +949,79 @@ def _agent(root: Path, ticket: dict, h=None) -> tuple[str | None, bool]:
 
 
 def phone_proof(root: Path, ticket: dict) -> list[dict]:
-    """Evidence marked for the phone (role result or check), newest last, from every task."""
+    """Evidence marked for the phone (role result or check), newest last, from every task. Other evidence
+    stays on the computer, also for Load on open (ORCH-3541: listed there by name only, why local)."""
     out = []
     for c in ticket.get("checklist") or []:
         for ev in c.get("evidence") or []:
             if ev.get("role") in PHONE_ROLES:
                 out.append(ev)
     return out
+
+
+def _local_proof(ticket: dict) -> list[tuple[str, str | None]]:
+    """(name, at) of each proof file not marked for the phone (support or no role): Load on open lists it
+    in `away` (why local) by name only; it is never read or uploaded (ORCH-3541, review ORCH-3625)."""
+    out = []
+    for c in ticket.get("checklist") or []:
+        for ev in c.get("evidence") or []:
+            parts = str(ev.get("ref", "")).split("/")
+            if (
+                ev.get("role") not in PHONE_ROLES
+                and ev.get("type") == "file"
+                and len(parts) == 5
+                and parts[4]
+            ):
+                out.append((parts[4], ev.get("at")))
+    return out
+
+
+LOAD_MAX = 5  # loads answered per pull (ORCH-3541); the rest wait for the next pull
+LOAD_AGE = 120  # seconds: an older load is dropped (the phone stopped waiting long ago)
+_OFFICE_EXT = {
+    ".pdf",
+    ".zip",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
+    ".key",
+    ".numbers",
+    ".pages",
+}
+
+
+def _away_why(data: bytes, name: str, verdict: str) -> str:
+    """Why a file of a full view stays on the computer (ticket_view.away[].why)."""
+    if verdict == "secret":
+        return "secret"
+    if Path(name).suffix.lower() in _OFFICE_EXT or any(data.startswith(m) for m in _PACKED_MAGIC):
+        return "kind"
+    return "unreadable"
+
+
+def _full_copy(root: Path, data: bytes, name: str) -> tuple[bytes | None, str]:
+    """(bytes to send, verdict) for a file of a full view (Load on open): a PNG goes without its extra chunks
+    (_plain_png), a JPEG without its Exif/XMP segments (_plain_jpeg: no location), and that copy is scanned
+    (a JPEG photo goes when it is plain, _photo_verdict); anything else as it is. No ticket log line: the
+    view lists a refused file in `away` instead."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        data = _plain_png(data)
+    elif data.startswith(b"\xff\xd8"):
+        data = _plain_jpeg(data)
+    verdict = _scan_verdict(root, data, name, photo_ok=True)
+    return (data if verdict == "ok" else None), verdict
+
+
+def _away_row(name: str, size: int | None, at: str | None, why: str) -> dict:
+    row: dict = {"name": _clip(Path(name).name, 255) or "file", "why": why}
+    if isinstance(size, int) and size >= 0:
+        row["size"] = size
+    if _TIME.fullmatch(str(at)):
+        row["at"] = at
+    return row
 
 
 def named_artifacts(root: Path, ticket: dict, artifacts: list[dict] | None = None) -> list[str]:
@@ -1144,6 +1210,24 @@ def _jpeg_walk(data: bytes) -> list[bytes] | None:
                 return None
             return meta if not data[pos + 2 :].strip(b"\x00") else None
     return None
+
+
+def _plain_jpeg(data: bytes) -> bytes:
+    """A copy of a structurally plain JPEG (_jpeg_walk) without its APP1 segments (Exif, XMP: location,
+    device, time), for Load on open (ORCH-3541). Any other file comes back as it is (the scan refuses it)."""
+    if _jpeg_walk(data) is None:
+        return data
+    out, pos = bytearray(data[:2]), 2
+    while pos + 4 <= len(data):
+        m = data[pos + 1]
+        n = int.from_bytes(data[pos + 2 : pos + 4], "big")
+        if m != 0xE1:
+            out += data[pos : pos + 2 + n]
+        pos += 2 + n
+        if m == 0xDA:  # the rest is the picture itself, up to EOI (_jpeg_walk checked it)
+            out += data[pos:]
+            break
+    return bytes(out)
 
 
 def _photo_verdict(data: bytes) -> str:
@@ -1587,22 +1671,48 @@ _LINK_STATUS = re.compile(r"[a-z0-9][a-z0-9 -]{0,23}")
 STATUSES = ("open", "active", "waiting", "ready", "review", "done", "dropped")  # message.schema.json
 
 
-def attachments(root: Path, ticket: dict, state: dict | None, upload: bool = True) -> list[dict]:
-    """Proof files, named artifacts (uploaded), proof links and ticket links, newest first, at most 50."""
+def attachments(
+    root: Path,
+    ticket: dict,
+    state: dict | None,
+    upload: bool = True,
+    full: bool = False,
+    away: list[dict] | None = None,
+) -> list[dict]:
+    """Proof files, named artifacts (uploaded), proof links and ticket links, newest first, at most 50.
+    full (Load on open, ORCH-3541): the same files (proof marked for the phone, artifacts named in the
+    ticket's text), a PNG/JPEG without its metadata, under one budget (50 files, 20 MB); every other file of
+    the ticket is added to `away` (name, size, why) instead of left out silently. A file not meant for the
+    phone (other proof, unnamed artifacts) is never read or uploaded there: why `local` (review ORCH-3625)."""
     tid = ticket["id"]
     at0 = ticket["updated_at"] if _TIME.fullmatch(str(ticket.get("updated_at"))) else tickets.now()
     out: list[dict] = []
+    away = away if away is not None else []
+    local = [_away_row(name, None, at, "local") for name, at in _local_proof(ticket)] if full else []
+    sent_bytes = 0  # full: proof and artifacts share one budget (ARTIFACT_BYTES, ATTACHMENTS files)
     for ev in phone_proof(root, ticket):
         at = ev["at"] if _TIME.fullmatch(str(ev.get("at"))) else at0
         if ev.get("type") == "file":
             f = _proof_file(root, tid, ev)
-            b = (
-                _upload(root, f[1], state)
-                if (f and upload and state is not None and _scan(root, tid, f[1], f[0], state, photo_ok=True))
-                else None
-            )
+            if full and f:
+                if sum(1 for a in out if "blob_id" in a) >= ATTACHMENTS:
+                    away.append(_away_row(f[0], len(f[1]), at, "count"))
+                    continue
+                data, verdict = _full_copy(root, f[1], f[0])
+                if data is None:
+                    away.append(_away_row(f[0], len(f[1]), at, _away_why(f[1], f[0], verdict)))
+                    continue
+                if sent_bytes + len(data) > ARTIFACT_BYTES:
+                    away.append(_away_row(f[0], len(f[1]), at, "size"))
+                    continue
+                f = (f[0], data)
+                ok = True
+            else:
+                ok = bool(f and _scan(root, tid, f[1], f[0], state, photo_ok=True))
+            b = _upload(root, f[1], state) if (f and ok and upload and state is not None) else None
             if not b:
                 continue
+            sent_bytes += len(f[1]) if full else 0
             kind = "image" if Path(f[0]).suffix.lower() in IMAGE_EXT else "file"
             name = _clip(f[0], 255) or "file"
             out.append(
@@ -1655,28 +1765,49 @@ def attachments(root: Path, ticket: dict, state: dict | None, upload: bool = Tru
     artifacts = tickets.artifacts_list(root, tid)[:200]
     named = named_artifacts(root, ticket, artifacts)
     mtimes = {a["name"]: a.get("mtime") for a in artifacts}
+    sizes = {a["name"]: a.get("size") for a in artifacts}
+    if full:  # an artifact the ticket's text does not name stays on the computer: by name only
+        local.extend(
+            _away_row(a["name"], sizes.get(a["name"]), mtimes.get(a["name"]), "local")
+            for a in artifacts
+            if a["name"] not in named
+        )
     artifact_entries = []
-    artifact_bytes = 0
+    artifact_bytes = sent_bytes
     evidence_hashes = {a["rev"] for a in out if "blob_id" in a}
     slots = max(0, ATTACHMENTS - len(out))
     for name in named:
         if len(artifact_entries) >= slots:
-            break
+            if not full:
+                break
+            away.append(_away_row(name, sizes.get(name), mtimes.get(name), "count"))
+            continue
         aid = artifact_id("file", f".orch/tickets/{tid}/artifacts/{name}")
         if any(a["id"] == aid for a in out):
             continue
         room = min(tickets.MAX_PROOF_BYTES, ARTIFACT_BYTES - artifact_bytes)
         if room <= 0:
+            if full:
+                away.append(_away_row(name, sizes.get(name), mtimes.get(name), "size"))
+                continue
             break
         try:  # safefile checks the size on the open file (fstat) before it reads: too big = never loaded
             data = safefile.read_ticket_file(root, tid, "artifacts", name, room)
         except safefile.TooLarge:
+            if full:
+                away.append(_away_row(name, sizes.get(name), mtimes.get(name), "size"))
             continue
         if data is None:
             continue
-        sha = hashlib.sha256(data).hexdigest()
-        if not _scan(root, tid, data, name, state):
+        if full:
+            sent, verdict = _full_copy(root, data, name)
+            if sent is None:
+                away.append(_away_row(name, len(data), mtimes.get(name), _away_why(data, name, verdict)))
+                continue
+            data = sent
+        elif not _scan(root, tid, data, name, state):
             continue
+        sha = hashlib.sha256(data).hexdigest()
         if sha in evidence_hashes:  # the same content is already in the view (evidence or an artifact)
             continue
         b = _upload(root, data, state) if upload and state is not None else None
@@ -1699,6 +1830,7 @@ def attachments(root: Path, ticket: dict, state: dict | None, upload: bool = Tru
         )
     out.extend(artifact_entries[:slots])
     out.sort(key=lambda a: a["at"], reverse=True)
+    away.extend(local)  # after the files meant to go: those rows are kept first when the list is cut
     return pair_previews(out[:ATTACHMENTS])
 
 
@@ -1949,7 +2081,7 @@ def _found_view(ticket: dict, h) -> dict | None:
     return out
 
 
-def build(root: Path, ticket: dict, atts: list[dict], h=None) -> dict:
+def build(root: Path, ticket: dict, atts: list[dict], h=None, extra: dict | None = None) -> dict:
     """The full view. Every text goes through the scrub and the value hider `h` (built here when not given):
     a stored key value never leaves, also in prose without a label. No value hider, or a value still in the
     finished view: _closed_view (fail closed)."""
@@ -2006,6 +2138,9 @@ def build(root: Path, ticket: dict, atts: list[dict], h=None) -> dict:
         results = []
     if results:
         view["results"] = results  # full snapshots only: light_view never has them
+    for k, v in (extra or {}).items():  # Load on open (ORCH-3541): away, files_total
+        if v or v == 0:
+            view[k] = v
     try:
         hidden_already = h.hide_json(view) == view  # names, agent, attachments given by the caller too
     except ValueError:
@@ -2019,6 +2154,8 @@ def fit(view: dict) -> dict:
     """Shrink under BUDGET: oldest history lines, then oldest attachments, then long task texts."""
     while size_of(view) > BUDGET and view["history_tail"]:
         view["history_tail"].pop(0)
+    while size_of(view) > BUDGET and view.get("away"):
+        view["away"].pop()  # files on the computer only: the list says how many there are (files_total)
     while size_of(view) > BUDGET and view["attachments"]:
         view["attachments"].pop()
     while size_of(view) > BUDGET and view.get("refs"):
@@ -2036,9 +2173,10 @@ def fit(view: dict) -> dict:
     return view
 
 
-def view_for(root: Path, tid: str) -> dict | None:
+def view_for(root: Path, tid: str, full: bool = False) -> dict | None:
     """The snapshot of a ticket now (uploads proof files on the way). None when the ticket can't be read, or
-    when no value hider can be built (stored key values could not be hidden: the text goes without a view)."""
+    when no value hider can be built (stored key values could not be hidden: the text goes without a view).
+    full (Load on open, ORCH-3541): the files meant for the phone, every other file listed in `away`."""
     try:
         ticket = tickets.load(root, tid)
     except (Refused, ValueError, KeyError, OSError):
@@ -2047,7 +2185,8 @@ def view_for(root: Path, tid: str) -> dict | None:
     if h is None:
         return None
     state = load_state(root)
-    atts = attachments(root, ticket, state)  # uploads: never under the lock
+    away: list[dict] = []
+    atts = attachments(root, ticket, state, full=full, away=away)  # uploads: never under the lock
 
     def merge(st):
         st["blobs"].update(state["blobs"])
@@ -2056,7 +2195,94 @@ def view_for(root: Path, tid: str) -> dict | None:
         del skipped[:-200]
 
     update_state(root, merge)
-    return build(root, ticket, atts, h)
+    extra = None
+    if full:
+        n_files = sum(
+            1
+            for c in ticket.get("checklist") or []
+            for ev in c.get("evidence") or []
+            if ev.get("type") == "file"
+        )
+        extra = {"away": away[:ATTACHMENTS], "files_total": n_files + len(tickets.artifacts_list(root, tid))}
+    return build(root, ticket, atts, h, extra)
+
+
+def queue_load(root: Path, tid: str, phone: str, mid: str) -> str:
+    """Load on open (ORCH-3541): a phone asked for the full page of a ticket here. Kept for sync_loads,
+    which answers outside the relay lock (uploads take time). One entry per ticket and phone (newest ask
+    wins). Returns the note for the inbox."""
+    if not (re.fullmatch(r"t_[a-z0-9]{6,16}", tid) and re.fullmatch(r"ph_[a-z0-9]{10}", phone)):
+        return "refused: not a load"
+
+    def add(st):
+        loads = [
+            x
+            for x in st.get("loads") or []
+            if isinstance(x, dict) and (x.get("ticket"), x.get("phone")) != (tid, phone)
+        ]
+        loads.append({"ticket": tid, "phone": phone, "message": mid, "at": time.time()})
+        st["loads"] = loads[-50:]
+
+    update_state(root, add)
+    return f"load of {tid} asked"
+
+
+def sync_loads(root: Path, now: float | None = None) -> list[str]:
+    """Answer the loads phones asked for (queue_load): the full page of each ticket, with every file it may
+    send and the rest as `away`, to that phone (with the relay serving §12 it reaches all of the person's
+    devices as the ticket's newest snapshot). At most LOAD_MAX per pull, oldest first; one older than LOAD_AGE
+    is dropped. A ticket that is not here (or not one phones get) is answered with nothing: the phone stops
+    waiting and says it could not load it. Returns the ticket ids sent."""
+    from orch import relay
+
+    now = time.time() if now is None else now
+    state = load_state(root)
+    queued = [x for x in state.get("loads") or [] if isinstance(x, dict)]
+    if not queued:
+        return []
+    fresh = [x for x in queued if now - float(x.get("at") or 0) <= LOAD_AGE]
+    take, sent, taken = fresh[:LOAD_MAX], [], set()
+    phones = {p.get("id") for p in relay._read_dir(root).get("phones", [])}
+    for x in take:
+        tid, ph = str(x.get("ticket")), str(x.get("phone"))
+        if ph not in phones or not _loadable(root, state, tid, ph):
+            taken.add(x.get("message"))  # refused: answered with nothing, never kept
+            continue
+        view = view_for(root, tid, full=True)
+        if not view:
+            continue  # can't build it now (no value hider): tried again next pull, until LOAD_AGE
+        try:
+            relay.send_text(root, ph, NEW_TEXT, tid, "note", view=view)
+        except Refused:
+            break  # the relay is away: the next pull tries again (until LOAD_AGE)
+        taken.add(x.get("message"))
+        sent.append(tid)
+
+    def drop(st):  # only what was answered or refused here, and the old ones; a newer ask stays
+        st["loads"] = [
+            x
+            for x in st.get("loads") or []
+            if isinstance(x, dict)
+            and x.get("message") not in taken
+            and now - float(x.get("at") or 0) <= LOAD_AGE
+        ]
+
+    update_state(root, drop)
+    return sent
+
+
+def _loadable(root: Path, state: dict, tid: str, phone: str) -> bool:
+    """A ticket this phone may get the page of: one this workspace already listed on it (sync_open, a
+    result or question to the phones) or that the phones follow, never the hidden General one."""
+    from orch import relay
+
+    listed = tid in set((state.get("synced") or {}).get(phone) or []) or tid in (state.get("tickets") or {})
+    if not listed or relay._is_general(root, tid):
+        return False
+    try:
+        return tickets.load(root, tid).get("id") == tid
+    except (Refused, ValueError, KeyError, OSError):
+        return False
 
 
 def _tasks_sig(ticket: dict, root: Path | None = None) -> str:
@@ -2810,7 +3036,7 @@ def reopen_review(root: Path, tid: str, n, msg_id) -> None:
 
 
 NEW_TEXT = "Ticket on your workspace"
-OPEN_MAX = 20  # open tickets the phone gets a chat for (newest first)
+OPEN_MAX = 100  # open tickets the phone gets a light row for (newest first; ORCH-3541: titles first)
 DONE_HOURS = 24  # a finished ticket stays on the phone this long
 
 
@@ -2854,7 +3080,9 @@ def sync_open(root: Path, now: float | None = None) -> list[str]:
             progress = tickets.progress_text({"checklist": _shown_checklist(t)})
             text = f"Tasks: {progress}" if progress else NEW_TEXT
             try:
-                relay.send_text(root, ph, text, t["id"], "note", view=True)
+                # ORCH-3541 (B1): titles first. The phone gets the light row; the full page and its files
+                # come when the person opens the ticket there (body.load, sync_loads).
+                relay.send_text(root, ph, text, t["id"], "note", view=light_view(root, t))
             except Refused:
                 break  # the relay is away or refuses this phone: the next pull tries again
             have.add(t["id"])
