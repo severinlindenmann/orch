@@ -60,7 +60,6 @@ def test_5_the_review_cache_is_trimmed_under_its_lock(monkeypatch, tmp_path):
 def test_6_a_failed_run_status_call_keeps_the_runs_that_were_known(monkeypatch, tmp_path):
     (tmp_path / ".orch").mkdir()
     monkeypatch.setattr(data, "_RUNS", {})
-    monkeypatch.setattr(data, "_RUN_SIGNATURES", {})
     tickets = [{"id": "t_aaaaaa", "status": "doing"}, {"id": "t_bbbbbb", "status": "doing"}]
     answers = [{"runs": {"t_aaaaaa": {"running": True}, "t_bbbbbb": {"running": True}}}, None]
     monkeypatch.setattr(data, "run_orch", lambda *a, **k: answers.pop(0))
