@@ -300,6 +300,44 @@ def test_when_the_old_orch_can_not_be_put_back_the_next_try_installs_the_new_one
     assert sorted(p.name for p in (tmp_path / "tools").iterdir()) == ["orch-workspace"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX simulates the held folder with a pid")
+def test_an_orch_call_during_the_addon_replace_leaves_orch_working(proj, tmp_path, monkeypatch):
+    """ORCH-3665 (R79 walk): `orch addon add services --yes` hands the reinstall to the finisher, and the
+    person runs `orch addon list` meanwhile, as the output invites. That orch holds the tool folder while uv
+    replaces it. The add-on job (registry, the turn-on step) must end like the update job of ORCH-3628: the
+    held orch stopped, the new orch in, the add-on on, RESULT ok and no *.orch-backup folder."""
+    monkeypatch.setattr(addons, "run_uv", lambda args: None)
+    monkeypatch.setattr(winfinish, "needed", lambda: True)
+    monkeypatch.setattr(addons, "_which_uv", lambda: "uv.exe")
+    monkeypatch.setattr(winfinish, "_popen", lambda argv, **kw: os.getpid())
+    monkeypatch.setattr(winfinish.sys, "_base_executable", "/base/python", raising=False)
+    entries = [{"name": "services", "source": "built-in", "version": "0.0.0"}]
+    then = [["addon", "add", "services", "--project-only"]]
+    done = "services installed and turned on"
+    assert addons._reinstall(entries, save=True, then=then, root=proj, done=done) is False
+    job = json.loads((addons.home() / "finish" / "job.json").read_text(encoding="utf-8"))
+    assert job["registry"] and job["then"][0]["argv"][-4:] == then[0]
+    # what needs a real Windows tool folder: uv (the stub starts an orch during the replace), the new orch's
+    # python for the turn-on step, the folder and the log
+    env, pidfile, rollback_job = _job_with_a_new_orch(tmp_path, restore_wait=30)
+    job.update({k: rollback_job[k] for k in ("uv", "free", "wait", "grace", "restore_wait", "backup", "log")})
+    job.update({k: rollback_job[k] for k in ("test_held", "test_held_by_file", "uv_timeout")})
+    turn_on = "import sys; print(sys.argv[-2], 'is turned on in this workspace.')"
+    job["then"][0]["argv"] = [sys.executable, "-c", turn_on, *then[0]]
+    job["page"] = None
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    r = _run_and_stop_the_new_orch(tmp_path, pidfile)
+    log = (tmp_path / "finish.log").read_text()
+    assert r.returncode == 0, log
+    assert "still runs from orch's folder" in log and "trying again (2 of 3)" in log
+    assert "services is turned on in this workspace." in log
+    assert log.rstrip().endswith("RESULT ok: " + done)
+    assert (env / "orch_entry.py").read_text() == "NEW = True"
+    assert json.loads(addons.registry_path().read_text())[0]["name"] == "services"
+    assert not _alive(int(pidfile.read_text()))
+    assert sorted(p.name for p in (tmp_path / "tools").iterdir()) == ["orch-workspace"]
+
+
 def test_a_failed_restore_keeps_the_copy(tmp_path):
     from orch import keepold
 
