@@ -118,3 +118,4 @@ contracts/relay-signin.md
 relay/src/signin.rs
 relay/tests/signin.rs                # also the OIDC discovery field names of the in-test provider
 workspace/tests/test_signin_relay.py # the fake relay seals its tickets like the real one
+.github/actions/playwright-chromium/action.yml  # apt's own Signed-By field of the Ubuntu archive source it adds (ORCH-3679)
