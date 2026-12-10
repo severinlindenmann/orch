@@ -464,6 +464,8 @@ async fn app_delete(
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
     app_exists(&st, &n)?;
+    let nl = apps::name_lock(&st, &n);
+    let _n = nl.lock().await;
     let _g = st.app_lock.lock().await;
     apps::remove(&st, &n).await;
     Ok(StatusCode::NO_CONTENT)

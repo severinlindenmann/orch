@@ -372,6 +372,9 @@ pub async fn apps_delete(
 ) -> ApiResult<StatusCode> {
     let w = auth(&st, &h)?;
     own_app(&st, &w, &name)?;
+    // a running deploy of this app ends first: its files are not removed under it
+    let nl = apps::name_lock(&st, &name);
+    let _n = nl.lock().await;
     let _g = st.app_lock.lock().await;
     // again under the lock: the app may have moved to another workspace meanwhile (admin move)
     own_app(&st, &w, &name)?;
