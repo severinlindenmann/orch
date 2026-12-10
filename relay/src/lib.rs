@@ -14,6 +14,7 @@ pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
 pub mod onboarding;
+pub mod partners;
 pub mod phone;
 pub mod phonegate;
 pub mod phonekeys;

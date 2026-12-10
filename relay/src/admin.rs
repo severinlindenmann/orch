@@ -145,6 +145,7 @@ pub fn router(app: AppState) -> Router {
         .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
         .route("/admin/api/version", get(get_version))
         .route("/admin/api/relay-card", get(crate::relaycard::admin_show))
+        .merge(crate::partners::admin_router())
         .route(
             "/admin/api/relay-keys/new",
             post(crate::relaycard::admin_new),
