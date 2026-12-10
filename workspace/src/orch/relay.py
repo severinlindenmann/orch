@@ -38,7 +38,7 @@ from orch import (
 from orch import (
     home as orch_home,
 )
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
 ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -4573,6 +4573,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):
                         try:
                             note, applied = _phone_text(root, m, _phone_final(root, m["id"]))
+                        except LockBusy:
+                            continue  # a helper holds the ticket right now: the next pull tries again
                         except Transient:
                             _phone_try_again(root, m["id"])
                             continue  # not marked seen: the next pull tries again (the last one finishes it)
@@ -4598,8 +4600,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):  # another reader may have handled it meanwhile
                         try:
                             note, applied = _route_peer_text(root, m)
-                        except OSError:
-                            continue  # not marked seen: the next pull tries again (every step is idempotent)
+                        except (OSError, LockBusy):
+                            # not marked seen: the next pull tries again (every step is idempotent); a ticket
+                            # a helper holds right now is no bad message (ORCH-3710)
+                            continue
                         except (Refused, ValueError, KeyError, TypeError) as e:
                             # one bad message never blocks the ones behind it: it is marked seen with a note
                             note = f"could not pass on this message: {clean_untrusted(str(e), 200)}"
@@ -4614,7 +4618,7 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):  # another reader may have handled it meanwhile
                         try:
                             note, applied = _note_peer_status(root, m)
-                        except OSError:
+                        except (OSError, LockBusy):
                             continue  # not marked seen: the next pull tries again (idempotent by id)
                         except (Refused, ValueError, KeyError, TypeError) as e:
                             note = f"could not note this status: {clean_untrusted(str(e), 200)}"

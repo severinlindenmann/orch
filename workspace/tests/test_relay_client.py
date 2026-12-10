@@ -1767,6 +1767,29 @@ def test_workspace_text_naming_a_ticket_continues_it_once(proj, run, rel, new_ti
     assert [(r["id"], r["ticket"], r["general"]) for r in rows] == [(m["id"], tid, False)]
 
 
+def test_a_busy_ticket_keeps_the_peer_text_for_the_next_pull(proj, run, rel, new_ticket, monkeypatch):
+    """ORCH-3710: a ticket a helper holds right now (its lock busy past the wait) is no bad message: the text
+    is not marked seen, and the next pull passes it on (at-least-once, R3.1)."""
+    from orch import procs, relay, tickets
+
+    connect(run, rel)
+    tid = new_ticket("Move the server")
+    _link(run, tid)
+    monkeypatch.setattr(tickets._locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
+    lock = tickets.tickets_dir(proj) / f".lock-{tid}"
+    lock.write_text(procs.own_token(), encoding="utf-8")  # a live holder: this very process
+    m = msg("m_text000000000031", "text", {"text": "DNS is switched"}, ticket=tid)
+    rel.inbox.append(m)
+    out = run("relay", "inbox")[1]
+    assert "could not pass on" not in out
+    assert m["id"] not in relay.seen(proj) and relay.pickups(proj) == []
+    lock.unlink()
+    out = run("relay", "inbox")[1]
+    assert "DNS is switched" in out and "added to" in out
+    assert m["id"] in relay.seen(proj)
+    assert [r["id"] for r in relay.pickups(proj)] == [m["id"]]
+
+
 def test_workspace_text_naming_no_ticket_lands_in_general(proj, run, rel):
     """ORCH-2575: a message that names no ticket here is a new request: a ticket of its own (never Chat),
     which waits for the person's OK unless that workspace may give tasks here."""

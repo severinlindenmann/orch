@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import config, diag, history, net, ownerpick, people, personid, procs, saferead, syncgate, term
-from orch.errors import Refused, SecretInTicket
+from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
 from orch.text import clean_untrusted
@@ -574,7 +574,7 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
             PermissionError,
         ):  # Windows: a lock being deleted refuses with PermissionError
             if time.monotonic() > end:
-                raise Refused(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
             try:
                 age = time.time() - lock.stat().st_mtime
                 holder = lock.read_text(encoding="utf-8").strip()
@@ -592,7 +592,7 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
                 broke = True
                 continue
             if time.monotonic() > end:
-                raise Refused(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
             time.sleep(0.02)
     try:
         if broke and gated:
