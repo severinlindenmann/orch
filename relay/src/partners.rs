@@ -254,7 +254,10 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             partner TEXT, link TEXT, dir TEXT NOT NULL, from_addr TEXT, to_addr TEXT, type TEXT NOT NULL,
             size INTEGER, result TEXT NOT NULL, why TEXT);
          CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);",
-    )
+    )?;
+    // ORCH-3728: a Remove note their relay did not get yet (sent again by `retry_notes`)
+    let _ = c.execute("ALTER TABLE partners ADD COLUMN pending_note TEXT", []);
+    Ok(())
 }
 
 /// One audit line: who did what, never content.
@@ -648,15 +651,67 @@ async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value),
         .send()
         .await
         .map_err(|e| {
-            if e.is_timeout() {
+            if e.is_connect() {
+                NO_CONNECT.to_string()
+            } else if e.is_timeout() {
                 "no answer within 10 s".to_string()
             } else {
-                "could not connect".to_string()
+                "the connection broke off".to_string()
             }
         })?;
     let s = r.status().as_u16();
     let b = read_capped(r, MAX_ANSWER).await?;
     Ok((s, serde_json::from_slice(&b).unwrap_or(Value::Null)))
+}
+
+/// `post_to`'s error when the call never reached their relay (so it surely changed nothing there).
+const NO_CONNECT: &str = "could not connect";
+
+/// A Remove note is sent again (`retry_notes`) for this long after the Remove.
+pub const NOTE_RETRY_TTL: i64 = 7 * 86400;
+
+/// ORCH-3728: send every Remove note their relay has not got yet again (called by the idle sweep), so a relay that
+/// was down when its partner was removed still learns it. Each note gets a new, later time.
+pub async fn retry_notes(app: &AppState) {
+    let jobs: Vec<(String, String, Value)> = {
+        let c = app.db.lock().unwrap();
+        let Ok(me) = me(app, &c) else { return };
+        let ids: Vec<String> = match c
+            .prepare("SELECT id FROM partners WHERE state='removed' AND pending_note IS NOT NULL AND ended_at>?1")
+            .and_then(|mut st| {
+                st.query_map([now() - NOTE_RETRY_TTL], |r| r.get(0))?
+                    .collect::<Result<_, _>>()
+            }) {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("partner notes: {e}");
+                return;
+            }
+        };
+        let mut jobs = vec![];
+        for id in ids {
+            let Ok(Some(r)) = get_row(&c, &app.key, &id) else {
+                continue;
+            };
+            let Some(origin) = r.card.as_ref().map(|c| c.origin.clone()) else {
+                continue;
+            };
+            let ms = now_ms().max(r.us_note_ms + 1);
+            if c.execute(
+                "UPDATE partners SET us_note_ms=?2 WHERE id=?1",
+                params![id, ms],
+            )
+            .is_err()
+            {
+                continue;
+            }
+            jobs.push((id, origin, state_body(&me, &r, "removed", ms)));
+        }
+        jobs
+    };
+    for (id, origin, body) in jobs {
+        deliver(app, &id, &origin, "/fed/v1/state", body, "removed").await;
+    }
 }
 
 /// Send a signed state note (or accept) and record how it went on the partner row.
@@ -672,12 +727,26 @@ async fn deliver(
     let c = app.db.lock().unwrap();
     let (ok, why) = match &res {
         Ok((200, _)) => (true, String::new()),
+        // their gate is closed to us: they hold no live partner row for this relay any more
+        Ok((404, _)) => (
+            false,
+            "their relay no longer has you as a partner (404)".to_string(),
+        ),
         Ok((s, v)) => (
             false,
             format!("their relay refused it ({s} {})", peer_code(v)),
         ),
         Err(e) => (false, e.clone()),
     };
+    // A Remove note stays due until their relay answered it for good (not busy, not down).
+    if typ == "removed" {
+        let again =
+            matches!(&res, Err(_) | Ok((429, _))) || matches!(&res, Ok((s, _)) if *s >= 500);
+        let _ = c.execute(
+            "UPDATE partners SET pending_note=?2 WHERE id=?1",
+            params![id, again.then_some("removed")],
+        );
+    }
     if ok {
         let _ = c.execute(
             "UPDATE partners SET last_ok_at=?2, last_fail=NULL WHERE id=?1",
@@ -1555,6 +1624,26 @@ async fn admin_accept_invite(
             log(&c, Some(&id), "out", "hello", "ok", "");
             let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
             Ok((StatusCode::CREATED, Json(row_json(&r, &our_code(&app, &c)))))
+        }
+        Err(e) if e != NO_CONNECT => {
+            // ORCH-3728: the hello may have reached them (no answer in time, a broken connection): their relay may
+            // have taken the invite and keep us waiting. Our row stays waiting, so both sides still agree.
+            let msg = format!("Their relay did not answer ({e}), so it is not known whether it took the invite. The partner stays waiting here: if their admin sees you, confirm the codes; if not, remove it and ask for a new invite.");
+            c.execute(
+                "UPDATE partners SET last_fail=?2 WHERE id=?1",
+                params![id, e],
+            )?;
+            log(&c, Some(&id), "out", "hello", "failed", &e);
+            Err(refuse(StatusCode::BAD_GATEWAY, "no_answer", msg))
+        }
+        Ok((s, _)) if s >= 500 => {
+            let msg = format!("Their relay had a problem ({s}), so it is not known whether it took the invite. The partner stays waiting here: if their admin sees you, confirm the codes; if not, remove it and ask for a new invite.");
+            c.execute(
+                "UPDATE partners SET last_fail=?2 WHERE id=?1",
+                params![id, format!("their relay answered {s}")],
+            )?;
+            log(&c, Some(&id), "out", "hello", "failed", &format!("{s}"));
+            Err(refuse(StatusCode::BAD_GATEWAY, "no_answer", msg))
         }
         other => {
             c.execute("DELETE FROM partners WHERE id=?1", [&id])?;
