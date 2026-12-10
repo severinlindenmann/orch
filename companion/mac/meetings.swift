@@ -116,7 +116,13 @@ func transcriptMarkdown(_ o: [String: Any], workspace: String? = nil, ticket: St
         if text.isEmpty { continue }
         out += "**\(clockOf(l["start"] as? Double ?? 0)) \(who):** \(text)\n\n"
     }
+    if let cut = (o["cut_at"] as? NSNumber)?.doubleValue, cut.isFinite, cut >= 0 { out += cutWords(cut) + "\n" }
     return out
+}
+
+/// The line under a transcript whose recording breaks off (ORCH-3800, option 1): the readable part is kept.
+func cutWords(_ seconds: Double) -> String {
+    "_The recording breaks off at \(clockOf(seconds)). What comes after it could not be read, so it is not in this transcript._"
 }
 
 func readObject(_ url: URL, max: Int = 20 << 20) -> [String: Any]? {
@@ -472,6 +478,11 @@ func meetingsSelftest() -> Int {
     }
     if transcriptMarkdown(["state": "waiting", "lines": []]) != nil { failed += 1; print("FAIL only a done transcript") }
     if clockOf(3725) != "1:02:05" { failed += 1; print("FAIL clock") }
+    var cutO = o; cutO["cut_at"] = 602.4
+    let cutMd = transcriptMarkdown(cutO) ?? ""
+    if !cutMd.hasSuffix(cutWords(602.4) + "\n") || !cutMd.contains("breaks off at 10:02") || md.contains("breaks off") {
+        failed += 1; print("FAIL a cut recording says where it breaks off")
+    }
     print(failed == 0 ? "ok   transcripts become Markdown on this Mac" : "FAIL meetings")
     return failed
 }

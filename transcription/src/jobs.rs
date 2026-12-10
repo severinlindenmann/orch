@@ -49,6 +49,9 @@ pub struct Meta {
     pub size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
+    /// Where the recording breaks off (seconds), when a read error ended it before its end (ORCH-3800).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_at: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -62,6 +65,9 @@ impl Meta {
         });
         if let Some(d) = self.duration {
             v["duration"] = d.into();
+        }
+        if let Some(c) = self.cut_at {
+            v["cut_at"] = c.into();
         }
         if let Some(e) = &self.error {
             v["error"] = e.clone().into();
@@ -264,6 +270,7 @@ impl Jobs {
             language,
             size: blob.len() as u64,
             duration: None,
+            cut_at: None,
             error: None,
         };
         write_atomic(&self.path(&m.id, "in"), blob).map_err(|_| JobError::Io)?;
@@ -354,7 +361,7 @@ impl Jobs {
     }
 
     /// End a job: write the result (or the error), delete the recording, forget the key.
-    fn finish(&self, mut m: Meta, out: Result<(Vec<u8>, f64), &'static str>) {
+    fn finish(&self, mut m: Meta, out: Result<Ran, &'static str>) {
         let _g = self.lock.lock().unwrap();
         // deleted (or its token removed) while it ran: nothing to keep
         if self.load(&m.id).is_none() {
@@ -362,10 +369,11 @@ impl Jobs {
             return;
         }
         match out {
-            Ok((blob, duration)) => {
-                if write_atomic(&self.path(&m.id, "out"), &blob).is_ok() {
+            Ok(ran) => {
+                if write_atomic(&self.path(&m.id, "out"), &ran.blob).is_ok() {
                     m.status = Status::Done;
-                    m.duration = Some(duration);
+                    m.duration = Some(ran.duration);
+                    m.cut_at = ran.cut_at;
                 } else {
                     m.status = Status::Failed;
                     m.error = Some("transcription_failed".into());
@@ -441,24 +449,37 @@ struct Result_ {
     text: String,
     language: Option<String>,
     duration: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut_at: Option<f64>,
     segments: Vec<Segment>,
 }
 
+/// A job that ran: the sealed transcript, the audio's length and where it breaks off, if it does.
+pub struct Ran {
+    blob: Vec<u8>,
+    duration: f64,
+    cut_at: Option<f64>,
+}
+
 /// Run one job: decrypt in memory, decode, transcribe piece by piece (taking the run slot per piece), seal.
-async fn run_one(app: &Arc<App>, m: &Meta, key: [u8; 32]) -> Result<(Vec<u8>, f64), &'static str> {
+async fn run_one(app: &Arc<App>, m: &Meta, key: [u8; 32]) -> Result<Ran, &'static str> {
     let path = app.jobs.path(&m.id, "in");
     let ext = m.ext.clone();
-    let samples = tokio::task::spawn_blocking(move || {
+    let decoded = tokio::task::spawn_blocking(move || {
         let blob = std::fs::read(path).map_err(|_| "transcription_failed")?;
         let (_, data) = opf1::open(&key, &blob).ok_or("transcription_failed")?;
-        audio::decode(data, &ext, MAX_SECONDS).map_err(|e| match e {
+        audio::decode_full(data, &ext, MAX_SECONDS).map_err(|e| match e {
             AudioError::TooLong => "too_large",
             AudioError::Unreadable => "unsupported_audio",
         })
     })
     .await
     .map_err(|_| "transcription_failed")??;
-    let samples = Arc::new(samples);
+    let cut_at = decoded.cut_at;
+    if let Some(c) = cut_at {
+        tracing::info!("job {}: the recording breaks off at {c:.1} s", m.id);
+    }
+    let samples = Arc::new(decoded.samples);
     let duration = samples.len() as f64 / audio::RATE as f64;
     let mut language = m.language.clone();
     let mut text = String::new();
@@ -519,14 +540,16 @@ async fn run_one(app: &Arc<App>, m: &Meta, key: [u8; 32]) -> Result<(Vec<u8>, f6
         text,
         language,
         duration: (duration * 100.0).round() / 100.0,
+        cut_at,
         segments,
     })
     .map_err(|_| "transcription_failed")?;
     let rk = opf1::result_key(&key);
-    Ok((
-        opf1::seal(&rk, "transcript.json", "application/json", &body),
+    Ok(Ran {
+        blob: opf1::seal(&rk, "transcript.json", "application/json", &body),
         duration,
-    ))
+        cut_at,
+    })
 }
 
 /// The cleanup, on its own timer (a long job never holds it up): every minute, delete expired jobs and the

@@ -100,6 +100,14 @@ func pieceLines(_ json: Data, offset: Double, seconds: Double, who: String) -> (
     return ((obj["language"] as? String).map { String($0.prefix(16)) } ?? "", out)
 }
 
+/// Where a piece's audio breaks off on the recording's timeline (the service's `cut_at`, ORCH-3800); nil when whole
+/// or not in the agreed form.
+func pieceCut(_ json: Data, offset: Double, seconds: Double) -> Double? {
+    guard let obj = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+          let c = (obj["cut_at"] as? NSNumber)?.doubleValue, c.isFinite, c >= 0, c < seconds else { return nil }
+    return offset + c
+}
+
 /// The line a failed transcript shows: why, and that Try Again in Recordings starts it over (pure, --selftest).
 func failedWords(_ why: String?) -> String {
     guard let w = why, !w.isEmpty else { return "The transcript could not be made. The recording is kept." }
@@ -224,6 +232,7 @@ struct Piece: Codable {
     var empty = false
     var fails = 0
     var why: String?  // the last failure, in plain words (ORCH-3432)
+    var cut: Double?  // where this piece's audio breaks off on the recording's timeline (ORCH-3800)
 }
 
 struct Journal: Codable {
@@ -324,12 +333,13 @@ final class Transcriber {
 
     /// transcript.json as step 7 reads it.
     @discardableResult
-    func publish(_ dir: URL, id: String, j: Journal, info: [String: Any], lines: [Line]? = nil) -> Bool {
+    func publish(_ dir: URL, id: String, j: Journal, info: [String: Any], lines: [Line]? = nil, cut: Double? = nil) -> Bool {
         var o: [String: Any] = ["v": 1, "id": id, "state": j.state, "started": info["started"] ?? "",
                                 "minutes": Int(((info["seconds"] as? Double) ?? 0) / 60 + 0.5),
                                 "app": info["app"] ?? "Teams", "language": j.language]
         if let p = j.problem { o["problem"] = p }
         if let n = j.nextTry { o["next_try"] = n }
+        if let cut { o["cut_at"] = (cut * 100).rounded(.down) / 100 }
         if let lines {
             o["lines"] = lines.map { ["start": ($0.start * 100).rounded() / 100, "end": ($0.end * 100).rounded() / 100,
                                       "who": $0.who, "text": $0.text] }
@@ -485,7 +495,9 @@ final class Transcriber {
             }
         }
         j.state = "done"; j.problem = nil; j.nextTry = nil
-        guard publish(dir, id: id, j: j, info: info, lines: merged(lines)) else {
+        // the earliest point a part breaks off (ORCH-3800): the transcript says so instead of ending silently
+        let cut = j.pieces.compactMap(\.cut).min()
+        guard publish(dir, id: id, j: j, info: info, lines: merged(lines), cut: cut) else {
             j.state = "waiting"
             return down(dir, id, &j, info, words: "Transcript waits: it could not be written to the disk.", asked: nil)
         }
@@ -585,7 +597,7 @@ final class Transcriber {
                 switch jsonOf(body)["status"] as? String ?? "" {
                 case "done":
                     switch fetch(svc, path, jk: jk, p) {
-                    case .lines(let lang, let lines):
+                    case .lines(let lang, let lines, let cut):
                         let o: [String: Any] = ["lines": lines.map { ["start": $0.start, "end": $0.end, "text": $0.text] }]
                         guard let d = try? JSONSerialization.data(withJSONObject: o),
                               writeFile(dir, "piece-\(p.track)-\(p.n).json", d)
@@ -593,6 +605,7 @@ final class Transcriber {
                             return .down(busy: false, asked: nil)
                         }
                         if j.language.isEmpty { j.language = lang }
+                        p.cut = cut
                         p.done = true
                         p.job = nil; keys.remove(kid)
                         forget(svc, jid, &j)
@@ -629,7 +642,7 @@ final class Transcriber {
         }
     }
 
-    enum Fetched { case lines(String, [Line]), step(Step), bad }
+    enum Fetched { case lines(String, [Line], Double?), step(Step), bad }
 
     /// The finished job's transcript, decrypted and checked.
     func fetch(_ svc: Service, _ path: String, jk: SymmetricKey, _ p: Piece) -> Fetched {
@@ -641,7 +654,7 @@ final class Transcriber {
                   let (head, file) = opf1Open(blob, key: resultKey(jk)), (head["type"] as? String) == "application/json",
                   let (lang, lines) = pieceLines(file, offset: p.start, seconds: p.seconds, who: p.track)
             else { return .bad }
-            return .lines(lang, lines)
+            return .lines(lang, lines, pieceCut(file, offset: p.start, seconds: p.seconds))
         }
     }
 }
@@ -681,6 +694,11 @@ func transcribeSelftest() -> Int {
     let window = pieceLines(Data(#"{"segments":[{"start":1500,"end":1510,"text":"a"},{"start":1555,"end":1590,"text":"Danke."},{"start":1561,"end":1590,"text":"pad"}]}"#.utf8),
                             offset: 1800, seconds: 1560.4, who: "others")
     check(window?.1.count == 2 && window?.1.last?.end == 3360.4, "whisper's 30 s window past the piece end is kept, on its end")
+    check(pieceCut(Data(#"{"cut_at":602.5,"segments":[]}"#.utf8), offset: 1800, seconds: 1800) == 2402.5
+          && pieceCut(good, offset: 0, seconds: 1800) == nil
+          && pieceCut(Data(#"{"cut_at":1900}"#.utf8), offset: 0, seconds: 1800) == nil
+          && pieceCut(Data(#"{"cut_at":-1}"#.utf8), offset: 0, seconds: 1800) == nil,
+          "a piece that breaks off names where, on the recording's timeline (ORCH-3800)")
     check(failedWords(nil).hasSuffix("The recording is kept.") && failedWords("the service lost a part").contains("lost a part"),
           "a failed transcript says why")
     let m = merged([Line(start: 2, end: 3, who: "others", text: "b"), Line(start: 2, end: 3, who: "me", text: "a"),
