@@ -725,8 +725,8 @@ def cmd_leave(args, root: Path) -> int:
     if bad:
         raise Refused(
             f"{bad} service file(s) in {store.records_dir(root)} cannot be read, so orch cannot remove their"
-            " services. Remove them with orch services remove <id> (orch services list), then run orch uninstall"
-            " again."
+            " services. Delete the files that orch services list does not show from that folder, then run orch"
+            " uninstall again."
         )
     own = [r for r in recs if r.get("adopted") is None]
     removed: list[str] = []
@@ -738,10 +738,10 @@ def cmd_leave(args, root: Path) -> int:
             try:
                 _same_kind(drv, rec)
                 drv.uninstall(_spec(root, rec, wid, strict=False))
+                store.delete(root, rec["id"])
             except (Refused, OSError, subprocess.SubprocessError) as e:
                 failed.append((rec, _plain_reason(e)))
                 continue
-            store.delete(root, rec["id"])
             removed.append(rec["name"])
     if failed:
         rec, why = failed[0]
