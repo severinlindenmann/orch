@@ -203,7 +203,7 @@ compared again on a call.
 
 With no open invite and no partner that is not removed, every `/fed/v1/*` route answers exactly like a route that
 does not exist (`404`), whatever the method or body size: the check runs before anything else. Open routes take at
-most 120 calls a minute in all (`429` beyond), bodies of at most 16 KB, and error bodies `{"error": <code>,
+most 600 calls a minute in all (`429` beyond), bodies of at most 16 KB, and error bodies `{"error": <code>,
 "message"}`. Refusals of strangers (an unknown invite id, an unknown partner) leave no log line.
 
 ## 7. What the admin sees

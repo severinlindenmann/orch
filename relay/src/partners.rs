@@ -713,7 +713,7 @@ fn peer_code(v: &Value) -> &str {
 }
 
 /// All `/fed/v1/*` calls of all senders together, per minute (a cheap cap before any database work).
-pub const FED_CALLS_PER_MINUTE: u32 = 120;
+pub const FED_CALLS_PER_MINUTE: u32 = 600;
 
 /// Per relay (keyed by its public address, so two test relays in one process do not share it).
 fn fed_admit(relay: &str) -> bool {
