@@ -296,3 +296,81 @@ def test_the_loop_writes_state_only_when_something_changed(env, monkeypatch):
     for i in range(6):  # calm numbers that move a little every 10 s
         tick(env, T0 + i * 10, mem_avail=8.0 + (i % 2) * 0.1)
     assert len(writes) <= 3  # the first look, a minute value, at most one heartbeat
+
+
+# ---------------------------------------------------------------- ORCH-3825
+
+
+def test_a_stop_that_stopped_nothing_tells_no_ticket_and_uses_no_stop(env, monkeypatch):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    monkeypatch.setattr(act, "_send", lambda pid, force: env["signals"].append((pid, force)) or False)
+    tick(env, T0, procs=procs)
+    assert env["signals"]  # it tried
+    assert not any(a[0] == "log" and "Monitor stopped" in a[2] for a in env["notices"])
+    st = store.state(env["root"])
+    assert st.get("machine_stops", []) == []
+    assert st["rules"]["r_sim00001"].get("actions", []) == []
+
+
+def test_an_unreadable_pause_counts_as_paused(env, monkeypatch):
+    from orch import brake
+
+    def broken(root):
+        raise OSError("the pause file cannot be read")
+
+    monkeypatch.setattr(brake, "paused", broken)
+    assert act.paused(env["root"]) is True  # fail closed (R8.6)
+    monkeypatch.setattr(brake, "paused", lambda root: None)
+    assert act.paused(env["root"]) is False
+
+
+def test_a_full_disk_for_the_log_never_aborts_the_tick(env):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    (store.base(env["root"]) / "actions.jsonl").mkdir(parents=True)  # every append fails with an OSError
+    tick(env, T0, procs=procs)
+    assert env["signals"] == [(11, False)]
+    assert store.state(env["root"])["pending_stops"]  # what the tick did is saved all the same
+
+
+def test_status_keeps_the_loops_look_for_the_configured_interval(env, monkeypatch):
+    root = env["root"]
+    cfg = root / ".orch" / "config.toml"
+    cfg.write_text(cfg.read_text() + "\n[monitor]\nevery_s = 300\n")
+    doc = tick(env, T0)
+    doc["generated_at"] = api.iso(__import__("time").time() - 60)
+    store.save_now(root, doc)
+    monkeypatch.setattr(api, "snapshot", lambda r: pytest.fail("a slow loop's look is still fresh"))
+    assert api.status(root)["generated_at"] == doc["generated_at"]
+
+
+def test_cli_presses_and_the_tick_never_overwrite_each_other(env, monkeypatch):
+    import argparse
+    import contextlib
+
+    root = env["root"]
+    tick(env, T0)
+    real = store.state_lock
+    taken = []
+
+    @contextlib.contextmanager
+    def quick(r, wait=10.0):
+        taken.append(wait)
+        with real(r, 0.2) as got:
+            yield got
+
+    monkeypatch.setattr(store, "state_lock", quick)
+    tick(env, T0 + 1)
+    assert taken  # the tick reads and saves state.json under the lock
+    st = store.state(root)
+    st.setdefault("alerts", {})["k1"] = {"why": "x"}
+    store.save_state(root, st)
+    ns = argparse.Namespace(verb="seen", target=["k1"], by="human:test", json=True)
+    with real(root, 1.0) as got:  # the loop holds it: the press waits, then says so instead of overwriting
+        assert got
+        with pytest.raises(cli.Refused, match="Try again"):
+            cli.cmd_act(ns, root)
+    assert "k1" in store.state(root)["alerts"]
+    cli.cmd_act(ns, root)
+    assert "k1" not in store.state(root)["alerts"]

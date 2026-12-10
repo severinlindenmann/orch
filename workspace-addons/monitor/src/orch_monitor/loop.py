@@ -16,6 +16,7 @@ from . import act, api, catalogue, config, judge, owned, remote, sample, store, 
 FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
 EPISODES_MAX = 2000
+STATE_LOCK_WAIT_S = 15.0  # a tick waits this long for a CLI press to save state.json
 
 
 class Memory:
@@ -67,6 +68,13 @@ def tick(
     """One look. Returns the status document it saved. Other computers are looked at in the background (once a
     minute each); `wait_remote` waits for those looks (a look by hand: `orch monitor tick`)."""
     root = Path(root)
+    # state.json is read at the start and saved at the end: a CLI press in between waits (ORCH-3825). A lock that
+    # cannot be had in time never stalls the loop: the look goes on as before.
+    with store.state_lock(root, wait=STATE_LOCK_WAIT_S):
+        return _tick(root, mem, now, smp, wait_remote)
+
+
+def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample | None, wait_remote: bool) -> dict:
     mem = mem or Memory()
     smp = smp or sample.take(mem.meter)
     now = smp.t if now is None else now

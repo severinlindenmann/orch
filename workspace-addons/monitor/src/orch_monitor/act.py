@@ -71,10 +71,12 @@ def notice(root: Path, ticket: str | None, text: str) -> bool:
 def paused(root: Path) -> bool:
     try:
         from orch import brake
-
-        return brake.paused(Path(root)) is not None
-    except Exception:  # noqa: BLE001 - no core brake: never paused
+    except ImportError:  # no core brake: never paused
         return False
+    try:
+        return brake.paused(Path(root)) is not None
+    except Exception:  # noqa: BLE001 - a pause file that cannot be read counts as paused: fail closed (R8.6)
+        return True
 
 
 # ---------------------------------------------------------------- limits
@@ -151,7 +153,13 @@ def stop_programs(members: list[dict], table, helper_pids: set, now: float) -> l
     by_pid = {p.pid: p for p in table}
     for m in members:
         group = [m] + [
-            {"pid": c.pid, "start": owned.started_at(c, now), "name": c.name, "memory_gb": round(c.rss_mb / 1024, 2)}
+            {
+                "pid": c.pid,
+                "start": owned.started_at(c, now),
+                "name": c.name,
+                "memory_gb": round(c.rss_mb / 1024, 2),
+                "ticket": m.get("ticket"),  # whose helper started it: the notice counts what was stopped
+            }
             for c in owned.below([m["pid"]], table)
             if not owned.protected(c, helper_pids)
         ]
@@ -389,18 +397,23 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
                         "force_at": now + GRACE_S,
                     }
             stopped = [d for d in done if d.get("ok")]
-            st.setdefault("machine_stops", []).append(now)
-            st["machine_stops"] = _recent(st["machine_stops"], now)
+            if stopped:  # a try that stopped nothing uses no stop of the hour (ORCH-3825)
+                st.setdefault("machine_stops", []).append(now)
+                st["machine_stops"] = _recent(st.get("machine_stops", []), now)
             res = {
                 "stopped": len(stopped),
                 "names": sorted({d["name"] for d in stopped}),
                 "memory_gb": round(sum(d.get("memory_gb") or 0 for d in stopped), 2),
                 "pids": [d["pid"] for d in stopped][:50],
             }
+            # the notice names what was stopped, not what was picked (ORCH-3825)
             tickets = sorted({m["ticket"] for m in victims if m.get("ticket")})
             for t in tickets:
-                n = sum(1 for m in victims if m.get("ticket") == t)
-                names = ", ".join(sorted({m["name"] for m in victims if m.get("ticket") == t}))[:120]
+                mine = [d for d in stopped if d.get("ticket") == t]
+                if not mine:
+                    continue
+                n = len(mine)
+                names = ", ".join(sorted({d["name"] for d in mine}))[:120]
                 notice(
                     root,
                     t,
@@ -415,8 +428,9 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
                 "refused": [r for r in results if not r["ok"]][:20],
             }
             tickets = [starter] if starter else []
-        rs.setdefault("actions", []).append(now)
-        rs["actions"] = _recent(rs["actions"], now)
+        if do != "stop" or res["stopped"]:  # a stop that stopped nothing is no action of the rule (ORCH-3825)
+            rs.setdefault("actions", []).append(now)
+            rs["actions"] = _recent(rs["actions"], now)
         ep["acted_at"] = now
         ep.pop("post_done", None)
         out.append(

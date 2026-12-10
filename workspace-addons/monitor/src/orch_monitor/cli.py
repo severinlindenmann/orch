@@ -452,11 +452,12 @@ def cmd_dry_run(args, root: Path) -> int:
         raise Refused(f"There is no rule {args.id}. See the rules: orch monitor rules")
     if args.id and any(x["hit"] for x in out):
         # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
-        st2 = store.state(root)
-        rs = st2["rules"].setdefault(args.id, {})
-        rs["tries"] = rs.get("tries", 0) + 1
-        rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
-        store.save_state(root, st2)
+        with _state_locked(root):
+            st2 = store.state(root)
+            rs = st2["rules"].setdefault(args.id, {})
+            rs["tries"] = rs.get("tries", 0) + 1
+            rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
+            store.save_state(root, st2)
     lines = []
     for x in out:
         if x["hit"]:
@@ -509,7 +510,6 @@ def cmd_history(args, root: Path) -> int:
 
 
 def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int:
-    st = store.state(root)
     if verb == "clean" and target in catalogue.ENTRIES:
         if not is_person(who) and target not in ("test-homes", "pytest-temp", "vm-run-logs"):
             raise Refused(WHO_PERSON)
@@ -528,6 +528,21 @@ def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int
         }
         store.audit(root, {"do": "clean", "entry": target, "by": who, **res})
         return emit(args, res, f"Cleaned {res['cleaned']} ({res['freed_gb']} GB). Next: orch monitor")
+    with _state_locked(root):
+        return _run_proposal(args, root, verb, target, who)
+
+
+@contextlib.contextmanager
+def _state_locked(root: Path):
+    """state.json read-change-save under the lock the loop's tick takes too (ORCH-3825)."""
+    with store.state_lock(root) as got:
+        if not got:
+            raise Refused("Monitor is busy saving what it saw. Try again in a moment.")
+        yield
+
+
+def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
+    st = store.state(root)  # read again under the lock: the loop may have saved since
     prop = st["proposals"].get(target)
     if not prop or prop["verb"] != verb:
         raise Refused(f"There is no Monitor suggestion {target} to {verb}. See what is open: orch monitor")
@@ -713,9 +728,10 @@ def cmd_act(args, root: Path) -> int:
         ns = argparse.Namespace(**{**vars(args), "sub": verb, "id": target})
         return cmd_rule(ns, root)
     if verb == "seen":
-        st = store.state(root)
-        st.get("alerts", {}).pop(target, None)
-        store.save_state(root, st)
+        with _state_locked(root):
+            st = store.state(root)
+            st.get("alerts", {}).pop(target, None)
+            store.save_state(root, st)
         return emit(args, {"seen": target}, "Hidden until it comes back.")
     raise Refused("Monitor knows these clicks: on, off, stop, clean, seen.")
 

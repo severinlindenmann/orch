@@ -73,6 +73,17 @@ def save_state(root: Path, s: dict) -> None:
     write_json(base(root) / "state.json", s)
 
 
+@contextlib.contextmanager
+def state_lock(root: Path, wait: float = 10.0):
+    """One writer of state.json at a time: the loop's tick and the CLI's read-change-save (a press, a dry run, a
+    stop) wait for each other instead of overwriting each other's change (ORCH-3825). Yields False when it could not
+    be had within `wait` seconds."""
+    from orch.procs import file_lock
+
+    with file_lock(base(root) / "state.lock", wait) as got:
+        yield got
+
+
 def save_now(root: Path, doc: dict) -> None:
     write_json(base(root) / "now.json", doc)
 
@@ -143,7 +154,9 @@ def audit(root: Path, entry: dict) -> None:
     with contextlib.suppress(OSError):
         if p.exists() and p.stat().st_size > AUDIT_MAX:
             os.replace(p, b / "actions.1.jsonl")
-    with open(p, "a", encoding="utf-8") as f:
+    # best effort: a full disk (ENOSPC) or a locked file never aborts the tick before holds, limits and
+    # pending stops are saved (ORCH-3825)
+    with contextlib.suppress(OSError), open(p, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
