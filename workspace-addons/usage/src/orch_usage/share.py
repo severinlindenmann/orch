@@ -22,8 +22,6 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-from orch import statefile
-
 from . import store
 from .store import KINDS, Refused
 
@@ -202,6 +200,8 @@ def newer_format(root: Path) -> bool:
 
 
 def _write(root: Path, s: dict | None) -> None:
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     d = store.ensure(root)
     d.mkdir(parents=True, exist_ok=True)
     if s is None:

@@ -51,8 +51,6 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import statefile
-
 from . import computer, store
 
 STARTS = "starts.json"
@@ -125,6 +123,8 @@ def _load(root: Path) -> dict:
 
 
 def _save(root: Path, starts: dict) -> None:
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     d = store.ensure(root)
     d.mkdir(parents=True, exist_ok=True)
     body = (

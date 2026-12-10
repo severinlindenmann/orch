@@ -26,8 +26,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import statefile
-
 from . import computer, store, when
 from .readers import SubscriptionUse, cswap
 
@@ -62,11 +60,15 @@ FORECAST_SECONDS = 300  # the forecast (forecast.py) is played forward at most t
 
 def _read(p: Path) -> dict:
     """{} when missing or unreadable (the core's shared state-file helper: utf-8, a byte order mark skipped)."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     return statefile.read_json(p)
 
 
 def _write(p: Path, data: dict) -> None:
     """New file + rename; on Windows a reader holding the file open is waited out (shared helper)."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     statefile.write_json(p, data, indent=1)
 
 

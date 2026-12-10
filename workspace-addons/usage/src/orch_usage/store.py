@@ -41,8 +41,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import statefile
-
 SCHEMA = "orch.usage/1"
 TYPES = ("subscription", "api-key", "helper-tool")
 PERIODS = ("5h", "week", "month", "until")
@@ -386,6 +384,8 @@ def _write_accounts(
     root: Path, accounts: list[dict], together: list[dict] | None = None, kept: list | None = None
 ) -> None:
     """`kept`: rows that could not be read, written back after the accounts exactly as they were found."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     d = usage_dir(root)
     doc: dict = {"schema": SCHEMA, "accounts": accounts + list(kept or [])}
     if together:
