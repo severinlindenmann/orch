@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from orch_dashboard import notices
+
 TURNS = 60  # turns returned, the newest
 TEXT = 4000  # characters of one turn; a longer one says "long" and "Show all" reads it whole (turn_text)
 STEPS = 50  # steps shown per answer (failed and running ones first kept); the rest is counted
@@ -30,6 +32,7 @@ LINE = 400  # characters of one shown output line
 SHOW_MAX = 20000  # characters of one answer Show all can show (the scrub's own limit, phone_view.TEXT_CUT)
 TOO_LONG = "The rest of this answer is too long to show here."
 CMD = 4000  # characters of a shown command
+CARDS = 20  # subagent cards shown, the newest (ORCH-3564)
 _CACHE: dict[tuple, dict] = {}
 _CACHE_MAX = 32
 NONE = {"available": False, "turns": [], "more": False}
@@ -216,6 +219,19 @@ def _read(root: Path, tid: str):
     return cur, hit[0].stat()
 
 
+def _launched(root: Path, tid: str) -> dict:
+    """{tool use id: {what, since}} of the subagents the session in use started and that have not finished
+    (orch.bgwork reads them from the same saved conversation); empty when it cannot be read."""
+    try:
+        from orch import adapters, bgwork, tickets
+
+        cur = _current(tickets.load(root, tid))
+        hit = adapters.history_file(cur[0], cur[1], root) if cur else None
+        return bgwork.read(hit[0])["agents"] if hit else {}
+    except Exception:  # noqa: BLE001 - no running cards, never an error
+        return {}
+
+
 def _hider(root: Path):
     try:
         from orch import phone_results
@@ -226,7 +242,8 @@ def _hider(root: Path):
 
 
 def talk(root: Path, tid: str) -> dict:
-    """{"available", "turns": [{w: "h"|"y", text, at, id?, long?, steps?, steps_more?, out?, working?}], "more"},
+    """{"available", "turns": [{w: "h"|"y", text, at, id?, long?, steps?, steps_more?, out?, working?}, and the
+    subagent cards {w: "n", at, end?, since?, name, engine, state, teaser, text, tech?} after them], "more"},
     oldest first."""
     try:
         from orch import session_history, session_steps
@@ -259,11 +276,22 @@ def talk(root: Path, tid: str) -> dict:
     # still at it, or stopped before it said something)
     groups: list[tuple[str, dict | None, list[dict]]] = []
     pending: list[dict] = []
+    cards: list[dict] = []  # ORCH-3564: the helper's own subagents, one card per task
+    launched = {it["id"]: it.get("at") for it in h["items"] if it["t"] == "step"}
     for it in h["items"]:
         if it["t"] == "step":
             pending.append(it)
         elif it["role"] == "user":
             if it["text"].startswith(session_history.ORCH_TYPED):
+                continue
+            got = notices.parse(it["text"])
+            if got is not None:
+                # shown from its launch on (the running card it turns into), else from the notice
+                start = launched.get("s" + got["tool"][-40:]) if got.get("tool") else None
+                notices.merge(cards, got, it.get("at"), safe)
+                c = next(c for c in cards if (got.get("task") or got.get("tool")) in c["_keys"])
+                if start and (not c.get("at") or start < c["at"]):
+                    c["at"] = start
                 continue
             if pending:
                 groups.append(("h", None, pending))
@@ -282,6 +310,14 @@ def talk(root: Path, tid: str) -> dict:
             turns.append({"w": "y", "text": _cut(safe(it["text"])), "at": it.get("at")})
         else:
             turns.append(_answer(root, tid, it, steps, seen, safe))
+    notices.running(cards, _launched(root, tid), safe)
+    first = turns[0].get("at") if turns else None
+    # a card from before the turns shown is left out with them, unless it still runs
+    turns += [
+        c
+        for c in notices.finish(cards[-CARDS:])
+        if c["state"] == "running" or not first or not c.get("at") or c["at"] >= first
+    ]
     out = {"available": True, "turns": turns, "more": h["cut"] or len(groups) > TURNS}
     if len(_CACHE) >= _CACHE_MAX:
         _CACHE.clear()

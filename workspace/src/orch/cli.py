@@ -1289,6 +1289,9 @@ def _remaining_parsers(sub, common):
     x.add_argument("addon")
     x.add_argument("data", help="JSON object")
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
+    x.add_argument(
+        "--replace", action="store_true", help="the data is the whole block: keys it leaves out are removed"
+    )
     x = e.add_parser("unset", parents=[common], help="remove an add-on's data, or one key of it")
     x.add_argument("id")
     x.add_argument("target", help="<add-on> or <add-on>.<key>")
@@ -2323,6 +2326,7 @@ def run(args: argparse.Namespace) -> None:
             by(),
             args.if_revision,
             addons.active_ext_schema(root, args.addon),
+            replace=args.replace,
         )
         _out(args, t["ext"][args.addon], f"ext.{args.addon} set on {t['id']}")
 

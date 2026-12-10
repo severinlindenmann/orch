@@ -172,6 +172,8 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
     rows.push({w:'y', text:liveChatCut(part.text), at:m.at, sent:true, ...(who ? {who} : {}), ...(part.files.length ? {files:part.files} : {})});
   }
   if (real) for (const x of talk.turns) {
+    // ORCH-3564: a subagent the helper started is one small card (UI.subagent), never a "You" message
+    if (x && x.w === 'n' && Number.isFinite(liveChatTime(x.at))) { rows.push(liveSubagentRow(x)); continue; }
     if (!x || (x.w !== 'h' && x.w !== 'y') || !Number.isFinite(liveChatTime(x.at))) continue;
     // ORCH-3273: an answer brings what the helper did before it (steps) and what came out (out)
     const did = x.w === 'h' && Array.isArray(x.steps) ? x.steps.filter(v => v && typeof v === 'object') : [];
@@ -216,6 +218,14 @@ function liveViewRead(store) {
 }
 function liveViewWrite(store, views) {
   try { store?.setItem(LIVE_VIEW_KEY, JSON.stringify(views)); } catch { /* private window: the choice lasts this page */ }
+}
+// ORCH-3564: one subagent card's row from the server's turn {w:'n', ...} (orch_dashboard/notices.py)
+function liveSubagentRow(x) {
+  const str = v => typeof v === 'string' ? v : '';
+  const tech = x.tech && typeof x.tech === 'object' ? Object.fromEntries(['task', 'tool', 'file', 'note'].filter(k => str(x.tech[k])).map(k => [k, x.tech[k]])) : null;
+  return {w:'n', at:x.at, end:str(x.end), since:str(x.since), name:str(x.name), engine:str(x.engine), state:str(x.state),
+    teaser:str(x.teaser), text:str(x.text), ...(tech && Object.keys(tech).length ? {tech} : {}),
+    sub:str(x.key) || str(x.tech?.tool) || str(x.tech?.task) || str(x.at)};
 }
 // --- the page ---
 let liveViews = null;
@@ -583,7 +593,25 @@ function liveChatPlan(tid) {
   return UI.plan(steps.map(c => ({text:String(c.text || ''), done:c.done === true, wont:!!c.wont_do, doing:c.state === 'doing', chips:c.done === true ? chipsOf(c) : []})),
     {meta:'ticks as steps finish'});
 }
+// Ask a follow-up: the pane's own message box gets the subagent's name, ready to type on (nothing is sent)
+function liveSubagentAsk(card, c) {
+  let n = card;
+  while (n && !n.querySelector?.('[data-live-msg-text]')) n = n.parentElement;
+  const box = n?.querySelector('[data-live-msg-text]');
+  if (!box) return;
+  const lead = 'About "' + (c.name || 'the subagent') + '": ';
+  if (!String(box.value || '').startsWith(lead)) box.value = lead + String(box.value || '');
+  box.dispatchEvent(new Event('input', {bubbles:true}));
+  box.focus();
+  box.setSelectionRange?.(box.value.length, box.value.length);
+}
 function liveChatRow(r, tid = '') {
+  if (r.w === 'n' && typeof window === 'object' && window.UI?.subagent) {
+    let card = null;
+    card = window.UI.subagent(r, {key:'live-sub-' + tid + '-' + r.sub, time:typeof time === 'function' ? time : null,
+      md:window.FileViewer?.renderMd ? text => window.FileViewer.renderMd(text) : null, onAsk:c => liveSubagentAsk(card, c)});
+    return card;
+  }
   if (r.w === 'j' && typeof window === 'object' && window.liveJobRow) return window.liveJobRow(r, tid);
   if (r.w === 's' && typeof window === 'object' && window.liveStoppedRow) return window.liveStoppedRow(r, tid);
   const stamp = typeof time === 'function' ? time(r.at) : '';
@@ -639,7 +667,7 @@ function liveChatFill(box) {
     (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '') + (Array.isArray(c.evidence) ? c.evidence.length : 0)).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
   const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
-    r.old ? 'old' : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
+    r.old ? 'old' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;

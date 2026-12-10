@@ -38,6 +38,13 @@ mobile/OrchMobileTests/PhoneSigningTests.swift
 mobile/OrchMobile/IncomingCheck.swift
 mobile/OrchMobileTests/IncomingCheckTests.swift
 mobile/OrchMobile/Views/AcceptWorkspaceCard.swift
+# Relay partners (owner asked for relay-to-relay signing, ORCH-3382, accepted 7 Dec 2026; built ORCH-3383 to 3386):
+contracts/relay-partners.md
+contracts/vectors/relay-partners-v1.json
+relay/src/relaycard.rs
+relay/tests/relay_card.rs
+relay/tests/partners_vectors.rs
+scripts/gen_relay_partners_vectors.py
 # The phone on the one device feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5; ORCH-2834): the phone
 # signs its answers, decisions and read marks with its own key for `POST /v1/feed/messages`.
 mobile/OrchMobile/MessageV2.swift
