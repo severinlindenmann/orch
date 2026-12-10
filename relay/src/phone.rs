@@ -1746,9 +1746,10 @@ pub fn add_signed(payload: &mut Value, q: &Value) {
     }
 }
 
-/// Send one payload to each (sandbox, device token); a dead token is forgotten.
+/// Send one payload to each (sandbox, device token), all phones at once (ORCH-3727: one slow phone never waits
+/// for another); a dead token is forgotten.
 pub async fn send_pushes(app: &AppState, targets: Vec<(bool, String)>, payload: &Value) {
-    for (sandbox, token) in targets {
+    let sends = targets.into_iter().map(|(sandbox, token)| async move {
         if let Err(e) = app.pusher.send(sandbox, &token, payload).await {
             tracing::warn!("push failed: {}", e.message);
             if e.dead_token {
@@ -1759,7 +1760,19 @@ pub async fn send_pushes(app: &AppState, targets: Vec<(bool, String)>, payload: 
                 );
             }
         }
-    }
+    });
+    futures_util::future::join_all(sends).await;
+}
+
+/// How long a send request waits for its pushes before it answers (ORCH-3727). The message is stored already;
+/// a push still running then goes on by itself, so a stalled connection to Apple never holds up the reply.
+pub const PUSH_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// `push_message` for a send request: started on its own task, waited for at most `PUSH_WAIT`.
+pub async fn push_soon(app: &AppState, q: &Value) {
+    let (app, q) = (app.clone(), q.clone());
+    let task = tokio::spawn(async move { push_message(&app, &q).await });
+    let _ = tokio::time::timeout(PUSH_WAIT, task).await;
 }
 
 /// `GET /v1/phone/speech/<message_id>`: the text read aloud as mp3 (see `speech::generate`).

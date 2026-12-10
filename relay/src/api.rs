@@ -419,7 +419,7 @@ async fn post_message(
     };
     app.notify.notify_waiters();
     if push {
-        crate::phone::push_message(&app, &stored).await;
+        crate::phone::push_soon(&app, &stored).await;
     }
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
 }
@@ -518,7 +518,7 @@ async fn post_message_v2(
     };
     app.notify.notify_waiters();
     if push {
-        crate::phone::push_message(&app, &stored).await;
+        crate::phone::push_soon(&app, &stored).await;
     }
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
 }
