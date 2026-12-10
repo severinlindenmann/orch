@@ -5,7 +5,8 @@ This builds a workspace of 10,000 realistic tickets (most finished with a long h
 and times /api/state on a fresh server: the very first start (no index yet), a restart (index kept) and a warm
 answer. CI machines differ in speed, so every time is divided by the time this machine takes to read and parse the
 same ticket files once (the "read" yardstick). The test fails only when a ratio grows more than 30 % over the
-ratio in BASELINE, so a real slowdown shows and a slow runner does not. Every start runs in its own process (a
+ratio in BASELINE (more on a runner with few cores, see FEW_CORES_HEADROOM), so a real slowdown shows and a slow runner
+does not. Every start runs in its own process (a
 restart keeps only what is on disk, no in-memory copy). After a deliberate change of the state build, measure again
 (`ORCH_STATE_SCALE_PRINT=1`) and write the new ratios here, with the reason."""
 
@@ -20,6 +21,10 @@ import pytest
 
 N = 10_000
 HEADROOM = 1.3  # fail on more than 30 % slower than the baseline ratio
+# A start reads ticket files on several threads, the yardstick on one: on a runner with few cores the start gains
+# less, so its ratio is higher (4-core CI, 10 Dec: first 11.5, restart 7.3 against 7.7 and 4.2 here). Below 8
+# cores the start ratios get this much more room; the bar still catches the minutes-long first load of 9 Dec.
+FEW_CORES_HEADROOM = 2.0
 # ratio = best-of-2 seconds / best-of-3 seconds of the read yardstick. 10 Dec 2026, develop machine (12 cores,
 # load 6-9), the core in the server's process as in a real start, each start its own process, answers gzipped:
 # read 0.34-0.44 s, first start 2.6-3.4 s, restart 1.4-1.6 s, warm 0.04-0.05 s (live state 620 KB).
@@ -158,8 +163,11 @@ def test_first_answer_with_ten_thousand_tickets(big_ws):
             f"\nread yardstick {yard:.2f} s ({os.cpu_count()} cores); "
             + ", ".join(f"{k} {got[k]:.2f} s = {ratios[k]:.2f}" for k in got)
         )
-    slow = {k: round(ratios[k], 2) for k in got if got[k] > max(BASELINE[k] * HEADROOM * yard, FLOOR)}
+    room = {k: HEADROOM for k in got}
+    if (os.cpu_count() or 1) < 8:
+        room.update(first=FEW_CORES_HEADROOM, restart=FEW_CORES_HEADROOM)
+    slow = {k: round(ratios[k], 2) for k in got if got[k] > max(BASELINE[k] * room[k] * yard, FLOOR)}
     assert not slow, (
-        f"/api/state with {N} tickets is more than 30 % slower than the baseline: {slow} vs {BASELINE} "
+        f"/api/state with {N} tickets is slower than the baseline allows: {slow} vs {BASELINE} (room {room}) "
         f"(times {got}, read yardstick {yard:.2f} s, {os.cpu_count()} cores)"
     )
