@@ -747,7 +747,6 @@ function render(arrived = new Set()) {
   renderedKind = r.kind;
   window.scrollTo(...(changed ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll));
   if (soft) { soft.hold(false); if (changed || first) soft.said(first ? '' : was, r.hash, r.kind); }
-  warmAddons();
 }
 // Pointing at an add-on in the menu starts fetching its view, so the click finds it ready.
 document.addEventListener('pointerover', event => {
