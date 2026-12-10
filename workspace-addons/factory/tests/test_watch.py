@@ -573,3 +573,22 @@ def test_a_core_stale_edit_refusal_has_the_conflict_code():
     with pytest.raises(Refused) as other:
         orchcli._value(2, {"error": "No."})
     assert other.value.code == "refused"
+
+
+def test_a_pass_derives_each_order_once(ws, run, monkeypatch):
+    """ORCH-3793: each derive reads and checks the whole journal under the store lock the page also needs, so one pass
+    derives an order once and hands it to the wake reasons, the standstill check and the time measurement."""
+    order, _ = started(ws, run)
+    watch.once(ws)
+    run("next", order)
+    run("crew", "add", order, "booking-form")
+    real, seen = flow.derive, []
+
+    def counted(root, store, ticket, tickets=None):
+        seen.append(ticket["id"])
+        return real(root, store, ticket, tickets)
+
+    monkeypatch.setattr(flow, "derive", counted)
+    monkeypatch.setattr(watch, "MEASURE_EVERY", 0)  # the measurement runs in this pass too
+    watch.once(ws)
+    assert seen.count(order) == 1, seen
