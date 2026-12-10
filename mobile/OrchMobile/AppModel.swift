@@ -196,8 +196,10 @@ final class AppModel {
     init(useMock: Bool = AppModel.configuredMock, session: URLSession = .shared,
          voiceMode: VoiceInput.Mode = AppModel.configuredVoice, outboxDirectory: URL = Outbox.defaultDirectory(),
          speechCache: URL = SpeechPlayer.defaultCacheDirectory, systemAudioControls: Bool = true,
-         defaults: UserDefaults = .standard, credentialStore: any CredentialStore = KeychainCredentials()) {
+         defaults: UserDefaults = .standard, credentialStore: any CredentialStore = KeychainCredentials(),
+         pendingSignOut: PendingSignOut.Store? = nil) {
         self.useMock = useMock
+        self.pendingSignOut = pendingSignOut ?? (useMock ? .memory() : .keychain)
         self.personCheck = useMock ? .always : .device
         self.trust = useMock ? .memory() : .keychain
         let mock = useMock ? MockRelay() : nil
@@ -1582,10 +1584,29 @@ final class AppModel {
         }
     }
 
+    /// Sign out: this phone forgets its pairing at once. When the relay could not be told (no network, relay down), the old sign-in is kept
+    /// as a pending sign-out and sent again when the app is next active (ORCH-3695): the token must not stay valid and
+    /// pushes must stop, also after an offline sign-out.
     func signOut() async {
-        try? await client.signOut()
+        let old = credentials
+        do { try await client.signOut() }
+        catch { if let old, PendingSignOut.shouldRetry(error) { pendingSignOut.save(old) } }
         credentialStore.delete(); PhoneKey.delete(); trust.clear(); if !useMock { TrustStore.savePhoneId(nil) }
         reset()
+    }
+
+    /// Where a sign-out the relay has not heard yet waits (keychain; memory on the mock relay).
+    let pendingSignOut: PendingSignOut.Store
+    @ObservationIgnored private var finishingSignOut = false
+    /// Sends a waiting sign-out again (app launch and every return to the app). Ends it when the relay took it, said the
+    /// sign-in is gone already, or refused it for good; keeps it while the relay cannot be reached.
+    func finishPendingSignOut() async {
+        guard !finishingSignOut, let old = pendingSignOut.load() else { return }
+        finishingSignOut = true; defer { finishingSignOut = false }
+        let c: any RelayAPI
+        if let mock { c = mock } else { c = URLSessionRelayClient(base: old.relay, credentials: old, session: session) }
+        do { try await c.signOut() } catch { if PendingSignOut.shouldRetry(error) { return } }
+        if pendingSignOut.load() == old { pendingSignOut.delete() }
     }
 
     private func reset() {

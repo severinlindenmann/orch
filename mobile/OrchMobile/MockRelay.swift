@@ -53,6 +53,8 @@ actor MockRelay: RelayAPI {
     private(set) var speechRequests: [(id: String, lang: String?)] = []
     private var answered: [String: String] = [:]
     private var signedOut = false
+    /// The relay took a sign-out of this phone (tests, ORCH-3695).
+    var isSignedOut: Bool { signedOut }
     private var counter = 0, updateCounter = 0
     private let latency: Duration
 

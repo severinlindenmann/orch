@@ -25,6 +25,7 @@ struct RootView: View {
             }
             else { OnboardingView() }
         }
+        .task { await model.finishPendingSignOut() }   // a sign-out the relay has not heard yet (ORCH-3695)
         .task(id: watching) {
             guard watching else { return }
             // the 10 s pull and, on a relay with the feed, its live stream; both end when the app leaves the foreground
@@ -34,7 +35,7 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.reloadCredentialsIfNeeded() }
+            if phase == .active { model.reloadCredentialsIfNeeded(); Task { await model.finishPendingSignOut() } }
             else if model.phase == .ready { model.sendChosenAnswersNow(); model.persistForBackground() }
         }
         .onChange(of: model.answerTick + model.sendTick + model.errorTick + model.noticeTick) { _, _ in
