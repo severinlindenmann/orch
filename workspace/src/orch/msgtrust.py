@@ -423,6 +423,67 @@ def seal_outgoing(root: Path, msg: dict, origin: str | None = None) -> dict:
     return {**msg, "envelope": env}
 
 
+RESEAL_BEFORE_MS = (
+    10 * 60 * 1000
+)  # an expiring message this close to its end is signed again before it goes out
+RESEAL_MAX_AGE_MS = (
+    7 * 24 * 60 * 60 * 1000
+)  # older than this in the outbox: not sent, the person sends it again
+TOO_OLD_TO_SEND = "It waited too long to go out (more than 7 days). Send it again."
+
+
+def reseal_expiring(
+    root: Path, msg: dict, now_ms: int | None = None, queued_ms: int | None = None
+) -> dict | None:
+    """ORCH-3711: a delegate, start or allow that waited in .orch/outbox/ (the relay was away) past its hour
+    would be refused as expired by the receiver and lost without a word. At flush it is signed again: the
+    same signed fields (id, body, origin, reply_to, ...) with only created_ms and expires_ms new. Only bytes
+    this workspace's own current key signed are re-signed, read from the signed bytes and never from the
+    unsigned outer fields, so this never vouches for anything the key did not sign before; the receiver's
+    replay list (from, id) still refuses one it already took. Returns the new message, or None when nothing
+    is to change (not expiring, still fresh, not ours to re-sign). Raises Refused(TOO_OLD_TO_SEND) when it
+    waited longer than RESEAL_MAX_AGE_MS since `queued_ms` (when it was first saved; a re-signing keeps that
+    time, so the age never starts again), else since its signed created_ms."""
+    from orch import signkey
+
+    env = msg.get("envelope")
+    if not isinstance(env, dict) or msg.get("schema") == V2_SCHEMA:
+        return None
+    now = _now_ms() if now_ms is None else now_ms
+    try:
+        e = msgsig.read_envelope(env)
+        s = msgsig.read_strict_json(e.signed)
+        msgsig.check_fields(s)
+    except (msgsig.SigError, ValueError):
+        return None
+    if s.get("type") not in msgsig.EXPIRING_TYPES or not isinstance(s.get("expires_ms"), int):
+        return None
+    if now < s["expires_ms"] - RESEAL_BEFORE_MS:
+        return None
+    try:
+        pub = signkey.public_key(root)
+    except Refused:
+        return None
+    if (
+        pub is None
+        or e.key_id != msgsig.key_id(pub)
+        or not msgsig.verify_raw(pub, msgsig.signature_input("msg", e.signed), e.sig)
+    ):
+        return None
+    if (
+        min(s["created_ms"], queued_ms if queued_ms is not None else s["created_ms"])
+        < now - RESEAL_MAX_AGE_MS
+    ):
+        raise Refused(TOO_OLD_TO_SEND)
+    o = {**s, "created_ms": now, "expires_ms": now + msgsig.MAX_EXPIRY_MS}
+    data = _encode(o)
+    if data is None:
+        return None
+    sig = signkey.sign_bytes(root, msgsig.signature_input("msg", data))
+    new_env = {**env, "key_id": msgsig.key_id(pub), "signed": msgsig.b64url(data), "sig": msgsig.b64url(sig)}
+    return {**msg, "created_at": _iso(now), "envelope": new_env}
+
+
 V2_SCHEMA = "orch.msg/2"
 
 
@@ -1209,6 +1270,12 @@ def contacts(root: Path) -> list[dict]:
 
 def refused(root: Path) -> list[dict]:
     return list(_load(root).get("refused", []))
+
+
+def was_taken(root: Path, frm: str, mid: str) -> bool:
+    """Whether the message (from, id) was taken here before (the replay list): a copy the relay hands over
+    again after its hour is refused as expired, but it was handled already (ORCH-3711)."""
+    return f"{frm}/{mid}" in (_load(root).get("seen") or {})
 
 
 def require_person(what: str, root: Path | None = None, by: str | None = None) -> None:

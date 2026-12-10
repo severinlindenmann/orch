@@ -741,6 +741,26 @@ def _write_outbox(root: Path, mid: str, raw: bytes) -> Path:
 _LAST_SAVED_NS = 0
 
 
+def _replace_outbox(p: Path, raw: bytes) -> None:
+    """New bytes for a waiting message (signed again, ORCH-3711), keeping its place in the send order (its
+    write time): a crash before the post sends these same bytes next time. Not written: the old file stays,
+    and the post below still sends the new bytes."""
+    tmp = p.with_name(f".{p.stem}.reseal")
+    try:
+        st = p.lstat()
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(tmp, flags, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(tmp, p)
+    except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
 def _newest_saved_ns(d: Path, skip: Path) -> int:
     newest = 0
     for f in d.glob("m_*.json"):
@@ -1088,6 +1108,14 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     continue
                 # every field, as decoded (escapes, signed bytes)
                 scan_outgoing(root, _for_scan(root, _scan_view(msg), msg.get("to")))
+                from orch import msgtrust
+
+                # waited past its hour (ORCH-3711): signed again, else the receiver drops it as expired
+                queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                if (fresh := msgtrust.reseal_expiring(root, msg, queued_ms=queued)) is not None:
+                    raw = json.dumps(fresh).encode("utf-8")
+                    _replace_outbox(p, raw)
+                    msg = fresh
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
@@ -3127,6 +3155,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     arrival = {}
     held_at = {}  # held in this pull: its place in the relay's order, kept when the refresh lets it in
     rejournal = []  # saved by an earlier pull that failed before its journal: watchers still hear of it
+    late = []  # signed, but arrived after its hour (ORCH-3711): the sender hears it after the ack
     settle = False  # a first contact waits for the keys a refresh keeps (ORCH-2349)
     for n, m in enumerate(messages):
         if not isinstance(m, dict) or not re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", ""))):
@@ -3156,6 +3185,8 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         if v.kind == "refused":  # never silent: the debug log and reports show what was refused (ORCH-2749)
             who = str(m.get("from"))
             diag.log("relay.message_refused", "warn", root=root, id=str(m["id"]), sender=who, code=v.code)
+            if v.code == "expired":
+                late.append(m)
         # refused, or the same exact message again (a lost ack or a replay): never saved or handled twice.
         # The replay list marks a message before it is saved: when that save failed, the relay's next
         # delivery of the same bytes is the only copy left, so it is saved now (R3.1, nothing is lost).
@@ -3173,6 +3204,8 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         ok.append(m)
     if ok or rejournal:
         _journal(root, ok + rejournal)  # an id already journaled is skipped
+    for m in late:  # before the ack: the note is in the outbox first, so a crash never loses it
+        _tell_expired(root, m)
     for i in range(0, len(acked), ACK_BATCH):
         _api(root, "POST", "/v1/inbox/ack", {"ids": acked[i : i + ACK_BATCH]})
     if not settle:  # an earlier pull could not refresh: those still wait (ORCH-2749)
@@ -3205,6 +3238,84 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
 
     chat.dm_import_on_pull(root, ok)  # a saved workspace text reaches its Chat thread within this pull cycle
     return ok, arrival
+
+
+# ---- a delegate, start or allow that arrived after its hour (ORCH-3711) ---------------------------
+
+NOT_STARTED_LATE = (
+    "Not started: it reached this workspace more than an hour after it was sent, so it was not run here. "
+    "Send it again."
+)
+
+
+def _late_signed(m: dict) -> dict | None:
+    """The signed fields of a message the trust check refused as `expired`. That check verifies the signature
+    before the time, so these are the sender's own words; the unsigned outer fields are never used."""
+    from orch import msgsig
+
+    try:
+        e = msgsig.read_envelope(m.get("envelope"))
+        s = msgsig.read_strict_json(e.signed)
+        msgsig.check_fields(s)
+    except (msgsig.SigError, ValueError):
+        return None
+    if s.get("type") not in msgsig.EXPIRING_TYPES or not isinstance(s.get("to"), str):
+        return None  # a group's copy has its own notes
+    frm = s.get("from")
+    return s if isinstance(frm, str) and frm.startswith("ws_") else None
+
+
+def _tell_expired(root: Path, m: dict) -> None:
+    """Never silent (R3.1): a delegate or start that came too late is answered with a failure update, so the
+    sender's ticket says Not started (one id per message: a second pull of the same message is dropped by the
+    relay). A late allow: the task runs on their side; our ticket says Allowed and, for an Always, that the
+    next task asks again (its token is not kept from a message refused here). Never fails the pull."""
+    s = _late_signed(m)
+    if s is None:
+        return
+    frm, mid = s["from"], s["id"]
+    from orch import msgtrust
+
+    try:
+        if msgtrust.was_taken(root, frm, mid):
+            return  # taken in time; the relay only handed it over again after its hour
+        if s["type"] in ("delegate", "start"):
+            fid = _result_id("expired", mid, 0, frm)
+            if fid in posted_ids(root) or (_outbox(root) / f"{fid}.json").exists():
+                return  # the relay delivered the same late message again: told once
+            body = {"text": NOT_STARTED_LATE, "update": {"kind": "failure"}}
+            _message(root, frm, "text", body, None, mid, mid=fid)
+            return
+        reply_to = s.get("reply_to")
+        if not isinstance(reply_to, str):
+            return
+        late = {"from": frm, "reply_to": reply_to}
+        e = _receipt_for(root, late)
+        if e is None or e.get("type") not in ("delegate", "start"):
+            return
+        before = receipts(root)["got"].get(e["id"])
+        if isinstance(before, dict) and before.get("state") in ("allowed", "failed", "result", "declined"):
+            return  # already said (the same late allow again, or the task went on)
+        with locked(root):
+            _note_task_state(root, late, "allowed")
+        body = s.get("body") if isinstance(s.get("body"), dict) else {}
+        if body.get("mode") == "permanent" and isinstance(e.get("ticket"), str):
+            who = _shown_name(root, frm, "the other workspace")
+            line = (
+                f"{who} chose Always, but it reached us after more than an hour: "
+                "the next task asks them again"
+            )
+            tickets.apply_op(
+                root,
+                e["ticket"],
+                lambda t: tickets.add_history(t, RECEIPT_BY, line, "relay"),
+                by=tickets.SYSTEM,
+            )
+    except Refused as e:
+        if not _unreachable(e):
+            log_send_failure(root, "the note that a message came too late", e)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log_send_failure(root, "the note that a message came too late", e)
 
 
 # ---- phone texts and the allow question (SA-01, SA-12, UX-02) -----------------------------------
