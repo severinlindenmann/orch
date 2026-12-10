@@ -1591,6 +1591,9 @@ def run(args: argparse.Namespace) -> None:
             res = triage.collect(root, lanes=triage.parse_lanes(args.lanes))
             _out(args, res, triage.list_text(res))
     elif cmd == "update":
+        from orch import normalprio
+
+        normalprio.lift_self()  # ORCH-3615: what it restarts inherits this process's priority
         if not args.project_only:  # first: with another ORCH_HOME there is nothing to update
             addons.tool_env_change_ok()
         if args.to:

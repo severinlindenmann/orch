@@ -828,3 +828,40 @@ def test_restart_of_only_changed_addons_leaves_the_rest_running(proj, tmp_path, 
     assert all(c[2] == {"focus"} for c in f.calls) and len(f.calls) == 4
     f.calls.clear()
     assert addons._restart_updated(only=set()) == [] and f.calls == []
+
+
+def test_an_addon_still_in_the_background_band_is_restarted_even_when_its_code_did_not_change(  # noqa: F811
+    proj, tmp_path, monkeypatch
+):
+    """ORCH-3615: an update restarts only add-ons whose code changed; one an older orch left at priority 4
+    (macOS's background band) is taken too, or it would stay there until its own code changes."""
+    from orch import normalprio
+
+    f = Fleet(tmp_path, monkeypatch)
+    low = {pid for (ws, a), pid in f.pids.items() if a == "dashboard" and ws.endswith("Rigi")}
+    monkeypatch.setattr(normalprio, "low", lambda pid: pid in low)
+    lines = addons._restart_updated(only=set())  # nothing changed
+    assert lines == ["Restarted: dashboard (Rigi)"]
+    assert f.calls == [("stop", "Rigi", {"dashboard"}), ("start", "Rigi", {"dashboard"})]
+
+
+def test_orch_start_stops_an_addon_of_its_workspace_in_the_band_so_it_comes_back_normal(  # noqa: F811
+    proj, tmp_path, monkeypatch
+):
+    from orch import normalprio
+
+    f = Fleet(tmp_path, monkeypatch)
+    rigi = f.ws[1]
+    low = {f.pids[(str(rigi), "focus")], f.pids[(str(f.ws[0]), "dashboard")]}
+    monkeypatch.setattr(normalprio, "low", lambda pid: pid in low)
+    stopped = []
+    monkeypatch.setattr(
+        services, "_call", lambda root, name, m, sub, **k: stopped.append((root.name, name, sub))
+    )
+    monkeypatch.setattr(addons, "_called_by_a_service", lambda: False)
+    services._stop_low(rigi, None)
+    assert stopped == [("Rigi", "focus", "stop")]  # only this workspace's, only the one in the band
+    stopped.clear()
+    monkeypatch.setattr(addons, "_called_by_a_service", lambda: True)  # the dashboard answering a click
+    services._stop_low(rigi, None)
+    assert stopped == []
