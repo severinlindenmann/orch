@@ -883,7 +883,8 @@ def _shape_ticket(
         tip = _review_tip(root, t["id"], branch_cache)
         if tip:
             t["review_tip"] = tip
-    work = t.get("work") if isinstance(t.get("work"), dict) else {}  # a hand-edited file may hold anything (ORCH-3701)
+    # a hand-edited file may hold anything in `work` (ORCH-3701)
+    work = t.get("work") if isinstance(t.get("work"), dict) else {}
     back = work.get("bring_back") if isinstance(work.get("bring_back"), dict) else {}
     if back.get("state") == "waiting":
         t["bring_back"] = _bring_back_view(back, _copy_review(orch_bin, root, t["id"]))

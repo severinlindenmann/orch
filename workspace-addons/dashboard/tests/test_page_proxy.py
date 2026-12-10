@@ -678,7 +678,9 @@ def test_a_read_only_pass_reads_but_never_acts_or_vouches(stack, monkeypatch):
     assert SEEN[-1][2].get(pagesession.READ_VOUCH_HEADER) == pagesession.read_vouch_key(None)
     j = {**FRAME, "Content-Type": "application/json", "X-Orch-Frame": p}
     n = len(SEEN)
-    assert call(base + "/addon/focus/api/act", "POST", j, b"{}")[0] == 403  # ORCH-3700: a read pass never acts
+    assert (
+        call(base + "/addon/focus/api/act", "POST", j, b"{}")[0] == 403
+    )  # ORCH-3700: a read pass never acts
     assert len(SEEN) == n
     code, body, _ = call(
         base + "/api/term/keys", "POST", j, json.dumps({"ticket": "t_abcdef", "items": []}).encode()
