@@ -136,6 +136,11 @@ class Fleet:
         monkeypatch.setattr(services, "_call", self.call)
         monkeypatch.setattr(services, "stop", self.stop)
         monkeypatch.setattr(services, "start", self.start)
+        # the fake pids are real pids here (100 is a background daemon on GitHub's macOS runners): no
+        # add-on counts as left in the background band unless a test says so (ORCH-3662)
+        from orch import normalprio
+
+        monkeypatch.setattr(normalprio, "low", lambda pid: False)
 
     def call(self, root, name, m, sub, launch=None, restart=False):
         assert sub == "status"  # the proof of life comes from the add-on itself
