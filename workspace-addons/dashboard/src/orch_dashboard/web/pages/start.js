@@ -25,7 +25,14 @@ function startFacts(t, o = {}) {
   return {name:window.DashHelpers.ticketKey(t) || clean(t.title), sessions:startSessions(t.id), runs:state?.runs || {}, settings:state?.settings || {},
     unavailable:Object.fromEntries(window.DashHelpers.needItems(state?.logins).filter(i => i.helper).map(i => [i.helper, window.DashHelpers.helperStartReason(state?.logins, i.helper)])),
     line:state?.start_line || {}, agents:state?.settings?.agents || [], model:t.model || null, hasSessions:array(t.sessions).length > 0,
-    running:o.running !== undefined ? o.running : run?.running === true};
+    running:o.running !== undefined ? o.running : run?.running === true, fix:startSignIn(t)};
+}
+// ORCH-3732: under a start greyed because the helper tool is not signed in, the one Sign in action (pages/renew.js)
+function startSignIn(t) {
+  return reason => {
+    const H = window.DashHelpers, item = H.needItems(state?.logins).find(i => i.helper && H.helperStartReason(state?.logins, i.helper) === reason);
+    return item && typeof signInAction === 'function' ? signInAction(item, 'start-sign-in-' + t.id) : null;
+  };
 }
 // The place of a Start button: a host the page draws like any other node.
 // opts: label ('Start helper'), continueLabel ('Continue'), style ('outline'), align, fresh, caretOnly, before(ops), running.
@@ -36,9 +43,11 @@ function startHost(t, key, opts = {}) {
   // just pressed (ORCH-250): Starting… until the helper runs, never back to Start helper for a moment
   const reason = window.DashHelpers.helperStartReason(state?.logins);
   const busy = !!window.UI?.startStarter?.starting(t.id) || (typeof justStarted === 'function' && justStarted(t.id));
+  const fix = reason && !busy ? startSignIn(t)(reason) : null;
   const word = busy ? 'Starting…' : opts.fresh ? opts.label || 'Start fresh' : array(t.sessions).length ? opts.continueLabel || 'Continue' : opts.label || 'Start helper';
   return h('span', {className:'start-host', 'data-key':key, 'data-start-host':t.id},
-    h('span', {className:'start-split'}, h('button', {type:'button', className:'btn ' + (opts.style || 'outline') + ' sm', 'data-start':'main', disabled:busy || reason ? '' : null, 'aria-busy':busy ? 'true' : null}, word)), reason ? h('span', {className:'start-why'}, reason) : null);
+    h('span', {className:'start-split'}, h('button', {type:'button', className:'btn ' + (opts.style || 'outline') + ' sm', 'data-start':'main', disabled:!!(busy || reason), 'aria-busy':busy ? 'true' : null}, word)), reason ? h('span', {className:'start-why'}, reason) : null,
+    fix ? h('span', {className:'start-fix'}, fix) : null);
 }
 function startBuild(host) {
   const t = ticketOf(host.dataset.startHost), o = startOpts.get(host.dataset.key) || {};

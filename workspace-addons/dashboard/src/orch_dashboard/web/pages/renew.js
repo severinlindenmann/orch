@@ -30,7 +30,7 @@ function renewWhen(iso) {
 
 function renewDoneText(item, answer) {
   const until = renewWhen(answer.ends_at);
-  const what = item.key ? `${item.label} replaced.` : `${item.label} login renewed.`;
+  const what = item.key ? `${item.label} replaced.` : window.DashHelpers?.needNever?.(item) ? `Signed in to ${item.label}.` : `${item.label} login renewed.`;
   const went = (answer.went_on || []).length;
   return what + (until ? ` Good until ${until}.` : '') + (went ? ` Helpers go on with ${went === 1 ? '1 ticket' : went + ' tickets'}.` : '');
 }
@@ -235,9 +235,45 @@ function renewButton(item, opts = {}) {
   if (!kind) return null;
   const first = kind === 'renew' && !!window.DashHelpers?.needNever?.(item);  // never signed in here (ORCH-3402)
   const label = kind === 'replace' ? 'Replace' : first ? 'Sign in' : 'Renew';
-  const b = button(label, (opts.quiet ? 'ghost' : 'primary') + ' sm', () => (kind === 'replace' ? renewKey : renewLogin)(item));
+  const b = button(label, (opts.quiet ? 'ghost' : opts.look || 'primary') + ' sm', () => (kind === 'replace' ? renewKey : renewLogin)(item));
   b.dataset[kind] = item.name;
   if (opts.key) b.dataset.key = opts.key;
   b.setAttribute('aria-label', kind === 'replace' ? `Replace the ${item.label}` : first ? `Sign in to ${item.label}` : `Renew the ${item.label} login`);
   return b;
+}
+
+// ORCH-3732: the one Sign in action next to the one sentence (DashHelpers.helperStartReason) wherever a helper tool is
+// not signed in: Home, Chat, ticket, New ticket, Live. It opens orch's own sign-in window (renewLogin) where orch can
+// start the tool's sign-in; for a tool it cannot start, the tool's row in Settings > Helper. Outlined: never the
+// page's one filled button. Usage (a framed add-on page) links to #sign-in, which opens the same window here.
+function signInAction(item, key) {
+  if (!item || typeof snapshot !== 'undefined' && snapshot) return null;
+  const own = renewButton(item, {key, look:'outline'});
+  if (own) return own;
+  const a = h('a', {className:'btn outline sm', href:'#settings/agent', 'data-key':key || null}, item.state === 'renew' ? 'Sign in' : 'See what to fix');
+  return a;
+}
+// The sentence and its action as one row (a banner of the kit): Chat, ticket, New ticket and Live draw it the same way.
+function signInNotice(logins, key, helper = '') {
+  const H = window.DashHelpers, item = H?.helperSignedOut?.(logins, helper);
+  const text = item ? H.helperStartReason(logins, helper) : '';
+  if (!text) return null;
+  return h('div', {className:'banner error', role:'status', 'data-key':key, 'data-sign-in':item.name},
+    h('p', {className:'grow'}, text), signInAction(item, key + '-action'));
+}
+// #sign-in (Usage's Sign in, a link in a message): Home with the sign-in window of the chosen helper tool open.
+let signInWanted = false;
+function signInRoute() {
+  if (location.hash === '#sign-in') { signInWanted = true; history.replaceState(null, '', '#home'); if (typeof render === 'function') render(); }
+  if (!signInWanted || typeof state === 'undefined' || !state?.logins) return;
+  signInWanted = false;
+  const item = window.DashHelpers?.helperSignedOut?.(state.logins);
+  // after the page change: the dashboard closes open windows on a page change (app.js), this one opens after it
+  if (item && item.renew && typeof renewLogin === 'function') setTimeout(() => renewLogin(item), 0);
+  else if (item) location.hash = '#settings/agent';
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('hashchange', signInRoute);
+  window.addEventListener('orch:state', signInRoute);
+  window.addEventListener('DOMContentLoaded', signInRoute);
 }

@@ -166,3 +166,44 @@ test('a check file that changed after the page showed it is not approved and the
   assert.deepEqual(calls.map(x => x.op), ['checks.approve', 'logins.check']);
   assert.ok(find(d, {tag:'button', text:'Close'}));
 });
+
+// ORCH-3732: wherever the helper tool is not signed in, one sentence and one Sign in: outlined (never the page's filled
+// button), opening orch's own sign-in window; #sign-in (Usage's button) opens the same window on Home.
+const NEVER = {name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true, sign_in:'codex login'};
+test('ORCH-3732: Sign in is outlined and opens the sign-in window; a tool orch cannot start goes to Settings', async () => {
+  const {c, calls, dialogs} = context(() => ({state:'link', link:'https://auth.openai.com/oauth/authorize?x=1'}));
+  const b = c.signInAction(NEVER, 'k');
+  assert.equal(b.textContent, 'Sign in');
+  assert.match(b.className, /outline sm/);
+  assert.equal(b.attrs['aria-label'], 'Sign in to Codex');
+  b.click();
+  await flush();
+  assert.equal(dialogs[0].title, 'Sign in to Codex');
+  assert.deepEqual(calls[0], {op:'logins.renew', args:{name:'codex'}});
+  const link = c.signInAction({...NEVER, renew:false}, 'k2');
+  assert.equal(link.tag, 'a'); assert.equal(link.attrs.href, '#settings/agent'); assert.equal(link.text, 'Sign in');
+  c.snapshot = true;
+  assert.equal(c.signInAction(NEVER, 'k'), null);
+});
+test('ORCH-3732: the notice says the one sentence with Sign in, never a terminal; nothing when signed in', () => {
+  const {c} = context(() => ({state:'none'}));
+  const n = c.signInNotice({items:[NEVER]}, 'chat-sign-in');
+  assert.equal(n.text, 'Codex is not signed in yet. Helpers start no new work until you sign in.Sign in');
+  assert.doesNotMatch(n.text, /terminal|codex login/i);
+  assert.equal(n.attrs['data-key'], 'chat-sign-in');
+  assert.equal(c.signInNotice({items:[{...NEVER, state:'works'}]}, 'x'), null);
+  assert.equal(c.signInNotice({items:[{...NEVER, chosen:false}]}, 'x'), null, 'a tool not used here never blocks');
+});
+test('ORCH-3732: #sign-in lands on Home with the sign-in window of the chosen tool open', async () => {
+  const {c, dialogs} = context(() => ({state:'link', link:'https://auth.openai.com/x'}));
+  let rendered = 0;
+  Object.assign(c, {location:{hash:'#sign-in'}, history:{replaceState:(a, b, h) => { c.location.hash = h; }}, render:() => { rendered++; },
+    state:{logins:{items:[NEVER]}}, setTimeout:f => { if (!c.ran) { c.ran = true; f(); } return 0; }});  // only the window's own opening, not its polling
+  vm.runInContext('signInRoute()', c);
+  await flush();
+  assert.equal(c.location.hash, '#home');
+  assert.equal(rendered, 1);
+  assert.equal(dialogs[0]?.title, 'Sign in to Codex');
+  vm.runInContext('signInRoute()', c);
+  assert.equal(dialogs.length, 1, 'once per #sign-in');
+});

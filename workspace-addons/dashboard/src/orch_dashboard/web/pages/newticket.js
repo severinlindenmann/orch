@@ -385,7 +385,8 @@ function ticketForm(t, {host = null} = {}) {
     // picked on the right (owner, ORCH-2162 option A); Cancel last.
     const whoName = () => { const one = helpers.find(x => x.name === helperChoice()); return one && !/^helper$/i.test(one.label) ? one.label : 'Your helper'; };
     const prepares = !(typeof state !== 'undefined' && state && state.settings?.prepare_on_save === false);
-    const saveLine = el('p', 'meta new-ticket-what'), startLine = el('p', 'meta new-ticket-what');
+    const saveLine = el('p', 'meta new-ticket-what'), startLine = el('p', 'meta new-ticket-what'), startFix = el('span', 'start-fix');
+    startFix.hidden = true;
     saveLine.setAttribute('role', 'status');
     sayWhat = () => {
       if (!startBtn) return;
@@ -393,7 +394,18 @@ function ticketForm(t, {host = null} = {}) {
       // ORCH-3411: what one preparation costs, so Save is not a hidden spend (owner 8 Dec, option A)
       const cost = typeof state !== 'undefined' && state?.settings?.prepare_cost;
       saveLine.textContent = prepares ? 'Goes to Tickets. ' + who + ' may prepare a short plan' + (cost ? ' (' + cost + ')' : '') + '; no work starts.' : 'Goes to Tickets as you wrote it. Nothing starts.';
-      startLine.textContent = who + ' begins at once. This may cost money.';
+      // ORCH-3732: the picked helper tool is not signed in: Start now is off, with the one sentence and Sign in under it
+      const logins = typeof state !== 'undefined' ? state?.logins : null, H = window.DashHelpers;
+      const off = H?.helperStartReason ? H.helperStartReason(logins, helperChoice()) : '';
+      const item = off ? H.helperSignedOut(logins, helperChoice()) : null;
+      startBtn.disabled = !!off;
+      startLine.id = 'new-ticket-start-why';
+      if (off) startBtn.setAttribute('aria-describedby', startLine.id); else startBtn.removeAttribute('aria-describedby');
+      startLine.textContent = off || who + ' begins at once. This may cost money.';
+      const fix = off && item && typeof signInAction === 'function' ? signInAction(item, 'new-ticket-sign-in') : null;
+      if (fix) startFix.replaceChildren(fix); else startFix.replaceChildren();
+      startFix.hidden = !fix;
+      planLabel.hidden = !!off;
       planLabel.children[2].textContent = who + ' waits for your OK before work begins.';
     };
     if (!startBtn) {
@@ -405,10 +417,11 @@ function ticketForm(t, {host = null} = {}) {
     submit.className = 'btn primary new-ticket-save-btn';
     const saveCell = el('div', 'new-ticket-choice'); saveCell.append(submit, saveLine);
     const buttons = el('div', 'new-ticket-buttons'); buttons.append(saveCell);
-    if (startBtn) { startCell = el('div', 'new-ticket-choice'); startCell.append(startBtn, startLine, planLabel); buttons.append(startCell); }
+    if (startBtn) { startCell = el('div', 'new-ticket-choice'); startCell.append(startBtn, startLine, startFix, planLabel); buttons.append(startCell); }
     actions.className = 'actions new-ticket-cancel'; buttons.append(actions);
     go = el('div', 'new-ticket-go'); go.append(error, buttons);
     sayWhat();
+    newTicketSay = () => { if (startBtn.isConnected) sayWhat(); else newTicketSay = null; };  // a sign-in that ends turns Start now on
   } else actions.append(submit);
   const startNow = async (quiet = false) => {
     // Save ticket prepares the ticket in the background (ORCH-738): no word on screen when it cannot
@@ -622,3 +635,7 @@ function ticketForm(t, {host = null} = {}) {
   }
   window.orch.open(d);
 }
+
+// ORCH-3732: the open New ticket form says again what Start now does when the state changes (a sign-in ended)
+let newTicketSay = null;
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('orch:state', () => newTicketSay?.());

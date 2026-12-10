@@ -49,7 +49,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a login, connection or key that is fine | Works | - | Working well |
 | a login that ends in a few days | Runs out soon · <date> | - | Expires, Ends in |
 | a login that stopped working | Needs renewing | - | Expired, Login ended |
-| a login whose check never passed here (a helper tool found but never signed in; ORCH-3402) | Not signed in yet ("Codex is not signed in yet." + its sign-in step; button Sign in) | `orch logins` | Stopped working, Needs renewing, Expired, Logged out |
+| a login whose check never passed here (a helper tool found but never signed in; ORCH-3402, ORCH-3732) | Not signed in yet ("Codex is not signed in yet. Helpers start no new work until you sign in." on every page; button Sign in) | `orch logins` | Stopped working, Needs renewing, Expired, Logged out, Open a terminal |
 | a connection that does not answer | Cannot be reached | - | Offline, Not answering |
 | a connection the helper tool did not test this time (ORCH-3154; never a warning) | Not checked | - | Unknown, Skipped |
 | start a new login for a tool | Renew (button) | - | Re-authenticate, Log in again |

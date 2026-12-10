@@ -251,8 +251,9 @@ function chatNewChatRows(onPick) {
 // helper stays a small outlined button, never the filled one.
 function chatPresence() {
   const blocked = chatHelperBlocked();
-  if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet', action:'fix'};  // ORCH-3402: nothing stopped
-  if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, ''), action:'fix'};
+  // ORCH-3402: nothing stopped. ORCH-3732: the action is once, in the banner above the message box (signInNotice)
+  if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet'};
+  if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, '')};
   // ORCH-2149 (2): no helper tool set up is not "Ready to answer"; the way on is the button in the conversation
   if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:'Not set up yet'};
   if (array(state?.services).some(x => x && x.running === false)) return {state:'off', text:'Not running', action:'start'};
@@ -270,8 +271,7 @@ function chatHelperPic() {
 function chatPresenceLine() {
   const p = chatPresence();
   return h('p', {className:'chat-head-meta', 'data-key':'helper-status'}, clean(p.text),
-    p.action === 'start' && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-action':'start', 'data-key':'helper-start'}, 'Start helper') : null,
-    p.action === 'fix' ? h('a', {className:'btn outline sm', href:'#settings/helper'}, 'See what to fix') : null);
+    p.action === 'start' && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-action':'start', 'data-key':'helper-start'}, 'Start helper') : null);
 }
 function chatHeader(g) {
   const agent = !g && chatUi.agentConversation, moved = !g ? chatConversation().at(-1)?.moved_to : null;
@@ -614,7 +614,10 @@ const chatHelperNever = () => (window.DashHelpers?.needItems?.(state?.logins) ||
 // after the page is drawn (mountChatBoxes, a mount: polling never replaces it, so typing is not interrupted).
 function chatComposer(g) {
   const id = g?.id || 'chat', blocked = !g ? chatHelperBlocked() : '';
-  const banner = blocked ? h('div', {className:'banner error', role:'status', id:'chat-helper-unavailable'}, h('p', {className:'grow'}, blocked), h('a', {className:'btn outline sm', href:'#settings/helper'}, 'See what to fix')) : null;
+  // ORCH-3732: the one sentence and the one Sign in action of every page (pages/renew.js)
+  const notice = blocked && typeof signInNotice === 'function' ? signInNotice(state?.logins, 'chat-sign-in') : null;
+  if (notice) notice.id = 'chat-helper-unavailable';
+  const banner = notice || (blocked ? h('div', {className:'banner error', role:'status', id:'chat-helper-unavailable'}, h('p', {className:'grow'}, blocked)) : null);
   const menu = g ? fragment(chatUi.menu ? h('div', {className:'chat-menu', id:'chat-compose-menu', role:'menu'}, [['Ask a workspace','ask'], ['Give a workspace a task','task'], ['Add a workspace','add']].map(([label, action]) => chatButton(label, action, {role:'menuitem'}))) : null,
     h('div', {className:'chat-box-tools'}, chatButton('+ Add to conversation', 'menu', {className:'btn ghost sm', 'aria-haspopup':'menu', 'aria-expanded':String(chatUi.menu), 'aria-controls':'chat-compose-menu'}))) : null;
   // ORCH-3060: an unsure item never scrolls away: one chip above the box jumps to its card
