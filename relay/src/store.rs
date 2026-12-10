@@ -740,9 +740,16 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
     Ok(out)
 }
 
-/// True when phone `pid` is paired (signed in) and may reach workspace `ws`.
+/// True when phone `pid` is paired (signed in) and may reach workspace `ws`. ORCH-3730: one lookup of this phone,
+/// not a card of every phone.
 pub fn phone_reaches(c: &Connection, pid: &str, ws: &str) -> bool {
-    phones_of(c, ws).is_ok_and(|p| p.iter().any(|x| x["id"] == pid))
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM phones p, json_each(CASE WHEN json_valid(p.workspaces) THEN p.workspaces ELSE '[]' END) j
+         WHERE p.id=?1 AND p.token_hash IS NOT NULL AND j.value=?2)",
+        params![pid, ws],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// The workspaces in a phone's list (empty when there is no such phone).
@@ -795,6 +802,17 @@ pub fn bump_and_hint(c: &Connection, key: &Key, ws: &[String]) -> rusqlite::Resu
         )?;
     }
     Ok(v)
+}
+
+/// Messages one `purge_batch` deletes (ORCH-3730: the purge gives the lock back between batches).
+pub const PURGE_BATCH: usize = 500;
+
+/// Delete at most `PURGE_BATCH` messages older than 90 days (the oldest first); returns how many went.
+pub fn purge_batch(c: &Connection, at: i64) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM messages WHERE seq IN (SELECT seq FROM messages WHERE stored_at<?1 ORDER BY seq LIMIT ?2)",
+        params![at - RETENTION_SECS, PURGE_BATCH as i64],
+    )
 }
 
 /// Delete messages and blobs older than 90 days.

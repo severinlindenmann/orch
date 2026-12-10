@@ -589,8 +589,15 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
     let ids = v["ids"]
         .as_array()
         .ok_or_else(|| invalid("`ids` must be a list."))?;
+    // ORCH-3730: a bounded list, written in one transaction (one commit, not two per id)
+    if ids.len() > MAX_ACK {
+        return Err(invalid(format!(
+            "Acknowledge at most {MAX_ACK} messages at a time; send the rest in another call."
+        )));
+    }
     let c = app.db.lock().unwrap();
     let me = auth::workspace(&c, &h)?;
+    let tx = c.unchecked_transaction()?;
     for id in ids.iter().filter_map(Value::as_str) {
         c.execute(
             "UPDATE messages SET acked_at=?3 WHERE id=?1 AND to_addr=?2 AND acked_at IS NULL",
@@ -602,8 +609,12 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
             params![id, me, now()],
         )?;
     }
+    tx.commit()?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// Most message ids one `POST /v1/ack` takes (the inbox hands out at most 200 a page).
+pub const MAX_ACK: usize = 500;
 
 /// Workspace uploads held in memory at the same time (each up to 100 MB).
 pub const UPLOADS_AT_ONCE: usize = 4;

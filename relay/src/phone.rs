@@ -445,6 +445,7 @@ async fn updates(
     if ticket.is_some() && workspace.is_none() {
         return Err(invalid("`ticket` needs `workspace`."));
     }
+    // ORCH-3730: the lock is held for the reads only; payloads are opened with it released (see `batch` below)
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     // A workspace that is not on the list answers like an unknown one: an empty list.
@@ -468,7 +469,6 @@ async fn updates(
     )?;
     let list_json = serde_json::to_string(&list).unwrap_or("[]".into());
     // Walk the filtered view newest first, in batches, and keep the texts with `body.update`.
-    let mut st = c.prepare(UPDATES_SQL)?;
     let mut cursor = i64::MAX;
     if let (Some(a), Some(t), Some(w)) = (after, ticket, workspace) {
         // `after` must be an update of this ticket in this phone's view; its seq is the cursor (no walking).
@@ -492,13 +492,20 @@ async fn updates(
     // grouped: the newest ticket_view of each ticket (a newer update without one keeps the last snapshot)
     let mut views: Vec<Value> = vec![];
     let mut extra = 0;
-    'scan: loop {
-        let rows: Vec<store::Msg> = st
+    drop(c);
+    let batch = |cursor: i64| -> rusqlite::Result<Vec<store::Msg>> {
+        let c = app.db.lock().unwrap();
+        let mut st = c.prepare_cached(UPDATES_SQL)?;
+        let rows = st
             .query_map(
                 params![pid, list_json, since, ticket, cursor, 200i64],
                 msg_from_row,
             )?
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, _>>();
+        rows
+    };
+    'scan: loop {
+        let rows: Vec<store::Msg> = batch(cursor)?;
         let Some(last) = rows.last() else { break };
         cursor = last.seq;
         for m in rows {
@@ -572,6 +579,7 @@ async fn updates(
     } else {
         None
     };
+    let c = app.db.lock().unwrap();
     let items: Vec<Value> = out
         .iter()
         .enumerate()

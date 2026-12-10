@@ -295,13 +295,15 @@ const EVENTS_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,ticket
      ) ORDER BY seq LIMIT ?4";
 
 /// Format 2 (§12.7): the rows the fan-out index (`fan_rows`, feed.rs) marks for the subscribers of a workspace in
-/// scope, ?1..?4 as above. Only `orch.msg/2` items a workspace sent to its person or to a chat get there; never
+/// scope, ?1..?4 as above (ORCH-3730: the limit sits inside, so a reader far behind reads one page, not the whole
+/// backlog per call). Only `orch.msg/2` items a workspace sent to its person or to a chat get there; never
 /// workspace-to-workspace items.
 const EVENTS_V2_SQL: &str =
     "SELECT seq,id,from_addr,to_addr,type,created_at,ticket,reply_to,payload,acked_at
-     FROM messages WHERE seq IN (SELECT f.seq FROM json_each(?1) j JOIN fan_rows f ON f.ws=j.value
-                                 WHERE f.sub=1 AND f.seq>?2)
-       AND stored_at>=?3 ORDER BY seq LIMIT ?4";
+     FROM messages WHERE seq IN (SELECT DISTINCT f.seq FROM json_each(?1) j JOIN fan_rows f ON f.ws=j.value
+                                   JOIN messages s ON s.seq=f.seq
+                                 WHERE f.sub=1 AND f.seq>?2 AND s.stored_at>=?3 ORDER BY f.seq LIMIT ?4)
+     ORDER BY seq";
 
 pub struct Page {
     /// (seq, event)

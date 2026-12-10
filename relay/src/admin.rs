@@ -823,25 +823,28 @@ async fn messages(
         ));
     }
     let hide = q.get("progress").map(String::as_str) == Some("hide");
-    let c = app.db.lock().unwrap();
     let item = |m: &store::Msg| {
         let mut j = msg_json(&app.key, m);
         j["acked"] = m.acked.into();
         j
     };
     if needle.is_none() && !hide {
-        let (rows, next) = query_msgs(&c, &filter, args, limit, after)?;
+        let (rows, next) = query_msgs(&app.db.lock().unwrap(), &filter, args, limit, after)?;
         let items: Vec<Value> = rows.iter().map(item).collect();
         return Ok(Json(json!({"items": items, "next": next})));
     }
-    // Search and hidden progress need the opened body: read at most SCAN_CAP rows, newest first.
-    let names: HashMap<String, String> = c
+    // Search and hidden progress need the opened body: read at most SCAN_CAP rows, newest first. ORCH-3730: the
+    // lock is held for each batch read only; the bodies are opened and searched with it released.
+    let names: HashMap<String, String> = app
+        .db
+        .lock()
+        .unwrap()
         .prepare("SELECT id, name FROM workspaces UNION ALL SELECT id, name FROM phones")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
     let (mut items, mut hidden, mut scanned, mut next) = (vec![], 0i64, 0i64, None);
     'scan: loop {
-        let (rows, more) = query_msgs(&c, &filter, args.clone(), 200, after)?;
+        let (rows, more) = query_msgs(&app.db.lock().unwrap(), &filter, args.clone(), 200, after)?;
         for m in &rows {
             scanned += 1;
             after = m.seq;

@@ -1716,12 +1716,17 @@ pub fn csv_cell(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
+/// Most lines in the partner log file (the newest).
+pub const LOG_CSV_MAX: i64 = 100_000;
+
 /// `GET /admin/api/partners/log.csv`: the whole partner log (no content, ever).
 async fn admin_log_csv(State(app): State<AppState>, h: HeaderMap) -> Res<impl IntoResponse> {
     crate::auth::admin(&app, &h)?;
-    let c = app.db.lock().unwrap();
+    // ORCH-3730: the rows are read under the lock, the file is built after it; a cut log says so in its last line
+    let lines = log_lines(&app.db.lock().unwrap(), None, LOG_CSV_MAX + 1)?;
+    let cut = lines.len() as i64 > LOG_CSV_MAX;
     let mut out = String::from("time,partner,direction,what,result,why\n");
-    for l in log_lines(&c, None, 100_000)?.iter().rev() {
+    for l in lines.iter().take(LOG_CSV_MAX as usize).rev() {
         let s = |k: &str| l[k].as_str().unwrap_or("").to_string();
         out.push_str(
             &[
@@ -1738,6 +1743,11 @@ async fn admin_log_csv(State(app): State<AppState>, h: HeaderMap) -> Res<impl In
             .join(","),
         );
         out.push('\n');
+    }
+    if cut {
+        out.push_str(&format!(
+            ",,,,cut,\"Only the newest {LOG_CSV_MAX} lines are in this file.\"\n"
+        ));
     }
     Ok((
         [
