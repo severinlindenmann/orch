@@ -18,8 +18,10 @@ Scripts: `testflight.sh` (archive + upload + wait + group + notes), `testflight_
    - It checks out `<git-sha>` in a separate detached worktree (`TF_WORKTREE`, default `<repo>/../.worktrees/tf`), picks the
      next build number, archives the `OrchMobile` scheme and exports with `destination: upload` (this uploads to ASC).
    - Set `TF_HEAVY` to a wrapper (for example a job limiter) if the machine needs one.
-3. `testflight_asc.py` then polls ASC (up to ~40 min) until the build is `VALID`, adds it to the beta group `Owner` and sets
-   "What to test". It exits non-zero if the build turns `FAILED`/`INVALID` or is not `VALID` in time.
+3. `testflight_asc.py` then waits (one deadline, `ASC_WAIT_SECONDS`, default 30 min) until the build is `VALID` and its
+   beta detail is past `PROCESSING`, adds it to the beta group `Owner` (a 404/409 right after `VALID` means Apple is not
+   done yet and is retried, ORCH-3624) and sets "What to test". It exits non-zero with the next step if the build turns
+   `FAILED`/`INVALID`/`MISSING_EXPORT_COMPLIANCE` or is not ready in time.
 4. The build appears in TestFlight for the group; testers get it after Apple's automatic processing.
 
 Logs of the archive and export are in the work dir printed at the start (`archive.log`, `export.log`).
