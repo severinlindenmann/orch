@@ -44,3 +44,59 @@ def test_keeps_only_the_shown_fields_and_drops_bad_rows(monkeypatch, tmp_path):
 def test_unavailable_when_orch_cannot_list(monkeypatch, tmp_path):
     monkeypatch.setattr(sessionlist, "run_orch", lambda *a, **k: None)
     assert sessionlist.listing(tmp_path, "orch", "t_abcdef") == {"available": False, "sessions": []}
+
+
+def _ticket(tmp_path, tid="t_abcdef", body="{}"):
+    p = tmp_path / ".orch" / "tickets" / f"{tid}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(body)
+    return p
+
+
+def _counting(monkeypatch, answer):
+    calls = []
+
+    def fake(orch_bin, args, root, timeout=5.0):
+        calls.append(args)
+        return answer
+
+    monkeypatch.setattr(sessionlist, "run_orch", fake)
+    sessionlist.forget()
+    return calls
+
+
+def test_ORCH_3673_a_second_ask_within_15_s_is_answered_from_the_kept_list(monkeypatch, tmp_path):
+    _ticket(tmp_path)
+    calls = _counting(monkeypatch, {"sessions": [GOOD]})
+    first = sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    again = sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    assert again == first and len(calls) == 1
+    sessionlist.listing(tmp_path, "orch", "t_other1")  # another ticket is its own read
+    assert len(calls) == 2
+
+
+def test_ORCH_3673_a_changed_ticket_file_old_answer_or_a_click_reads_again(monkeypatch, tmp_path):
+    p = _ticket(tmp_path)
+    calls = _counting(monkeypatch, {"sessions": [GOOD]})
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    p.write_text('{"sessions": [1]}')  # a start recorded a session: other size
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    assert len(calls) == 2
+    sessionlist.forget()  # a click
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    assert len(calls) == 3
+    t = [1000.0]
+    monkeypatch.setattr(sessionlist, "_now", lambda: t[0])
+    sessionlist.forget()
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    t[0] += sessionlist.KEEP_SECONDS + 1
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    assert len(calls) == 5
+
+
+def test_ORCH_3673_a_list_that_could_not_be_read_is_not_kept(monkeypatch, tmp_path):
+    _ticket(tmp_path)
+    calls = _counting(monkeypatch, None)
+    assert sessionlist.listing(tmp_path, "orch", "t_abcdef")["available"] is False
+    sessionlist.listing(tmp_path, "orch", "t_abcdef")
+    assert len(calls) == 2

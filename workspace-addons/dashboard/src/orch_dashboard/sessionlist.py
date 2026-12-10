@@ -7,21 +7,67 @@ Reopening one is the `session.reopen` action (actions.py: `orch run start <ticke
 
 from __future__ import annotations
 
+import os
 import re
+import threading
+import time
 from pathlib import Path
 
 from .data import run_orch
 
 SID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 MAX_ROWS = 20
+# ORCH-3673: every Start button on the Tickets list asks for its ticket's sessions (about 40 per open), and each ask
+# is a `run history` through the three read workers, so a second open within seconds waited 0.5 s behind them (and
+# so did every other read). An answer is kept as long as the page itself keeps it (pages/start.js: 15 s) and only
+# while the ticket file is unchanged: a start, a stop or a new session writes the ticket and is read again at once.
+KEEP_SECONDS = 15.0
+MAX_KEPT = 500
+_KEPT: dict[tuple[str, str], tuple[float, tuple | None, dict]] = {}
+_LOCK = threading.Lock()
 
 
 def _s(v, n: int) -> str:
     return " ".join(v.split())[:n] if isinstance(v, str) else ""
 
 
+def _mark(root: Path, tid: str) -> tuple | None:
+    """The ticket file's change stamp (the sessions orch lists are recorded in it), None when it is not there."""
+    try:
+        st = os.stat(Path(root) / ".orch" / "tickets" / f"{tid}.json")
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def forget() -> None:
+    """A click may start, stop or reopen a session: the next ask reads again."""
+    with _LOCK:
+        _KEPT.clear()
+
+
 def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
-    """{"available": bool, "sessions": [{id, label, last_used, title, turns, current, reopenable}]}, newest first."""
+    """{"available": bool, "sessions": [{id, label, last_used, title, turns, current, reopenable}]}, newest first.
+    Kept KEEP_SECONDS while the ticket file is unchanged; an answer that could not be read is never kept."""
+    key, mark = (str(root), tid), _mark(root, tid)
+    with _LOCK:
+        hit = _KEPT.get(key)
+        if hit and hit[1] == mark and _now() - hit[0] < KEEP_SECONDS:
+            return hit[2]
+    out = _listing(root, orch_bin, tid)
+    if out["available"]:
+        with _LOCK:
+            if len(_KEPT) >= MAX_KEPT:
+                _KEPT.clear()
+            _KEPT[key] = (_now(), mark, out)
+    return out
+
+
+def _listing(root: Path, orch_bin: str | None, tid: str) -> dict:
     d = run_orch(orch_bin, ["run", "history", tid, "--json"], root, timeout=15.0)
     rows = d.get("sessions") if isinstance(d, dict) else None
     if not isinstance(rows, list):

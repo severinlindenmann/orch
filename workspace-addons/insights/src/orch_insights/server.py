@@ -87,6 +87,10 @@ WARM = (
 _KEPT: dict[tuple, tuple[float, object]] = {}
 _RENEWING: dict[tuple, dict] = {}
 _KEPT_LOCK = threading.Lock()
+# ORCH-3673: an open after a quiet half minute found every answer old and renewed all six at once (`tokens` and
+# `insights week` each take a processor for seconds): the next page opened while they ran, 0.4 s slower. Renewing
+# an answer the page already shows waits for this one lane; a first answer a request waits for never does.
+_RENEW_LANE = threading.Semaphore(1)
 _FORGOTTEN = [0]  # how many times a click forgot the kept answers
 
 
@@ -101,16 +105,22 @@ def kept_read(root, orch_bin, argv, wait=None):
         job = _RENEWING.get(key)
         if job is None:
             job = _RENEWING[key] = {"done": threading.Event(), "value": None, "generation": _FORGOTTEN[0]}
-            threading.Thread(target=_renew, args=(key, job, root, orch_bin, list(argv)), daemon=True).start()
+            threading.Thread(
+                target=_renew, args=(key, job, root, orch_bin, list(argv), hit is not None), daemon=True
+            ).start()
     if hit:  # older than KEPT_FRESH: served while the read above renews it
         return hit[1]
     job["done"].wait(KEPT_WAIT if wait is None else wait)
     return job["value"]
 
 
-def _renew(key, job, root, orch_bin, argv):
+def _renew(key, job, root, orch_bin, argv, in_lane=False):
     try:
-        got = read_json(root, orch_bin, argv, KEPT_TIMEOUT)
+        if in_lane:
+            with _RENEW_LANE:
+                got = read_json(root, orch_bin, argv, KEPT_TIMEOUT)
+        else:
+            got = read_json(root, orch_bin, argv, KEPT_TIMEOUT)
         job["value"] = got
         with _KEPT_LOCK:
             # a failed read is never kept, nor one that began before a click forgot the answers
