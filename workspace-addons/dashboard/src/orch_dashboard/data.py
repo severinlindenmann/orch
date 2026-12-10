@@ -2160,6 +2160,24 @@ def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
     )
 
 
+def _patched_counts(root: Path, orch_bin: str | None, held: dict, before: dict, t: dict) -> dict:
+    """ticket_counts after one ticket changed: from the ticket index when the core has one (exact, a new ticket
+    too), else the held totals with the ticket moved from its old status to its new one. A ticket the held state
+    did not show keeps the totals (it may be a finished one, already counted)."""
+    rows = _index_rows(root) if orch_bin == SELF else None
+    if rows is not None:
+        return ticket_counts(rows)
+    old_st, new_st = before.get("status"), t.get("status")
+    by = dict(held.get("by_status") or {}) if isinstance(held.get("by_status"), dict) else {}
+    if not before or old_st == new_st or old_st not in by:
+        return held
+    by[old_st] = max(0, by[old_st] - 1)
+    if new_st in STATUS_ORDER:
+        by[new_st] = by.get(new_st, 0) + 1
+    by = {k: v for k, v in by.items() if v}
+    return {**held, "total": sum(by.values()), "by_status": by}
+
+
 def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dict | None:
     """A click's answer (ORCH-102): the last full state with the clicked ticket read again, its run and the
     review cards fresh; everything else stays as it was until the background build replaces it. Before, every
@@ -2248,6 +2266,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         logins=state.get("logins"),
         services=state.get("services"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
+    if isinstance(state.get("ticket_counts"), dict):  # the per-status totals too (ORCH-3709)
+        out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out

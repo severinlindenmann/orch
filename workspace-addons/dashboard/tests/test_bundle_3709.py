@@ -113,3 +113,101 @@ def test_9_nan_and_infinity_never_reach_the_page(bad):
     out = check_view(_view(type="stat", label="Open", value=bad))
     text = json.dumps(out, allow_nan=False)  # raises if a NaN or Infinity got through
     assert "NaN" not in text and "Infinity" not in text
+
+
+def test_13_the_screens_seen_stay_few_and_are_kept_as_a_hash(monkeypatch):
+    from orch_dashboard import termsession
+
+    monkeypatch.setattr(termsession, "_SEEN", {})
+    monkeypatch.setattr(termsession, "_SEEN_MAX", 5)
+    for i in range(20):
+        termsession.waiting_input(("sock", f"s{i}"), "x" * 10_000 + str(i), now=float(i))
+    assert len(termsession._SEEN) == 5 and ("sock", "s19") in termsession._SEEN
+    assert all(len(v[0]) == 32 for v in termsession._SEEN.values())  # never the whole screen text
+    key = ("sock", "q")
+    screen = "Do you want to proceed? (y/n)"
+    termsession.waiting_input(key, screen, now=0.0)
+    assert (
+        termsession.waiting_input(key, screen, now=termsession.QUIET + 1) is True
+    )  # the quiet rule still works
+
+
+def test_14_other_workspaces_are_asked_side_by_side_and_capped(monkeypatch, tmp_path):
+    import threading
+    import time
+
+    from orch_dashboard import look
+
+    others = []
+    for i in range(look.MAX_WORKSPACES + 10):
+        d = tmp_path / f"w{i}"
+        (d / ".orch").mkdir(parents=True)
+        others.append(
+            {
+                "workspace": str(d),
+                "name": f"W{i}",
+                "addons": [{"addon": "dashboard", "url": "http://127.0.0.1:9/"}],
+            }
+        )
+    asked, busy, most = [], [0], [0]
+    mem = threading.Lock()
+
+    def run_orch(orch_bin, args, root, timeout=5.0):
+        if args[:1] == ["status"]:
+            return others
+        with mem:
+            asked.append(root)
+            busy[0] += 1
+            most[0] = max(most[0], busy[0])
+        time.sleep(0.02)
+        with mem:
+            busy[0] -= 1
+        return [1, 2]
+
+    monkeypatch.setattr(data, "run_orch", run_orch)
+    out = look._workspaces(tmp_path, "orch")
+    assert len(out) == look.MAX_WORKSPACES and len(asked) == look.MAX_WORKSPACES
+    assert [w["name"] for w in out] == [f"W{i}" for i in range(look.MAX_WORKSPACES)]  # the order is kept
+    assert all(w["needs"] == 2 for w in out)
+    assert 1 < most[0] <= look.NEEDS_WORKERS
+
+
+def test_17_a_reader_holding_the_file_on_windows_is_waited_out(monkeypatch, tmp_path):
+    import os
+
+    from orch import procs
+
+    from orch_dashboard import runfiles, sessionprefs
+
+    real, fails = os.replace, [2]
+
+    def busy_replace(src, dst):
+        if fails[0]:
+            fails[0] -= 1
+            raise PermissionError(13, "in use")
+        return real(src, dst)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(os, "replace", busy_replace)
+    (tmp_path / ".orch").mkdir()
+    assert sessionprefs.set_pin(tmp_path, "t_abcdef", True)["pins"] == {"t_abcdef": True}
+    fails[0] = 2
+    runfiles.write_json(tmp_path / "x.json", {"a": 1})
+    assert json.loads((tmp_path / "x.json").read_text()) == {"a": 1}
+
+
+def test_18_a_click_moves_the_ticket_in_the_per_status_totals(ws):
+    from .conftest import _ticket
+
+    tid = "t_count0001"
+    before = _ticket(tid, "Counts", "open", checklist=[], ext={}, questions=[])
+    (ws / ".orch" / "tickets" / f"{tid}.json").write_text(json.dumps({**before, "status": "active"}))
+    state = {
+        "tickets": [before],
+        "needs": [],
+        "runs": {},
+        "ticket_counts": {"total": 3, "by_status": {"open": 2, "done": 1}},
+    }
+    out = data.patch_ticket(ws, None, state, tid)
+    assert out["ticket_counts"] == {"total": 3, "by_status": {"open": 1, "done": 1, "active": 1}}
+    assert state["ticket_counts"]["by_status"]["open"] == 2  # the held state itself is not changed

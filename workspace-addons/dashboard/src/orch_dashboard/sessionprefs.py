@@ -69,7 +69,17 @@ def _write(root: Path, d: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    _replace(tmp, p)
+
+
+def _replace(src: Path, dst: Path) -> None:
+    """os.replace that waits out a reader holding the file open on Windows (every /api/sessions poll reads it):
+    the core's one such replace (ORCH-3709)."""
+    try:
+        from orch.procs import replace
+    except ImportError:  # a stand-alone dashboard without orch next to it
+        replace = os.replace
+    replace(src, dst)
 
 
 def _keep(m: dict, sid: str, value) -> dict:
