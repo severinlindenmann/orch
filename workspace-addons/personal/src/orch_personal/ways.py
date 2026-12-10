@@ -41,6 +41,8 @@ from .store import Refused
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 MAX_OUT = 65536
 MAX_IN = 16384
+ERR_KEEP = 4096  # stderr kept from a self-check: only its first line is used
+REASON_MAX = 200
 TIMEOUT = 60
 CHECK_EVERY = 24 * 3600
 NEEDS_PERMISSION = 3  # self-check exit code: the source asks the person to allow access (Calendar, a sign-in)
@@ -69,6 +71,28 @@ def folder(root: Path) -> Path:
 def _clean(text: str, limit: int) -> str:
     text = "".join(c if c.isprintable() else " " for c in str(text))
     return " ".join(text.split())[:limit]
+
+
+def _reason(root: Path, err: bytes, out: bytes) -> str:
+    """The first line the program printed (first non-empty stderr line, else stdout) with secrets hidden, capped.
+    Hidden with the core's redactor; when the scanner still finds something, the line is left out (R5.2)."""
+    for raw in (err, out):
+        first = next((x for x in raw.decode("utf-8", "replace").splitlines() if x.strip()), "")
+        if first:
+            break
+    else:
+        return ""
+    first = _clean(first, 1000)
+    if _secret(root, first):
+        try:
+            from orch import phone_view
+
+            first = phone_view.redact(first)
+        except ImportError:
+            return ""
+        if _secret(root, first.replace("[hidden]", "")):
+            return ""
+    return first[:REASON_MAX]
 
 
 def _argv_ok(v) -> bool:
@@ -222,6 +246,7 @@ def status(root: Path) -> list[dict]:
                 else s.get("problem")
                 if on and state in ("permission", "stopped")
                 else None,
+                "reason": s.get("reason") if on and state == "stopped" and not changed else None,
                 "changed": changed,
                 "actions": sorted(w["actions"]),
                 "fix_ticket": s.get("fix_ticket") if on and state == "stopped" else None,
@@ -323,9 +348,12 @@ def _kill_tree(p: subprocess.Popen) -> None:
         os.killpg(p.pid, signal.SIGKILL)
 
 
-def run_command(argv: list[str], where: Path, stdin: dict, timeout: float | None = None) -> tuple[int, bytes]:
+def run_command(
+    argv: list[str], where: Path, stdin: dict, timeout: float | None = None, err: bytearray | None = None
+) -> tuple[int, bytes]:
     """Run one listed command (no shell), values as JSON on stdin. Returns (exit code, stdout up to MAX_OUT + 1
-    bytes). Over time or over size the whole process group is stopped (exit code -1 / -2)."""
+    bytes). Over time or over size the whole process group is stopped (exit code -1 / -2). `err`, when given,
+    collects the first ERR_KEEP bytes of stderr (the self-check's reason)."""
     timeout = TIMEOUT if timeout is None else timeout
     p = subprocess.Popen(
         _resolve(argv, where),
@@ -348,8 +376,9 @@ def run_command(argv: list[str], where: Path, stdin: dict, timeout: float | None
                 return
 
     def drain_err():
-        while p.stderr.read1(8192):
-            pass
+        while chunk := p.stderr.read1(8192):
+            if err is not None and len(err) < ERR_KEEP:
+                err.extend(chunk[: ERR_KEEP - len(err)])
 
     def feed():  # own thread: a command that never reads its input cannot hold up the time limit
         with contextlib.suppress(BrokenPipeError, OSError, ValueError):
@@ -368,6 +397,7 @@ def run_command(argv: list[str], where: Path, stdin: dict, timeout: float | None
     threads[0].join(2)
     _kill_tree(p)  # children left behind by the command (on Windows only the tree still attached to it)
     threads[0].join(2)  # with them gone the pipe closes: read what was still on its way
+    threads[1].join(2)  # and the rest of stderr
     return (-2 if over.is_set() else code), bytes(buf)
 
 
@@ -433,9 +463,16 @@ def ask(root: Path, slug: str, action: str, values: dict | None = None, secrets:
                 slug, {}
             )  # a stopped way in keeps its first reason (the self-check's line)
             keep = before.get("status") == "stopped" and before.get("problem")
-            _update(root, slug, status="stopped", problem=keep or str(e), checked=store.now())
+            _update(
+                root,
+                slug,
+                status="stopped",
+                problem=keep or str(e),
+                reason=before.get("reason") if keep else None,
+                checked=store.now(),
+            )
         raise
-    _update(root, slug, status="works", problem=None, last_worked=store.now())
+    _update(root, slug, status="works", problem=None, reason=None, last_worked=store.now())
     return {"way": slug, "name": w["name"], "action": action, "text": text}
 
 
@@ -447,17 +484,18 @@ def check(root: Path, slug: str) -> dict:
         return next(r for r in status(root) if r["way"] == slug)
     fields: dict = {"checked": store.now()}
     if not w["selfcheck"]:
-        fields.update(status="works", problem=None, last_worked=fields["checked"])
+        fields.update(status="works", problem=None, reason=None, last_worked=fields["checked"])
     else:
+        err = bytearray()
         try:
-            code, raw = run_command(w["selfcheck"], w["dir"], {"action": "selfcheck", "values": {}})
+            code, raw = run_command(w["selfcheck"], w["dir"], {"action": "selfcheck", "values": {}}, err=err)
         except (Refused, OSError) as e:
             code, raw = 127, str(e).encode()
         if code == 0:
-            fields.update(status="works", problem=None, last_worked=fields["checked"])
+            fields.update(status="works", problem=None, reason=None, last_worked=fields["checked"])
         else:
-            first = next((x for x in raw.decode("utf-8", "replace").splitlines() if x.strip()), "")
-            first = "" if not first or _secret(root, first) else _clean(first, 200)
+            first = _reason(root, bytes(err), raw)
+            fields["reason"] = first or None
             if code == NEEDS_PERMISSION:
                 fields.update(status="permission", problem=first or "It asks you to allow access once.")
             else:

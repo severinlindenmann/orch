@@ -790,12 +790,13 @@
     const box = el('section', 'banner ' + (s.status === 'stopped' ? 'error' : 'attn'));
     const title = s.status === 'stopped' ? 'The way in to ' + s.name + ' stopped working'
       : s.changed ? s.name + ' changed since you turned it on' : s.name + ' needs your permission';
-    const what = s.status === 'stopped'
-      ? (s.problem || 'Its self-check failed.') + ' What arrived before stays here; helpers cannot read new ' + INBOX[part].nouns + ' or draft until it works again.'
+    const stopped = s.status === 'stopped';
+    const what = stopped
+      ? (s.reason ? 'Its self-check failed with:' : (s.problem || 'Its self-check failed.') + ' What arrived before stays here; helpers cannot read new ' + INBOX[part].nouns + ' or draft until it works again.')
       : (s.problem || 'Allow access once on this computer, then try again.');
     const acts = el('div', 'row', button(s.changed ? 'Turn on again' : 'Try again', 'btn primary', () => wayAct(s.changed ? 'way_on' : 'way_check', s.way, s.name)));
     if (s.fix_ticket) acts.append(el('span', 'meta', 'A ticket to fix it: '), el('span', 'chip', keys[s.fix_ticket] || s.fix_ticket));
-    box.append(el('div', 'grow stack-sm', el('strong', null, title), el('p', null, what), acts));
+    box.append(el('div', 'grow stack-sm', el('strong', null, title), el('p', null, what), stopped && s.reason ? el('pre', 'code-block', s.reason) : null, acts));
     return box;
   }
   function inboxRow(part, r, cur, ready) {

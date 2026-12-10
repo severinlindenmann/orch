@@ -286,7 +286,9 @@ def _way_line(w: dict) -> str:
     line = f"{w['name']} ({w['way']}): {w['words']}"
     if w.get("last_worked"):
         line += f" · last worked {_when(w['last_worked'])}"
-    if w.get("problem"):
+    if w.get("reason"):
+        line += f"\n  Its self-check failed with: {w['reason']}"
+    elif w.get("problem"):
         line += f"\n  {w['problem']}"
     if w["on"] and w["actions"]:
         line += f"\n  Actions: {', '.join(w['actions'])}"
