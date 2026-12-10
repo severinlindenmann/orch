@@ -43,6 +43,14 @@ the older run), pushes to develop (one group per commit, never cancelled), and m
 main (a group of their own). `brand/tests/test_ci_one_run_per_branch.py` works the two `concurrency` lines out for
 every kind of run.
 
+**No copy branches for a full run (ORCH-3639).** The 24 waiting jobs of 9 Dec ~19:45-20:10 UTC were not a queue
+restart: the two queue groups opened 2 minutes apart (`develop-1796845476`, `develop-1796845697`) were the next group
+built on top of the running one (ORCH-432, setting `overlap`), and both merged. The jobs on top came from hand-started
+full runs on copies of a pull request branch (`copilot/monitor-page-fullci`, `-fullci2`, `orch-queue/develop-<job>-fullsuite`):
+a copy has a branch name of its own, so it escapes the one-run-per-branch group above and runs next to the pull
+request run of the same commit. Start the full run on the pull request's own branch
+(`gh workflow run ci.yml --ref <branch>`); it waits for the light run there and needs no copy.
+
 **Quick set on a ready pull request (ORCH-1118 q6, owner 24 Nov).** Next to light and banned-words a pull request into
 develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenarios) when it touches `workspace/`,
 `workspace-addons/`, `e2e/` or `install.sh`, and the Windows + macOS CLI smoke when it touches `workspace/`,
