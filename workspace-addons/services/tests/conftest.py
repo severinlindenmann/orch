@@ -81,6 +81,7 @@ class FakeDriver:
         self.exit_codes: dict[str, int] = {}  # sid -> exit code of the last run (launchd `last exit code`)
         self.start_polls = 0  # a slow start: status says "starting" this many times, then running
         self.start_dies = False  # a job that never comes up and is not launching either
+        self.not_loaded: set[str] = set()  # sids the service tool does not have loaded (launchd print fails)
 
     def check(self):
         from orch_services.drivers import Unavailable
@@ -100,15 +101,18 @@ class FakeDriver:
 
     def start(self, spec):
         self.calls.append(("start", spec.sid))
+        self.not_loaded.discard(spec.sid)
         self.entries[spec.sid]["running"] = not self.start_dies
         self.entries[spec.sid]["polls"] = self.start_polls
 
     def stop(self, spec):
         self.calls.append(("stop", spec.sid))
         self.entries[spec.sid]["running"] = False
+        self.not_loaded.add(spec.sid)  # like launchd bootout: off the computer's list until the next start
 
     def restart(self, spec):
         self.calls.append(("restart", spec.sid))
+        self.not_loaded.discard(spec.sid)
         self.entries[spec.sid]["running"] = True
 
     def set_auto(self, spec):
@@ -118,6 +122,8 @@ class FakeDriver:
     def status(self, spec):
         from orch_services.drivers import Status
 
+        if spec.sid in self.not_loaded:
+            return Status(running=False, loaded=False)
         e = self.entries.get(spec.sid)
         if e and e.get("polls"):
             e["polls"] -= 1
