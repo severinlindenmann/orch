@@ -19,12 +19,16 @@ async fn a_panic_under_the_database_lock_does_not_stop_the_relay() {
     let r = std::thread::spawn(move || {
         let c = app.db.lock().unwrap();
         // a manual savepoint left open by the panic is undone on recovery
-        c.execute_batch("SAVEPOINT half; DELETE FROM workspaces").unwrap();
+        c.execute_batch("SAVEPOINT half; DELETE FROM workspaces")
+            .unwrap();
         panic!("a bug under the lock");
     })
     .join();
     assert!(r.is_err());
-    assert!(t.app.db.lock().unwrap().is_autocommit(), "no write left open");
+    assert!(
+        t.app.db.lock().unwrap().is_autocommit(),
+        "no write left open"
+    );
     let a = t.add_ws("A").await;
     let (s, _) = t.call(&a, "GET", "/v1/whoami", None).await;
     assert_eq!(s, 200);

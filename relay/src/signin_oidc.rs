@@ -247,13 +247,30 @@ pub async fn complete(
     let tok = resp
         .id_token()
         .ok_or_else(|| "the provider sent no id token".to_string())?;
-    let claims = tok
-        .claims(&cl.id_token_verifier(), &Nonce::new(pending.nonce.clone()))
-        .map_err(|e| format!("id token: {e}"))?;
-    Ok((
-        claims.issuer().as_str().to_string(),
-        claims.subject().as_str().to_string(),
-    ))
+    let nonce = Nonce::new(pending.nonce.clone());
+    let who = |c: &openidconnect::core::CoreIdTokenClaims| {
+        (
+            c.issuer().as_str().to_string(),
+            c.subject().as_str().to_string(),
+        )
+    };
+    let first = {
+        let v = cl.id_token_verifier();
+        match tok.claims(&v, &nonce) {
+            Ok(c) => return Ok(who(c)),
+            Err(e) => e.to_string(),
+        }
+    };
+    // ORCH-3731: the provider may have rotated its keys since the cached metadata: drop the cache and check the
+    // same token once more against freshly fetched keys
+    app.signin.oidc.meta.lock().unwrap().remove(&p.issuer);
+    let fresh = client(app, p, metadata(app, p).await?)?;
+    let v = fresh.id_token_verifier();
+    let out = tok
+        .claims(&v, &nonce)
+        .map(who)
+        .map_err(|_| format!("id token: {first}"));
+    out
 }
 
 /// The person an outside account is linked to.

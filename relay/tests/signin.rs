@@ -1158,6 +1158,8 @@ mod idp {
         pub sub: String,
         pub wrong_nonce: bool,
         pub aud: Option<String>,
+        /// the id of the key in the key list and on each token (a changed id = the provider rotated its keys)
+        pub kid: String,
     }
 
     pub struct Idp {
@@ -1189,6 +1191,7 @@ mod idp {
                 sub: "user-123".into(),
                 wrong_nonce: false,
                 aud: None,
+                kid: "k1".into(),
             }),
         });
         let app = Router::new()
@@ -1212,7 +1215,7 @@ mod idp {
 
     async fn jwks(State(i): State<Arc<Idp>>) -> Json<Value> {
         Json(
-            json!({"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "k1", "n": i.n, "e": i.e}]}),
+            json!({"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": i.mode.lock().unwrap().kid, "n": i.n, "e": i.e}]}),
         )
     }
 
@@ -1256,7 +1259,7 @@ mod idp {
         let claims = json!({"iss": i.issuer, "sub": m.sub, "aud": m.aud.clone().unwrap_or("relay-client".into()),
             "exp": now + 300, "iat": now, "nonce": if m.wrong_nonce { "not-the-nonce".to_string() } else { nonce }});
         let mut h = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
-        h.kid = Some("k1".into());
+        h.kid = Some(m.kid.clone());
         let jwt = jsonwebtoken::encode(
             &h,
             &claims,
@@ -1465,6 +1468,7 @@ async fn outside_account_refusals() {
                 sub: sub.into(),
                 wrong_nonce,
                 aud: aud.map(str::to_string),
+                kid: "k1".into(),
             };
             let f = start_flow(t, w).await;
             let r = page_get(t, &format!("/signin/{}/with/test", f.flow), None).await;
@@ -1799,4 +1803,31 @@ async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
         assert!(kept.is_none());
         assert_eq!(again.status(), 200);
     }
+}
+
+/// ORCH-3731: when the provider rotates its keys, the next sign-in fetches them again instead of failing for up to
+/// an hour on the cached ones; trouble at the provider is not counted against the person's address.
+#[tokio::test]
+async fn outside_sign_in_works_after_the_provider_rotates_its_keys() {
+    let t = start().await;
+    let idp = idp::start().await;
+    providers_file(&t, &idp.issuer, true);
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let to_idp = link_url(&t, &anna.link_cookie).await;
+    assert_eq!(
+        via_provider_url(&t, &to_idp, &anna.link_cookie)
+            .await
+            .status(),
+        200
+    );
+    let sign_in = || async {
+        let f = start_flow(&t, &w).await;
+        let r = page_get(&t, &format!("/signin/{}/with/test", f.flow), None).await;
+        let ck = set_cookie(&r).unwrap();
+        via_provider(&t, &r, &ck).await.status()
+    };
+    assert_eq!(sign_in().await, 303, "keys k1 cached");
+    idp.mode.lock().unwrap().kid = "k2".into();
+    assert_eq!(sign_in().await, 303, "the rotated key k2 is fetched again");
 }
