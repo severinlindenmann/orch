@@ -303,7 +303,7 @@ def test_start_sets_the_flow_cookie_and_answers_the_relay_page(live):
     assert "Max-Age=600" in raw
     flow = relay.flows[url.rsplit("/", 1)[1]]
     assert flow["return_to"] == f"https://{HOST}/signin/relay/back"
-    assert raw.split(";")[0].endswith("." + _check(b.verifier))  # the page's check rides with the flow
+    assert _check(b.verifier) not in raw  # the page's check stays on the server, never in a cookie
 
 
 def test_start_needs_https_off_this_computer(live):
@@ -488,3 +488,18 @@ def test_removed_on_the_relay_signs_out_on_next_check(live):
     relay.people["rp_anna1"] = None
     r, out = b.req("GET", "/session/me", origin=False)
     assert r.status == 401 or json.loads(out)["login"] is None
+
+
+def test_a_flow_without_its_kept_check_does_not_sign_in(live):
+    """The page's check stays on the server with the flow (a cookie another port could set is never trusted for
+    it); a dashboard that restarted during the sign-in lost it, and the person starts again."""
+    from orch_dashboard import relaylogin
+
+    root, port, relay = live
+    _on(root)
+    b = Browser(port)
+    code, state = relay.sign_in(_start(b))
+    relaylogin._checks.clear()
+    r, out = b.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    assert r.status == 403 and b"has ended" in out
+    assert "orch_relay_code" not in b.jar and not any(k.startswith("orch_dash") for k in b.jar)
