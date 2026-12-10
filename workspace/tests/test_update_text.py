@@ -865,3 +865,24 @@ def test_orch_start_stops_an_addon_of_its_workspace_in_the_band_so_it_comes_back
     monkeypatch.setattr(addons, "_called_by_a_service", lambda: True)  # the dashboard answering a click
     services._stop_low(rigi, None)
     assert stopped == []
+
+
+def test_an_add_on_added_without_its_version_gets_no_0_0_0_line(proj, run, source, monkeypatch, uv_calls):  # noqa: F811
+    # ORCH-3653: `orch addon add <name> --yes` from GitHub lists the add-on as 0.0.0 until its first update;
+    # that update must not print "Updating dashboard 0.0.0 → 0.3.2", a version it never had.
+    _write_registry([{"name": "dashboard", "source": "built-in", "version": addons.UNKNOWN_VERSION}])
+
+    def install(args):
+        uv_calls.append(args)
+        source.update(source["next"])
+
+    monkeypatch.setattr(addons, "run_uv", install)
+    code, out, err = run("update")
+    out = _strip(out)
+    assert code == 0, err
+    assert "0.0.0" not in out
+    assert out.splitlines() == [
+        "Updating orch 0.9.3 → 0.9.4 (main aaaaaaaa → bbbbbbbb)",
+        "Updated add-ons: dashboard 0.3.2",
+    ]
+    assert addons.registry()[0]["version"] == "0.3.2"  # the real version from now on

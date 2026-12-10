@@ -21,6 +21,10 @@ from orch import addons
 
 CARD = "update-check.json"
 TIMEOUT = 60
+TIMED_OUT = 124  # run_orch's code when a probe gave no answer within TIMEOUT
+# A probe that fails right after the update gets one more try after this pause: the services were just
+# restarted and the new files read for the first time, so a slow (loaded) computer can miss once (ORCH-3653).
+RETRY_PAUSE = 3
 KEEP_DAYS = 14
 
 # A probe runner: (argv after `orch`, root) -> (exit code, stdout). Tests replace it.
@@ -42,9 +46,29 @@ def run_orch(argv: list[str], root: Path) -> tuple[int, str]:
             timeout=TIMEOUT,
             env={**os.environ, "NO_COLOR": "1"},
         )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return 124, str(e)
+    except subprocess.TimeoutExpired as e:
+        return TIMED_OUT, str(e)
+    except OSError as e:
+        return 126, str(e)
     return p.returncode, p.stdout
+
+
+def _twice(run: Runner, argv: list[str], root: Path, ok: Callable[[int, str], bool]) -> tuple[bool, int]:
+    """Run one probe; when it fails, once more after RETRY_PAUSE. (passed, exit code of the last try)."""
+    rc, out = run(argv, root)
+    if ok(rc, out):
+        return True, rc
+    time.sleep(RETRY_PAUSE)
+    rc, out = run(argv, root)
+    return ok(rc, out), rc
+
+
+def _slow(why: str, rc: int) -> str:
+    """The failure words, plus what happened when the probe gave no answer at all: on a busy computer that is
+    no broken add-on, so the person knows to try again before going back."""
+    if rc != TIMED_OUT:
+        return why
+    return f"{why} (no answer within {TIMEOUT} s; the computer may be busy: run orch update again later)"
 
 
 def _json(out: str):
@@ -145,9 +169,10 @@ def _declared(root: Path, run: Runner, name: str, entry: dict) -> str | None:
     """One [[selfcheck]] entry of an add-on's manifest: `orch <name> <args>` must end well (and give JSON
     when it asks for --json)."""
     args = [str(x) for x in entry.get("args") or []]
-    rc, out = run([name, *args], root)
-    ok = rc == 0 and ("--json" not in args or _json(out) is not None)
-    return None if ok else str(entry.get("fails") or f"{entry.get('label') or name} does not work")
+    ok, rc = _twice(
+        run, [name, *args], root, lambda rc, out: rc == 0 and ("--json" not in args or _json(out) is not None)
+    )
+    return None if ok else _slow(str(entry.get("fails") or f"{entry.get('label') or name} does not work"), rc)
 
 
 def _page(root: Path, run: Runner, a: dict, base: str | None = None, answers=_answers) -> str | None:
@@ -156,16 +181,17 @@ def _page(root: Path, run: Runner, a: dict, base: str | None = None, answers=_an
     when opened), its command must load. A dashboard tab without a page server: the view it pulls."""
     name = a["name"]
     page = a.get("page")
+    rc = 0
     if page and base:
         path = page.get("path") if isinstance(page, dict) and isinstance(page.get("path"), str) else "/"
         ok = answers(base + "/" + path.lstrip("/"), page=True)
     elif isinstance(a.get("dashboard"), dict) and not page:
-        rc, out = run([name, "view", "--json"], root)
-        ok = rc == 0 and isinstance(_json(out), dict)
+        ok, rc = _twice(
+            run, [name, "view", "--json"], root, lambda rc, out: rc == 0 and isinstance(_json(out), dict)
+        )
     else:
-        rc, _ = run([name, "--help"], root)
-        ok = rc == 0
-    return None if ok else f"the {name} page does not answer"
+        ok, rc = _twice(run, [name, "--help"], root, lambda rc, _out: rc == 0)
+    return None if ok else _slow(f"the {name} page does not answer", rc)
 
 
 def run_checks(
