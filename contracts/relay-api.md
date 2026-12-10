@@ -653,10 +653,13 @@ workspace message with `load` → `422 invalid`. Never a bubble, never pushed. T
 (one per ticket and phone, oldest first; one older than 2 minutes is dropped), only for a ticket it already listed on that
 phone or that the phones follow, with the ticket's full `ticket_view` as a quiet `note`
 to that phone, which with §12 is the ticket's newest snapshot for all of the person's devices (Newest ticket snapshot
-only). The full page lists every file of the ticket: the ones it may send as attachments (a PNG without its extra chunks,
-a plain JPEG photo, text and html that pass the secret check; uploaded once, cached 30 days), every other one in `away`
-(`{name, size?, at?, why}`; `why` = `kind` PDF/Office/zip, `unreadable` the secret check cannot read it, `secret`, `size`
-over the 20 MB budget, `count` over 50), and `files_total`. The phone shows an `away` row as On the computer only and never
+only). The full page lists every file of the ticket. Only the files meant for the phone can go (proof with role `result`
+or `check`, artifacts the ticket's text names; the rule of every snapshot), as attachments when they pass the secret check
+(a PNG without its extra chunks, a plain JPEG photo without its Exif/XMP, text and html; uploaded once, cached 30 days;
+proof and artifacts together at most 50 files and 20 MB). Every other file is only named in `away` (`{name, size?, at?,
+why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` PDF/Office/zip, `unreadable` the secret
+check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
+`size` over the budget, `count` over 50), with `files_total`. The phone shows an `away` row as On the computer only and never
 downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
 list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.

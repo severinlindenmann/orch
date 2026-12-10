@@ -948,14 +948,31 @@ def _agent(root: Path, ticket: dict, h=None) -> tuple[str | None, bool]:
     return (_who(f"agent:{name}", h)[0] if name else None), running
 
 
-def phone_proof(root: Path, ticket: dict, full: bool = False) -> list[dict]:
-    """Evidence marked for the phone (role result or check), newest last, from every task. full (Load on
-    open, ORCH-3541): every evidence entry, whatever its role."""
+def phone_proof(root: Path, ticket: dict) -> list[dict]:
+    """Evidence marked for the phone (role result or check), newest last, from every task. Other evidence
+    stays on the computer, also for Load on open (ORCH-3541: listed there by name only, why local)."""
     out = []
     for c in ticket.get("checklist") or []:
         for ev in c.get("evidence") or []:
-            if full or ev.get("role") in PHONE_ROLES:
+            if ev.get("role") in PHONE_ROLES:
                 out.append(ev)
+    return out
+
+
+def _local_proof(ticket: dict) -> list[tuple[str, str | None]]:
+    """(name, at) of each proof file not marked for the phone (support or no role): Load on open lists it
+    in `away` (why local) by name only; it is never read or uploaded (ORCH-3541, review ORCH-3625)."""
+    out = []
+    for c in ticket.get("checklist") or []:
+        for ev in c.get("evidence") or []:
+            parts = str(ev.get("ref", "")).split("/")
+            if (
+                ev.get("role") not in PHONE_ROLES
+                and ev.get("type") == "file"
+                and len(parts) == 5
+                and parts[4]
+            ):
+                out.append((parts[4], ev.get("at")))
     return out
 
 
@@ -987,10 +1004,13 @@ def _away_why(data: bytes, name: str, verdict: str) -> str:
 
 def _full_copy(root: Path, data: bytes, name: str) -> tuple[bytes | None, str]:
     """(bytes to send, verdict) for a file of a full view (Load on open): a PNG goes without its extra chunks
-    (_plain_png) and that copy is scanned; a JPEG photo goes when it is plain (_photo_verdict, as proof
-    photos); anything else as it is. No ticket log line: the view lists a refused file in `away` instead."""
+    (_plain_png), a JPEG without its Exif/XMP segments (_plain_jpeg: no location), and that copy is scanned
+    (a JPEG photo goes when it is plain, _photo_verdict); anything else as it is. No ticket log line: the
+    view lists a refused file in `away` instead."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         data = _plain_png(data)
+    elif data.startswith(b"\xff\xd8"):
+        data = _plain_jpeg(data)
     verdict = _scan_verdict(root, data, name, photo_ok=True)
     return (data if verdict == "ok" else None), verdict
 
@@ -1190,6 +1210,24 @@ def _jpeg_walk(data: bytes) -> list[bytes] | None:
                 return None
             return meta if not data[pos + 2 :].strip(b"\x00") else None
     return None
+
+
+def _plain_jpeg(data: bytes) -> bytes:
+    """A copy of a structurally plain JPEG (_jpeg_walk) without its APP1 segments (Exif, XMP: location,
+    device, time), for Load on open (ORCH-3541). Any other file comes back as it is (the scan refuses it)."""
+    if _jpeg_walk(data) is None:
+        return data
+    out, pos = bytearray(data[:2]), 2
+    while pos + 4 <= len(data):
+        m = data[pos + 1]
+        n = int.from_bytes(data[pos + 2 : pos + 4], "big")
+        if m != 0xE1:
+            out += data[pos : pos + 2 + n]
+        pos += 2 + n
+        if m == 0xDA:  # the rest is the picture itself, up to EOI (_jpeg_walk checked it)
+            out += data[pos:]
+            break
+    return bytes(out)
 
 
 def _photo_verdict(data: bytes) -> str:
@@ -1642,20 +1680,30 @@ def attachments(
     away: list[dict] | None = None,
 ) -> list[dict]:
     """Proof files, named artifacts (uploaded), proof links and ticket links, newest first, at most 50.
-    full (Load on open, ORCH-3541): every proof file and every artifact of the ticket, a PNG without its extra
-    chunks; each file that can't go is added to `away` (name, size, why) instead of left out silently."""
+    full (Load on open, ORCH-3541): the same files (proof marked for the phone, artifacts named in the
+    ticket's text), a PNG/JPEG without its metadata, under one budget (50 files, 20 MB); every other file of
+    the ticket is added to `away` (name, size, why) instead of left out silently. A file not meant for the
+    phone (other proof, unnamed artifacts) is never read or uploaded there: why `local` (review ORCH-3625)."""
     tid = ticket["id"]
     at0 = ticket["updated_at"] if _TIME.fullmatch(str(ticket.get("updated_at"))) else tickets.now()
     out: list[dict] = []
     away = away if away is not None else []
-    for ev in phone_proof(root, ticket, full):
+    local = [_away_row(name, None, at, "local") for name, at in _local_proof(ticket)] if full else []
+    sent_bytes = 0  # full: proof and artifacts share one budget (ARTIFACT_BYTES, ATTACHMENTS files)
+    for ev in phone_proof(root, ticket):
         at = ev["at"] if _TIME.fullmatch(str(ev.get("at"))) else at0
         if ev.get("type") == "file":
             f = _proof_file(root, tid, ev)
             if full and f:
+                if sum(1 for a in out if "blob_id" in a) >= ATTACHMENTS:
+                    away.append(_away_row(f[0], len(f[1]), at, "count"))
+                    continue
                 data, verdict = _full_copy(root, f[1], f[0])
                 if data is None:
                     away.append(_away_row(f[0], len(f[1]), at, _away_why(f[1], f[0], verdict)))
+                    continue
+                if sent_bytes + len(data) > ARTIFACT_BYTES:
+                    away.append(_away_row(f[0], len(f[1]), at, "size"))
                     continue
                 f = (f[0], data)
                 ok = True
@@ -1664,6 +1712,7 @@ def attachments(
             b = _upload(root, f[1], state) if (f and ok and upload and state is not None) else None
             if not b:
                 continue
+            sent_bytes += len(f[1]) if full else 0
             kind = "image" if Path(f[0]).suffix.lower() in IMAGE_EXT else "file"
             name = _clip(f[0], 255) or "file"
             out.append(
@@ -1715,12 +1764,16 @@ def attachments(
         out.append(a)
     artifacts = tickets.artifacts_list(root, tid)[:200]
     named = named_artifacts(root, ticket, artifacts)
-    if full:  # every artifact: the named ones first, then the rest in listing order
-        named += [a["name"] for a in artifacts if a["name"] not in named]
     mtimes = {a["name"]: a.get("mtime") for a in artifacts}
     sizes = {a["name"]: a.get("size") for a in artifacts}
+    if full:  # an artifact the ticket's text does not name stays on the computer: by name only
+        local.extend(
+            _away_row(a["name"], sizes.get(a["name"]), mtimes.get(a["name"]), "local")
+            for a in artifacts
+            if a["name"] not in named
+        )
     artifact_entries = []
-    artifact_bytes = 0
+    artifact_bytes = sent_bytes
     evidence_hashes = {a["rev"] for a in out if "blob_id" in a}
     slots = max(0, ATTACHMENTS - len(out))
     for name in named:
@@ -1777,6 +1830,7 @@ def attachments(
         )
     out.extend(artifact_entries[:slots])
     out.sort(key=lambda a: a["at"], reverse=True)
+    away.extend(local)  # after the files meant to go: those rows are kept first when the list is cut
     return pair_previews(out[:ATTACHMENTS])
 
 
@@ -2122,7 +2176,7 @@ def fit(view: dict) -> dict:
 def view_for(root: Path, tid: str, full: bool = False) -> dict | None:
     """The snapshot of a ticket now (uploads proof files on the way). None when the ticket can't be read, or
     when no value hider can be built (stored key values could not be hidden: the text goes without a view).
-    full (Load on open, ORCH-3541): every file of the ticket, the ones that can't go listed in `away`."""
+    full (Load on open, ORCH-3541): the files meant for the phone, every other file listed in `away`."""
     try:
         ticket = tickets.load(root, tid)
     except (Refused, ValueError, KeyError, OSError):

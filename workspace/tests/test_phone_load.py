@@ -1,6 +1,6 @@
 """Load on open (ORCH-3541, B1): the phone gets light rows (titles first); when the person opens a ticket the
-phone sends body.load and the workspace answers with the full page: every file it may send, the rest listed
-as On the computer only (ticket_view.away)."""
+phone sends body.load and the workspace answers with the full page: the files meant for the phone, every
+other file listed as On the computer only (ticket_view.away)."""
 
 import json
 import struct
@@ -77,12 +77,45 @@ def test_open_tickets_reach_the_phone_as_light_rows_first(proj, new_ticket, conn
     assert_valid(tv)
 
 
-def test_load_sends_the_full_page_with_every_file(proj, run, new_ticket, conn):
+def jpeg_with_exif() -> bytes:
+    """A structurally plain JPEG with an APP1 Exif segment holding a location (what a phone camera writes)."""
+
+    def seg(marker: int, body: bytes) -> bytes:
+        return bytes([0xFF, marker]) + (len(body) + 2).to_bytes(2, "big") + body
+
+    return (
+        b"\xff\xd8"
+        + seg(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
+        + seg(0xE1, b"Exif\x00\x00GPSLatitude 47.0502 GPSLongitude 8.3093")
+        + seg(0xDB, b"\x00" + bytes(range(1, 65)))
+        + seg(0xC0, b"\x08\x00\x01\x00\x01\x01\x01\x11\x00")
+        + seg(0xC4, b"\x00" + b"\x01" + b"\x00" * 15 + b"\x00")
+        + seg(0xDA, b"\x01\x01\x00\x00\x3f\x00")
+        + b"\x12\x34\x56"
+        + b"\xff\xd9"
+    )
+
+
+def proof(proj, run, tid, step, name, data: bytes, role: str):
+    run("check", "add", tid, f"Step {step}")
+    (proj / "out").mkdir(exist_ok=True)
+    (proj / "out" / name).write_bytes(data)
+    code, _, err = run(
+        "check", "done", tid, f"c{step}", "--file", f"out/{name}", "--role", role, "--by", "agent:t"
+    )
+    assert code == 0, err
+
+
+def test_load_sends_the_files_meant_for_the_phone_and_lists_the_rest(proj, run, new_ticket, conn):
     tid = new_ticket("Quarterly numbers")
-    artifact(proj, tid, "chart.png", CHART)  # not named anywhere: only a full view carries it
+    artifact(proj, tid, "chart.png", CHART)
     artifact(proj, tid, "shot.png", png_with_text())  # sent as a copy without the text chunk
     artifact(proj, tid, "page.html", b"<html><body>Report</body></html>")
-    artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n1 0 obj\n")  # stays on the computer
+    artifact(proj, tid, "offer.pdf", b"%PDF-1.7\n1 0 obj\n")  # named, but a PDF stays on the computer
+    artifact(proj, tid, "customers.csv", b"name,phone\nAnna Muster,079 000 00 00\n")  # not named: stays
+    run("ticket", "summary", tid, "See chart.png, shot.png, page.html and offer.pdf")
+    proof(proj, run, tid, 1, "totals.txt", b"Q3 total 1200", "result")
+    proof(proj, run, tid, 2, "debug-log.txt", b"internal notes, not for the phone", "support")
     conn.inbox.append(load_msg(tid))
     assert run("relay", "inbox")[0] == 0
     full = [v for v in views_for(conn, tid) if not v.get("light")]
@@ -90,15 +123,52 @@ def test_load_sends_the_full_page_with_every_file(proj, run, new_ticket, conn):
     tv = full[-1]
     assert_valid(tv)
     names = {a["name"] for a in tv["attachments"] if a["kind"] in ("image", "file")}
-    assert {"chart.png", "shot.png", "page.html"} <= names
-    assert tv["away"] == [{"name": "offer.pdf", "size": 17, "at": tv["away"][0]["at"], "why": "kind"}]
-    assert tv["files_total"] == 4
+    assert names == {"chart.png", "shot.png", "page.html", "totals.txt"}
+    assert [(a["name"], a["why"]) for a in tv["away"]] == [
+        ("offer.pdf", "kind"),
+        ("debug-log.txt", "local"),
+        ("customers.csv", "local"),
+    ]
+    assert tv["files_total"] == 7
+    sent = list(conn.blobs.values())
+    assert not [b for b in sent if b"Anna Muster" in b or b"internal notes" in b], "never uploaded"
     shot = next(a for a in tv["attachments"] if a["name"] == "shot.png")
     assert b"tEXt" not in conn.blobs[shot["blob_id"]], "the phone gets the PNG without its extra chunks"
     # never a chat line, never an ack, no ticket made
     assert not [m for m in conn.sent if m.get("reply_to") == M_LOAD]
     assert len(tickets.list_all(proj)) == 1
     assert "load" not in json.dumps(tickets.load(proj, tid).get("history", []))
+
+
+def test_a_photo_goes_without_its_location(proj, run, new_ticket, conn):
+    data = jpeg_with_exif()
+    plain = phone_view._plain_jpeg(data)
+    assert b"GPSLatitude" not in plain and phone_view._jpeg_walk(plain) is not None
+    assert phone_view._plain_jpeg(b"\xff\xd8not a picture") == b"\xff\xd8not a picture"
+    tid = new_ticket("Site visit")
+    artifact(proj, tid, "site.jpg", data)
+    run("ticket", "summary", tid, "Photo in site.jpg")
+    conn.inbox.append(load_msg(tid))
+    assert run("relay", "inbox")[0] == 0
+    tv = [v for v in views_for(conn, tid) if not v.get("light")][-1]
+    (photo,) = [a for a in tv["attachments"] if a.get("name") == "site.jpg"]
+    assert conn.blobs[photo["blob_id"]] == plain
+
+
+def test_proof_and_artifacts_share_one_budget(proj, run, new_ticket, conn, monkeypatch):
+    monkeypatch.setattr(phone_view, "ARTIFACT_BYTES", 120)
+    tid = new_ticket("Big proof")
+    proof(proj, run, tid, 1, "a.txt", b"a" * 80, "result")
+    proof(proj, run, tid, 2, "b.txt", b"b" * 80, "result")
+    artifact(proj, tid, "notes.txt", b"c" * 30)
+    run("ticket", "summary", tid, "Notes in notes.txt")
+    phone_view.sync_open(proj)
+    phone_view.queue_load(proj, tid, PHONE, M_LOAD)
+    assert phone_view.sync_loads(proj) == [tid]
+    tv = [v for v in views_for(conn, tid) if not v.get("light")][-1]
+    names = sorted(a["name"] for a in tv["attachments"] if "blob_id" in a)
+    assert len(names) == 2 and "notes.txt" in names, names  # 80 + 30 fit in 120; the second 80 does not
+    assert [a["why"] for a in tv["away"]] == ["size"]
 
 
 def test_load_of_an_unknown_ticket_or_from_an_unpaired_phone_sends_nothing(proj, run, new_ticket, conn):
