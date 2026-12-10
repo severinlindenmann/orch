@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import re
+import shutil
 import tempfile
 import threading
 import unicodedata
@@ -21,6 +23,11 @@ _LINK = re.compile(r"\[\[([^\]\n]+)\]\]")
 def _fold(text: str) -> str:
     """macOS and iCloud store file names decomposed (u + diaeresis), people type them composed."""
     return unicodedata.normalize("NFC", text).casefold()
+
+
+def version(text: str) -> str:
+    """A short fingerprint of a note's text: what a helper saw when it read the note."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
 class Refused(Exception):
@@ -236,6 +243,8 @@ class Vault:
                     raise Refused(
                         "A note with this name exists already in From helpers. Choose another name."
                     ) from exc
+            if not new:
+                shutil.copymode(path, temporary)  # the temporary file is private (0600): keep the note's own mode
             os.replace(temporary, path)
             reserved = False
         except OSError as exc:
@@ -263,7 +272,7 @@ class Vault:
         self._write(path, text, new=True)
         return self.get(f"{HELPERS_DIR}/{title}")
 
-    def change(self, note_id: str, text: str) -> Note:
+    def change(self, note_id: str, text: str, based_on: str | None = None) -> Note:
         path = self._path(note_id)
         helpers = self.folder / HELPERS_DIR
         if is_link(helpers) or not path.resolve().is_relative_to(helpers.resolve()):
@@ -271,7 +280,17 @@ class Vault:
         self._refresh()
         if note_id not in self._notes:
             raise Refused("This note was not found; choose an existing note from From helpers.")
-        self._write(path, text, new=False)
+        with self._lock:
+            if based_on:
+                try:
+                    current = path.read_bytes().decode("utf-8", errors="replace")
+                except OSError as exc:
+                    raise Refused(
+                        "This note could not be read; check the folder is available and try again."
+                    ) from exc
+                if version(current) != based_on:
+                    raise Refused("The note changed since you read it; read it again and redo your change.")
+            self._write(path, text, new=False)
         return self.get(note_id)
 
     def app_link(self, note_id: str) -> str | None:

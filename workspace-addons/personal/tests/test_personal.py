@@ -345,3 +345,16 @@ def test_today_keeps_the_notes_index_between_page_loads(cli, vault, monkeypatch)
     assert reads == [], "the second page load must not read the notes again"
     (vault / "People" / "Neu.md").write_text("Neue Notiz.\n", encoding="utf-8")
     assert jrun(cli, "today")[1]["parts"][0]["status"] == "4 notes"  # a new note still shows at once
+
+
+def test_helper_change_with_based_on_is_refused_after_the_person_edited(cli, vault, monkeypatch):
+    setup_notes(cli, vault, read="all", write="change")
+    as_helper(monkeypatch)
+    jrun(cli, "notes", "write", "Mine", "--text", "a")
+    code, d = jrun(cli, "notes", "show", "Mine")
+    assert code == 0 and d["version"]
+    note = vault / "From helpers" / "Mine.md"
+    note.write_text("typed by the person", encoding="utf-8")
+    code, d2 = jrun(cli, "notes", "write", "Mine", "--text", "helper", "--change", "--based-on", d["version"])
+    assert code == 2 and "changed since you read it" in d2["error"]
+    assert note.read_text(encoding="utf-8") == "typed by the person"

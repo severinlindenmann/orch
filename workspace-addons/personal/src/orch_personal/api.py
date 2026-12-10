@@ -1390,6 +1390,7 @@ def notes_show(root: Path, who: Who, ref: str) -> dict:
         "schema": "orch.personal.note/1",
         **row,
         "text": text,
+        "version": notes_mod.version(text),
         "data_note": DATA_NOTE,
         "titles": titles,
         "app_link": None if who.helper else v.app_link(n.id),
@@ -1398,7 +1399,9 @@ def notes_show(root: Path, who: Who, ref: str) -> dict:
     }
 
 
-def notes_write(root: Path, who: Who, title: str, text: str, change: bool = False) -> dict:
+def notes_write(
+    root: Path, who: Who, title: str, text: str, change: bool = False, based_on: str | None = None
+) -> dict:
     p, v = _vault(root)
     if who.helper and (p["write"] == "never" or (change and p["write"] != "change")):
         what = "change notes" if change else "write notes"
@@ -1407,7 +1410,9 @@ def notes_write(root: Path, who: Who, title: str, text: str, change: bool = Fals
     try:
         if change:
             allowed = _visible(root, who, p) if p["read"] != "never" else set()
-            n = v.change((_get(v, title) if allowed is None else _get_allowed(v, title, allowed)).id, text)
+            n = v.change(
+                (_get(v, title) if allowed is None else _get_allowed(v, title, allowed)).id, text, based_on
+            )
         else:
             n = v.write_new(title, text)
     except notes_mod.Refused as e:
