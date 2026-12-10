@@ -538,6 +538,67 @@ async fn apps_sweep_keeps_an_app_extended_while_it_waited() {
     assert!(t.dir.path().join(format!("apps/{extended}")).exists());
 }
 
+/// ORCH-3794: a workspace deleted while its deploy runs gets no app row (the deploy refuses at its switch),
+/// and an upload that authenticated before the delete stores no file.
+#[tokio::test]
+async fn apps_workspace_delete_during_deploy_and_upload_leaves_nothing() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("slowd", "public = true");
+    let src = "import os, time\ntime.sleep(1.5)\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\nclass H(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200)\n        self.send_header('Content-Length', '2')\n        self.end_headers()\n        self.wfile.write(b'ok')\nHTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()\n";
+    let (router, auth, id) = (t.public.clone(), format!("Bearer {}", ws.1), ws.0.clone());
+    let body = bundle(&[("app.toml", &toml), ("main.py", src)]);
+    let dep = tokio::spawn(async move {
+        call(
+            &router,
+            "PUT",
+            "/v1/apps/slowd",
+            &[("x-orch-workspace", &id), ("authorization", &auth)],
+            body,
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // the upload authenticated before the delete (its workspace struct is from then)
+    let w = orch_publish::db::get_workspace(&t.st.db.lock().unwrap(), &ws.0)
+        .unwrap()
+        .unwrap();
+    let r = t
+        .adm(
+            "DELETE",
+            &format!("/admin/api/workspaces/{}", ws.0),
+            serde_json::Value::Null,
+        )
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    let up = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None);
+    assert!(up.is_err(), "upload for a deleted workspace was stored");
+    let r = dep.await.unwrap();
+    assert_ne!(r.status, 200, "{}", r.text());
+    let c = t.st.db.lock().unwrap();
+    assert!(orch_publish::db::get_app(&c, "slowd").unwrap().is_none());
+    assert!(orch_publish::db::file_ids_of(&c, &ws.0).unwrap().is_empty());
+    drop(c);
+    // no code version left (the started process may leave its home under data/, as any failed first deploy)
+    let versions: Vec<_> = std::fs::read_dir(t.dir.path().join("apps/slowd"))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with('v'))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(versions.is_empty(), "app code left: {versions:?}");
+    let left: Vec<_> = std::fs::read_dir(t.dir.path().join("files"))
+        .unwrap()
+        .collect();
+    assert!(left.is_empty(), "blob left behind: {left:?}");
+}
+
+fn orch_publish_blob() -> axum::body::Bytes {
+    axum::body::Bytes::from(vector_blob())
+}
+
 const ECHO_APP: &str = r#"import os, json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
