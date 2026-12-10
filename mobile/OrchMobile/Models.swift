@@ -59,6 +59,10 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// ORCH-3183: the relay says this workspace still sends the phones on the old path, so its chats here stay old
     /// until it runs `orch update` (relay `outdated`). nil from an older relay = not known.
     var outdated: Bool? = nil
+    /// ORCH-3542 Start tab: the dashboard address the relay admin set (an https origin) and what the workspace
+    /// pinned in Publish (relay `dashboard_url`, `pins`). nil from an older relay = none.
+    var dashboardUrl: String? = nil
+    var pins: [WorkspacePin]? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
@@ -86,7 +90,16 @@ extension Workspace {
         signingKey = try? c.decodeIfPresent(WorkspaceKey.self, forKey: .signingKey)
         talksWith = try? c.decodeIfPresent([String].self, forKey: .talksWith)
         outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
+        dashboardUrl = try? c.decodeIfPresent(String.self, forKey: .dashboardUrl)
+        pins = try? c.decodeIfPresent([WorkspacePin].self, forKey: .pins)
     }
+}
+
+/// One pinned page or app of a workspace (relay-api.md `PUT /v1/me/pins`, ORCH-3542).
+struct WorkspacePin: Codable, Sendable, Equatable, Hashable {
+    let kind: String
+    let title: String
+    let url: String
 }
 
 struct QuestionBody: Codable, Sendable, Equatable {
@@ -334,8 +347,10 @@ struct TextBody: Codable, Sendable, Equatable {
     var isSorting: Bool = false
     /// This phone's Move of one of its texts (ORCH-3430): never a bubble.
     var move: ItemMove? = nil
+    /// This phone asked for a ticket's full page (`body.load`, ORCH-3541, Load on open): never a bubble.
+    var isLoad: Bool = false
     /// Workspace texts that only update a card and never show as a chat bubble.
-    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting }
+    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
     var text: String = ""
     /// Work update about the message's ticket; nil on a plain text.
@@ -377,7 +392,7 @@ struct TextBody: Codable, Sendable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
-        case sorted, move
+        case sorted, move, load
         case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
     }
     init(from d: Decoder) throws {
@@ -394,6 +409,7 @@ struct TextBody: Codable, Sendable, Equatable {
         isSorting = c.contains(.sorted) || c.contains(.move)
         sorted = try? c.decodeIfPresent(SortedLine.self, forKey: .sorted)
         move = try? c.decodeIfPresent(ItemMove.self, forKey: .move)
+        isLoad = c.contains(.load)
         text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
         update = try? c.decodeIfPresent(TextUpdate.self, forKey: .update)
         clientId = try? c.decodeIfPresent(String.self, forKey: .clientId)
@@ -423,6 +439,7 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(takenBack, forKey: .takenBack)
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
         try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
+        if isLoad { try c.encode(true, forKey: .load) }
         if !text.isEmpty { try c.encode(text, forKey: .text) }
         try c.encodeIfPresent(update, forKey: .update); try c.encodeIfPresent(clientId, forKey: .clientId)
         try c.encodeIfPresent(general, forKey: .general); try c.encodeIfPresent(speak, forKey: .speak)
@@ -751,6 +768,18 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
     var prepare: TicketPrepare? = nil
     /// What Prepare read (ORCH-740/742): the What I found row and sheet; full snapshots only.
     var found: TicketFound? = nil
+    /// Files of the ticket that stay on the computer (ORCH-3541: a PDF, an Office file, one the secret check can't read);
+    /// full snapshots only. Shown as On the computer only, never downloaded.
+    var away: [AwayFile] = []
+    /// How many files the ticket has (ORCH-3541); more than attachments + away = the list was cut to fit.
+    var filesTotal: Int? = nil
+
+    struct AwayFile: Codable, Sendable, Equatable, Hashable {
+        let name: String
+        var size: Int? = nil
+        var at: String? = nil
+        var why: String = "kind"
+    }
 
     init(title: String? = nil, status: String? = nil, agent: String? = nil, summary: String? = nil, checklist: [Task] = [],
          running: Bool? = nil, started: Bool? = nil, attachments: [Attachment] = [], historyTail: [Line] = [], refs: [TicketRef] = [], results: [TicketResult] = [], light: Bool? = nil,
@@ -782,8 +811,15 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         prepare = try? c.decodeIfPresent(TicketPrepare.self, forKey: .prepare)
         found = try? c.decodeIfPresent(TicketFound.self, forKey: .found)
         results = light == true ? [] : TicketResult.decodeList(c, forKey: .results)
+        if light != true {   // one malformed row skips only itself
+            away = ((try? c.decodeIfPresent([JSONValue].self, forKey: .away)) ?? []).prefix(50).compactMap { v in
+                guard let data = try? JSONEncoder().encode(v) else { return nil }
+                return try? JSONCoding.decoder.decode(AwayFile.self, from: data)
+            }.filter { !$0.name.isEmpty }
+            filesTotal = (try? c.decodeIfPresent(Int.self, forKey: .filesTotal)).flatMap { $0 >= 0 ? $0 : nil }
+        }
     }
-    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found }
+    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(title, forKey: .title)
@@ -804,7 +840,23 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         try c.encode(historyTail, forKey: .historyTail)
         try c.encode(refs, forKey: .refs)
         if light != true, !results.isEmpty { try c.encode(results, forKey: .results) }
+        if light != true, !away.isEmpty { try c.encode(away, forKey: .away) }
+        if light != true { try c.encodeIfPresent(filesTotal, forKey: .filesTotal) }
     }
+    /// Load on open (ORCH-3541): an ordinary full page (a result, a chat line) carries only the files marked for the phone
+    /// and no `files_total`; the page the person loaded carries all of them. Until the next loaded page, the loaded files
+    /// stay: attachments the new page does not have (by id) are kept after its own, `away` and `filesTotal` too.
+    func keepingLoadedFiles(of older: TicketSnapshot?) -> TicketSnapshot {
+        guard let older, older.filesTotal != nil, filesTotal == nil, light != true else { return self }
+        var result = self
+        let ids = Set(attachments.compactMap(\.artifactId))
+        result.attachments += older.attachments.filter { a in a.artifactId.map { !ids.contains($0) } ?? false }
+        result.attachments = Array(result.attachments.prefix(50))
+        result.away = older.away
+        result.filesTotal = older.filesTotal
+        return result
+    }
+
     /// Quiet light views update only the fields they carry, preserving the full ticket details.
     func overlaid(on base: TicketSnapshot?) -> TicketSnapshot {
         guard light == true, var result = base else { return self }
@@ -1089,8 +1141,10 @@ struct SendRequest: Codable, Sendable, Equatable {
     var team: TeamChoice? = nil
     /// The person's Move of one of this phone's own General texts (ORCH-3430): general true and nothing else.
     var move: ItemMove? = nil
+    /// Load on open (ORCH-3541): the person opened this ticket; the workspace sends its full page. Only with a ticket.
+    var load: Bool? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1102,6 +1156,12 @@ struct SendRequest: Codable, Sendable, Equatable {
             guard general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil,
                   feedback == nil, team == nil, humanReview == nil, SortedRules.isMoveTarget(m.to),
                   m.item.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil else { throw Problem.badMove }
+            return
+        }
+        if let l = load {
+            guard l, let t = ticket, t.range(of: "^t_[a-z0-9]{6,16}$", options: .regularExpression) != nil, general != true,
+                  replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil, feedback == nil, team == nil,
+                  humanReview == nil, move == nil else { throw Problem.badLoad }
             return
         }
         guard (text?.isEmpty == false) || !(attachments ?? []).isEmpty || voice != nil || location != nil || feedback != nil else { throw Problem.nothingToSend }

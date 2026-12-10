@@ -67,7 +67,7 @@
 
     "send_request": {
       "type": "object", "required": ["to"],
-      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["move"] }],
+      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["move"] }, { "required": ["load"] }],
       "properties": {
         "to": { "$ref": "#/$defs/ws_id" },
         "client_id": { "$ref": "#/$defs/client_id" },
@@ -82,12 +82,14 @@
         "feedback": { "$ref": "message.schema.json#/$defs/feedback" },
         "envelope": { "type": "object", "description": "The phone's signature over the message it wrote (msgsig.md, ORCH-1204). The relay checks it and stores the signed id and body; the outer fields must say the same" },
         "move": { "$ref": "message.schema.json#/$defs/move", "description": "Optional (ORCH-3430, relay-api.md Sorted for you on the phone): the person moves one of this phone's own General texts to a ticket (its id), to Chat or to a new ticket. Only with general true and nothing else (no text, files, voice, location, feedback, ticket, reply_to, team or human_review). The relay refuses (404) an item that is not a text this phone sent to `to`, and copies {general, move} (and client_id) into the body." },
+        "load": { "$ref": "message.schema.json#/$defs/load", "description": "Optional (ORCH-3541, relay-api.md Load on open): the person opened this ticket; the workspace sends its full page to this phone. Only with a ticket and nothing else (no text, files, voice, location, feedback, general, reply_to, team or human_review). The relay copies {load} (and client_id) into the body." },
         "team": { "$ref": "message.schema.json#/$defs/team", "description": "Optional (team chat step 2, ORCH-1175): the person's Add / @ choice in a ticket chat. Needs text and a ticket. Copied into the body unchanged; the ticket's workspace decides (it adds only workspaces it may add, names only current members). An Add that works reaches the phones as the group's member_added; one it cannot do (or a workspace already in the chat) gets one text update of kind note to the phone, reply_to = this text: 'Could not add <name>: <why and what to do>' or '<name> is already in this chat.' (ORCH-2814). An older relay drops it: the reply then has no team field." }
       },
       "allOf": [
         { "if": { "required": ["general"], "properties": { "general": { "const": true } } }, "then": { "not": { "required": ["ticket"], "properties": { "ticket": { "type": "string" } } } } },
         { "if": { "required": ["team"] }, "then": { "required": ["ticket", "text"], "properties": { "ticket": { "type": "string" } } } },
         { "if": { "required": ["feedback"] }, "then": { "required": ["ticket"], "properties": { "ticket": { "type": "string" } } } },
+        { "if": { "required": ["load"] }, "then": { "required": ["ticket"], "properties": { "ticket": { "type": "string" }, "general": { "const": false }, "reply_to": { "type": "null" } }, "not": { "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["team"] }, { "required": ["human_review"] }, { "required": ["move"] }] } } },
         { "if": { "required": ["move"] }, "then": { "required": ["general"], "properties": { "general": { "const": true }, "ticket": { "type": "null" }, "reply_to": { "type": "null" } }, "not": { "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["team"] }, { "required": ["human_review"] }] } } }
       ]
     },
@@ -157,8 +159,26 @@
         "muted_until": { "$ref": "#/$defs/muted_until" },
         "icon": { "type": ["string", "null"], "description": "look.md: an id; unknown ids fall back to the letter (read shape, not the allowlist)" },
         "color": { "type": ["string", "null"], "description": "look.md: a token; unknown tokens fall back to Automatic (read shape, not the allowlist)" },
-        "signing_key": { "oneOf": [{ "$ref": "workspaces.schema.json#/$defs/signing_key" }, { "type": "null" }], "description": "The workspace's registered key (ORCH-1204), a HINT only: the phone shows its fingerprint with Accept and trusts it only after the person accepted it" }
+        "signing_key": { "oneOf": [{ "$ref": "workspaces.schema.json#/$defs/signing_key" }, { "type": "null" }], "description": "The workspace's registered key (ORCH-1204), a HINT only: the phone shows its fingerprint with Accept and trusts it only after the person accepted it" },
+        "dashboard_url": { "oneOf": [{ "type": "string", "pattern": "^https://[^/?#@]+$" }, { "type": "null" }], "description": "ORCH-3542: the dashboard address the relay admin set (https origin, no path) or null. The Start tab opens it; the person signs in there the normal way. Absent from an older relay = none." },
+        "pins": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" }, "description": "ORCH-3542: what the workspace pinned in Publish (PUT /v1/me/pins), oldest first. Absent from an older relay = none." }
       }
+    },
+    "pin_item": {
+      "type": "object", "required": ["kind", "title", "url"], "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["file", "app"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "url": { "type": "string", "maxLength": 2048, "pattern": "^(https://[^/?#@]+|http://(127\\.0\\.0\\.1|localhost|\\[::1\\])(:[0-9]+)?)(/.*)?$" }
+      }
+    },
+    "pins_put_request": {
+      "type": "object", "required": ["items"], "additionalProperties": false,
+      "properties": { "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" } } }
+    },
+    "pins_response": {
+      "type": "object", "required": ["items", "updated_at"],
+      "properties": { "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/pin_item" } }, "updated_at": { "$ref": "#/$defs/time" } }
     },
     "workspaces_response": {
       "type": "object", "required": ["items", "next"],

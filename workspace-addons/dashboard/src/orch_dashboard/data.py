@@ -1992,14 +1992,20 @@ def _own_link_keys(root: Path, obj, in_text: bool = False):
     """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
     so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
     carries none). `in_text` (ORCH-3339): also a kept link inside a history line, a question or a note, so the
-    person never reads a cut link that does not open. An older core without the helper: as they are."""
+    person never reads a cut link that does not open. ORCH-3593 (owner): in text a link to an app this
+    workspace published gets its view token back too (phone_view.whole_links, the rules of the person's own
+    phones), so a page link a helper wrote in a chat opens. An older core without the helper: as they are."""
     try:
         from orch.phone_view import with_own_link_keys
     except ImportError:
         return obj
     try:
         if in_text:
-            return with_own_link_keys(root, obj, in_text=True)
+            try:
+                from orch.phone_view import whole_links
+            except ImportError:  # a core before ORCH-3539: file links only
+                return with_own_link_keys(root, obj, in_text=True)
+            return whole_links(root, obj)
         return with_own_link_keys(root, obj)
     except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
         return obj
@@ -2531,13 +2537,27 @@ def _app_domain(d) -> dict | None:
     }
 
 
+# The last list `orch publish list` gave, per workspace folder (ORCH-3641). One read that gets no answer in time
+# (a busy computer: the command was cut off) shows this list, marked unreachable, instead of an empty page.
+_LINKS_LAST: dict[str, dict] = {}
+LINKS_TIMEOUT = 10.0  # two short calls to publish plus a Python start; 5 s was cut off under load
+
+
 def load_links(root: Path, orch_bin: str | None) -> dict:
     if not publish_connected(root, orch_bin):
+        _LINKS_LAST.pop(str(root), None)
         return {"links": [], "apps": []}
-    raw = run_orch(orch_bin, ["publish", "list", "--quick", "--json"], root)
+    raw = run_orch(orch_bin, ["publish", "list", "--quick", "--json"], root, timeout=LINKS_TIMEOUT)
     if not isinstance(raw, dict):  # the CLI gave nothing at all: say so, never "no links"
-        return {"links": [], "apps": [], "unreachable": True}
-    files = raw.get("files", []) if isinstance(raw, dict) else []
+        last = _LINKS_LAST.get(str(root))
+        return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
+    out = _links_from(root, raw)
+    _LINKS_LAST[str(root)] = {"links": out["links"], "apps": out["apps"]}
+    return out
+
+
+def _links_from(root: Path, raw: dict) -> dict:
+    files = raw.get("files", [])
     # The server's file list carries no link: rebuild it here from the saved publish address, the file id and
     # the key saved on this computer (publish list merges it in). The key is never sent to the server.
     # Never an address the server supplies: a compromised server could steer copied links (with the key) to itself.

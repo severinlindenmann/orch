@@ -120,6 +120,14 @@ def test_addon_endpoint_serves_only_active_tabs(ws, fake_orch):
         code, body, _ = get(base + "/api/addon/scheduler")
         assert code == 200 and json.loads(body)["state"] == "ok"
         assert get(base + "/api/addon/wiki")[0] == 404  # installed, not active
+        # ORCH-3614: one page of a long list; a page that is no number is page 1 (the plain command)
+        asked = fake_orch.parent / "asked.txt"
+        assert json.loads(get(base + "/api/addon/scheduler?page=4")[1])["state"] == "ok"
+        assert asked.read_text() == "4"
+        asked.unlink()
+        assert json.loads(get(base + "/api/addon/scheduler?page=-2")[1])["state"] == "ok"
+        assert json.loads(get(base + "/api/addon/scheduler?page=x")[1])["state"] == "ok"
+        assert not asked.exists()
         assert get(base + "/api/addon/..%2F..%2Fx")[0] == 404
         assert get(base + "/api/addon/scheduler", "POST")[0] == 405
         assert get(base + "/blocks.js")[0] == 200
@@ -985,6 +993,28 @@ def test_links_say_so_when_the_sharing_server_cannot_be_reached(monkeypatch, tmp
     assert data.load_links(tmp_path, "orch") == {"links": [], "apps": [], "unreachable": True}
     monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": []})
     assert data.load_links(tmp_path, "orch") == {"links": [], "apps": []}
+
+
+def test_links_keep_the_last_list_when_one_read_gets_no_answer(monkeypatch, tmp_path):
+    """ORCH-3641: a read cut off on a busy computer shows the list read before (marked unreachable), never an
+    empty Publish page; once publish is turned off the kept list is gone."""
+    from orch_dashboard import data
+
+    connected = [True]
+    monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: connected[0])
+    file = {"id": "f_abc123", "name": "lunch-menu.txt", "size": 3, "expires_at": None, "pinned": True}
+    seen = []
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: seen.append(k.get("timeout")) or {"files": [file]})
+    first = data.load_links(tmp_path, "orch")
+    assert [f["name"] for f in first["links"]] == ["lunch-menu.txt"] and "unreachable" not in first
+    assert seen == [data.LINKS_TIMEOUT]
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: None)  # cut off: no answer in time
+    again = data.load_links(tmp_path, "orch")
+    assert again == {**first, "unreachable": True}
+    connected[0] = False
+    assert data.load_links(tmp_path, "orch") == {"links": [], "apps": []}
+    connected[0] = True
+    assert data.load_links(tmp_path, "orch") == {"links": [], "apps": [], "unreachable": True}
 
 
 TOKEN = "viewtokenviewtoken12"

@@ -1094,3 +1094,9 @@ def test_every_windows_hook_starts_with_absolute_interpreter(proj, monkeypatch):
             for group in groups:
                 for hook in group["hooks"]:
                     assert hook["command"].startswith(prefix)
+
+
+def test_notice_label_names_the_tool_that_writes_the_notices():
+    """ORCH-3564: the Chat's subagent card gets its engine chip from the adapter data, not the page."""
+    assert adapters.notice_label("task-notification") == "Claude"
+    assert adapters.notice_label("no-such-format") == ""

@@ -343,6 +343,7 @@ def pin(root: Path, ident: str, on: bool = True) -> dict:
         rows = [p for p in rows if not (p["kind"] == kind and p["id"] == ident)]
     if on != was:
         net.write_json(_pins_path(root), {"pins": rows}, True)
+        _pins_changed(root)
     led = _ledger(root)
     known = ident in led["files"] if kind == "file" else any(a["name"] == ident for a in led["apps"])
     return {"ok": True, "kind": kind, "id": ident, "pinned": on, "changed": on != was, "known": known}
@@ -1256,6 +1257,14 @@ def _unpin_gone(root: Path, kind: str, ident: str) -> None:
     keep = [p for p in rows if not (p["kind"] == kind and p["id"] == ident)]
     if len(keep) != len(rows):
         net.write_json(_pins_path(root), {"pins": keep}, True)
+        _pins_changed(root)
+
+
+def _pins_changed(root: Path) -> None:
+    """ORCH-3542: the phones' Start tab gets the new list (nothing while the relay is off; never fails)."""
+    from orch import phone_pins
+
+    phone_pins.push(root)
 
 
 def _app_name(name: str, new: bool = False) -> str:

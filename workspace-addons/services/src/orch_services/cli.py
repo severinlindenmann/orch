@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -930,6 +931,34 @@ def _still_running(root: Path) -> int:
     return n
 
 
+def refresh_pass(root: Path) -> list[str]:
+    """Once when the regular check starts (orch start, an update's restart): entries an older orch wrote are
+    brought up to date by the driver (ORCH-3615: a launchd job of ProcessType Background ran at priority 4).
+    Adopted jobs are the person's own and left alone. One line per job changed or failing; never raises."""
+    try:
+        drv = _driver()
+        if not callable(getattr(drv, "refresh", None)):
+            return []
+        recs, _bad = store.load_all(root)
+        wid = _workspace_id(root)
+    except Exception:  # noqa: BLE001 - no service tool here, or no record: nothing to bring up to date
+        return []
+    said = []
+    for rec in recs:
+        if _adopted(rec) is not None:
+            continue
+        try:
+            _same_kind(drv, rec)
+            spec = _spec(root, rec, wid, strict=False)
+            if drv.refresh(spec):
+                with contextlib.suppress(Exception):
+                    watch.note_own_start(root, drv, spec)  # a reload is no stop of its own
+                said.append(f"{rec['name']}: now runs at normal priority (its entry was from an older orch).")
+        except Exception as e:  # noqa: BLE001 - one job never stops the others
+            said.append(f"{rec['name']}: could not bring its entry up to date ({str(e)[:200]}).")
+    return said
+
+
 def _checker_round(root: Path) -> None:
     _out, said, _bad = check_pass(root)
     for line in said:
@@ -970,7 +999,16 @@ def run(args) -> int:
     if cmd == "status":
         return cmd_checker(args, root)
     if cmd == "watch":
-        return service.watch(root, lambda: _checker_round(root), log=lambda m: print(m, flush=True))
+        fresh = [True]  # the first round of this checker also brings old entries up to date (ORCH-3615)
+
+        def one_round() -> None:
+            if fresh:
+                fresh.clear()
+                for line in refresh_pass(root):
+                    print(f"{store.now()} {line}", flush=True)
+            _checker_round(root)
+
+        return service.watch(root, one_round, log=lambda m: print(m, flush=True))
     if cmd in ("start", "stop", "restart", "remove"):
         return cmd_simple(args, root, cmd, args.id)
     if cmd == "auto":

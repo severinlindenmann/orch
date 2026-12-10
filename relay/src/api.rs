@@ -32,6 +32,7 @@ pub fn router(app: AppState) -> Router {
                 .put(crate::webhooks::call),
         )
         .route("/", get(root_page))
+        .route(crate::relaycard::CARD_PATH, get(crate::relaycard::serve))
         .merge(app_routes())
         .route("/v1/whoami", get(whoami))
         .route("/v1/me", axum::routing::patch(patch_me))
@@ -39,6 +40,7 @@ pub fn router(app: AppState) -> Router {
             "/v1/me/signing-key",
             axum::routing::put(crate::signkeys::put),
         )
+        .route("/v1/me/pins", axum::routing::put(crate::pins::put))
         .route("/v1/me/signing-key/change", post(crate::signgate::change))
         .route(
             "/v1/me/signing-key/withdraw",

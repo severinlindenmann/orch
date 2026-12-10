@@ -95,7 +95,10 @@ elif args[:2] == ["ext", "set"]:
     t = load(args[2])
     if "--if-revision" in args and t.get("revision") != int(args[args.index("--if-revision") + 1]):
         sys.exit(2)
-    t.setdefault("ext", {{}})[args[3]] = json.loads(args[4]); note(t, "Set ext"); save(t); print("{{}}")
+    ext, new = t.setdefault("ext", {{}}), json.loads(args[4])
+    # like core: merged with what is there, unless --replace (the whole block)
+    ext[args[3]] = new if "--replace" in args else {{**ext.get(args[3], {{}}), **new}}
+    note(t, "Set ext"); save(t); print("{{}}")
 elif args[:2] == ["ext", "unset"]:
     t = load(args[2])
     if "--if-revision" in args and t.get("revision") != int(args[args.index("--if-revision") + 1]):

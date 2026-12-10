@@ -1,0 +1,71 @@
+import XCTest
+@testable import OrchMobile
+
+/// ORCH-3542 (owner picks D1 + S3): the Start tab. The relay example (`GET /v1/phone/workspaces` with `pins` and
+/// `dashboard_url`) decodes; an older relay without them still lists the workspace; only addresses that open are tiles;
+/// a shared file with its key opens in the app's own viewer, an app in the in-app browser.
+final class StartTests: XCTestCase {
+    func testRelayExampleDecodesPinsAndDashboard() throws {
+        let ws = try JSONCoding.decoder.decode(ListResponse<Workspace>.self,
+                                               from: Example.find("GET", "/v1/phone/workspaces").responseData).items
+        XCTAssertEqual(ws[0].dashboardUrl, "https://pilatus.example")
+        XCTAssertEqual(ws[0].pins?.map(\.title), ["Board", "Q3 report.pdf"])
+        XCTAssertNil(ws[1].dashboardUrl)
+        XCTAssertEqual(ws[1].pins, [])
+        let rows = StartRules.rows(ws)
+        XCTAssertEqual(rows.map(\.id), ws.map(\.id), "the same order as the relay lists them")
+        XCTAssertEqual(rows[0].dashboard?.absoluteString, "https://pilatus.example")
+        XCTAssertEqual(rows[0].tiles.count, 2)
+        XCTAssertEqual(rows[0].tiles[0].open, .browser(URL(string: "https://pub.example/a/board/")!))
+        XCTAssertTrue(rows[1].tiles.isEmpty)
+    }
+
+    func testOlderRelayWithoutStartFieldsStillLists() throws {
+        let json = #"{"items":[{"id":"ws_pilatus001","name":"P","description":"","tags":[],"online":true,"last_seen":null,"open_questions":0,"muted_until":null,"icon":null,"color":null}],"next":null}"#
+        let ws = try JSONCoding.decoder.decode(ListResponse<Workspace>.self, from: Data(json.utf8)).items
+        XCTAssertNil(ws[0].pins)
+        XCTAssertNil(ws[0].dashboardUrl)
+        let row = StartRules.rows(ws)[0]
+        XCTAssertNil(row.dashboard)
+        XCTAssertTrue(row.tiles.isEmpty)
+    }
+
+    func testOddPinsAreReadAsNone() throws {
+        let json = #"{"items":[{"id":"ws_pilatus001","name":"P","description":"","tags":[],"online":true,"last_seen":null,"open_questions":0,"muted_until":null,"icon":null,"color":null,"pins":"x","dashboard_url":5}],"next":null}"#
+        let ws = try JSONCoding.decoder.decode(ListResponse<Workspace>.self, from: Data(json.utf8)).items
+        XCTAssertNil(ws[0].pins)
+        XCTAssertNil(ws[0].dashboardUrl)
+    }
+
+    func testDashboardIsAnHttpsOriginOnly() {
+        XCTAssertNotNil(StartRules.dashboard("https://work.example.com"))
+        XCTAssertNotNil(StartRules.dashboard("https://work.example.com:8443"))
+        for bad in ["http://work.example.com", "https://work.example.com/x", "https://u:p@work.example.com",
+                    "https://work.example.com?a=1", "https://work.example.com#k", "javascript:alert(1)", "", nil] as [String?] {
+            XCTAssertNil(StartRules.dashboard(bad), bad ?? "nil")
+        }
+    }
+
+    func testTiles() {
+        let key = "Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"
+        let file = WorkspacePin(kind: "file", title: "Q3 report", url: "https://pub.example/f/f_q3rep01#k=\(key)")
+        XCTAssertEqual(StartRules.tile(file, index: 0, workspace: "ws_a")?.open, .viewer(URL(string: file.url)!))
+        // a file without its key opens nowhere in the viewer: the browser shows publish's own page for it
+        let cut = WorkspacePin(kind: "file", title: "Cut", url: "https://pub.example/f/f_q3rep01")
+        XCTAssertEqual(StartRules.tile(cut, index: 0, workspace: "ws_a")?.open, .browser(URL(string: cut.url)!))
+        XCTAssertEqual(StartRules.tile(WorkspacePin(kind: "app", title: " Two\nlines ", url: "https://pub.example/a/b/"),
+                                       index: 1, workspace: "ws_a")?.title, "Two lines")
+        for bad in [WorkspacePin(kind: "link", title: "x", url: "https://pub.example/"),
+                    WorkspacePin(kind: "app", title: "x", url: "javascript:alert(1)"),
+                    WorkspacePin(kind: "app", title: "x", url: "https://u:p@pub.example/a/b/"),
+                    WorkspacePin(kind: "app", title: "  ", url: "https://pub.example/a/b/")] {
+            XCTAssertNil(StartRules.tile(bad, index: 0, workspace: "ws_a"), bad.url)
+        }
+    }
+
+    func testPrivateNetworkHintOnlyWhenADashboardDidNotAnswer() {
+        XCTAssertFalse(StartRules.showsPrivateHint([:]))
+        XCTAssertFalse(StartRules.showsPrivateHint(["a": .reachable, "b": .checking]))
+        XCTAssertTrue(StartRules.showsPrivateHint(["a": .reachable, "b": .unreachable]))
+    }
+}

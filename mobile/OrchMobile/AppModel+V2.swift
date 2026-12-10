@@ -37,6 +37,9 @@ extension AppModel {
         else { v2CapsTold = false }   // tried again with the next refresh
     }
 
+    /// One pull of the feed now (Load on open waits for its page this way between the live stream's items).
+    func pullItemsNow() async { await loadItems() }
+
     private func loadItems() async {
         if feedState != false {
             if await loadFeed() { return }

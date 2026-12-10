@@ -54,6 +54,10 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
 - This workspace's own signed-in dashboard (the live page and its ticket page, never a snapshot or a send) puts
   the key back on every link to a file this workspace shared, also inside text (a history line, a question, a
   note), so the person never reads a cut link (ORCH-2765, ORCH-3339). The ticket file still keeps `#k=…`.
+  In text it also puts the view token on every link to an app this workspace published, with the rules of the
+  own phones (`whole_links`, ORCH-3593). A ticket chat message may carry such an app link with its token: the
+  scan lets exactly that token through, only in a link to that app on this workspace's publish server (the
+  same `mask_own_links`); the ticket file keeps the link as `?token=…`. Any other secret is still refused.
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.
 - Cap: 100 MB = 100 × 1024 × 1024 bytes of **file content** (env `PUBLISH_MAX_FILE_MB`, default 100). The server accepts blobs up to cap + 64 KiB + 36 bytes (header + overhead). One-shot GCM in memory is fine at this size.
 - Test vectors: `vectors/publish-blob-v1.json` (one good blob, one good blob with a `note`, plus `wrong key` and `truncated` cases that must fail). Python, Rust (tests only) and the browser JS must all pass them.

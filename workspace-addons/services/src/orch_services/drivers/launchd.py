@@ -139,6 +139,37 @@ class Launchd(Driver):
         if cp.returncode not in (0, *NOT_LOADED) and self._loaded(spec):
             raise tool_failed("stop it", cp)
 
+    def refresh(self, spec: Spec) -> bool:
+        """A plist written before ORCH-3569 says ProcessType Background: launchd runs that job, and all it starts,
+        at priority 4, where every file write waits on a busy disk. Drop only that key (ORCH-3615). A loaded job
+        is booted out so launchd forgets the old plist; a running (or starting) one is started again through
+        start(), which reads the new one. An adopted job's plist is the person's own and never touched."""
+        if spec.external:
+            return False
+        p = self.entry_path(spec)
+        try:
+            data = plistlib.loads(p.read_bytes())
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            return False
+        if not isinstance(data, dict) or data.get("ProcessType") != "Background":
+            return False
+        del data["ProcessType"]
+        was_on = False
+        if self._loaded(
+            spec
+        ):  # out first: when launchd refuses, the plist stays old and the next start retries
+            st = self.status(spec)
+            was_on = st.running or st.starting
+            cp = self._run("bootout", self._target(spec))
+            if cp.returncode not in (0, *NOT_LOADED) and self._loaded(spec):
+                raise tool_failed("reload it", cp)
+        tmp = p.with_name(f".{p.name}.tmp")
+        tmp.write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML, sort_keys=False))
+        os.replace(tmp, p)
+        if was_on:
+            self.start(spec)
+        return True
+
     def restart(self, spec: Spec) -> None:
         if not self._loaded(spec):
             self.start(spec)

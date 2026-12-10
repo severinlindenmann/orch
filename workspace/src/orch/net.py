@@ -352,6 +352,10 @@ def connect_service(root: Path, name: str, skill: str, url: str, workspace: str,
         skillrender.remember_rights(root, who)
     skillrender.refresh_skills(root)
     look.on_connect(root, name, who)
+    if name == "relay":  # ORCH-3542: the phones' Start tab gets our pins (never fails the connect)
+        from orch import phone_pins
+
+        phone_pins.push(root)
     return who
 
 

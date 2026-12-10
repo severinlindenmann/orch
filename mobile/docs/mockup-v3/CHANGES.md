@@ -141,3 +141,13 @@ choices back). Taps give a light haptic, Sent a success haptic, Not sent a warni
 ## 8 Dec chat media and helper text (ORCH-3434, accepted on the decision page)
 
 The app now draws what `phone/` already shows: pictures of one message in a grid (1 large, 2 side by side, 3 as one over two, 4 as two by two, "+N" on the fourth from 5 on); a tap opens a full-screen viewer that swipes through all of them ("2 of 6", Share, Close). File cards say what a file is before the tap: the extension in the tile (PY, PDF, ZIP) and "Code · 4 KB · opens in the app" / "PDF · 1.8 MB"; a tap loads with a bar ("38 MB · Downloading 40%", a second tap stops) and opens it. Code and text files open as text in the app. New, drawn in the decision-page drafts (`media-after`, `files-after`, `text-after`) and not in `phone/` yet: a video plays in the chat (poster with play and its length, a ring while it loads) and can be sent from Photos or filmed with the camera; a picture or file that is uploading shows a ring with its percent, a tap on the ring stops it and the message is not sent; a voice note or audio file from the workspace plays like your own recordings; every helper message is formatted like the workspace chat (bold, lists, code) and a bare web address is a link.
+
+## 9 Dec titles first, the full ticket when it is opened (ORCH-3541, owner pick B1)
+
+The list of tickets arrives as light rows (title, status, last line), so the app is ready in seconds after a busy
+day. Opening a ticket asks its computer for the full page: while it comes and the phone has no page yet, a thin strip
+under the header reads "Loading…" (muted, the offline banner's shape); when the computer does not answer within 30
+seconds it reads "Computer not reachable" (warning colour), or "Computer not reachable. This is the last copy." when an
+older page is shown. Info → Files lists every file of the ticket: the ones the phone may get download when tapped, the
+others (PDF, Office, zip, a file the secret check cannot read) show as a row with a computer icon, the name and "On the
+computer only. Open it on the dashboard." — never a download.

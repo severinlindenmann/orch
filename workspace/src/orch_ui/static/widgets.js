@@ -549,8 +549,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    if(it.ifWait){const w=el('p','swipe-wait');w.append(el('span','swipe-lead-word','If you wait: '),it.ifWait);h.append(w)}}
   else if(!cut){const t3=el('h3','',it.title);t3.title=it.title;h.append(t3,m);if(it.text&&it.text!==it.title)h.append(el('p','swipe-text',it.text))}
   else h.append(el('p','swipe-text swipe-lead',it.text),m);
-  /* a one-tap question answers without opening the ticket: say which ticket, as Home does (ORCH-1847) */
-  if(oneTap(it)&&it.ticketTitle&&it.ticketTitle!==it.title)h.append(el('p','swipe-ticket',it.ticketTitle));
+  /* a one-tap question answers without opening the ticket: say which ticket, as Home does (ORCH-1847); a result card
+     whose title is what changed or the Reviewer's words keeps the ticket's name in this quiet line (R6 A, ORCH-3597) */
+  if((oneTap(it)||it.kind==='check')&&it.ticketTitle&&it.ticketTitle!==it.title)h.append(el('p','swipe-ticket',it.ticketTitle));
   if(it.about)h.append(el('p','swipe-about','About: '+it.about));
   if(it.why)h.append(el('p','swipe-why',it.why));
   if(it.proposal){const p=it.proposal;h.append(el('p','swipe-why',(p.verdict==='accept'?'The Reviewer proposes to accept':'The Reviewer proposes to send it back')+(p.why?': '+p.why:'.')))}/* Reviewer mode "propose": its verdict, your click */
@@ -788,11 +789,16 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const rowSub=it=>{if(!it.laneName)return it.need||'';const pics=(it.files||[]).filter(f=>f.type==='img'||f.type==='page').length;
   const why=it.need||(it.lane==='holds_up'&&it.kind!=='stuck'?'A helper waits for this':pics?pics+(pics===1?' picture':' pictures'):it.kind==='check'?'Ready for your check':it.kindLabel||'');
   return [why,it.ticket].filter(Boolean).join(' · ')};
+ /* ORCH-3597: a card the Reviewer left or marked ready leads with its words ("Ready for you to accept: …"), the same on
+    every such card: its row names the ticket and says the Reviewer's words in short underneath */
+ const askRow=it=>!!(it.reviewerAsk&&it.ticketTitle&&it.ticketTitle!==it.title);
+ const rowTitle=it=>askRow(it)?it.ticketTitle:it.title;
+ const askSub=it=>[it.need||String(it.title||'').split(':')[0].trim(),it.ticket].filter(Boolean).join(' · ');
  const listRow=i=>{const it=items[i],a=ans[it.id],now=i===idx&&!pairNow()&&idx<items.length,r=btn('review-row'+(now?' is-current':'')+(a?' is-done':''),[]);
-  r.dataset.item=it.id;r.title=it.title;if(now)r.setAttribute('aria-current','true');
-  const stuck=it.kind==='stuck',ico=el('span','review-row-icon'+(stuck?' failed':''));ico.append(stuck?UI.statusIcon('needs'):ic(it.icon||'file',16));const txt=el('span','review-row-text');txt.append(el('span','review-row-title',it.title));
+  r.dataset.item=it.id;r.title=askRow(it)?it.ticketTitle+': '+it.title:it.title;if(now)r.setAttribute('aria-current','true');
+  const stuck=it.kind==='stuck',ico=el('span','review-row-icon'+(stuck?' failed':''));ico.append(stuck?UI.statusIcon('needs'):ic(it.icon||'file',16));const txt=el('span','review-row-text');txt.append(el('span','review-row-title',rowTitle(it)));
   if(a)txt.append(el('span','review-row-sub',ansWord(a)));else if(stuck){const sb=el('span','review-row-sub review-row-stuck');sb.append(stuckPill(it));const rest=[it.need,it.ticket].filter(Boolean).join(' · ');if(rest)sb.append(el('span','',rest));txt.append(sb)}
-  else{const sb=rowSub(it);if(sb)txt.append(el('span','review-row-sub'+(it.need&&soon(it)?' soon':''),sb))}
+  else{const sb=askRow(it)?askSub(it):rowSub(it);if(sb)txt.append(el('span','review-row-sub'+(it.need&&soon(it)?' soon':''),sb))}
   r.append(ico,txt);r.onclick=()=>jump(i);
   const li=el('div','review-li');li.setAttribute('role','listitem');
   if(!picking||a){li.append(r);return li}
@@ -1055,4 +1061,51 @@ UI.doorSetup=o=>{o=o||{};const [g,inner]=shell(o.title||'Set up your sign-in',o.
  done.addEventListener('submit',e=>{e.preventDefault();if(o.onDone)o.onDone()});
  if(o.app)toApp(o.app);else show(acct,nm.value?pw:nm);
  return g};
+/* A helper's own subagent as one small card in the Chat (ORCH-3564, FERN-50 variant A). UI.subagent(c, o) -> <article
+   class="subagent" data-state=running|done|failed|stopped>. c: {name, engine, state, at, end?, since?, teaser, text, tech?}
+   (orch_dashboard/notices.py). Head: status icon (spinning while it runs), name, engine chip, "Running · 2:58" (a live timer
+   from c.since) / "Finished · 10:44 · 6 min" / "Stopped with an error · 10:46"; a thin moving line while it runs; a
+   two-line teaser; Show more opens the report (o.md renders it, else plain text) with Copy report, Ask a follow-up
+   (o.onAsk) and the ids in one plain line. o.time formats a time; o.key keeps the card's open state and gives the short
+   pulse when the same card turns from running to finished. Text only (textContent), the report through o.md. */
+const SUB_WORD={running:'Running',done:'Finished',failed:'Stopped with an error',stopped:'Stopped'};
+const SUB_ICON={running:'working',done:'done',failed:'needs',stopped:'todo'};
+const SUB_TECH=[['task','Task'],['tool','Tool call'],['file','Report file'],['note','Note']];
+const subSeen=new Map(),subOpen=new Set();let subTimer=0,subIdle=0;
+const subSec=at=>{const t=Date.parse(at||'');return Number.isFinite(t)?t:NaN};
+UI.subagentClock=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,'0');return h?h+':'+String(m).padStart(2,'0')+':'+x:m+':'+x};
+UI.subagentLong=s=>{const m=Math.max(0,Math.round(s/60));return m<1?'under a minute':m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+m%60+' min':'')};
+const subTick=()=>{const live=document.querySelectorAll('.subagent [data-since]');if(!live.length){if(++subIdle>10){clearInterval(subTimer);subTimer=0;subIdle=0}return}subIdle=0;
+ live.forEach(n=>{const t=subSec(n.dataset.since);if(Number.isFinite(t))n.textContent=UI.subagentClock((Date.now()-t)/1000)})};
+UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done',key=o.key||'';
+ const card=el('article','subagent');card.dataset.state=state;if(key)card.dataset.key=key;
+ const head=el('div','subagent-head'),ico=el('span','subagent-ico');ico.append(UI.statusIcon(SUB_ICON[state]));
+ const ttl=el('div','subagent-ttl'),name=el('b','subagent-name',c.name||'A helper');ttl.append(name);
+ if(c.engine)ttl.append(el('span','chip subagent-engine',c.engine));
+ const sub=el('div','subagent-sub meta');sub.append(document.createTextNode(SUB_WORD[state]));
+ const fmt=typeof o.time==='function'?o.time:(x=>x||'');
+ if(state==='running'){const since=c.since||c.at,t=subSec(since);if(Number.isFinite(t)){sub.append(document.createTextNode(' · '));
+  const clock=el('span','subagent-clock',UI.subagentClock((Date.now()-t)/1000));clock.dataset.since=since;clock.setAttribute('aria-hidden','true');sub.append(clock);
+  if(!subTimer&&typeof setInterval==='function')subTimer=setInterval(subTick,1000)}}
+ else{const end=c.end||c.at;if(fmt(end))sub.append(document.createTextNode(' · '+fmt(end)));
+  const a=subSec(c.at),b=subSec(c.end);if(state==='done'&&Number.isFinite(a)&&Number.isFinite(b)&&b>a)sub.append(document.createTextNode(' · '+UI.subagentLong((b-a)/1000)))}
+ ttl.append(sub);head.append(ico,ttl);card.append(head);
+ const report=String(c.text||''),hasBody=!!(report||c.tech);
+ if(state==='running'){const line=el('div','progress indeterminate subagent-line');line.setAttribute('aria-hidden','true');line.append(el('span'));card.append(line)}
+ if(c.teaser)card.append(el('p','subagent-teaser',c.teaser));
+ if(hasBody){const body=el('div','subagent-body');body.id='subagent-'+(key||Math.random().toString(36).slice(2)).replace(/[^\w-]/g,'_');
+  const more=el('button','btn ghost xs subagent-more');more.type='button';more.setAttribute('aria-controls',body.id);
+  const set=open=>{card.classList.toggle('open',open);body.hidden=!open;more.setAttribute('aria-expanded',String(open));more.textContent=open?'Show less':'Show more';
+   if(key){if(open)subOpen.add(key);else subOpen.delete(key)}};
+  more.addEventListener('click',()=>set(!card.classList.contains('open')));head.append(more);
+  if(report){const r=el('div','subagent-report');const md=typeof o.md==='function'?o.md(report):null;if(md)r.append(md);else r.append(el('p','',report));body.append(r)}
+  const foot=el('div','subagent-foot');
+  if(report){const cp=el('button','btn xs','Copy report');cp.type='button';cp.addEventListener('click',async()=>{const ok=UI.copyText?await UI.copyText(report):false;cp.textContent=ok===false?'Select and copy it':'Copied'});foot.append(cp)}
+  if(typeof o.onAsk==='function'){const ask=el('button','btn xs','Ask a follow-up');ask.type='button';ask.addEventListener('click',()=>o.onAsk(c));foot.append(ask)}
+  if(foot.childNodes.length)body.append(foot);
+  const tech=SUB_TECH.filter(([k])=>c.tech&&c.tech[k]).map(([k,w])=>w+': '+c.tech[k]);
+  if(tech.length){const p=el('p','subagent-tech meta');tech.forEach(t=>p.append(el('span','',t)));body.append(p)}
+  card.append(body);set(!!(key&&subOpen.has(key)))}
+ if(key){const was=subSeen.get(key);if(was==='running'&&state!=='running')card.classList.add('subagent-just');subSeen.set(key,state);if(subSeen.size>200)subSeen.delete(subSeen.keys().next().value)}
+ return card};
 })();

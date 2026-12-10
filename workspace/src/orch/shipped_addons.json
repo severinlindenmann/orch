@@ -936,6 +936,145 @@
   "ticket_view": [],
   "version": "0.1.0"
  },
+ "monitor": {
+  "acts": {
+   "clean": {
+    "summary": "Clean what one Monitor suggestion names",
+    "who": "people",
+    "writes": []
+   },
+   "off": {
+    "summary": "Turn a rule off",
+    "who": "people",
+    "writes": []
+   },
+   "on": {
+    "summary": "Turn a rule on (a stop or clean rule after its try run)",
+    "who": "people",
+    "writes": []
+   },
+   "seen": {
+    "summary": "Got it: hide a Monitor notice until it comes back",
+    "who": "people",
+    "writes": []
+   },
+   "stop": {
+    "summary": "Stop the programs of one Monitor suggestion",
+    "who": "people",
+    "writes": []
+   }
+  },
+  "agents_block": "skills/orch-monitor/AGENTS-block.md",
+  "background": true,
+  "before_start": true,
+  "chat_notes": [],
+  "checks_own_stop": false,
+  "dashboard": {
+   "icon": "chart",
+   "label": "Monitor",
+   "order": 38,
+   "subtitle": "This computer's processor, memory, disks and helper programs, and what the rules did."
+  },
+  "description": "Watches this computer's processor, memory and disks and the programs helpers start; rules act inside guard rails.",
+  "docs": "docs.json",
+  "docs_pages": [
+   {
+    "good": [
+     "A rule that stops or cleans starts as a try run.",
+     "Only programs helpers started are ever stopped, unless you allow one rule wider.",
+     "orch pause stops every stop and clean.",
+     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn."
+    ],
+    "icon": "chart",
+    "id": "monitor",
+    "one": "Watches this computer and the programs helpers start, so helpers never fill the disk or the memory.",
+    "related": [
+     "helper-run"
+    ],
+    "steps": [
+     {
+      "text": "Looks every 10 seconds: processor, memory, disks, helper programs",
+      "who": "orch"
+     },
+     {
+      "branch": [
+       {
+        "if": "Memory or disk short",
+        "then": "New helpers wait until it clears"
+       },
+       {
+        "if": "Finished test folders or temp",
+        "then": "Cleaned by itself"
+       },
+       {
+        "if": "Programs a helper left behind",
+        "then": "A card on Home: Stop them"
+       }
+      ],
+      "decision": true,
+      "text": "A rule counts?",
+      "who": "orch"
+     },
+     {
+      "text": "Writes what it did on the ticket that started the programs",
+      "who": "orch"
+     },
+     {
+      "end": true,
+      "text": "Turn a rule on or off, or press Stop them",
+      "who": "you"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch monitor",
+       "the four numbers and what needs a look"
+      ],
+      [
+       "orch monitor rules",
+       "what is watched"
+      ],
+      [
+       "orch monitor log",
+       "what the rules did"
+      ],
+      [
+       "orch monitor dry-run",
+       "what the rules would do now"
+      ],
+      [
+       "orch monitor computers",
+       "other computers and their numbers"
+      ]
+     ],
+     "live": [
+      "self"
+     ]
+    },
+    "title": "Monitor"
+   }
+  ],
+  "gitignore": [
+   ".orch/addons/monitor/"
+  ],
+  "name": "monitor",
+  "needs": true,
+  "orch_api": 1,
+  "recommended": true,
+  "requires": [],
+  "run": "orch_monitor",
+  "run_card": [],
+  "runs_agents": false,
+  "schema": "orch.addon/1",
+  "selfcheck": [],
+  "skill": "skills/orch-monitor",
+  "ticket_ext_inert": false,
+  "ticket_fields_section": null,
+  "ticket_links": [],
+  "ticket_view": [],
+  "version": "0.1.0"
+ },
  "personal": {
   "acts": {},
   "agents_block": "skills/orch-personal/AGENTS-block.md",

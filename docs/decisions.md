@@ -305,6 +305,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   outbox sends per ticket in order, but tickets never wait for each other: a big upload (over 1 MB) runs beside the
   rest, every new topic is its own line. A new topic is handed over once it is saved on the phone (placeholder at once,
   upload in the back, retry as before). No relay or workspace change; extra takes of a new topic still wait for its ack.
+- 2026-12-09 (ORCH-3542, owner picks D1 + S3 on ORCH-3522): **the phone's Start tab.** A bottom bar with Chats and
+  Start; Start lists each workspace with its Publish pins (tiles) and Open dashboard. The workspace sends its pins
+  with `PUT /v1/me/pins` after each pin or unpin and on relay connect; the relay hands them, with the dashboard address
+  the admin set, only to the phones that have the workspace (`GET /v1/phone/workspaces`). A file pin carries its key
+  (as ORCH-2540 link buttons do); an app pin goes without its view token until A1 (ORCH-3539). Sign-in is the normal
+  relay sign-in in the in-app browser (S3); the reach dot tries only the admin's address, with no sign-in data.
 - 2026-12-09 (ORCH-3539, owner pick A1 on the ORCH-3522 decision page, `security`): **links this workspace shared
   or published reach the person's own paired phones whole**, also inside text: file links with their key, app
   links with their view token. A chat text to the own phones may carry the app link with its token. Only the own
@@ -312,3 +318,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   through only that app's own token in a link to that app. The relay database holds whole links (encrypted at
   rest, its admin can read them): accepted by the owner. Off switches: sign out a lost phone; Stop sharing or
   renew the app token in Publish.
+- 2026-12-09 (ORCH-3383, relay partners step 1): **each relay has its own two keys and a card.** Made once at first
+  start, sealed with the master key in the relay database (backup = database + master key); lost keys are never
+  replaced by themselves (`orch-relay admin keys new --confirm-lost`). The card is served at
+  `/.well-known/orch-relay`; the relay's code (8 groups of 4) is on the admin Signatures page. Contract
+  `contracts/relay-partners.md`.

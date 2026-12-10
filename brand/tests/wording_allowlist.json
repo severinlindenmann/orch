@@ -28,6 +28,9 @@
   "agents": 1,
   "signed": 1
  },
+ "workspace-addons/dashboard/src/orch_dashboard/notices.py": {
+  "Agent": 1
+ },
  "workspace-addons/dashboard/src/orch_dashboard/web/app.js": {
   "agent": 1
  },
