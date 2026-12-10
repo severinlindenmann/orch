@@ -756,8 +756,14 @@ async function chatSend() {
   if (!g && !ok) chatUi.failed.push({id:'f' + Date.now().toString(36), text, files, at:new Date().toISOString()});
   if (ok || !g) {
     if (ok && !g) chatUi.newConversation = false;
-    chatUi.drafts[id] = '';
-    const field = document.querySelector('.chat-page .chat-draft'); if (field) { field.value = ''; field.style.height = ''; }
+    // ORCH-3707: the box stayed open during the send. Words typed meanwhile stay; only this thread's box is cleared
+    // (the person may have opened another chat meanwhile).
+    if (String(chatUi.drafts[id] || '').trim() === text) {
+      chatUi.drafts[id] = '';
+      const field = Array.from(document.querySelectorAll?.('.chat-page .chat-draft, .chat-page [data-thread]') || [])
+        .find(f => f.getAttribute?.('data-thread') === id);
+      if (field && String(field.value || '').trim() === text) { field.value = ''; field.style.height = ''; }
+    }
   }
   render();
   return ok || !g ? {ok:true, text:''} : {ok:false, text:'Not sent. Try again.'};

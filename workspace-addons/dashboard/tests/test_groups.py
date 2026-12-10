@@ -241,9 +241,9 @@ def test_group_share_op_builds_the_click_argv_and_is_strict(act_server, act_orch
     for args in bad:
         assert post(act_server, {"op": "group.share", "args": args})[0] == 400, args
     assert acts(act_orch) == []
-    assert (
-        post(act_server, {"op": "group.share", "args": {"ticket": "t_abcdef", "file": "Letter 1.pdf"}})[0]
-        == 400
+    assert (  # ORCH-3709 (R1.6): a name with a space or an umlaut is a file of this ticket too
+        post(act_server, {"op": "group.share", "args": {"ticket": "t_abcdef", "file": "Brief Ü 1.pdf"}})[0]
+        == 200
     )
     assert (
         post(act_server, {"op": "group.share", "args": {"ticket": "t_abcdef", "file": "letter.pdf"}})[0]
