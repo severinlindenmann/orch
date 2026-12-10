@@ -486,6 +486,19 @@ def meetings_summary(root: Path, who: Who, mid: str, summary: str, steps: list[d
     return {"id": mid, "summary": m["summary"], "steps": m["steps"]}
 
 
+def meetings_open_steps(root: Path, who: Who, mid: str) -> dict:
+    """The next steps that have no ticket yet, with their numbers; nothing is made (the CLI shows them first)."""
+    need_person(who, "make tickets from a meeting's next steps")
+    store.part(root, "meetings")
+    m = meetings_mod.load(root, mid)
+    return {
+        "id": mid,
+        "title": m.get("title", ""),
+        "steps": [s for s in m.get("steps") or [] if not s.get("ticket")],
+        "made": [],
+    }
+
+
 def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) -> dict:
     """Ticked next steps become tickets (To do), each with the summary and steps attached; no helper starts one."""
     need_person(who, "make tickets from a meeting's next steps")

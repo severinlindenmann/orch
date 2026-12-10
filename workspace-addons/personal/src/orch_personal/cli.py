@@ -4,6 +4,7 @@ a next step (R2.7) and refuses with exit 2 and one plain sentence."""
 from __future__ import annotations
 
 import argparse
+import datetime
 import getpass
 import json
 import os
@@ -48,6 +49,36 @@ def _emit(args, data: dict, text: str, nxt: str) -> int:
     else:
         print(f"{text}\nNext: {nxt}" if text else f"Next: {nxt}")
     return 0
+
+
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _due_day(due: str) -> str:
+    try:
+        d = datetime.date.fromisoformat(due)
+    except ValueError:
+        return due
+    return f"{_DAYS[d.weekday()]} {d.day} {_MONTHS[d.month - 1]}"
+
+
+def _open_steps_text(r: dict) -> str:
+    steps = r["steps"]
+    if not steps:
+        return f"{r['title']} · no next step is waiting for a ticket."
+    lines = [f"{r['title']} · {len(steps)} next {'step' if len(steps) == 1 else 'steps'}, no ticket yet:"]
+    for s in steps:
+        who = s.get("who") if (s.get("who") or "").lower() != "you" else ""
+        bits = [b for b in (who, s.get("due") and "until " + _due_day(s["due"])) if b]
+        lines.append(f"  {s['n']}  {s['text']}" + (f"  ({', '.join(bits)})" if bits else ""))
+    return "\n".join([*lines, "Nothing made yet."])
+
+
+def _open_steps_next(r: dict, meeting: str) -> str:
+    if not r["steps"]:
+        return f"orch personal meetings show {meeting}"
+    return f"orch personal meetings tickets {meeting} --steps " + ",".join(str(s["n"]) for s in r["steps"])
 
 
 def _fail(args, msg: str) -> int:
@@ -510,12 +541,13 @@ def _meetings(root: Path, who: api.Who, args) -> int:
             args, r, "Saved the summary and next steps.", f"orch personal meetings show {args.meeting}"
         )
     if sub == "tickets":
-        nums = None
-        if args.steps:
-            try:
-                nums = [int(x) for x in args.steps.split(",") if x.strip()]
-            except ValueError:
-                raise Refused("--steps takes numbers, for example 1,3.") from None
+        if not args.steps:  # first the texts, then the person picks: nothing is made yet
+            r = api.meetings_open_steps(root, who, args.meeting)
+            return _emit(args, r, _open_steps_text(r), _open_steps_next(r, args.meeting))
+        try:
+            nums = [int(x) for x in args.steps.split(",") if x.strip()]
+        except ValueError:
+            raise Refused("--steps takes numbers, for example 1,3.") from None
         r = api.meetings_tickets(root, who, args.meeting, nums)
         text = "\n".join(f"{x['key']}: {x['text']}" for x in r["made"])
         return _emit(args, r, text, "orch ticket list")
@@ -872,7 +904,10 @@ def main(argv=None) -> int:
     s.add_argument("--step", action="append", help='"text | who | due", once per next step')
     s = p(m, "tickets", help="make tickets from next steps (person)")
     s.add_argument("meeting")
-    s.add_argument("--steps", help="which steps, for example 1,3 (default: every step without a ticket)")
+    s.add_argument(
+        "--steps",
+        help="which steps to make tickets for, for example 1,3 (without it, the steps are only listed)",
+    )
     p(m, "delete", help="delete a meeting from Personal (person)").add_argument("meeting")
     s = p(m, "rules", help="what helpers may do with meetings")
     s.add_argument("--read", choices=store.READ)

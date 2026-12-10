@@ -339,6 +339,36 @@ def test_a_recorder_is_never_asked_directly(cli, ws, monkeypatch):
     assert calls(data) == []
 
 
+def test_tickets_without_steps_only_lists_the_texts(cli, ws, fake_tickets, monkeypatch, capsys):
+    from orch_personal import cli as cli_mod
+
+    _, mid = taken_in(cli, ws)
+    code, r = jrun(cli, "meetings", "tickets", mid)
+    assert code == 0 and r["made"] == [] and r["steps"]
+    assert r["next"] == f"orch personal meetings tickets {mid} --steps " + ",".join(
+        str(s["n"]) for s in r["steps"]
+    )
+    assert not any(x["argv"][:2] == ["ticket", "new"] for x in fake_tickets())  # nothing made
+    assert jrun(cli, "meetings", "show", mid)[1]["steps"][0]["ticket"] is None
+    text = cli_mod._open_steps_text({**r, "title": "Kundentermin"})
+    assert text.startswith(f"Kundentermin · {len(r['steps'])} next steps, no ticket yet:")
+    assert "  1  Offerte v2 mit Fixpreis Phase 1 senden  (Lea Brunner, until Fri 20 Nov)" in text
+    assert text.endswith("Nothing made yet.")
+    # a step said by you shows no name; without a date there are no brackets
+    one = {
+        "title": "T",
+        "steps": [
+            {"n": 2, "text": "Pay", "who": "you", "due": ""},
+            {"n": 3, "text": "Call", "who": "Anna", "due": ""},
+        ],
+    }
+    assert "  2  Pay\n  3  Call  (Anna)" in cli_mod._open_steps_text(one)
+    # with --steps the tickets are made, and a step that has one is not listed again
+    assert jrun(cli, "meetings", "tickets", mid, "--steps", "1")[0] == 0
+    left = jrun(cli, "meetings", "tickets", mid)[1]
+    assert [s["n"] for s in left["steps"]] == [s["n"] for s in r["steps"] if s["n"] != 1]
+
+
 def test_a_claimed_step_is_not_made_twice_and_a_failed_attach_is_retried(cli, ws, fake_tickets, monkeypatch):
     from orch_personal import api, meetings
 
@@ -346,19 +376,19 @@ def test_a_claimed_step_is_not_made_twice_and_a_failed_attach_is_retried(cli, ws
     m = meetings.load(ws, mid)
     m["steps"][0]["making"] = __import__("time").time()  # another click is making it right now
     meetings.save_meeting(ws, m)
-    code, r = jrun(cli, "meetings", "tickets", mid)
+    code, r = jrun(cli, "meetings", "tickets", mid, "--steps", "1,2")
     assert code == 0 and [x["n"] for x in r["made"]] == [2]
     real = api._attach
     monkeypatch.setattr(api, "_attach", lambda *a: (_ for _ in ()).throw(api.Refused("attach failed")))
     m = meetings.load(ws, mid)
     m["steps"][0].pop("making")
     meetings.save_meeting(ws, m)
-    code, d = jrun(cli, "meetings", "tickets", mid)
+    code, d = jrun(cli, "meetings", "tickets", mid, "--steps", "1")
     assert code == 2 and "attach failed" in d["error"]
     step = meetings.load(ws, mid)["steps"][0]
     assert step["ticket"] and step["attached"] is False
     monkeypatch.setattr(api, "_attach", real)
     news = sum(1 for x in fake_tickets() if x["argv"][:2] == ["ticket", "new"])
-    code, r = jrun(cli, "meetings", "tickets", mid)
+    code, r = jrun(cli, "meetings", "tickets", mid, "--steps", "1")
     assert code == 0 and r["made"][0]["ticket"] == step["ticket"]
     assert sum(1 for x in fake_tickets() if x["argv"][:2] == ["ticket", "new"]) == news  # no second ticket
