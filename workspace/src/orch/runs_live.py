@@ -2564,10 +2564,6 @@ def cleanup(root: Path) -> list[str]:
             continue
         if tickets.is_manager(root, tid):
             continue  # ORCH-147: the Manager is always on; only the person stops it or starts it fresh
-        if _runs_check_wait(rec):
-            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
-        if _keeps_busy(root, rec):
-            continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         try:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):
@@ -2576,7 +2572,13 @@ def cleanup(root: Path) -> list[str]:
         # the full hour, so Continue on a Review ticket keeps its session (fb4). Attention keeps the hour.
         short = live.get("state") == "idle" and _finished(root, tid) and _crowded(root)
         lim = min(limit, FINISHED_IDLE_SECONDS) if short else limit
-        if (idle > lim or _done_for(root, tid, limit)) and _claim_close(root, rec, short and idle <= limit):
+        if not (idle > lim or _done_for(root, tid, limit)):
+            continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
+        if _runs_check_wait(rec):
+            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
+        if _keeps_busy(root, rec):
+            continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
+        if _claim_close(root, rec, short and idle <= limit):
             try:
                 _close(root, rec, interrupt=False)
             except Exception:  # the close failed: input may go in again; the next cleanup tries again
