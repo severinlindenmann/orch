@@ -256,6 +256,19 @@ def test_counts_valid_and_denominators(ws, capsys):
     assert read["runs"] == {"used": 2, "of": 2, "unseen": 0}
 
 
+def test_counts_writes_the_waiting_lines_of_an_ended_run(ws, capsys):
+    """ORCH-3657: run B ended with a line still waiting in pending/<run>/ (its lock was busy). The next
+    counts read writes it, so the answer is complete and the line is counted."""
+    w = RecordWriter(ws, hider=hider.Hider({"deploy-key": "KEYVALUE-abc123XYZ-secret"}))
+    w._spool(example(run=RUN_B, ticket=TICKET_B, id="toolu_b9", at=at(30)), None, False)
+    assert list((record_dir(ws) / "pending" / RUN_B).iterdir())
+    code, (ans,) = cli_lines(capsys, "counts", "--from", "2026-11-16", "--to", "2026-11-16")
+    assert code == 0 and ans["complete"] is True and ans["unavailable"] == []
+    assert not list((record_dir(ws) / "pending" / RUN_B).iterdir())
+    read = next(i for i in ans["items"] if i["name"] == "Read")
+    assert read["uses"] == 6  # the 5 of the fixture and the one that waited
+
+
 def test_counts_window_nothing_and_errors(ws, capsys, monkeypatch):
     # the fixture's runs are on 2026-11-16: pin "today" far from them so the default window never reaches them
     monkeypatch.setattr(cli_record, "_today", lambda: datetime(2026, 6, 30, tzinfo=UTC))
