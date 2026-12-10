@@ -302,33 +302,69 @@ def versioned_page(html: bytes) -> bytes:
 
 # ORCH-3569 step 4: the page loaded 68 script files one by one (over the private address 0.3-1.5 s each, cold). A run
 # of plain `<script src>` tags in a row is sent as one file `bundle-<hash>.js` (the same files joined in their order),
-# kept for good like a versioned file. Only files of one kind go together: strict ones ('use strict' first) with
-# strict ones, the others with the others, so no file runs in another mode than on its own. A file with
-# attributes (defer) or that looks at document.currentScript keeps its own tag. 68 tags -> 14 requests.
+# kept for good like a versioned file. Joined, files share one script: only files of one mode go together (strict
+# ones with strict ones), and a file starts a new bundle when it declares a top-level function, const, let or class
+# whose name a file before it in the bundle declares too or tests with `typeof` (one script hoists functions and
+# holds a later `const` in its dead zone; apart, each file ran before the next one existed). A file with attributes
+# (defer) or that looks at document.currentScript keeps its own tag. 68 tags -> 14 requests. One difference stays:
+# an uncaught error at the top level of a file now stops the rest of its bundle (the page is broken either way).
 BUNDLE_NAME = re.compile(rf"bundle-[0-9a-f]{{{VERSION_LEN}}}\.js")
 SCRIPT_TAG = re.compile(rb'<script src="([A-Za-z0-9_][A-Za-z0-9_./-]*\.js)"></script>')
 _LEAD = re.compile(rb"(?:\s+|//[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
+_TOP_FUNC = re.compile(rb"^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)", re.MULTILINE)
+_TOP_LEX = re.compile(rb"^(?:const|let|class)\s+([A-Za-z_$][\w$]*)", re.MULTILINE)
+_TOP_LEX_PATTERN = re.compile(rb"^(?:const|let)\s*[{\[]([^}\]=]*)[}\]]", re.MULTILINE)
+_TYPEOF = re.compile(rb"typeof\s*\(?\s*([A-Za-z_$][\w$]*)")
+_IDENT = re.compile(rb"[A-Za-z_$][\w$]*")
 _BUNDLES: dict[str, tuple[bytes, tuple[str, ...]]] = {}  # bundle name -> (its body, its files in order)
 _BUNDLES_LOCK = threading.Lock()
-_BUNDLES_MAX = 64  # a page has about a dozen; an update in between adds new ones
+_BUNDLES_MAX = 64  # the newest used; a page has about a dozen, an update in between adds new ones
+_REMADE = {"at": 0.0}  # when an unknown bundle name last made the bundles again (at most every REMAKE_GAP)
+REMAKE_GAP = 10.0
 
 
 def _strict(body: bytes) -> bool:
-    """The file starts (after comments) with the 'use strict' directive: it runs in strict mode on its own."""
+    """The file starts (after a byte order mark and comments) with the 'use strict' directive: it runs in strict
+    mode on its own."""
+    body = body.removeprefix(b"\xef\xbb\xbf")
     rest = body[_LEAD.match(body).end() :]
-    return rest.startswith((b"'use strict'", b'"use strict"'))
+    return rest.startswith((b"'use strict'", b'"use strict"')) and rest[12:].lstrip(b" \t")[:1] in (
+        b";",
+        b"\n",
+        b"\r",
+        b"",
+    )
 
 
-def _bundle(names: tuple, bodies: tuple, _tags: tuple = ()) -> bytes:
+def _names(body: bytes) -> tuple[set, set, set]:
+    """(top-level functions, top-level const/let/class, names tested with typeof) of a file. Top level = written at
+    the start of a line, the style of every page file."""
+    lex = set(_TOP_LEX.findall(body))
+    for group in _TOP_LEX_PATTERN.findall(
+        body
+    ):  # const {a, b: c} = ...: a and c (b is a key, also harmless here)
+        lex.update(_IDENT.findall(group))
+    return set(_TOP_FUNC.findall(body)), lex, set(_TYPEOF.findall(body))
+
+
+def _bundle(names: tuple, bodies: tuple, *_rest) -> bytes:
     """One script tag for files that run one after the other: their bodies joined (`;` between, so a file that ends
     without one cannot run into the next), kept under the name of its content hash."""
     body = b"\n;\n".join(bodies) + b"\n"
     name = f"bundle-{content_tag(body)[:VERSION_LEN]}.js"
     with _BUNDLES_LOCK:
+        _BUNDLES.pop(name, None)  # the newest at the end: the oldest unused go first
         _BUNDLES[name] = (body, tuple(names))
         while len(_BUNDLES) > _BUNDLES_MAX:
             _BUNDLES.pop(next(iter(_BUNDLES)))
     return f'<script src="{name}"></script>'.encode()
+
+
+def _close(pieces: list, group: list) -> None:
+    """The group so far as one tag: a bundle of two or more files, or the one file's own tag."""
+    if group:
+        pieces.append(_bundle(*zip(*group)) if len(group) > 1 else group[0][2])
+        group.clear()
 
 
 def bundled_page(html: bytes) -> bytes:
@@ -342,26 +378,32 @@ def bundled_page(html: bytes) -> bytes:
             j += 1
         run = tags[i:j]
         out.append(html[at : run[0].start()])
-        pieces, group, kind = [], [], None
+        pieces: list[bytes] = []
+        group: list[tuple] = []
+        kind, funcs, lexes, tested = None, set(), set(), set()
+
         for m in run:
             name = m.group(1).decode()
             try:
                 body = page_asset(name)
             except Exception:  # noqa: BLE001 - a missing file keeps its own tag (and its 404), as before
                 body = None
-            alone = body is None or b"currentScript" in body
-            mode = None if alone else _strict(body)
-            if group and (alone or mode != kind):
-                pieces.append(_bundle(*zip(*group)) if len(group) > 1 else group[0][2])
-                group = []
-            if alone:
+            if body is None or b"currentScript" in body:
+                _close(pieces, group)
                 pieces.append(m.group(0))
                 kind = None
                 continue
-            kind = mode
+            mode = _strict(body)
+            f, lx, ty = _names(body)
+            if group and (mode != kind or (f | lx) & (funcs | lexes) or lx & tested):
+                _close(pieces, group)
+            if not group:
+                kind, funcs, lexes, tested = mode, set(), set(), set()
+            funcs |= f
+            lexes |= lx
+            tested |= ty
             group.append((name, body, m.group(0)))
-        if group:
-            pieces.append(_bundle(*zip(*group)) if len(group) > 1 else group[0][2])
+        _close(pieces, group)
         out.append(b"\n".join(pieces))
         at = run[-1].end()
         i = j
@@ -370,16 +412,21 @@ def bundled_page(html: bytes) -> bytes:
 
 
 def _bundle_entry(name: str) -> tuple[bytes, tuple[str, ...]] | None:
-    """A bundle this process made; after a restart the page's bundles are made again from the current files."""
+    """A bundle this process made; after a restart the page's bundles are made again from the current files, at most
+    every REMAKE_GAP seconds (a made-up name costs a lookup, not a read of every page file)."""
     with _BUNDLES_LOCK:
         got = _BUNDLES.get(name)
-    if got is None:
-        for page in ("index.html", "signin.html"):
-            with contextlib.suppress(Exception):
-                bundled_page(web_file(page))
-        with _BUNDLES_LOCK:
-            got = _BUNDLES.get(name)
-    return got
+        if got is not None:
+            return got
+        now = time.monotonic()
+        if now - _REMADE["at"] < REMAKE_GAP:
+            return None
+        _REMADE["at"] = now
+    for page in ("index.html", "signin.html"):
+        with contextlib.suppress(Exception):
+            bundled_page(web_file(page))
+    with _BUNDLES_LOCK:
+        return _BUNDLES.get(name)
 
 
 def bundle_body(name: str) -> bytes | None:

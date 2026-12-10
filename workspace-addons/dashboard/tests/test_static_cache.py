@@ -269,3 +269,27 @@ def test_the_page_files_never_look_at_the_sign_in_store(server, monkeypatch):
     assert looks == []
     _get(server, "/api/state")
     assert "/api/state" in looks
+
+
+def test_files_that_would_change_when_joined_are_not_joined(monkeypatch):
+    """A file joins the bundle before it only when one script behaves as the files did apart: same mode, no top-level
+    name declared twice (hoisting), no `typeof` of a later const (dead zone), no currentScript, nothing missing."""
+    files = {
+        "a.js": b"'use strict';\nfunction one() {}\nconst A = 1;\n",
+        "b.js": b"// note\n'use strict'\nconst B = typeof Later;\n",
+        "c.js": b"'use strict';\nconst Later = 2;\n",  # b tests it with typeof: a new bundle
+        "d.js": b"'use strict';\nfunction one() {}\n",  # c's bundle has no `one`: joins c
+        "e.js": b"\xef\xbb\xbf'use strict';\nfunction one() {}\n",  # BOM, strict; `one` again: new bundle
+        "f.js": b"function loose() {}\n",  # not strict: new bundle
+        "g.js": b"'use strict';\nconst me = document.currentScript;\n",  # alone
+        "h.js": b"'use strict' + x;\n",  # not a directive
+    }
+    monkeypatch.setattr(srv_mod, "page_asset", lambda n: files[n])
+    html = "".join(f'<script src="{n}"></script>\n' for n in files).encode()
+    import re
+
+    tags = re.findall(r'<script src="([^"]+)"', srv_mod.bundled_page(html).decode())
+    groups = [list(srv_mod.bundle_parts(t)) if srv_mod.BUNDLE_NAME.fullmatch(t) else [t] for t in tags]
+    assert groups == [["a.js", "b.js"], ["c.js", "d.js"], ["e.js"], ["f.js"], ["g.js"], ["h.js"]]
+    assert srv_mod._strict(files["e.js"]) and srv_mod._strict(b"'use strict'\nfoo()")
+    assert not srv_mod._strict(files["h.js"])
