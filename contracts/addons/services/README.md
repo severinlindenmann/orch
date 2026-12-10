@@ -9,7 +9,7 @@ The add-on has no background process of its own. Parent plan ORCH-23; the page f
 Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
 
 ## Manifest (`workspace-addons/services/src/orch_services/orch-addon.toml`)
-`name = "services"`, not recommended (off until `orch addon add services`), no `background`, no `needs`,
+`name = "services"`, not recommended (off until `orch addon add services`), no `background`, no `needs`, `leave = true`,
 `gitignore = [".orch/addons/services/"]`, `[dashboard] label = "Services"`, `icon = "box"`.
 
 ## Files (all under `.orch/addons/services/`, gitignored, local to this computer)
@@ -65,6 +65,7 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
 | `auto <id> on \| off` | `{"service": row, "next"}` |
 | `important <id> on \| off` | `{"service": row, "next"}`; only the record changes (the job keeps running). On the page, Stop on a job marked important asks once first (ORCH-641) |
 | `remove <id>` | `{"removed": id, "next"}`: stops it, removes the platform entry and the record, keeps the log |
+| `leave` | `{"removed": [names], "next"}`, run by `orch uninstall` first (manifest `leave = true`): stops and removes every service orch made here (platform entry, Windows keeper, program and record; logs stay); adopted jobs are left as they are. One it cannot remove, or a record it cannot read: exit 2 with the `remove` line, and the uninstall stops before anything else changed (ORCH-3664) |
 | `log <id> [--lines N]` (default 20, max 1000) | `{"id", "lines": [...]}`; every line goes through the core secret scan, a hit shows `••••••` in place of the value (the whole line when the value cannot be told apart) |
 | `found` | `{"found": [item]}`; item = `id` (`launchd:<label>` \| `systemd:<unit>`; plain programs are no items), `name`, `running`, `since`, `what` (one plain line), `how` (`kind`, `label`/`unit`, `path`, `pid`?), `command` (secret scan hits as `••••••`), `auto`. Nothing found = `[]` and one plain sentence; `others`? = number of plain programs running in the workspace folder (shown as one line "N other programs run here", only when > 0); Windows: `[]` and `"note"`. Reads only |
 | `adopt <found-id> [--name X] [--id SLUG] [--ticket ID]` | `{"service": row, "next"}`: Manage with orch (see below) |
@@ -151,5 +152,7 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
 `orch addon remove services` removes the skill and AGENTS block and the command; tickets and the core keep working.
 Records and logs stay (unless `--purge`), and services already handed to the computer keep running: remove them
 first (`orch services remove <id>`) if they should stop.
+`orch uninstall` does that for every service by itself (`leave`), so nothing of orch keeps running or starts again
+at the next sign-in, and `uv tool uninstall` can remove orch's folder (a running Windows keeper holds it).
 
 `act list -- services --json` returns the same read-only object as `list --json`, for the dashboard ticket preview section. The dashboard matches `made_by.ticket`, shows only running rows with a port, and uses `url` when supplied. No start or stop is implied by this read.

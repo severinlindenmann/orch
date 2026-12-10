@@ -55,7 +55,7 @@ GITIGNORE_RE = re.compile(r"(?!/)(?![A-Za-z]:)(?!.*\.\.)(?!.*\\)[A-Za-z0-9_./* -
 PAGE_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]{0,200}")
 TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
-    "ticket_view recommended gitignore runs_agents requires needs page "
+    "ticket_view recommended gitignore runs_agents requires needs leave page "
     "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
     "api-credits setup run_card event_formats merge_queue chat_notes".split()
 )
@@ -1601,7 +1601,15 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         ):
             raise _bad("a [[ticket_view]] row needs field, label and format")
     m["ticket_view"] = tv
-    for key in ("recommended", "runs_agents", "needs", "ticket_ext_inert", "checks_own_stop", "before_start"):
+    for key in (
+        "recommended",
+        "runs_agents",
+        "needs",
+        "leave",
+        "ticket_ext_inert",
+        "checks_own_stop",
+        "before_start",
+    ):
         if not isinstance(m.setdefault(key, False), bool):
             raise _bad(f"{key} is true or false")
     gi = m.setdefault("gitignore", [])
@@ -2977,6 +2985,50 @@ def _set_gitignore(root: Path, name: str, lines: list[str]) -> None:
 def _remove_skill_folders(root: Path, name: str) -> None:
     """Exactly orch-<name>: never a neighbour such as orch-<name>-x (another add-on or the user's skill)."""
     skills.remove_skill(root, f"orch-{name}")
+
+
+def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
+    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run."""
+    env = {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()}
+    try:
+        r = subprocess.run(
+            [sys.executable, "-P", "-m", m["run"], "leave", "--json"],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.returncode, r.stdout or ""
+
+
+def leave(root: Path, name: str) -> str | None:
+    """`orch uninstall`: an add-on with `leave = true` removes what it put on this computer outside the
+    workspace folder for this workspace (a service entry, a scheduled task) and stops what it started there,
+    before orch is taken away (ORCH-3664). Returns its one line, None when it has no leave step. Refused with
+    its own next step when it cannot: nothing else has changed yet then."""
+    m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here
+    if m is None or not m.get("leave"):
+        return None
+    r = _run_leave(root, name, m)
+    said = None
+    if r is not None:
+        try:
+            data = json.loads(r[1].strip().splitlines()[-1]) if r[1].strip() else {}
+        except ValueError:
+            data = {}
+        said = (data.get("error") or data.get("next")) if isinstance(data, dict) else None
+    if r is None or r[0] != 0:
+        raise Refused(
+            str(said or f"The {name} add-on could not remove what it runs on this computer.")
+            + ("" if said else f" Look with: orch {name} --help, then run orch uninstall again.")
+        )
+    return str(said) if said else None
 
 
 def remove(root: Path, name: str, purge: bool = False) -> None:
