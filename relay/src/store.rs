@@ -600,6 +600,19 @@ fn too_many_marks(d: &str) -> bool {
 }
 
 /// Description of a workspace (admin- or self-written): plain one-line text (NFC-normalised), up to 280 characters.
+/// A workspace name the admin types (ORCH-3731): 1 to 80 characters of plain text on one line, the same characters
+/// as a description; returned trimmed.
+pub fn valid_ws_name(n: &str) -> Result<String, &'static str> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 80 {
+        return Err("Give the workspace a name (up to 80 characters).");
+    }
+    if !n.chars().all(good_char) {
+        return Err("The name must be plain text on one line (letters, numbers, punctuation and symbols only).");
+    }
+    Ok(n.to_string())
+}
+
 pub fn valid_description(d: &str) -> Result<String, &'static str> {
     use unicode_normalization::UnicodeNormalization;
     let d: String = d.trim().nfc().collect();
@@ -853,11 +866,14 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
     }
     // Phone uploads never named in a sent text or v2 message go after 24 hours.
     // A blob a stored problem names goes with that problem (crate::problems::purge), not by its own age.
+    // ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
     crate::problems::purge(c, data_dir, cutoff)?;
     let mut st = c.prepare(
         "SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
            AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
-           AND id NOT IN (SELECT blob_id FROM problems)",
+           AND id NOT IN (SELECT blob_id FROM problems)
+           AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
+           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)",
     )?;
     let ids: Vec<String> = st
         .query_map([cutoff, at - 86400], |r| r.get(0))?

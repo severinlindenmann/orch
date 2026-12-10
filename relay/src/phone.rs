@@ -127,25 +127,23 @@ async fn pair(State(app): State<AppState>, body: Bytes) -> Res<(StatusCode, Json
         Some(caps) => crate::msgv2::set_caps(&tx, &pid, caps)?,
         None => crate::msgv2::clear_caps(&tx, &pid)?,
     }
-    tx.commit()?;
-    let (list, dev_name): (String, String) = c.query_row(
+    // ORCH-3731: the reply is built inside the same transaction; an error before the commit leaves the code
+    // unused, and nothing can fail after it (the phone always gets the token of a spent code).
+    let (list, dev_name): (String, String) = tx.query_row(
         "SELECT workspaces,name FROM phones WHERE id=?1",
         [&pid],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     // Its workspaces now list this phone (refresh) and may send to it.
-    store::bump_and_hint(&c, &app.key, &store::parse_ws_list(&list))?;
+    store::bump_and_hint(&tx, &app.key, &store::parse_ws_list(&list))?;
     let ws: Vec<Value> = store::parse_ws_list(&list)
         .iter()
-        .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
+        .filter_map(|w| store::ws_name(&tx, w).map(|n| json!({"id": w, "name": n})))
         .collect();
-    Ok((
-        StatusCode::CREATED,
-        Json(
-            json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
-            "msg": crate::msgv2::caps_or_v1(&c, &pid)}),
-        ),
-    ))
+    let reply = json!({"phone_id": pid, "token": token, "name": dev_name, "workspaces": ws,
+        "msg": crate::msgv2::caps_or_v1(&tx, &pid)});
+    tx.commit()?;
+    Ok((StatusCode::CREATED, Json(reply)))
 }
 
 async fn register_push(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<StatusCode> {
@@ -248,10 +246,7 @@ async fn questions(
         .and_then(|l| l.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 100);
-    let after = q
-        .get("after")
-        .and_then(|c| decode_cursor(c))
-        .unwrap_or(i64::MAX);
+    let after = after_cursor(&q)?;
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     let rows: Vec<store::Msg> = open_questions(&c, &pid, &ws)?
@@ -272,6 +267,17 @@ async fn questions(
     Ok(Json(json!({"items": items, "next": next})))
 }
 
+/// The `after` cursor of a newest-first list (`next` of the page before); none = from the newest. ORCH-3731: a
+/// cursor that does not read is refused, never taken for "from the newest" (a client would repeat page one).
+fn after_cursor(q: &HashMap<String, String>) -> Res<i64> {
+    match q.get("after").filter(|a| !a.is_empty()) {
+        None => Ok(i64::MAX),
+        Some(a) => decode_cursor(a).ok_or_else(|| {
+            invalid("`after` is not a cursor of this list. Use `next` from the page before, or leave it out.")
+        }),
+    }
+}
+
 /// `GET /v1/phone/messages`: text messages between this phone and the workspaces on its list, newest first:
 /// what workspaces sent to this phone or to `phones`, and what this phone sent.
 async fn messages(
@@ -284,10 +290,7 @@ async fn messages(
         .and_then(|l| l.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 100);
-    let after = q
-        .get("after")
-        .and_then(|c| decode_cursor(c))
-        .unwrap_or(i64::MAX);
+    let after = after_cursor(&q)?;
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     // Filter by sender/peer and time in SQL (indexed); broadcasts only from after this phone paired (L3).
@@ -760,6 +763,35 @@ async fn answer(
             .optional()?;
         if let Some(p) = prev {
             let (b, _) = store::open_payload(&app.key, &p);
+            // ORCH-3731: the same answer again from this phone (a retry after a lost reply, without or with
+            // another client_id) is a duplicate: the same signed bytes, or the same words when unsigned
+            if p.from == pid {
+                let stored: Option<String> = c
+                    .query_row(
+                        "SELECT sig_digest FROM messages WHERE id=?1",
+                        [&p.id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                let same = match envelope.as_ref().and_then(|e| e["signed"].as_str()) {
+                    Some(signed) => {
+                        use base64::Engine;
+                        use sha2::{Digest, Sha256};
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD
+                            .decode(signed)
+                            .ok()
+                            .is_some_and(|bytes| stored == Some(hex::encode(Sha256::digest(bytes))))
+                    }
+                    None => stored.is_none() && b["answer"].as_str() == Some(text),
+                };
+                if same {
+                    return Ok((
+                        StatusCode::OK,
+                        Json(json!({"id": p.id, "client_id": cid, "duplicate": true})),
+                    ));
+                }
+            }
             return Err(already_answered(format!(
                 "This question was already answered: {}.",
                 b["answer"].as_str().unwrap_or("")

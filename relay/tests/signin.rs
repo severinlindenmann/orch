@@ -1731,3 +1731,72 @@ async fn person_names_use_only_what_workspaces_accept() {
         .await;
     assert_eq!(s, 201);
 }
+
+/// ORCH-3731: a second setup start (another tab) while the first one finishes never stores a secret the person
+/// never saw: the finish keeps only the secret its code was checked against, or refuses.
+#[tokio::test]
+async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
+    let t = start().await;
+    let (id, token) = add_person(&t, "Anna", json!({})).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    let secret = b32dec(v["key"].as_str().unwrap());
+    let seen: Vec<u8> = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT totp_pending FROM people WHERE id=?1", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let base = t.base.clone();
+    let tok = token.clone();
+    let finish = tokio::spawn(async move {
+        http()
+            .post(format!("{base}/signin/setup/finish"))
+            .header("Origin", ORIGIN)
+            .json(&json!({"token": tok, "password": PW, "code": code}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    });
+    // the other tab starts again while the password is hashed
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let again = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    let finished = finish.await.unwrap();
+    let kept: Option<Vec<u8>> = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT totp FROM people WHERE id=?1", [&id], |r| r.get(0))
+        .unwrap();
+    if finished == 200 {
+        assert_eq!(
+            kept.as_deref(),
+            Some(&seen[..]),
+            "the kept secret is the one the code was checked against"
+        );
+    } else {
+        assert_eq!(finished, 410);
+        assert!(kept.is_none());
+        assert_eq!(again.status(), 200);
+    }
+}

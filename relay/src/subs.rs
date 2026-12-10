@@ -618,7 +618,15 @@ fn seq_of(c: &Connection, id: &str) -> Res<i64> {
         |r| r.get(0),
     )
     .optional()?
-    .ok_or_else(|| invalid("`after` is not a known event."))
+    // ORCH-3731: an event id the relay no longer has (older than 90 days, purged) or never had: one clear answer
+    // that says to start over, never the same 422 for good
+    .ok_or_else(|| ApiError {
+        status: StatusCode::GONE,
+        code: "start_over",
+        message:
+            "That event is not kept here (any more). Start again without `after` or Last-Event-ID."
+                .into(),
+    })
 }
 
 // ---------- public routes ----------

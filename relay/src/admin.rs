@@ -239,10 +239,8 @@ async fn add_ws(
 ) -> Res<(StatusCode, Json<Value>)> {
     guard(&app, &h)?;
     let v = parse_body(&body)?;
-    let name = v["name"].as_str().unwrap_or("").trim();
-    if name.is_empty() || name.chars().count() > 80 {
-        return Err(invalid("Give the workspace a name (up to 80 characters)."));
-    }
+    let name = store::valid_ws_name(v["name"].as_str().unwrap_or("")).map_err(invalid)?;
+    let name = name.as_str();
     let tags = parse_tags(&v["tags"]).or_else(|_| {
         if v["tags"].is_null() {
             Ok(vec![])
@@ -321,10 +319,8 @@ async fn edit_ws(
     };
     crate::look::apply(&c, "workspaces", &id, &lk, "admin")?;
     if let Some(n) = v.get("name") {
-        let n = n.as_str().unwrap_or("").trim();
-        if n.is_empty() {
-            return Err(invalid("The name must not be empty."));
-        }
+        // ORCH-3731: the same check as a new name (length, one line, no control or direction characters)
+        let n = store::valid_ws_name(n.as_str().unwrap_or("")).map_err(invalid)?;
         c.execute("UPDATE workspaces SET name=?2 WHERE id=?1", params![id, n])?;
     }
     if let Some(d) = v.get("description") {

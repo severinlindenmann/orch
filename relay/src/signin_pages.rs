@@ -862,7 +862,7 @@ async fn setup_finish(
         ));
     }
     let typed = v["code"].as_str().unwrap_or("").trim().to_string();
-    let (id, step) = {
+    let (id, step, verified) = {
         let c = app.db.lock().unwrap();
         let (id, _) = match setup_person(&c, &token, &addr) {
             Ok(x) => x,
@@ -874,11 +874,15 @@ async fn setup_finish(
             })
             .ok()
             .flatten();
-        let Some(secret) = pending.and_then(|b| si::open_totp(&app.key, &id, &b)) else {
+        let Some(blob) = pending else {
+            return api_err(gone(SETUP_GONE));
+        };
+        let Some(secret) = si::open_totp(&app.key, &id, &blob) else {
             return api_err(gone(SETUP_GONE));
         };
         match si::totp_check(&secret, &typed, now(), -1) {
-            Some(step) => (id, step),
+            // ORCH-3731: the secret the code was checked against is the one that is kept (see the UPDATE below)
+            Some(step) => (id, step, blob),
             None => {
                 si::fail(&c, &si::addr_key(&addr));
                 return api_err(invalid(
@@ -901,8 +905,8 @@ async fn setup_finish(
         // only while this link is still the open one (a second finish, or a reset in between, changes nothing)
         let n = tx.execute(
             "UPDATE people SET pw_hash=?3, totp=totp_pending, totp_pending=NULL, totp_step=?4, setup_hash=NULL,
-             setup_exp=NULL, link_hash=?5, link_exp=?6 WHERE id=?1 AND setup_hash=?2 AND setup_exp>?7 AND totp_pending IS NOT NULL",
-            params![id, token_hash(&token), hash, step, link_hash, now() + si::LINK_SECS, now()],
+             setup_exp=NULL, link_hash=?5, link_exp=?6 WHERE id=?1 AND setup_hash=?2 AND setup_exp>?7 AND totp_pending=?8",
+            params![id, token_hash(&token), hash, step, link_hash, now() + si::LINK_SECS, now(), verified],
         )?;
         if n != 1 {
             return Ok(0);
