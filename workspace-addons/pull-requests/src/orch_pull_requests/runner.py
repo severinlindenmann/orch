@@ -450,11 +450,14 @@ class Runner:
             b = v.get("baseRefName") or ""
             if base and b != base:
                 continue
-            if not self.own_checks_ready(r, v, repo, b):
-                continue
             proof = carded or owner_change(v)
             lone = self.lone_reason(v, proof)
             if lone and batch:  # it runs in a group of its own, in a later round
+                continue
+            # cheap filters first (ORCH-3828): the read of its own checks only for one that can be taken now; one
+            # that waits behind a running group (follow) is not taken this round whatever its checks say
+            behind = follow is not None and (lone or v.get("isCrossRepository") or b != follow.base)
+            if not behind and not self.own_checks_ready(r, v, repo, b):
                 continue
             if lone and not (self.is_fix(r) or self._since_lone >= LONE_EVERY - 1):
                 # not its turn (ORCH-1377): the groups behind it go on; it is taken when nothing else can run

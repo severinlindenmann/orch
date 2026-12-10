@@ -3,6 +3,8 @@ person merges is only checked (proof run), then marked for the person's Merge ca
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 from test_queue import FakeGit, FakeGitHub, make, states, url
 
@@ -414,3 +416,29 @@ def test_a_merge_said_after_an_earlier_send_back_still_counts(ws):
     _two_cards(ws, 1, f"{1:040d}", ("send_back", "2026-11-27T08:00:00Z"), ("approve", "2026-11-27T09:00:00Z"))
     said = runner.approved_merges(ws)[runner.pr_key(url(1))]
     assert said["head"] == f"{1:040d}" and said["card"].endswith("q10")
+
+
+def test_the_checks_are_read_only_for_pull_requests_that_can_be_taken_now(ws):
+    """ORCH-3828: base branch, count and "runs alone" are cheap and come before the read of the own checks."""
+    add(ws, 1, 2, 3, 4)
+    gh = FakeGitHub({1: {}, 2: CI, 3: {}, 4: {"base": "release"}})
+    reads: list[str] = []
+    real = gh.own_checks_failed
+    gh.own_checks_failed = lambda u: reads.append(u) or real(u)
+    (ws / ".orch" / "config.toml").write_text(
+        '[pull_requests]\nbases = ["develop", "release"]\n', encoding="utf-8"
+    )
+    r, _ = make(ws, gh, FakeGit())
+    batch = r.next_batch()
+    assert [e["number"] for e in batch] == [1, 3]
+    assert reads == [url(1), url(3)]  # #2 runs alone later, #4 goes to another base: no check read for them
+
+
+def test_a_pull_request_behind_a_running_group_has_its_checks_not_read(ws):
+    add(ws, 1)
+    gh = FakeGitHub({1: CI})
+    reads: list[str] = []
+    gh.own_checks_failed = lambda u: reads.append(u) or False
+    r, _ = make(ws, gh, FakeGit())
+    lead = runner.Lead("acme/app", "develop", url(9), "c" * 40, threading.Event())
+    assert r.next_batch(follow=lead) == [] and reads == []
