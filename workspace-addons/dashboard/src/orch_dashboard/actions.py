@@ -2294,6 +2294,11 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
     for number, step in enumerate(steps, 1):
         if "parent" in step or _flag(step.get("epic")):
             raise BadRequest(f"Ticket {number} cannot name a parent.")
+        # ORCH-3708: refused here, before the epic exists (inside run_op they failed after it was made)
+        if "steps" in step:
+            raise BadRequest(f"Ticket {number} cannot hold tickets of its own.")
+        if "keep_key" in step:
+            raise BadRequest("Keep it as a key works for one ticket at a time. Save the parts without it.")
         try:
             build_argv("ticket.new", {**step, "parent": "t_aaaaaa"}, root)
             attachments("ticket.new", step)
@@ -2313,7 +2318,7 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
             st, msg, child = run_op(
                 root, orch_bin, "ticket.new", {**same, **step, "parent": epic_id}, session
             )
-        except (BadRequest, Unavailable) as e:
+        except (BadRequest, Unavailable, NeedsPerson) as e:  # named in the answer, the next ones still made
             st, msg, child = 422, str(e), None
         if st == 200:
             made.append(
