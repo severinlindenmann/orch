@@ -593,11 +593,11 @@ def test_a_job_that_never_finishes_goes_back_to_the_line_and_says_so(tmp_path, c
     svc = FakeService(mode="stuck")
     c = Companion(companion_exe, tmp_path / "home", svc.port, env={"ORCH_COMPANION_PIECE_WAIT_SECONDS": "2"})
     try:
-        d, t = c.wait(lambda t: t["state"] == "waiting" and "is busy" in (t.get("problem") or ""), 60)
+        _, t = c.wait(lambda t: t["state"] == "waiting" and "is busy" in (t.get("problem") or ""), 60)
         assert "tries again at" in t["problem"] and "The recording is kept." in t["problem"]
         assert svc.deleted, "the stuck job was not deleted on the service"
         svc.mode = "ok"  # the service works again: the transcript comes
-        d, t = c.wait(lambda t: t["state"] == "done", 60)
+        _, t = c.wait(lambda t: t["state"] == "done", 60)
         assert {x["who"] for x in t["lines"]} == {"me", "others"}
     finally:
         c.close()
