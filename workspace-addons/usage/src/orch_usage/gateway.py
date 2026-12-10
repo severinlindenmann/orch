@@ -373,30 +373,15 @@ def _checks_path(root: Path) -> Path:
 
 
 def last_checks(root: Path) -> dict:
-    import json
+    from orch import statefile
 
-    try:
-        data = json.loads(_checks_path(root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return statefile.read_json(_checks_path(root))
 
 
 def _write_checks(root: Path, data: dict) -> None:
-    import json
-    import os
-    import tempfile
+    from orch import statefile
 
-    p = _checks_path(root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gwcheck.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(tmp, p)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    statefile.write_json(_checks_path(root), data, indent=None)
 
 
 def remember(root: Path, account_id: str, r: dict) -> None:
