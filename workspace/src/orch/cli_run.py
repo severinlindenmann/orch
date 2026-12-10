@@ -795,7 +795,15 @@ def dispatch(args, root: Path) -> bool:
         name = args.agent or adapters.detect_env(os.environ) or _chosen_or_generic(root)
         try:
             rec = runs.claim(
-                root, tid, by, name, args.mode, pid=args.pid, take_over=args.take_over, busy_text=args.text
+                root,
+                tid,
+                by,
+                name,
+                args.mode,
+                pid=args.pid,
+                take_over=args.take_over,
+                busy_text=args.text,
+                hand=not args.pid,  # no process of orch's: never judged as a failed start (ORCH-3658)
             )
         except runs.Busy as e:
             e.extra["claimed"] = False

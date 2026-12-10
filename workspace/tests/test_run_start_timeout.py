@@ -34,13 +34,16 @@ def _no_kill(monkeypatch):
     monkeypatch.setattr(runs.shutil, "which", lambda b: "/usr/bin/" + b)  # the agent command exists
     # the 3x live rule on every OS; the Windows floor has its own test (test_run_start_progress)
     monkeypatch.setattr(runs, "LIVE_START_FLOOR_SECONDS", 0)
+    monkeypatch.setattr(runs, "load_factor", lambda: 1.0)  # an idle computer unless a test says otherwise
+    # no retry unless a test says otherwise: these tests are the start that stays failed
+    monkeypatch.setattr(runs, "_retry_start", lambda *a, **k: False)
 
 
 def test_no_agent_after_60s_ends_the_run_and_the_ticket_says_why(proj, new_ticket):
     tid = new_ticket()
     rec = _start(proj, tid)
     text = runs.check_start_timeout(proj, tid)
-    assert text == "Couldn't start the agent: no agent session appeared"
+    assert text == "Couldn't start the agent: it did not start in time"
     assert runs.read(proj, tid) is None  # released: the ticket is free
     t = tickets.load(proj, tid)
     assert t["status"] == "waiting" and t["waiting_on"]["ref"] == text  # the run line shows the reason
@@ -63,7 +66,7 @@ def test_live_run_still_starting_counts_as_no_agent(proj, new_ticket, monkeypatc
     _start(proj, tid, mode="live", age=200, live={"state": "starting", "since": _ago(100)})
     monkeypatch.setattr(runs_live, "session_exists", lambda root, t: True)
     monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
-    assert runs.check_start_timeout(proj, tid) == "Couldn't start the agent: no agent session appeared"
+    assert runs.check_start_timeout(proj, tid) == "Couldn't start the agent: it did not start in time"
     tid2 = new_ticket("Two")
     _start(
         proj, tid2, mode="live", age=200, live={"state": "idle", "since": _ago(100)}
@@ -82,7 +85,7 @@ def test_reason_is_the_real_cause_when_known(proj, new_ticket, monkeypatch):
     assert runs.start_failure_reason(proj, runs.read(proj, tid)) == "agent command not found"
     monkeypatch.setattr(runs.shutil, "which", lambda b: "/x/" + b)
     log.write_text("segfault in launcher\n")
-    assert runs.start_failure_reason(proj, runs.read(proj, tid)) == "no agent session appeared"
+    assert runs.start_failure_reason(proj, runs.read(proj, tid)) == runs.TIMED_OUT
     assert rec["run"]
 
 
@@ -101,7 +104,7 @@ def test_chat_gets_a_message_instead_of_thinking_forever(proj, monkeypatch):
     st = chat.status(proj)  # the dashboard polls this
     assert st["running"] is False
     texts = [m["text"] for m in st["messages"]]
-    assert "Couldn't start the agent: no agent session appeared" in texts
+    assert "Couldn't start the agent: it did not start in time" in texts
     last = st["messages"][-1]
     assert last["by"] != "you"  # from the workspace: the dashboard shows it instead of "is thinking"
     assert tickets.load(proj, gid)["status"] != "waiting"  # Chat is not parked as Waiting
@@ -244,7 +247,7 @@ def test_a_static_screen_stops_counting_as_alive_after_60s(proj, new_ticket, mon
     pane.stdout = "error: could not start\n$ ls\n"  # something moved: the clock starts again
     assert runs.check_start_timeout(proj, tid, at=now + 70) is None
     text = runs.check_start_timeout(proj, tid, at=now + 140)  # 70 s of the same screen
-    assert text == "Couldn't start the agent: no agent session appeared"
+    assert text == "Couldn't start the agent: it did not start in time"
     assert runs.read(proj, tid) is None
 
 
@@ -257,7 +260,7 @@ def test_the_log_detail_is_the_agents_last_line_not_orchs_own(proj, new_ticket):
     assert runs.check_start_timeout(proj, tid)
     lines = log.read_text().splitlines()
     assert lines[-2:] == [
-        "Couldn't start the agent: no agent session appeared",
+        "Couldn't start the agent: it did not start in time",
         "orch: the agent's last line was: the agent said this last",
     ]
 
@@ -286,3 +289,123 @@ def test_target_is_an_exact_name_for_capture_pane_and_kill_session(proj):
         assert runs_live.tmux(proj, "kill-session", "-t", runs_live.target(tid)).returncode == 0
     finally:
         runs_live.tmux(proj, "kill-server")
+
+
+# ---------------------------------------------------------------- ORCH-3658: hand claims, load, one retry
+
+
+def test_a_claim_made_by_hand_is_never_judged_as_a_failed_start(proj, new_ticket, run):
+    """The sprint runner takes a ticket with `orch run claim` (no process of orch's): 35 false
+    'Couldn't start the agent' lines and four tickets stuck in Waiting while the work went on."""
+    tid = new_ticket()
+    code, _out, err = run("run", "claim", tid, "--json")
+    assert code == 0, err
+    rec = runs.read(proj, tid)
+    assert rec["hand"] is True and rec["pid"] is None
+    _edit(proj, tid, started_at=_ago(600))
+    assert runs.check_start_timeout(proj, tid) is None
+    assert runs.read(proj, tid)  # the claim stays
+    assert tickets.load(proj, tid)["status"] == "active"
+
+
+def test_a_slow_start_on_a_busy_computer_gets_more_time(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    _start(proj, tid, age=90)  # 90 s without an agent: over 60 s on an idle computer
+    monkeypatch.setattr(runs, "load_now", lambda: (24.0, 12))  # load 24 on 12 cores: twice the time
+    monkeypatch.setattr(runs, "load_factor", _real_load_factor)
+    assert runs.check_start_timeout(proj, tid) is None and runs.read(proj, tid)  # 90 s < 120 s
+    _edit(proj, tid, started_at=_ago(130))
+    assert runs.check_start_timeout(proj, tid) == "Couldn't start the agent: it did not start in time"
+
+
+def test_the_load_factor_is_one_when_idle_and_capped_when_very_busy(monkeypatch):
+    monkeypatch.setattr(runs, "load_now", lambda: (3.0, 12))
+    assert _real_load_factor() == 1.0
+    monkeypatch.setattr(runs, "load_now", lambda: (90.0, 12))
+    assert _real_load_factor() == runs.LOAD_FACTOR_MAX
+    monkeypatch.setattr(runs, "load_now", lambda: (None, 4))  # Windows: no load average
+    assert _real_load_factor() == 1.0
+
+
+def test_a_start_that_only_ran_out_of_time_is_started_once_more(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    old = _start(proj, tid)
+    started = []
+
+    def fake_start(root, t, by, **kw):  # the second start goes (its wrapper is this test process)
+        started.append(kw)
+        rec = runs.claim(root, t, by, kw.get("agent") or "claude", pid=os.getpid(), retry_of=kw["_retry_of"])
+        return {"run": rec["run"]}
+
+    monkeypatch.setattr(runs, "start", fake_start)
+    monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
+    assert runs.check_start_timeout(proj, tid) is None  # nothing failed for the person yet
+    text = "Couldn't start the agent: it did not start in time"
+    assert len(started) == 1 and started[0]["agent"] == "claude" and started[0]["_retry_of"] == old["run"]
+    rec = runs.read(proj, tid)
+    assert rec and rec["run"] != old["run"] and rec["retry_of"] == old["run"]
+    t = tickets.load(proj, tid)
+    assert t["status"] == "active"  # not parked in Waiting: the retry is going
+    assert any("starting it once more" in h.get("text", "") for h in t["history"])
+    # the retry also runs out of time: now the ticket waits with the reason, no third start
+    _edit(proj, tid, started_at=_ago(90))
+    assert runs.check_start_timeout(proj, tid) == text
+    assert len(started) == 1 and runs.read(proj, tid) is None
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and t["waiting_on"]["ref"] == text
+
+
+def test_a_known_cause_is_not_retried(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    _start(proj, tid)
+    monkeypatch.setattr(runs.shutil, "which", lambda b: None)  # the command is gone: a retry cannot help
+    monkeypatch.setattr(runs, "start", lambda *a, **k: pytest.fail("no retry for a known cause"))
+    monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
+    assert runs.check_start_timeout(proj, tid) == "Couldn't start the agent: agent command not found"
+    assert tickets.load(proj, tid)["status"] == "waiting"
+
+
+def test_a_refused_retry_leaves_the_ticket_waiting_with_the_reason(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    _start(proj, tid)
+
+    def refused(*a, **k):
+        raise runs.Refused("every helper slot is taken")
+
+    monkeypatch.setattr(runs, "start", refused)
+    monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
+    text = runs.check_start_timeout(proj, tid)
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting" and t["waiting_on"]["ref"] == text
+
+
+def test_the_start_state_says_wrapper_load_and_timing(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    _start(proj, tid, age=83)
+    monkeypatch.setattr(runs, "load_now", lambda: (24.0, 12))
+    st = runs.start_state(runs.read(proj, tid))
+    assert st["wrapper"] == "alive" and st["agent_pid"] is False and st["mode"] == "oneshot"
+    assert 82 <= st["waited_s"] <= 90 and st["load1"] == 24.0 and st["cores"] == 12
+    assert st["limit_s"] == 60.0  # the test's load_factor is 1
+    _edit(proj, tid, pid=None)
+    assert runs.start_state(runs.read(proj, tid))["wrapper"] == "none"
+
+
+_real_load_factor = runs.load_factor
+_real_retry_start = runs._retry_start
+
+
+def test_a_ticket_someone_took_meanwhile_is_not_put_in_waiting(proj, new_ticket, monkeypatch):
+    """The retry is refused because a session claimed the ticket in the gap: the ticket stays theirs."""
+    tid = new_ticket()
+    _start(proj, tid)
+
+    def taken(root, t, by, **kw):
+        runs.claim(root, t, "agent:sprint", "claude", hand=True)
+        raise runs.Refused("busy")
+
+    monkeypatch.setattr(runs, "start", taken)
+    monkeypatch.setattr(runs, "_retry_start", _real_retry_start)
+    assert runs.check_start_timeout(proj, tid) is None
+    assert runs.read(proj, tid)["hand"] is True
+    assert tickets.load(proj, tid)["status"] == "active"
