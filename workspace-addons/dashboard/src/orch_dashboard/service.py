@@ -51,9 +51,11 @@ def mac(nonce: str, challenge: str) -> str:
 
 
 def ident(port: int, challenge: str) -> dict | None:
-    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None."""
+    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None. Straight to
+    127.0.0.1, never through HTTP_PROXY (ORCH-3703: behind a company proxy the dashboard was never found)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
+        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
             data = json.loads(r.read(1024))
     except (OSError, ValueError):
         return None
@@ -78,9 +80,12 @@ def _wait_answer(port: int, pid: object) -> None:
         time.sleep(0.25)
 
 
-def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool:
-    """pid > 1, alive, started when recorded, our command for this folder (POSIX), and the server on `port`
-    answers a fresh challenge with HMAC(nonce) and this pid."""
+SLOW = "slow"  # the process is the recorded one, but its server gave no answer in time (busy computer)
+
+
+def _check(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool | str:
+    """True when it is ours (see _is_ours); SLOW when the process is the recorded one (pid, start time, command)
+    and the server only gave no answer; else False."""
     if not (valid_pid(pid) and alive(pid) and started and runfiles.proc_start(pid) == started):
         return False
     if os.name != "nt":
@@ -89,12 +94,31 @@ def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -
             return False
     c = secrets.token_hex(16)
     got = ident(port, c)
-    if not got or got.get("pid") != pid or not isinstance(got.get("mac"), str):
+    if got is None:
+        return SLOW
+    if got.get("pid") != pid or not isinstance(got.get("mac"), str):
         return False
     try:
         return hmac.compare_digest(got["mac"], mac(nonce, c))
     except TypeError:
         return False
+
+
+def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool:
+    """pid > 1, alive, started when recorded, our command for this folder (POSIX), and the server on `port`
+    answers a fresh challenge with HMAC(nonce) and this pid."""
+    return _check(root, pid, port, nonce, started) is True
+
+
+def _is_ours_patient(root: Path, rec: dict) -> bool | str:
+    """_check, asked again while the server only answers slowly (at most ANSWER_WAIT s): a stop never signals a
+    process whose server did not prove the nonce."""
+    end = time.monotonic() + ANSWER_WAIT
+    while True:
+        got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
+        if got != SLOW or time.monotonic() >= end:
+            return got
+        time.sleep(0.25)
 
 
 def _record(root: Path) -> dict | None:
@@ -117,7 +141,10 @@ def _record(root: Path) -> dict | None:
 def running(root: Path) -> dict | None:
     """{pid, port} of THIS workspace's background dashboard, verified (see module doc); else None (file dropped)."""
     rec = _record(root)
-    if rec and _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]):
+    got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]) if rec else False
+    if (
+        got is True or got == SLOW
+    ):  # SLOW: our own process, only busy (ORCH-3703): keep it, never start a second
         return {"pid": rec["pid"], "port": rec["port"]}
     runfiles.remove(_dir(root) / "server.json")  # stale or not ours: ignored, rewritten on the next start
     return None
@@ -293,11 +320,17 @@ def stop(root: Path) -> str:
     rec = _record(root)
     if not rec:
         return "not running"
-    if not stop_tree(
-        rec["pid"],
-        verified=lambda: _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]),
-    ):
-        runfiles.remove(_dir(root) / "server.json")
+    seen: list = []
+
+    def verified() -> bool:
+        seen.append(_is_ours_patient(root, rec))
+        return seen[-1] is True
+
+    if not stop_tree(rec["pid"], verified=verified):
+        if not (
+            seen and seen[-1] == SLOW
+        ):  # our own busy process keeps its record for the next stop (ORCH-3703)
+            runfiles.remove(_dir(root) / "server.json")
         return "not verified"
     runfiles.remove(_dir(root) / "server.json")
     return "stopped"
