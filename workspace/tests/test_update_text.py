@@ -127,6 +127,11 @@ class Fleet:
             for j, a in enumerate(("dashboard", "focus"))
         }
         monkeypatch.setattr(services, "pid_alive", lambda pid: pid != 999)
+        # the fake pids (100-121) are real system processes on a macOS runner, which may sit in the background
+        # band: no real priority is read here (a test that needs one sets it after this)
+        from orch import normalprio
+
+        monkeypatch.setattr(normalprio, "low", lambda pid: False)
         monkeypatch.setattr(services, "running", self.running)
         monkeypatch.setattr(addons, "_same_user", lambda pid: True)
         self.registered = [{"workspace": str(w), "name": "dashboard"} for w in self.ws]  # consent records
