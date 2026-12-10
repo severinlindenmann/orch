@@ -13,6 +13,7 @@ Pure: no files, no clock, no processes. Stops and rule switches are clicks the d
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from . import words as w
@@ -501,7 +502,11 @@ def from_api(
     if holding:
         why = str(holding[0].get("why") or "")
         hold.update(
-            why="disk" if "disk" in why.lower() else "memory",
+            why="disk"
+            if "disk" in why.lower()
+            else "processor"
+            if re.search(r"processor|load", why, re.IGNORECASE)
+            else "memory",
             since=holding[0].get("since"),
             waiting=int(status.get("waiting") or 0),
         )

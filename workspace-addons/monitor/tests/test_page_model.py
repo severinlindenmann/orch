@@ -262,3 +262,10 @@ def test_the_same_line_twice_in_a_row_is_one_row_with_a_count():
         ("Clean old test temp folders: 0.1 GB freed.", 2),
         ("Processor overloaded: new helpers wait.", 1),
     ]
+
+
+def test_a_processor_hold_says_processor_not_memory():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    status["holding"] = [{"rule": "b-cpu-hold", "why": "Processor overloaded: new helpers wait", "since": None}]
+    v = page.build(page.from_api(status))["views"]["this"]
+    assert "processor is overloaded" in v["sentence"]["say"] and "memory" not in v["sentence"]["say"]
