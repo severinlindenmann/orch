@@ -591,6 +591,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 return False
             if not any_host_ok(raw):
                 return False
+        # ORCH-3631: the page's own files (~90 per load) pass without a look at the sign-in store. That look (key
+        # folder, its Windows rights, the session file read twice) cost 0.3-0.5 s per file on Windows: 5 s before
+        # any content. They pass below anyway; the sign-in still guards the page itself and every data read.
+        if not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith(STATIC_EXT):
+            return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
         if local and path == "/ready" and self.nonce:
