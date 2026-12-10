@@ -60,6 +60,23 @@
     ['conflict', 'checks failed', 'ready to merge'].forEach(status => live.append(UI.result(Object.assign({}, pr, {status, checks: [], meta: 'Pull request · ' + status}), {size: 'sm'})));
     host.append(live);
   }
+  // ORCH-3564: a helper's own subagents as one small card each
+  function subagents() {
+    const host = q('#rw-subagent');
+    if (!host || !UI.subagent) return;
+    const md = window.FileViewer && window.FileViewer.renderMd ? t => window.FileViewer.renderMd(t) : null;
+    const ago = s => new Date(Date.now() - s * 1000).toISOString();
+    const report = '**DEV factory dlh-da-chn-dev-adf01**\n\n- Pipeline `Copy_Binary_MENDIX_to_Datahublz`: confirmed. Only user of `Sink_Binary_Mendix`.\n- Trigger `Daily_mendix_04_55`: confirmed, runs at 03:55 UTC.\n- Linked service `OldAzureBlobStorageMendix`: confirmed.';
+    host.append(
+      UI.subagent({name: 'Verify ADF slice (PROD)', engine: 'Claude', state: 'running', at: ago(178), since: ago(178)}, {key: 'g-sub-run'}),
+      UI.subagent({name: 'Verify ADF slice (DEV)', engine: 'Claude', state: 'done', at: '2026-12-09T10:38:00Z', end: '2026-12-09T10:44:00Z',
+        teaser: 'DEV factory dlh-da-chn-dev-adf01 Pipeline Copy_Binary_MENDIX_to_Datahublz: confirmed. Only user of Sink_Binary_Mendix. Trigger Daily_mendix_04_55: confirmed, runs at 03:55 UTC.',
+        text: report, tech: {task: 'abead45a137a7875a', tool: 'toolu_0155P4MX9PiEipTD9KBi4Y55', file: '…/tasks/abead45a137a7875a.output'}},
+        {key: 'g-sub-done', md, time: t => t ? new Date(t).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hour12: false}) : '', onAsk: () => {}}),
+      UI.subagent({name: 'Review of the change', engine: 'Codex', state: 'failed', at: '2026-12-09T10:46:00Z',
+        teaser: 'Ended without output: could not write the report file.', text: 'The run ended without output. It could not write review.md (the folder is read-only).', tech: {task: 'b77e'}},
+        {key: 'g-sub-fail', md}));
+  }
   // ORCH-3273: the same results inside a chat answer
   function chat() {
     const act = q('#rw-activity'), host = q('#rw-chat');
@@ -116,6 +133,7 @@
     q('#rw-open-error')?.addEventListener('click', () => UI.resultOverlay([Object.assign({}, ITEMS[6], {state: 'error'})], 0, {onRetry: () => UI.toast?.('Trying again (demo).')}));
     q('#rw-open-large')?.addEventListener('click', () => UI.resultOverlay([bigItem(ITEMS[1]), bigItem(ITEMS[8])], 0));
     chat();
+    subagents();
     chatWidgets();
     const ov = new URLSearchParams(location.search).get('rwov');
     if (ov !== null) UI.resultOverlay(ITEMS, Number(ov) || 0);

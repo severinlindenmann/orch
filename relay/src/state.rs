@@ -114,6 +114,8 @@ pub struct App {
     pub feed_streams: Mutex<HashMap<String, u32>>,
     /// Sign in with the relay (signin.rs): the outside providers' discovery cache.
     pub signin: crate::signin::Live,
+    /// The signed relay card body, built at start and after new keys (relaycard.rs); `None` = not served.
+    pub relay_card: Mutex<Option<String>>,
 }
 
 /// Text pushes per (workspace, phone): at most 1 per 10 s and 30 per hour. Extra texts are stored, not pushed.
@@ -161,9 +163,16 @@ pub enum WebhookLimit {
 impl App {
     pub fn new(cfg: Config, key: Key, pusher: Arc<dyn Pusher>) -> Result<AppState, String> {
         std::fs::create_dir_all(cfg.data_dir.join("blobs")).map_err(|e| e.to_string())?;
-        let conn = Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
+        let mut conn =
+            Connection::open(cfg.data_dir.join("relay.db")).map_err(|e| e.to_string())?;
         crate::signin::register_fold(&conn).map_err(|e| e.to_string())?;
         crate::store::init(&conn).map_err(|e| e.to_string())?;
+        // ORCH-3383: the relay's own keys, made once; lost keys are reported, never silently replaced
+        crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
+        if let Ok(Some(crate::relaycard::KeyState::Lost)) = crate::relaycard::load(&conn, &key) {
+            tracing::warn!("this relay's keys are lost: no relay card is served; run `orch-relay admin keys new --confirm-lost`");
+        }
+        let relay_card = Mutex::new(crate::relaycard::build_card(&conn, &key, &cfg.public_url));
         crate::transcribe::move_legacy_service(&conn, &key).map_err(|e| e.to_string())?;
         Ok(Arc::new(App {
             cfg,
@@ -188,6 +197,7 @@ impl App {
             subs: Default::default(),
             feed_streams: Mutex::new(HashMap::new()),
             signin: Default::default(),
+            relay_card,
         }))
     }
 

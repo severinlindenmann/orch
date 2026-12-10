@@ -1,0 +1,86 @@
+import Foundation
+
+// Load on open (ORCH-3541, relay-api.md "Load on open"): the phone keeps a light row per ticket (title, status, last
+// line); when the person opens a ticket it asks the ticket's workspace for the full page (`POST /v1/phone/send` with
+// `ticket` and `load: true`, with its envelope like every send). The workspace answers with the full ticket_view (every file it
+// may send, the others as On the computer only) to the person's devices; it folds in through the feed like any
+// snapshot (newest revision wins). Files download only when tapped (`AppModel.blob`).
+
+/// The state of one ticket's load as the ticket screen shows it.
+struct TicketLoad: Equatable, Sendable {
+    enum Phase: Equatable, Sendable { case loading, failed }
+    var phase: Phase
+    var startedAt: Date
+    /// The full page's revision when the load started: a newer one ends it.
+    var baseRev: Int?
+
+    /// How long the phone waits for the page before it says the computer is not reachable.
+    static let wait: Duration = .seconds(30)
+    /// Between two pulls while it waits (the live stream usually brings the page sooner).
+    static let poll: Duration = .milliseconds(1500)
+    /// One ask per ticket in this time (opening a ticket again and again sends nothing new).
+    static let again: TimeInterval = 60
+
+    /// Words for the screen (plain, no ids). nil = nothing to say.
+    static func words(_ load: TicketLoad?, hasFullPage: Bool) -> String? {
+        switch load?.phase {
+        case .loading: return hasFullPage ? nil : "Loading…"
+        case .failed: return hasFullPage ? "Computer not reachable. This is the last copy." : "Computer not reachable"
+        case nil: return nil
+        }
+    }
+}
+
+extension AppModel {
+    static func loadKey(workspace: String, ticket: String) -> String { "\(workspace)|\(ticket)" }
+
+    /// The strip's words for a ticket: a failed load whose page came later says nothing any more.
+    func ticketLoadWords(workspace: String, ticket: String) -> String? {
+        let key = Self.loadKey(workspace: workspace, ticket: ticket)
+        var load = ticketLoads[key]
+        if load?.phase == .failed, let rev = v2.fullRev(key), rev > (load?.baseRev ?? Int.min) { load = nil }
+        return TicketLoad.words(load, hasFullPage: hasFullPage(workspace: workspace, ticket: ticket))
+    }
+
+    /// The ticket has a full page on this phone (not only its light row).
+    func hasFullPage(workspace: String, ticket: String) -> Bool {
+        v2.fullRev(Self.loadKey(workspace: workspace, ticket: ticket)) != nil
+            || tickets.first { $0.workspace == workspace && $0.ticket == ticket }?.view.map { $0.light != true && !$0.checklist.isEmpty } == true
+    }
+
+    /// Opening a ticket: ask its workspace for the full page (once per `TicketLoad.again`), then wait for it up to
+    /// `TicketLoad.wait`. One load per ticket at a time; a cancelled task (the screen closed) stops waiting, and a page
+    /// that comes later still folds in through the feed.
+    func loadTicket(workspace: String, ticket: String, now: Date = Date()) async {
+        let key = Self.loadKey(workspace: workspace, ticket: ticket)
+        if ticketLoads[key]?.phase == .loading { return }
+        if let asked = ticketLoadAsked[key], now.timeIntervalSince(asked) < TicketLoad.again, ticketLoads[key] == nil { return }
+        ticketLoadAsked[key] = now
+        let base = v2.fullRev(key)
+        ticketLoads[key] = TicketLoad(phase: .loading, startedAt: now, baseRev: base)
+        // whatever way this ends (cancelled, thrown, timed out), a load never stays "loading"
+        defer { if ticketLoads[key]?.phase == .loading { ticketLoads[key] = nil } }
+        var request = SendRequest(to: workspace, clientId: UUID().uuidString.lowercased(), ticket: ticket)
+        request.load = true
+        do {
+            try request.validate()
+            request.envelope = MessageSigner.envelope(forText: request, phoneId: credentials?.phoneId)
+            _ = try await relayClient.send(request)
+        } catch {
+            if !Task.isCancelled { ticketLoads[key]?.phase = .failed }
+            ticketLoadAsked[key] = nil   // the next open asks again (the defer clears a cancelled one)
+            return
+        }
+        if useMock { ticketLoads[key] = nil; return }   // the demo relay's tickets already carry their full pages
+        let clock = ContinuousClock(), end = clock.now.advanced(by: TicketLoad.wait)
+        while clock.now < end {
+            if Task.isCancelled { ticketLoadAsked[key] = nil; return }
+            if let rev = v2.fullRev(key), rev > (base ?? Int.min) { ticketLoads[key] = nil; return }
+            try? await Task.sleep(for: TicketLoad.poll)
+            await pullItemsNow()
+        }
+        if let rev = v2.fullRev(key), rev > (base ?? Int.min) { ticketLoads[key] = nil; return }
+        ticketLoads[key]?.phase = .failed
+        ticketLoadAsked[key] = nil
+    }
+}

@@ -144,6 +144,11 @@ pub fn router(app: AppState) -> Router {
         .route("/admin/api/phones", get(list_phones).post(add_phone))
         .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
         .route("/admin/api/version", get(get_version))
+        .route("/admin/api/relay-card", get(crate::relaycard::admin_show))
+        .route(
+            "/admin/api/relay-keys/new",
+            post(crate::relaycard::admin_new),
+        )
         .route(
             "/admin/api/phones/:id",
             axum::routing::patch(edit_phone).delete(del_phone),

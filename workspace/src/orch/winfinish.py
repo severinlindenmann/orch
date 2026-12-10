@@ -231,12 +231,24 @@ def stop_page():
 IN_USE_SUFFIXES = (".exe", ".pyd", ".dll")
 
 
+def _test_holder():
+    """POSIX tests: the pid that holds the folder, from the job or from a file written while the finisher
+    runs (an orch started during the replace); None when there is none or it has ended."""
+    by = job.get("test_held_by")
+    if job.get("test_held_by_file"):
+        try:
+            with open(job["test_held_by_file"], encoding="utf-8") as f:
+                by = int(f.read().strip())
+        except (OSError, ValueError):
+            by = None
+    return by if by and _pid_alive(by) else None
+
+
 def _held(path):
     """Windows: a running program or a loaded module can not be opened for writing with no sharing."""
     if os.name != "nt":  # tests on POSIX name the held paths in the job
-        by = job.get("test_held_by")  # a pid: held while that program lives
-        if by:
-            return path in (job.get("test_held") or ()) and _pid_alive(by)
+        if job.get("test_held_by") or job.get("test_held_by_file"):  # held while that program lives
+            return path in (job.get("test_held") or ()) and _test_holder() is not None
         return path in (job.get("test_held") or ())
     import ctypes
     from ctypes import wintypes
@@ -330,8 +342,8 @@ def holders(paths):
     """[(pid, program name)] of programs that run from one of `paths` (their program file is under a
     folder, or is the file). Never this finisher. Windows only; POSIX tests name the program in the job."""
     if os.name != "nt":
-        by = job.get("test_held_by")
-        return [(by, "test")] if by and _pid_alive(by) else []
+        by = _test_holder()
+        return [(by, "test")] if by else []
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                         "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process"
                         " | Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"],
@@ -397,17 +409,61 @@ def wait_free():
         time.sleep(0.5)
 
 
+left_over = []  # a copy of the old orch that could not be put back yet: the next try keeps it (ORCH-3628)
+
+
+def _restore_blocked(env):
+    """POSIX tests: a live test holder blocks putting the old orch back, as an open file does on Windows."""
+    return os.name != "nt" and bool(job.get("test_held_by_file")) and env in (job.get("test_held") or ()) \
+        and _test_holder() is not None
+
+
+def put_back(kept):
+    """Put the old orch back after uv failed. An orch started during the replace (the person ran a command
+    right after the install line) holds the tool folder, and Windows refuses to remove or rename it while it
+    runs: stop such programs, then try again until restore_wait is over (ORCH-3628). True when it is back."""
+    if not kept:
+        return not job.get("backup")
+    start = time.time()
+    wait = job.get("restore_wait", 60)
+    grace = min(job.get("grace", 10), 2)
+    last_stop = None
+    while True:
+        if not _restore_blocked(kept["env"]) and restore_tool(kept, 0):
+            return True
+        if time.time() - start >= wait:
+            return False
+        if time.time() - start >= grace and (last_stop is None or time.time() - last_stop >= 5):
+            last_stop = time.time()
+            stop_holders(list(job.get("free") or ()) or [kept["env"]])
+        busy()
+        time.sleep(0.5)
+
+
 def reinstall_once(last):
-    """None: uv succeeded. "again": orch held its files while uv replaced them (the old one is back). Else the
-    exit code, with the RESULT line set."""
+    """None: uv succeeded. "again": orch held its files while uv replaced them (the old one is back, or its
+    copy is kept for the next try). Else the exit code, with the RESULT line set."""
     busy_paths = wait_free()
     if busy_paths:
+        if left_over:  # an earlier try left orch half replaced: put the old one back before giving up
+            restored = put_back(left_over[0])
+            say("the old orch was put back" if restored else "the old orch could NOT be put back")
+            if restored:
+                del left_over[:]
+                result("fail: " + plain_reason("still in use", True))
+            else:
+                result("fail: " + plain_reason("still in use", False))
+            return 1
         result("fail: still in use after %ds: %s. Nothing was changed. Run the command again."
                % (job["wait"], ", ".join(busy_paths)))
         return 1
     busy()
     kept = None
-    if job.get("backup"):
+    if left_over:  # never copy a half-replaced orch over the good copy
+        kept = left_over.pop()
+        if not os.path.isdir(kept["bak"]):  # the env came back (only a bin entry did not): copy it afresh
+            kept = None
+    if kept is None and job.get("backup"):
         try:
             kept = backup_tool(job["backup"]["env"], job["backup"].get("bins"))
         except Exception as e:
@@ -421,7 +477,7 @@ def reinstall_once(last):
         r = subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
-        restored = restore_tool(kept, job.get("restore_wait", 60)) if kept else not job.get("backup")
+        restored = put_back(kept)
         result("fail: " + plain_reason("took too long", restored))
         return 1
     busy()
@@ -430,9 +486,11 @@ def reinstall_once(last):
         return None
     detail = (r.stderr or r.stdout).strip()[-1500:]
     say("uv failed: " + detail)
-    restored = restore_tool(kept, job.get("restore_wait", 60)) if kept else not job.get("backup")
+    restored = put_back(kept)
     say("the old orch was put back" if restored else "the old orch could NOT be put back")
-    if restored and not last and locked_failure(detail):
+    if not last and locked_failure(detail):
+        if not restored and kept:  # the copy stays for the next try, which installs the new orch over it
+            left_over.append(kept)
         return "again"
     result("fail: " + plain_reason(detail, restored))
     return 1

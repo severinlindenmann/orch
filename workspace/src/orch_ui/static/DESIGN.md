@@ -472,6 +472,12 @@ done: … · 14:21"); the helper's words are `.live-chat-msg` on the left (`surf
 The waiting question is never a message: it is the orange card (`.live-ask`, `needs-you` edge, `warning-soft`) above
 the chat, answered there with its options or own words.
 
+A subagent the helper started (Claude's `<task-notification>`, other engines through `orch_dashboard/notices.py`) is
+never a "You" message: it is one small card on the left (`UI.subagent`, ORCH-3564): status icon, name, engine chip,
+"Running · 2:58" with a live timer and a thin moving line, then "Finished · 10:44 · 6 min" or "Stopped with an error";
+a two-line teaser; Show more opens the report rendered as markdown with Copy report and Ask a follow-up, and the ids in
+one plain mono line at its foot. One card per task: the running card turns into the finished one with one short pulse.
+
 ### Role page: a ticket that runs by itself (ORCH-827)
 A ticket with a repeat (draft A2, picked by the owner on ORCH-812) has the chip "↻ Runs by itself" in the kicker, Run
 now and Pause (Turn on while paused) in the header, and the tabs Overview · Runs · Schedule · Chat · Files. Overview:

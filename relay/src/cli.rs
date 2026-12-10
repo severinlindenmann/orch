@@ -32,12 +32,16 @@ Admin commands:
   groups remove <id> [--dry-run]     delete a group (its workspaces stay, outside any group)
   cleanup [--dry-run]                remove history (messages, files, problem reports, log lines) of workspaces
                                      that no longer exist; take a backup of relay.db first
+  keys show                          show this relay's code (partners compare it on a call) and its address
+  keys new --confirm-lost            make new relay keys after the old ones were lost (only then); every
+                                     partner must connect again and compare the new code
 
 Admin options:
   --env-file <path>                  read ORCH_RELAY_* settings from this file
                                      (default: /etc/orch-relay/env when it exists and can be read)
   --admin-url <url>                  admin address (default: http://<ORCH_RELAY_ADMIN_LISTEN>, 127.0.0.1:8412)
   --dry-run                          only say what would be removed
+  --confirm-lost                     confirm that this relay's keys are lost (keys new)
 
 Start checks: the server refuses to start as root (pass --allow-root or set ORCH_RELAY_ALLOW_ROOT=1 to allow it),
 when its ports are taken, or when another orch-relay uses the same data folder.
@@ -56,6 +60,7 @@ pub enum Cmd {
 pub struct Admin {
     pub what: AdminWhat,
     pub dry_run: bool,
+    pub confirm_lost: bool,
     pub env_file: Option<PathBuf>,
     pub admin_url: Option<String>,
 }
@@ -69,6 +74,8 @@ pub enum AdminWhat {
     GroupsList,
     GroupsRemove(String),
     Cleanup,
+    KeysShow,
+    KeysNew,
 }
 
 fn unknown(a: &str) -> String {
@@ -105,6 +112,7 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
     while let Some(x) = it.next() {
         match x.as_str() {
             "--dry-run" => a.dry_run = true,
+            "--confirm-lost" => a.confirm_lost = true,
             "--env-file" => {
                 a.env_file = Some(it.next().ok_or("--env-file needs a path.")?.into());
             }
@@ -125,6 +133,11 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             return Err("remove needs an id (see the list command).".into())
         }
         ["cleanup"] => AdminWhat::Cleanup,
+        ["keys", "show"] => AdminWhat::KeysShow,
+        ["keys", "new"] if a.confirm_lost => AdminWhat::KeysNew,
+        ["keys", "new"] => {
+            return Err("keys new makes new relay keys and every partner must connect again. It is only for keys that are lost: add --confirm-lost.".into())
+        }
         [] => return Err("admin needs a command. Try 'orch-relay --help'.".into()),
         _ => {
             return Err(format!(
@@ -133,7 +146,18 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             ))
         }
     };
-    if a.dry_run && matches!(a.what, AdminWhat::WorkspacesList | AdminWhat::GroupsList) {
+    if a.confirm_lost && a.what != AdminWhat::KeysNew {
+        return Err("--confirm-lost only goes with keys new.".into());
+    }
+    if a.dry_run
+        && matches!(
+            a.what,
+            AdminWhat::WorkspacesList
+                | AdminWhat::GroupsList
+                | AdminWhat::KeysShow
+                | AdminWhat::KeysNew
+        )
+    {
         return Err("--dry-run only goes with remove and cleanup.".into());
     }
     Ok(a)
@@ -287,10 +311,23 @@ struct Client {
 
 impl Client {
     async fn call(&self, method: reqwest::Method, path: &str) -> Result<(u16, Value), String> {
-        let r = self
+        self.call_with(method, path, None).await
+    }
+
+    async fn call_with(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(u16, Value), String> {
+        let mut r = self
             .http
             .request(method, format!("{}{path}", self.url))
-            .header("X-Orch-Admin", &self.token)
+            .header("X-Orch-Admin", &self.token);
+        if let Some(b) = body {
+            r = r.json(&b);
+        }
+        let r = r
             .send()
             .await
             .map_err(|e| format!("cannot reach the relay admin port at {}: {e}", self.url))?;
@@ -471,8 +508,41 @@ async fn run_with(c: &Client, a: Admin) -> Result<String, String> {
                 out.push_str(&format!("Cleaned up: {}.\n", counts_line(&v["removed"])));
             }
         }
+        AdminWhat::KeysShow => {
+            let (_, v) = c.call(Method::GET, "/admin/api/relay-card").await?;
+            out.push_str(&keys_text(&v));
+        }
+        AdminWhat::KeysNew => {
+            let (_, v) = c
+                .call_with(
+                    Method::POST,
+                    "/admin/api/relay-keys/new",
+                    Some(serde_json::json!({"confirm": "lost"})),
+                )
+                .await?;
+            out.push_str(
+                "Made new relay keys. Every partner must connect again and compare the new code.\n",
+            );
+            out.push_str(&keys_text(&v));
+        }
     }
     Ok(out)
+}
+
+fn keys_text(v: &Value) -> String {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    match v["state"].as_str() {
+        Some("ready") => format!(
+            "Your relay's code: {}\nName: {}\nAddress: {}\nRelay id: {}\nKeys made: {}\nBack up the database and the master key together: the keys are sealed in the database.\n",
+            s("fingerprint"),
+            s("name"),
+            s("origin"),
+            s("relay_id"),
+            s("created_at")
+        ),
+        Some("lost") => "This relay's keys are lost (missing, or the master key cannot open them). No relay card is served.\nRestore the database and the master key from a backup, or run: orch-relay admin keys new --confirm-lost\n".into(),
+        _ => "This relay has no keys yet; they are made when the server starts.\n".into(),
+    }
 }
 
 #[cfg(test)]
@@ -513,6 +583,9 @@ mod tests {
             &["admin", "workspaces", "list", "--force"],
             &["admin", "workspaces", "remove"],
             &["admin", "workspaces", "list", "--dry-run"],
+            &["admin", "keys", "new"],
+            &["admin", "keys", "show", "--confirm-lost"],
+            &["admin", "keys", "show", "--dry-run"],
         ] {
             assert!(p(a).is_err(), "{a:?}");
         }
