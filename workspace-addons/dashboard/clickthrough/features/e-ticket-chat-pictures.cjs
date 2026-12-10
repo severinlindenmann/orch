@@ -45,6 +45,8 @@ module.exports = {
     const check = async (when) => {
       const log = page.locator('.chat-log');
       await log.locator('.msg-pic').first().waitFor({ timeout: 20000 });
+      // the helper's file shows once the ticket's file list is read (a moment after the first paint)
+      await log.locator('.msg-file', { hasText: 'stand-plan.pdf' }).waitFor({ timeout: 20000 });
       must((await log.locator('.msg-pic').count()) === 6, when + ': the chat does not show its 6 pictures in the messages');
       const words = await log.innerText();
       must(!words.includes('/files/') && !words.includes('/artifacts/'), when + ': a file still shows as a line with a file path');
