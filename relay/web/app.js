@@ -89,6 +89,16 @@
     const sig = await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, cat(enc('orch-sig-v1'), [0], enc('msg'), [0], bytes));
     return { ...m, envelope: { sig_v: 1, key_id: DKEY.kid, signed: b64u(bytes), sig: b64u(sig) } };
   }
+  // A text to /v1/phone/send signed like the phone's (msgsig.md, v1 `msg`, ORCH-3623): the signed body is the body the
+  // relay builds from the request (client_id, text, attachments), every file listed with its size and hash.
+  async function signedText(req, files) {
+    const body = {}; for (const k of ['client_id', 'text', 'attachments']) if (req[k] !== undefined) body[k] = req[k];
+    const m = { v: 1, id: rid('m_', 16), from: DEV.id, to: req.to, type: 'text', created_ms: Date.now(), origin: 'person', body };
+    if (req.ticket) m.ticket = req.ticket;
+    if (files.length) m.files = files;
+    const env = (await signedBody(m)).envelope;
+    return { ...req, envelope: env };
+  }
 
   // ---- data ----
   const D = { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false };
@@ -260,6 +270,7 @@
 
   // ---- cards of the new format (message-standard.md §5.3, §9: filled primary, No always there, Always behind More…) ----
   const NOKEY = 'To answer here, sign out and open a new invitation link in this browser.';
+  const NOKEY_SEND = 'This browser cannot send here yet. To send, sign out and open a new invitation link in this browser.';
   function settledLine(m) {
     const st = itemState(m.id);
     if (RANK[st.value] < 2) return '';
@@ -835,7 +846,9 @@
         const mime = /^[a-z]+\/[a-z0-9.+-]+$/i.test(staged.file.type) ? staged.file.type : 'application/octet-stream';
         body.attachments = [{ blob_id: staged.blob.blob_id, kind: mime.startsWith('image/') ? 'image' : 'file', name: staged.name.slice(0, 255) || 'file', size: staged.blob.size, mime }];
       }
-      await api('POST', '/v1/phone/send', body);
+      // signed with this browser's key; without one the relay takes it only while it still takes unsigned texts
+      const files = staged ? [{ blob_id: staged.blob.blob_id, size: staged.blob.size, sha256: staged.blob.sha256 }] : [];
+      await api('POST', '/v1/phone/send', DKEY ? await signedText(body, files) : body);
       V.sendId = null;
       if (V.staged === staged) V.staged = null;
       const box = V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; }
@@ -846,7 +859,7 @@
       V.sending = false;
       if (x instanceof Cut) return cut();
       for (const form of new Set([f, $('[data-composer]')])) if (form) { form.querySelector('[type=submit]').disabled = false; form.elements.text.readOnly = false; }
-      toast(x.message, true);
+      toast(x.code === 'missing_signature' ? NOKEY_SEND : x.message, true);
     }
   });
 

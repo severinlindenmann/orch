@@ -76,10 +76,32 @@ pub fn check_admin_listen(listen: &str) -> Result<(), String> {
     crate::listen::resolve("ORCH_RELAY_ADMIN_LISTEN", listen).map(|_| ())
 }
 
+/// The one database connection behind its lock. ORCH-3731: a panic while it is held no longer poisons it for
+/// every later request (each write runs in its own statement or transaction, so nothing half done is left open):
+/// `lock()` always hands the connection back, and `.unwrap()` on it never fails.
+pub struct Db(Mutex<Connection>);
+
+impl Db {
+    pub fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, std::convert::Infallible> {
+        Ok(self.0.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("database lock was held by a request that panicked; going on");
+            let c = poisoned.into_inner();
+            // a write it left open (a SAVEPOINT without its RELEASE) is undone before anyone else uses it
+            if !c.is_autocommit() {
+                if let Err(e) = c.execute_batch("ROLLBACK") {
+                    tracing::error!("could not undo the open write: {e}");
+                }
+            }
+            self.0.clear_poison();
+            c
+        }))
+    }
+}
+
 pub struct App {
     pub cfg: Config,
     pub key: Key,
-    pub db: Mutex<Connection>,
+    pub db: Db,
     pub notify: Notify,
     pub pusher: Arc<dyn Pusher>,
     /// Our own transcription service, the only speech to text (ORCH-3437); tests put a fake in.
@@ -178,7 +200,7 @@ impl App {
         Ok(Arc::new(App {
             cfg,
             key,
-            db: Mutex::new(conn),
+            db: Db(Mutex::new(conn)),
             notify: Notify::new(),
             pusher,
             own_service: Mutex::new(Arc::new(crate::transcribe::SelfHosted::default())),

@@ -437,12 +437,17 @@ async fn phone_uploads_have_limits_and_read_rules() {
         204
     );
     assert_eq!(ws_blob(&t, &a, &bid).await.0, 200);
-    // an expired blob is gone
+    // an expired blob is gone once no stored message names it any more (ORCH-3731: a newer message keeps it)
     {
         let c = t.app.db.lock().unwrap();
         c.execute(
             "UPDATE blobs SET created_at=?2 WHERE id=?1",
             rusqlite::params![bid, orch_relay::util::now() - 91 * 86400],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE messages SET stored_at=?1",
+            [orch_relay::util::now() - 91 * 86400],
         )
         .unwrap();
         orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();

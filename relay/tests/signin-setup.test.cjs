@@ -1,0 +1,52 @@
+// ORCH-3731 item 1: the sign-in setup page keeps its link token for the tab, so a reload or back/forward still
+// works; a finished setup or a gone link drops it. Run: node --test relay/tests/signin-setup.test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'web', 'signin-setup.js'), 'utf8');
+
+function el() {
+  return { hidden: false, dataset: {}, textContent: '', style: {}, elements: {}, focus() {}, setAttribute() {}, removeAttribute() {},
+    addEventListener() {}, querySelector: () => el(), querySelectorAll: () => [], replaceChildren() {}, append() {} };
+}
+
+// One page load: `hash` after #, the tab's sessionStorage carried over, `answer` for /signin/setup/start.
+async function load(hash, store, answer) {
+  const calls = [];
+  const document = { querySelector: () => el(), querySelectorAll: () => [], createElement: () => el() };
+  const sessionStorage = {
+    getItem: (k) => (k in store ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; },
+  };
+  const fetch = async (p, o) => {
+    calls.push({ path: p, body: JSON.parse(o.body) });
+    return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
+  };
+  const ctx = { document, sessionStorage, fetch, location: { hash: hash ? '#' + hash : '', pathname: '/signin/setup' },
+    history: { replaceState() {} }, navigator: {}, console };
+  vm.runInNewContext(SRC, ctx);
+  await new Promise((r) => setTimeout(r, 10));
+  return calls;
+}
+
+const OK = { status: 200, body: { name: 'Anna', qr: 'data:', key: 'ABCD', relay: 'Relay' } };
+
+test('a reload without the # part still starts the setup with the kept token', async () => {
+  const store = {};
+  let calls = await load('ss_token1', store, OK);
+  assert.deepStrictEqual(calls.map((c) => c.body.token), ['ss_token1']);
+  calls = await load('', store, OK); // reload: the address bar no longer has the token
+  assert.deepStrictEqual(calls.map((c) => c.body.token), ['ss_token1']);
+});
+
+test('a link the relay says is gone is forgotten', async () => {
+  const store = {};
+  await load('ss_old', store, { status: 410, body: { message: 'gone' } });
+  const calls = await load('', store, OK);
+  assert.strictEqual(calls.length, 0, 'nothing kept to start with');
+});
