@@ -1129,3 +1129,29 @@ async fn the_partner_log_is_cleaned_by_time_through_an_index() {
         .unwrap();
     assert!(plan.iter().any(|p| p.contains("fed_log_at")), "{plan:?}");
 }
+
+#[tokio::test]
+async fn a_waiting_partner_past_24_hours_closes_the_routes_at_once_between_log_cleans() {
+    // The log is cleaned at most once a minute; expiring a waiting partner must not wait for that.
+    let (c, d) = (relay().await, relay().await);
+    invite_and_accept(&c, &d).await;
+    assert_ne!(
+        d.fed("/fed/v1/hello", &json!({})).await.0,
+        404,
+        "open while waiting"
+    );
+    d.sql("UPDATE partners SET created_at = created_at - 86401");
+    assert_eq!(d.fed("/fed/v1/hello", &json!({})).await.0, 404);
+    let n: i64 = d
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM partners WHERE state='removed' AND end_why='expired'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+}

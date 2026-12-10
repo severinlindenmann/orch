@@ -325,8 +325,13 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 
 /// Drop what ran out: waiting partners after 24 h become `removed` ("Not accepted"); log lines after 90 days.
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
-    let t = now();
-    c.execute("DELETE FROM fed_log WHERE at < ?1", [t - 90 * 86400])?;
+    clean_log(c)?;
+    expire_waiting(c)
+}
+
+/// Log lines older than 90 days, and past the row cap the oldest lines from outside.
+fn clean_log(c: &Connection) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM fed_log WHERE at < ?1", [now() - 90 * 86400])?;
     // Only lines from outside (`in`) count against the cap, so they never push out what admins did or what we sent;
     // the cheap test on the key comes first, the walk only when the log is past the cap.
     let (lo, hi): (Option<i64>, Option<i64>) =
@@ -342,6 +347,13 @@ pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
             )?;
         }
     }
+    Ok(())
+}
+
+/// Waiting partners after 24 h become `removed` ("Not accepted"). Cheap (a few partner rows), so it runs on every
+/// `/fed/v1/*` call under the cap: an expired partner never gets a minute more.
+fn expire_waiting(c: &Connection) -> rusqlite::Result<()> {
+    let t = now();
     let gone: Vec<String> = c
         .prepare("SELECT id FROM partners WHERE state='waiting' AND created_at < ?1")?
         .query_map([t - WAITING_TTL], |r| r.get(0))?
@@ -783,7 +795,7 @@ fn fed_admit(relay: &str) -> bool {
 }
 
 /// The `/fed/v1/*` calls clean the partner log at most this often (seconds); the admin pages still clean it on
-/// every load.
+/// every load. A clean that failed is tried again on the next call.
 pub const FED_SWEEP_EVERY: i64 = 60;
 
 /// Per relay (keyed like `fed_admit`): when the gate last cleaned the log, and whether the last look at the
@@ -821,7 +833,8 @@ fn fed_sweep_due(relay: &str, t: i64) -> bool {
 /// In front of every `/fed/v1/*` route, before the body is read and before the method is checked. The rate cap
 /// comes first and needs no database: over it, a relay whose routes were open at the last look answers 429, a
 /// closed one answers exactly like a route that does not exist. Under it: the log is cleaned at most once a
-/// minute, then closed (no open invite, no partner) answers like a route that does not exist.
+/// minute, waiting partners past 24 h expire, then closed (no open invite, no partner) answers like a route that
+/// does not exist.
 async fn fed_gate(
     State(app): State<AppState>,
     req: axum::extract::Request,
@@ -836,12 +849,13 @@ async fn fed_gate(
     }
     let open = {
         let c = app.db.lock().unwrap();
-        if fed_sweep_due(relay, now()) {
-            let _ = sweep(&c);
+        if fed_sweep_due(relay, now()) && clean_log(&c).is_err() {
+            gate_memo(relay, |g| g.swept_at = None);
         }
-        fed_open(&c).unwrap_or(false)
+        let open = expire_waiting(&c).is_ok() && fed_open(&c).unwrap_or(false);
+        gate_memo(relay, |g| g.open = open);
+        open
     };
-    gate_memo(relay, |g| g.open = open);
     if !open {
         return crate::api::not_found_page(req.uri().clone()).await;
     }
