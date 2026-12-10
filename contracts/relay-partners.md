@@ -232,7 +232,7 @@ untrusted text, always shown next to their code), `label`, `their_code`, `our_co
 Tables (additive): `partners` (their card sealed with the master key, AAD `partners|<id>`, read again with
 section 4 on every load), `partner_invites` (hash only), `blocked_keys` (never deleted), `fed_log`. The log
 holds time, partner, direction (`admin`, `in`, `out`, `local`), what, result and why; never a secret, never
-content; lines older than 90 days are dropped, and past 100 000 lines the oldest go first. A refusal before the
+content; lines older than 90 days are dropped, and past 100 000 lines from outside (`in`) the oldest of those go first. A refusal before the
 signature is checked (unreadable stored card, blocked key, bad signature) can come from anyone who knows a partner's
 public relay id, so it writes at most one line a minute per partner; the next such line says how many were left out.
 A partner row's signing key is unique among partners that are not removed. `GET /admin/api/partners/log.csv`

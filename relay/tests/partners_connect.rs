@@ -1020,25 +1020,27 @@ async fn the_partner_log_keeps_at_most_its_row_cap() {
         }
         tx.commit().unwrap();
     }
+    let one = |q: &str| -> i64 {
+        b.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row(q, [], |r| r.get(0))
+            .unwrap()
+    };
+    let admin_before = one("SELECT COUNT(*) FROM fed_log WHERE dir!='in'");
+    assert!(admin_before > 0);
+    let newest = one("SELECT MAX(seq) FROM fed_log");
     // any partner call runs the sweep first
     b.list().await;
-    let n: i64 = b
-        .app
-        .db
-        .lock()
-        .unwrap()
-        .query_row("SELECT COUNT(*) FROM fed_log", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(n, partners::FED_LOG_MAX_ROWS);
-    // the oldest went, the newest stayed
-    let (first, last): (i64, i64) = b
-        .app
-        .db
-        .lock()
-        .unwrap()
-        .query_row("SELECT MIN(seq), MAX(seq) FROM fed_log", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .unwrap();
-    assert_eq!(last - first + 1, partners::FED_LOG_MAX_ROWS);
+    assert_eq!(
+        one("SELECT COUNT(*) FROM fed_log WHERE dir='in'"),
+        partners::FED_LOG_MAX_ROWS
+    );
+    // the newest stayed, and what admins did or we sent is never pushed out
+    assert_eq!(one("SELECT MAX(seq) FROM fed_log"), newest);
+    assert_eq!(
+        one("SELECT COUNT(*) FROM fed_log WHERE dir!='in'"),
+        admin_before
+    );
 }

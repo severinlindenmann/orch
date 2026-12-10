@@ -253,7 +253,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS fed_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             partner TEXT, link TEXT, dir TEXT NOT NULL, from_addr TEXT, to_addr TEXT, type TEXT NOT NULL,
             size INTEGER, result TEXT NOT NULL, why TEXT);
-         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);",
+         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);
+         CREATE INDEX IF NOT EXISTS fed_log_dir ON fed_log(dir, seq);",
     )
 }
 
@@ -304,7 +305,7 @@ fn log_unsigned(c: &Connection, partner: &str, typ: &str, why: &str) {
     log(c, Some(partner), "in", typ, "refused", &why);
 }
 
-/// The most lines the partner log keeps; the oldest go first (on top of the 90 days).
+/// The most lines from outside (`in`) the partner log keeps; the oldest go first (on top of the 90 days).
 pub const FED_LOG_MAX_ROWS: i64 = 100_000;
 
 fn key_hash(k: &[u8]) -> String {
@@ -325,10 +326,21 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
     let t = now();
     c.execute("DELETE FROM fed_log WHERE at < ?1", [t - 90 * 86400])?;
-    c.execute(
-        "DELETE FROM fed_log WHERE seq <= (SELECT MAX(seq) FROM fed_log) - ?1",
-        [FED_LOG_MAX_ROWS],
-    )?;
+    // Only lines from outside (`in`) count against the cap, so they never push out what admins did or what we sent;
+    // the cheap test on the key comes first, the walk only when the log is past the cap.
+    let (lo, hi): (Option<i64>, Option<i64>) =
+        c.query_row("SELECT MIN(seq), MAX(seq) FROM fed_log", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        if hi - lo >= FED_LOG_MAX_ROWS {
+            c.execute(
+                "DELETE FROM fed_log WHERE dir='in' AND seq <= (SELECT seq FROM fed_log WHERE dir='in'
+                 ORDER BY seq DESC LIMIT 1 OFFSET ?1)",
+                [FED_LOG_MAX_ROWS],
+            )?;
+        }
+    }
     let gone: Vec<String> = c
         .prepare("SELECT id FROM partners WHERE state='waiting' AND created_at < ?1")?
         .query_map([t - WAITING_TTL], |r| r.get(0))?
