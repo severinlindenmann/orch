@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from orch import tickets
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 
 CAP_PER_DAY = 20  # automatic starts per ticket in a rolling 24 hours (a default, not a setting)
 WINDOW = 24 * 3600
@@ -146,7 +146,8 @@ def count_start(root: Path, tid: str, by: str) -> None:
     A start refused because a helper already works, or one that waits in line, is not counted (#1293)."""
     if is_person(by):
         return
-    with _counting(root):
+    # the helper runs already: a count lock that stays busy past its wait skips this count, never the start
+    with contextlib.suppress(LockBusy), _counting(root):
         now = time.time()
         starts, capped = _load(now, root)
         starts[tid] = [*starts.get(tid, []), now]
