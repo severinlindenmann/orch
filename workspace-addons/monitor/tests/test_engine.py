@@ -218,6 +218,53 @@ def test_suggest_makes_a_card_and_a_person_presses_it(env, monkeypatch):
     assert alert["proposal"] not in store.state(root)["proposals"]
 
 
+def _open_suggestion(env):
+    """A leftover Simulator program of a finished run: the built-in rule makes a stop suggestion (card + proposal)."""
+    root, tid = env["root"], env["tid"]
+    env["runs"][:] = []
+    st = store.state(root)
+    st["owned"] = {
+        "12:x": {
+            "pid": 12,
+            "start": round(T0 - 2000),
+            "ticket": tid,
+            "run": "r0",
+            "name": "Simulator",
+            "run_ended": T0 - 1000,
+        }
+    }
+    store.save_state(root, st)
+    tick(env, T0, procs=[P(12, 1, "Simulator", age=2000)])
+    doc = tick(env, T0 + 601, procs=[P(12, 1, "Simulator", age=2601)])
+    alert = next(a for a in doc["alerts"] if a["rule"] == "b-leftover-programs")
+    return alert["proposal"]
+
+
+def test_a_suggestion_drops_when_its_rule_stops_firing(env):
+    pid = _open_suggestion(env)
+    assert pid in store.state(env["root"])["proposals"]
+    doc = tick(env, T0 + 700, procs=[])  # the program ended: the rule clears
+    assert not any(a["rule"] == "b-leftover-programs" for a in doc["alerts"])
+    assert store.state(env["root"])["proposals"] == {}
+    assert any(a.get("proposal") == pid and a["do"] == "dropped" for a in store.actions(env["root"]))
+
+
+def test_a_suggestion_older_than_24_hours_is_dropped_and_not_runnable(env):
+    root = env["root"]
+    pid = _open_suggestion(env)
+    st = store.state(root)
+    st["proposals"][pid]["made"] = T0 - act.PROPOSAL_TTL_S - 60  # made a day and a minute before the later look
+    store.save_state(root, st)
+    late = T0 + 700
+    with pytest.raises(LookupError, match="older than 24 hours"):
+        act.run_proposal(root, pid, "human:test", st, [P(12, 1, "Simulator")], set(), late)
+    assert env["signals"] == []
+    doc = tick(env, late, procs=[P(12, 1, "Simulator", age=2700)])  # the rule still fires, the button is gone
+    assert store.state(root)["proposals"] == {}
+    alert = next(a for a in doc["alerts"] if a["rule"] == "b-leftover-programs")
+    assert "proposal" not in alert and "verb" not in alert
+
+
 def test_a_helper_may_not_press_someone_elses_suggestion(env, monkeypatch, capsys):
     root = env["root"]
     st = store.state(root)

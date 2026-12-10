@@ -36,6 +36,7 @@ GRACE_S = 20  # polite stop, then force
 HOUR = 3600
 MACHINE_STOPS_PER_HOUR = 10
 BY = "agent:monitor"
+PROPOSAL_TTL_S = 24 * HOUR  # an open suggestion older than this is dropped and can not be run
 
 
 # ---------------------------------------------------------------- orch calls (patched in tests)
@@ -225,6 +226,39 @@ def _proposal(st: dict, rule: dict, target: dict, now: float) -> dict | None:
     for old in sorted(st["proposals"], key=lambda k: st["proposals"][k].get("made", 0))[:-100]:
         st["proposals"].pop(old, None)  # at most 100 open proposals
     return {"id": pid, **prop}
+
+
+def expired(prop: dict, now: float) -> bool:
+    made = prop.get("made")
+    return isinstance(made, (int, float)) and now - made > PROPOSAL_TTL_S
+
+
+def drop_proposals(root: Path, st: dict, now: float) -> list[str]:
+    """Drop open suggestions whose rule is no longer firing for that target, or that are older than 24 h. The alert
+    that pointed at one keeps its words but loses the button. Returns the dropped ids."""
+    episodes = st.get("episodes", {})
+    gone = []
+    for pid, prop in list(st["proposals"].items()):
+        firing = bool((episodes.get(f"{prop.get('rule')}|{prop.get('target')}") or {}).get("firing"))
+        if firing and not expired(prop, now):
+            continue
+        st["proposals"].pop(pid)
+        for a in st.get("alerts", {}).values():
+            if a.get("proposal") == pid:
+                a.pop("proposal", None)
+                a.pop("verb", None)
+        store.audit(
+            root,
+            {
+                "rule": prop.get("rule"),
+                "target": prop.get("target"),
+                "proposal": pid,
+                "do": "dropped",
+                "why": "older than 24 hours" if firing else "the rule is not firing any more",
+            },
+        )
+        gone.append(pid)
+    return gone
 
 
 def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st: dict, ctx, now: float) -> list:
@@ -453,6 +487,12 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
     if paused(root):
         raise PermissionError(
             "Automation is paused here (orch pause); nothing is stopped or cleaned. Turn it back on with: orch resume"
+        )
+    if expired(prop, now):
+        st["proposals"].pop(pid, None)
+        raise LookupError(
+            f"Monitor suggestion {pid} is older than 24 hours and was dropped: the numbers may have changed. "
+            "See what is open now: orch monitor"
         )
     res: dict
     with store.action_lock(root) as got:
