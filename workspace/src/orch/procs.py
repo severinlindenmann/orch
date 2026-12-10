@@ -836,10 +836,13 @@ def sweep_tmp(folder, older_than: float = STALE_TMP_SECONDS) -> int:
     return n
 
 
-def write_text_atomic(path, text: str, *, prefix: str = ".tmp-", suffix: str = ".json") -> None:
+def write_text_atomic(
+    path, text: str, *, prefix: str = ".tmp-", suffix: str = ".json", fsync: bool = False
+) -> None:
     """Write text to path through a temp file in the same folder. The temp never outlives a failed write
     (Windows: os.replace fails while another program holds the target), and the first write of a process
-    sweeps old `.tmp-*` leftovers of the folder. Raises the OSError; best-effort callers catch it."""
+    sweeps old `.tmp-*` leftovers of the folder. fsync: the new text is on disk before it replaces the old
+    (a record that must survive a power cut). Raises the OSError; best-effort callers catch it."""
     import tempfile
 
     p = Path(path)
@@ -852,6 +855,9 @@ def write_text_atomic(path, text: str, *, prefix: str = ".tmp-", suffix: str = "
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
+            if fsync:
+                f.flush()
+                os.fsync(f.fileno())
         replace(tmp, p)
     finally:
         with contextlib.suppress(OSError):
