@@ -1560,12 +1560,34 @@ def calendar_week(root: Path, who: Who, frm: str | None = None, days: int = 7) -
         _shared_or_refuse(root)
         ans = cal_mod.read(root, day, days)
         lv = cal_mod.levels(root)  # read again after the source answered: a rule narrowed meanwhile applies
-        out = cal_mod.for_helper(ans, lv)
+        out = _calendar_scanned(root, cal_mod.for_helper(ans, lv))
         shared = ", ".join(f"{c['title']} ({c['uses'].lower()})" for c in out["calendars"]) or "no calendar"
         what = f"read {days} day{'s' if days != 1 else ''} from {day}: {shared}"
         store.log(root, "calendar", what, who.by, who.ticket)
         return out
     return cal_mod.for_owner(root, day, days)
+
+
+def _calendar_scanned(root: Path, out: dict) -> dict:
+    """Calendar text goes through the same secret check as notes and mail before a helper sees it: an event
+    whose title or people look like a secret shows as a plain busy block (its time stays true for free times),
+    a calendar whose name does is called "Calendar"."""
+    joined = "\n".join(
+        [
+            *(f"{e['calendar']} {e['title']} {' '.join(e.get('people') or [])}" for e in out["events"]),
+            *(c["title"] for c in out["calendars"]),
+        ]
+    )
+    if not _secret(root, joined):
+        return out
+    events = []
+    for e in out["events"]:
+        if _secret(root, f"{e['calendar']} {e['title']} {' '.join(e.get('people') or [])}"):
+            e = {**e, "title": "Busy", "calendar": "Calendar"}
+            e.pop("people", None)
+        events.append(e)
+    cals = [{**c, "title": "Calendar"} if _secret(root, c["title"]) else c for c in out["calendars"]]
+    return {**out, "events": events, "calendars": cals}
 
 
 def _shared_or_refuse(root: Path) -> None:
@@ -1611,7 +1633,10 @@ def calendar_calendars(root: Path, who: Who) -> dict:
     p = store.part(root, "calendar")
     if who.helper:
         rows = [
-            {"title": c["title"], "uses": cal_mod.LEVEL_WORDS[c["level"]]}
+            {
+                "title": "Calendar" if _secret(root, c["title"]) else c["title"],
+                "uses": cal_mod.LEVEL_WORDS[c["level"]],
+            }
             for c in p["cals"].values()
             if c["level"] != "nothing"
         ]

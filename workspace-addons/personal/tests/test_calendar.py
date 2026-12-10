@@ -167,6 +167,30 @@ def test_titles_busy_and_nothing_per_calendar(added):
     assert d["data_note"]
 
 
+def test_a_title_with_a_secret_never_reaches_a_helper_but_the_time_stays_busy(added, reader):
+    key = "ghp_" + "a1B2c3D4e5" * 4
+    a = answer()
+    a["events"].append(
+        ev(WORK, "2026-11-18T14:00:00+01:00", "2026-11-18T15:00:00+01:00", f"Deploy, token {key}", ["Anna"])
+    )
+    a["calendars"][2]["title"] = f"Family {key}"
+    reader(a)
+    api.calendar_rule(added, person(), "Work", "titles", None)
+    api.calendar_rule(added, person(), FAM, "busy", None)
+    owner = json.dumps(api.calendar_week(added, person(), "2026-11-16", 7))
+    assert key in owner  # the person sees their own calendar as it is
+    d = api.calendar_week(added, helper(), "2026-11-16", 7)
+    assert key not in json.dumps(d) and "Kundentermin Helvetia Logistik" in json.dumps(d)
+    hidden = [e for e in d["events"] if e["start"] == "2026-11-18T14:00+01:00"]
+    assert (
+        len(hidden) == 1 and hidden[0]["title"] == "Busy" and hidden[0]["busy"] and "people" not in hidden[0]
+    )
+    assert "Calendar" in [c["title"] for c in d["calendars"]]
+    assert key not in json.dumps(api.calendar_calendars(added, helper()))
+    slots = api.calendar_free(added, helper(), "2026-11-18", 1, 60)["slots"]
+    assert all(not ("14:00" <= s["start"][11:16] < "15:00") for s in slots)
+
+
 def test_moving_a_calendar_down_hides_titles_at_once(added):
     api.calendar_rule(added, person(), "Work", "titles", None)
     assert "Release-Abstimmung" in json.dumps(api.calendar_week(added, helper(), "2026-11-16", 7))
