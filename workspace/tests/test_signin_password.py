@@ -228,6 +228,7 @@ def _parallel(n, fn):
         t.start()
     for t in threads:
         t.join(30)
+    assert len(got) == n  # every try came back
     return got
 
 
@@ -460,3 +461,33 @@ def test_only_the_owner_resets_the_owner_or_a_manager(tws):
     assert signin.reset(tws, mia["id"], ben["id"])  # a manager resets a person who does not manage people
     assert signin.reset(tws, owner["id"], ole["id"])  # the owner resets a manager
     assert signin.reset(tws, mia["id"], mia["id"])  # and anyone resets themselves
+
+
+def test_password_checks_run_a_few_at_a_time(tws, monkeypatch):
+    """ORCH-3716: with no limit per address, a flood of made-up names waits in line for the scrypt check."""
+    import threading
+
+    _set_up(tws)
+    now, top, lock = [0], [0], threading.Lock()
+
+    def slow_wrong(stored, pw):
+        with lock:
+            now[0] += 1
+            top[0] = max(top[0], now[0])
+        time.sleep(0.05)
+        with lock:
+            now[0] -= 1
+        return False
+
+    monkeypatch.setattr(signin, "check_password", slow_wrong)
+    names = iter([f"Nobody {i}" for i in range(16)])
+    nlock = threading.Lock()
+
+    def one():
+        with nlock:
+            name = next(names)
+        return signin.password_step(tws, name, "wrong password here")
+
+    got = _parallel(16, one)
+    assert all(isinstance(e, Refused) for e in got)
+    assert 1 <= top[0] <= 4

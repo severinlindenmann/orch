@@ -580,6 +580,9 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
 # half-done sign-in tries of this page server: token -> (person id, until)
 _HALF: dict[str, tuple[str, float]] = {}
 _MEM = threading.Lock()
+# at most this many password checks (32 MB of scrypt each) at once; more wait their turn. With no limit per
+# address a flood of made-up names must not take all memory.
+_CHECKS = threading.BoundedSemaphore(4)
 
 
 # Wrong tries per unknown name, one entry per name. Ended entries are dropped first; only a table still full
@@ -657,11 +660,12 @@ def password_step(root: Path, name, password, addr: str = "") -> str:
         if not wait:
             _count_fail(data, p if ready else None, ghost=None if ready else name, when=now)
             _save(d, data)
-    if wait:
-        check_password(None, "x")  # the same time as a real check
-        raise TooMany(wait)
+    with _CHECKS:
+        if wait:
+            check_password(None, "x")  # the same time as a real check
+            raise TooMany(wait)
+        ok = check_password(p.get("pw") if ready else None, password if isinstance(password, str) else "")
     pid = p.get("id") if ready else None
-    ok = check_password(p.get("pw") if ready else None, password if isinstance(password, str) else "")
     if not (ok and ready):
         _note(d, pid, "wrong_password")
         raise Refused(BAD_SIGNIN)
