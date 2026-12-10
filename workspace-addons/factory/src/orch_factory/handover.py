@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import authority, orchcli
 from .render import clean
-from .store import Refused, handover_file_ok, now
+from .store import Refused, factory_ext, handover_file_ok, now
 
 FILE = "handover.json"
 DIRECTORY = (".agents", "skills", "orch-relay", "workspaces.json")
@@ -139,7 +139,7 @@ def lines(root, proposal):
 
 
 def cached(ticket):
-    h = ticket.get("ext", {}).get("factory", {}).get("handover")
+    h = factory_ext(ticket).get("handover")
     return h if isinstance(h, dict) else None
 
 

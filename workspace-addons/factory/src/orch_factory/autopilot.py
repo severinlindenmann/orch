@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from . import authority, commands, irreversible, measure, orchcli
 from .render import clean
-from .store import Refused, Store, clock, validate
+from .store import Refused, Store, clock, factory_ext, validate
 
 ALWAYS = "Only routine and taste stop items inside a valid grant can be decided by Factory."
 
@@ -40,7 +40,7 @@ def grants(store, tickets, journal=None):
     journal = store.journal_read() if journal is None else journal
     result = []
     for t in tickets:
-        if t.get("ext", {}).get("factory", {}).get("role") != "order":
+        if factory_ext(t).get("role") != "order":
             continue
         try:
             result += grants_of(store, t, journal)
@@ -63,7 +63,7 @@ def day_status(root, store, tickets, journal=None, minutes=None):
         return None
     ids = []
     for t in tickets:
-        ext = t.get("ext", {}).get("factory", {})
+        ext = factory_ext(t)
         if ext.get("role") == "order" and ext.get("stage") not in ("shipped", "cancelled"):
             ids += [t["id"], *[c for c in ext.get("crew", []) if isinstance(c, str)]]
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)

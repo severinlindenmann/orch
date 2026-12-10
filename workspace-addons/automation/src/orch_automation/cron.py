@@ -14,7 +14,7 @@ def parse(ts: str | None) -> datetime | None:
         return None
     try:
         return datetime.fromisoformat(ts).astimezone(UTC)
-    except ValueError:
+    except (ValueError, TypeError):  # not a text (a number in a hand-edited ticket): no time (ORCH-3796)
         return None
 
 

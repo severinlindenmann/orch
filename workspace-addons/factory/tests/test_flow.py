@@ -1295,3 +1295,20 @@ def test_a_crew_ticket_tells_its_agent_to_use_the_workspace_look_by_default(ws, 
     note = core(ws, "ticket", "show", tid)["note"]
     assert note == flow.CREW_NOTE
     assert "orch look show" in note and "orch look list" in note and "What the order says wins" in note
+
+
+def test_a_ticket_with_a_null_ext_never_breaks_grants_or_the_page(ws):
+    """ORCH-3796: t.get('ext', {}).get('factory', {}) failed on ext: null and ext.factory: null; in grants it failed
+    the whole watcher pass for every order."""
+    from orch_factory import autopilot, pageapi
+    from orch_factory.store import factory_ext
+
+    odd = [
+        {"id": "t_null01", "ext": None},
+        {"id": "t_null02", "ext": {"factory": None}},
+        {"id": "t_null03", "ext": {"factory": "x"}},
+    ]
+    assert [factory_ext(t) for t in odd] == [{}, {}, {}]
+    assert autopilot.grants(Store(ws), odd, []) == []
+    assert autopilot.day_status(ws, Store(ws), odd, []) is None
+    assert pageapi._order_tickets(odd) == []

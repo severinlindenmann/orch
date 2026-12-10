@@ -116,6 +116,14 @@ def handover_file_ok(f):
     return all(seg and seg == seg.strip() and not seg.startswith(".") for seg in f.split("/"))
 
 
+def factory_ext(ticket):
+    """The ticket's ext.factory as a dict; {} when the ticket, its ext or ext.factory is null or not an object
+    (ORCH-3796: one such ticket failed the whole watcher pass and the page)."""
+    ext = ticket.get("ext") if isinstance(ticket, dict) else None
+    x = ext.get("factory") if isinstance(ext, dict) else None
+    return x if isinstance(x, dict) else {}
+
+
 def no_links(path):
     for part in (path, *path.parents):
         if part.is_symlink():

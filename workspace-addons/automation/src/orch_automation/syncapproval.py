@@ -6,6 +6,7 @@ still carry mac or counter fields load as before (those fields are ignored). Onc
 unreadable local-ext.json means no ticket's automation block is approved (fail closed), and a ticket that shows
 sync's traces is never "locally created"."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -113,15 +114,27 @@ def allow_here(root, ticket, given_key):
     _write_blocks(root, ticket["id"], block)
 
 
+def _blocks_lock(folder):
+    """The loop and the dashboard both write local-blocks.json: one at a time, or an entry gets lost (ORCH-3796)."""
+    try:
+        from orch.procs import file_lock
+    except ImportError:  # standalone use without orch: one process
+        return contextlib.nullcontext(True)
+    return file_lock(folder / "local-blocks.lock", wait=10.0)
+
+
 def _write_blocks(root, tid, block):
     folder = root / ".orch/addons/automation"
     path = folder / "local-blocks.json"
-    created = _record(path, BLOCKS_SCHEMA) or {}
-    created[tid] = _digest(block)
     folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as f:
-        json.dump({"schema": BLOCKS_SCHEMA, "tickets": created}, f)
-    os.replace(f.name, path)
+    with _blocks_lock(folder) as got:
+        if not got:
+            raise RuntimeError("The automation settings are busy in another process. Try again in a moment.")
+        created = _record(path, BLOCKS_SCHEMA) or {}
+        created[tid] = _digest(block)
+        with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as f:
+            json.dump({"schema": BLOCKS_SCHEMA, "tickets": created}, f)
+        os.replace(f.name, path)
 
 
 def record_local(root, ticket, block):
