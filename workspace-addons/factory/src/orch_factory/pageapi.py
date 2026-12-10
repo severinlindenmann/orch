@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -478,19 +479,48 @@ def _derive(root, store, ticket, tickets):
     return d
 
 
+_remeasuring: set = set()  # keys measured again in the background right now (one at a time per order)
+_remeasure_lock = threading.Lock()
+
+
 def _show_measured(root, d):
     """The shown active time is measured from core's record, as `next` and the watcher do; the cached value is only
-    what is left when nobody measured (watcher off) or the record can't be read (never a made-up 0 %)."""
+    what is left when nobody measured (watcher off) or the record can't be read (never a made-up 0 %).
+    ORCH-3584: a measurement older than MEASURE_TTL is shown while one thread measures again (a third of a second
+    per crew ticket on a record of 4,000 runs, and the page asks every 15 s); only the first one is waited for."""
     if d.get("phase") != "started" or d.get("kind") != "run":
         return
     key = (str(root), d["tid"])
     seen = _measured.get(key)
-    if seen and time.monotonic() - seen[0] < MEASURE_TTL:
+    if seen:
         d["used"] = seen[1]
+        if time.monotonic() - seen[0] >= MEASURE_TTL:
+            _remeasure(root, key, d)
         return
     flow._measure(root, d)
     if d.get("measured"):
         _measured[key] = (time.monotonic(), d["used"])
+
+
+def _remeasure(root, key, d):
+    with _remeasure_lock:
+        if key in _remeasuring:
+            return
+        _remeasuring.add(key)
+    mine = dict(d)  # the thread measures its own copy: the answer being built is never changed under it
+
+    def work():
+        try:
+            flow._measure(root, mine)
+            if mine.get("measured"):
+                _measured[key] = (time.monotonic(), mine["used"])
+        except Exception:  # noqa: BLE001, S110 - the shown value stays; the next read tries again
+            pass
+        finally:
+            with _remeasure_lock:
+                _remeasuring.discard(key)
+
+    threading.Thread(target=work, daemon=True, name="factory-measure").start()
 
 
 def _day(row):
