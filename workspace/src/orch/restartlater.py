@@ -24,7 +24,9 @@ def _only(args: list[str]) -> set[str] | None:
 
 
 def main(argv: list[str]) -> int:
-    from orch import addonjob, addons, services
+    from orch import addonjob, addons, normalprio, services
+
+    normalprio.lift_self()  # ORCH-3615: started by a service still at priority 4, it would restart them there
 
     job = next((a.split("=", 1)[1] for a in argv[2:] if a.startswith("--job=")), None)
     root, pid = Path(argv[0]), int(argv[1])

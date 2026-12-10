@@ -261,6 +261,12 @@ def _allowed(args, root: Path, tid: str, by: str) -> None:
 
 
 def _wrap_cmd(root: Path, rest: list[str]) -> None:
+    # ORCH-3615: inside a tmux server an older orch started in macOS's background band (priority 4) the helper
+    # would run there too, and so would all it starts. Exec this same command as an app first (same pid, same
+    # pane), before the env file below is read and removed. A no-op anywhere else.
+    from orch import normalprio
+
+    normalprio.lift_self()
     if "--" not in rest:
         raise Refused("orch run _wrap is internal.")
     i = rest.index("--")

@@ -3387,8 +3387,14 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> 
         skipped.append(
             f"{bad} unreadable entr{'y' if bad == 1 else 'ies'} in the list of running services ignored"
         )
+    from orch import normalprio
+
     for e in services.running():
-        if not services.pid_alive(e.get("pid")) or (only is not None and e.get("addon") not in only):
+        if not services.pid_alive(e.get("pid")):
+            continue
+        # ORCH-3615: one still in macOS's background band (started by an orch before ORCH-3569) is restarted
+        # too, whatever changed: otherwise it stays at priority 4 until its own code changes
+        if only is not None and e.get("addon") not in only and not normalprio.low(e.get("pid")):
             continue
         if Path(e["workspace"]).resolve() in registered:
             by_ws.setdefault(e["workspace"], {})[e["addon"]] = e["pid"]

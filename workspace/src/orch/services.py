@@ -413,6 +413,27 @@ def _older_files(m: dict, pid: int) -> bool:
     return False
 
 
+def _stop_low(root: Path, only: set[str] | None) -> None:
+    """ORCH-3615: an add-on of this workspace still running in macOS's background band (priority 4, started
+    by an orch before ORCH-3569) is stopped here, so the start right after brings it back at normal priority.
+    Not when this command came from one of the running services (the dashboard answering a click: stopping it
+    would end the request). The caller holds the lock."""
+    from orch import normalprio
+
+    if addons._called_by_a_service():
+        return
+    mods = None  # normalprio.low is False on every system without the band
+    for e in running():
+        if e["workspace"] != str(root) or (only is not None and e["addon"] not in only):
+            continue
+        if not pid_alive(e.get("pid")) or not normalprio.low(e["pid"]):
+            continue
+        mods = _services(root) if mods is None else mods
+        if e["addon"] in mods:
+            with contextlib.suppress(Exception):  # it keeps running as it is; the start below reports it
+                _call(root, e["addon"], mods[e["addon"]], "stop", restart=True)
+
+
 def _start(
     root: Path, only: set[str] | None, envs: dict[str, dict[str, str]], retire: bool = True
 ) -> list[dict]:
@@ -421,6 +442,7 @@ def _start(
     skills.ensure_gitignore(root)  # .orch/run/ (runtime files of the add-ons) stays out of git
     if retire:
         _retire(root)
+        _stop_low(root, only)
     rows = []
     before = running()
     entries = [
