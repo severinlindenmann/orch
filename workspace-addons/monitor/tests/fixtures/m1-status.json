@@ -1,0 +1,123 @@
+{
+ "schema": "orch.monitor.status/1",
+ "generated_at": "2026-12-09T10:02:04Z",
+ "live": true,
+ "paused": false,
+ "computers": [
+  {
+   "id": "this",
+   "name": "dev-mac",
+   "os": "macOS",
+   "up": true,
+   "last_seen": "2026-12-09T10:02:00Z",
+   "four": {
+    "cpu_pct": 64.2,
+    "memory_pct": 92.0,
+    "disk_free_gb": 18.0,
+    "days_to_full": 2.1,
+    "helpers": 4
+   },
+   "details": {
+    "cores": 8,
+    "load": [
+     7.1,
+     6.2,
+     5.0
+    ],
+    "load_per_core": 0.89,
+    "memory_total_gb": 20.0,
+    "memory_available_gb": 1.6,
+    "pressure_level": "critical",
+    "swap_gb": 3.2,
+    "processes": 934
+   },
+   "disks": [
+    {
+     "id": "disk1s1",
+     "mount": "/",
+     "label": "Macintosh HD",
+     "external": false,
+     "total_gb": 394.0,
+     "free_gb": 18.0,
+     "free_pct": 4.6,
+     "orch": true,
+     "days_to_full": 2.1
+    },
+    {
+     "id": "disk4s1",
+     "mount": "/Volumes/Backup",
+     "label": "Backup",
+     "external": true,
+     "total_gb": 1000.0,
+     "free_gb": 412.0,
+     "free_pct": 41.2,
+     "orch": false,
+     "days_to_full": null
+    }
+   ]
+  }
+ ],
+ "holding": [
+  {
+   "rule": "b-busy",
+   "why": "memory under pressure",
+   "since": "2026-12-09T09:58:00Z"
+  }
+ ],
+ "alerts": [
+  {
+   "id": "b-leftover-programs|programs:t_aaaaaa",
+   "rule": "b-leftover-programs",
+   "title": "Too many Simulators",
+   "target": "programs:t_aaaaaa",
+   "do": "suggest",
+   "value": 3,
+   "since": "2026-12-09T09:40:00Z",
+   "ticket": "t_aaaaaa",
+   "ticket_key": "ORCH-1234",
+   "proposal": "s_1a2b3c4d",
+   "verb": "stop",
+   "phone": false
+  }
+ ],
+ "waiting": 2,
+ "helpers": [
+  {
+   "ticket": "t_aaaaaa",
+   "key": "ORCH-1234",
+   "title": "iOS: share sheet for tickets",
+   "status": "active",
+   "count": 4,
+   "memory_gb": 9.2,
+   "cpu_pct": 38.0,
+   "ended": false,
+   "programs": [
+    {
+     "name": "Simulator",
+     "count": 3,
+     "memory_gb": 8.7
+    },
+    {
+     "name": "xcodebuild",
+     "count": 1,
+     "memory_gb": 0.5
+    }
+   ]
+  }
+ ],
+ "folders": [
+  {
+   "entry": "test-homes",
+   "label": "Test homes",
+   "cleanable": true,
+   "size_gb": 5.4,
+   "count": 23,
+   "can_go_gb": 4.2,
+   "measured_at": "2026-12-09T09:45:00Z"
+  }
+ ],
+ "services": [],
+ "problems": [],
+ "sentence": "New helpers wait: memory under pressure.",
+ "tone": "bad"
+}
