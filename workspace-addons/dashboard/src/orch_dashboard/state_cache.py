@@ -141,6 +141,7 @@ class StateCache:
         )
         # the last run's copy (ORCH-3652), served only until the first build of this run is stored (see warm())
         self.saved: dict | None = None
+        self.looks: dict = {}  # fingerprint -> the ticket files of that look, for the last few builds
         self.looking = False  # warm() looks for the copy (set by expect_saved() before requests)
         self.saved_read = threading.Event()  # set once warm() has looked for the copy
         self.saving = False  # one writer of SAVED at a time
@@ -162,9 +163,19 @@ class StateCache:
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
 
-    def _files_look(self):
+    def _files_look(self, tickets=None):
+        """The files' fingerprint. `tickets` (a dict): also filled with each ticket file's and run record's time and
+        size, when the watcher can say (see _tickets_same); left empty when it cannot."""
         try:
-            return self.revisions.fingerprint() if self.revisions is not None else None
+            if self.revisions is None:
+                return None
+            if tickets is None:
+                return self.revisions.fingerprint()
+            try:
+                return self.revisions.fingerprint(ticket_files=tickets)
+            except TypeError:  # a watcher that cannot list the ticket files: the plain look
+                tickets.clear()
+                return self.revisions.fingerprint()
         except OSError:
             return None
 
@@ -179,11 +190,23 @@ class StateCache:
             return None
 
     def _build(self):
-        sig = self._files_look()  # taken before the read: a change during the build makes the copy stale
+        tickets: dict = {}
+        sig = self._files_look(tickets)  # before the read: a change during the build makes the copy stale
         began = time.monotonic()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
         self.took = time.monotonic() - began
+        with self.lock:
+            self.looks[sig] = tickets  # the ticket files this build saw (see _tickets_same)
+            while len(self.looks) > 4:
+                self.looks.pop(next(iter(self.looks)))
         return state, sig, began
+
+    def _tickets_same(self, tickets: dict) -> bool:
+        """(with the lock held) No ticket file and no run record changed since the stored copy's build: what
+        changed since is something else (an add-on started after the dashboard wrote its run files and pid,
+        ORCH-3652). False when either side is unknown."""
+        seen = self.looks.get(self.sig) if self.sig is not None else None
+        return bool(tickets) and seen == tickets
 
     def _safety_age(self):
         """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
@@ -348,15 +371,22 @@ class StateCache:
                     self.rest_since = None
         elif since is not None:
             # the first request after a rest (ORCH-3504): a new look at the files, not the watcher's last one (it
-            # has not looked while it rested); once per rest
+            # has not looked while it rested); once per rest. It waits for a build only when a ticket file or a
+            # run record changed (a ticket made meanwhile must be on the first page). Other changes (the first
+            # open after `orch start`: the add-ons that started after the dashboard wrote their run files and
+            # pids, ORCH-3652) get the copy at once; the build they start reaches the page on its event stream.
             with self.lock:
                 done = self._built_since(since)
-            if done or self._files_look() == self.sig:
-                with self.lock:
-                    if self.rest_since == since:
-                        self.rest_since = None
-            else:
+            tickets: dict = {}
+            look = None if done else self._files_look(tickets)
+            with self.lock:
+                same = done or look == self.sig or self._tickets_same(tickets)
+                if same and self.rest_since == since:
+                    self.rest_since = None
+            if not same:
                 self._wait_build(since)
+            elif look is not None and look != self.sig:
+                self.kick(urgent=True)
         with self.lock:
             served = self._served()
             stale = served[1] >= (MAX_AGE if self.revisions is None else self._safety_age())

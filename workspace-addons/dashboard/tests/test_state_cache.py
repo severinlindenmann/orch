@@ -630,3 +630,34 @@ def test_the_copy_is_kept_at_most_once_a_minute_and_never_looks_like_a_change(ws
     state_cache.write_saved(ws, state)
     assert events.Revisions(ws).fingerprint() == before
     cache.close()
+
+
+def test_the_first_request_after_start_does_not_wait_for_add_ons_that_started_later(ws, monkeypatch):
+    """CI (2,000 tickets): the warm build was done when the page asked, but the add-ons that started after the
+    dashboard had written their run files, so the first request waited for a whole new build (2.5 s). Only a ticket
+    file or run record changed since makes it wait (ORCH-3504); anything else gets the copy at once and the build
+    it starts reaches the page on its stream."""
+    from orch_dashboard import events
+
+    revisions = events.Revisions(ws)
+    cache = state_cache.StateCache(ws, None, revisions)
+    try:
+        cache.get(request=False)  # the start's warm build
+        warm_rev = cache.state["rev"]
+        gate, began = _gated_build(monkeypatch, ws)
+        run = ws / ".orch" / "run" / "services"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "insights.json").write_text('{"pid": 4242}')  # an add-on that started after the dashboard
+        t0 = time.monotonic()
+        state, _age = cache.get()
+        assert time.monotonic() - t0 < 1.0 and state["rev"] == warm_rev
+        assert began.wait(5)  # ... and a build of the new files started in the background
+        gate.set()
+        _new_ticket(ws, "t_madelater9", "Made after the warm build")  # a ticket still waits (ORCH-3504)
+        cache.requested -= events.ATTENTION + 1
+        state, _age = cache.get()
+        assert "Made after the warm build" in _titles(state)
+    finally:
+        gate.set()
+        revisions.close()
+        cache.close()
