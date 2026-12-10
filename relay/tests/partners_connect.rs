@@ -571,3 +571,35 @@ fn invite_text_reads_back_and_refuses_damage() {
         assert!(partners::parse_invite(&bad).is_none(), "{bad}");
     }
 }
+
+#[tokio::test]
+async fn the_command_line_connects_two_relays_through_the_same_admin_api() {
+    use orch_relay::cli::{parse, run_admin_at, Cmd};
+    let (a, b) = (relay().await, relay().await);
+    let run = |r: &Relay, args: Vec<String>| {
+        let url = r.admin.clone();
+        async move {
+            let Cmd::Admin(adm) = parse(&args).unwrap() else { panic!("not admin") };
+            run_admin_at(adm, &url, ADMIN).await
+        }
+    };
+    let w = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let out = run(&a, w(&["admin", "partners", "invite", "Pilatus", "AG"])).await.unwrap();
+    let text = out.lines().find(|l| l.starts_with("orch-partner:1:")).unwrap().to_string();
+    let out = run(&b, w(&["admin", "partners", "accept", &text])).await.unwrap();
+    assert!(out.contains(&a.code()) && out.contains(&b.code()), "{out}");
+    let ib = b.only().await["id"].as_str().unwrap().to_string();
+    let ia = a.only().await["id"].as_str().unwrap().to_string();
+    run(&a, w(&["admin", "partners", "confirm", &ia])).await.unwrap();
+    let out = run(&b, w(&["admin", "partners", "confirm", &ib])).await.unwrap();
+    assert!(out.contains("Connected"), "{out}");
+    let out = run(&a, w(&["admin", "partners", "list"])).await.unwrap();
+    assert!(out.contains("1 partner") && out.contains("Connected"), "{out}");
+    let out = run(&a, w(&["admin", "partners", "block", &ia])).await.unwrap();
+    assert!(out.contains("Blocked"), "{out}");
+    let csv = run(&a, w(&["admin", "partners", "log"])).await.unwrap();
+    assert!(csv.contains("\"block\""), "{csv}");
+    // a refused invite says what to do next
+    let e = run(&b, w(&["admin", "partners", "accept", &text])).await.unwrap_err();
+    assert!(e.contains("not valid any more") || e.contains("blocked"), "{e}");
+}

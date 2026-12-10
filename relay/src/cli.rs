@@ -35,6 +35,14 @@ Admin commands:
   keys show                          show this relay's code (partners compare it on a call) and its address
   keys new --confirm-lost            make new relay keys after the old ones were lost (only then); every
                                      partner must connect again and compare the new code
+  partners list                      list partner relays, open invites and blocked codes
+  partners invite [<name>]           make a one-time invite (24 h) for another relay's admin
+  partners accept <invite text>      answer another relay's invite; then compare the codes on a call
+  partners confirm <id>              the codes match (both admins confirm before partners connect)
+  partners pause|resume <id>         pause or resume a partner (your pause only)
+  partners remove <id>               end the partnership (connect again only with a new invite)
+  partners block <id>                remove it and refuse its code for good
+  partners log                       the partner log as CSV (no content)
 
 Admin options:
   --env-file <path>                  read ORCH_RELAY_* settings from this file
@@ -76,6 +84,18 @@ pub enum AdminWhat {
     Cleanup,
     KeysShow,
     KeysNew,
+    /// `partners …` (ORCH-3384): the words after `partners`.
+    Partners(Partners),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Partners {
+    List,
+    Invite(Option<String>),
+    Accept(String),
+    /// (partner id, action): confirm, pause, resume, remove, block
+    Act(String, String),
+    Log,
 }
 
 fn unknown(a: &str) -> String {
@@ -138,6 +158,20 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         ["keys", "new"] => {
             return Err("keys new makes new relay keys and every partner must connect again. It is only for keys that are lost: add --confirm-lost.".into())
         }
+        ["partners", "list"] => AdminWhat::Partners(Partners::List),
+        ["partners", "log"] => AdminWhat::Partners(Partners::Log),
+        ["partners", "invite"] => AdminWhat::Partners(Partners::Invite(None)),
+        ["partners", "invite", name @ ..] => AdminWhat::Partners(Partners::Invite(Some(name.join(" ")))),
+        ["partners", "accept", text @ ..] if !text.is_empty() => {
+            AdminWhat::Partners(Partners::Accept(text.join("")))
+        }
+        ["partners", act @ ("confirm" | "pause" | "resume" | "remove" | "block"), id] => {
+            AdminWhat::Partners(Partners::Act(id.to_string(), act.to_string()))
+        }
+        ["partners", "accept"] => return Err("accept needs the invite text their admin sent you.".into()),
+        ["partners", "confirm" | "pause" | "resume" | "remove" | "block"] => {
+            return Err("this needs a partner id (see partners list).".into())
+        }
         [] => return Err("admin needs a command. Try 'orch-relay --help'.".into()),
         _ => {
             return Err(format!(
@@ -156,6 +190,7 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
                 | AdminWhat::GroupsList
                 | AdminWhat::KeysShow
                 | AdminWhat::KeysNew
+                | AdminWhat::Partners(_)
         )
     {
         return Err("--dry-run only goes with remove and cleanup.".into());
@@ -508,6 +543,7 @@ async fn run_with(c: &Client, a: Admin) -> Result<String, String> {
                 out.push_str(&format!("Cleaned up: {}.\n", counts_line(&v["removed"])));
             }
         }
+        AdminWhat::Partners(p) => out.push_str(&partners_cmd(c, p).await?),
         AdminWhat::KeysShow => {
             let (_, v) = c.call(Method::GET, "/admin/api/relay-card").await?;
             out.push_str(&keys_text(&v));
@@ -524,6 +560,107 @@ async fn run_with(c: &Client, a: Admin) -> Result<String, String> {
                 "Made new relay keys. Every partner must connect again and compare the new code.\n",
             );
             out.push_str(&keys_text(&v));
+        }
+    }
+    Ok(out)
+}
+
+const SHOWN: [(&str, &str); 7] = [
+    ("needs_you", "Compare the code"),
+    ("waiting_them", "Waiting for them"),
+    ("connected", "Connected"),
+    ("paused_us", "Paused by you"),
+    ("paused_them", "Paused by them"),
+    ("removed", "Removed"),
+    ("blocked", "Blocked"),
+];
+
+fn shown_words(v: &Value) -> &'static str {
+    let s = v["shown"].as_str().unwrap_or("");
+    SHOWN.iter().find(|(k, _)| *k == s).map(|x| x.1).unwrap_or("Unknown")
+}
+
+fn partner_line(p: &Value) -> String {
+    let s = |k: &str| p[k].as_str().unwrap_or("").to_string();
+    format!(
+        "{}  {}  {}  {}\n    their code: {}\n",
+        s("id"),
+        s("name"),
+        s("origin"),
+        shown_words(p),
+        s("their_code")
+    )
+}
+
+async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
+    use reqwest::Method;
+    let mut out = String::new();
+    match p {
+        Partners::List => {
+            let (_, v) = c.call(Method::GET, "/admin/api/partners").await?;
+            let items = v["items"].as_array().cloned().unwrap_or_default();
+            out.push_str(&format!("Your relay's code: {}\n", v["our_code"].as_str().unwrap_or("")));
+            out.push_str(&format!("{}\n", plural(items.len() as i64, "partner", "partners")));
+            for p in &items {
+                out.push_str(&partner_line(p));
+            }
+            for i in v["invites"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "invite {}  {}  open until {}\n",
+                    i["id"].as_str().unwrap_or(""),
+                    i["label"].as_str().unwrap_or(""),
+                    i["expires_at"].as_str().unwrap_or("")
+                ));
+            }
+        }
+        Partners::Invite(label) => {
+            let (_, v) = c
+                .call_with(Method::POST, "/admin/api/partners/invites", Some(serde_json::json!({"label": label})))
+                .await?;
+            out.push_str(&format!(
+                "Send this invite text to the other relay's admin (it works once, until {}):\n\n{}\n\nThen call them and read your codes to each other. Your code: {}\n",
+                v["expires_at"].as_str().unwrap_or(""),
+                v["text"].as_str().unwrap_or(""),
+                v["our_code"].as_str().unwrap_or("")
+            ));
+        }
+        Partners::Accept(text) => {
+            let (_, v) = c
+                .call_with(Method::POST, "/admin/api/partners/accept", Some(serde_json::json!({"invite": text})))
+                .await?;
+            out.push_str(&format!(
+                "{} ({}) is waiting. Call their admin and read your codes to each other.\n  their code: {}\n  your code:  {}\nWhen they match: orch-relay admin partners confirm {}\n",
+                v["name"].as_str().unwrap_or(""),
+                v["origin"].as_str().unwrap_or(""),
+                v["their_code"].as_str().unwrap_or(""),
+                v["our_code"].as_str().unwrap_or(""),
+                v["id"].as_str().unwrap_or("")
+            ));
+        }
+        Partners::Act(id, act) => {
+            let (_, v) = c
+                .call(Method::POST, &format!("/admin/api/partners/{}/{}", enc(&id), enc(&act)))
+                .await?;
+            out.push_str(&partner_line(&v));
+            if v["told"] == Value::Bool(false) {
+                out.push_str(&format!(
+                    "Done on this relay. Their relay could not be told now ({}).\n",
+                    v["last_fail"].as_str().unwrap_or("no answer")
+                ));
+            }
+        }
+        Partners::Log => {
+            let r = c
+                .http
+                .get(format!("{}/admin/api/partners/log.csv", c.url))
+                .header("X-Orch-Admin", &c.token)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !r.status().is_success() {
+                return Err(format!("the server answered {}", r.status().as_u16()));
+            }
+            out.push_str(&r.text().await.map_err(|e| e.to_string())?);
         }
     }
     Ok(out)
@@ -586,6 +723,10 @@ mod tests {
             &["admin", "keys", "new"],
             &["admin", "keys", "show", "--confirm-lost"],
             &["admin", "keys", "show", "--dry-run"],
+            &["admin", "partners", "accept"],
+            &["admin", "partners", "pause"],
+            &["admin", "partners", "list", "--dry-run"],
+            &["admin", "partners", "x", "pt_1"],
         ] {
             assert!(p(a).is_err(), "{a:?}");
         }
@@ -610,6 +751,18 @@ mod tests {
         assert_eq!(
             a(&["admin", "groups", "remove", "g1"]).what,
             AdminWhat::GroupsRemove("g1".into())
+        );
+        assert_eq!(
+            a(&["admin", "partners", "accept", "orch-partner:1:https://r.example:rl_a:X:pi_b:s"]).what,
+            AdminWhat::Partners(Partners::Accept("orch-partner:1:https://r.example:rl_a:X:pi_b:s".into()))
+        );
+        assert_eq!(
+            a(&["admin", "partners", "block", "pt_1"]).what,
+            AdminWhat::Partners(Partners::Act("pt_1".into(), "block".into()))
+        );
+        assert_eq!(
+            a(&["admin", "partners", "invite", "Acme", "AG"]).what,
+            AdminWhat::Partners(Partners::Invite(Some("Acme AG".into())))
         );
         let c = a(&["admin", "--env-file", "/x/env", "cleanup", "--dry-run"]);
         assert_eq!(
