@@ -2360,6 +2360,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return pwlogin.post(self, path)
         if path == relaylogin.START:  # sign in through the outside sign-in page (ORCH-3033)
             return relaylogin.start_post(self)
+        if path == relaylogin.KEY:  # the page key for the way back's one-time code (ORCH-3724)
+            return relaylogin.key_post(self)
         if path == "/session/profile":  # the profile picker is retired (ORCH-3034)
             return self._send(410, tokenlogin.PROFILE_RETIRED.encode(), "text/plain; charset=utf-8")
         if path in ("/session/logout", "/session/end"):
