@@ -304,7 +304,18 @@ def _data_dir(where: Path) -> Path:
 
 
 def _env(where: Path) -> dict:
-    keep = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER") if k in os.environ}
+    names = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER")
+    names += (
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PATHEXT",
+        "COMSPEC",
+    )  # Windows
+    keep = {k: os.environ[k] for k in names if k in os.environ}
     keep.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin")
     return {**keep, "ORCH_PERSONAL_WAY": str(where), "ORCH_PERSONAL_WAY_DATA": str(_data_dir(where))}
 

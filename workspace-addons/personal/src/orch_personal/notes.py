@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import hashlib
+import os
 import re
 import shutil
 import tempfile
@@ -98,7 +98,9 @@ class Vault:
         def walk(folder: str | Path, prefix: str = "") -> None:
             with os.scandir(folder) as entries:
                 for entry in entries:
-                    if entry.name.startswith(".") or entry.is_symlink() or is_link(Path(entry.path)):
+                    if entry.name.startswith(".") or "\\" in entry.name:  # a name with a backslash is no note
+                        continue
+                    if entry.is_symlink() or is_link(Path(entry.path)):
                         continue
                     relative = prefix + entry.name
                     if entry.is_dir(follow_symlinks=False):
@@ -243,8 +245,8 @@ class Vault:
                     raise Refused(
                         "A note with this name exists already in From helpers. Choose another name."
                     ) from exc
-            if not new:
-                shutil.copymode(path, temporary)  # the temporary file is private (0600): keep the note's own mode
+            if not new:  # the temporary file is private (0600): keep the note's own mode
+                shutil.copymode(path, temporary)
             os.replace(temporary, path)
             reserved = False
         except OSError as exc:

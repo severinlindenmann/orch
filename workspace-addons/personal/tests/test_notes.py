@@ -249,3 +249,26 @@ def test_change_keeps_the_note_mode(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == "new"
     if os.name != "nt":
         assert path.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_file_named_with_a_backslash_is_skipped_not_fatal(tmp_path: Path) -> None:
+    """ORCH-3826: a legal name on macOS and Linux must not break list, find and show for every other note."""
+    put(tmp_path, "Fine", "needle")
+    (tmp_path / "a\\b.md").write_text("odd", encoding="utf-8")
+    vault = Vault(tmp_path)
+    assert [n.id for n in vault.notes()] == ["Fine"]
+    assert [n.id for n, _ in vault.find("needle")] == ["Fine"]
+    assert vault.text("Fine") == "needle"
+
+
+def test_umlaut_names_match_composed_and_decomposed(tmp_path: Path) -> None:
+    import unicodedata
+
+    from orch_personal import api
+
+    decomposed = unicodedata.normalize("NFD", "Übersicht")
+    put(tmp_path, "Projects/" + decomposed, "x")
+    vault = Vault(tmp_path)
+    allowed = {n.id for n in vault.notes()}
+    got = api._get_allowed(vault, unicodedata.normalize("NFC", "Übersicht"), allowed)
+    assert got.id == "Projects/" + decomposed

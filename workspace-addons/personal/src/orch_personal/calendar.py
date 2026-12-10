@@ -246,6 +246,10 @@ def _when(v, all_day: bool):
         return None
 
 
+def _list(v) -> list:
+    return v if isinstance(v, list) else []
+
+
 def clean(raw) -> dict:
     """Only known fields, only sane values; an event of an unknown calendar is dropped."""
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:
@@ -256,7 +260,7 @@ def clean(raw) -> dict:
     except (ZoneInfoNotFoundError, ValueError):
         zone = ZoneInfo("UTC")
     cals, seen = [], set()
-    for c in raw.get("calendars") or []:
+    for c in _list(raw.get("calendars")):
         cid = c.get("id") if isinstance(c, dict) else None
         if isinstance(cid, str) and 0 < len(cid) <= 200 and cid not in seen:
             seen.add(cid)
@@ -273,7 +277,7 @@ def clean(raw) -> dict:
                 }
             )
     events = []
-    listed = raw.get("events") or []
+    listed = _list(raw.get("events"))
     # an answer cut at the limit is shown, but never used to say a time is free
     complete = len(listed) < MAX_EVENTS and not str(raw.get("error") or "").startswith("More than")
     for e in listed[:MAX_EVENTS]:
@@ -291,7 +295,7 @@ def clean(raw) -> dict:
                 "end": end,
                 "all_day": all_day,
                 "title": _s(e.get("title"), 200),
-                "people": [_s(n, 80) for n in (e.get("people") or [])[:20] if _s(n, 80)],
+                "people": [_s(n, 80) for n in _list(e.get("people"))[:20] if _s(n, 80)],
                 "declined": e.get("declined") is True,
                 "availability": av if av in ("busy", "free", "tentative", "unavailable") else "busy",
             }
@@ -671,7 +675,9 @@ def _open_in_calendar(root: Path, row: dict) -> None:
     if os.environ.get("ORCH_PERSONAL_CALENDAR_READER"):  # tests: never open an app
         return
     try:
-        done = subprocess.run(["/usr/bin/open", "-a", "Calendar", str(f)], capture_output=True, timeout=30, check=False)
+        done = subprocess.run(
+            ["/usr/bin/open", "-a", "Calendar", str(f)], capture_output=True, timeout=30, check=False
+        )
         failed = done.returncode != 0
     except (OSError, subprocess.SubprocessError):  # no /usr/bin/open (Linux, Windows) or it hung
         failed = True

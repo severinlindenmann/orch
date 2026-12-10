@@ -241,3 +241,14 @@ def test_a_way_in_gets_words_with_spaces_quotes_and_umlauts_as_written(tmp_path)
     got = json.loads(out)
     assert code == 0 and got["argv"] == words
     assert got["in"]["values"] == values and os.path.samefile(got["cwd"], where)
+
+
+def test_way_environment_keeps_the_windows_variables_that_are_set(tmp_path, monkeypatch):
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setenv("LOCALAPPDATA", "C:\\Users\\x\\AppData\\Local")
+    monkeypatch.delenv("PATHEXT", raising=False)
+    from orch_personal import ways
+
+    env = ways._env(tmp_path / "w")
+    assert env["SYSTEMROOT"] == "C:\\Windows" and "LOCALAPPDATA" in env and "PATHEXT" not in env
+    assert "ORCH_ROOT" not in env

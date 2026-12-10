@@ -272,6 +272,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"tickets": _open_tickets(self.root)})
         except Refused as e:
             return self._json({"error": str(e)}, 409)
+        except Exception:  # noqa: BLE001 - never drop the connection without an answer
+            return self._json({"error": SOMETHING_WENT_WRONG}, 500)
         return self._send(404, b"not found")
 
     def do_POST(self):
@@ -302,6 +304,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"result": _act(self.root, body["op"], body.get("args") or {})})
         except Refused as e:
             return self._json({"error": str(e)}, 409)
+        except Exception:  # noqa: BLE001 - never drop the connection without an answer
+            return self._json({"error": SOMETHING_WENT_WRONG}, 500)
+
+
+SOMETHING_WENT_WRONG = "That did not work. Try again in a moment; if it keeps failing, run orch doctor."
 
 
 def _s(args: dict, key: str) -> str:
@@ -322,7 +329,9 @@ def _act(root: Path, op: str, args: dict):
         return api.set_folder(root, who, _s(args, "path"))
     if op == "rules":
         read, write = args.get("read"), args.get("write")
-        part = args.get("part") if args.get("part") in ("notes", "meetings", *INBOX) else "notes"
+        part = args.get("part", "notes")
+        if part not in ("notes", "meetings", *INBOX):
+            raise Refused("Something is missing in that click. Reload the page and try again.")
         return api.set_rules(
             root,
             who,

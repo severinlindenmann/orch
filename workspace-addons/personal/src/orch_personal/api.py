@@ -212,7 +212,8 @@ def _calendar_tile(root: Path, p: dict, needs: list, who: Who) -> dict:
         view = calendar_today(root, who)
     except Refused:
         return {"state": "ok", "status": "Works", "line": "Open the week."}
-    nxt = [e for e in view["events"] if not e["all_day"]][:3]
+    now = dt.datetime.now(dt.UTC)
+    nxt = [e for e in view["events"] if not e["all_day"] and _not_over(e, now)][:3]
     return {
         "state": "ok",
         "status": f"{len(view['events'])} today",
@@ -220,6 +221,14 @@ def _calendar_tile(root: Path, p: dict, needs: list, who: Who) -> dict:
         "events": [{"at": e["start"][11:16], "title": e["title"]} for e in nxt],
         "overlaps": len(view.get("overlaps") or []),
     }
+
+
+def _not_over(event: dict, now: dt.datetime) -> bool:
+    """A timed event that has not ended yet (its start when it has no end)."""
+    try:
+        return dt.datetime.fromisoformat(event.get("end") or event["start"]) > now
+    except (ValueError, KeyError, TypeError):
+        return True
 
 
 def _when_words(iso: str) -> str:
@@ -378,7 +387,11 @@ def _meeting_row(m: dict) -> dict:
 def meetings_list(root: Path, who: Who) -> dict:
     p = store.part(root, "meetings")
     allowed = _meetings_visible(root, who, p)
-    rows = [_meeting_row(m) for m in meetings_mod.all_meetings(root, rows_only=True) if allowed is None or m["id"] in allowed]
+    rows = [
+        _meeting_row(m)
+        for m in meetings_mod.all_meetings(root, rows_only=True)
+        if allowed is None or m["id"] in allowed
+    ]
     if who.helper and rows:
         store.log(root, "meetings", f"listed {len(rows)} meetings", who.by, who.ticket)
     return {
@@ -528,24 +541,27 @@ def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) 
             meetings_mod.save_meeting(root, cur)
 
     made = []
-    for s in claimed:
-        tid = s.get("ticket")
-        if not tid:
-            note = f"From the meeting “{m['title']}” ({m.get('started', '')[:10]})."
-            if s.get("who"):
-                note += f" Said by {s['who']}."
-            try:
+    ticketed: set[int] = set()
+    try:
+        for s in claimed:
+            tid = s.get("ticket")
+            if not tid:
+                note = f"From the meeting “{m['title']}” ({m.get('started', '')[:10]})."
+                if s.get("who"):
+                    note += f" Said by {s['who']}."
                 tid = _new_ticket(root, s["text"], note, s.get("due") or "", who.by)
-            except Refused:
+                save_step(
+                    s["n"], ticket=tid, attached=False
+                )  # saved at once: a failure later never makes it twice
+                ticketed.add(s["n"])
+            attached = _attach(root, tid, f"{m['title']}.md", body, who.by)
+            store.mark_used(root, tid, SUMMARY_ONLY, mid, who.by, attached)
+            save_step(s["n"], attached=True)
+            made.append({"n": s["n"], "text": s["text"], "ticket": tid})
+    finally:  # a failure frees every step that got no ticket, not only the one that failed (not 300 s later)
+        for s in claimed:
+            if not s.get("ticket") and s["n"] not in ticketed:
                 save_step(s["n"], making=None)
-                raise
-            save_step(
-                s["n"], ticket=tid, attached=False
-            )  # saved at once: a failure later never makes it twice
-        attached = _attach(root, tid, f"{m['title']}.md", body, who.by)
-        store.mark_used(root, tid, SUMMARY_ONLY, mid, who.by, attached)
-        save_step(s["n"], attached=True)
-        made.append({"n": s["n"], "text": s["text"], "ticket": tid})
     store.log(root, "meetings", f"made {len(made)} tickets from “{m['title']}”", who.by)
     keys = _keys(root, [x["ticket"] for x in made])
     return {"id": mid, "made": [{**x, "key": keys.get(x["ticket"], x["ticket"])} for x in made]}
@@ -558,11 +574,14 @@ def _new_ticket(root: Path, title: str, note: str, due: str, by: str) -> str:
     import json
     import re
 
-    cmd = [*_orch_cmd(), "ticket", "new", title, "--note", note, "--json"]
+    opts = ["--note", note, "--json"]
     if by:
-        cmd += ["--by", by]
+        opts += ["--by", by]
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", due):
-        cmd += ["--due", due]
+        opts += ["--due", due]
+    # a title that starts with "-" would be read as an option: it goes last, after "--"
+    args = [*opts, "--", title] if title.startswith("-") else [title, *opts]
+    cmd = [*_orch_cmd(), "ticket", "new", *args]
     r = _run_orch(root, cmd, "")
     try:
         data = json.loads(r)
@@ -1751,7 +1770,9 @@ def _orch_cmd() -> list[str]:
 
 
 def _attach(root: Path, ticket: str, name: str, body: str, by: str) -> str:
-    cmd = [*_orch_cmd(), "ticket", "attach", ticket, "--name", name, "--json"]
+    # a name that starts with "-" would be read as an option: the "--name=<value>" form keeps it a value
+    flag = ["--name=" + name] if name.startswith("-") else ["--name", name]
+    cmd = [*_orch_cmd(), "ticket", "attach", ticket, *flag, "--json"]
     if by:
         cmd += ["--by", by]
     out = _run_orch(root, cmd, body)
@@ -1805,7 +1826,7 @@ def _get(v: notes_mod.Vault, ref: str):
 def _get_allowed(v: notes_mod.Vault, ref: str, allowed: set[str]):
     """Resolve a name only among the notes this helper may read, so a refusal never names other notes."""
     hits = [i for i in allowed if i == ref] or [
-        i for i in allowed if i.rsplit("/", 1)[-1].casefold() == ref.casefold()
+        i for i in allowed if notes_mod._fold(i.rsplit("/", 1)[-1]) == notes_mod._fold(ref)
     ]
     if len(hits) != 1:
         raise Refused(

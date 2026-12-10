@@ -819,7 +819,10 @@ def main(argv=None) -> int:
     s.add_argument("title")
     s.add_argument("--text")
     s.add_argument("--change", action="store_true", help="change a note in From helpers")
-    s.add_argument("--based-on", help="with --change: the Version printed by notes show; refused if the note changed since")
+    s.add_argument(
+        "--based-on",
+        help="with --change: the Version printed by notes show; refused if the note changed since",
+    )
     c = sub.add_parser("calendar", help="your calendars in one week").add_subparsers(
         dest="sub", required=True
     )
