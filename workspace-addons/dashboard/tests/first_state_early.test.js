@@ -24,7 +24,7 @@ function appContext(early) {
     window:{orchQuiet:() => false, orchLogin:{}, DashHelpers:{}, DiagTrail:null, orchFirstState:early},
     fetch:url => { calls.push('fetch:' + url); return Promise.resolve(ok('r-late')); },
     setTimeout:() => 1, clearTimeout:() => {},
-    connectionNotice:() => calls.push('notice'),
+    connectionNotice:() => calls.push('notice'), slowNote:() => {},
     holdChanges:() => {}, paintUpdated:() => {}, noteBoot:() => {}, accept:next => { ctx.state = next; calls.push('accepted:' + next.rev); },
   };
   vm.createContext(ctx);

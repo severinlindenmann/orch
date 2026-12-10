@@ -658,6 +658,10 @@ function calmBlocked(n) {
 // (error), the answer is only late (slow: no failure, nothing is held back).
 const HELD_WORDS = /^(Start|Start helper|Try again|Check again)$/;
 function connectionNotice(connectionEl, hadState, kind = 'offline') {
+  if (kind === 'slow') {  // ORCH-3772: late is no failure: the calm word in the top bar, the page stays where it is
+    slowNote('state', {word:'Workspace is slow', title:'orch is taking longer than usual to answer. Nothing is lost.'});
+    return;
+  }
   const saved = hadState ? 'Showing the last saved view. You can’t change anything until ' : '';
   const words = kind === 'slow' ? ['Still loading', 'orch is taking longer than usual to answer. Nothing is lost.']
     : kind === 'error' ? ['orch had a problem', hadState ? saved + 'it works again.' : 'orch answered with an error. Your data has not been changed.']
@@ -669,6 +673,33 @@ function connectionNotice(connectionEl, hadState, kind = 'offline') {
   connectionEl.hidden = false;
   holdChanges();
   if (typeof paintUpdated === 'function') paintUpdated();
+}
+// ORCH-3772 (owner 10 Dec): a slow answer (the workspace, an add-on page) is one small calm word in the top bar, never a
+// banner over the page that pushes it down. Each note belongs to the state ('state') or to one page address ('page:#…');
+// the top bar shows the workspace's first, else the shown page's. A note with again is a button that tries again.
+const slowNotes = new Map();
+function slowNote(key, note) {
+  if (note) slowNotes.set(key, note); else slowNotes.delete(key);
+  paintSlowNote();
+}
+// Two places, one note: the top bar (computer), a small pill in the corner over the page (phone: no top bar there).
+function paintSlowNote() {
+  const hash = typeof location === 'object' ? location.hash || '#home' : '';
+  const note = slowNotes.get('state') || slowNotes.get('page:' + hash) || null;
+  for (const id of ['slow-note', 'slow-note-phone']) paintSlowBox(document.getElementById(id), note);
+}
+function paintSlowBox(box, note) {
+  if (!box) return;
+  const sig = note ? note.word + '|' + note.title + '|' + !!note.again : '';
+  if (box.dataset.sig === sig) return;  // the same note: no redraw, nothing moves
+  box.dataset.sig = sig;
+  box.hidden = !note;
+  if (!note) { box.replaceChildren(); return; }
+  const inner = [h('span', {className:'dot dot-warn', 'aria-hidden':'true'}), h('span', {}, note.word)];
+  const item = note.again ? h('button', {type:'button', className:'btn ghost sm', title:note.title + ' Click to try again.', 'data-key':'slow-again'}, ...inner)
+    : h('span', {className:'topbar-slow-word', title:note.title}, ...inner);
+  if (note.again) item.addEventListener('click', () => note.again());
+  box.replaceChildren(item, h('span', {className:'sr-only'}, ' ' + note.title));
 }
 // While the workspace is unreachable or failing, the buttons that start or change something stay off; they come
 // back with the connection. A page drawn again meanwhile is held again (see the observer in app.js).
