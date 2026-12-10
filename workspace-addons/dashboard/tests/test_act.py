@@ -2405,3 +2405,28 @@ def test_settings_say_what_one_preparation_costs(tmp_path):
     for d in (0.25, 0.3, 0.9):
         prepare.record_cost(ws, d)
     assert load_settings(ws, None)["prepare_cost"] == "about $0.30"
+
+
+def test_orch_3704_nul_lone_surrogate_and_odd_op_get_an_answer(act_server, act_orch):
+    """subprocess raises ValueError (NUL) or UnicodeEncodeError (lone surrogate): the page gets 400, never a
+    dropped request; an op that is not a string is 400 too (it was an unhashable TypeError)."""
+    for text_in in ("a\x00b", "a\ud800b"):
+        code, text, _ = post(act_server, {"op": "log", "args": {"ticket": "t_abcdef", "text": text_in}})
+        assert code == 400, text_in
+    allow = {"ticket": "t_abcdef", "job": "j_abcdefghij"}  # owner-only over HTTP: the argv check itself
+    for shown in ("a\x00b", "a\ud800b"):
+        with pytest.raises(actions.BadRequest, match="cannot be used"):
+            actions.build_argv("run.allow", {**allow, "shown": shown})
+    for op in (["x"], {"a": 1}, 3, None):
+        assert post(act_server, {"op": op, "args": {}})[0] == 400, op
+    note = {"text": "ok \ud800"}  # measured in UTF-8 bytes while the argv is built
+    args = {"ticket": "t_abcdef", "key": "q_abcdef", "verdict": "ok", "note": note}
+    assert post(act_server, {"op": "review.answer", "args": args})[0] == 400
+    assert acts(act_orch) == []
+
+
+def test_orch_3704_argv_ok_refuses_nul_and_lone_surrogates():
+    actions.argv_ok(["plain", "Übersicht ✓", 3])
+    for bad in ("a\x00", "\udc80"):
+        with pytest.raises(actions.BadRequest):
+            actions.argv_ok(["x", bad])

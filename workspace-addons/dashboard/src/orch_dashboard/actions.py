@@ -1985,6 +1985,23 @@ def actor_name(root: Path | None = None) -> str:
 OPTIONAL_TAIL = {"answer": 1, "check.edit": 2}
 
 
+UNSENDABLE = "A text holds a character that cannot be used here. Remove it and try again."
+
+
+def argv_ok(items) -> None:
+    """Every argument a command gets: no NUL and plain UTF-8 (no lone surrogate). Else BadRequest, never a crash
+    in subprocess that leaves the page with no answer (ORCH-3704)."""
+    for v in items:
+        if not isinstance(v, str):
+            continue
+        if "\x00" in v:
+            raise BadRequest(UNSENDABLE)
+        try:
+            v.encode("utf-8")
+        except UnicodeEncodeError:
+            raise BadRequest(UNSENDABLE) from None
+
+
 def build_argv(op, args, root: Path | None = None) -> list[str]:
     """The argv after the orch command, for one op. Raises BadRequest for anything outside the table."""
     fn = OPS.get(op) if isinstance(op, str) else None
@@ -1992,7 +2009,11 @@ def build_argv(op, args, root: Path | None = None) -> list[str]:
         raise BadRequest("That action is not available.")
     if not isinstance(args, dict):
         raise BadRequest("The arguments must be an object.")
-    words, flags, tail = fn(args)
+    try:
+        words, flags, tail = fn(args)
+    except UnicodeEncodeError:  # a lone surrogate in a text that is measured in UTF-8 bytes (ORCH-3704)
+        raise BadRequest(UNSENDABLE) from None
+    argv_ok([*words, *flags, *tail])
     if op in (
         "config.agent.test",
         "workspace.propose",
@@ -2412,6 +2433,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             raise BadRequest("This changed after you opened it. Nothing was changed; open it again.")
     env, fds = _person_env(root, orch_bin, op, session)
     text_in = save_input(args) if op == "addon.act" else new_ticket_input(op, args)
+    if text_in is not None:
+        argv_ok([text_in])
     try:
         r = _run_with_fds(
             [*argv0(orch_bin), *argv],
@@ -2436,6 +2459,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op == "run.start":
             return 504, "Starting is slow on this computer. Wait a minute, then press Start again.", None
         return 504, "That took too long. Please try again.", None
+    except ValueError:  # an argument subprocess cannot pass on (ORCH-3704): the page still gets an answer
+        raise BadRequest(UNSENDABLE) from None
     except OSError:
         raise Unavailable("The orch command could not be started.") from None
     out = None

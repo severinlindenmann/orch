@@ -2222,6 +2222,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, RecursionError, OSError):
             return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
+        if not isinstance(body.get("op"), str):  # a list or object as op (ORCH-3704): unhashable below
+            return self._send(400, b"That action is not available.", "text/plain; charset=utf-8")
         if (
             self._frame is not None
         ):  # an add-on page's pass: only that add-on's own list of actions (review M1)
@@ -2382,6 +2384,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(400, str(e).encode(), "text/plain; charset=utf-8")
         except actions.Unavailable as e:
             return self._send(503, str(e).encode(), "text/plain; charset=utf-8")
+        except (
+            ValueError
+        ) as e:  # a text subprocess cannot pass on (NUL, lone surrogate; ORCH-3704): still an answer
+            self._act_log(f"{op_name} refused: {type(e).__name__}")
+            return self._send(400, actions.UNSENDABLE.encode(), "text/plain; charset=utf-8")
         if code != 200:
             hdr = {"X-Revision": str(extra["revision"])} if extra and "revision" in extra else None
             if extra and isinstance(
