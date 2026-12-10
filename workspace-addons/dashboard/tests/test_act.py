@@ -2411,7 +2411,7 @@ def test_orch_3704_nul_lone_surrogate_and_odd_op_get_an_answer(act_server, act_o
     """subprocess raises ValueError (NUL) or UnicodeEncodeError (lone surrogate): the page gets 400, never a
     dropped request; an op that is not a string is 400 too (it was an unhashable TypeError)."""
     for text_in in ("a\x00b", "a\ud800b"):
-        code, text, _ = post(act_server, {"op": "log", "args": {"ticket": "t_abcdef", "text": text_in}})
+        code = post(act_server, {"op": "log", "args": {"ticket": "t_abcdef", "text": text_in}})[0]
         assert code == 400, text_in
     allow = {"ticket": "t_abcdef", "job": "j_abcdefghij"}  # owner-only over HTTP: the argv check itself
     for shown in ("a\x00b", "a\ud800b"):
