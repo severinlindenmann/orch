@@ -2774,9 +2774,9 @@ SETTLED_SECONDS = 2.0  # a pending file written longer ago than this is trusted 
 
 def _slot_items(root: Path, tid: str, f: Path, now: float) -> list[dict]:
     """The ticket's undelivered starts that wait for a slot. ORCH-3584: the line is asked on every dashboard
-    state request, and a busy workspace keeps thousands of pending files (2,700 here: 0.5 s a request), nearly
-    all with nothing waiting. A file is read again only when its stat changed, or when it was written in the
-    last SETTLED_SECONDS (a file system with coarse times could show two writes in a row with the same stat)."""
+    state request, and a busy workspace keeps thousands of pending files (2,700 here: 0.5 s a request),
+    nearly all with nothing waiting. A file is read again only when its stat changed, or when it was written
+    in the last SETTLED_SECONDS (a file system with coarse times could show two writes with the same stat)."""
     try:
         st = f.stat()
     except OSError:

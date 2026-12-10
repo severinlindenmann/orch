@@ -892,8 +892,8 @@ def test_a_closed_ticket_leaves_the_line(proj, new_ticket, run):
 
 
 def test_the_line_reads_only_pending_files_that_changed(proj, new_ticket, monkeypatch):
-    """ORCH-3584: the dashboard asks for the line on every state request; a settled pending file whose stat did
-    not change is not read again, a changed one is."""
+    """ORCH-3584: the dashboard asks for the line on every state request; a settled pending file whose stat
+    did not change is not read again, a changed one is."""
     a, b, quiet = new_ticket("a"), new_ticket("b"), new_ticket("quiet")
     runs.pending_add(proj, quiet, "human:tester", "message", "hello")  # a pending file with no start in line
     _in_line(proj, a)

@@ -18,7 +18,10 @@ from .data import _argv0, _child_env
 
 TIMEOUT = 10.0  # a view that starts other orch commands (Focus with live sessions) needs more than 2 s on a busy machine
 VIEW_FRESH = 5.0  # seconds a good view is served without pulling again
-VIEW_KEEP = 120.0  # seconds a good view is served at once while one pull renews it
+# seconds a good view is served at once while one pull renews it. The open tab asks again every 15 s, so an older
+# view stands for one poll at most; a pull on every first open after two quiet minutes took 3 s for Services on a
+# big workspace (ORCH-3584). An action still forgets every view (pulled again before answering).
+VIEW_KEEP = 15 * 60.0
 MAX_BYTES = 256 * 1024
 TONES = ("neutral", "good", "warn", "needs-you", "bad")
 BLOCKS = (

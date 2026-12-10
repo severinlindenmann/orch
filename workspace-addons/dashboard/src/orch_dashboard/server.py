@@ -2623,8 +2623,30 @@ def warm(srv) -> None:
         # then every ticket for the Tickets pages (ORCH-523), not side by side with the first state: both are
         # mostly Python and would take turns, so the first page waited for both (ORCH-1621)
         ticketpages.warm(srv.root)
+        warm_views(srv)
 
     threading.Thread(target=build, daemon=True, name="state-warm").start()
+
+
+def warm_views(srv) -> None:
+    """Each add-on tab the dashboard draws from a view, pulled once, one after the other (ORCH-3584: the first open
+    after a start waited for `orch <name> view`, 3 s for Services on a big workspace). It runs once and ends."""
+    puller = getattr(srv, "puller", None)
+    if puller is None:
+        return
+    try:
+        names = [
+            a["name"]
+            for a in load_addons(srv.root, puller.orch_bin)
+            if isinstance(a.get("dashboard"), dict)
+            and not a.get("page")
+            and a["dashboard"].get("panel") != "browser"
+        ]  # as the page warms them (settings.js warmable): no own web page, no browser panel
+    except Exception:  # noqa: BLE001 - no add-on list: the first open pulls its view as before
+        return
+    for name in names:
+        with contextlib.suppress(Exception):
+            puller.pull(name)
 
 
 def _retire_old_signin(root: Path) -> None:
@@ -2650,7 +2672,8 @@ def make_server(
     (`remote_error` says why) instead of not starting at all."""
     # No ORCH_BIN from the environment (H1): the real server passes SELF (`sys.executable -I -m orch`); only a
     # test harness passes a fake path. None = standalone, reads files only.
-    handler = partial(Handler, root=root, orch_bin=orch_bin, puller=ViewPuller(root, orch_bin), session=None)
+    puller = ViewPuller(root, orch_bin)
+    handler = partial(Handler, root=root, orch_bin=orch_bin, puller=puller, session=None)
     # The session is made AFTER the port is bound. A restarted server adopts the open tab's session ONCE
     # (PageSession reads and removes the resume file): made before the bind, a port that is still busy right
     # after the restart (Windows) would spend the file and the auto-port retry would start without it.
@@ -2674,6 +2697,7 @@ def make_server(
     srv.state_cache = StateCache(root, orch_bin, srv.revisions)
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
+    srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
     srv.remote_server, srv.remote_error = None, None
     if remote is not None:
         try:
