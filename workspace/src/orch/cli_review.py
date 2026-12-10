@@ -787,12 +787,70 @@ def _list(args, root: Path) -> None:
             f"  {c['ticket_key'] or c['ticket']}  {c['key']}  [{name}]  {c['card'].get('title', '')}"
         )
     where = f" in {attention.GROUPS[group]}" if group else ""
+    # ORCH-3569: the Review page lists everything the one needs-you number counts; what has no card (a
+    # helper that could not start, work that stopped) is its "Also waiting for you" part, so the list says
+    # it too. Text only: --json stays the dashboard's read of the cards (reads.review_cards, no count
+    # pass); `orch counts --json` has the number's items
+    also = [] if group or args.json else _also_waiting(root, cards)
+    n += len(also)
+    if also:
+        lines.append("Also waiting for you")
+        lines += [f"  {a['ticket_key'] or a['ticket']}  {a['text']}  {a['ticket_title']}" for a in also]
     text = (
         "\n".join([f"{n} thing{'' if n == 1 else 's'} wait{'s' if n == 1 else ''} on you{where}.", *lines])
-        if cards
+        if n
         else f"Nothing waits for you{where}."
     )
     _out(args, {"workspace": root.name, "cards": cards}, text)
+
+
+ALSO_WORDS = {
+    "start": "Helper could not start.",
+    "stopped": "Work stopped.",
+    "result": "A result to review.",
+    "question": "Waits for your answer.",
+}
+
+
+def _also_waiting(root: Path, cards: list[dict]) -> list[dict]:
+    """The items of the needs-you number (counts.now, the same count as the Review badge) whose ticket has no
+    card: [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question."""
+    from orch import counts
+
+    try:
+        items = counts.now(root)["needs_you"]["items"]
+    except Exception:  # noqa: BLE001 - the cards alone, never a failed list
+        return []
+    carded = {c.get("ticket") for c in cards}
+    out, seen = [], set()
+    for i in items:
+        tid = i.get("ticket")
+        if not isinstance(tid, str) or tid in carded or tid in seen:
+            continue
+        what = (
+            "start"
+            if i.get("start")
+            else "stopped"
+            if i.get("stopped")
+            else "question"
+            if i.get("question")
+            else "result"
+        )
+        seen.add(tid)
+        try:
+            t = tickets.load(root, tid)
+        except Exception:  # noqa: BLE001 - gone meanwhile
+            continue
+        out.append(
+            {
+                "ticket": tid,
+                "ticket_key": t.get("key"),
+                "ticket_title": t.get("title", tid),
+                "what": what,
+                "text": ALSO_WORDS[what],
+            }
+        )
+    return out
 
 
 # ------------------------------------------------------------------ answer
