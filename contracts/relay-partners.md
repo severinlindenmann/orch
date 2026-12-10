@@ -202,9 +202,12 @@ compared again on a call.
 ### 6.3 When the routes answer
 
 With no open invite and no partner that is not removed, every `/fed/v1/*` route answers exactly like a route that
-does not exist (`404`), whatever the method or body size: the check runs before anything else. Open routes take at
-most 600 calls a minute in all (`429` beyond), bodies of at most 16 KB, and error bodies `{"error": <code>,
-"message"}`. Refusals of strangers (an unknown invite id, an unknown partner) leave no log line.
+does not exist (`404`), whatever the method or body size. Open routes take at most 600 calls a minute in all
+(`429` beyond), bodies of at most 16 KB, and error bodies `{"error": <code>, "message"}`. The cap is counted first,
+in memory: a call over it touches no database and is answered from the last look (`429` when the routes were open
+then, `404` when closed; the first calls of the next minute look again). Calls to closed routes count against
+the cap too. Calls under the cap look at the database; they drop old log lines at most once a minute, and expire
+waiting partners on every call. Refusals of strangers (an unknown invite id, an unknown partner) leave no log line.
 
 ## 7. What the admin sees
 
