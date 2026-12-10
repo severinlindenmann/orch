@@ -1065,6 +1065,73 @@
      ]
     }
    }
+  },
+  {
+   "name": "load-on-open",
+   "ok": true,
+   "why": "ORCH-3541: the person opened a ticket; only the ticket and load",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true
+   },
+   "built": {
+    "schema": "orch.msg/1",
+    "from": "ph_iphone0001",
+    "to": "ws_pilatus001",
+    "type": "text",
+    "ticket": "t_q3sum1",
+    "body": {
+     "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+     "load": true
+    }
+   }
+  },
+  {
+   "name": "load-without-ticket",
+   "ok": false,
+   "why": "a load names the ticket",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "load": true
+   }
+  },
+  {
+   "name": "load-with-text",
+   "ok": false,
+   "why": "a load carries nothing else",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true,
+    "text": "hi"
+   }
+  },
+  {
+   "name": "load-false",
+   "ok": false,
+   "why": "load is only ever true",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": false
+   }
+  },
+  {
+   "name": "load-in-general",
+   "ok": false,
+   "why": "a load is never General",
+   "request": {
+    "to": "ws_pilatus001",
+    "client_id": "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d",
+    "ticket": "t_q3sum1",
+    "load": true,
+    "general": true
+   }
   }
  ],
  "answer": [

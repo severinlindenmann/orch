@@ -41,6 +41,7 @@
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["tool_alert"] } } }, "then": { "properties": { "type": { "const": "text" }, "to": { "const": "phones" }, "body": { "additionalProperties": false, "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*\\S[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*$" }, "tool_alert": {} } } }, "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["sorted"] } } }, "then": { "required": ["reply_to"], "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }] }, "properties": { "type": { "const": "text" }, "to": { "pattern": "^ph_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["text", "general", "update"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$" }, "general": { "const": true }, "day": {}, "update": { "const": { "kind": "note" } }, "sorted": {} } } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["move"] } } }, "then": { "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["general", "move"], "properties": { "client_id": {}, "general": { "const": true }, "move": {} } } } } },
+    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["load"] } } }, "then": { "required": ["ticket"], "not": { "anyOf": [{ "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["load"], "properties": { "client_id": {}, "load": {} } } } } },
     { "if": { "properties": { "type": { "const": "control" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/control" } } } },
     { "if": { "properties": { "type": { "const": "file" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/file" } } } },
     { "if": { "properties": { "type": { "const": "question" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/question" } }, "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["proposal"] } } }, "then": { "not": { "required": ["ticket"] } }, "else": { "required": ["ticket"] } } },
@@ -130,7 +131,7 @@
     },
     "text": {
       "type": "object",
-      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["proposal_result"] }, { "required": ["review_result"] }, { "required": ["taken_back"] }, { "required": ["move"] }],
+      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["proposal_result"] }, { "required": ["review_result"] }, { "required": ["taken_back"] }, { "required": ["move"] }, { "required": ["load"] }],
       "description": "A text needs at least one of text, attachments, voice, location, feedback, proposal_result, review_result, taken_back, move. Only the relay sets client_id, attachments, voice, location and feedback (on the text it builds for POST /v1/phone/send); a workspace message with any of them is refused (422 invalid).",
       "properties": {
         "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
@@ -195,6 +196,7 @@
         "tool_alert": { "$ref": "#/$defs/tool_alert" },
         "sorted": { "$ref": "#/$defs/sorted" },
         "move": { "$ref": "#/$defs/move" },
+        "load": { "$ref": "#/$defs/load" },
         "update": {
           "type": "object", "required": ["kind"], "additionalProperties": false,
           "properties": {
@@ -262,6 +264,10 @@
         "item": { "type": "string", "pattern": "^m_[a-z0-9]{16}$" },
         "to": { "type": "string", "pattern": "^(t_[a-z0-9]{6,16}|chat|new)$" }
       }
+    },
+    "load": {
+      "description": "Phone texts only (ORCH-3541, relay-api.md Load on open): the person opened a ticket on the phone and the phone asks the receiving workspace for its full page now. Body only {client_id?, load true}, with the message `ticket`; no text, no reply_to. A workspace message with `load` is refused (422). Never a bubble. The workspace answers with the full ticket_view (with every file it may send and the others as computer_only rows) as a text with reply_to = this request (to the person, so every device gets the newest page). A ticket it does not have gets no answer; the phone stops waiting after a while and says it could not load it.",
+      "const": true
     },
     "tool_alert": {
       "description": "Not chat. The workspace warns the phones that a tool login, connection or key a helper needs runs out soon or stopped working (tool-alert.md): one text to `phones`, no ticket, no reply_to, no update, body only {text, tool_alert}. The relay pushes it like any workspace text. Never a bubble, never unread; the phone keeps one row per name until state works. Never a secret, account or ticket title.",
@@ -418,7 +424,7 @@
       "required": ["title", "status", "running"],
       "if": { "not": { "required": ["light"], "properties": { "light": { "const": true } } } },
       "then": { "required": ["checklist", "done", "total", "history_tail", "attachments"] },
-      "allOf": [{ "if": { "required": ["light"], "properties": { "light": { "const": true } } }, "then": { "not": { "anyOf": [{ "required": ["results"] }, { "required": ["due"] }, { "required": ["prepare"] }, { "required": ["found"] }] } } }],
+      "allOf": [{ "if": { "required": ["light"], "properties": { "light": { "const": true } } }, "then": { "not": { "anyOf": [{ "required": ["results"] }, { "required": ["due"] }, { "required": ["prepare"] }, { "required": ["found"] }, { "required": ["away"] }, { "required": ["files_total"] }] } } }],
       "description": "Optional, only next to body.update: a snapshot of the ticket for the phone's ticket chat (title, tasks, the last history lines, proof and references). Written by the sending workspace; the relay stores it with the text, never interprets it, and refuses a text whose ticket_view is over 16384 bytes as compact UTF-8 JSON (422 invalid). The newest one of a ticket wins. Plain text everywhere, never HTML; secrets are removed by the workspace before sending.",
       "properties": {
         "light": { "type": "boolean", "description": "true = a LIGHT status update for a ticket the phone already lists (quiet, update kind note, never pushed). It carries only title, status, started, running, summary, agent and updated_at; checklist, done, total, history_tail, attachments, refs and results are absent (results: refused by the schema) and the phone overlays the present fields on its last full snapshot (never wipes them). No flag (or false) = a full snapshot as before, which replaces the stored one." },
@@ -508,6 +514,8 @@
             }
           }
         },
+        "away": { "type": "array", "maxItems": 50, "description": "Optional (ORCH-3541), full views only: files of the ticket the workspace did not send to the phone (a PDF, an Office or zip file, a file the secret check cannot read, over the size budget, or a file not meant for the phone: proof without role result/check, an artifact the ticket text does not name). The phone lists each as On the computer only and never downloads it.", "items": { "type": "object", "additionalProperties": false, "required": ["name", "why"], "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 255 }, "size": { "type": "integer", "minimum": 0 }, "at": { "type": "string", "format": "date-time", "pattern": "Z$" }, "why": { "enum": ["kind", "unreadable", "secret", "size", "count", "local"] } } } },
+        "files_total": { "type": "integer", "minimum": 0, "description": "Optional (ORCH-3541), full views only: how many files the ticket has; more than attachments + away means the list was cut to fit." },
         "attachments": {
           "type": "array", "maxItems": 50, "description": "Newest first. image/file: proof files the agent marked as result or check, uploaded with POST /v1/blobs (fetched by the phone with GET /v1/phone/blobs/<blob_id>). link: proof URLs and ticket references (ticket references carry label, icon, mono and status when known). html: a published page or app (the phone opens it in its viewer). pr / commit: a pull request or a commit (title, url, status). Every url kind (link, html, pr, commit) needs url and no blob_id; image/file need blob_id, name, size and no url. id + rev name the artifact for feedback (body.feedback).",
           "items": {
