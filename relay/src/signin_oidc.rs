@@ -42,6 +42,15 @@ pub struct Cache {
     http: OnceLock<reqwest::Client>,
 }
 
+impl Cache {
+    /// Make every cached provider entry `secs` older (tests of the refetch limits).
+    pub fn age(&self, secs: i64) {
+        for (at, _) in self.meta.lock().unwrap().values_mut() {
+            *at -= secs;
+        }
+    }
+}
+
 /// `ORCH_RELAY_SIGNIN_PROVIDERS_FILE`, or `<data dir>/signin-providers.json`.
 pub fn providers_file(cfg: &Config) -> PathBuf {
     match std::env::var("ORCH_RELAY_SIGNIN_PROVIDERS_FILE") {
@@ -229,24 +238,50 @@ pub fn take(c: &Connection, key: &crypto::Key, state: &str) -> Option<Pending> {
     })
 }
 
+/// Why an outside sign-in did not finish (ORCH-3731): trouble at the provider (not reachable, no id token) is not
+/// the person's wrong try; a refused code or a token that does not check is, and counts against their address.
+#[derive(Debug)]
+pub enum Failed {
+    Provider(String),
+    Check(String),
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failed::Provider(e) | Failed::Check(e) => f.write_str(e),
+        }
+    }
+}
+
+/// Provider keys are fetched again after a token that does not check only when the cached ones are this old.
+const REFETCH_SECS: i64 = 60;
+
 /// Trade the provider's code for its id token and check it. Returns `(issuer, subject)`.
 pub async fn complete(
     app: &App,
     p: &Provider,
     pending: &Pending,
     code: &str,
-) -> Result<(String, String), String> {
-    let cl = client(app, p, metadata(app, p).await?)?;
+) -> Result<(String, String), Failed> {
+    let trouble = Failed::Provider;
+    let cl = client(app, p, metadata(app, p).await.map_err(trouble)?).map_err(trouble)?;
     let resp = cl
         .exchange_code(AuthorizationCode::new(code.to_string()))
-        .map_err(|e| e.to_string())?
+        .map_err(|e| Failed::Provider(e.to_string()))?
         .set_pkce_verifier(PkceCodeVerifier::new(pending.verifier.clone()))
         .request_async(http(app))
         .await
-        .map_err(|e| format!("token: {e}"))?;
+        // a refused code counts as a wrong try; the provider not answering does not
+        .map_err(|e| match e {
+            openidconnect::RequestTokenError::ServerResponse(_) => {
+                Failed::Check(format!("token: {e}"))
+            }
+            _ => Failed::Provider(format!("token: {e}")),
+        })?;
     let tok = resp
         .id_token()
-        .ok_or_else(|| "the provider sent no id token".to_string())?;
+        .ok_or_else(|| Failed::Provider("the provider sent no id token".to_string()))?;
     let nonce = Nonce::new(pending.nonce.clone());
     let who = |c: &openidconnect::core::CoreIdTokenClaims| {
         (
@@ -262,14 +297,26 @@ pub async fn complete(
         }
     };
     // ORCH-3731: the provider may have rotated its keys since the cached metadata: drop the cache and check the
-    // same token once more against freshly fetched keys
-    app.signin.oidc.meta.lock().unwrap().remove(&p.issuer);
-    let fresh = client(app, p, metadata(app, p).await?)?;
+    // same token once more against freshly fetched keys (at most once a minute per provider)
+    let stale = {
+        let mut m = app.signin.oidc.meta.lock().unwrap();
+        let old = m
+            .get(&p.issuer)
+            .is_some_and(|(at, _)| now() - at >= REFETCH_SECS);
+        if old {
+            m.remove(&p.issuer);
+        }
+        old
+    };
+    if !stale {
+        return Err(Failed::Check(format!("id token: {first}")));
+    }
+    let fresh = client(app, p, metadata(app, p).await.map_err(trouble)?).map_err(trouble)?;
     let v = fresh.id_token_verifier();
     let out = tok
         .claims(&v, &nonce)
         .map(who)
-        .map_err(|_| format!("id token: {first}"));
+        .map_err(|_| Failed::Check(format!("id token: {first}")));
     out
 }
 

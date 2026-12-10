@@ -1829,5 +1829,8 @@ async fn outside_sign_in_works_after_the_provider_rotates_its_keys() {
     };
     assert_eq!(sign_in().await, 303, "keys k1 cached");
     idp.mode.lock().unwrap().kid = "k2".into();
+    // the keys are fetched again at most once a minute: right away the cached ones still count
+    assert_eq!(sign_in().await, 502, "provider trouble page");
+    t.app.signin.oidc.age(61);
     assert_eq!(sign_in().await, 303, "the rotated key k2 is fetched again");
 }

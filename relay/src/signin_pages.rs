@@ -637,8 +637,13 @@ async fn oidc_back(
     let (issuer, subject) = match oidc::complete(&app, &p, &pending, code).await {
         Ok(x) => x,
         Err(e) => {
-            // ORCH-3731: trouble at the provider is not a wrong try of the person: not counted against their address
+            // ORCH-3731: trouble at the provider is not a wrong try of the person: only a refused code or a token
+            // that does not check counts against their address
             tracing::warn!("sign-in with {}: {e}", p.id);
+            if matches!(e, oidc::Failed::Check(_)) {
+                let c = app.db.lock().unwrap();
+                si::fail(&c, &si::addr_key(&addr));
+            }
             return provider_trouble(&p.name);
         }
     };
