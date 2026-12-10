@@ -662,7 +662,10 @@ async fn get_blob(
             "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1 AND uploader=?2)
              OR EXISTS(SELECT 1 FROM messages WHERE blob_id=?1 AND type='file' AND to_addr=?2)
              OR EXISTS(SELECT 1 FROM phone_blobs pb JOIN messages m ON m.id=pb.msg_id JOIN blobs b ON b.id=pb.blob_id
-               WHERE pb.blob_id=?1 AND m.type IN ('text','answer') AND m.to_addr=?2 AND b.uploader=m.from_addr)",
+               WHERE pb.blob_id=?1 AND m.type IN ('text','answer') AND m.to_addr=?2 AND b.uploader=m.from_addr)
+             OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
+               WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr
+                 AND (m.to_addr=?2 OR EXISTS(SELECT 1 FROM fan_rows f WHERE f.seq=m.seq AND f.ws=?2 AND f.inbox=1)))",
             params![id, me],
             |r| r.get(0),
         )?;
