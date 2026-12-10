@@ -100,6 +100,7 @@ def start_runner(root: Path) -> None:
     d = store.folder(root)
     d.mkdir(parents=True, exist_ok=True)
     argv = [sys.executable, "-I", "-P", "-m", "orch_pull_requests", "queue", "run", "--root", str(root)]
+    store.rotate_log(d / "runner.log")
     with open(d / "runner.log", "a", encoding="utf-8") as log:
         # background_popen_kwargs sets stdin and the own session (or the hidden Windows console): never pass them here too
         try:

@@ -29,11 +29,25 @@ PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull
 WAITING, RUNNING, MERGED, OUT = "waiting", "running", "merged", "out"
 FINISHED = (MERGED, OUT)
 LOCK_SECS = 10.0
+LOG_MAX = 1_000_000  # bytes: runner.log and watch.log are moved to NAME.1 (and NAME.1 to NAME.2) above this
 KEEP_FINISHED = 500  # finished entries kept for `queue list` and `queue audit` (a busy night: 64)
 
 
 def folder(root: Path) -> Path:
     return root / ".orch" / "addons" / "pull-requests"
+
+
+def rotate_log(path: Path, max_bytes: int | None = None, keep: int = 2) -> None:
+    """Before a background start opens its log for append: a log over max_bytes becomes path.1, the old .1 becomes
+    .2 (keep old files in all), the oldest is dropped. Same idea as Monitor's audit log; never raises."""
+    with contextlib.suppress(OSError):
+        if not path.exists() or path.stat().st_size <= (LOG_MAX if max_bytes is None else max_bytes):
+            return
+        for i in range(keep - 1, 0, -1):
+            old = path.with_name(f"{path.name}.{i}")
+            if old.exists():
+                os.replace(old, path.with_name(f"{path.name}.{i + 1}"))
+        os.replace(path, path.with_name(f"{path.name}.1"))
 
 
 def _file(root: Path) -> Path:
