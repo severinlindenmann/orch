@@ -130,8 +130,8 @@ def run(args) -> int:
             print(json.dumps(d, ensure_ascii=False))
             return 0
         lines = [
-            f"{r['id']}  {r['at'][:10]}  {r['text']}"
-            + (f"  [outdated: last reviewed {store.last_checked(r)[:10]}; keep: orch lessons review {r['id']}]"
+            f"{r['id']}  {store.local_day(r['at'])}  {r['text']}"
+            + (f"  [outdated: last reviewed {store.local_day(store.last_checked(r))}; keep: orch lessons review {r['id']}]"
                if r["outdated"] else "")
             for r in d["lessons"]
         ] or ["No lessons yet."]  # fmt: skip

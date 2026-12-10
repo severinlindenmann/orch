@@ -49,6 +49,16 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def local_day(iso: str) -> str:
+    """The one date rule (ORCH-3828): the LOCAL day of a stored UTC time, in full ISO ("2026-12-10"), for the
+    terminal and the dashboard page alike. A time that cannot be read is shown as its first ten characters."""
+    try:
+        t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).astimezone()
+    except ValueError:
+        return iso[:10]
+    return t.strftime("%Y-%m-%d")
+
+
 def stored_actor(who) -> bool:
     return isinstance(who, str) and bool(_STORED_ACTOR.fullmatch(who))
 
