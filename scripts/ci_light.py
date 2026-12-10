@@ -122,7 +122,7 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
 SERVER_CONTRACTS = (
     r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
-    r"|message-standard)[^/]*$"
+    r"|message-standard|relay-partners)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
     r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
 )

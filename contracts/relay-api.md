@@ -43,6 +43,10 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 Messages from workspaces and phones carry an Ed25519 envelope in the top-level field `envelope`: format, reading
 rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors/msgsig-v1.json`).
 
+**Relay partners** (relay to relay, ORCH-3383 on): the relay's own keys, its card at `GET /.well-known/orch-relay`
+(public, no sign-in) and the admin routes `GET /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
+`relay-partners.md`.
+
 ## Workspace API
 
 | Method | Path | Request | Response |

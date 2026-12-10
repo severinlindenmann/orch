@@ -318,3 +318,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   through only that app's own token in a link to that app. The relay database holds whole links (encrypted at
   rest, its admin can read them): accepted by the owner. Off switches: sign out a lost phone; Stop sharing or
   renew the app token in Publish.
+- 2026-12-09 (ORCH-3383, relay partners step 1): **each relay has its own two keys and a card.** Made once at first
+  start, sealed with the master key in the relay database (backup = database + master key); lost keys are never
+  replaced by themselves (`orch-relay admin keys new --confirm-lost`). The card is served at
+  `/.well-known/orch-relay`; the relay's code (8 groups of 4) is on the admin Signatures page. Contract
+  `contracts/relay-partners.md`.

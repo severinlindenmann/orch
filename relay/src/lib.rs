@@ -20,6 +20,7 @@ pub mod phonekeys;
 pub mod pins;
 pub mod problems;
 pub mod push;
+pub mod relaycard;
 pub mod rules;
 pub mod shared;
 pub mod signgate;
