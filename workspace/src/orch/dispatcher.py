@@ -303,7 +303,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "a person holds it"
     if _held_by_person(root, tid):
         return "a person stopped its helper"
-    if runs.read(root, tid):
+    if runs.held(root, tid):  # a dead record is no helper (ORCH-3720)
         return "a helper is on it"
     if any(isinstance(v, dict) and v.get("role") == "crew" for v in (t.get("ext") or {}).values()):
         if not _factory_work(t, root):

@@ -297,6 +297,14 @@ def state(rec: dict, at: float | None = None) -> str:
     return "maybe-stale" if idle > lease_seconds() else "alive"
 
 
+def held(root: Path, tid: str) -> bool:
+    """A run record that still counts: its helper is alive or may be (not "dead"). A record left by a helper
+    that was killed (kill -9, power loss) never blocks the waiting line or the dispatcher (ORCH-3720); the
+    next start replaces it."""
+    rec = read(root, tid)
+    return rec is not None and state(rec) != "dead"
+
+
 _Popen = (
     subprocess.Popen
 )  # this module's own: a test that replaces subprocess.Popen to count starts keeps its count

@@ -2804,7 +2804,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     for f in files:
         tid = f.stem
         items = _slot_items(root, tid, f, now)
-        if not items or runs.read(root, tid):
+        if not items or runs.held(root, tid):
             continue
         if _status(root, tid) in ("done", "dropped"):
             # ORCH-2295: a closed ticket never starts by itself (ORCH-247), so it holds no place in line
@@ -2854,7 +2854,7 @@ def start_waiting(root: Path) -> list[str]:
         if _full(root) or _held(root):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        if not items or runs.read(root, tid):
+        if not items or runs.held(root, tid):
             continue
         if auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
