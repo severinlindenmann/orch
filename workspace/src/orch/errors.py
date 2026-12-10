@@ -3,7 +3,7 @@ class Refused(Exception):
 
 
 class LockBusy(Refused):
-    """A lock another writer holds right now (a ticket, a run, the sync gate): the same step works again a
+    """A lock another writer holds right now (a ticket, a run, a sync step): the same step works again a
     moment later, so a reader that retries later (the relay inbox, ORCH-3710) never drops the work."""
 
 
