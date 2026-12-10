@@ -92,6 +92,9 @@ pub struct Jobs {
     keys: Mutex<HashMap<String, [u8; 32]>>,
     /// Serialises changes to the files (create, status, delete).
     lock: Mutex<()>,
+    /// Final states whose status file could not be written (disk full, read-only folder): callers see them
+    /// from here, and the next worker turn or cleanup writes them again (ORCH-3799).
+    unsaved: Mutex<HashMap<String, Meta>>,
     pub wake: Notify,
 }
 
@@ -133,6 +136,7 @@ impl Jobs {
             dir: data_dir.join("jobs"),
             keys: Mutex::new(HashMap::new()),
             lock: Mutex::new(()),
+            unsaved: Mutex::new(HashMap::new()),
             wake: Notify::new(),
         };
         let _ = std::fs::create_dir_all(&j.dir);
@@ -179,6 +183,11 @@ impl Jobs {
         if !valid_id(id) {
             return None;
         }
+        if let Some(m) = self.unsaved.lock().unwrap().get(id) {
+            if self.path(id, "json").exists() {
+                return Some(m.clone());
+            }
+        }
         serde_json::from_slice(&std::fs::read(self.path(id, "json")).ok()?).ok()
     }
 
@@ -214,6 +223,7 @@ impl Jobs {
             let _ = std::fs::remove_file(self.path(id, ext));
         }
         self.keys.lock().unwrap().remove(id);
+        self.unsaved.lock().unwrap().remove(id);
     }
 
     /// Before reading an upload: Busy when the caller has its 4 open jobs or the store is full.
@@ -318,6 +328,7 @@ impl Jobs {
     /// status file.
     pub fn sweep(&self, owners: Option<&[String]>, at: i64) -> usize {
         let _g = self.lock.lock().unwrap();
+        self.save_unsaved();
         let mut n = 0;
         for m in self.all() {
             let orphan = owners.is_some_and(|o| !o.contains(&m.owner));
@@ -341,6 +352,7 @@ impl Jobs {
     /// The oldest waiting job whose key we hold, now marked running, with its key.
     fn next(&self) -> Option<(Meta, [u8; 32])> {
         let _g = self.lock.lock().unwrap();
+        self.save_unsaved();
         let keys = self.keys.lock().unwrap();
         let mut m = self
             .all()
@@ -379,10 +391,31 @@ impl Jobs {
         self.keys.lock().unwrap().remove(&m.id);
         // status first, then drop the recording: a stop in between leaves a job that open() can reconcile
         if let Err(e) = self.save(&m) {
-            tracing::error!("job {}: cannot save its status: {e}", m.id);
+            // never "running" for ever: the final state holds in memory and is written again later
+            tracing::error!(
+                "job {}: cannot save its status (tried again later): {e}",
+                m.id
+            );
+            self.unsaved.lock().unwrap().insert(m.id.clone(), m);
             return;
         }
         let _ = std::fs::remove_file(self.path(&m.id, "in"));
+    }
+
+    /// Writes the final states kept in memory after a failed save; drops the recording of each one written.
+    /// Caller holds `lock`.
+    fn save_unsaved(&self) {
+        let pending: Vec<Meta> = self.unsaved.lock().unwrap().values().cloned().collect();
+        for m in pending {
+            if !self.path(&m.id, "json").exists() {
+                self.unsaved.lock().unwrap().remove(&m.id);
+                continue;
+            }
+            if self.save(&m).is_ok() {
+                self.unsaved.lock().unwrap().remove(&m.id);
+                let _ = std::fs::remove_file(self.path(&m.id, "in"));
+            }
+        }
     }
 }
 
