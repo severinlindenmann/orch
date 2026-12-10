@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
 from . import runfiles
 
-GITIGNORE = "state.json\nruns.jsonl\nlisten.json\noutcomes.jsonl\nfindings.jsonl\n"
+GITIGNORE = "state.json\nstate.lock\nruns.jsonl\nlisten.json\noutcomes.jsonl\nfindings.jsonl\n"
 
 
 def sdir(root: Path) -> Path:
@@ -58,18 +59,67 @@ def load_state(root: Path) -> dict:
         return {}
 
 
+def _read_for_update(d: Path) -> dict:
+    """The state for a change: a missing file is empty; a file that cannot be read now is never taken for an empty
+    one (writing then would drop every other ticket's state, ORCH-3789). A file that is no JSON object is kept
+    next to it as state.json.broken (to fix by hand) and the state starts again."""
+    p = d / "state.json"
+    for attempt in range(50):
+        try:
+            text = p.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            return {}
+        except PermissionError:  # Windows: another process is replacing it right now
+            if os.name != "nt" or attempt == 49:
+                raise
+            time.sleep(0.02)
+    try:
+        st = json.loads(text)
+    except ValueError:
+        st = None
+    if isinstance(st, dict):
+        return st
+    _replace(p, d / "state.json.broken")
+    return {}
+
+
+def _replace(src, dst) -> None:
+    """os.replace; on Windows a reader holding the target open makes it fail for a moment: try again briefly."""
+    for attempt in range(50):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 49:
+                raise
+            time.sleep(0.02)
+
+
 def save_state(root: Path, state: dict) -> None:
     d = sdir(root)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".state-")
-    with os.fdopen(fd, "w") as f:
-        json.dump(state, f, indent=2)
-    os.replace(tmp, d / "state.json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+        _replace(tmp, d / "state.json")
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def update_state(root: Path, tid: str, **kw) -> None:
-    st = load_state(root)
-    st.setdefault(tid, {}).update(kw)
-    save_state(root, st)
+    """Change one ticket's keys. The loop, `script run` and the dashboard all write state.json: one lock around
+    read, change and replace, so no process drops another one's change (ORCH-3789)."""
+    from orch.procs import file_lock  # core's one file lock (Windows, macOS, Linux)
+
+    d = sdir(root)
+    with file_lock(d / "state.lock", wait=10.0) as got:
+        if not got:
+            raise RuntimeError("The automation state is busy in another process. Try again in a moment.")
+        st = _read_for_update(d)
+        st.setdefault(tid, {}).update(kw)
+        save_state(root, st)
 
 
 def history(
