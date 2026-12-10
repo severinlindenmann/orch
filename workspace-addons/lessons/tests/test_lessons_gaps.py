@@ -233,3 +233,33 @@ def test_one_local_iso_day_in_the_list_and_on_the_page(cli, ws, zurich):
     assert items["Old and never reviewed."]["subtitle"] == (
         "Added 2025-01-01 by Claude · last reviewed 2025-01-01, check it still holds"
     )
+
+
+def test_one_add_reads_the_lessons_once(cli, ws, monkeypatch):
+    for i in range(20):
+        _write(ws, f"l_{i:06d}.md", _lesson(at=f"2026-11-15T10:00:{i:02d}Z", text=f"Short {i}."))
+    parsed, listed, loads = [], [], []
+    real_parse, real_read, real_load = store._parse, store._read, store.load
+    monkeypatch.setattr(store, "_parse", lambda p: parsed.append(p.name) or real_parse(p))
+    monkeypatch.setattr(store, "_read", lambda r: listed.append(1) or real_read(r))
+    monkeypatch.setattr(store, "load", lambda r: loads.append(1) or real_load(r))
+    code, out, _ = cli("add", "A brand new lesson.", "--by", "agent:claude")
+    assert code == 0 and out.startswith("Saved."), out
+    assert len(listed) == 1  # the lessons were read once
+    assert loads == []  # and no second load() for the AGENTS text, the result or the Next line
+    assert len(parsed) == 20  # each existing file parsed once, the new one is not read back
+    # the same text again: still one read, and the answer says nothing changed
+    parsed.clear()
+    listed.clear()
+    code, out, _ = cli("add", "a brand new lesson.", "--by", "agent:claude")
+    assert code == 0 and out.startswith("Already saved"), out
+    assert len(listed) == 1 and len(parsed) == 21
+    assert real_load(ws)["lessons"][0]["text"] == "A brand new lesson."
+
+
+def test_add_gives_the_same_answer_as_a_fresh_load(cli, ws):
+    for i in range(3):
+        _write(ws, f"l_{i:06d}.md", _lesson(at=f"2026-11-15T10:00:{i:02d}Z", text=f"Short {i}."))
+    row, added, data = store.add_loaded(ws, "New one.", "agent:claude", None)
+    assert added and data == store.load(ws)
+    assert row == data["lessons"][0] and row["shown"] is True

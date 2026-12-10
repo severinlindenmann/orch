@@ -195,8 +195,8 @@ def agents_lines(rows: list[dict]) -> tuple[list[str], int, int]:
     return lines, total, len(lines)
 
 
-def load(root: Path) -> dict:
-    """{"lessons": newest first, "bytes", "cap", "shown", "unreadable"} (list.schema.json)."""
+def _read(root: Path) -> tuple[list[dict], int]:
+    """Every readable lesson file parsed once, newest first, and how many files could not be read."""
     d = lessons_dir(root)
     rows, unreadable = [], 0
     if d.is_dir() and not d.is_symlink():
@@ -212,7 +212,15 @@ def load(root: Path) -> dict:
                 unreadable += 1
             else:
                 rows.append(row)
-    rows.sort(key=lambda r: (r["at"], r["_mtime"], r["id"]), reverse=True)  # same second: newest file first
+    rows.sort(key=_order, reverse=True)
+    return rows, unreadable
+
+
+def _order(r: dict) -> tuple:
+    return (r["at"], r["_mtime"], r["id"])  # same second: newest file first
+
+
+def _assemble(rows: list[dict], unreadable: int) -> dict:
     _, total, shown = agents_lines(rows)
     out = []
     for i, r in enumerate(rows):
@@ -226,6 +234,11 @@ def load(root: Path) -> dict:
         "shown": shown,
         "unreadable": unreadable,
     }
+
+
+def load(root: Path) -> dict:
+    """{"lessons": newest first, "bytes", "cap", "shown", "unreadable"} (list.schema.json)."""
+    return _assemble(*_read(root))
 
 
 def _atomic_write(path: Path, data: str) -> None:
@@ -262,13 +275,13 @@ def _guard_dir(root: Path) -> Path:
     return d
 
 
-def sync_agents_text(root: Path) -> None:
+def sync_agents_text(root: Path, data: dict | None = None) -> None:
     """Rewrite AGENTS-extra.md (newest first, whole lines; deleted when there are no lessons) and let the core
-    put it into every start text."""
+    put it into every start text. `data` is a load() the caller already holds (one read per add, R8.3)."""
     d = _guard_dir(root)
-    data = load(root)
-    rows = [r for r in data["lessons"]]
-    lines, _, _ = agents_lines(rows)
+    if data is None:
+        data = load(root)
+    lines, _, _ = agents_lines(data["lessons"])
     f = d / EXTRA
     if lines:
         _atomic_write(f, "\n".join([HEADER, *lines]) + "\n")
@@ -340,15 +353,24 @@ def _locked(root: Path, wait: float = 10.0):
 
 
 def add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool]:
+    row, added, _ = add_loaded(root, text, by, ticket)
+    return row, added
+
+
+def add_loaded(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool, dict]:
+    """add() plus the list as it is after the add (also when the lesson was already saved), so the caller does
+    not read all lessons again. The lessons are read once per add (R8.3: speed near 1,000 lessons)."""
     text = clean_text(text)
     with _locked(root):
         return _add(root, text, by, ticket)
 
 
-def _add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool]:
-    for r in load(root)["lessons"]:
+def _add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool, dict]:
+    rows, unreadable = _read(root)
+    for r in rows:
         if same_text(r["text"], text):
-            return r, False
+            data = _assemble(rows, unreadable)
+            return next(x for x in data["lessons"] if x["id"] == r["id"]), False, data
     d = _guard_dir(root)
     meta = {"by": by, "at": now()}
     if ticket:
@@ -357,8 +379,11 @@ def _add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool
     row = {"id": lid, "text": text, "_meta": meta, "_keys": list(meta)}
     _atomic_write(d / f"{lid}.md", _render(row))
     _make_newest(d, f"{lid}.md")
-    sync_agents_text(root)
-    return next(r for r in load(root)["lessons"] if r["id"] == lid), True
+    rows.append({**row, "_mtime": _mtime_ns(d / f"{lid}.md"), **meta})
+    rows.sort(key=_order, reverse=True)
+    data = _assemble(rows, unreadable)
+    sync_agents_text(root, data)
+    return next(r for r in data["lessons"] if r["id"] == lid), True, data
 
 
 def get(root: Path, lid: str) -> dict:

@@ -78,8 +78,8 @@ def _secrets(root: Path, text: str) -> None:
         raise Refused(secretscan.refusal(found, root))
 
 
-def _next(root: Path, base: str) -> str:
-    d = store.load(root)
+def _next(root: Path, base: str, d: dict | None = None) -> str:
+    d = d or store.load(root)
     return f"{base} {store.OVER_CAP}" if d["bytes"] > store.CAP else base
 
 
@@ -104,9 +104,9 @@ def run(args) -> int:
         args.id, args.text = args.target, args.value
     if cmd == "add":
         _secrets(root, store.clean_text(args.text))
-        row, added = store.add(root, args.text, _actor(args.by), _ticket(root, args.ticket))
+        row, added, data = store.add_loaded(root, args.text, _actor(args.by), _ticket(root, args.ticket))
         if added:
-            nxt = _next(root, SAVED)
+            nxt = _next(root, SAVED, data)
             return _emit(args, {"lesson": row, "added": True, "next": nxt}, nxt)
         nxt = "Already saved. Nothing changed."
         return _emit(args, {"lesson": row, "added": False, "next": nxt}, nxt)
