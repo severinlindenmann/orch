@@ -294,3 +294,28 @@ def test_an_unknown_revision_still_gets_the_whole_state(busy_server):
     _, body, _, _ = _get(port, "/api/state?have=deadbeef0000")
     d = json.loads(body)
     assert "delta" not in d and len(d["tickets"]) == 3
+
+
+def test_the_whole_state_is_packed_once_per_revision(busy_server, monkeypatch):
+    """ORCH-3569 (owner: Review slow over the private address): a first load no longer writes and compresses the
+    whole state again; one revision is packed once, a new revision is packed anew and holds the new state."""
+    from orch_dashboard import server as served
+
+    port, cache = busy_server
+    monkeypatch.setattr(served, "_PACKED", {})  # nothing packed by an earlier test
+    packed = []
+    real = gzip.compress
+    monkeypatch.setattr(gzip, "compress", lambda b, *a, **k: packed.append(len(b)) or real(b, *a, **k))
+    state = _state(50, lines=5)
+    cache._store(state, None)
+    gz = {"Accept-Encoding": "gzip"}
+    bodies = [_get(port, "/api/state", gz) for _ in range(3)]
+    assert all(c == 200 and h.get("Content-Encoding") == "gzip" for c, _, h, _ in bodies)
+    assert len({b for _, b, _, _ in bodies}) == 1 and len(packed) == 1
+    assert json.loads(gzip.decompress(bodies[0][1]))["rev"] == state["rev"]
+    state = _work(state, 1)
+    cache._store(state, None)
+    _, body, _, _ = _get(port, "/api/state", gz)
+    assert json.loads(gzip.decompress(body))["rev"] == state["rev"] and len(packed) == 2
+    code, body, h, _ = _get(port, "/api/state")  # no gzip asked: the plain state
+    assert code == 200 and "Content-Encoding" not in h and json.loads(body)["rev"] == state["rev"]
