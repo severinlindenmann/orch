@@ -1992,14 +1992,20 @@ def _own_link_keys(root: Path, obj, in_text: bool = False):
     """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
     so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
     carries none). `in_text` (ORCH-3339): also a kept link inside a history line, a question or a note, so the
-    person never reads a cut link that does not open. An older core without the helper: as they are."""
+    person never reads a cut link that does not open. ORCH-3593 (owner): in text a link to an app this
+    workspace published gets its view token back too (phone_view.whole_links, the rules of the person's own
+    phones), so a page link a helper wrote in a chat opens. An older core without the helper: as they are."""
     try:
         from orch.phone_view import with_own_link_keys
     except ImportError:
         return obj
     try:
         if in_text:
-            return with_own_link_keys(root, obj, in_text=True)
+            try:
+                from orch.phone_view import whole_links
+            except ImportError:  # a core before ORCH-3539: file links only
+                return with_own_link_keys(root, obj, in_text=True)
+            return whole_links(root, obj)
         return with_own_link_keys(root, obj)
     except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
         return obj

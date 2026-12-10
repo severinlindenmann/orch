@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/addons/monitor/computers.schema.json",
+  "title": "orch Monitor other computers v1 (.orch/addons/monitor/computers.json, gitignored)",
+  "description": "The other computers Monitor reads (ORCH-3578): a name, how it is reached, server or VM, production yes/no. No hostnames with tokens, no passwords, no keys: those stay in the person's ssh config, ssh-agent or winvm. Written by orch monitor computer add|remove; readable and fixable by hand. A broken entry is skipped with plain words.",
+  "type": "object",
+  "required": ["computers"],
+  "properties": {
+    "schema": { "const": "orch.monitor.computers/1" },
+    "computers": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["name", "reach"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$", "not": { "enum": ["this", "others"] } },
+          "reach": { "type": "string", "pattern": "^(ssh|winvm):[A-Za-z0-9][A-Za-z0-9._@-]{0,99}$", "description": "ssh:<host from the ssh config> or winvm:<clone>. Never starts with a dash." },
+          "kind": { "enum": ["server", "vm"], "description": "Default: vm for winvm, server for ssh." },
+          "production": { "type": "boolean", "default": false, "description": "A production server: rules only warn and suggest there." }
+        }
+      }
+    }
+  }
+}

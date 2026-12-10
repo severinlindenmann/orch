@@ -1,0 +1,134 @@
+@@os
+Linux
+@@cores
+4
+@@load
+0.00 0.04 0.00 1/292 3252245
+@@stat
+cpu  4247238 167063 1998292 684620877 285798 0 297148 509484 0 0
+cpu  4247238 167063 1998292 684621277 285798 0 297148 509484 0 0
+@@meminfo
+MemTotal:       16370668 kB
+MemFree:         1996328 kB
+MemAvailable:   13857688 kB
+Buffers:           89792 kB
+Cached:         10792744 kB
+SwapCached:            0 kB
+Active:          1235028 kB
+Inactive:       11358780 kB
+Active(anon):    1003116 kB
+Inactive(anon):   752704 kB
+Active(file):     231912 kB
+Inactive(file): 10606076 kB
+Unevictable:           0 kB
+Mlocked:               0 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Zswap:                 0 kB
+Zswapped:              0 kB
+Dirty:              3092 kB
+Writeback:             0 kB
+AnonPages:       1711284 kB
+Mapped:           342836 kB
+Shmem:             44648 kB
+KReclaimable:    1361296 kB
+Slab:            1646124 kB
+SReclaimable:    1361296 kB
+SUnreclaim:       284828 kB
+KernelStack:        4720 kB
+PageTables:        23736 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:     8185332 kB
+Committed_AS:    3820220 kB
+VmallocTotal:   13743895347199 kB
+VmallocUsed:       19328 kB
+VmallocChunk:          0 kB
+Percpu:             7776 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:      2048 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:     55296 kB
+FilePmdMapped:         0 kB
+CmaTotal:              0 kB
+CmaFree:           79216 kB
+Unaccepted:            0 kB
+Balloon:               0 kB
+GPUActive:             0 kB
+GPUReclaim:            0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:      190312 kB
+DirectMap2M:     8198144 kB
+DirectMap1G:    10485760 kB
+@@psi
+some avg10=0.00 avg60=0.00 avg300=0.00 total=75520810
+full avg10=0.00 avg60=0.00 avg300=0.00 total=74676655
+@@df
+Filesystem     1024-blocks     Used Available Capacity Mounted on
+tmpfs              3274136      984   3273152       1% /run
+/dev/sda1        202218608 86527400 115674824      43% /
+tmpfs              8185332        0   8185332       0% /dev/shm
+tmpfs              8185336        8   8185328       1% /tmp
+/dev/sda13         1012140   152780    790600      17% /boot
+/dev/sda15          106832     6414    100418       7% /boot/efi
+none                  1024        0      1024       0% /run/credentials/getty@tty1.service
+none                  1024        0      1024       0% /run/credentials/serial-getty@ttyS0.service
+overlay          202218608 86527400 115674824      43% /var/lib/kiri/containers/833f5c4f388dac87239061689a96e807480a697595e0b1488818a0b47fc2c3eb/rootfs
+overlay          202218608 86527400 115674824      43% /var/lib/kiri/containers/3d3e8a85f83e8c3e713c6e5b3e3672558d5d6052b56a8e0eca0897d6ea6fd2ec/rootfs
+overlay          202218608 86527400 115674824      43% /var/lib/kiri/containers/0fb5fa68489c73c3c054407a7d84a07f50f34851204b754603d7f7fef773b3d2/rootfs
+overlay          202218608 86527400 115674824      43% /var/lib/kiri/containers/55b0680870b4607c21738bb9b0ec4688eadbca4b2a9b94c206be27d5a284f8ee/rootfs
+overlay          202218608 86527400 115674824      43% /var/lib/kiri/containers/028f521ca93e3a92cf57970f5ceb0f259180b93ca9e3a4b2e31bf355799e6994/rootfs
+overlay          202218608 86527400 115674824      43% /var/lib/kiri/containers/0f18390dfb72412a95af4c0140e57650923bb2f6e982a4104bc93786060e289b/rootfs
+none                  1024        0      1024       0% /run/credentials/systemd-journald.service
+none                  1024        0      1024       0% /run/credentials/systemd-resolved.service
+none                  1024        0      1024       0% /run/credentials/systemd-networkd.service
+tmpfs              1637064        4   1637060       1% /run/user/0
+@@ps
+      1       0     0 16364  0.0 20-01:06:58 systemd
+      2       0     0     0  0.0 20-01:06:58 kthreadd
+      3       2     0     0  0.0 20-01:06:58 pool_workqueue_release
+      4       2     0     0  0.0 20-01:06:58 kworker/R-rcu_gp
+      5       2     0     0  0.0 20-01:06:58 kworker/R-sync_wq
+      6       2     0     0  0.0 20-01:06:58 kworker/R-kvfree_rcu_reclaim
+      7       2     0     0  0.0 20-01:06:58 kworker/R-slub_flushwq
+      8       2     0     0  0.0 20-01:06:58 kworker/R-netns
+     10       2     0     0  0.0 20-01:06:58 kworker/0:0H-kblockd
+     13       2     0     0  0.0 20-01:06:58 kworker/R-mm_percpu_wq
+     14       2     0     0  0.0 20-01:06:58 ksoftirqd/0
+     15       2     0     0  0.0 20-01:06:58 rcu_preempt
+     16       2     0     0  0.0 20-01:06:58 rcu_exp_par_gp_kthread_worker/0
+     17       2     0     0  0.0 20-01:06:58 rcu_exp_gp_kthread_worker
+     18       2     0     0  0.0 20-01:06:58 migration/0
+     19       2     0     0  0.0 20-01:06:58 kprobe-optimizer
+     20       2     0     0  0.0 20-01:06:58 idle_inject/0
+     21       2     0     0  0.0 20-01:06:58 cpuhp/0
+     22       2     0     0  0.0 20-01:06:58 cpuhp/1
+     23       2     0     0  0.0 20-01:06:58 idle_inject/1
+     24       2     0     0  0.0 20-01:06:58 migration/1
+     25       2     0     0  0.0 20-01:06:58 ksoftirqd/1
+     27       2     0     0  0.0 20-01:06:58 kworker/1:0H-kblockd
+     28       2     0     0  0.0 20-01:06:58 cpuhp/2
+     29       2     0     0  0.0 20-01:06:58 idle_inject/2
+     30       2     0     0  0.0 20-01:06:58 migration/2
+     31       2     0     0  0.0 20-01:06:58 ksoftirqd/2
+     33       2     0     0  0.0 20-01:06:58 kworker/2:0H-kblockd
+     34       2     0     0  0.0 20-01:06:58 cpuhp/3
+     35       2     0     0  0.0 20-01:06:58 idle_inject/3
+     36       2     0     0  0.0 20-01:06:58 migration/3
+     37       2     0     0  0.0 20-01:06:58 ksoftirqd/3
+     39       2     0     0  0.0 20-01:06:58 kworker/3:0H-kblockd
+     40       2     0     0  0.0 20-01:06:58 kdevtmpfs
+     41       2     0     0  0.0 20-01:06:58 kworker/R-inet_frag_wq
+     42       2     0     0  0.0 20-01:06:58 rcu_tasks_kthread
+     43       2     0     0  0.0 20-01:06:58 rcu_tasks_rude_kthread
+     44       2     0     0  0.0 20-01:06:58 kauditd
+     45       2     0     0  0.0 20-01:06:58 pr/ttyS0
+@@end

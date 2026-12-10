@@ -11,7 +11,6 @@ from . import store
 PROMPT = "Edit lesson"
 _ANGLE = re.compile(r"[<>]")  # the dashboard shows plain text only (addon-view.schema.json)
 MAX_ROWS = 50  # maxItems of a list block in the view schema
-MAX_PAGES = 20  # maxItems of a view's blocks: 1000 lessons can be reached page by page
 TITLE = "Saved lessons"
 
 
@@ -79,56 +78,39 @@ def _item(root, r: dict) -> dict:
     return item
 
 
-def build(root) -> dict:
-    """W-052 (owner 28 Nov): every lesson can be reached. The lessons go out as pages of one list (blocks with the
-    same title, 50 rows each, newest first); the dashboard shows one page at a time and each row keeps Edit and
-    Delete. There is no delete-many."""
+def build(root, page: int = 1) -> dict:
+    """W-052 (owner 28 Nov): every lesson can be reached. ORCH-3614: a view holds ONE page of the list (50 rows,
+    newest first), never all of them (1,005 lessons were 817 KB, over the dashboard's 256 KB view cap). With more
+    than one page the list says which page it is (`page`), and the dashboard asks for another one with
+    `orch lessons view --page <k>`. Each row keeps Edit and Delete. There is no delete-many."""
     data = store.load(root)
     total = len(data["lessons"])
-    listed = data["lessons"][: MAX_ROWS * MAX_PAGES]
-    pages = [listed[i : i + MAX_ROWS] for i in range(0, len(listed), MAX_ROWS)] or [[]]
-    blocks = [
-        {
-            "type": "list",
-            "title": TITLE,
-            "count": total,
-            "items": [_item(root, r) for r in page],
-            **(
-                {
-                    "empty": {
-                        "title": "No lessons yet",
-                        "text": "Your helper adds a lesson when it learns something the next helper should know. Nothing to do for you.",
-                    }
-                }
-                if n == 0
-                else {}
-            ),
+    pages = max(1, -(-total // MAX_ROWS))
+    # a page past the end (lessons were deleted meanwhile) is the last one
+    at = min(max(1, int(page or 1)), pages)
+    skip = (at - 1) * MAX_ROWS
+    block = {
+        "type": "list",
+        "title": TITLE,
+        "count": total,
+        "items": [_item(root, r) for r in data["lessons"][skip : skip + MAX_ROWS]],
+    }
+    if pages > 1:
+        block["page"] = {"at": at, "of": pages, "from": skip}
+    if not total:
+        block["empty"] = {
+            "title": "No lessons yet",
+            "text": "Your helper adds a lesson when it learns something the next helper should know. Nothing to do for you.",
         }
-        for n, page in enumerate(pages)
-    ]
-    older = total - MAX_ROWS
     view = {
         "schema": "orch.addon-view/1",
         "generated_at": store.now(),
-        # with older lessons the heading's link leads to them (it is the warning's one button); else back to Add-ons
-        "header": {
-            "link": {"label": "Show older lessons", "to": "app:addon/lessons"}
-            if older > 0
-            else {"label": "← Add-ons", "to": "app:settings/addons"}
-        },
-        "blocks": blocks,
+        "header": {"link": {"label": "← Add-ons", "to": "app:settings/addons"}},
+        "blocks": [block],
     }
     notes = []
     if data["shown"] < total:
         notes.append("The list is too long: helpers see only the newest lessons. Shorten or delete old ones.")
-    if older > 0:
-        notes.append(
-            f"This page shows {MAX_ROWS} at a time; {older} older "
-            f"{'is' if older == 1 else 'are'} on the next page{'' if len(pages) == 2 else 's'}."
-        )
-    unlisted = total - len(listed)
-    if unlisted > 0:
-        notes.append(f"The oldest {unlisted} show once newer ones are deleted.")
     n = data["unreadable"]
     if n:
         what = (

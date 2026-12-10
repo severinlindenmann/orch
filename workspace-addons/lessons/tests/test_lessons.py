@@ -314,13 +314,11 @@ def test_view_notices_unreadable_and_hidden(cli, ws):
     _, view = jrun(cli, "view")
     validator(VIEW).validate(view)
     assert len(view["blocks"][0]["items"]) == 50
-    assert (
-        "2 older are on the next page." in view["notice"]
-        and "1 lesson file could not be read" in view["notice"]
-    )
-    # W-052: the older ones are the next page of the same list, each with Edit and Delete as on the first page
-    assert [(b["title"], len(b["items"])) for b in view["blocks"]] == [
-        ("Saved lessons", 50),
-        ("Saved lessons", 2),
-    ]
-    assert [a["label"] for a in view["blocks"][1]["items"][0]["actions"]] == ["Edit", "Delete"]
+    assert "1 lesson file could not be read" in view["notice"]
+    # W-052 / ORCH-3614: the older ones are page 2 of the same list, asked for on their own, each with Edit and Delete
+    assert view["blocks"][0]["page"] == {"at": 1, "of": 2, "from": 0}
+    _, older = jrun(cli, "view", "--page", "2")
+    validator(VIEW).validate(older)
+    assert [(b["title"], len(b["items"])) for b in older["blocks"]] == [("Saved lessons", 2)]
+    assert older["blocks"][0]["page"] == {"at": 2, "of": 2, "from": 50}
+    assert [a["label"] for a in older["blocks"][0]["items"][0]["actions"]] == ["Edit", "Delete"]

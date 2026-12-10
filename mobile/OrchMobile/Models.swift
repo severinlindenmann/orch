@@ -59,6 +59,10 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// ORCH-3183: the relay says this workspace still sends the phones on the old path, so its chats here stay old
     /// until it runs `orch update` (relay `outdated`). nil from an older relay = not known.
     var outdated: Bool? = nil
+    /// ORCH-3542 Start tab: the dashboard address the relay admin set (an https origin) and what the workspace
+    /// pinned in Publish (relay `dashboard_url`, `pins`). nil from an older relay = none.
+    var dashboardUrl: String? = nil
+    var pins: [WorkspacePin]? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
@@ -86,7 +90,16 @@ extension Workspace {
         signingKey = try? c.decodeIfPresent(WorkspaceKey.self, forKey: .signingKey)
         talksWith = try? c.decodeIfPresent([String].self, forKey: .talksWith)
         outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
+        dashboardUrl = try? c.decodeIfPresent(String.self, forKey: .dashboardUrl)
+        pins = try? c.decodeIfPresent([WorkspacePin].self, forKey: .pins)
     }
+}
+
+/// One pinned page or app of a workspace (relay-api.md `PUT /v1/me/pins`, ORCH-3542).
+struct WorkspacePin: Codable, Sendable, Equatable, Hashable {
+    let kind: String
+    let title: String
+    let url: String
 }
 
 struct QuestionBody: Codable, Sendable, Equatable {
