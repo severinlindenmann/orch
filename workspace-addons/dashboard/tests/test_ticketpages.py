@@ -350,10 +350,19 @@ def test_warm_up_waits_and_gives_way(ws, monkeypatch):
     ticketpages._POOL.clear()
     pauses = []
     real_sleep = time.sleep
-    monkeypatch.setattr(ticketpages.time, "sleep", lambda s: pauses.append(s) or real_sleep(0))
+    before = set(threading.enumerate())
+
+    def sleep(s):
+        # time.sleep is the whole process's: a daemon thread an earlier test left (a 60 s loop) sleeps here too
+        th = threading.current_thread()
+        if th.name == "ticket-rows" and th not in before:
+            pauses.append(s)
+        real_sleep(0)
+
+    monkeypatch.setattr(ticketpages.time, "sleep", sleep)
     ticketpages.warm(ws, delay=0.5)
     for th in threading.enumerate():
-        if th.name == "ticket-rows":
+        if th.name == "ticket-rows" and th not in before:
             th.join(10)
     assert pauses[0] == 0.5
     assert pauses[1:] == [ticketpages.WARM_PAUSE] * (ticketpages.rows_for(ws).read // ticketpages.WARM_BATCH)
