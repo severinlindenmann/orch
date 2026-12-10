@@ -11,9 +11,9 @@
   const $ = id => document.getElementById(id);
   const embedded = window.parent !== window;
   const TONE = {near: 'is-near', full: 'is-full'};
-  const SPARK = {calm: 3, near: 4, full: 4};
   const WHAT = {stop: 'Stopped', clean: 'Removed', on: 'Rule turned on', off: 'Rule turned off'};
-  let model = null, busy = false, sel = null, seenAt = 0;
+  let model = null, busy = false, sel = null, seenAt = 0, span = 'hour';
+  const SPANS = [['hour', 'Hour', 'Last hour'], ['day', 'Day', 'Last 24 hours'], ['month', 'Month', 'Last 30 days']];
 
   function h(tag, props, ...kids) {
     const n = document.createElement(tag);
@@ -98,12 +98,6 @@
       h('div', {className: 'progress-text'}, h('strong', {text: b.label}), h('span', {text: b.value})),
       b.pct == null ? null : bar);
   }
-  function number(n) {
-    const box = h('div', {className: 'mon-num'}, meter(n));
-    if (n.trend && window.UI?.spark) box.append(window.UI.spark(n.trend, {label: n.trend_label, tone: SPARK[n.tone] || 3}));
-    if (n.note) box.append(h('p', {className: 'mon-num-note', text: n.note}));
-    return box;
-  }
   function switcher(m) {
     if (m.computers.length < 2) return null;
     const pick = id => () => { sel = id; draw(model); };
@@ -119,12 +113,58 @@
       s.more ? h('p', {className: 'muted'}, withKeys(s.more)) : null,
       acts.length ? h('div', {className: 'row'}, acts) : null));
   }
+  // The live card (ORCH-3681, owner 10 Dec: charts on the live numbers, challenged once): per number a big value, one
+  // state word and an area chart on a fixed scale with the rule's limit dashed; Hour, Day or Month redraws the charts
+  // (the big numbers stay "now"). Disk in the Hour view is a capacity bar: it hardly moves in an hour.
+  const hhmm = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  const dayName = t => new Date(t * 1000).toLocaleDateString([], {day: 'numeric', month: 'short'});
+  const tfmt = t => (span === 'month' ? dayName(t) : span === 'day' ? dayName(t) + ' ' + hhmm(t) : hhmm(t));
+  function unitFmt(n) {
+    if (n.chart.key === 'disk_free_gb') return v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' GB free';
+    if (n.chart.key === 'helpers') return v => Math.round(v) + ' running';
+    return v => Math.round(v) + '%';
+  }
+  function capacity(n) {
+    const used = 100 - Math.max(0, Math.min(100, (Number(n.chart.now) || 0) / Math.max(1e-9, n.chart.max) * 100));
+    const bar = h('div', {className: 'mon-cap ' + (TONE[n.tone] || ''), role: 'img', 'aria-label': n.label + ': ' + n.value + (n.sub ? ', ' + n.sub : '')});
+    bar.style.setProperty('--used', used.toFixed(1) + '%');
+    if (n.chart.limit && n.chart.max > n.chart.limit) bar.style.setProperty('--limit', (100 - n.chart.limit / n.chart.max * 100).toFixed(1) + '%');
+    bar.append(h('span'));
+    return bar;
+  }
+  function tile(n, r) {
+    const head = h('div', {className: 'mon-tile-h'}, h('span', {className: 'mon-tile-label', text: n.label}),
+      h('span', {className: 'mon-state ' + (TONE[n.tone] || ''), text: n.state}));
+    const big = h('p', {className: 'mon-big'}, h('strong', {text: n.big}), ' ', h('span', {text: n.unit}));
+    const box = h('div', {className: 'mon-tile'}, head, big, h('p', {className: 'mon-sub', text: n.sub || '\u00a0'}));
+    if (!n.chart) return box;
+    if (n.chart.key === 'disk_free_gb' && span === 'hour') { box.append(capacity(n)); return box; }
+    if (!r || !window.UI?.areaChart) return box;
+    const pts = r.points.map(p => ({t: p.t, v: p[n.chart.key]}));
+    const max = n.chart.key === 'helpers' ? Math.max(n.chart.max, ...pts.map(p => p.v || 0)) : n.chart.max;
+    box.append(window.UI.areaChart(pts, {start: r.start, end: r.end, step: r.step || 0, gap: r.step ? 0 : 300, max, limit: n.chart.limit, tone: n.tone,
+      label: n.label + ', ' + SPANS.find(x => x[0] === span)[2].toLowerCase(), fmt: unitFmt(n), tfmt}));
+    return box;
+  }
+  function axis(r) {
+    if (!r) return null;
+    const startWord = span === 'hour' ? '60 min ago' : span === 'day' ? '24 hours ago' : '30 days ago';
+    const late = r.first && r.first - r.start > (span === 'hour' ? 120 : span === 'day' ? 3600 : 86400);
+    return h('div', {className: 'mon-axis'},
+      h('span', {text: late ? 'History starts ' + (span === 'month' ? dayName(r.first) : dayName(r.first) + ' ' + hhmm(r.first)) : startWord}),
+      h('span', {text: 'now'}));
+  }
   function numbersCard(v) {
     if (!v.numbers.length) return null;
+    const ranges = v.ranges || null;
+    const r = ranges ? ranges[span] : null;
+    const pick = id => () => { span = id; draw(model); };
+    const switcher = ranges ? h('div', {className: 'segmented', role: 'group', 'aria-label': 'Time span'},
+      SPANS.map(([id, word]) => h('button', {className: 'btn sm', type: 'button', text: word, 'aria-pressed': String(span === id), onclick: pick(id)}))) : null;
     const card = h('section', {className: 'card'},
-      h('div', {className: 'card-h'}, h('h2', {text: 'Last hour'}), h('span', {className: 'grow'}),
-        h('span', {className: 'meta', text: 'Updated ' + stamp(model.generated_at)})),
-      h('div', {className: 'pad mon-quiet'}, v.numbers.map(number)));
+      h('div', {className: 'card-h'}, h('h2', {text: ranges ? SPANS.find(x => x[0] === span)[2] : 'Now'}), h('span', {className: 'grow'}),
+        h('span', {className: 'meta', text: 'Updated ' + stamp(model.generated_at)}), switcher),
+      h('div', {className: 'pad'}, h('div', {className: 'mon-live'}, v.numbers.map(n => tile(n, r))), axis(r)));
     if (v.details.length) {
       card.append(h('details', {className: 'mon-details'}, h('summary', {text: 'Details'}),
         h('dl', {className: 'mon-facts'}, v.details.map(f => h('div', null, h('dt', {text: f.label}), h('dd', {text: f.value}))))));
@@ -154,7 +194,7 @@
         c.action ? button(c.action, 'btn outline sm') : null)));
   }
   function feedCard(list) {
-    const rows = list.map(f => h('div', {className: 'list-row'}, h('span', {className: 'mon-when', text: stamp(f.at)}), h('span', {className: 'grow'}, withKeys(f.text))));
+    const rows = list.map(f => h('div', {className: 'list-row'}, h('span', {className: 'mon-when', text: stamp(f.at)}), h('span', {className: 'grow'}, withKeys(f.text), f.times > 1 ? h('span', {className: 'meta', text: ' · ' + f.times + '×'}) : null)));
     if (!rows.length) rows.push(h('div', {className: 'list-row'}, h('span', {className: 'muted', text: 'Nothing happened yet. Monitor writes here what its rules do.'})));
     return h('section', {className: 'card'}, h('div', {className: 'card-h'}, h('h2', {text: 'What happened'})), h('div', {className: 'mon-feed'}, rows));
   }
