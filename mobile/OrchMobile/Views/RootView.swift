@@ -3,10 +3,26 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    /// ORCH-3542 (owner pick D1): the bottom bar with Chats and Start. `-startTab start` opens on Start (screenshots).
+    @State private var mainTab: MainTab = UserDefaults.standard.string(forKey: "startTab") == "start" ? .start : .chats
     private var watching: Bool { model.phase == .ready && scenePhase == .active }
     var body: some View {
         Group {
-            if model.phase == .ready { ChatsListView() }
+            if model.phase == .ready {
+                TabView(selection: $mainTab) {
+                    ChatsListView()
+                        .tabItem { Label("Chats", systemImage: "bubble.left") }.tag(MainTab.chats)
+                        .accessibilityIdentifier("tab-chats")
+                    StartView()
+                        .tabItem { Label("Start", systemImage: "square.grid.2x2") }.tag(MainTab.start)
+                        .accessibilityIdentifier("tab-start")
+                }
+                .toolbarBackground(Theme.surface, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+                // a push tap, a link or Settings opens a chat screen: show Chats so it is seen
+                .onChange(of: model.path) { _, p in if !p.isEmpty { mainTab = .chats } }
+                .onChange(of: model.tab) { _, t in if t == .settings { mainTab = .chats } }
+            }
             else { OnboardingView() }
         }
         .task(id: watching) {

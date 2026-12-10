@@ -78,6 +78,8 @@ impl OnDemand {
         );
         *cur = Some(e.clone());
         self.is_loaded.store(true, Ordering::SeqCst);
+        // the idle clock starts when the load ends: a slow load (minutes from a slow disk) is not idle time
+        self.touch();
         Ok(e)
     }
 

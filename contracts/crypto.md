@@ -39,8 +39,18 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   relay fans out (ORCH-2833, message-standard.md §12), a workspace sends the one item to `person` instead: it
   reaches only the person's own devices (subscriber events carry no body, §12.7), so its view carries the keys
   and no quiet copies are sent; the relay keeps its `ticket_view` as the ticket's `state` snapshot (each rev,
-  encrypted at rest, its admin could read it). The owner kept this on 5 Dec (ORCH-3187 q1). App links
-  stay without their view token (the outgoing secret scan refuses it).
+  encrypted at rest, its admin could read it). The owner kept this on 5 Dec (ORCH-3187 q1).
+- Whole links on the own phones (ORCH-3539, owner pick A1, 9 Dec, `security`): to this workspace's own paired
+  phones only (a `ph_…` in its list, or `person` / `phones` once the relay fans out), every link to a file it
+  shared carries its key and every link to an app it published (`/a/<name>/…`, same publish server) carries the
+  app's view token (`?token=apv_…`, kept since the deploy in `.orch/secrets/apps/view-tokens.json`; nothing is
+  minted), in a link's `url` AND inside text (summary, history, question, chat text), with the word-start guard
+  of ORCH-3346 (never inside another address). A chat text to the own phones may carry such an app link with
+  its token: the outgoing scan lets exactly that token through, only in a link to that app on this
+  workspace's publish server; any other secret in the same message is still refused. Other workspaces,
+  groups, subscribers (`phones` without fan-out), the ticket file, the sent log and the Chat history never
+  hold a key or token. Off switches: sign out a lost phone (no new messages); Stop sharing the file or renew
+  the app's token in Publish (links already on the phone stop working).
 - This workspace's own signed-in dashboard (the live page and its ticket page, never a snapshot or a send) puts
   the key back on every link to a file this workspace shared, also inside text (a history line, a question, a
   note), so the person never reads a cut link (ORCH-2765, ORCH-3339). The ticket file still keeps `#k=…`.

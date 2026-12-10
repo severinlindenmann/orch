@@ -17,6 +17,7 @@ pub mod onboarding;
 pub mod phone;
 pub mod phonegate;
 pub mod phonekeys;
+pub mod pins;
 pub mod problems;
 pub mod push;
 pub mod rules;

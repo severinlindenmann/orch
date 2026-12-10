@@ -565,7 +565,12 @@
             "open_questions": 1,
             "muted_until": null,
             "icon": "chip",
-            "color": "blue"
+            "color": "blue",
+            "dashboard_url": "https://pilatus.example",
+            "pins": [
+              {"kind": "app", "title": "Board", "url": "https://pub.example/a/board/"},
+              {"kind": "file", "title": "Q3 report.pdf", "url": "https://pub.example/f/f_q3rep01#k=Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"}
+            ]
           },
           {
             "id": "ws_home000001",
@@ -579,11 +584,32 @@
             "open_questions": 0,
             "muted_until": "forever",
             "icon": "house",
-            "color": null
+            "color": null,
+            "dashboard_url": null,
+            "pins": []
           }
         ],
         "next": null
       }
+    }
+  },
+  {
+    "_note": "Workspace: the Start tab pins for its phones (ORCH-3542). Replaces the whole list; [] clears it.",
+    "request": {
+      "method": "PUT",
+      "path": "/v1/me/pins",
+      "headers": {"X-Orch-Workspace": "ws_pilatus001", "Authorization": "Bearer orn_V8bN2mQ5wE7rT1yU4iO6pA9sD3fG0hJ2kL5zX8cV1bN"},
+      "body": {"items": [
+        {"kind": "app", "title": "Board", "url": "https://pub.example/a/board/"},
+        {"kind": "file", "title": "Q3 report.pdf", "url": "https://pub.example/f/f_q3rep01#k=Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"}
+      ]}
+    },
+    "response": {
+      "status": 200,
+      "body": {"items": [
+        {"kind": "app", "title": "Board", "url": "https://pub.example/a/board/"},
+        {"kind": "file", "title": "Q3 report.pdf", "url": "https://pub.example/f/f_q3rep01#k=Kk0123456789abcdefghijklmnopqrstuvwxyzABCDE"}
+      ], "updated_at": "2026-12-09T10:00:00Z"}
     }
   },
   {

@@ -261,11 +261,21 @@ def make_server(
     root: Path, port: int = 0, budget: float | None = None, first: float | None = None
 ) -> ThreadingHTTPServer:
     """Bind 127.0.0.1 (port 0 = any free port); the caller owns the lifetime."""
+    answers = Answers(budget, first)
     srv = ThreadingHTTPServer(
-        ("127.0.0.1", port), partial(Handler, root=Path(root).resolve(), answers=Answers(budget, first))
+        ("127.0.0.1", port), partial(Handler, root=Path(root).resolve(), answers=answers)
     )
     srv.daemon_threads = True
+    srv.answers = answers
     return srv
+
+
+def warm(srv: ThreadingHTTPServer, root: Path) -> None:
+    """Build the home answer once in the background as the page server starts, so the first open of the Factory
+    page finds a good answer instead of a first build (ORCH-3584: it read the whole record and showed the "may not
+    show the latest" banner). One build, no repeat."""
+    root = Path(root).resolve()
+    srv.answers._start("home", lambda: pageapi.home(root))
 
 
 def serve_in_thread(srv: ThreadingHTTPServer) -> threading.Thread:

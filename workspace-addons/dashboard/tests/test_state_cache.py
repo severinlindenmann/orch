@@ -451,3 +451,67 @@ def test_a_failed_build_after_a_rest_does_not_hold_the_request(ws, monkeypatch):
     finally:
         revisions.close()
         cache.close()
+
+
+def test_the_pause_line_follows_resume_without_a_new_build(ws, monkeypatch):
+    """ORCH-3569: the Review page kept 'Automation is paused' hours after `orch resume`: the line came only with a
+    full build, and on a busy workspace those were minutes apart. Now each served copy reads the one small file."""
+    from orch import brake
+
+    cache = state_cache.StateCache(ws, None, revisions=None)
+    brake.pause(ws, "human:Owner", "Disk almost full: 10 GB free")
+    cache._store(load_state(ws, with_settings=True), "sig")
+    built = []
+    monkeypatch.setattr(state_cache, "load_state", lambda *a, **k: built.append(1) or {})
+    out, _ = cache._served()
+    assert out["paused"] == {"reason": "Disk almost full: 10 GB free"}
+    rev = out["rev"]
+    brake.resume(ws, "human:Owner")
+    out, _ = cache._served()
+    assert out["paused"] is None and out["rev"] != rev  # a new revision: the open page takes the new copy
+    brake.pause(ws, "human:Owner", "Again")
+    out, _ = cache._served()
+    assert out["paused"] == {"reason": "Again"}
+    assert built == []  # no build was needed for any of it
+
+
+def test_the_pause_line_goes_on_the_open_page_when_automation_is_resumed(server, ws):
+    from orch import brake
+
+    brake.pause(ws, "human:Owner", "Disk almost full: 10 GB free")
+    got, _ = _get(server + "/api/state")
+    assert got["paused"] == {"reason": "Disk almost full: 10 GB free"}
+    brake.resume(ws, "human:Owner")
+    got, _ = _get(server + f"/api/state?have={got['rev']}")
+    assert got.get("paused", got.get("set", {}).get("paused")) is None
+    full, _ = _get(server + "/api/state")
+    assert full["paused"] is None
+
+
+def test_a_snapshot_never_reads_the_pause_line(ws):
+    from orch import brake
+
+    cache = state_cache.StateCache(ws, None, revisions=None)
+    cache._store(load_state(ws), "sig")  # a shared copy: no review, no pause line
+    brake.pause(ws, "human:Owner", "x")
+    out, _ = cache._served()
+    assert out["paused"] is None
+
+
+def test_a_poll_that_holds_the_paused_copy_gets_the_resume_in_its_delta(ws):
+    """The served copy adds `-p...` to the revision; a delta is made against the stored one (base_rev), so the
+    pause line must be sent with every delta (state_delta.VOLATILE), or the page keeps the old line."""
+    from orch import brake
+
+    cache = state_cache.StateCache(ws, None, revisions=None)
+    cache._store(load_state(ws, with_settings=True), "sig")
+    first, _ = cache._served()
+    cache.answer(first, "")  # the page got the whole copy (not paused)
+    brake.pause(ws, "human:Owner", "Disk almost full")
+    paused, _ = cache._served()
+    d = cache.answer(paused, first["rev"])
+    assert d.get("delta") and d["set"]["paused"] == {"reason": "Disk almost full"}
+    brake.resume(ws, "human:Owner")
+    resumed, _ = cache._served()
+    d = cache.answer(resumed, paused["rev"])
+    assert d.get("delta") and "paused" in d["set"] and d["set"]["paused"] is None

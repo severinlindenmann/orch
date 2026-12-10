@@ -67,6 +67,9 @@ def test_reads(srv):
     assert {f["name"] for f in fin["files"]} == {"summary.md", "budget-2027.xlsx"}
     groups = json.loads(get(srv, "/api/tickets")[2])["groups"]
     assert [g["id"] for g in groups] == ["working", "review", "earlier"]
+    tid = groups[0]["tickets"][0]["id"]
+    files = json.loads(get(srv, "/api/ticket-files?ids=" + tid)[2])["files"]
+    assert list(files) == [tid] and len(files[tid]) == groups[0]["tickets"][0]["count"]
     res = json.loads(get(srv, "/api/search?q=m%C3%BCller")[2])
     assert res["items"][0]["path"] == "Finance/summary.md"
 
