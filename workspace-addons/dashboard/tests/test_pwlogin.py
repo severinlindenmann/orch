@@ -77,6 +77,8 @@ class Browser:
     def req(self, method, path, body=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         h = {"Host": self.host, "User-Agent": PHONE, "Origin": f"{self.scheme}://{self.host}"}
+        if getattr(self, "forwarded", None):  # the proxy in front says who it talks to
+            h["X-Forwarded-For"] = self.forwarded
         if body is not None:
             h["Content-Type"] = "application/json"
         if self.cookie:
@@ -367,3 +369,44 @@ def pwlogin_signed_in():
     from orch_dashboard import pwlogin
 
     return pwlogin.SIGNED_IN
+
+
+def test_orch_3706_wrong_tries_behind_the_proxy_count_per_person_address(live, monkeypatch):
+    """Behind the https proxy every request comes from the proxy's own address: the right-most X-Forwarded-For
+    entry keys the count, so one person's wrong tries never lock out another device."""
+    root, port = live
+    set_up(port, signin.setup_link(root))
+    monkeypatch.setattr(signin, "ADDR_MAX", 3)
+    bad = Browser(port)
+    bad.forwarded = "198.51.100.9"
+    for i in range(3):
+        assert (
+            bad.json("POST", "/signin/password", {"name": f"ghost{i}", "password": "wrong password!"})[0]
+            == 403
+        )
+    assert bad.json("POST", "/signin/password", {"name": "ghost9", "password": "wrong password!"})[0] == 429
+    good = Browser(port)
+    good.forwarded = "spoofed, 203.0.113.5"  # only the entry the proxy added counts
+    st, got = good.json("POST", "/signin/password", {"name": "Anna", "password": PW})
+    assert st == 200 and got.get("half")
+
+
+def test_orch_3706_the_forwarded_address_counts_only_from_a_proxy_on_this_machine():
+    from email.message import Message
+
+    from orch_dashboard import pwlogin
+
+    class H:
+        def __init__(self, peer, xff=None):
+            self.client_address = (peer, 1)
+            self.headers = Message()
+            for v in xff or []:
+                self.headers["X-Forwarded-For"] = v
+
+    assert pwlogin._addr(H("127.0.0.1", ["1.2.3.4, 5.6.7.8"])) == "5.6.7.8"
+    assert pwlogin._addr(H("::1", ["1.2.3.4", "2001:db8::1"])) == "2001:db8::1"
+    assert pwlogin._addr(H("127.0.0.1", ["not an address"])) == "127.0.0.1"
+    assert pwlogin._addr(H("127.0.0.1")) == "127.0.0.1"
+    assert (
+        pwlogin._addr(H("192.0.2.7", ["5.6.7.8"])) == "192.0.2.7"
+    )  # a peer on the network never picks its key

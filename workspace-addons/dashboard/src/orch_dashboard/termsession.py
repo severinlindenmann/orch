@@ -8,9 +8,11 @@ dashboard session only (the server checks that before it calls `keys`)."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from .data import run_orch
@@ -41,7 +43,11 @@ CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # no raw control/escape byt
 _MARK = "@@orch "
 QUIET = 20.0  # seconds the screen must stay the same before it counts as "waiting"
 _ASK = re.compile(r"(do you want|\(y/n\)|\[y/n\]|allow|press enter|\bconfirm\b|proceed\?)", re.IGNORECASE)
-_SEEN: dict[tuple[str, str], tuple[str, float]] = {}
+_SEEN: dict[tuple[str, str], tuple[str, float]] = {}  # (socket, session) -> (hash of the screen, since when)
+_SEEN_MAX = (
+    256  # sessions remembered; the oldest look goes first (ORCH-3709: it grew with every session polled)
+)
+_SEEN_LOCK = threading.Lock()
 
 
 def _literal(t: str) -> str:
@@ -59,10 +65,15 @@ def waiting_input(key: tuple[str, str], screen: str, now: float | None = None) -
     if runs_live.confirm_prompt(screen) is not None:
         return True
     now = time.monotonic() if now is None else now
-    old = _SEEN.get(key)
-    if old is None or old[0] != screen:
-        _SEEN[key] = (screen, now)
-        return False
+    mark = hashlib.blake2b(screen.encode("utf-8", "replace"), digest_size=16).hexdigest()
+    with _SEEN_LOCK:
+        old = _SEEN.get(key)
+        if old is None or old[0] != mark:
+            _SEEN.pop(key, None)
+            _SEEN[key] = (mark, now)  # last in the order: the newest look
+            while len(_SEEN) > _SEEN_MAX:
+                _SEEN.pop(next(iter(_SEEN)))
+            return False
     tail = "\n".join([ln for ln in screen.split("\n") if ln.strip()][-4:])
     return now - old[1] >= QUIET and bool(_ASK.search(tail))
 

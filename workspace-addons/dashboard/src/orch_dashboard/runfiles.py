@@ -214,6 +214,15 @@ def read_json(p: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _replace(src, dst) -> None:
+    """os.replace that waits out a reader holding the target open on Windows (ORCH-3709): the core's one way."""
+    try:
+        from orch.procs import replace
+    except ImportError:  # a stand-alone dashboard without orch next to it
+        replace = os.replace
+    replace(src, dst)
+
+
 def write_json(p: Path, data: dict) -> None:
     """Atomic write: a new file in the same folder, then rename over p (a symlink at p is replaced, never followed)."""
     try:
@@ -223,7 +232,7 @@ def write_json(p: Path, data: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
-        os.replace(tmp, p)
+        _replace(tmp, p)
     except BaseException:  # a failed write leaves the old file and no stray .tmp- file behind
         remove(Path(tmp))
         raise
