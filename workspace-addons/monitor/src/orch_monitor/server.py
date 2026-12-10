@@ -76,10 +76,16 @@ def answer(root: Path, path: str, query: str) -> tuple[int, dict]:
         return (q.get(k) or [""])[0]
 
     if path == "/api/page":  # the Monitor page's model: words ready, from the same documents (page.py, M2)
-        from . import page
+        import time
 
+        from . import charts, page, store
+
+        now = time.time()
+        ranges = charts.ranges(store.series(root, 86400), store.series(root, charts.DAYS * 86400), now)
         return 200, page.build(
-            page.from_api(api.status(root), api.rules_doc(root), api.actions_doc(root, 50), api.history_doc(root, "1h"))
+            page.from_api(
+                api.status(root), api.rules_doc(root), api.actions_doc(root, 50), api.history_doc(root, "1h"), ranges
+            )
         )
     if path == "/api/status":
         return 200, api.status(root)
