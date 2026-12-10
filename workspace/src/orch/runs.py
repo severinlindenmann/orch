@@ -1249,8 +1249,6 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
             cur = read(root, tid)
             if not cur or cur["run"] != rec["run"] or not _stuck(cur, at):
                 return None
-            from orch import diag
-
             diag.log(  # what the start looked like, so the cause can be read later (ORCH-3658)
                 "run.start_timeout",
                 "warn",
@@ -1299,8 +1297,6 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
             _retry_of=rec["run"],
         )
     except Exception as e:  # noqa: BLE001 - the retry may be refused (limit, busy): the ticket then waits
-        from orch import diag
-
         diag.log(
             "run.start_retry_refused", "warn", root=root, ticket=tid, run=rec["run"], why=e.__class__.__name__
         )
