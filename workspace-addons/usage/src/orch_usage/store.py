@@ -37,10 +37,11 @@ import json
 import os
 import re
 import secrets
-import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+
+from orch import statefile
 
 SCHEMA = "orch.usage/1"
 TYPES = ("subscription", "api-key", "helper-tool")
@@ -393,15 +394,7 @@ def _write_accounts(
     if box is not None:
         box["data"] = copy.deepcopy(doc)
         return
-    body = json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".accounts.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(body)
-        os.replace(tmp, d / "accounts.json")
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    statefile.write_json(d / "accounts.json", doc, indent=1)  # Windows: a reader holding it is waited out
 
 
 def _append_history(root: Path, rows: list[dict]) -> None:
