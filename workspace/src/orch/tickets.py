@@ -393,6 +393,11 @@ def shape_problem(data: dict) -> str | None:
     for key in ("checklist", "questions", "history"):
         if not all(isinstance(x, dict) for x in data.get(key, ())):
             return f"`{key}` holds an entry that is not an object"
+    for key in ("checklist", "questions"):  # every step and question is found by its id (ORCH-3721)
+        if not all(isinstance(x.get("id"), str) and x["id"] for x in data.get(key, ())):
+            return f"`{key}` holds an entry without an `id`"
+    if not all(isinstance(x.get("evidence", []), list) for x in data.get("checklist", ())):
+        return "a step's `evidence` is not a list"
     return None
 
 
@@ -403,6 +408,14 @@ def fill_missing(data: dict) -> dict:
     data.setdefault("status", "open")
     for key in _LISTS:
         data.setdefault(key, [])
+    # a hand-written step or question may leave out what orch fills in later (ORCH-3721): no evidence yet,
+    # not answered yet
+    for item in data["checklist"] if isinstance(data["checklist"], list) else ():
+        if isinstance(item, dict):
+            item.setdefault("evidence", [])
+    for q in data["questions"] if isinstance(data["questions"], list) else ():
+        if isinstance(q, dict):
+            q.setdefault("answer", None)
     return data
 
 
@@ -990,7 +1003,7 @@ def list_all(root: Path, include_general: bool = False, ext: str | None = None) 
                 continue  # a newer orch's file or a shape it can't read: not shown here, never rewritten
             if include_general or not is_hidden(t):
                 out.append(fill_missing(t))
-    out.sort(key=lambda t: t.get("created_at", ""))
+    out.sort(key=lambda t: str(t.get("created_at") or ""))  # a hand-edited null or number never breaks it
     return out
 
 
