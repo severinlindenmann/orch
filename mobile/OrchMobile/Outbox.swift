@@ -693,6 +693,7 @@ final class Outbox {
                 case .badLink: break
                 }
             } catch is URLError { pass.stop(.offline); return }
+            catch is PhoneKey.Locked { pass.stop(nil); return }   // ORCH-3697: everything waits for the next unlock
             catch { mark(id) { $0.failure = "Could not send this." }; pass.events.append(.failed(clientId: id, status: 0, message: "Could not send this.")) }
         }
     }
@@ -755,10 +756,10 @@ final class Outbox {
                 try await uploadMissing(item.clientId, client)  // the answer changed during the upload: its new files
             }
             guard let item = self.item(clientId: item.clientId), !item.files.contains(where: { $0.blobId == nil }) else { throw RelayError.network("gone") }
+            var req = Self.answerRequest(for: item)
+            req.envelope = try answerSignature(for: req, item: item)   // a locked key throws before anything may be stored
             // From here on the relay may store this body: no Change or Undo, also after a relaunch (on disk before the request leaves).
             mark(item.clientId) { $0.mayBeStored = true }; flushWrites()
-            var req = Self.answerRequest(for: item)
-            req.envelope = answerSignature(for: req, item: item)
             let r: SendReceipt
             do { r = try await client.answer(req) }
             catch {
@@ -772,7 +773,7 @@ final class Outbox {
         try await uploadMissing(item.clientId, client)
         guard let fresh = self.item(clientId: item.clientId) else { throw RelayError.network("gone") }
         var req = try Self.request(for: fresh)
-        req.envelope = signature(for: req, item: fresh)
+        req.envelope = try signature(for: req, item: fresh)
         let r = try await client.send(req)
         mark(item.clientId) { $0.sentMessageId = r.id; $0.retryAfter = nil; $0.throttleCount = nil }
         return .sent(clientId: item.clientId, messageId: r.id, duplicate: r.duplicate ?? false)
@@ -780,8 +781,9 @@ final class Outbox {
 
     /// The phone signs each send with its own key (ORCH-1204). A retry signs again: the relay answers a known
     /// client id as a duplicate before it looks at the signature, so a retry never makes a second message.
-    private func signature(for r: SendRequest, item: OutboxItem) -> SignedEnvelope? {
-        guard let key = PhoneKey.current() else { return nil }
+    /// Throws `PhoneKey.Locked` while the key cannot be read (ORCH-3697): the item waits, it never goes unsigned then.
+    private func signature(for r: SendRequest, item: OutboxItem) throws -> SignedEnvelope? {
+        guard let key = try PhoneKey.forSigning() else { return nil }
         var local: [String: URL] = [:]
         for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
         if let v = item.voice, let b = v.file.blobId { local[b] = fileURL(item, v.file) }
@@ -793,8 +795,8 @@ final class Outbox {
 
     /// The phone signs an answer to a signed question (ORCH-1204 c9): it names the question's id and the hash of its
     /// signed bytes, so a broken relay cannot move the answer to another question. Unsigned question: unsigned answer.
-    private func answerSignature(for r: AnswerRequest, item: OutboxItem) -> SignedEnvelope? {
-        guard let qe = item.questionEnvelope, let qid = item.questionId, let key = PhoneKey.current() else { return nil }
+    private func answerSignature(for r: AnswerRequest, item: OutboxItem) throws -> SignedEnvelope? {
+        guard let qe = item.questionEnvelope, let qid = item.questionId, let key = try PhoneKey.forSigning() else { return nil }
         var local: [String: URL] = [:]
         for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
         let e = MessageSigner.signAnswer(r, to: item.workspace, ticket: item.questionTicket, questionId: qid,

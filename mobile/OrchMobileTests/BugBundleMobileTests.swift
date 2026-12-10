@@ -92,4 +92,45 @@ final class BugBundleMobileTests: XCTestCase {
         XCTAssertFalse(PendingSignOut.shouldRetry(RelayError.unauthorized), "401: the sign-in is gone already")
         XCTAssertFalse(PendingSignOut.shouldRetry(RelayError.api(status: 403, code: "e", message: "")))
     }
+
+    // MARK: ORCH-3697 a locked key never sends unsigned
+
+    private func textItem(_ box: Outbox) throws -> OutboxItem {
+        try box.enqueue(MessageDraft(text: "hello"), to: .general(workspace: MockRelay.pilatus))
+    }
+
+    func testORCH3697ALockedKeyKeepsTheSendQueued() async throws {
+        PhoneKey.store = PhoneKey.Store(load: { nil }, save: { _ in true }, delete: {}, unreadable: { true })
+        let box = Outbox(directory: dir.appendingPathComponent("outbox"), phone: "ph_iphone0001")
+        let mock = MockRelay(latency: .zero)
+        let item = try textItem(box)
+        let events = await box.flush(using: mock)
+        XCTAssertTrue(events.isEmpty, "not failed, not offline: it waits")
+        let now = try XCTUnwrap(box.item(clientId: item.clientId))
+        XCTAssertTrue(now.isWaiting, "still queued")
+        XCTAssertNil(now.failure)
+        let sent = await mock.requests
+        XCTAssertTrue(sent.isEmpty, "never sent unsigned")
+        XCTAssertThrowsError(try PhoneKey.forSigning()) { XCTAssertEqual($0 as? PhoneKey.Locked, PhoneKey.Locked()) }
+
+        PhoneKey.store = .memory(); _ = try PhoneKey.makeNew()   // unlocked again: the key is readable
+        _ = await box.flush(using: mock)
+        let after = await mock.requests
+        XCTAssertEqual(after.count, 1)
+        XCTAssertNotNil(after.first?.envelope, "the envelope comes back once the key is readable")
+    }
+
+    func testORCH3697APhoneWithoutAKeyStillSendsUnsigned() async throws {
+        PhoneKey.store = PhoneKey.Store(load: { nil }, save: { _ in true }, delete: {})
+        XCTAssertNil(try PhoneKey.forSigning(), "no key at all (paired before keys): not an error")
+        let box = Outbox(directory: dir.appendingPathComponent("outbox"), phone: "ph_iphone0001")
+        let mock = MockRelay(latency: .zero)
+        _ = try textItem(box)
+        _ = await box.flush(using: mock)
+        let sent = await mock.requests
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertNil(sent.first?.envelope)
+        XCTAssertTrue(AppModel.isRetryable(PhoneKey.Locked()))
+        XCTAssertEqual(AppModel.v2Problem(PhoneKey.Locked(), workspace: "W"), "Unlock your iPhone, then try again.")
+    }
 }

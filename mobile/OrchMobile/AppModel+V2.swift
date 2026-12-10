@@ -26,7 +26,8 @@ extension AppModel {
     /// The relay has the one device feed (§12): nil = not asked yet this start.
     var feedOn: Bool? { feedState }
     /// Writes go to the feed route signed with the phone's key; without a key (paired before keys) the older route.
-    private var signsWrites: Bool { feedOn == true && PhoneKey.current() != nil }
+    /// A key that is only locked away for now (ORCH-3697) still counts: the send waits for the unlock.
+    private var signsWrites: Bool { feedOn == true && (PhoneKey.current() != nil || PhoneKey.store.unreadable()) }
 
     private func declareCaps() async {
         guard !v2CapsTold, let have = settings.msg else { return }   // no `msg`: an older relay, v1 only
@@ -164,7 +165,8 @@ extension AppModel {
     func sendDevice(_ msg: JSONValue) async throws -> FeedReceipt {
         // a phone with a key signs: the relay refuses its unsigned write on the older route (ORCH-3140). Before the
         // first feed pull of this start said which relay this is, the signed route is tried first.
-        if feedOn != false, let key = PhoneKey.current() {
+        // a key locked away right now (the phone was just locked) throws `PhoneKey.Locked`: never the unsigned route then (ORCH-3697)
+        if feedOn != false, let key = try PhoneKey.forSigning() {
             do { return try await relayClient.sendFeed(try FeedSign.body(msg, key: key)) }
             catch RelayError.api(404, _, _) where feedOn == nil {}   // a relay without the feed: the older route
         }
@@ -332,7 +334,7 @@ extension AppModel {
         }
     }
     static func isRetryable(_ error: Error) -> Bool {
-        if error is URLError { return true }
+        if error is URLError || error is PhoneKey.Locked { return true }
         if case RelayError.network = error { return true }
         if case RelayError.api(let status, _, _) = error { return status == 408 || status == 429 || status >= 500 }
         return false
@@ -364,6 +366,7 @@ extension AppModel {
         case RelayError.api(403, _, _): return "\(workspace) does not take this from your phone."
         case RelayError.api(404, _, _): return "Your server needs an update for this."
         case RelayError.network, is URLError: return "No connection. Try again in a moment."
+        case is PhoneKey.Locked: return "Unlock your iPhone, then try again."
         default: return "That did not go through. Try again."
         }
     }
