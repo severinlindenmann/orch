@@ -8,6 +8,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import zlib
 from pathlib import Path
 
@@ -448,10 +449,14 @@ console.log(JSON.stringify(out));
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="no node here")
+# ORCH-3639: on windows-latest this plain `node -e` once ran past 30 s (run 48380300675, part 18/20) and failed the
+# queue. The check is browser JavaScript against a fake page, the same on every system: Linux and macOS cover it.
+@pytest.mark.skipif(sys.platform == "win32", reason="same JavaScript on every system; node start hangs on Windows CI")
 def test_busy_check_skips_hidden_panels():
     # ORCH-2038: a hidden panel's loading shape does not hold the picture; its checks start only when opened.
     src = f"const BUSY_JS = {json.dumps(cli_shot.BUSY_JS)};\n{_FAKE_DOM}"
-    out = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30, check=True).stdout
+    out = subprocess.run(["node", "-e", src], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                         check=True).stdout
     want = {"idle": False, "busy": True, "hiddenPanel": False, "hiddenPanelAndVisible": True}
     assert json.loads(out) == want
 
