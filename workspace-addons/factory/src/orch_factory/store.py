@@ -6,6 +6,7 @@ import json
 import os
 import re
 import stat
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -121,14 +122,53 @@ def no_links(path):
             raise Refused("Factory cannot use symbolic links.", "not_allowed")
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # Windows has none: no_links() checks every part first (R1.6)
+BINARY = getattr(os, "O_BINARY", 0)  # Windows: no newline translation
+# openat (a folder opened without following links, then each step relative to it) exists on POSIX only. On Windows
+# (ORCH-3787) every part of the path is checked with no_links() and the plain path is opened.
+OPENAT = hasattr(os, "O_DIRECTORY") and bool(NOFOLLOW) and os.open in os.supports_dir_fd
+
+
 def read_bytes(path):
     no_links(path)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | NOFOLLOW | BINARY)
     with os.fdopen(fd, "rb") as stream:
         return stream.read()
 
 
+def _lock(stream):
+    """Wait for the one writer lock on an open file; it ends when the file is closed (both systems)."""
+    if os.name == "nt":
+        import msvcrt
+
+        while True:  # LK_LOCK gives up after 10 tries of a second; a Factory writer waits in line
+            try:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError as error:
+                if error.errno not in (errno.EDEADLK, errno.EACCES):
+                    raise
+    import fcntl
+
+    fcntl.flock(stream, fcntl.LOCK_EX)
+
+
+def _replace(src, dst):
+    """os.replace; on Windows a reader holding the target open makes it fail for a moment: try again briefly."""
+    for attempt in range(50):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 49:
+                raise
+            time.sleep(0.02)
+
+
 class Store:
+    openat = OPENAT
+
     def __init__(self, root):
         self.base = Path(root).absolute() / ".orch" / "addons" / "factory"
 
@@ -166,6 +206,8 @@ class Store:
         return fd
 
     def read(self, relative):
+        if not self.openat:
+            return self._read_plain(relative)
         parts = self.path(relative).relative_to(self.base).parts
         dfd = self._dir_fd(parts[:-1])
         try:
@@ -184,6 +226,8 @@ class Store:
             return stream.read()
 
     def write(self, relative, data, *, frozen=False):
+        if not self.openat:
+            return self._write_plain(relative, data, frozen=frozen)
         parts = self.path(relative).relative_to(self.base).parts
         dfd = self._dir_fd(parts[:-1], create=True)
         name = ".new-" + uuid4().hex
@@ -209,14 +253,47 @@ class Store:
                 pass
             os.close(dfd)
 
+    # Windows (no openat): the plain path, every part checked for links right before the open.
+    def _read_plain(self, relative):
+        path = self.path(relative)
+        fd = os.open(path, os.O_RDONLY | NOFOLLOW | BINARY)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise Refused("A Factory file is not a regular file.", "not_allowed")
+            return stream.read()
+
+    def _write_plain(self, relative, data, *, frozen=False):
+        path = self.path(relative)
+        if frozen:
+            try:
+                if self._read_plain(relative) == data:
+                    return
+                raise Refused("This Factory version is already frozen.", "conflict")
+            except FileNotFoundError:
+                pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        no_links(path)
+        tmp = path.with_name(".new-" + uuid4().hex)
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW | BINARY, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            _replace(tmp, path)
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+
     @contextmanager
     def locked(self):
-        import fcntl
-
         lock = self.path(".lock")
         lock.parent.mkdir(parents=True, exist_ok=True)
-        with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
+        no_links(lock)
+        with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | NOFOLLOW | BINARY, 0o600), "r+b") as stream:
+            _lock(stream)
             for folder in ("drafts", "proposals", "changes", "stops"):
                 self.path(folder).mkdir(exist_ok=True)
             yield
