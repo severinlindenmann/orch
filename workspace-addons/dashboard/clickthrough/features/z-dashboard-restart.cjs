@@ -2,7 +2,7 @@
 // click and starts `orch dashboard restart` in the background; the page says it is restarting and the button waits.
 // This walk's server is a test server (clickthrough/server.py), not the workspace's background dashboard, so it
 // stays up: the restart starts the workspace's own dashboard next to it, which the walk's clean-up (orch stop) ends.
-// A second press while it restarts is refused in plain words. The page is reloaded at the end so its wait ends.
+// The page is reloaded at the end so its wait ends (a second press while it restarts: tests/test_auto_update.py).
 module.exports = {
   name: 'Settings About: Restart dashboard',
   covers: ['dashboard.restart'],
@@ -16,9 +16,6 @@ module.exports = {
     const busy = page.locator('[data-key="dashboard-restarting"]');
     await busy.waitFor({ timeout: 10000 });
     must(await restart.isDisabled(), 'the button can be pressed again while the dashboard restarts');
-    const second = await act('dashboard.restart', () => page.evaluate(() => fetch('/api/act', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'dashboard.restart', args: {} }) })), { refused: true });
-    must(second.status === 409, 'a second restart was not refused: ' + JSON.stringify(second));
     await reload();
   },
 };

@@ -381,6 +381,7 @@ def end_stale(root: Path, hint: int | None = None) -> list[int]:
     root = root.resolve()
     ended: list[int] = []
     for port in _stale_ports(root, hint):
+        here = len(ended)
         for pid in stale_holder(root, port) or []:
             born = runfiles.proc_start(pid)
             if born and stop_tree(
@@ -392,6 +393,6 @@ def end_stale(root: Path, hint: int | None = None) -> list[int]:
                 ),
             ):
                 ended.append(pid)
-        if ended:
+        if len(ended) > here:
             wait_port_free(port)
     return ended

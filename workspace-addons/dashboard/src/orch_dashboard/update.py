@@ -62,14 +62,22 @@ def start_restart(root: Path, orch_bin, env, session=None, start=None, now=None)
 
     mark = runfiles.run_dir(root, "dashboard") / "restart.json"
     now = time.time() if now is None else now
-    last = (runfiles.read_json(mark) or {}).get("at")
-    if isinstance(last, (int, float)) and 0 <= now - last < RESTART_HOLD:
+    held = runfiles.read_json(mark) or {}
+    last, pid = held.get("at"), held.get("pid")
+    if (
+        isinstance(last, (int, float))
+        and 0 <= now - last < RESTART_HOLD
+        and not (runfiles.valid_pid(pid) and not runfiles.alive(pid))  # its run ended: a retry may go
+    ):
         return 409, "The dashboard is already restarting."
+    # the mark before the start: the restart can stop this server before the line after the start runs
+    runfiles.write_json(mark, {"at": now})
     if session is not None:
         pagelaunch.write_resume_cookie(root, session.server, session.cookie, session.secret)
     try:
         pid = (start or start_detached)(["dashboard", "restart"], orch_bin=orch_bin, cwd=root, env=env)
     except OSError:
+        runfiles.remove(mark)
         return 503, "The dashboard could not be restarted. Please try again."
     runfiles.write_json(mark, {"at": now, "pid": pid})
     return 202, "Restarting. This page opens again by itself."

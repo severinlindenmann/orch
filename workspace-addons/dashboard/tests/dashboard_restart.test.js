@@ -14,7 +14,7 @@ function node(tag, attrs = {}, children = []) {
 const text = n => n == null ? '' : typeof n === 'string' ? n : (n.children || []).map(text).join(' ').replace(/\s+/g, ' ').trim();
 const find = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => find(x, f))];
 
-function context({answer = 202, boots = [], snapshot = false} = {}) {
+function context({answer = 202, boots = [], snapshot = false, notOk = false} = {}) {
   const posts = [], reloads = [];
   let quiet = 0;
   const c = vm.createContext({
@@ -28,7 +28,7 @@ function context({answer = 202, boots = [], snapshot = false} = {}) {
       if (url === '/api/act') { posts.push(JSON.parse(opt.body)); return {status:answer, text:async () => 'The dashboard is already restarting.'}; }
       const b = boots.length ? boots.shift() : 'old';
       if (b === null) throw new Error('refused');
-      return {ok:true, headers:{get:() => b}};
+      return {ok:!notOk, status:notOk ? 401 : 200, headers:{get:() => b}};
     },
   });
   vm.runInContext(block, c);
@@ -79,8 +79,20 @@ test('no new run within the wait: did not start again, with Try again', async ()
 });
 
 test('a refused click says why and does not wait', async () => {
-  const {c, reloads} = context({answer:409});
+  const {c, reloads} = context({answer:503, boots:['new']});
   await press(c);
   assert.equal(reloads.length, 0);
-  assert.match(text(c.dashRestartCard()), /The dashboard is already restarting\./);
+  assert.match(text(c.dashRestartCard()), /The dashboard is already restarting\./);  // the server's own words
+});
+
+test('already restarting (another tab): waits for the new run too', async () => {
+  const {c, reloads} = context({answer:409, boots:['old', 'new']});
+  await press(c);
+  assert.equal(reloads.length, 1);
+});
+
+test('a new run that asks for the sign-in first still counts as back', async () => {
+  const {c, reloads} = context({boots:['new'], notOk:true});
+  await press(c);
+  assert.equal(reloads.length, 1);
 });

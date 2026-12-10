@@ -1323,8 +1323,9 @@ async function dashBack(boot) {
     if (i) await wait(DASH_WAIT.pause);
     try {
       const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
-      const now = res.ok ? res.headers?.get?.('X-Orch-Boot') : null;
-      if (now && now !== boot) return true;  // a new run answers; the old one answering means it did not stop yet
+      const now = res.headers?.get?.('X-Orch-Boot');  // any answer: a new run may ask for the sign-in first
+      if (boot && now && now !== boot) return true;  // a new run answers; the old one answering means it did not stop yet
+      if (!boot && i >= 3) return true;  // the page never knew its run: open again once the server answers
     } catch (_) { /* still restarting */ }
   }
   return false;
@@ -1337,12 +1338,12 @@ async function dashRestart() {
   try {
     let res = null;
     try { res = await fetch('/api/act', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({op:'dashboard.restart', args:{}})}); } catch (_) { /* the server may already be stopping */ }
-    if (res && res.status !== 202) {
+    if (res && res.status !== 202 && res.status !== 409) {  // 409: it already restarts (another tab): wait for it too
       dashUi.phase = 'failed';
       dashUi.reason = window.DashHelpers.answerText(res.status, await res.text(), 'It did not start.').slice(0, 200);
       render(); return;
     }
-    if (boot && await dashBack(boot)) { location.reload(); return; }
+    if (await dashBack(boot)) { location.reload(); return; }
     dashUi.phase = 'failed'; render();
   } finally { loud(); }
 }

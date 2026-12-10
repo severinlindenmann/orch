@@ -3,6 +3,8 @@ an update from starting, and the background look that hands them to orch."""
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from orch import addons  # noqa: F401 - imported first, so the isolation fixture fakes its real home
 
@@ -167,7 +169,7 @@ def test_restart_dashboard_runs_orch_dashboard_restart_once(ws):
     """ORCH-3781: Restart dashboard in Settings starts `orch dashboard restart` detached; a second click while it
     restarts is refused, a click after RESTART_HOLD starts it again."""
     started = []
-    start = lambda argv, **k: started.append(argv) or 4242
+    start = lambda argv, **k: started.append(argv) or os.getpid()  # a run that still goes
     code, text = update.start_restart(ws, "orch", {}, start=start, now=1000.0)
     assert code == 202 and started == [["dashboard", "restart"]] and "opens again" in text
     code, text = update.start_restart(ws, "orch", {}, start=start, now=1010.0)
@@ -183,4 +185,17 @@ def test_restart_dashboard_that_could_not_start_can_be_tried_again(ws):
     code, _ = update.start_restart(ws, "orch", {}, start=broken, now=1000.0)
     assert code == 503
     code, _ = update.start_restart(ws, "orch", {}, start=lambda argv, **k: 1, now=1001.0)
+    assert code == 202
+
+
+def test_restart_dashboard_whose_run_ended_can_be_tried_again_at_once(ws):
+    """The restart failed (its runner ended) and the page says Try again: the click goes through at once."""
+    import subprocess
+    import sys
+
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    code, _ = update.start_restart(ws, "orch", {}, start=lambda argv, **k: done.pid, now=1000.0)
+    assert code == 202
+    code, _ = update.start_restart(ws, "orch", {}, start=lambda argv, **k: 1, now=1005.0)
     assert code == 202
