@@ -474,6 +474,70 @@ async fn apps_sweep_removes_expired() {
     assert!(!t.dir.path().join("apps/site").exists());
 }
 
+/// ORCH-3786: the sweep reads an app again under the lock; an app its owner extended while the sweep
+/// waited stays, an app whose deploy runs is left for the next sweep.
+#[tokio::test]
+async fn apps_sweep_keeps_an_app_extended_while_it_waited() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    for n in ["olda", "oldb", "oldc"] {
+        let toml = format!("name = \"{n}\"\nstack = \"static\"\n");
+        let r = deploy(&t, &ws, n, &[("app.toml", &toml), ("index.html", "x")], "").await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE apps SET expires_at='2000-01-01T00:00:00Z'", [])
+        .unwrap();
+    // the sweep goes through the apps in this order: the first is swept, the last is extended while it waits
+    let order: Vec<String> = orch_publish::db::all_apps(&t.st.db.lock().unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|a| a.name)
+        .filter(|n| n != "oldc")
+        .collect();
+    let (swept, extended) = (order[0].clone(), order[1].clone());
+    // a deploy of oldc holds its name
+    let nl = orch_publish::apps::name_lock(&t.st, "oldc");
+    let deploying = nl.lock().await;
+    let held = t.st.app_lock.lock().await;
+    let st = t.st.clone();
+    let sweep = tokio::spawn(async move { orch_publish::sweep::sweep(&st).await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // the owner extends one while the sweep waits for the lock (queued before the sweep's turn for it)
+    let (router, auth, id) = (t.public.clone(), format!("Bearer {}", ws.1), ws.0.clone());
+    let uri = format!("/v1/apps/{extended}?days=30");
+    let patch = tokio::spawn(async move {
+        call(
+            &router,
+            "PATCH",
+            &uri,
+            &[("x-orch-workspace", &id), ("authorization", &auth)],
+            vec![],
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(held);
+    let r = patch.await.unwrap();
+    assert_eq!(r.status, 200, "{}", r.text());
+    sweep.await.unwrap();
+    drop(deploying);
+    let c = t.st.db.lock().unwrap();
+    assert!(orch_publish::db::get_app(&c, &swept).unwrap().is_none());
+    assert!(
+        orch_publish::db::get_app(&c, &extended).unwrap().is_some(),
+        "extended app was swept"
+    );
+    assert!(
+        orch_publish::db::get_app(&c, "oldc").unwrap().is_some(),
+        "app under deploy was swept"
+    );
+    drop(c);
+    assert!(t.dir.path().join(format!("apps/{extended}")).exists());
+}
+
 const ECHO_APP: &str = r#"import os, json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
