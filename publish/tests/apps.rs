@@ -1325,3 +1325,37 @@ async fn apps_one_deploy_per_workspace_at_a_time() {
     let r = deploy(&t, &a, "site", &files, "?days=7").await;
     assert_eq!(r.status, 200, "{}", r.text());
 }
+
+/// ORCH-3829 (8): restart and stop need the apps right, as deploy, settings and variables do.
+#[tokio::test]
+async fn apps_restart_and_stop_need_the_apps_right() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let r = deploy(
+        &t,
+        &ws,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "x")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE workspaces SET rights=REPLACE(rights,'\"apps\":true','\"apps\":false')",
+            [],
+        )
+        .unwrap();
+    for what in ["restart", "stop"] {
+        let r = t
+            .api(&ws, "POST", &format!("/v1/apps/site/{what}"), vec![])
+            .await;
+        assert_eq!(r.status, 403, "{what}: {}", r.text());
+    }
+    let row = orch_publish::db::get_app(&t.st.db.lock().unwrap(), "site")
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.status, "running");
+}

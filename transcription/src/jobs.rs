@@ -118,6 +118,15 @@ fn new_id() -> String {
     )
 }
 
+/// Older than a job's whole life (`KEEP_SECS`) at `at`, by the file's change time.
+fn old_file(p: &Path, at: i64) -> bool {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|d| (d.as_secs() as i64) + KEEP_SECS <= at)
+}
+
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data)?;
@@ -343,6 +352,13 @@ impl Jobs {
                 let id = name.split('.').next().unwrap_or("");
                 if !valid_id(id) || !self.path(id, "json").exists() {
                     let _ = std::fs::remove_file(e.path());
+                } else if name.ends_with(".json")
+                    && self.load(id).is_none()
+                    && old_file(&e.path(), at)
+                {
+                    // a status file that does not parse: no job owns it, so its recording would stay for ever
+                    self.remove_files(id);
+                    n += 1;
                 }
             }
         }
@@ -523,7 +539,10 @@ async fn run_one(app: &Arc<App>, m: &Meta, key: [u8; 32]) -> Result<(Vec<u8>, f6
         })
         .await
         .map_err(|_| "transcription_failed")?
-        .map_err(|_| "transcription_failed")?;
+        .map_err(|e| {
+            tracing::error!("job {}: speech engine failed: {e}", m.id);
+            "transcription_failed"
+        })?;
         let Some(t) = t else { continue };
         // the first piece's language holds for the rest (one recording, one language)
         if language.is_none() {

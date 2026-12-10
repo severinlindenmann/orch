@@ -37,6 +37,9 @@ struct Meeting: Equatable {
     var summary: MeetingSummary? = nil  // the summary and to-dos on its ticket (feature 5)
     var summaryWanted = false  // the summary was asked for when it was delivered and has not come yet
     var summaryTries = 0
+    /// Why the transcript waits or failed (transcript.json "problem"), read here on the background queue so the
+    /// Recordings window never parses transcripts on the main thread (ORCH-3829).
+    var transcriptProblem: String? = nil
 }
 
 /// Feature 5: the notes the workspace's agent wrote on the ticket (orch workspace companion summary).
@@ -198,7 +201,8 @@ final class Meetings {
                                    sentTo: sent?["to"] as? String, name: named.title, people: named.people,
                                    byRule: choice?.byRule ?? false, summary: readSummary(dir),
                                    summaryWanted: done?["summary"] as? Bool ?? false,
-                                   summaryTries: readObject(dir.appendingPathComponent("summary-problem.json"), max: 4096)?["tries"] as? Int ?? 0))
+                                   summaryTries: readObject(dir.appendingPathComponent("summary-problem.json"), max: 4096)?["tries"] as? Int ?? 0,
+                                   transcriptProblem: t["problem"] as? String))
             }
             out.sort { $0.started > $1.started }
             DispatchQueue.main.async {
@@ -438,8 +442,11 @@ final class TranscriptWindow: NSObject {
         p.message = "A folder that syncs (iCloud Drive, Dropbox) sends the copy off this Mac."
         p.beginSheetModal(for: w) { r in
             guard r == .OK, let u = p.url else { return }
-            try? FileManager.default.removeItem(at: u)
-            try? FileManager.default.copyItem(at: m.dir.appendingPathComponent("transcript.md"), to: u)
+            if !copyReplacing(m.dir.appendingPathComponent("transcript.md"), to: u) {
+                let a = NSAlert()
+                a.messageText = "Could not save the copy. Choose another folder."
+                a.beginSheetModal(for: w)
+            }
         }
     }
 
@@ -457,6 +464,13 @@ final class TranscriptWindow: NSObject {
             self?.onDelete?(m)
         }
     }
+}
+
+/// Save a copy: written in one step, so a copy that fails (disk full, transcript gone) never removes the file the
+/// person chose to replace. False when nothing was written.
+func copyReplacing(_ from: URL, to: URL) -> Bool {
+    guard let d = try? Data(contentsOf: from) else { return false }
+    return (try? d.write(to: to, options: .atomic)) != nil
 }
 
 func meetingsSelftest() -> Int {
@@ -480,9 +494,30 @@ func meetingsSelftest() -> Int {
     }
     if transcriptMarkdown(["state": "waiting", "lines": []]) != nil { failed += 1; print("FAIL only a done transcript") }
     if clockOf(3725) != "1:02:05" { failed += 1; print("FAIL clock") }
-    // Delete recording: its piece keys go, its service jobs are handed to the transcriber to delete (ORCH-3803)
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("copy-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    let target = tmp.appendingPathComponent("mine.md"), src = tmp.appendingPathComponent("transcript.md")
+    try? Data("kept".utf8).write(to: target)
+    if copyReplacing(tmp.appendingPathComponent("gone.md"), to: target) || (try? String(contentsOf: target, encoding: .utf8)) != "kept" {
+        failed += 1; print("FAIL a failed Save a copy removed the chosen file")
+    }
+    try? Data("new".utf8).write(to: src)
+    if !copyReplacing(src, to: target) || (try? String(contentsOf: target, encoding: .utf8)) != "new" {
+        failed += 1; print("FAIL Save a copy replaces the chosen file")
+    }
+    try? FileManager.default.removeItem(at: tmp)
+    // the transcript's problem comes with the list (read off the main thread), for the Recordings window
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("meet-\(UUID().uuidString)")
+    let rec = home.appendingPathComponent("recordings/r1")
+    try? FileManager.default.createDirectory(at: rec, withIntermediateDirectories: true)
+    _ = writePrivate(rec, "info.json", try! JSONSerialization.data(withJSONObject: ["id": "r1", "state": "done", "seconds": 0,
+                                                                                    "started": iso.string(from: Date())]))
+    _ = writePrivate(rec, "transcript.json", try! JSONSerialization.data(withJSONObject: ["state": "waiting", "problem": "P"]))
     let ms = Meetings(home: home)
+    ms.refresh()
+    for _ in 0..<50 where ms.list.isEmpty { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    if ms.list.first?.transcriptProblem != "P" { failed += 1; print("FAIL the transcript's problem comes with the list") }
+    // Delete recording: its piece keys go, its service jobs are handed to the transcriber to delete (ORCH-3803)
     let rid = UUID().uuidString
     let rdir = home.appendingPathComponent("recordings/\(rid)")
     try? FileManager.default.createDirectory(at: rdir, withIntermediateDirectories: true)

@@ -608,3 +608,22 @@ async fn a_job_whose_status_cannot_be_saved_does_not_stay_running() {
     assert_eq!(meta.status, orch_transcription::jobs::Status::Failed);
     assert!(!jobs_dir.join(format!("{id}.in")).exists());
 }
+
+/// ORCH-3829 (6): a status file that does not parse is swept with its recording once it is older than a job's life.
+#[tokio::test]
+async fn an_unreadable_job_file_and_its_recording_are_swept() {
+    let h = harness(Arc::new(FakeEngine::default()));
+    let jobs = h.dir.path().join("jobs");
+    std::fs::write(jobs.join("j_aaaaaaaaaaaaaaaa.json"), b"{not json").unwrap();
+    std::fs::write(jobs.join("j_aaaaaaaaaaaaaaaa.in"), b"OPF1...").unwrap();
+    let now = orch_transcription::tokens::now();
+    // a new one stays (it could be a file being fixed by hand)
+    h.app.jobs.sweep(None, now);
+    assert!(jobs.join("j_aaaaaaaaaaaaaaaa.in").exists());
+    // after a job's whole life it goes
+    h.app
+        .jobs
+        .sweep(None, now + orch_transcription::jobs::KEEP_SECS + 60);
+    assert!(!jobs.join("j_aaaaaaaaaaaaaaaa.json").exists());
+    assert!(!jobs.join("j_aaaaaaaaaaaaaaaa.in").exists());
+}
