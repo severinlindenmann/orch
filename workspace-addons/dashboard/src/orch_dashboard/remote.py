@@ -43,7 +43,7 @@ def _address(v: object) -> str:
 
 
 def _port(v: object) -> int:
-    if isinstance(v, bool) or not str(v).isdigit() or not 1024 <= int(v) <= 65535:
+    if isinstance(v, bool) or not (str(v).isascii() and str(v).isdigit()) or not 1024 <= int(v) <= 65535:
         raise Invalid(f"'{v}' is not a port between 1024 and 65535.")
     return int(v)
 

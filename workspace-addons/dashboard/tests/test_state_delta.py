@@ -294,3 +294,13 @@ def test_an_unknown_revision_still_gets_the_whole_state(busy_server):
     _, body, _, _ = _get(port, "/api/state?have=deadbeef0000")
     d = json.loads(body)
     assert "delta" not in d and len(d["tickets"]) == 3
+
+
+def test_orch_3702_a_changed_update_card_rides_in_the_delta():
+    """_served swaps the card after a self-check without a new build: the fingerprint is the stored revision's, so
+    the card must always be sent (as auto_update_note and paused are)."""
+    held = {"rev": "r1", "now": "x", "tickets": [], "update_check": {"at": 1, "text": "A"}}
+    fp = state_delta.fingerprint(held)
+    served = {**held, "rev": "r1-c2", "update_check": {"at": 2, "text": "B"}}
+    out = state_delta.delta(fp, fp, served, "r1")
+    assert out["set"]["update_check"] == {"at": 2, "text": "B"}
