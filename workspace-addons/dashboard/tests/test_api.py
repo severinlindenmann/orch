@@ -995,6 +995,28 @@ def test_links_say_so_when_the_sharing_server_cannot_be_reached(monkeypatch, tmp
     assert data.load_links(tmp_path, "orch") == {"links": [], "apps": []}
 
 
+def test_links_keep_the_last_list_when_one_read_gets_no_answer(monkeypatch, tmp_path):
+    """ORCH-3641: a read cut off on a busy computer shows the list read before (marked unreachable), never an
+    empty Publish page; once publish is turned off the kept list is gone."""
+    from orch_dashboard import data
+
+    connected = [True]
+    monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: connected[0])
+    file = {"id": "f_abc123", "name": "lunch-menu.txt", "size": 3, "expires_at": None, "pinned": True}
+    seen = []
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: seen.append(k.get("timeout")) or {"files": [file]})
+    first = data.load_links(tmp_path, "orch")
+    assert [f["name"] for f in first["links"]] == ["lunch-menu.txt"] and "unreachable" not in first
+    assert seen == [data.LINKS_TIMEOUT]
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: None)  # cut off: no answer in time
+    again = data.load_links(tmp_path, "orch")
+    assert again == {**first, "unreachable": True}
+    connected[0] = False
+    assert data.load_links(tmp_path, "orch") == {"links": [], "apps": []}
+    connected[0] = True
+    assert data.load_links(tmp_path, "orch") == {"links": [], "apps": [], "unreachable": True}
+
+
 TOKEN = "viewtokenviewtoken12"
 
 
