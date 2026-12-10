@@ -607,6 +607,8 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
 
 /// Workspace uploads held in memory at the same time (each up to 100 MB).
 pub const UPLOADS_AT_ONCE: usize = 4;
+/// A whole workspace upload at most this long (100 MB at about 110 KB/s).
+const UPLOAD_TOTAL: std::time::Duration = std::time::Duration::from_secs(900);
 static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
 
 async fn post_blob(
@@ -629,12 +631,31 @@ async fn post_blob(
         }
     }
     // ORCH-3729: at most UPLOADS_AT_ONCE uploads are held in memory at a time; the others wait their turn.
-    let _turn = UPLOADS.acquire().await.map_err(internal)?;
+    // A slot is waited for only so long, and a slow or stalled upload gives its slot back (idle and total limits).
+    let _turn = tokio::time::timeout(app.upload_wait(), UPLOADS.acquire())
+        .await
+        .map_err(|_| ApiError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code: "busy",
+            message: "The relay is busy. Try again in a moment.".into(),
+        })?
+        .map_err(internal)?;
+    let started = std::time::Instant::now();
+    let timeout = || ApiError {
+        status: StatusCode::REQUEST_TIMEOUT,
+        code: "request_timeout",
+        message: "The upload took too long. Try again.".into(),
+    };
     // Stream the body; the cap is enforced while streaming. The buffer is sealed in place.
     let mut buf: Vec<u8> = Vec::new();
     let mut hasher = Sha256::new();
     let mut stream = body.into_data_stream();
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let left = UPLOAD_TOTAL.saturating_sub(started.elapsed());
+        let next = tokio::time::timeout(left.min(app.upload_idle()), stream.next())
+            .await
+            .map_err(|_| timeout())?;
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|_| invalid("Upload was interrupted."))?;
         if buf.len() + chunk.len() > MAX_BLOB {
             return Err(too_large("Files can be at most 100 MB."));
