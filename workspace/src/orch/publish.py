@@ -499,6 +499,11 @@ def scan_files(
         # (ORCH-3206, ORCH-3452); a picture's proven data runs skip only the label rules (passes).
         try:
             found, packed = secretscan.scan_file(data, root, name=name, test=secretscan.is_test(name))
+        except OverflowError:  # retrying never helps: say which file and what to do
+            raise Refused(
+                f"Nothing was shared: {name!r} is too big to check inside for secrets (over "
+                f"{secretscan._UNPACK_LIMIT // (1024 * 1024)} MB unpacked). Split it or leave it out."
+            ) from None
         except Exception:  # noqa: BLE001 - a scan that cannot run (or a container over the budget) never passes
             raise Refused(
                 f"orch could not check the {what} for secrets, so nothing was shared. Try again."
