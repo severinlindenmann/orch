@@ -2,7 +2,6 @@ import SwiftUI
 
 struct GroupRoomView: View {
     let key: GroupKey
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var members = false
@@ -152,9 +151,9 @@ struct GroupRoomView: View {
         }
     }
 
+    /// A jump, not an animated scroll: an animated scroll into lazy rows can re-aim without end (ORCH-3434, ConversationView.scroll).
     private func jump(_ proxy: ScrollViewProxy) {
-        if reduceMotion { proxy.scrollTo("group-bottom", anchor: .bottom) }
-        else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("group-bottom", anchor: .bottom) } }
+        proxy.scrollTo("group-bottom", anchor: .bottom)
     }
 
     private func header(_ group: PhoneGroup) -> some View {

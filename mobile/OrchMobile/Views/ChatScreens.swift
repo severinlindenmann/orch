@@ -170,7 +170,6 @@ struct ConversationView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var viewing: ArtifactItem?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reply: ReplyPreview?
     @State private var tasksShown = false
     @State private var foundShown = false
@@ -779,9 +778,12 @@ struct ConversationView: View {
         // Done: a later return to this chat must not jump back to the question.
         DispatchQueue.main.async { if model.focusedQuestion == focus { model.focusedQuestion = nil; scrolledQuestion = nil } }
     }
+    /// A jump, never an animated scroll (ORCH-3434). The rows are lazy and their heights are estimates until they are
+    /// laid out: an animated scroll to a row far away re-aims at every frame as rows appear and get their real height,
+    /// and could keep doing that without end. The app then stood still at full CPU with an animation that never ended
+    /// (the Add the workspace refused, a sent photo: a new own message arrived while the chat was not at its end).
     private func scroll(_ proxy: ScrollViewProxy, to id: String, anchor: UnitPoint) {
-        if reduceMotion { proxy.scrollTo(id, anchor: anchor) }
-        else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: anchor) } }
+        proxy.scrollTo(id, anchor: anchor)
     }
     private func rowDay(_ row: Row) -> String {
         guard isGeneral else { return dayKey(row.at) }
