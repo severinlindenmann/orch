@@ -169,6 +169,7 @@ impl App {
         crate::store::init(&conn).map_err(|e| e.to_string())?;
         // ORCH-3383: the relay's own keys, made once; lost keys are reported, never silently replaced
         crate::relaycard::ensure(&mut conn, &key, &cfg.public_url).map_err(|e| e.to_string())?;
+        crate::partners::init(&conn).map_err(|e| e.to_string())?;
         if let Ok(Some(crate::relaycard::KeyState::Lost)) = crate::relaycard::load(&conn, &key) {
             tracing::warn!("this relay's keys are lost: no relay card is served; run `orch-relay admin keys new --confirm-lost`");
         }
