@@ -41,8 +41,8 @@ BUILD_SHARE = 0.25
 BUILD_BURST = 10.0
 # ORCH-3671: an open page nobody clicked on for IDLE_AFTER seconds (a tab left open overnight, a phone on the
 # table) gets IDLE_SHARE instead: on a workspace where helpers change files all the time the builds otherwise took
-# a quarter of a processor for hours. A single changed ticket still reaches the page at once (the quick copy in
-# _changed), and the next click is back at BUILD_SHARE with the budget full.
+# a quarter of a processor for hours. A changed ticket then waits for that build too (no quick copy in _changed),
+# and the next click is back at BUILD_SHARE with the budget full.
 IDLE_AFTER = 300.0
 IDLE_SHARE = 0.05
 # The first request after a rest (ORCH-3504): nobody asked for ATTENTION seconds (or never, the copy is the warm
@@ -164,7 +164,10 @@ class StateCache:
             # advancing gen and discarding the build that refreshes the rest of the page.
             state, gen = self.state if self.sig is not None else None, self.gen
         try:
-            if tid and state and any(t["id"] == tid for t in state["tickets"]):
+            # ORCH-3671: nobody acts on a page: the change waits for the next background build, which keeps to the
+            # idle budget. Each quick copy reads the whole Review list again, and helpers that write a ticket every
+            # few seconds kept that going for hours outside any budget.
+            if tid and state and not self.idle() and any(t["id"] == tid for t in state["tickets"]):
                 patched = patch_ticket(self.root, self.orch_bin, state, tid)
                 if patched is not None:
                     self._store(patched, None, gen=gen)

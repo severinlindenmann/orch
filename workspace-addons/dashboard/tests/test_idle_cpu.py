@@ -436,3 +436,29 @@ def test_the_watcher_looks_less_often_while_nobody_acts_even_when_files_change(t
     finally:
         rev.leave()
         rev.close()
+
+
+def test_a_changed_ticket_waits_for_the_budgeted_build_while_nobody_acts(tmp_path, monkeypatch):
+    """ORCH-3671: the quick copy for one changed ticket reads the whole Review list again. Helpers that write a
+    ticket every few seconds kept it running outside any budget; while nobody acts on a page the change waits for
+    the next background build instead. Somebody at the page gets the quick copy as before."""
+    patched = []
+    monkeypatch.setattr(state_cache, "patch_ticket", lambda *a: patched.append(a[-1]))
+    monkeypatch.setattr(
+        state_cache, "load_state", lambda *a, **kw: {"tickets": [{"id": "t_aaaaaa"}], "rev": "r"}
+    )
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.get()
+    cache.sig = "s1"  # a full build's copy (with a watcher it carries the files' look)
+    kicks = []
+    monkeypatch.setattr(cache, "kick", lambda *a, **kw: kicks.append(1))
+    try:
+        monkeypatch.setattr(state_cache, "IDLE_AFTER", 0.0)
+        cache._changed("t_aaaaaa")
+        assert patched == [] and kicks == [1], "no quick copy, the budgeted build takes the change"
+        monkeypatch.setattr(state_cache, "IDLE_AFTER", 60.0)
+        cache.active()
+        cache._changed("t_aaaaaa")
+        assert patched == ["t_aaaaaa"] and kicks == [1, 1]
+    finally:
+        cache.close()
