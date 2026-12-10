@@ -840,7 +840,7 @@
       .map(i => ({...i, kind:needKind(i), stops:arr(i.stops).filter(t => t && t.id)}));
   }
   /* ORCH-3732: the one sentence for a helper tool that is not signed in, the same on Home, Chat, ticket, New ticket,
-     Live and Usage ("Codex is not signed in yet. Helpers start no new work until you sign in."), always next to the one
+     Live and Usage ("<tool> is not signed in yet. Helpers start no new work until you sign in."), always next to the one
      Sign in action (pages/renew.js signInAction). It never names a terminal or a command. */
   const SIGN_IN_WHY = 'Helpers start no new work until you sign in.';
   // The helper tool's own failed login (the chosen one, or the named helper's), else null.
