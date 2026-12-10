@@ -272,6 +272,18 @@ def _card_run(a):
     return ["review", "run", _tid(a.get("ticket")), key], flags, []
 
 
+def _card_term(a):
+    """Run in terminal on a card with a command orch did not check (ORCH-3600, draft A): `orch review run <ticket>
+    <q> --digest D --terminal --via dashboard`. The core opens the card's window in the plain terminal, the command
+    waiting for the person's Enter there. A person-grant op, the owner's own sign-in only (as Run once)."""
+    _only(a, ("ticket", "key", "digest"))
+    key = a.get("key")
+    if not (isinstance(key, str) and REVIEW_KEY.fullmatch(key)) or key == "review":
+        raise BadRequest("That is not a card.")
+    return ["review", "run", _tid(a.get("ticket")), key], ["--digest", _question_digest(a), "--via", "dashboard",
+                                                           "--terminal"], []  # fmt: skip
+
+
 def _review_answer(a):
     """`orch review answer <ticket> <key> --verdict v [--picked ID] [--note JSON] --digest D --via dashboard`.
     The core re-checks the digest and the size of the note; this only keeps the argv plain."""
@@ -1832,6 +1844,7 @@ OPS = {
     "question.discard": _discard,
     "review.answer": _review_answer,
     "card.run": _card_run,
+    "card.term": _card_term,
     "ticket.new": _ticket_new,
     "ticket.paste": _ticket_paste,
     "ticket.attach": _ticket_attach,
@@ -1943,7 +1956,9 @@ TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on
 # plain terminal: only the sign-in link's session (orch login) runs these ops, never a token-login browser or an
 # add-on page's pass (security review ORCH-3279).
 # ORCH-3274: Run once and the list of commands allowed without asking are the same kind of power
-LOCAL_RUN_OPS = frozenset({"run.local", "run.local.stop", "card.once", "run.allow", "run.allow.remove"})
+LOCAL_RUN_OPS = frozenset(
+    {"run.local", "run.local.stop", "card.once", "card.term", "run.allow", "run.allow.remove"}
+)
 LOCAL_RUN_OWNER_ONLY = (
     'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
 )
@@ -2444,7 +2459,7 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     except ValueError:
         pass
     if (
-        op == "card.run"
+        op in ("card.run", "card.term")
         and r.returncode in (0, 1)
         and isinstance(out, dict)
         and isinstance(out.get("ok"), bool)
@@ -2649,6 +2664,7 @@ PERSON_GRANT_OPS = frozenset(
         "logins.code",
         "logins.replace",
         "card.run",
+        "card.term",  # ORCH-3600: Run in terminal on a card (the person's click only)
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too

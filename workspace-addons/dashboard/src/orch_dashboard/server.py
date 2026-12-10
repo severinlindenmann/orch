@@ -2489,7 +2489,11 @@ def act_reply(body: dict, extra) -> dict:
                 "addon": str((body.get("args") or {}).get("addon"))[:32],
                 "answer": extra,
             }
-    if body.get("op") == "card.run" and isinstance(extra, dict) and isinstance(extra.get("ok"), bool):
+    if (
+        body.get("op") in ("card.run", "card.term")
+        and isinstance(extra, dict)
+        and isinstance(extra.get("ok"), bool)
+    ):
         # Run it now (ORCH-848): what the command printed, for the card to show (plain text, capped)
         reply["run_result"] = {
             "ok": extra["ok"],
