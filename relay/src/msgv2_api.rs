@@ -110,14 +110,20 @@ pub async fn phone_send(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some((d, f)) = old {
-            if d == digest && f == pid {
-                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
+        // ORCH-3731: an id another sender used is said only after this message passed its own checks below, so a
+        // phone cannot probe which message ids exist
+        let taken = match old {
+            Some((d, f)) if f == pid => {
+                if d == digest {
+                    return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
+                }
+                return Err(conflict(
+                    "This message id was already used for another message.",
+                ));
             }
-            return Err(conflict(
-                "This message id was already used for another message.",
-            ));
-        }
+            Some(_) => true,
+            None => false,
+        };
         // the person is named by the phone's id, never by the name the phone picked at pairing: a receiver lists
         // which phones may decide for it (as a v1 answer with an envelope names it)
         // `verified: false`: the phone is known by its token only, no envelope (a v1 answer with one is told apart)
@@ -131,6 +137,11 @@ pub async fn phone_send(
                 )));
             }
         };
+        if taken {
+            return Err(conflict(
+                "This message id was already used for another message.",
+            ));
+        }
         let tx = c.unchecked_transaction()?;
         store::insert_message(&tx, &app.key, &msgv2::storage_row(&m), &digest)?;
         crate::feed::after_old_store(&tx, &app.key, &m)?;

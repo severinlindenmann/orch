@@ -413,6 +413,7 @@ pub fn spawn(app: AppState) {
     tokio::spawn(async move {
         loop {
             sweep(&app, now()).await;
+            crate::partners::retry_notes(&app).await; // ORCH-3728
             tokio::time::sleep(std::time::Duration::from_secs(SWEEP_SECS)).await;
         }
     });

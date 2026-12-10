@@ -21,6 +21,8 @@ struct Relay {
     admin: String,
     app: AppState,
     _dir: Option<tempfile::TempDir>,
+    /// the public server's task, so a test can take this relay off the network and bring it back
+    public: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 async fn bind() -> tokio::net::TcpListener {
@@ -54,21 +56,26 @@ async fn relay_in(dir: &std::path::Path, keep: Option<tempfile::TempDir>) -> Rel
         app.relay_card.lock().unwrap().is_some(),
         "test relay serves a card"
     );
-    tokio::spawn(
-        axum::serve(
-            pl,
-            orch_relay::api::router(app.clone())
-                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .into_future(),
-    );
+    let public = serve_public(pl, app.clone());
     tokio::spawn(axum::serve(al, orch_relay::admin::router(app.clone())).into_future());
     Relay {
         base,
         admin,
         app,
         _dir: keep,
+        public: std::sync::Mutex::new(Some(public)),
     }
+}
+
+fn serve_public(pl: tokio::net::TcpListener, app: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let _ = axum::serve(
+            pl,
+            orch_relay::api::router(app)
+                .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await;
+    })
 }
 
 async fn relay() -> Relay {
@@ -158,6 +165,21 @@ impl Relay {
             .unwrap()
             .query_row("SELECT v FROM meta WHERE k='relay_id'", [], |r| r.get(0))
             .unwrap()
+    }
+
+    /// Off the network: its public address refuses connections.
+    async fn down(&self) {
+        if let Some(h) = self.public.lock().unwrap().take() {
+            h.abort();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    /// Back on the same address.
+    async fn up(&self) {
+        let addr = self.base.trim_start_matches("http://").to_string();
+        let pl = tokio::net::TcpListener::bind(addr).await.unwrap();
+        *self.public.lock().unwrap() = Some(serve_public(pl, self.app.clone()));
     }
 
     fn sql(&self, q: &str) {
@@ -471,6 +493,13 @@ async fn pause_takes_effect_on_our_side_even_when_the_partner_cannot_be_told() {
         (Some("paused_us"), Some(false))
     );
     assert!(v["last_fail"].as_str().unwrap().contains("404"), "{v}");
+    assert!(
+        v["last_fail"]
+            .as_str()
+            .unwrap()
+            .contains("no longer has you as a partner"),
+        "ORCH-3728: a closed gate says what it means: {v}"
+    );
     let (_, d) = a.call("GET", &format!("/partners/{ia}"), None).await;
     assert_eq!(d["paused_us"], true);
     assert!(d["log"]
@@ -946,4 +975,66 @@ async fn pause_then_resume_in_the_same_millisecond_reaches_the_partner_in_order(
             .all(|l| l["result"] != "failed"),
         "{d}"
     );
+}
+
+/// ORCH-3728: a Remove whose note their relay missed (it was down) is sent again until it arrives, so their admin
+/// does not keep seeing a live partner.
+#[tokio::test]
+async fn a_remove_their_relay_missed_is_sent_again_when_it_is_back() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    b.down().await;
+    let v = a.act(&ia, "remove").await;
+    assert_eq!(v["told"], false, "{v}");
+    // nothing reaches them while they are down; the note stays due
+    orch_relay::partners::retry_notes(&a.app).await;
+    assert_eq!(b.only().await["state"], "active");
+    b.up().await;
+    orch_relay::partners::retry_notes(&a.app).await;
+    let pb = b.only().await;
+    assert_eq!(
+        (pb["state"].as_str(), pb["end_why"].as_str()),
+        (Some("removed"), Some("removed_by_them"))
+    );
+    // delivered once: nothing is due any more
+    let due: i64 = a
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM partners WHERE pending_note IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(due, 0);
+}
+
+/// ORCH-3728: when their relay fails while it answers our hello, it may have taken the invite; our row stays
+/// waiting instead of being deleted, so the two relays never disagree for good. A clear refusal still deletes it.
+#[tokio::test]
+async fn an_accept_whose_outcome_is_unknown_keeps_our_row_waiting() {
+    let (a, b) = (relay().await, relay().await);
+    let inv = a.invite("Pilatus").await;
+    // their relay breaks while it handles the hello (a 5xx answer)
+    a.sql("CREATE TRIGGER no_room BEFORE INSERT ON partners BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    let (s, v) = b.accept(inv["text"].as_str().unwrap()).await;
+    assert_eq!((s, v["error"].as_str()), (502, Some("no_answer")), "{v}");
+    let pb = b.only().await;
+    assert_eq!(pb["state"], "waiting", "{pb}");
+    // a clear refusal (the invite is gone) leaves nothing behind
+    let (c, d) = (relay().await, relay().await);
+    let inv = c.invite("Rigi").await;
+    let id = inv["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        c.call("DELETE", &format!("/partners/invites/{id}"), None)
+            .await
+            .0
+            / 100,
+        2
+    );
+    let (s, _) = d.accept(inv["text"].as_str().unwrap()).await;
+    assert_eq!(s, 502);
+    assert!(d.list().await.is_empty());
 }
