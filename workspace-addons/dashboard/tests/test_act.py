@@ -1149,7 +1149,8 @@ def test_people_ops_build_orch_people_commands():
 
     pid = "pr_k3f9q2m1xa"
     argv = build_argv("people.on", {"name": "Sev"})
-    assert argv[:4] == ["people", "on", "--name", "Sev"]
+    assert argv[:3] == ["people", "on", "--name=Sev"]
+    assert build_argv("people.on", {"name": "-Lea"})[:3] == ["people", "on", "--name=-Lea"]  # ORCH-3709
     argv = build_argv("people.add", {"name": "-Lea", "rights": ["decide", "write"], "revision": 3})
     assert argv[:6] == ["people", "add", "--rights", "write,decide", "--expect", "3"]
     assert argv[-2:] == ["--", "-Lea"]
@@ -1449,9 +1450,10 @@ def test_chat_move_validation():
     assert op({"id": "m_abcdefghij", "to": "chat"}) == (["chat", "move", "m_abcdefghij", "chat"], [], [])
     assert op({"id": "m_abcdefghij", "to": "new", "title": "Demo"}) == (
         ["chat", "move", "m_abcdefghij", "new"],
-        ["--title", "Demo"],
+        ["--title=Demo"],
         [],
     )
+    assert op({"id": "m_abcdefghij", "to": "new", "title": "-x"})[1] == ["--title=-x"]  # ORCH-3709
     for args in [
         {"id": "--help", "to": "chat"},
         {"id": "m_abcdefghij", "to": "--help"},
@@ -2336,10 +2338,9 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
     allow = actions.build_argv(
         "run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}
     )
-    assert (
-        allow[:4] == ["run", "allow", "t_abcdef", "j_abcdefghij"]
-        and allow[allow.index("--shown") + 1] == "sh tools/hello.sh"
-    )
+    assert allow[:4] == ["run", "allow", "t_abcdef", "j_abcdefghij"] and "--shown=sh tools/hello.sh" in allow
+    dash = {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "-rf x"}  # ORCH-3709: never read as a flag
+    assert "--shown=-rf x" in actions.build_argv("run.allow", dash)
     with pytest.raises(actions.BadRequest):  # bound to the command the person saw in the confirm
         actions.build_argv("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij"})
     with pytest.raises(actions.BadRequest):

@@ -876,7 +876,7 @@ def _expect(a) -> list[str]:
 def _people_on(a):
     """Settings > People: turn the person list on, the person at this computer as its owner (core refuses helpers)."""
     _only(a, ("name",))
-    return ["people", "on"], ["--name", _person_name(a)] if a.get("name") else [], []
+    return ["people", "on"], [f"--name={_person_name(a)}"] if a.get("name") else [], []
 
 
 def _people_add(a):
@@ -1124,7 +1124,7 @@ def _chat_move(a):
     if a.get("title") is not None:
         if where != "new":
             raise BadRequest("A title goes with a new ticket.")
-        flags = ["--title", _text(a.get("title"), "title", limit=200)]
+        flags = [f"--title={_text(a.get('title'), 'title', limit=200)}"]  # a title may start with "-"
     return ["chat", "move", mid, where], flags, []
 
 
@@ -1248,7 +1248,11 @@ def _run_allow(a):
         raise BadRequest("That is not a command of this ticket.")
     if not isinstance(shown, str) or not shown.strip() or len(shown) > 4000:
         raise BadRequest("The command you allow is missing. Open it again.")
-    return ["run", "allow", _tid(a.get("ticket")), job], ["--shown", shown], []
+    return (
+        ["run", "allow", _tid(a.get("ticket")), job],
+        [f"--shown={shown}"],
+        [],
+    )  # the command may start with "-" (ORCH-3709)
 
 
 def _run_allow_remove(a):

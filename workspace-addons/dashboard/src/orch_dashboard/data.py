@@ -88,7 +88,7 @@ def find_workspace(start: Path) -> Path | None:
 
 def _load(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))  # a file saved by Notepad starts with a BOM
     except (OSError, ValueError):
         return None
 
@@ -411,6 +411,7 @@ def _plain(text, cap: int = 120) -> str:
 
 _REVIEW_CACHE: dict = {}  # (root, ticket, project HEAD, copy tip) -> `copy review` result
 _REVIEW_CACHE_MAX = 64
+_REVIEW_LOCK = threading.Lock()  # builds, the watcher and requests share it (ORCH-3709)
 
 
 def _review_key(root: Path, tid: str):
@@ -439,13 +440,16 @@ def _copy_review(orch_bin, root: Path, tid: str):
     key = _review_key(root, tid)
     if key is None:
         return run_orch(orch_bin, args, root)
-    if key in _REVIEW_CACHE:
-        return json.loads(json.dumps(_REVIEW_CACHE[key]))
+    with _REVIEW_LOCK:
+        kept = _REVIEW_CACHE.get(key)
+    if kept is not None:
+        return json.loads(json.dumps(kept))
     out = run_orch(orch_bin, args, root)
     if isinstance(out, dict) and out.get("tip") == key[3]:  # never keep a result for another tip than its key
-        while len(_REVIEW_CACHE) >= _REVIEW_CACHE_MAX:
-            _REVIEW_CACHE.pop(next(iter(_REVIEW_CACHE)))
-        _REVIEW_CACHE[key] = json.loads(json.dumps(out))
+        with _REVIEW_LOCK:
+            while len(_REVIEW_CACHE) >= _REVIEW_CACHE_MAX:
+                _REVIEW_CACHE.pop(next(iter(_REVIEW_CACHE)), None)
+            _REVIEW_CACHE[key] = json.loads(json.dumps(out))
     return out
 
 
@@ -1950,6 +1954,8 @@ def load_runs(
             rows = {
                 todo[0]: batch
             }  # one ticket: the core answers its run itself, not {runs: {...}} (ORCH-884)
+        if not isinstance(batch, dict):  # the call failed or timed out: keep what was known (ORCH-3709)
+            return {i: r for i in ids if (r := (_RUNS.get((str(root), i)) or (0, None))[1])}
         rows = rows if isinstance(rows, dict) else {}
         got = [
             rows.get(i) if isinstance(rows.get(i), dict) and "error" not in rows[i] else None for i in todo
@@ -1960,7 +1966,7 @@ def load_runs(
                 if not r["hold"]:
                     r.pop("hold")
             _RUNS[(str(root), i)] = (now, r if isinstance(r, dict) else None)
-    return {i: _RUNS[(str(root), i)][1] for i in ids if _RUNS[(str(root), i)][1]}
+    return {i: r for i in ids if (r := (_RUNS.get((str(root), i)) or (0, None))[1])}
 
 
 def add_warmth(root: Path, tickets: list[dict], statuses: dict) -> None:

@@ -389,9 +389,10 @@ class StateCache:
             elif look is not None and look != self.sig:
                 self.kick(urgent=True)
         with self.lock:
-            served = self._served()
-            stale = served[1] >= (MAX_AGE if self.revisions is None else self._safety_age())
-            busy = self.busy
+            state, at, busy = self.state, self.at, self.busy
+            safety = MAX_AGE if self.revisions is None else self._safety_age()
+        served = self._served(state, at)  # outside the lock: it reads a few small files (ORCH-3709)
+        stale = served[1] >= safety
         if not busy and (stale or (self.revisions is not None and self._current() != self.sig)):
             # Changed or old: build in the background and answer with the copy now. With an open event stream the
             # page is told when the new copy is ready; without one its next poll gets it. Not while a build runs:
@@ -408,8 +409,9 @@ class StateCache:
         with self.lock:
             self.requested = began
         with self.rebuild:
+            look = self._files_look()  # the folder walk outside the lock: pages and the watcher wait on it
             with self.lock:
-                done = self.at >= began and self.sig == self._files_look()
+                done = self.at >= began and self.sig == look
             if not done:
                 try:
                     self._store(*self._build())
@@ -417,7 +419,8 @@ class StateCache:
                     if self.state is None:
                         raise
             with self.lock:
-                return self._served()
+                state, at = self.state, self.at
+            return self._served(state, at)  # its small file reads (start line, pause) outside the lock too
 
     def _print(self, state: dict) -> dict | None:
         rev = state_delta.base_rev(str(state.get("rev") or ""))
@@ -531,10 +534,16 @@ class StateCache:
             self.credit, self.credit_at = BUILD_BURST, time.monotonic()  # files it changed) do not wait
         self.kick(urgent=True)
 
-    def invalidate(self, state: dict):
+    def look(self):
+        """The files' fingerprint now: take it BEFORE reading a state that goes to invalidate()."""
+        return self._files_look()
+
+    def invalidate(self, state: dict, look=None):
         """After a change: `state` (the fresh answer of that change) replaces the copy; a rebuild already running
-        cannot overwrite it with older data. A shallow copy: the caller may add its own keys to its dict."""
-        self._store(dict(state), self._files_look())
+        cannot overwrite it with older data. A shallow copy: the caller may add its own keys to its dict. `look`:
+        the fingerprint taken before `state` was read (ORCH-3709: one taken after counted a change made during the
+        read as included); without it the copy counts as changed, so a build follows."""
+        self._store(dict(state), look)
         self._print(state)
 
     def close(self):

@@ -993,3 +993,21 @@ def test_orch1055_an_addon_not_answering_yet_gets_the_page_that_loads_again(stac
     monkeypatch.setattr(srvmod.Handler, "_upstream_port", lambda self, name: dead)
     assert call(base + "/addon/viewer/", headers=IN_FRAME)[0] == 503
     assert call(base + "/addon/viewer/")[0] == 502
+
+
+def test_orch_3709_an_addon_redirect_keeps_its_place_under_the_dashboard():
+    from orch_dashboard.server import _proxy_location as loc
+
+    assert loc("/files/x", "sheets", 9000) == "/addon/sheets/files/x"
+    assert loc("/addon/sheets/files/x", "sheets", 9000) == "/addon/sheets/files/x"  # it knew its prefix
+    assert loc("http://127.0.0.1:9000/s?a=1", "sheets", 9000) == "/addon/sheets/s?a=1"
+    for bad in (
+        None,
+        "",
+        "//evil.example/x",
+        "https://evil.example/",
+        "http://127.0.0.1:9001/x",
+        "/a\r\nX: y",
+        "/\\evil",
+    ):
+        assert loc(bad, "sheets", 9000) is None, bad

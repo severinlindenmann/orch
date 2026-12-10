@@ -211,6 +211,20 @@ FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src '
 PROXY_BODY = 16384
 
 
+def _proxy_location(where: str | None, name: str, port: int) -> str | None:
+    """An add-on's redirect target as the browser must follow it: a place of the add-on's own server, under
+    /addon/<name>/; anything else (another site, another port) is not passed on."""
+    if not where or any(c in where for c in "\r\n\x00"):
+        return None
+    own = f"http://127.0.0.1:{port}"
+    if where.lower().startswith((own + "/", "http://localhost:" + str(port) + "/")):
+        where = "/" + where.split("/", 3)[3]
+    if not where.startswith("/") or where.startswith("//") or "\\" in where:
+        return None
+    prefix = f"/addon/{name}"
+    return where if where == prefix or where.startswith(prefix + "/") else prefix + where
+
+
 def _sandboxed(csp: str | None) -> bool:
     """A real `sandbox` directive without allow-same-origin/top-navigation/popups/forms (not just the word)."""
     for d in (csp or "").split(";"):
@@ -1013,15 +1027,20 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         for attempt in (0, 1):
             try:
                 conn = HTTPConnection("127.0.0.1", port, timeout=20)
-                conn.request(method, (rest or "/") + (("?" + query) if query else ""), body=body, headers=up)
-                r = conn.getresponse()
-                data = r.read(PROXY_MAX_REPLY + 1)
-                ctype, rev = (
-                    r.getheader("Content-Type") or "application/octet-stream",
-                    r.getheader("X-Revision"),
-                )
-                page_csp = r.getheader("Content-Security-Policy")
-                conn.close()
+                try:  # closed on every path, a failed read too (ORCH-3709)
+                    conn.request(
+                        method, (rest or "/") + (("?" + query) if query else ""), body=body, headers=up
+                    )
+                    r = conn.getresponse()
+                    data = r.read(PROXY_MAX_REPLY + 1)
+                    ctype, rev = (
+                        r.getheader("Content-Type") or "application/octet-stream",
+                        r.getheader("X-Revision"),
+                    )
+                    page_csp = r.getheader("Content-Security-Policy")
+                    where = r.getheader("Location")
+                finally:
+                    conn.close()
                 break
             except (OSError, ValueError):
                 moved = _PORTS.pop((str(self.root), name), None)
@@ -1038,6 +1057,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if len(data) > PROXY_MAX_REPLY:
             return self._send(502, b"That page is too large.", "text/plain; charset=utf-8")
         extra = {"X-Revision": rev} if rev else {}
+        moved_to = _proxy_location(where, name, port) if 300 <= r.status < 400 else None
+        if moved_to:  # an add-on's redirect keeps its place, under this server's address (ORCH-3709)
+            extra["Location"] = moved_to
         if method == "GET" and PAGE_PATH.fullmatch(rest) and _sandboxed(page_csp):
             extra["Cross-Origin-Resource-Policy"] = "cross-origin"
             return self._send(r.status, data, ctype, extra, csp=page_csp)
@@ -1505,7 +1527,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             q = parse_qs(query, keep_blank_values=True)
             one = lambda k: (q.get(k) or [""])[0]
             code, data = ticketfiles.info(
-                self.root, one("t"), one("k"), one("n"), int(one("s")) if one("s").isdigit() else 0
+                self.root,
+                one("t"),
+                one("k"),
+                one("n"),
+                int(one("s")) if one("s").isascii() and one("s").isdigit() else 0,
             )
             return self._send(code, json.dumps(data).encode(), "application/json")
         if (
@@ -2469,8 +2495,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 lambda held: patch_ticket(self.root, self.orch_bin, held, tid)
             )
         if state is None:
+            look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
             state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)
-            self.server.state_cache.invalidate(state)  # before the reply's own keys are added
+            self.server.state_cache.invalidate(state, look)  # before the reply's own keys are added
         self._send_state(state, reply)
 
 

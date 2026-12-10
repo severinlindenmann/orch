@@ -174,7 +174,7 @@ def _preferred_port() -> int | None:
     the system picked (one from before the folder's own fallback ports, ORCH-2744) is not kept: the next start
     tries 8420 and then the folder's own ports, which stay the same."""
     v = os.environ.get("ORCH_PREFERRED_PORT", "")
-    return int(v) if v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
+    return int(v) if v.isascii() and v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
 
 
 PORT_KEY = "port"  # [dashboard] port of .orch/config.toml: this workspace's dashboard always uses it
