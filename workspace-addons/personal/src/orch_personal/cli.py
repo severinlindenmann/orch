@@ -552,13 +552,16 @@ def _meetings(root: Path, who: api.Who, args) -> int:
         text = "\n".join(f"{x['key']}: {x['text']}" for x in r["made"])
         return _emit(args, r, text, "orch ticket list")
     if sub == "delete":
-        r = api.meetings_delete(root, who, args.meeting)
-        return _emit(
-            args,
-            r,
-            f"Deleted “{r['title']}” from Personal. Your recorder still has it.",
-            "orch personal meetings list",
-        )
+        r = api.meetings_delete(root, who, args.meeting, args.from_tickets)
+        text = f"Deleted “{r['title']}” from Personal. Your recorder still has it."
+        if r["taken_off"]:
+            text += f"\nTaken off {len(r['taken_off'])} tickets: {', '.join(r['taken_off'])}."
+        elif r["tickets"]:
+            text += (
+                f"\nStill on {', '.join(r['tickets'])}: the tickets keep their copy. "
+                f"Take it off next time with --from-tickets."
+            )
+        return _emit(args, r, text, "orch personal meetings list")
     if sub == "rules":
         if args.read is None and args.write is None:
             p = store.part(root, "meetings")
@@ -908,7 +911,13 @@ def main(argv=None) -> int:
         "--steps",
         help="which steps to make tickets for, for example 1,3 (without it, the steps are only listed)",
     )
-    p(m, "delete", help="delete a meeting from Personal (person)").add_argument("meeting")
+    s = p(m, "delete", help="delete a meeting from Personal (person)")
+    s.add_argument("meeting")
+    s.add_argument(
+        "--from-tickets",
+        action="store_true",
+        help="also take the attached meeting off the tickets made from it (the tickets stay)",
+    )
     s = p(m, "rules", help="what helpers may do with meetings")
     s.add_argument("--read", choices=store.READ)
     s.add_argument("--write", choices=store.WRITE)

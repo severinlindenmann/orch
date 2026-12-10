@@ -289,6 +289,25 @@ def forget_used(root: Path, part_name: str) -> None:
         )
 
 
+def drop_used(root: Path, part_names: tuple[str, ...], item: str) -> dict[str, list[str]]:
+    """Forget that `item` was handed to tickets; returns, per ticket, the files that were attached for it."""
+    gone: dict[str, list[str]] = {}
+    with _USED_LOCK:
+        data = {}
+        for t, rows in used(root).items():
+            keep = []
+            for r in rows:
+                if r.get("part") in part_names and r.get("id") == item:
+                    gone.setdefault(t, []).append(str(r.get("file") or ""))
+                else:
+                    keep.append(r)
+            if keep:
+                data[t] = keep
+        if gone:
+            _atomic_write(base(root) / "used.json", json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    return gone
+
+
 def _mark_used(root: Path, ticket: str, part_name: str, item: str, by: str, attached: str) -> None:
     data = used(root)
     rows = [r for r in data.get(ticket, []) if not (r.get("part") == part_name and r.get("id") == item)]

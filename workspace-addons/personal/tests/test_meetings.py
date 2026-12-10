@@ -320,6 +320,52 @@ def test_delete_keeps_it_out(cli, ws):
     assert d["meetings"] == [] and d["waiting"] == []
 
 
+def made_with_files(cli, ws, mid):
+    """Two tickets made from the meeting, each with the attached copy in its artifacts folder."""
+    r = jrun(cli, "meetings", "tickets", mid, "--steps", "1,2")[1]
+    files = []
+    for x in r["made"]:
+        d = ws / ".orch" / "tickets" / x["ticket"] / "artifacts"
+        d.mkdir(parents=True)
+        (d / "Kundentermin Helvetia Logistik.md").write_text("summary", encoding="utf-8")
+        (d / "mine.md").write_text("keep", encoding="utf-8")
+        files.append(d)
+    return r, files
+
+
+def test_delete_off_keeps_the_copy_on_the_tickets(cli, ws, fake_tickets):
+    _, mid = taken_in(cli, ws)
+    _, dirs = made_with_files(cli, ws, mid)
+    code, d = jrun(cli, "meetings", "delete", mid)
+    assert code == 0 and d["taken_off"] == [] and len(d["tickets"]) == 2
+    assert all((x / "Kundentermin Helvetia Logistik.md").exists() for x in dirs)
+    from orch_personal import store
+
+    assert [t for t in store.used(ws)] and len(store.used(ws)) == 2  # the hand-over is still noted
+
+
+def test_delete_from_tickets_takes_the_attached_meeting_off(cli, ws, fake_tickets):
+    _, mid = taken_in(cli, ws)
+    r, dirs = made_with_files(cli, ws, mid)
+    code, out, _ = cli("meetings", "delete", mid, "--from-tickets")
+    assert code == 0 and "Taken off 2 tickets: " in out and "Next: orch personal meetings list" in out
+    for x in dirs:
+        assert not (x / "Kundentermin Helvetia Logistik.md").exists()
+        assert (x / "mine.md").exists()  # only what the meeting attached goes
+    from orch_personal import store
+
+    assert store.used(ws) == {}
+    for x in r["made"]:  # the tickets themselves stay
+        assert (ws / ".orch" / "tickets" / (x["ticket"] + ".json")).is_file()
+
+
+def test_delete_from_tickets_is_for_the_person_only(cli, ws, monkeypatch):
+    _, mid = taken_in(cli, ws)
+    as_helper(monkeypatch)
+    code, d = jrun(cli, "meetings", "delete", mid, "--from-tickets")
+    assert code == 2 and "Only the person" in d["error"]
+
+
 def test_use_in_a_ticket_attaches_the_whole_meeting(cli, ws, fake_orch):
     _, mid = taken_in(cli, ws)
     code, r = jrun(cli, "use", "DM1-12", "meetings", mid)

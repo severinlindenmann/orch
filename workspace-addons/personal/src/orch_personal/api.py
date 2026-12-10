@@ -451,12 +451,46 @@ def meetings_agree(root: Path, who: Who, key: str, yes: bool) -> dict:
     return {"key": key, "state": row["state"], "title": row.get("title")}
 
 
-def meetings_delete(root: Path, who: Who, mid: str) -> dict:
+def meetings_delete(root: Path, who: Who, mid: str, from_tickets: bool = False) -> dict:
+    """Delete a meeting from Personal. `from_tickets`: also take the attached meeting (its file and the hand-over
+    note) off the tickets it was attached to; the tickets themselves stay. Off: the tickets keep their copy."""
     need_person(who, "delete a meeting")
     store.part(root, "meetings")
     m = meetings_mod.delete(root, mid)
-    store.log(root, "meetings", f"deleted “{m.get('title', '')}”", who.by)
-    return {"id": mid, "deleted": True, "title": m.get("title")}
+    parts = ("meetings", SUMMARY_ONLY)
+    tids = sorted({t for part in parts for t in store.tickets_using(root, part, mid)})
+    keys = _keys(root, tids)
+    off = []
+    if from_tickets:
+        for tid, files in store.drop_used(root, parts, mid).items():
+            for name in files:
+                _remove_attached(root, tid, name)
+            off.append(tid)
+    store.log(
+        root,
+        "meetings",
+        f"deleted “{m.get('title', '')}”" + (f" and took it off {len(off)} tickets" if off else ""),
+        who.by,
+    )
+    return {
+        "id": mid,
+        "deleted": True,
+        "title": m.get("title"),
+        "tickets": [keys.get(t, t) for t in tids],
+        "taken_off": [keys.get(t, t) for t in off],
+    }
+
+
+def _remove_attached(root: Path, tid: str, name: str) -> None:
+    """The file a meeting made on a ticket (its attached copy); a missing or odd one is left alone."""
+    d = root / ".orch" / "tickets" / tid / "artifacts"
+    f = d / name
+    if not name or name != Path(name).name or d.is_symlink() or f.is_symlink() or not f.is_file():
+        return
+    try:
+        f.unlink()
+    except OSError:
+        raise Refused("A ticket's file could not be removed. Close what holds it, then try again.") from None
 
 
 def meetings_summary(root: Path, who: Who, mid: str, summary: str, steps: list[dict]) -> dict:
