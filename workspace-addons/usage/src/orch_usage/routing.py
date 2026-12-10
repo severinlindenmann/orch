@@ -95,7 +95,7 @@ def _together_room(
     if a["type"] not in store.MONEY_TYPES:
         return True, "", None
     for t in together:
-        if t["provider"] != a.get("provider"):
+        if t["provider"] != a.get("provider") or store.limit_over(t["limit"], at):
             continue
         spent = together_spent(accounts, t, at, root)
         lim = t["limit"]
@@ -129,7 +129,7 @@ def _credit_room(
         if not room[0]:
             return room
     for lim in a["rule"]["limits"]:
-        if lim.get("unit") != "$":
+        if lim.get("unit") != "$" or store.limit_over(lim, at):
             continue
         c = left.credit_use(root, a, _period_start(lim["period"], lim, at))
         if c.spent is not None and c.spent >= lim["value"]:
