@@ -112,6 +112,20 @@ MID_BODY = (
 MID_OPS = ("addon.act", "app.env.set")  # app.env.set: an 8 KB value may double when escaped as JSON
 BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share")
 _BIG_READS = threading.BoundedSemaphore(1)
+
+
+def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, raw: int, gzipped: bool) -> str:
+    """Server-Timing for /api/state (ORCH-3569): where an answer's time went, seen in the browser's waterfall.
+    wait = for a state build, diff = only what changed, json = encode, gzip = compress (only when it ran);
+    raw = bytes before gzip. For a whole copy `json` is all of it: the kept bytes plus this page's own keys."""
+    ms = lambda a, b: f"{max(0.0, (b - a) * 1000):.1f}"
+    parts = [f"wait;dur={ms(t0, wait)}", f"diff;dur={ms(wait, diff)}", f"json;dur={ms(diff, enc)}"]
+    if gzipped:
+        parts.append(f"gzip;dur={ms(enc, end)}")
+    parts.append(f'raw;desc="{raw} bytes"')
+    return ", ".join(parts)
+
+
 KIT_NAME = re.compile(r"(?:samples/)?[A-Za-z0-9][A-Za-z0-9._-]*")  # one file name, or one under samples/
 KIT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -1372,7 +1386,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )  # the question card: the ticket as it is now, not a cached copy
             if fresh:
                 forget_static()  # the add-on list too: a catalogue opened after a change made in the terminal
+            t0 = time.perf_counter()
             state, age = self.server.state_cache.fresh() if fresh else self.server.state_cache.get()
+            t_wait = time.perf_counter()
             rev = str(state.get("rev") or "")
             # X-Orch-Boot: which run of the dashboard this is (a lost click's "unknown" from another run = forgotten)
             hdr = {"X-State-Age-Ms": str(int(age * 1000)), "X-Orch-Boot": self.server.act_ids.boot}
@@ -1385,13 +1401,27 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 )
             # a revision the page held a moment ago: only what changed since then (ORCH-517)
             out = self.server.state_cache.answer(state, "" if fresh else have)
-            body = json.dumps(out).encode()
-            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
-                import gzip
+            t_diff = time.perf_counter()
+            zip_ok = "gzip" in (self.headers.get("Accept-Encoding") or "")
+            if out is state:  # the whole copy: its bytes are made once per copy, not per page load
+                body, raw = self.server.state_cache.body(state, zip_ok)
+                t_json = time.perf_counter()
+                if zip_ok:
+                    hdr["Content-Encoding"] = "gzip"
+                    hdr["Vary"] = "Accept-Encoding"
+            else:
+                body = json.dumps(out).encode()
+                t_json = time.perf_counter()
+                raw = len(body)
+                if raw > 1024 and zip_ok:
+                    import gzip
 
-                body = gzip.compress(body, 3)
-                hdr["Content-Encoding"] = "gzip"
-                hdr["Vary"] = "Accept-Encoding"
+                    body = gzip.compress(body, 3)
+                    hdr["Content-Encoding"] = "gzip"
+                    hdr["Vary"] = "Accept-Encoding"
+            hdr["Server-Timing"] = state_timing(
+                t0, t_wait, t_diff, t_json, time.perf_counter(), raw, "Content-Encoding" in hdr
+            )
             return self._send(200, body, "application/json", hdr)
         if path == "/api/tickets":  # one page of tickets, searched and filtered here (ORCH-523)
             from . import ticketpages

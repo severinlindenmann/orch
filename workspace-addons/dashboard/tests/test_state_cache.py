@@ -661,3 +661,84 @@ def test_the_first_request_after_start_does_not_wait_for_add_ons_that_started_la
         release.set()
         revisions.close()
         cache.close()
+
+
+def test_state_answer_names_where_its_time_went(server):
+    """ORCH-3569: the browser's waterfall shows the server's part of /api/state (wait for a build, diff, encode,
+    gzip only when the answer was compressed)."""
+    import gzip
+    import re
+
+    def timing(enc):
+        req = urllib.request.Request(server + "/api/state", headers={"Accept-Encoding": enc})
+        with urllib.request.urlopen(req) as r:
+            body = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+            assert json.loads(body)["rev"]
+            return r.headers["Server-Timing"], r.headers.get("Content-Encoding")
+
+    zipped, how = timing("gzip")
+    assert how == "gzip"
+    for part in ("wait", "diff", "json", "gzip"):
+        assert re.search(part + r";dur=\d+\.\d", zipped), zipped
+    assert int(re.search(r'raw;desc="(\d+) bytes"', zipped).group(1)) > 1024
+    plain, how = timing("identity")
+    assert how is None and "gzip;" not in plain and "json;dur=" in plain, plain
+
+
+def test_whole_state_bytes_are_made_once_per_copy(ws, monkeypatch):
+    """ORCH-3569: every page load got the whole state encoded and gzipped again (0.2-0.7 s for 17 MB). The stored
+    copy is encoded and compressed once; each page's copy adds its own `now` at the end, and a new stored copy (a
+    change) is encoded again. Plain and gzipped answers decode to the page's copy."""
+    import gzip as gz
+
+    cache = state_cache.StateCache(ws, None)
+    try:
+        cache.get()
+        monkeypatch.setattr(
+            cache, "kick", lambda *a, **kw: None
+        )  # no background build stores a new copy meanwhile
+        end = time.monotonic() + 30
+        while cache.busy and time.monotonic() < end:  # one the first get started may still run: let it store
+            time.sleep(0.05)
+        made = []
+        real = state_cache.zlib.compressobj
+        monkeypatch.setattr(state_cache.zlib, "compressobj", lambda *a: made.append(1) or real(*a))
+        one = cache.get()[0]
+        two = {**cache.get()[0], "now": "2030-01-01T00:00:00Z"}  # a later second: only `now` differs
+        for page in (one, two):
+            packed, size = cache.body(page, True)
+            plain, size2 = cache.body(page, False)
+            assert json.loads(gz.decompress(packed)) == page == json.loads(plain)
+            assert size == size2 == len(plain)
+        assert len(made) == 1
+        cache.invalidate({**one, "rev": "changed"})
+        newer = cache.get()[0]
+        assert json.loads(gz.decompress(cache.body(newer, True)[0]))["rev"] == "changed" and len(made) == 2
+        alone = {"rev": "x", "other": 1}  # not a copy of the stored state: encoded whole, still right
+        assert json.loads(cache.body(alone, False)[0]) == alone
+        assert json.loads(gz.decompress(cache.body(alone, True)[0])) == alone
+        noted = {
+            **newer,
+            "auto_update_note": {"at": 1},
+            "rev": newer["rev"] + "-u1",
+        }  # a page's own keys change
+        assert json.loads(gz.decompress(cache.body(noted, True)[0])) == noted and len(made) == 2
+    finally:
+        cache.close()
+
+
+def test_page_loads_get_valid_gzip_of_the_state(server):
+    """Whole-state answers over HTTP are valid gzip of the state (the kept stream plus each page's own keys)."""
+    import gzip as gz
+
+    def load():
+        req = urllib.request.Request(server + "/api/state", headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(req) as r:
+            return r.read(), r.headers
+
+    a, ha = load()
+    b, _hb = load()
+    assert ha["Content-Encoding"] == "gzip"
+    assert json.loads(gz.decompress(a))["rev"] and json.loads(gz.decompress(b))["rev"]
