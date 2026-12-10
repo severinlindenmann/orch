@@ -247,27 +247,6 @@ def _accepts_gzip(header: str | None) -> bool:
     return seen.get("gzip", seen.get("*", False))
 
 
-_PACKED: dict[str, bytes] = {}  # state revision -> the gzip bytes of the whole state (ORCH-3569)
-_PACKED_LOCK = threading.Lock()
-
-
-def _packed_state(rev: str, state: dict) -> bytes:
-    """The whole state as gzip bytes, made once per revision: a first load no longer waits for 3 MB of JSON
-    to be written and compressed again (0.3-0.5 s on the loaded host). The rev names every change of the
-    state, its overlays too (state_cache.get: notes, cards, the pause line), so one rev is one body."""
-    with _PACKED_LOCK:
-        got = _PACKED.get(rev)
-    if got is None:
-        import gzip
-
-        got = gzip.compress(json.dumps(state).encode(), 3, mtime=0)
-        with _PACKED_LOCK:
-            if len(_PACKED) >= 2:  # the current revision and the one before: a page that holds it
-                _PACKED.clear()
-            _PACKED[rev] = got
-    return got
-
-
 def _gzipped(tag: str, body: bytes) -> bytes:
     """The gzip bytes of a static file, compressed once per content hash."""
     with _GZIPPED_LOCK:
@@ -1393,13 +1372,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 )
             # a revision the page held a moment ago: only what changed since then (ORCH-517)
             out = self.server.state_cache.answer(state, "" if fresh else have)
-            gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
-            if out is state and rev and gz:  # ORCH-3569: the whole state is packed once per revision
-                hdr["Content-Encoding"] = "gzip"
-                hdr["Vary"] = "Accept-Encoding"
-                return self._send(200, _packed_state(rev, state), "application/json", hdr)
             body = json.dumps(out).encode()
-            if len(body) > 1024 and gz:
+            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
                 import gzip
 
                 body = gzip.compress(body, 3)
