@@ -77,6 +77,7 @@ class BurstAccept:
     def __init__(self, *a, **kw):
         self._burst_stop = threading.Event()
         self._burst_done = threading.Event()
+        self._burst_done.set()  # as socketserver: shutdown() before any serve_forever() returns at once
         super().__init__(*a, **kw)
 
     def server_activate(self):

@@ -159,6 +159,18 @@ def test_serving_shortens_the_switch_interval():
         sys.setswitchinterval(old)
 
 
+def test_shutdown_of_a_server_that_never_served_returns_at_once():
+    """As socketserver: shutdown() before serve_forever() must not wait for a loop that never ran."""
+    srv = _Server(("127.0.0.1", 0), _Ok)
+    try:
+        t = threading.Thread(target=srv.shutdown, daemon=True)
+        t.start()
+        t.join(2)
+        assert not t.is_alive()
+    finally:
+        srv.server_close()
+
+
 def test_shutdown_stops_the_loop_and_a_new_loop_serves_again():
     srv = _Server(("127.0.0.1", 0), _Ok)
     try:
