@@ -261,6 +261,88 @@ def drop_proposals(root: Path, st: dict, now: float) -> list[str]:
     return gone
 
 
+def _what_stop(victims: list[dict]) -> dict:
+    return {
+        "names": sorted({m["name"] for m in victims}),
+        "count": len(victims),
+        "memory_gb": round(sum(m.get("memory_gb") or 0 for m in victims), 2),
+    }
+
+
+def _what_clean(entry: str, cands: list) -> dict:
+    return {
+        "entry": entry,
+        "count": len(cands),
+        "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2),
+        "paths": [c.path for c in cands][:20],
+    }
+
+
+def carry_out(
+    root: Path,
+    rule: dict,
+    st: dict,
+    do: str,
+    what: dict,
+    things: list,
+    table,
+    helper_pids: set,
+    now: float,
+    why: str,
+    target: str,
+) -> tuple[dict, list[str]] | None:
+    """The one place an action happens, for a rule's own look (handle) and for a pressed suggestion (run_proposal):
+    the action lock, the intent line in the audit log first, the stop or the clean, the notice on each ticket, and the
+    records the limits read (the rule's actions this hour, the computer's stops this hour, the programs asked to
+    stop). `things` are the programs to stop or the catalogue entries to clean. None when another action runs.
+    The caller checked pause and the limits (`room`) before."""
+    with store.action_lock(root) as got:
+        if not got:
+            return None
+        _write(root, [{"rule": rule["id"], "target": target, "do": do, "intent": True, **what}])
+        if do == "stop":
+            done = stop_programs(things, table, helper_pids, now)
+            for d in done:
+                if d.get("ok"):
+                    st["pending_stops"][f"{d['pid']}:{d['start']}"] = {
+                        "pid": d["pid"],
+                        "start": d["start"],
+                        "name": d["name"],
+                        "force_at": now + GRACE_S,
+                    }
+            stopped = [d for d in done if d.get("ok")]
+            st.setdefault("machine_stops", []).append(now)
+            st["machine_stops"] = _recent(st["machine_stops"], now)
+            res = {
+                "stopped": len(stopped),
+                "names": sorted({d["name"] for d in stopped}),
+                "memory_gb": round(sum(d.get("memory_gb") or 0 for d in stopped), 2),
+                "pids": [d["pid"] for d in stopped][:50],
+            }
+            tickets = sorted({m["ticket"] for m in things if m.get("ticket")})
+            for t in tickets:
+                n = sum(1 for m in things if m.get("ticket") == t)
+                names = ", ".join(sorted({m["name"] for m in things if m.get("ticket") == t}))[:120]
+                notice(
+                    root,
+                    t,
+                    f"Monitor stopped {n} program(s) this ticket's helper started ({names}, "
+                    f"{res['memory_gb']} GB): {why}.",
+                )
+        else:
+            results = catalogue.clean(what["entry"], things, root)
+            res = {
+                "cleaned": sum(1 for r in results if r["ok"]),
+                "freed_gb": round(sum(r["freed_gb"] for r in results), 2),
+                "refused": [r for r in results if not r["ok"]][:20],
+            }
+            tickets = []
+        rs = st["rules"].setdefault(rule["id"], {})
+        rs.setdefault("actions", []).append(now)
+        rs["actions"] = _recent(rs["actions"], now)
+    return res, tickets
+
+
 def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st: dict, ctx, now: float) -> list:
     """Do what the rule says for this event. Returns audit-style records of what happened (also written)."""
     out: list[dict] = []
@@ -343,19 +425,10 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         victims = pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0))
         if not rule.get("wide"):
             victims = [m for m in victims if m.get("ticket")]  # only programs with a launch record
-        what = {
-            "names": sorted({m["name"] for m in victims}),
-            "count": len(victims),
-            "memory_gb": round(sum(m.get("memory_gb") or 0 for m in victims), 2),
-        }
+        what = _what_stop(victims)
     else:
         cands = catalogue.find(rule["then"]["entry"], root, now=now, cwds=catalogue.process_dirs())
-        what = {
-            "entry": rule["then"]["entry"],
-            "count": len(cands),
-            "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2),
-            "paths": [c.path for c in cands][:20],
-        }
+        what = _what_clean(rule["then"]["entry"], cands)
     if not what["count"]:
         return _write(root, out)
     if rule["state"] == "trying":
@@ -407,63 +480,36 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
                 f"orch monitor rule show {rule['id']}",
             }
         return _write(root, out)
-    with store.action_lock(root) as got:
-        if not got:
-            out.append({"rule": rule["id"], "target": target["key"], "do": do, "skipped": "another action runs"})
-            return _write(root, out)
-        _write(root, [{"rule": rule["id"], "target": target["key"], "do": do, "intent": True, **what}])
-        if do == "stop":
-            done = stop_programs(victims, ctx.sample.procs, ctx.helper_pids, now)
-            for d in done:
-                if d.get("ok"):
-                    st["pending_stops"][f"{d['pid']}:{d['start']}"] = {
-                        "pid": d["pid"],
-                        "start": d["start"],
-                        "name": d["name"],
-                        "force_at": now + GRACE_S,
-                    }
-            stopped = [d for d in done if d.get("ok")]
-            st.setdefault("machine_stops", []).append(now)
-            st["machine_stops"] = _recent(st["machine_stops"], now)
-            res = {
-                "stopped": len(stopped),
-                "names": sorted({d["name"] for d in stopped}),
-                "memory_gb": round(sum(d.get("memory_gb") or 0 for d in stopped), 2),
-                "pids": [d["pid"] for d in stopped][:50],
-            }
-            tickets = sorted({m["ticket"] for m in victims if m.get("ticket")})
-            for t in tickets:
-                n = sum(1 for m in victims if m.get("ticket") == t)
-                names = ", ".join(sorted({m["name"] for m in victims if m.get("ticket") == t}))[:120]
-                notice(
-                    root,
-                    t,
-                    f"Monitor stopped {n} program(s) this ticket's helper started ({names}, "
-                    f"{res['memory_gb']} GB): rule '{rule['title']}'.",
-                )
-        else:
-            results = catalogue.clean(rule["then"]["entry"], cands, root)
-            res = {
-                "cleaned": sum(1 for r in results if r["ok"]),
-                "freed_gb": round(sum(r["freed_gb"] for r in results), 2),
-                "refused": [r for r in results if not r["ok"]][:20],
-            }
-            tickets = [starter] if starter else []
-        rs.setdefault("actions", []).append(now)
-        rs["actions"] = _recent(rs["actions"], now)
-        ep["acted_at"] = now
-        ep.pop("post_done", None)
-        out.append(
-            {
-                "rule": rule["id"],
-                "target": target["key"],
-                "do": do,
-                "value": value,
-                "ticket": tickets[0] if tickets else None,
-                "allowed_by": rule.get("allowed_by"),
-                **res,
-            }
-        )
+    done = carry_out(
+        root,
+        rule,
+        st,
+        do,
+        what,
+        victims if do == "stop" else cands,
+        ctx.sample.procs,
+        ctx.helper_pids,
+        now,
+        f"rule '{rule['title']}'",
+        target["key"],
+    )
+    if done is None:
+        out.append({"rule": rule["id"], "target": target["key"], "do": do, "skipped": "another action runs"})
+        return _write(root, out)
+    res, tickets = done
+    ep["acted_at"] = now
+    ep.pop("post_done", None)
+    out.append(
+        {
+            "rule": rule["id"],
+            "target": target["key"],
+            "do": do,
+            "value": value,
+            "ticket": tickets[0] if tickets else (starter if do == "clean" else None),
+            "allowed_by": rule.get("allowed_by"),
+            **res,
+        }
+    )
     return _write(root, out)
 
 
@@ -477,16 +523,14 @@ def _write(root: Path, rows: list[dict]) -> list[dict]:
 
 
 def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: set, now: float) -> dict:
-    """Carry out one proposal (`orch monitor stop|clean <id>`). The programs are checked again: still running,
-    same start time, still not protected, and (unless the rule is wide) still with a launch record."""
+    """Carry out one proposal (`orch monitor stop|clean <id>`) with the same checks as a rule's own action: pause,
+    the rule's actions an hour, the computer's stops an hour (`room`), then `carry_out`. The programs are checked
+    again: still running, same start time, still not protected, and (unless the rule is wide) still with a launch
+    record."""
     prop = st["proposals"].get(pid)
     if not prop:
         raise LookupError(
             f"There is no Monitor suggestion {pid} (it was carried out or is too old). See what is open: orch monitor"
-        )
-    if paused(root):
-        raise PermissionError(
-            "Automation is paused here (orch pause); nothing is stopped or cleaned. Turn it back on with: orch resume"
         )
     if expired(prop, now):
         st["proposals"].pop(pid, None)
@@ -494,52 +538,44 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
             f"Monitor suggestion {pid} is older than 24 hours and was dropped: the numbers may have changed. "
             "See what is open now: orch monitor"
         )
-    res: dict
-    with store.action_lock(root) as got:
-        if not got:
+    if paused(root):
+        raise PermissionError(
+            "Automation is paused here (orch pause); nothing is stopped or cleaned. Turn it back on with: orch resume"
+        )
+    rule = store.find_rule(root, prop["rule"])
+    if rule is None:
+        st["proposals"].pop(pid, None)
+        raise LookupError(f"The rule behind Monitor suggestion {pid} is gone. See what is open: orch monitor")
+    stop = prop["verb"] == "stop"
+    why = room(rule, st["rules"].setdefault(rule["id"], {}), st, now, stop)
+    if why:
+        raise RuntimeError(
+            f"Monitor already acted as often as it may this hour ({why}); nothing was done. "
+            "Try again later: orch monitor"
+        )
+    if stop:
+        live = {(p.pid, owned.started_at(p, now)) for p in table}
+        things = [
+            m
+            for m in prop["members"]
+            if any(
+                m["pid"] == pp and st0 is not None and abs(st0 - (m["start"] or 0)) <= owned.START_SLACK_S
+                for pp, st0 in live
+            )
+        ]
+        what = _what_stop(things)
+        text = f"as {by} asked"
+    else:
+        things = catalogue.find(prop["entry"], root, now=now, cwds=catalogue.process_dirs())
+        what = _what_clean(prop["entry"], things)
+        text = ""
+    if things or not stop:
+        done = carry_out(root, rule, st, prop["verb"], what, things, table, helper_pids, now, text, prop["target"])
+        if done is None:
             raise RuntimeError("Another Monitor action runs right now. Try again in a moment.")
-        if prop["verb"] == "stop":
-            live = {(p.pid, owned.started_at(p, now)) for p in table}
-            members = [
-                m
-                for m in prop["members"]
-                if any(
-                    m["pid"] == pp and st0 is not None and abs(st0 - (m["start"] or 0)) <= owned.START_SLACK_S
-                    for pp, st0 in live
-                )
-            ]
-            done = stop_programs(members, table, helper_pids, now)
-            for d in done:
-                if d.get("ok"):
-                    st["pending_stops"][f"{d['pid']}:{d['start']}"] = {
-                        "pid": d["pid"],
-                        "start": d["start"],
-                        "name": d["name"],
-                        "force_at": now + GRACE_S,
-                    }
-            ok = [d for d in done if d.get("ok")]
-            res = {
-                "do": "stop",
-                "stopped": len(ok),
-                "names": sorted({d["name"] for d in ok}),
-                "memory_gb": round(sum(d.get("memory_gb") or 0 for d in ok), 2),
-            }
-            for t in sorted({m.get("ticket") for m in members if m.get("ticket")}):
-                notice(
-                    root,
-                    t,
-                    f"Monitor stopped {len(ok)} program(s) this ticket's helper started "
-                    f"({', '.join(res['names'])[:120]}), as {by} asked.",
-                )
-        else:
-            cands = catalogue.find(prop["entry"], root, now=now, cwds=catalogue.process_dirs())
-            results = catalogue.clean(prop["entry"], cands, root)
-            res = {
-                "do": "clean",
-                "entry": prop["entry"],
-                "cleaned": sum(1 for r in results if r["ok"]),
-                "freed_gb": round(sum(r["freed_gb"] for r in results), 2),
-            }
+        res = {"do": prop["verb"], **done[0]}
+    else:
+        res = {"do": "stop", "stopped": 0, "names": [], "memory_gb": 0}
     st["proposals"].pop(pid, None)
     for k, a in list(st.get("alerts", {}).items()):
         if a.get("proposal") == pid:

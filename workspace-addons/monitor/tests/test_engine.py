@@ -265,6 +265,37 @@ def test_a_suggestion_older_than_24_hours_is_dropped_and_not_runnable(env):
     assert "proposal" not in alert and "verb" not in alert
 
 
+def test_a_pressed_suggestion_keeps_the_same_limits_and_records_as_a_rule_action(env):
+    root = env["root"]
+    pid = _open_suggestion(env)
+    st = store.state(root)
+    table = [P(12, 1, "Simulator", age=2700)]
+    res = act.run_proposal(root, pid, "human:test", st, table, set(), T0 + 700)
+    assert res["stopped"] == 1 and env["signals"] == [(12, False)]
+    assert st["rules"]["b-leftover-programs"]["actions"] == [T0 + 700]  # counts toward the rule's actions an hour
+    assert st["machine_stops"] == [T0 + 700]  # and the computer's stops an hour
+    assert next(iter(st["pending_stops"].values()))["pid"] == 12  # the force follows after the grace time
+    log = store.actions(root)
+    assert any(a.get("intent") and a["do"] == "stop" for a in log)  # intent first, then the result
+    assert any(a.get("proposal") == pid and a.get("stopped") == 1 for a in log)
+    assert any(a[0] == "log" and "as human:test asked" in a[2] for a in env["notices"])
+
+
+def test_a_pressed_suggestion_is_refused_at_the_rule_limit_and_at_the_machine_limit(env):
+    root = env["root"]
+    pid = _open_suggestion(env)
+    table = [P(12, 1, "Simulator", age=2700)]
+    st = store.state(root)
+    st["rules"]["b-leftover-programs"] = {"actions": [T0 + 600, T0 + 650, T0 + 690]}
+    with pytest.raises(RuntimeError, match="as often as it may"):
+        act.run_proposal(root, pid, "human:test", st, table, set(), T0 + 700)
+    st["rules"]["b-leftover-programs"] = {}
+    st["machine_stops"] = [T0 + 600 + i for i in range(act.MACHINE_STOPS_PER_HOUR)]
+    with pytest.raises(RuntimeError, match="as often as it may"):
+        act.run_proposal(root, pid, "human:test", st, table, set(), T0 + 700)
+    assert env["signals"] == [] and pid in st["proposals"]  # nothing was stopped, the suggestion stays open
+
+
 def test_a_helper_may_not_press_someone_elses_suggestion(env, monkeypatch, capsys):
     root = env["root"]
     st = store.state(root)
