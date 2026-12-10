@@ -28,7 +28,8 @@ Files in the key folder of the guarded orch home (0600, written under keys.lock,
 The relay counts every flow against the workspace (contracts/relay-signin.md: 20 open, 60 an hour), and the
 start needs no sign-in. So `start` gives each client address (an IPv6 address by its /64) its own budget,
 ADDR_STARTS, kept in memory by the page server like the password door's address tries (ORCH-3684): one
-caller cannot use up the workspace's budget and lock everyone else out.
+caller cannot use up the workspace's budget and lock everyone else out. Callers whose address is not known
+share one budget (UNKNOWN_STARTS), also under the relay's.
 Nothing here logs a code, verifier, nonce or browser value.
 """
 
@@ -64,6 +65,10 @@ RIGHTS = ("owner", "member")
 # Starts per client address: (window in seconds, most starts in it). Far under the relay's 20 open and 60 an
 # hour per workspace, so one address never holds more than a quarter of it.
 ADDR_STARTS = ((FLOW_LIFE, 5), (3600, 10))
+# Starts whose address is not known (UNKNOWN: a proxy in front that does not say who called) share one budget,
+# still under the relay's, so a caller hidden that way cannot use up what callers with an address have left.
+UNKNOWN = "?"
+UNKNOWN_STARTS = ((FLOW_LIFE, 10), (3600, 30))
 ADDR_KEEP = 5000  # addresses remembered at most (memory stays bounded)
 BACK_PATH = "/signin/relay/back"
 _STATE_RE = re.compile(r"[A-Za-z0-9_-]{22,128}")
@@ -299,17 +304,18 @@ def addr_key(addr: str) -> str:
 
 def _addr_take(addr: str):
     """Count one start for this client address, or raise TooMany when its budget is used up. Counted before
-    the relay is asked, so parallel starts cannot pass the limit. An unknown address ("") is not counted (a
-    proxy that does not say who called would otherwise put everyone in one budget a script could use up).
+    the relay is asked, so parallel starts cannot pass the limit. UNKNOWN shares one budget (UNKNOWN_STARTS);
+    "" (a browser on this computer itself) is not counted.
     Returns what `_addr_give_back` needs."""
     if not addr:
         return None
     key, now = addr_key(addr), time.monotonic()
-    longest = max(w for w, _ in ADDR_STARTS)
+    budget = UNKNOWN_STARTS if key == UNKNOWN else ADDR_STARTS
+    longest = max(w for w, _ in budget)
     with _ADDR_LOCK:
         times = [t for t in _ADDR.get(key, []) if now - t < longest]
         wait = 0.0
-        for window, most in ADDR_STARTS:
+        for window, most in budget:
             inside = [t for t in times if now - t < window]
             if len(inside) >= most:
                 wait = max(wait, window - (now - inside[-most]))
@@ -346,7 +352,7 @@ def start(root: Path, origin: str, addr: str) -> tuple[str, str]:
     """Start a sign-in for a browser on `origin` (scheme://host[:port], the address the browser used; the
     relay decides whether it may send people back there) from the client address `addr`. Returns (the relay
     page to send the browser to, the value for the browser's cookie). Raises TooMany when `addr` started too
-    many sign-ins (ADDR_STARTS); "" = not known, not counted."""
+    many sign-ins (ADDR_STARTS); UNKNOWN = not known (one shared budget); "" = this computer, not counted."""
     if not door_on(root):
         raise Refused(NOT_ON)
     clean = origin_of(origin)

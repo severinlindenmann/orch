@@ -235,33 +235,47 @@ def test_one_address_cannot_use_up_the_workspace_sign_in_budget(live):
 
 
 class _H:
-    def __init__(self, peer, xff=None):
+    def __init__(self, peer, xff=None, host=HOST):
         from email.message import Message
 
         self.client_address = (peer, 1)
         self.headers = Message()
+        self.headers["Host"] = host
         if xff is not None:
             self.headers["X-Forwarded-For"] = xff
 
+    def _remote(self):
+        return False
+
 
 @pytest.mark.parametrize(
-    "peer, xff, want",
+    "peer, xff, host, want",
     [
-        (
-            "198.51.100.4",
-            "203.0.113.9",
-            "198.51.100.4",
-        ),  # another computer: its own address, no header trusted
-        ("127.0.0.1", "10.0.0.1, 203.0.113.9", "203.0.113.9"),  # the proxy here: its (right-most) entry
-        ("::ffff:127.0.0.1", "203.0.113.9", "203.0.113.9"),  # the same on a dual-stack server
-        ("127.0.0.1", None, ""),  # a browser here, or a proxy that does not say: not counted
-        ("127.0.0.1", "not-an-address", ""),
+        ("198.51.100.4", "203.0.113.9", HOST, "198.51.100.4"),  # another computer: its own address
+        ("127.0.0.1", "10.0.0.1, 203.0.113.9", HOST, "203.0.113.9"),  # the proxy here: its right-most entry
+        ("::ffff:127.0.0.1", "203.0.113.9", HOST, "203.0.113.9"),  # the same on a dual-stack server
+        ("127.0.0.1", None, HOST, "?"),  # a proxy that does not say who called: the shared budget
+        ("127.0.0.1", "not-an-address", HOST, "?"),
+        ("127.0.0.1", None, "127.0.0.1:8780", ""),  # a browser on this computer itself: not counted
     ],
 )
-def test_the_client_address(peer, xff, want):
+def test_the_client_address(peer, xff, host, want):
     from orch_dashboard import relaylogin
 
-    assert relaylogin.client_addr(_H(peer, xff)) == want
+    assert relaylogin.client_addr(_H(peer, xff, host)) == want
+    assert relaylogin.UNKNOWN == signin_relay.UNKNOWN
+
+
+def test_callers_with_no_known_address_share_one_budget_under_the_relays(live):
+    root, port, relay = live
+    _on(root)
+    hidden = [Browser(port).req("POST", "/signin/relay/start", {})[0].status for _ in range(25)]
+    assert hidden.count(200) == signin_relay.UNKNOWN_STARTS[0][1] and set(hidden) == {200, 429}
+    assert len(relay.flows) < 20  # the relay still has room
+    person = Browser(port, addr="198.51.100.7")
+    code, state = relay.sign_in(_start(person))
+    r, _ = person.req("GET", "/signin/relay/back?" + urlencode({"code": code, "state": state}), origin=False)
+    assert r.status == 303
 
 
 def test_back_without_the_flow_cookie_is_refused(live):

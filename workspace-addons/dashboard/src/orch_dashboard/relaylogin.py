@@ -28,6 +28,9 @@ from urllib.parse import parse_qs
 from . import pwlogin, tokenlogin
 
 START = "/signin/relay/start"
+UNKNOWN = (
+    "?"  # orch.signin_relay.UNKNOWN: a caller whose address is not known (kept here: orch may be missing)
+)
 BACK = "/signin/relay/back"
 FLOW_COOKIE = "orch_relay_flow"
 PAGE_COOKIE = (
@@ -59,8 +62,9 @@ def _origin(h) -> str:
 def client_addr(h) -> str:
     """The browser's address: the socket peer; when the peer is this computer (the TLS proxy in front), the
     right-most `X-Forwarded-For` entry, the one the proxy added (the relay's own rule, signin_pages.rs).
-    "" when it is not known (this computer without a usable X-Forwarded-For: a browser here, or a proxy that
-    does not say who called): such starts are not counted per address. One proxy hop is trusted."""
+    Without a usable X-Forwarded-For from this computer: "" for a browser on this computer itself (Host is this
+    computer's own name, not the port for other computers: not counted), else signin_relay.UNKNOWN (a proxy
+    that does not say who called: one shared budget). One proxy hop is trusted."""
     try:
         peer = str(h.client_address[0])
     except (AttributeError, IndexError, TypeError):
@@ -75,9 +79,14 @@ def client_addr(h) -> str:
         return peer
     entries = [e.strip() for v in (h.headers.get_all("X-Forwarded-For") or []) for e in v.split(",")]
     try:
-        return str(ipaddress.ip_address(entries[-1])) if entries else ""
+        if entries:
+            return str(ipaddress.ip_address(entries[-1]))
     except ValueError:
-        return ""
+        pass
+    raw = (h.headers.get("Host") or "").strip().lower()
+    host = raw.rsplit("]", 1)[0] + "]" if raw.startswith("[") else raw.split(":", 1)[0]
+    remote = getattr(h, "_remote", lambda: False)()
+    return "" if host in ("127.0.0.1", "localhost", "[::1]") and not remote else UNKNOWN
 
 
 def start_post(h):

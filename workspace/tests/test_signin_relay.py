@@ -562,3 +562,11 @@ def test_a_start_the_relay_did_not_take_does_not_count(tws):
 def test_an_unknown_address_is_not_counted(tws):
     for _ in range(signin_relay.ADDR_STARTS[1][1] + 2):
         signin_relay.start(tws, ORIGIN, "")
+
+
+def test_callers_with_no_known_address_share_one_budget(tws):
+    for _ in range(signin_relay.UNKNOWN_STARTS[0][1]):
+        signin_relay.start(tws, ORIGIN, signin_relay.UNKNOWN)
+    with pytest.raises(signin_relay.TooMany):
+        signin_relay.start(tws, ORIGIN, signin_relay.UNKNOWN)
+    signin_relay.start(tws, ORIGIN, "198.51.100.7")
