@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from orch import runs as run_files
 from orch import tickets
 from orch.services import pid_alive
 
@@ -92,6 +93,11 @@ def test_seeds_tickets_orch_reads(proj, run, capsys, validate):
     assert any((ws / ".orch" / "tickets").glob("t_*/artifacts/*.png"))
     counter = json.loads((ws / ".orch" / "ticket-counter.json").read_text())
     assert counter["last"] == 300
+    # ORCH-3671: queued-input files like a busy workspace's, each one read by orch and delivered
+    pending = sorted((ws / ".orch" / "run" / "pending").glob("t_*.jsonl"))
+    assert 60 < len(pending) < 240
+    for p in pending[:10]:
+        assert run_files._pending_read(ws, p.stem) and run_files.undelivered(ws, p.stem) == []
 
 
 def test_live_records_name_a_stand_in_never_the_caller(proj, run, capsys):
