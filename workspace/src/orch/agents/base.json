@@ -49,7 +49,7 @@
       },
       "permission_choices": [{ "mode": "ask", "label": "Default" }, { "mode": "edits", "label": "Accept edits" }, { "mode": "auto", "label": "Auto" }, { "mode": "full", "label": "Bypass permissions" }],
       "hooks": { "SessionStart": "orch run event --kind session", "Stop": "orch run event --kind idle", "StopFailure": "orch run event --kind idle", "Notification": "orch run event --kind attention", "UserPromptSubmit": "orch run event --kind working" },
-      "session": { "id": "chosen-by-orch", "hand_started": "hook:SessionStart", "missing": "No conversation found with session ID", "transcript": { "dir_env": "CLAUDE_CONFIG_DIR", "home": ".claude", "path": ["projects", "{folder}", "{session}.jsonl"] }, "chat_files": { "dir_env": "CLAUDE_CONFIG_DIR", "home": ".claude", "glob": "projects/*/{session}.jsonl", "lines": "chat" } },
+      "session": { "id": "chosen-by-orch", "hand_started": "hook:SessionStart", "notices": "task-notification", "missing": "No conversation found with session ID", "transcript": { "dir_env": "CLAUDE_CONFIG_DIR", "home": ".claude", "path": ["projects", "{folder}", "{session}.jsonl"] }, "chat_files": { "dir_env": "CLAUDE_CONFIG_DIR", "home": ".claude", "glob": "projects/*/{session}.jsonl", "lines": "chat" } },
       "dir_args": { "after": "claude", "args": ["--add-dir", "{dir}"] },
       "capabilities": { "resume": true, "choose_session_id": true, "interactive_tmux": true, "hooks": true, "stream": true, "permission_retry": true, "subagents": true, "usage": true },
       "files": { "instructions_link": { "CLAUDE.local.md": "@AGENTS.md" }, "skills_link": ".claude/skills" }

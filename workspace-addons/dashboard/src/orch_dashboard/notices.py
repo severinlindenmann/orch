@@ -1,7 +1,7 @@
 """A helper's own subagents as one small card each in the Chat (ORCH-3564, FERN-50, the owner's pick: variant A).
 
 The tool tells its session that a subagent it started in the background stopped by typing a notice as a "user"
-line (Claude: <task-notification> with task-id, tool-use-id, output-file, status, summary, note and result). The
+line (e.g. a <task-notification> with task-id, tool-use-id, output-file, status, summary, note and result). The
 Chat showed that raw text as a full-width "You" message. orch reads it into the same few fields for every engine
 (name, engine, state, times, a short teaser, the report) and the page draws one card per task: the running card
 of a launch turns into the finished one, and a second notice of the same task (it was resumed) updates its card.
@@ -20,7 +20,24 @@ TEASER = 240  # characters of the two-line teaser
 NAME = 80  # characters of a card's name
 TECH = 400  # characters of one technical detail
 
-_CLAUDE = "<task-notification>"
+# the notice format this module reads; its engine is the adapter that declares it (session.notices)
+FORMAT = "task-notification"
+_START = "<task-notification>"
+
+
+def engine() -> str:
+    """The label of the agent tool that writes these notices, from orch's adapter data (session.notices); ""
+    when orch's adapters can not be read."""
+    try:
+        from orch.adapters import notice_label
+    except ImportError:
+        return ""
+    try:
+        return notice_label(FORMAT)
+    except Exception:  # noqa: BLE001 - a broken adapter list shows a card without an engine chip, never an error
+        return ""
+
+
 _AGENT_NAME = re.compile(
     r'^\s*(?:Agent|Task|Subagent|Background command|Monitor event:?)\s+"(.+?)"', re.IGNORECASE
 )
@@ -74,9 +91,9 @@ def _short(s: str, n: int) -> str:
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 
-def claude(text: str) -> dict | None:
-    """Claude Code's <task-notification> as the card's fields, or None when the text is no such notice."""
-    if not isinstance(text, str) or not text.lstrip().startswith(_CLAUDE):
+def task_notification(text: str) -> dict | None:
+    """A <task-notification> as the card's fields, or None when the text is no such notice."""
+    if not isinstance(text, str) or not text.lstrip().startswith(_START):
         return None
     task = _tag(text, "task-id")
     tool = _tag(text, "tool-use-id")
@@ -99,7 +116,7 @@ def claude(text: str) -> dict | None:
         "task": _short(task, TECH),
         "tool": _short(tool, TECH),
         "name": _short(name or "A helper", NAME),
-        "engine": "" if summary.lower().startswith(("background command", "monitor")) else "Claude",
+        "engine": "" if summary.lower().startswith(("background command", "monitor")) else engine(),
         "state": state,
         "report": report,
         "file": _short(_tag(text, "output-file"), TECH),
@@ -110,7 +127,7 @@ def claude(text: str) -> dict | None:
     return out
 
 
-ADAPTERS = (claude,)  # one per engine; the first that knows the text wins
+ADAPTERS = (task_notification,)  # one per engine; the first that knows the text wins
 
 
 def parse(text: str) -> dict | None:
@@ -184,7 +201,7 @@ def running(cards: list[dict], agents: dict, safe, now: float | None = None, max
                 "w": "n",
                 "at": at,
                 "name": safe(_short(str(a.get("what") or "A helper"), NAME)),
-                "engine": "Claude",
+                "engine": engine(),
                 "state": "running",
                 "teaser": "",
                 "text": "",
