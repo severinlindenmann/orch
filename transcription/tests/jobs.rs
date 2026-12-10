@@ -552,3 +552,43 @@ async fn deleting_a_running_job_stops_it_after_the_current_piece() {
         .next()
         .is_none());
 }
+
+#[tokio::test]
+async fn a_recording_that_breaks_off_is_done_and_says_where() {
+    // ORCH-3800 option 1: the readable part is transcribed, the status and the result name the cut
+    let h = harness(Arc::new(FakeEngine::default()));
+    let mut cut = fixture("jfk.webm");
+    let n = cut.len();
+    for b in &mut cut[n / 2..n / 2 + 64] {
+        *b = 0xff;
+    }
+    start_worker(&h);
+    let (s, v) = create(&h, &h.token, Some(&b64(&KEY)), blob("audio/webm", &cut)).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    let v = wait_for(&h, &id, "done").await;
+    let at = v["cut_at"].as_f64().expect("status names the cut");
+    assert!(at > 1.0 && at < 10.0, "{v}");
+    let (_, out) = h
+        .call(
+            "GET",
+            &format!("/v1/jobs/{id}/result"),
+            Some(&h.token),
+            &[],
+            vec![],
+        )
+        .await;
+    let (_, body) = opf1::open(&opf1::result_key(&KEY), &out).unwrap();
+    let r: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(r["cut_at"].as_f64(), Some(at));
+    // a whole recording has no cut_at at all
+    let (_, v) = create(
+        &h,
+        &h.token,
+        Some(&b64(&KEY)),
+        blob("audio/webm", &fixture("jfk.webm")),
+    )
+    .await;
+    let v = wait_for(&h, v["id"].as_str().unwrap(), "done").await;
+    assert!(v.get("cut_at").is_none(), "{v}");
+}

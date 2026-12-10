@@ -162,8 +162,21 @@ pub async fn files_post(
                 st.cfg.max_file_mb
             ))
         })?;
-    let v = files::upload(&st, &w, bytes, expires, q.size)?;
+    let size = q.size;
+    let v = off_async(&st, move |st| files::upload(st, &w, bytes, expires, size)).await?;
     Ok((StatusCode::CREATED, Json(v)).into_response())
+}
+
+/// File writes (up to max_file_mb) and their database steps on the blocking pool, never on the async threads that
+/// answer every other call (ORCH-3816 H).
+async fn off_async<T: Send + 'static>(
+    st: &State,
+    f: impl FnOnce(&State) -> ApiResult<T> + Send + 'static,
+) -> ApiResult<T> {
+    let st = st.clone();
+    tokio::task::spawn_blocking(move || f(&st))
+        .await
+        .map_err(|e| ApiError::internal(format!("the file could not be saved: {e}")))?
 }
 
 /// Lifetime from `?days=` / `?permanent=1`, checked against the workspace rights.
@@ -255,7 +268,9 @@ pub async fn files_put(
                 st.cfg.max_file_mb
             ))
         })?;
-    Ok(Json(files::replace(&st, &w, &id, bytes, q.size)?))
+    let size = q.size;
+    let v = off_async(&st, move |st| files::replace(st, &w, &id, bytes, size)).await?;
+    Ok(Json(v))
 }
 
 pub async fn apps_put(
