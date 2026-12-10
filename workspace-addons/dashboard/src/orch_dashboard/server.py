@@ -2192,6 +2192,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if why:
             return self._send(403, why.encode(), "text/plain; charset=utf-8")
         if px:
+            # ORCH-3700: an add-on acts on a POST only for someone who may act here (the person's session, a token
+            # login's picked profile, or a frame pass that may act): the add-on's own fence sees only our Origin.
+            if not self._can_act():
+                from orch.pagesession import SIGNIN_MSG
+
+                return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
             return self._proxy("POST", px.group(1), px.group(2), "")
         _PORTS.clear()  # an action may start, stop or restart add-ons: every port is looked up live next time
         self.puller.forget()  # and change what an add-on's view says: the next open pulls it again
