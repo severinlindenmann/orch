@@ -142,6 +142,18 @@
     return true;
   }
 })();
+// ORCH-3569 (owner: Review slow over the private address): the first state read starts with this, the page's first
+// script, side by side with the ~90 script files, not after the last of them (it waited 1.5 s for them on a cold load).
+// It waits for a sign-in in progress (window.fetch above); app.js takes it once for its first read (orchFirstState).
+// Not on a shared copy (its scripts are inline) nor on the sign-in page.
+(function () {
+  var me = document.currentScript;
+  if (!me || !me.src || document.documentElement.hasAttribute("data-signin-only")) return;
+  try {
+    window.orchFirstState = window.fetch("/api/state", { cache: "no-store" });
+    window.orchFirstState.catch(function () { /* app.js reads again */ });
+  } catch (e) { window.orchFirstState = null; }
+})();
 // A page loaded while an add-on change reinstalls orch can get its scripts missing or empty (the old server still
 // answers while the files are replaced) and then stays on the loading skeleton (ORCH-1034, seen in the walk). A
 // script of this page that fails to load: reload once a few seconds later, when the restarted server serves them,
