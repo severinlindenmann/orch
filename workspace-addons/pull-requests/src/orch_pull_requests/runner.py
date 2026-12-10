@@ -491,7 +491,10 @@ class Runner:
         u, head = r["url"], str(v.get("headRefOid") or "")
         look = getattr(self.gh, "own_checks", None)
         got = look(u) if look is not None else None
-        if got is None:  # GitHub did not answer that read (or an older GitHub part): the failed names only
+        if got is None and look is not None:  # unreadable now (timeout, no answer): hold, no try used
+            self._hold(r, "its own checks cannot be read yet; it keeps its place and the others go on")
+            return False
+        if got is None:  # an older GitHub part: the failed names only
             rows, pending, stopped = [{"name": n, "link": ""} for n in sorted(self.failed_checks(u))], [], []
         else:
             rows, pending = list(got.get("failed") or []), list(got.get("pending") or [])

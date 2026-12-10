@@ -26,7 +26,7 @@ NOT_SIGNED_IN = "GitHub isn't signed in on this computer: run gh auth login once
 FIELDS = """number title url state isDraft mergeable mergeStateStatus baseRefName headRefName headRefOid updatedAt
 createdAt mergedAt
 author { login }
-commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
   __typename
   ... on CheckRun { name status conclusion startedAt checkSuite { workflowRun { databaseId workflow { name } } } }
   ... on StatusContext { context state }
