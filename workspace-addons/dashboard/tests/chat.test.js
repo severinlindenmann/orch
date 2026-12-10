@@ -389,3 +389,25 @@ test('an unsure item gets one card with up to three tickets, New ticket and Keep
   const chip = nodes(box, n => n.attrs?.['data-chat-action'] === 'jump-unsure');
   assert.equal(chip.length, 1); assert.match(chip[0].textContent, /1 needs you/);
 });
+// ORCH-3707: Send kept the box open; what was typed during the send is never wiped, and another chat's box is left alone.
+test('words typed while a message is being sent stay in the box', async () => {
+  const c = context();
+  let release;
+  c.window.orchAct = () => new Promise(r => { release = r; });
+  const box = {value:'a', style:{height:'40px'}, getAttribute:k => (k === 'data-thread' ? 'chat' : null)};
+  const other = {value:'a', style:{}, getAttribute:k => (k === 'data-thread' ? 'g_other' : null)};
+  c.document.querySelector = () => null;
+  c.document.querySelectorAll = () => [other, box];
+  vm.runInContext("chatUi.drafts.chat = 'a'", c);
+  const sending = c.chatSend();
+  vm.runInContext("chatUi.drafts.chat = 'a b'", c); box.value = 'a b';  // typed before the answer
+  release({ok:true});
+  await sending;
+  assert.equal(vm.runInContext('chatUi.drafts.chat', c), 'a b');
+  assert.equal(box.value, 'a b');
+  // unchanged during the send: this thread's box is cleared, never another one
+  vm.runInContext("chatUi.drafts.chat = 'next'", c); box.value = 'next';
+  const again = c.chatSend(); release({ok:true}); await again;
+  assert.equal(vm.runInContext('chatUi.drafts.chat', c), '');
+  assert.equal(box.value, ''); assert.equal(other.value, 'a');
+});
