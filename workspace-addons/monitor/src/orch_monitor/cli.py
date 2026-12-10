@@ -10,6 +10,9 @@
     orch monitor clean --list | clean <suggestion id|entry>
     orch monitor stop <suggestion id>
     orch monitor start|stop|status|run    the background loop (orch start runs it)
+    orch monitor computers                other computers Monitor reads (ORCH-3578)
+    orch monitor computer add <name> --ssh <host> | --winvm <clone> [--vm] [--production]
+    orch monitor computer check|remove <name>
     view --json, needs --json, before-start --json, act <verb> --by X --json -- <target>   (for orch itself)
 
 Every command takes --json and ends with the next step (R2.7). Refusals exit 2 with one plain sentence (R8.4).
@@ -27,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, rules, store
+from . import act, api, catalogue, remote, rules, store
 from .rules import RuleError
 
 ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
@@ -133,10 +136,107 @@ def now_text(doc: dict) -> str:
     for a in doc.get("alerts", [])[:5]:
         hint = f"  ->  orch monitor {a['verb']} {a['proposal']}" if a.get("proposal") else ""
         lines.append(f"  ! {a.get('text') or a['title']}{hint}")
+    for o in doc["computers"][1:]:
+        lines.append("  " + computer_line(o))
     if not doc.get("live"):
         lines.append("  (Monitor's loop is not running: rules do not act. Start it: orch monitor start)")
     lines.append("Next: orch monitor rules  (what the rules watch)  ·  orch monitor log  (what they did)")
     return "\n".join(lines)
+
+
+def computer_line(o: dict) -> str:
+    """One line per other computer: its four numbers, or why it shows none."""
+    tag = " (production)" if o.get("production") else ""
+    if not o.get("up"):
+        why = o.get("problem") or "not looked at yet"
+        seen = f"; last seen {o['last_seen']}" if o.get("last_seen") else ""
+        return f"{o['name']}{tag}: no numbers: {why}{seen}"
+    f = o["four"]
+    disks = ", ".join(f"{d['label']} {d['free_gb']:.0f} GB free" for d in o.get("disks", [])[:6])
+    return f"{o['name']}{tag}: Processor {_n(f['cpu_pct'], '%')} · Memory {_n(f['memory_pct'], '%')}" + (
+        f" · {disks}" if disks else ""
+    )
+
+
+# ---------------------------------------------------------------- other computers (ORCH-3578)
+
+
+def cmd_computers(args, root: Path) -> int:
+    doc = api.status(root)
+    others = doc["computers"][1:]
+    if not others:
+        return emit(
+            args,
+            {"computers": []},
+            "Monitor reads no other computer yet. Add one: orch monitor computer add <name> --ssh <host>",
+        )
+    lines = [computer_line(o) for o in others]
+    lines.append("Next: orch monitor computer check <name>  (one look now)")
+    return emit(args, {"computers": others}, "\n".join(lines))
+
+
+def cmd_computer(args, root: Path) -> int:
+    name = args.name
+    if not name:
+        raise Refused("Name the computer: orch monitor computer <add|check|remove> <name>")
+    if args.sub == "add":
+        if bool(args.ssh) == bool(args.winvm):
+            raise Refused("Say how Monitor reaches it: --ssh <host from your ssh config> or --winvm <clone>.")
+        raw = {
+            "name": name,
+            "reach": f"ssh:{args.ssh}" if args.ssh else f"winvm:{args.winvm}",
+            "production": bool(args.production),
+            **({"kind": "vm"} if args.vm else {}),
+        }
+        try:
+            c = remote.add(root, raw)
+        except ValueError as e:
+            raise Refused(str(e)) from None
+        store.audit(
+            root, {"do": "added", "computer": c["name"], "reach": c["reach"].split(":")[0], "by": actor(args.by)}
+        )
+        look = remote.probe(c)
+        remote.save_looks(root, {**remote.saved(root), c["name"]: _seen(look)})
+        text = f"Added {c['name']} ({c['reach']}{', production: rules only warn' if c['production'] else ''}). "
+        text += _look_words(look)
+        return emit(args, {"computer": c, "look": _look_json(look)}, text + "\nNext: orch monitor")
+    have, _ = remote.load(root)
+    c = next((x for x in have if x["name"] == name), None)
+    if c is None:
+        raise Refused(f"Monitor reads no computer {name}. See them: orch monitor computers")
+    if args.sub == "remove":
+        remote.remove(root, name)
+        looks = remote.saved(root)
+        looks.pop(name, None)
+        remote.save_looks(root, looks)
+        store.audit(root, {"do": "removed", "computer": name, "by": actor(args.by)})
+        return emit(args, {"removed": name}, f"Monitor no longer reads {name}. Next: orch monitor computers")
+    look = remote.probe(c)
+    remote.save_looks(root, {**remote.saved(root), name: _seen(look, remote.saved(root).get(name))})
+    return emit(args, {"computer": c, "look": _look_json(look)}, _look_words(look) + "\nNext: orch monitor")
+
+
+def _seen(look: dict, prev: dict | None = None) -> dict:
+    if look.get("state") == "up":
+        return {**look, "last_seen": look["at"]}
+    return {**look, **({"last_seen": prev["last_seen"]} if (prev or {}).get("last_seen") else {})}
+
+
+def _look_json(look: dict) -> dict:
+    return remote.look_to_dict(look)
+
+
+def _look_words(look: dict) -> str:
+    if look.get("state") == "up":
+        s = look["sample"]
+        disks = ", ".join(f"{d.label} {d.free_gb:.0f} GB free" for d in s.disks[:6]) or "no disks"
+        return f"It answers: processor {_n(s.cpu_pct, '%')}, memory {_n(s.memory_pct, '%')}, {disks}."
+    if look.get("state") == "stopped":
+        return f"{look.get('error')} Monitor reads it while it runs."
+    return (
+        f"It does not answer: {look.get('error')} Check that `ssh <host>` works without a password prompt "
+        "(key in your ssh-agent, host key known)."
+    )
 
 
 # ---------------------------------------------------------------- rules
@@ -270,7 +370,7 @@ def rule_add(args, root: Path, who: str) -> int:
         "title": args.title
         or f"{args.then} when {when['metric']} is {'over' if 'over' in when else 'under'} "
         f"{when.get('over', when.get('under'))}",
-        "computer": "this",
+        "computer": args.computer or "this",
         "watch": watch,
         "when": when,
         "then": then,
@@ -716,6 +816,7 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--started-by", choices=["orch", "anyone"])
     r.add_argument("--ends", help="ticket_done | never | YYYY-MM-DD")
     r.add_argument("--per-hour", type=int)
+    r.add_argument("--computer", help="this | others | <name> (orch monitor computers); others warn and suggest only")
     d = s("dry-run", "what every rule (or one) would do right now; changes nothing")
     d.add_argument("id", nargs="?")
     s("tick", "one look now, with the actions the rules allow")
@@ -734,6 +835,14 @@ def parser() -> argparse.ArgumentParser:
     s("status", "is the loop running, and the numbers")
     rn = s("run", "run the loop in this window")
     rn.add_argument("--port", type=int)
+    s("computers", "other computers Monitor reads, with their numbers")
+    cp = s("computer", "add, check or remove another computer (SSH or winvm, read only)")
+    cp.add_argument("sub", choices=["add", "check", "remove"])
+    cp.add_argument("name", nargs="?")
+    cp.add_argument("--ssh", help="a host from your ssh config (key in your ssh-agent)")
+    cp.add_argument("--winvm", help="a winvm clone (read only while it runs; never started)")
+    cp.add_argument("--vm", action="store_true", help="it is a virtual computer, not a server")
+    cp.add_argument("--production", action="store_true", help="a production server: rules only warn there")
     s("view", "the dashboard tab (orch)")
     s("needs", "rows for orch needs (orch)")
     s("before-start", "may a new helper start now (orch)")
@@ -767,8 +876,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "tick":
             from . import loop
 
-            doc = loop.tick(root)
+            doc = loop.tick(root, wait_remote=True)
             return emit(args, doc, now_text(doc))
+        if args.cmd == "computers":
+            return cmd_computers(args, root)
+        if args.cmd == "computer":
+            return cmd_computer(args, root)
         if args.cmd == "log":
             return cmd_log(args, root)
         if args.cmd == "history":

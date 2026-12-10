@@ -1,0 +1,111 @@
+{
+ "schema": "orch.addon-view/1",
+ "generated_at": "2026-12-09T09:00:00Z",
+ "header": {
+  "link": {
+   "label": "← Add-ons",
+   "to": "app:settings/addons"
+  }
+ },
+ "blocks": [
+  {
+   "type": "list",
+   "title": "Saved lessons",
+   "count": 53,
+   "items": [
+    {
+     "title": "Lesson 3.",
+     "subtitle": "Added 15 Nov by Claude",
+     "actions": [
+      {
+       "label": "Edit",
+       "action": {
+        "op": "addon.prompt",
+        "args": {
+         "verb": "edit",
+         "target": "l_000003",
+         "value": "Lesson 3.",
+         "label": "Edit lesson"
+        }
+       }
+      },
+      {
+       "label": "Delete",
+       "tone": "bad",
+       "action": {
+        "op": "addon.act",
+        "args": {
+         "verb": "rm",
+         "target": "l_000003"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "title": "Lesson 2.",
+     "subtitle": "Added 15 Nov by Claude",
+     "actions": [
+      {
+       "label": "Edit",
+       "action": {
+        "op": "addon.prompt",
+        "args": {
+         "verb": "edit",
+         "target": "l_000002",
+         "value": "Lesson 2.",
+         "label": "Edit lesson"
+        }
+       }
+      },
+      {
+       "label": "Delete",
+       "tone": "bad",
+       "action": {
+        "op": "addon.act",
+        "args": {
+         "verb": "rm",
+         "target": "l_000002"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "title": "Lesson 1.",
+     "subtitle": "Added 15 Nov by Claude",
+     "actions": [
+      {
+       "label": "Edit",
+       "action": {
+        "op": "addon.prompt",
+        "args": {
+         "verb": "edit",
+         "target": "l_000001",
+         "value": "Lesson 1.",
+         "label": "Edit lesson"
+        }
+       }
+      },
+      {
+       "label": "Delete",
+       "tone": "bad",
+       "action": {
+        "op": "addon.act",
+        "args": {
+         "verb": "rm",
+         "target": "l_000001"
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "page": {
+    "at": 0,
+    "of": 2,
+    "from": 50
+   }
+  }
+ ]
+}

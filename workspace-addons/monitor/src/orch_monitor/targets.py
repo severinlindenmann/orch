@@ -30,6 +30,8 @@ class Ctx:
     services: dict = field(default_factory=dict)  # name -> True (answers) / False
     history: list = field(default_factory=list)  # minute rows, oldest first
     orch_disk: str | None = None
+    computers: list = field(default_factory=list)  # other computers (remote.load), in their order
+    looks: dict = field(default_factory=dict)  # name -> their last look (remote.Board / remote.saved)
 
 
 def slope(points: list[tuple[float, float]]) -> tuple[float, float] | None:
@@ -74,7 +76,26 @@ def computer_values(ctx: Ctx) -> dict:
         "load_per_core": s.load_per_core,
         "helpers": ctx.helpers,
         "swap_gb": round(s.swap_used_gb, 2) if s.swap_used_gb is not None else None,
+        "down": 0,
     }
+
+
+def remote_values(look: dict | None) -> dict:
+    """An other computer's numbers. Down: only `down` = 1, every other number None (its rules neither fire nor
+    clear). A stopped VM (never started by Monitor) or one not looked at yet: nothing at all."""
+    state = (look or {}).get("state")
+    s = (look or {}).get("sample")
+    if state == "up" and s is not None:
+        return {
+            "cpu_pct": s.cpu_pct,
+            "memory_pct": s.memory_pct,
+            "load_per_core": s.load_per_core,
+            "helpers": None,
+            "swap_gb": round(s.swap_used_gb, 2) if s.swap_used_gb is not None else None,
+            "down": 0,
+        }
+    none = dict.fromkeys(("cpu_pct", "memory_pct", "load_per_core", "helpers", "swap_gb"))
+    return {**none, "down": 1 if state == "down" else None}
 
 
 def disk_values(d: Disk, ctx: Ctx) -> dict:
@@ -85,10 +106,9 @@ def disk_values(d: Disk, ctx: Ctx) -> dict:
     }
 
 
-def _disks_for(sel: str, ctx: Ctx) -> list[Disk]:
-    ds = ctx.sample.disks
+def _disks_for(sel: str, ds: list[Disk], orch_id: str | None) -> list[Disk]:
     if sel == "orch":
-        return [d for d in ds if d.id == ctx.orch_disk][:1]
+        return [d for d in ds if d.id == orch_id][:1]
     if sel == "*":
         return list(ds)
     if sel == "external":
@@ -140,16 +160,56 @@ def program_values(members: list[dict], now: float) -> dict:
     }
 
 
+def remote_targets(rule: dict, ctx: Ctx) -> list[dict]:
+    """A rule on other computers ("others" or one name): their computer or their disks. A computer that does not
+    answer has no disk targets, so their alerts go quiet until it answers again (only `down` speaks)."""
+    comp = rule.get("computer")
+    kind = kind_of(rule["watch"])
+    out = []
+    for c in ctx.computers:
+        name = c["name"]
+        if comp not in ("others", name):
+            continue
+        look = ctx.looks.get(name)
+        if kind == "computer":
+            if (look or {}).get("state") == "down" and rule["when"]["metric"] != "down":
+                continue  # quiet while it does not answer: its episode and alert end (loop: targets that went away)
+            out.append({"key": f"computer:{name}", "kind": kind, "label": name, "computer": name,
+                        "values": remote_values(look)})  # fmt: skip
+            continue
+        s = (look or {}).get("sample")
+        if kind != "disk" or (look or {}).get("state") != "up" or s is None:
+            continue
+        for d in _disks_for(rule["watch"]["disk"], s.disks, None):
+            hid = f"{name}/{d.id}"
+            out.append(
+                {
+                    "key": f"disk:{hid}",
+                    "kind": kind,
+                    "label": f"{name} {d.label}",
+                    "computer": name,
+                    "values": {
+                        "free_gb": round(d.free_gb, 1),
+                        "free_pct": d.free_pct,
+                        "days_to_full": days_to_full(ctx.history, hid, d.free_gb, ctx.now),
+                    },
+                }
+            )
+    return out
+
+
 def build(rule: dict, ctx: Ctx) -> list[dict]:
     """The targets one rule looks at now."""
     w = rule["watch"]
     kind = kind_of(w)
+    if rule.get("computer", "this") != "this":
+        return remote_targets(rule, ctx)
     if kind == "computer":
         return [{"key": "computer:this", "kind": kind, "label": "This computer", "values": computer_values(ctx)}]
     if kind == "disk":
         return [
             {"key": f"disk:{d.id}", "kind": kind, "label": d.label, "values": disk_values(d, ctx)}
-            for d in _disks_for(w["disk"], ctx)
+            for d in _disks_for(w["disk"], ctx.sample.disks, ctx.orch_disk)
         ]
     if kind == "folders":
         m = ctx.folders.get(w["folders"])

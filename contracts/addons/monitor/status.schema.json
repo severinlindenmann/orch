@@ -33,16 +33,23 @@
     "tone": { "enum": ["good", "warn", "bad"] },
     "computers": {
       "type": "array", "minItems": 1,
-      "description": "This computer first. Other computers come with step 3 (ORCH-3578), same shape.",
+      "description": "This computer first (id this), then the other computers Monitor reads (ORCH-3578), same shape plus kind, reach, production, may, state.",
       "items": {
         "type": "object",
         "required": ["id", "name", "os", "up", "last_seen", "four", "details", "disks"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
-          "os": { "type": "string" },
-          "up": { "type": "boolean" },
+          "os": { "type": ["string", "null"] },
+          "up": { "type": "boolean", "description": "Its numbers are fresh. false: down, stopped or not looked at yet (four numbers null, no disks)." },
           "last_seen": { "$ref": "#/$defs/time" },
+          "kind": { "enum": ["this", "server", "vm"], "description": "Other computers only." },
+          "reach": { "type": "string", "pattern": "^(ssh|winvm):[A-Za-z0-9][A-Za-z0-9._@-]{0,99}$", "description": "How Monitor reaches it; no credentials, ever." },
+          "production": { "type": "boolean", "description": "A production server: rules only warn and suggest there." },
+          "may": { "enum": ["own", "wider", "tell"], "description": "What rules may do there. Other computers: tell (step 3 only reads)." },
+          "state": { "enum": ["up", "down", "stopped", "unknown"], "description": "down: did not answer (its other alerts are quiet); stopped: a VM Monitor never starts." },
+          "checked_at": { "$ref": "#/$defs/time" },
+          "problem": { "type": "string", "maxLength": 200, "description": "Why there are no numbers, in plain words." },
           "four": {
             "type": "object",
             "required": ["cpu_pct", "memory_pct", "disk_free_gb", "days_to_full", "helpers"],
@@ -52,7 +59,7 @@
               "memory_pct": { "$ref": "#/$defs/num", "description": "Memory pressure: memory that is not available (cache counts as free)." },
               "disk_free_gb": { "$ref": "#/$defs/num", "description": "Of the disk orch is on." },
               "days_to_full": { "$ref": "#/$defs/num" },
-              "helpers": { "type": "integer", "minimum": 0 }
+              "helpers": { "type": ["integer", "null"], "minimum": 0, "description": "null on other computers (helpers run here)." }
             }
           },
           "details": {
@@ -88,7 +95,7 @@
           "id": { "type": "string" },
           "rule": { "type": "string" },
           "title": { "type": "string" },
-          "target": { "type": "string", "description": "computer:this, disk:<id>, folders:<entry>, programs:<rule>[:<ticket>], service:<name>." },
+          "target": { "type": "string", "description": "computer:this, disk:<id>, folders:<entry>, programs:<rule>[:<ticket>], service:<name>; other computers: computer:<name>, disk:<name>/<id>." },
           "label": { "type": "string" },
           "do": { "enum": ["tell", "suggest", "hold_starts", "stop", "clean"] },
           "value": { "$ref": "#/$defs/num" },

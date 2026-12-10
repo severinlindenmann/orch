@@ -9,7 +9,7 @@
     "schema": { "const": "orch.monitor.rule/1" },
     "id": { "type": "string", "pattern": "^(r_[a-z0-9]{6,16}|b-[a-z0-9-]{2,40})$", "description": "r_... for added rules, b-... for built-in rules." },
     "title": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^<>\\u0000-\\u001f]*$" },
-    "computer": { "const": "this", "description": "Other computers come with step 3 (ORCH-3578)." },
+    "computer": { "type": "string", "pattern": "^(this|others|[a-z][a-z0-9-]{0,39})$", "description": "this (default), others (every computer added with orch monitor computer add) or the name of one. On other computers a rule watches the computer or its disks and does tell or suggest (ORCH-3578)." },
     "watch": {
       "type": "object",
       "minProperties": 1,

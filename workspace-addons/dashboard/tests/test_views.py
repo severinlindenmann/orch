@@ -112,6 +112,7 @@ def test_pull_ok_stale_error(ws, fake_orch):
     assert r["state"] == "ok" and r["as_of"] == "2026-11-05T08:00:03Z"
     for bad in ("slow", "fail", "junk", "big"):
         mode.write_text(bad)
+        p.forget()  # a good view is kept for a while (ORCH-3584): pull again now
         r = p.pull("scheduler")
         assert r["state"] == "stale" and r["view"] == check_view(example()) and r["message"], bad
 
@@ -122,8 +123,61 @@ def test_invalid_view_never_replaces_last_good(ws, fake_orch):
     v = copy.deepcopy(example())
     v["blocks"][0]["label"] = "<script>"
     (fake_orch.parent / "view.json").write_text(json.dumps(v))
+    p.forget()
     r = p.pull("scheduler")
     assert r["state"] == "stale" and "<script>" not in json.dumps(r["view"])
+
+
+def test_a_good_view_is_kept_and_renewed_in_the_background(ws, fake_orch, monkeypatch):
+    """ORCH-3584: every open started `orch <name> view` (1.5 s for Automation, also on a second open). A young view
+    is served as it is; an older one at once while one pull renews it; an action forgets them (pulls again)."""
+    from orch_dashboard import views
+
+    p = ViewPuller(ws, str(fake_orch))
+    runs = []
+    real = p._run
+    monkeypatch.setattr(p, "_run", lambda name, page=1: runs.append(name) or real(name, page))
+    assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1
+    assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1  # young: no new pull
+    p.last["scheduler"]["fetched"] -= views.VIEW_FRESH + 1
+    assert p.pull("scheduler")["state"] == "ok"  # older: served at once ...
+    for _ in range(100):  # ... and renewed in the background
+        if len(runs) == 2 and not p.inflight:
+            break
+        time.sleep(0.02)
+    assert len(runs) == 2 and time.time() - p.last["scheduler"]["fetched"] < 5
+    p.forget()
+    assert p.pull("scheduler")["state"] == "ok" and len(runs) == 3  # after an action: pulled before answering
+
+
+def test_a_page_of_a_long_list_is_its_own_view(ws, fake_orch):
+    """ORCH-3614: page k > 1 runs `orch <name> view --json --page k` and is kept apart from page 1; page 1 runs the
+    plain command (an add-on without --page never sees the flag); an action forgets every page."""
+    asked = fake_orch.parent / "asked.txt"
+    p = ViewPuller(ws, str(fake_orch))
+    assert p.pull("scheduler")["state"] == "ok" and not asked.exists()
+    assert p.pull("scheduler", 3)["state"] == "ok" and asked.read_text() == "3"
+    assert set(p.last) == {"scheduler", "scheduler?page=3"}
+    asked.unlink()
+    assert p.pull("scheduler", 3)["state"] == "ok" and not asked.exists()  # young: served as it is
+    p.forget()
+    assert p.pull("scheduler", 3)["state"] == "ok" and asked.read_text() == "3"
+    assert p.pull("scheduler", 99999)["state"] == "ok" and asked.read_text() == "10000"
+
+
+def test_a_list_page_must_name_a_real_page():
+    v = example()
+    lst = next(b for b in v["blocks"] if b["type"] == "list")
+    for page, good in (
+        ({"at": 2, "of": 3, "from": 50}, True),
+        ({"at": 4, "of": 3, "from": 150}, False),
+        ({"at": 0, "of": 3, "from": 0}, False),
+        ({"at": 1, "of": 3}, False),
+        ({"at": 1, "of": 3, "from": 0, "x": 1}, False),
+        ({"at": True, "of": 3, "from": 0}, False),
+    ):
+        lst["page"] = page
+        assert (check_view(v) is not None) is good, page
 
 
 def test_no_orch_command_is_an_error_state(ws):
@@ -810,3 +864,15 @@ def test_long_accordion_text_keeps_the_row_and_actions():
     assert row["detail"][1]["lines"] == ["x" * 199 + "…"]
     assert row["actions"] == item["actions"]
     VALIDATOR.validate(out)
+
+
+def test_paged_views_kept_are_limited(tmp_path):
+    """ORCH-3614: asking for many page numbers never grows the held views without limit."""
+    from orch_dashboard import views
+
+    p = views.ViewPuller(tmp_path, "orch")
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-10T00:00:00Z", "blocks": []}
+    p._run = lambda name, page=1: (view, "")
+    for k in range(2, 2 + views.MAX_PAGED_KEPT + 20):
+        p.pull("lessons", k)
+    assert len([k for k in p.last if "?page=" in k]) == views.MAX_PAGED_KEPT

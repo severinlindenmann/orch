@@ -276,6 +276,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "since": alerts.get(key, {}).get("since", now),
             "ticket": starter,
             "phone": do == "hold_starts",
+            "computer": target.get("computer", "this"),
         }
         if do == "suggest":
             prop = _proposal(st, rule, target, now)
@@ -296,6 +297,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
                 "value": value,
                 "ticket": starter,
                 **({"proposal": alert["proposal"]} if alert.get("proposal") else {}),
+                **({"computer": target["computer"]} if target.get("computer") else {}),
             }
         )
         return _write(root, out)

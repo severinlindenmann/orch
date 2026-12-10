@@ -1992,14 +1992,20 @@ def _own_link_keys(root: Path, obj, in_text: bool = False):
     """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
     so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
     carries none). `in_text` (ORCH-3339): also a kept link inside a history line, a question or a note, so the
-    person never reads a cut link that does not open. An older core without the helper: as they are."""
+    person never reads a cut link that does not open. ORCH-3593 (owner): in text a link to an app this
+    workspace published gets its view token back too (phone_view.whole_links, the rules of the person's own
+    phones), so a page link a helper wrote in a chat opens. An older core without the helper: as they are."""
     try:
         from orch.phone_view import with_own_link_keys
     except ImportError:
         return obj
     try:
         if in_text:
-            return with_own_link_keys(root, obj, in_text=True)
+            try:
+                from orch.phone_view import whole_links
+            except ImportError:  # a core before ORCH-3539: file links only
+                return with_own_link_keys(root, obj, in_text=True)
+            return whole_links(root, obj)
         return with_own_link_keys(root, obj)
     except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
         return obj
@@ -2242,9 +2248,23 @@ def load_state(
         return _load_state(root, orch_bin, with_addons, fresh, with_settings)
 
 
+def _index_first(root: Path, orch_bin) -> None:
+    """The real server: this build's one look at the ticket files is taken before the parallel reads start
+    (ORCH-3569). Inside reuse() the readers in this process share it anyway, but the reads answered by the read
+    worker are other processes: at a start without an index file each of them parsed every ticket file itself,
+    side by side with this build. The look writes the index file, so they find it."""
+    if orch_bin != SELF:
+        return
+    with contextlib.suppress(Exception):  # a speed step only: every reader still looks for itself
+        from orch import ticketindex
+
+        ticketindex.broken(root)
+
+
 def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool) -> dict:
     from .actions import actor_name, computer_user
 
+    _index_first(root, orch_bin)
     # The independent `orch ... --json` reads run side by side; .result() in the old order raises as before.
     with ThreadPoolExecutor(max_workers=6) as pool:
         # the live page holds open and recent tickets only (ORCH-522); a snapshot keeps every ticket

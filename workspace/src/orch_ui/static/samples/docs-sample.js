@@ -2026,7 +2026,8 @@ window.DOCS_SAMPLE = {
    "good": [
     "A rule that stops or cleans starts as a try run.",
     "Only programs helpers started are ever stopped, unless you allow one rule wider.",
-    "orch pause stops every stop and clean."
+    "orch pause stops every stop and clean.",
+    "Other computers you add (SSH or a Windows VM) are only read; rules there only warn."
    ],
    "related": [
     "helper-run"
@@ -2048,6 +2049,10 @@ window.DOCS_SAMPLE = {
      [
       "orch monitor dry-run",
       "what the rules would do now"
+     ],
+     [
+      "orch monitor computers",
+      "other computers and their numbers"
      ]
     ],
     "live": [

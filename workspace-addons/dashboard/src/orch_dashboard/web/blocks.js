@@ -999,7 +999,13 @@ const OrchBlocks = (() => {
     // one fixed name, aria-pressed says whether it is pinned ("Pin x, toggle button, pressed"; never "Unpin" + pressed)
     b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', 'Pin ' + title); b.title = on ? 'Unpin' : 'Pin';
     b.dataset.fkey = keyOf(b, 'pin');
-    b.addEventListener('click', () => { focusKey = b.dataset.fkey; });   // the row moves; its pin keeps the focus
+    b.addEventListener('click', () => {
+      focusKey = b.dataset.fkey;   // the row moves; its pin keeps the focus
+      // show the new state at once (ORCH-3530); the refresh after the action redraws the row from the real answer
+      const now = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(now)); b.title = now ? 'Unpin' : 'Pin';
+      const row = b.closest && b.closest('.mrow'); if (row) row.classList.toggle('is-pinned', now);
+    });
     return b;
   }
   function menuRow(it, menuFor) {
@@ -1248,6 +1254,28 @@ const OrchBlocks = (() => {
     s.append(nav);
     return s;
   }
+  // ORCH-3614: a list that is one page of a longer list the add-on keeps (`page`: at, of, from). Previous / Next ask the
+  // add-on for that page (the page binds the click: data-addon-page, 1-based); only this page's rows are here.
+  const serverPage = b => {
+    const p = b && b.page;
+    return p && Number.isInteger(p.at) && Number.isInteger(p.of) && Number.isInteger(p.from) && p.at >= 1 && p.of > 1 && p.at <= p.of && p.from >= 0 ? p : null;
+  };
+  function serverPagedList(b, p) {
+    const shown = arr(b.items).length;
+    const s = draw.list({...b, at: p.from});
+    s.dataset.listPage = String(p.at);
+    const nav = el('nav', 'row blk-pager'); nav.setAttribute('aria-label', b.title + ': pages');
+    const go = (label, to) => {
+      const btn = el('button', 'btn outline sm', label); btn.type = 'button'; btn.dataset.addonPage = String(to);
+      if (to < 1 || to > p.of) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
+      return btn;
+    };
+    const total = Number.isInteger(b.count) && b.count >= p.from + shown ? b.count : p.from + shown;
+    const where = el('span', 'meta', `${shown ? p.from + 1 : p.from}\u2013${p.from + shown} of ${total} \u00b7 page ${p.at} of ${p.of}`); where.setAttribute('role', 'status');
+    nav.append(go('Previous page', p.at - 1), go('Next page', p.at + 1), where);
+    s.append(nav);
+    return s;
+  }
   // A pager button was pressed (the page binds the click): remember the page; the page then draws the view again.
   function listGo(title, to) { if (typeof title !== 'string' || !Number.isInteger(to) || to < 0) return false; listAt.set(title, to); return true; }
 
@@ -1288,6 +1316,8 @@ const OrchBlocks = (() => {
         const pages = [b];
         while (all[i + 1] && all[i + 1].type === 'list' && all[i + 1].title === b.title) pages.push(all[++i]);
         if (pages.length > 1) { root.append(pagedList(pages)); stats = null; pair = null; settings = null; continue; }
+        const sp = serverPage(b);
+        if (sp) { root.append(serverPagedList(b, sp)); stats = null; pair = null; settings = null; continue; }
       }
       if (b.type === 'stat') { if (!stats) { stats = el('div', 'stats'); root.append(stats); } stats.append(f(b)); continue; }
       stats = null;

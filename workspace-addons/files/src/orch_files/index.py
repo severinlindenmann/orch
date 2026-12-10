@@ -674,20 +674,28 @@ EARLIER_DAYS = 30
 WORKING = ("active", "open", "ready", "waiting", "")
 
 
+TICKET_FILES_MAX = 50  # tickets one /api/ticket-files call answers: the gallery asks for the ones it shows
+
+
 def ticket_groups(root: Path, now: float | None = None) -> list[dict]:
     """The automatic folders: one per ticket that has files, under Working, In review, Done and Earlier (done more
-    than 30 days ago). Built from the index; nothing is moved on disk."""
+    than 30 days ago). Built from the index; nothing is moved on disk. Each ticket carries its file count and its
+    newest change, never its files (ORCH-3584: 30,000 files made a 5 MB answer the dashboard refused); the gallery
+    asks ticket_files for the tickets it shows."""
     now = now or time.time()
     con = connect(root)
     try:
         tk = {r["id"]: dict(r) for r in con.execute("SELECT id, key, title, status, updated FROM tickets")}
-        per: dict[str, list[dict]] = {}
-        for r in con.execute(f"SELECT {COLS} FROM files f WHERE f.ticket IS NOT NULL ORDER BY f.mtime DESC"):
-            per.setdefault(r["ticket"], []).append(_row(r))
+        per = {
+            r[0]: (r[1], r[2] or 0)
+            for r in con.execute(
+                "SELECT ticket, COUNT(*), MAX(mtime) FROM files WHERE ticket IS NOT NULL GROUP BY ticket"
+            )
+        }
     finally:
         con.close()
     parts: dict[str, list[dict]] = {"working": [], "review": [], "done": [], "earlier": []}
-    for tid, files in per.items():
+    for tid, (count, newest) in per.items():
         t = tk.get(tid) or {"id": tid, "key": tid, "title": tid, "status": "", "updated": ""}
         st = t["status"]
         if st == "review":
@@ -702,8 +710,8 @@ def ticket_groups(root: Path, now: float | None = None) -> list[dict]:
                 "key": t["key"],
                 "title": t["title"],
                 "status": "working" if part == "working" else "review" if part == "review" else "done",
-                "files": files,
-                "newest": files[0]["changed"] if files else 0,
+                "count": count,
+                "newest": int(newest) // 1_000_000_000,
             }
         )
     labels = {"working": "Working", "review": "In review", "done": "Done", "earlier": "Earlier"}
@@ -712,6 +720,24 @@ def ticket_groups(root: Path, now: float | None = None) -> list[dict]:
         if lst:
             lst.sort(key=lambda x: -x["newest"])
             out.append({"id": k, "label": labels[k], "tickets": lst})
+    return out
+
+
+def ticket_files(root: Path, ids: list[str]) -> dict[str, list[dict]]:
+    """The files of these tickets (at most TICKET_FILES_MAX), newest first: {ticket id: [file, ...]}."""
+    ids = list(dict.fromkeys(i for i in ids if i))[:TICKET_FILES_MAX]
+    out: dict[str, list[dict]] = {i: [] for i in ids}
+    if not ids:
+        return out
+    con = connect(root)
+    try:
+        marks = ",".join("?" * len(ids))
+        for r in con.execute(
+            f"SELECT {COLS} FROM files f WHERE f.ticket IN ({marks}) ORDER BY f.mtime DESC", ids
+        ):
+            out[r["ticket"]].append(_row(r))
+    finally:
+        con.close()
     return out
 
 

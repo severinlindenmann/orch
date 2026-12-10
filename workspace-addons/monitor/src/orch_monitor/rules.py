@@ -39,6 +39,7 @@ METRICS = {
         "load_per_core": "load per processor core",
         "helpers": "helpers running",
         "swap_gb": "swap in use, GB",
+        "down": "1 when the computer does not answer (other computers)",
     },
     "disk": {
         "free_gb": "free space, GB",
@@ -63,6 +64,11 @@ ALLOWED_DO = {
     "programs": ("tell", "suggest", "stop"),
     "service": ("tell", "suggest"),
 }
+
+
+# Other computers (ORCH-3578) are read only in step 3: their rules warn and suggest, on their computer and disks.
+REMOTE_KINDS = ("computer", "disk")
+REMOTE_DO = ("tell", "suggest")
 
 
 class RuleError(ValueError):
@@ -118,8 +124,9 @@ def validate(raw: object) -> dict:
         raise RuleError("Give the rule a short plain title (at most 80 characters).")
     r["title"] = title.strip()
     r["computer"] = r.get("computer") or "this"
-    if r["computer"] != "this":
-        raise RuleError('Rules watch this computer for now: set "computer" to "this".')
+    comp = r["computer"]
+    if comp != "this" and (not isinstance(comp, str) or not (comp == "others" or NAME_RE.match(comp))):
+        raise RuleError('"computer" is "this", "others" (every computer you added) or the name of one.')
     watch = r.get("watch")
     if not isinstance(watch, dict):
         raise RuleError('Say what the rule watches in "watch".')
@@ -140,7 +147,7 @@ def validate(raw: object) -> dict:
             raise RuleError("The ticket of a program rule is a ticket id like t_ab12cd.")
     elif kind == "computer":
         if target != "this":
-            raise RuleError('Watch this computer: {"computer": "this"}.')
+            raise RuleError('Watch the computer as {"computer": "this"}; say which one in the rule\'s "computer".')
     elif kind == "disk":
         if not isinstance(target, str) or not re.match(r"^(orch|main|external|\*|[a-z0-9-]{1,48})$", target):
             raise RuleError('Name the disk: "orch" (the one orch is on), "main", "external", "*" or a disk id.')
@@ -191,6 +198,14 @@ def validate(raw: object) -> dict:
                 f"clean takes one of Monitor's known entries ({', '.join(catalogue.ENTRIES)}), never a path."
             )
         then["entry"] = entry
+    if comp != "this":
+        if kind not in REMOTE_KINDS:
+            raise RuleError("On other computers a rule watches the computer or its disks.")
+        if do not in REMOTE_DO:
+            raise RuleError(
+                "On other computers rules warn and suggest for now (then.do tell or suggest); "
+                "stopping or cleaning there comes later."
+            )
     if do == "hold_starts" and str(r.get("made_by", "")).startswith("agent:") and not rid.startswith("b-"):
         raise RuleError("Only built-in rules hold new helper starts; a helper's rule can tell or suggest.")
     tell = r.get("tell", "starter" if kind == "programs" else "home")
@@ -228,12 +243,12 @@ def validate(raw: object) -> dict:
 # ---------------------------------------------------------------- built-in rules (owner q2/q4 defaults)
 
 
-def _b(rid, title, watch, when, then, tell="home", state=None, note=""):
+def _b(rid, title, watch, when, then, tell="home", state=None, note="", computer="this"):
     r = {
         "schema": SCHEMA,
         "id": rid,
         "title": title,
-        "computer": "this",
+        "computer": computer,
         "watch": watch,
         "when": when,
         "then": then,
@@ -367,6 +382,48 @@ BUILTIN = [
         {"do": "suggest"},
         tell="starter",
     ),
+    # Other computers (ORCH-3578, owner q13): the same numbers there; they warn only (production too).
+    _b(
+        "b-others-down",
+        "A computer does not answer",
+        {"computer": "this"},
+        {"metric": "down", "over": 0, "for": "3m"},
+        {"do": "tell"},
+        computer="others",
+        note="While it does not answer, its other alerts are quiet.",
+    ),
+    _b(
+        "b-others-memory",
+        "Memory short on another computer",
+        {"computer": "this"},
+        {"metric": "memory_pct", "over": 90, "for": "5m", "clear": 80},
+        {"do": "tell"},
+        computer="others",
+    ),
+    _b(
+        "b-others-load",
+        "Processor overloaded on another computer",
+        {"computer": "this"},
+        {"metric": "load_per_core", "over": 1.0, "for": "5m", "clear": 0.5},
+        {"do": "tell"},
+        computer="others",
+    ),
+    _b(
+        "b-others-disk",
+        "Disk getting full on another computer",
+        {"disk": "*"},
+        {"metric": "free_pct", "under": 10, "for": "5m", "clear": 12},
+        {"do": "tell"},
+        computer="others",
+    ),
+    _b(
+        "b-others-disk-soon",
+        "Disk full within 2 days on another computer",
+        {"disk": "*"},
+        {"metric": "days_to_full", "under": 2, "for": "30m", "clear": 3},
+        {"do": "tell"},
+        computer="others",
+    ),
 ]
 BUILTIN_IDS = {r["id"] for r in BUILTIN}
 OVERRIDABLE = ("state", "when", "then", "limits", "tell")
@@ -434,7 +491,9 @@ def describe(rule: dict) -> str:
     """One plain line: 'programs Simulator: count over 2 for 10m -> stop (oldest, keep 2)'."""
     w, n, t = rule["watch"], rule["when"], rule["then"]
     kind = kind_of(w)
-    what = "this computer" if kind == "computer" else f"{kind} {w[kind]}"
+    comp = rule.get("computer", "this")
+    where = {"this": "this computer", "others": "every other computer"}.get(comp, comp)
+    what = where if kind == "computer" else f"{kind} {w[kind]}" + ("" if comp == "this" else f" on {where}")
     op = f"over {n['over']}" if "over" in n else f"under {n['under']}"
     dur = f" for {_dur(n['for'])}" if n.get("for") else ""
     extra = []

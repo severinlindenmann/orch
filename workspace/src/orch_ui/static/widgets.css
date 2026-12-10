@@ -3544,6 +3544,8 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .mrow-line{display:contents}
 .mrow-title{color:var(--text);font-weight:500;min-width:0}
 .mrow-sub{color:var(--text-muted);font-size:13px;min-width:0}
+/* ORCH-3530: a chip in the quiet line ('Anyone with the link') shortens with an ellipsis on a phone instead of being cut off */
+.mrow-sub .chip{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 .mrow-end{display:flex;align-items:center;gap:var(--s1);min-width:0;overflow:hidden;color:var(--text-muted);font-size:13px;white-space:nowrap}
 .mrow-ico{display:inline-flex;color:var(--text-faint)}
 .mrow-ico .ic{width:16px;height:16px}

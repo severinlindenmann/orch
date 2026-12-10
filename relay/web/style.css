@@ -40,6 +40,8 @@ html[data-refresh] *,html[data-refresh] *:before,html[data-refresh] *:after{anim
 .checks{display:flex;flex-wrap:wrap;gap:4px 20px}
 fieldset:has([data-assignment]){display:flex;flex-wrap:wrap;gap:0 20px}fieldset:has([data-assignment])>legend{width:100%}
 @media(max-width:720px){.card-row:has(>.grow+.more-menu:last-child){flex-wrap:nowrap}.card-row:has(>.grow+.more-menu:last-child)>.grow{flex-basis:auto}}
+/* ORCH-3530: the Show more button of a list stays at the list's left edge on a phone (no 24 px icon indent) */
+@media(max-width:720px){.card-row.list-foot>.btn{margin-left:0}}
 .sk-text{width:fit-content;max-width:60%}.sk-icon{display:inline-block;width:16px;height:16px}.sk-icon>*{visibility:hidden}
 /* Owner feedback, round 2. */
 .product,.nav-total{color:var(--brand)}a:not(.btn):not(.brand):not(.nav-item){color:var(--brand)}.nav-item[aria-current=page]{color:var(--brand)}.status.running{color:var(--success)}.status.running .dot,.dot.working,.dot.live{background:var(--success)}

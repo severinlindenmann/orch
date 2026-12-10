@@ -35,7 +35,7 @@ struct ChatsListView: View {
             .confirmDelete($deleting) { id in model.deleteChat(id) }
             // `-startTab settings` (tests, screenshots) and old callers that set `model.tab = .settings`.
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
-            .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar) }
+            .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) }
             .navigationDestination(for: ChatRoute.self) { route in
                 Group {
                     switch route {
@@ -51,6 +51,7 @@ struct ChatsListView: View {
                     case .newTopic(let ws): NewTopicScreen(workspaceId: ws)
                     }
                 }.toolbar({ if case .group = route { return Visibility.hidden }; return Visibility.visible }(), for: .navigationBar)
+                .toolbar(.hidden, for: .tabBar)  // ORCH-3542: inside a chat the composer has the whole bottom
             }
             // An invitation opened while paired (ORCH-2127): the Add workspace confirmation, after an open New topic closes.
             .onChange(of: model.incomingInvite, initial: true) { _, _ in showIncomingInvite() }
@@ -74,7 +75,7 @@ struct ChatsListView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                NavigationLink { SettingsView().toolbar(.visible, for: .navigationBar) } label: {
+                NavigationLink { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) } label: {
                     Image(systemName: "gearshape").themeFont(20).foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("settings-button").accessibilityLabel("Settings")
                 Spacer(minLength: 0)

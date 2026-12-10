@@ -900,9 +900,25 @@ pub fn page_of(q: &HashMap<String, String>) -> Option<(i64, i64)> {
     Some((limit, offset))
 }
 
+/// Lower case for every letter, not only A-Z (SQLite's own `LIKE` folds ASCII only): `Ärger` and `ärger` match.
+pub fn fold(s: &str) -> String {
+    s.to_lowercase()
+}
+
+/// Adds the SQL function `fold(text)` to a connection, used by the People search (ORCH-3482).
+pub fn register_fold(c: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    c.create_scalar_function(
+        "fold",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| Ok(fold(&ctx.get::<Option<String>>(0)?.unwrap_or_default())),
+    )
+}
+
 /// A search word for `LIKE … ESCAPE '\'`: the person's own `%`, `_` and `\` match only themselves.
 pub fn like_word(q: &str) -> String {
-    let t: String = q.trim().chars().take(100).collect();
+    let t: String = fold(q.trim()).chars().take(100).collect();
     let mut out = String::from("%");
     for ch in t.chars() {
         if matches!(ch, '%' | '_' | '\\') {
@@ -941,7 +957,7 @@ async fn list_people(
     if let Some(t) = q.get("q").map(|t| t.trim()).filter(|t| !t.is_empty()) {
         args.push(like_word(t));
         wh += &format!(
-            " AND (p.name LIKE ?{n} ESCAPE '\\' OR IFNULL(p.email,'') LIKE ?{n} ESCAPE '\\')",
+            " AND (fold(p.name) LIKE ?{n} ESCAPE '\\' OR fold(p.email) LIKE ?{n} ESCAPE '\\')",
             n = args.len()
         );
     }

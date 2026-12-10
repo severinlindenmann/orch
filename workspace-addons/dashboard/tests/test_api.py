@@ -120,6 +120,14 @@ def test_addon_endpoint_serves_only_active_tabs(ws, fake_orch):
         code, body, _ = get(base + "/api/addon/scheduler")
         assert code == 200 and json.loads(body)["state"] == "ok"
         assert get(base + "/api/addon/wiki")[0] == 404  # installed, not active
+        # ORCH-3614: one page of a long list; a page that is no number is page 1 (the plain command)
+        asked = fake_orch.parent / "asked.txt"
+        assert json.loads(get(base + "/api/addon/scheduler?page=4")[1])["state"] == "ok"
+        assert asked.read_text() == "4"
+        asked.unlink()
+        assert json.loads(get(base + "/api/addon/scheduler?page=-2")[1])["state"] == "ok"
+        assert json.loads(get(base + "/api/addon/scheduler?page=x")[1])["state"] == "ok"
+        assert not asked.exists()
         assert get(base + "/api/addon/..%2F..%2Fx")[0] == 404
         assert get(base + "/api/addon/scheduler", "POST")[0] == 405
         assert get(base + "/blocks.js")[0] == 200
@@ -177,6 +185,7 @@ def test_foreign_origin_never_triggers_a_pull(ws, fake_orch):
             ({"Origin": f"http://127.0.0.1:{port}"}, 200),
             ({}, 200),
         ):
+            srv.RequestHandlerClass.keywords["puller"].forget()  # no kept view answers instead (ORCH-3584)
             c = http.client.HTTPConnection("127.0.0.1", port)
             c.request("GET", "/api/addon/scheduler", headers={"Host": f"127.0.0.1:{port}", **hdr})
             assert c.getresponse().status == want, hdr
