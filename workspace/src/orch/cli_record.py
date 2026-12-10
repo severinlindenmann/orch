@@ -897,6 +897,7 @@ def prune(root: Path, fold, now: str | None = None) -> dict:
     from orch import config
 
     when = now or _today().strftime("%Y-%m-%dT%H:%M:%SZ")
+    drain_spooled(root)  # ORCH-3657: a finished run's waiting lines must not keep it from retention
     return record.apply_retention(root, when, config.record_keep_days(root), config.record_max_mb(root), fold)
 
 
@@ -925,6 +926,18 @@ def _detail_ref(run: str, value) -> tuple[str, str] | None:
     """(run, detail id) of an event's `detail` path when it is one orch writes for this run, else None."""
     m = _DETAIL_REF.fullmatch(value) if isinstance(value, str) else None
     return (run, m[2]) if m and m[1] == run else None
+
+
+def drain_spooled(root: Path) -> dict | None:
+    """ORCH-3657: write the waiting (spooled) lines of every run that is not writing now, before a read or a
+    sweep, so a run that ended is never counted as 'pending' for good. None when it could not run (recording
+    is off, the record refused): the lines stay and the run stays 'pending'."""
+    from orch import record_hook
+
+    try:
+        return record.drain_spooled(root, record_hook.record_writer(root).drain)
+    except (record.RecordRefused, OSError):  # best effort: the read after it still says 'pending' honestly
+        return None
 
 
 # --- counts ---
@@ -1153,6 +1166,7 @@ def counts(root: Path, args) -> dict:
     kinds = _kinds(args.kind, _USED_KINDS)
     day_from, day_to = _window(args)
     models = []
+    drain_spooled(root)
     by_run, unavailable = _events(root, _known(root), args.ticket)
     seen: dict = {}  # what each agent tool's collector reports, asked once per tool
     unchecked = {p["run"] for p in unavailable if p.legacy}

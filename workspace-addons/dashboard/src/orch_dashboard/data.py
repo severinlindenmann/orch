@@ -988,6 +988,22 @@ def add_stuck(tickets: list[dict]) -> None:
             t["stuck"] = why
 
 
+def _with_links(root: Path, tickets: list[dict]) -> list[dict]:
+    """The tickets with the links of each ticket in Review that a live-state row left out (slim_row drops
+    "refs"): a click's answer counts from the page's rows, and without its pull request a ticket the merge
+    queue holds counted as a result to review (ORCH-3569: the badge said 13, `orch review list` 2, until the
+    next full build). Only the few tickets in Review are read again."""
+    from orch import tickets as core_tickets
+
+    out = []
+    for t in tickets:
+        if isinstance(t, dict) and t.get("status") == "review" and "refs" not in t and t.get("id"):
+            with contextlib.suppress(Exception):  # gone or broken: counted as it is
+                t = {**t, "refs": core_tickets.load(root, t["id"]).get("refs") or []}
+        out.append(t)
+    return out
+
+
 def load_counts(
     tickets: list[dict],
     runs: dict,
@@ -1008,7 +1024,7 @@ def load_counts(
     hidden = None
     if root is not None and hasattr(core, "quiet"):
         try:
-            hidden = core.quiet(root, tickets)
+            hidden = core.quiet(root, _with_links(root, tickets))
         except Exception:  # noqa: BLE001 - counted as before
             hidden = None
     kw: dict = {"hidden": hidden} if hidden else {}

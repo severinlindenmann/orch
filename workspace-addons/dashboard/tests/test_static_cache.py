@@ -210,3 +210,17 @@ def test_the_page_files_write_no_debug_line_each(server, monkeypatch):
     assert ("dashboard.request", "/api/state") in seen
     _get(server, "/nope.js")  # and a page file that fails still logs its answer
     assert any(ev == "dashboard.answer" and p == "/nope.js" for ev, p in seen)
+
+
+def test_the_page_files_never_look_at_the_sign_in_store(server, monkeypatch):
+    """ORCH-3631: the sign-in look (key folder, its Windows rights, the session file read twice) cost 0.3-0.5 s per
+    file on Windows, ~90 files per load. The page's own files pass without it; data reads still check it."""
+    looks = []
+    real = srv_mod.Handler._signed_in
+    monkeypatch.setattr(srv_mod.Handler, "_signed_in", lambda self: looks.append(self.path) or real(self))
+    for path, _ in STATIC:
+        assert _get(server, path + "?v=0", {"Accept-Encoding": "gzip"})[0] == 200
+    assert _get(server, "/favicon.svg")[0] == 200
+    assert looks == []
+    _get(server, "/api/state")
+    assert "/api/state" in looks

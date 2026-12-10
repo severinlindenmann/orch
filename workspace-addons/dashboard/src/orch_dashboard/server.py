@@ -64,6 +64,14 @@ except ImportError:  # pragma: no cover
         pass
 
 
+try:  # takes a burst of connections at once (a proxy opens ~100 per page load; ORCH-3616)
+    from orch.httpaccept import BurstAccept
+except ImportError:  # pragma: no cover
+
+    class BurstAccept:  # an older core: socketserver's own loop
+        pass
+
+
 DEFAULT_PORT = 8420
 MAX_BODY = 16384  # every action but the ones below
 MAX_BIG_BODY = (
@@ -591,6 +599,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 return False
             if not any_host_ok(raw):
                 return False
+        # ORCH-3631: the page's own files (~90 per load) pass without a look at the sign-in store. That look (key
+        # folder, its Windows rights, the session file read twice) cost 0.3-0.5 s per file on Windows: 5 s before
+        # any content. They pass below anyway; the sign-in still guards the page itself and every data read.
+        if not path.startswith(_PRIVATE_PREFIXES) and path.lower().endswith(STATIC_EXT):
+            return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
         if local and path == "/ready" and self.nonce:
@@ -2584,7 +2597,7 @@ def _renew_answer(extra) -> dict | None:
     return out
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
         other = getattr(self, "remote_server", None)
         if other is not None:
@@ -2603,7 +2616,7 @@ class _Server(ThreadingHTTPServer):
     )
 
 
-class _RemoteServer(ThreadingHTTPServer):
+class _RemoteServer(BurstAccept, ThreadingHTTPServer):
     """The second socket of remote listening: same handler, session, state cache and change feed as the
     loopback server (which owns and closes them). `remote` makes the handler trust no name of this computer."""
 

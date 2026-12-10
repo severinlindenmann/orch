@@ -180,6 +180,7 @@ renamed. A number the OS does not give is `null`, never 0.
 | `/api/actions?limit=N&rule=<id>&ticket=<t_id>` | `orch.monitor.actions/1` | `orch monitor log --json` |
 | `/api/history?span=1h\|1d\|30d` | `orch.monitor.history/1` | `orch monitor history --json` |
 | `/ready?c=<hex>` | `{pid, mac}`: HMAC-SHA256(start nonce, challenge), the dashboard's identity check | |
+| `/api/page` | `orch.monitor.page/1` (the page's model, `docs/monitor-page.md`) | |
 | `/` | the Monitor page (`web/index.html`, from M2) | |
 
 Bad query values answer 400 `{"error": "<plain words>"}`; any other method 405.

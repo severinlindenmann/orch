@@ -3588,6 +3588,61 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
   .mrow-more{width:44px;height:44px}
 }
 
+/* Monitor (ORCH-3562, owner picked page C on 9 Dec, Lean numbers): one plain sentence first (`.mon-say`), the four
+   numbers of a computer as meters with a trend line (`.mon-quiet` of `.mon-num`, `.mon-meter`; the bar's colour says
+   how near the limit it is: `.is-near` warning, `.is-full` danger), the rest behind Details (`.mon-details`, `.mon-facts`),
+   helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules with their last
+   action (`.mon-rule`, `.mon-then`), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
+   the phone notice (`.mon-lock`, `.mon-phone`). Built by the monitor add-on's `monitor.js`. Gallery: Monitor. */
+.mon-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--s4)}
+.mon-col{display:grid;gap:var(--s4);align-content:start;min-width:0}
+.mon-say{margin:0;font-size:var(--fs-3);line-height:1.4}
+.mon-quiet{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s4)}
+.mon-num{display:grid;gap:var(--s1);align-content:start;min-width:0}
+.mon-num .spark{height:var(--s5)}
+.mon-num-note{margin:0;font-size:var(--fs-meta);color:var(--text-muted)}
+.mon-meter{display:grid;gap:var(--s1);min-width:0}
+.mon-meter .progress-text{display:flex;justify-content:space-between;gap:var(--s2);font-size:var(--fs-meta);color:var(--text-muted)}
+.mon-meter .progress-text strong{color:var(--text);font-weight:500}
+.mon-meter .progress-text span{white-space:nowrap;font-variant-numeric:tabular-nums}
+.mon-meter .progress.is-near>span{background:var(--warning)}
+.mon-meter .progress.is-full>span{background:var(--danger)}
+.mon-details{border-top:1px solid var(--border)}
+.mon-details>summary{cursor:pointer;padding:var(--s3) var(--s4);font-size:var(--fs-meta);color:var(--text-muted);min-height:var(--s7);display:flex;align-items:center}
+.mon-details>summary:hover{color:var(--text)}
+.mon-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:var(--s2) var(--s4);margin:0;padding:0 var(--s4) var(--s4)}
+.mon-facts>div{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-0);min-width:0;padding:0;border-bottom:0}
+.mon-facts dt{font-size:var(--fs-meta);color:var(--text-muted)}
+.mon-facts dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mon-ticket{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2) var(--s4);padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.mon-ticket:first-of-type{border-top:0}
+.mon-ticket h3{margin:0;font-size:var(--fs-body);font-weight:500}
+.mon-ticket h3 a{display:inline-block;max-width:100%;padding-block:var(--s1);vertical-align:top}
+.mon-ticket p{margin:0}
+.mon-bars{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3);grid-column:1 / -1}
+.mon-feed{display:grid}
+.mon-feed .list-row{align-items:flex-start;gap:var(--s3)}
+.mon-when{min-width:var(--s9);font-size:var(--fs-meta);color:var(--text-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mon-rule{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--s3);align-items:start;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+.mon-rule:first-of-type{border-top:0}
+.mon-rule p{margin:0}
+.mon-then{font-size:var(--fs-meta);color:var(--text-muted)}
+.mon-hosts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s4)}
+.mon-host{display:grid;gap:var(--s3);align-content:start;min-width:0}
+.mon-host-h{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
+.mon-host-h strong{font-size:var(--fs-3)}
+.mon-host.is-off{opacity:.72}
+.mon-sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s5);align-items:start}
+.mon-lock{display:grid;gap:var(--s3);padding:var(--s5) var(--s3);border-radius:var(--radius-card);background:var(--bg);border:1px solid var(--border);max-width:404px}
+.mon-lock-time{font-size:var(--fs-5);font-weight:600;text-align:center;margin:0}
+.mon-phone{border-radius:var(--radius-card);background:var(--surface-2);border:1px solid var(--border);padding:var(--s3) var(--s4);display:grid;gap:var(--s1)}
+.mon-phone-h{display:flex;gap:var(--s2);align-items:center;font-size:var(--fs-meta);color:var(--text-muted)}
+.mon-phone p{margin:0}
+.mon-list{margin:0;padding-left:var(--s5);display:grid;gap:var(--s1)}
+@media (max-width:1100px){.mon-hosts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:900px){.mon-grid,.mon-sheet{grid-template-columns:minmax(0,1fr)}.mon-quiet{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.mon-hosts,.mon-bars{grid-template-columns:minmax(0,1fr)}.mon-rule{grid-template-columns:auto minmax(0,1fr)}.mon-rule>:last-child{grid-column:2;justify-self:start}}
+
 /* A helper's own subagent in the Chat (ORCH-3564, UI.subagent): left side, one card per task */
 .subagent{align-self:flex-start;width:min(560px,100%);background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden}
 .subagent[data-state=running]{border-color:color-mix(in srgb,var(--info) 45%,var(--border))}

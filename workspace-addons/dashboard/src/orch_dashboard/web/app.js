@@ -1041,7 +1041,10 @@ async function refresh() {
     // Say which revision we hold: an unchanged state comes back as a few bytes, not the whole state again.
     const have = state?.rev && !wantFull ? '?have=' + encodeURIComponent(state.rev) : '';
     wantFull = false;
-    const res = await fetch('/api/state' + have, {cache:'no-store'});
+    // ORCH-3569: the page's first read was started by session.js while the scripts loaded; taken once
+    const early = !state && !have ? window.orchFirstState : null;
+    window.orchFirstState = null;
+    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store'});
     if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
