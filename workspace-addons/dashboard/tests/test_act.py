@@ -2430,3 +2430,51 @@ def test_orch_3704_argv_ok_refuses_nul_and_lone_surrogates():
     for bad in ("a\x00", "\udc80"):
         with pytest.raises(actions.BadRequest):
             actions.argv_ok(["x", bad])
+
+
+@pytest.mark.real_signin
+def test_orch_3705_a_big_body_is_never_read_before_the_sign_in(act_server, act_orch):
+    """Headers only, no body sent: the refusal comes at once, so an unsigned upload never holds the big-read slot."""
+    port = int(act_server.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.putrequest("POST", "/api/act", skip_host=True, skip_accept_encoding=True)
+    for k, v in {
+        "Host": f"127.0.0.1:{port}",
+        "Origin": f"http://127.0.0.1:{port}",
+        "Content-Type": "application/json",
+        "X-Orch-Op": "ticket.new",
+        "Content-Length": "100000000",
+    }.items():
+        c.putheader(k, v)
+    c.endheaders()
+    r = c.getresponse()
+    assert r.status == 403 and r.read().decode().startswith("Sign in")
+    c.close()
+    assert acts(act_orch) == []
+
+
+def test_orch_3705_a_big_body_has_a_total_deadline_and_a_bounded_wait(monkeypatch):
+    import io
+    import time as _time
+
+    from orch_dashboard import server
+
+    class Trickle(io.RawIOBase):
+        def read1(self, k):
+            _time.sleep(0.02)
+            return b"x"
+
+    h = server.Handler.__new__(server.Handler)
+    h.rfile = Trickle()
+    monkeypatch.setattr(server, "BIG_GRACE", 0.1)
+    monkeypatch.setattr(server, "BIG_MIN_RATE", 10**9)
+    with pytest.raises(ValueError, match="too slow"):
+        h._read_body(10**6)
+    h.rfile = io.BufferedReader(io.BytesIO(b"y" * 200_000))
+    assert h._read_body(200_000) == b"y" * 200_000  # a whole body arrives in slices
+    monkeypatch.setattr(server, "BIG_WAIT", 0.05)
+    assert server._BIG_READS.acquire(timeout=1)
+    try:
+        assert h._read_body(10) is None  # the slot stays taken: busy, never a wait for hours
+    finally:
+        server._BIG_READS.release()

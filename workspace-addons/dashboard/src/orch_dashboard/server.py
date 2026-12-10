@@ -112,6 +112,9 @@ MID_BODY = (
 MID_OPS = ("addon.act", "app.env.set")  # app.env.set: an 8 KB value may double when escaped as JSON
 BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share")
 _BIG_READS = threading.BoundedSemaphore(1)
+# ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
+BIG_WAIT, BIG_GRACE, BIG_MIN_RATE = 30.0, 30.0, 16 * 1024
+BIG_BUSY = "Another upload is still being received. Try again in a moment."
 KIT_NAME = re.compile(r"(?:samples/)?[A-Za-z0-9][A-Za-z0-9._-]*")  # one file name, or one under samples/
 KIT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -2057,14 +2060,40 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except ValueError:
             return self._send(413, voice.LONG.encode(), "text/plain; charset=utf-8")
         try:
-            with _BIG_READS:  # one big body in memory at a time
-                audio = self.rfile.read(n)
-        except OSError:
+            audio = self._read_body(n)
+        except (OSError, ValueError):
             return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
+        if audio is None:
+            self.close_connection = True
+            return self._send(503, BIG_BUSY.encode(), "text/plain; charset=utf-8")
         code, body, kind = voice.words(
             self.root, self.orch_bin, audio, self.headers.get("Content-Type") or ""
         )
         self._send(code, body, kind)
+
+    def _read_body(self, n: int) -> bytes | None:
+        """A big body (one at a time in memory, _BIG_READS), read in slices under a total deadline (ORCH-3705: the
+        socket timeout is per read, so a trickle of one byte every few seconds held the slot for hours). None when
+        the slot stays taken for BIG_WAIT s. Raises ValueError when the body is cut short or comes too slowly."""
+        if not _BIG_READS.acquire(timeout=BIG_WAIT):
+            return None
+        try:
+            end = time.monotonic() + BIG_GRACE + n / BIG_MIN_RATE
+            parts, left = [], n
+            read = getattr(
+                self.rfile, "read1", self.rfile.read
+            )  # read1: what has come, so the deadline is seen
+            while left > 0:
+                if time.monotonic() > end:
+                    raise ValueError("too slow")
+                chunk = read(min(left, 1 << 16))
+                if not chunk:
+                    raise ValueError("cut short")
+                parts.append(chunk)
+                left -= len(chunk)
+            return b"".join(parts)
+        finally:
+            _BIG_READS.release()
 
     def _retired_bookmark(self):
         """GET /go/<anything>: the standing sign-in link (a bookmark) is retired (ORCH-3034, Login 4). Every such
@@ -2210,11 +2239,17 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             limit = MAX_BIG_BODY if claimed in BIG_OPS else MID_BODY if claimed in MID_OPS else MAX_BODY
             if not 0 < n <= limit:
                 raise ValueError
-            if n > MAX_BODY:
-                with _BIG_READS:  # one big body in memory at a time
-                    raw = self.rfile.read(n)
-            else:
-                raw = self.rfile.read(n)
+            if n > MAX_BODY and self._frame is None and not self._signed_in():
+                # ORCH-3705: a big body is read only for a signed-in browser (or an add-on page's pass); one slow
+                # unsigned upload held the one big-read slot for hours
+                from orch.pagesession import SIGNIN_MSG
+
+                self.close_connection = True  # the unread body never reaches the next request
+                return self._send(403, self._refused_text(SIGNIN_MSG).encode(), "text/plain; charset=utf-8")
+            raw = self._read_body(n) if n > MAX_BODY else self.rfile.read(n)
+            if raw is None:
+                self.close_connection = True
+                return self._send(503, BIG_BUSY.encode(), "text/plain; charset=utf-8")
             body = json.loads(raw)
             if not isinstance(body, dict) or set(body) - {"op", "args"}:
                 raise ValueError
