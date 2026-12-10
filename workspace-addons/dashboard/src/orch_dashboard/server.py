@@ -117,7 +117,7 @@ _BIG_READS = threading.BoundedSemaphore(1)
 def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, raw: int, gzipped: bool) -> str:
     """Server-Timing for /api/state (ORCH-3569): where an answer's time went, seen in the browser's waterfall.
     wait = for a state build, diff = only what changed, json = encode, gzip = compress (only when it ran);
-    raw = bytes before gzip."""
+    raw = bytes before gzip. For a whole copy `json` is all of it: the kept bytes plus this page's own keys."""
     ms = lambda a, b: f"{max(0.0, (b - a) * 1000):.1f}"
     parts = [f"wait;dur={ms(t0, wait)}", f"diff;dur={ms(wait, diff)}", f"json;dur={ms(diff, enc)}"]
     if gzipped:
@@ -1402,15 +1402,23 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # a revision the page held a moment ago: only what changed since then (ORCH-517)
             out = self.server.state_cache.answer(state, "" if fresh else have)
             t_diff = time.perf_counter()
-            body = json.dumps(out).encode()
-            t_json = time.perf_counter()
-            raw = len(body)
-            if raw > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
-                import gzip
+            zip_ok = "gzip" in (self.headers.get("Accept-Encoding") or "")
+            if out is state:  # the whole copy: its bytes are made once per copy, not per page load
+                body, raw = self.server.state_cache.body(state, zip_ok)
+                t_json = time.perf_counter()
+                if zip_ok:
+                    hdr["Content-Encoding"] = "gzip"
+                    hdr["Vary"] = "Accept-Encoding"
+            else:
+                body = json.dumps(out).encode()
+                t_json = time.perf_counter()
+                raw = len(body)
+                if raw > 1024 and zip_ok:
+                    import gzip
 
-                body = gzip.compress(body, 3)
-                hdr["Content-Encoding"] = "gzip"
-                hdr["Vary"] = "Accept-Encoding"
+                    body = gzip.compress(body, 3)
+                    hdr["Content-Encoding"] = "gzip"
+                    hdr["Vary"] = "Accept-Encoding"
             hdr["Server-Timing"] = state_timing(
                 t0, t_wait, t_diff, t_json, time.perf_counter(), raw, "Content-Encoding" in hdr
             )

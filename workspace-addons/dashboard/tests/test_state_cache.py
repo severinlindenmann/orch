@@ -685,3 +685,51 @@ def test_state_answer_names_where_its_time_went(server):
     assert int(re.search(r'raw;desc="(\d+) bytes"', zipped).group(1)) > 1024
     plain, how = timing("identity")
     assert how is None and "gzip;" not in plain and "json;dur=" in plain, plain
+
+
+def test_whole_state_bytes_are_made_once_per_copy(ws, monkeypatch):
+    """ORCH-3569: every page load got the whole state encoded and gzipped again (0.2-0.7 s for 17 MB). The stored
+    copy is encoded and compressed once; each page's copy adds its own `now` at the end, and a new stored copy (a
+    change) is encoded again. Plain and gzipped answers decode to the page's copy."""
+    import gzip as gz
+
+    cache = state_cache.StateCache(ws, None)
+    try:
+        cache.get()
+        monkeypatch.setattr(
+            cache, "kick", lambda *a, **kw: None
+        )  # no background build stores a new copy meanwhile
+        made = []
+        real = state_cache.zlib.compressobj
+        monkeypatch.setattr(state_cache.zlib, "compressobj", lambda *a: made.append(1) or real(*a))
+        one = cache.get()[0]
+        two = {**cache.get()[0], "now": "2030-01-01T00:00:00Z"}  # a later second: only `now` differs
+        for page in (one, two):
+            packed, size = cache.body(page, True)
+            plain, size2 = cache.body(page, False)
+            assert json.loads(gz.decompress(packed)) == page == json.loads(plain)
+            assert size == size2 == len(plain)
+        assert len(made) == 1
+        cache.invalidate({**one, "rev": "changed"})
+        newer = cache.get()[0]
+        assert json.loads(gz.decompress(cache.body(newer, True)[0]))["rev"] == "changed" and len(made) == 2
+        alone = {"rev": "x", "other": 1}  # not a copy of the stored state: encoded whole, still right
+        assert json.loads(cache.body(alone, False)[0]) == alone
+    finally:
+        cache.close()
+
+
+def test_page_loads_of_one_copy_get_the_same_bytes(server):
+    """Two whole-state answers of one copy over HTTP decode to the same revision (a browser reads the spliced
+    gzip stream like any other)."""
+    import gzip as gz
+
+    def load():
+        req = urllib.request.Request(server + "/api/state", headers={"Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(req) as r:
+            return r.read(), r.headers
+
+    a, ha = load()
+    b, _hb = load()
+    assert ha["Content-Encoding"] == "gzip"
+    assert json.loads(gz.decompress(a))["rev"] == json.loads(gz.decompress(b))["rev"]

@@ -14,74 +14,63 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
 N = 10_000
 HEADROOM = 1.3  # fail on more than 30 % slower than the baseline ratio
-# ratio = best-of-3 seconds / best-of-3 seconds of the read yardstick. 10 Dec 2026, develop machine (12 cores,
-# load 8-12), each start in its own process, answers gzipped: read 0.36-0.43 s, first start 3.4-3.8 s, restart
-# 1.5-1.7 s, warm 0.22-0.27 s (gzipped whole each time: ORCH-3569 step 7 keeps the compressed bytes per revision).
+# ratio = best-of-2 seconds / best-of-3 seconds of the read yardstick. 10 Dec 2026, develop machine (12 cores,
+# load 6-9), the core in the server's process as in a real start, each start its own process, answers gzipped:
+# read 0.34-0.44 s, first start 2.6-3.4 s, restart 1.4-1.6 s, warm 0.04-0.05 s (live state 620 KB).
 BASELINE = {
-    "first": 10.3,
-    "restart": 4.5,
-    "warm": 0.75,
-}  # ratios measured 8.8-10.3, 3.9-4.5, 0.62-0.72 (4 runs)
+    "first": 7.7,
+    "restart": 4.2,
+    "warm": 0.12,
+}  # ratios measured 6.8-7.7, 3.7-4.15, 0.10-0.11 (6 runs)
 FLOOR = (
     0.25  # seconds: an answer faster than this always passes, so scheduler noise cannot fail a fast answer
 )
 
 
-def _ticket(i: int) -> dict:
-    open_one = i % 10 == 0
-    t = {
-        "id": f"t_s{i:07d}",
-        "key": f"ORCH-{i}",
-        "title": f"Ticket {i}: the dashboard page and its add-on",
-        "status": ("waiting" if i % 20 == 0 else "active") if open_one else ("done" if i % 7 else "dropped"),
-        "created_at": f"2026-{1 + i % 11:02d}-{1 + i % 27:02d}T09:00:00Z",
-        "updated_at": f"2026-{1 + i % 11:02d}-{1 + i % 27:02d}T10:{i % 60:02d}:00Z",
-        "note": f"Owner note {i}: the page should show the review cards and load fast over the private address.",
-        "checklist": [
-            {
-                "id": f"c{n}",
-                "text": f"Step {n} of ticket {i}",
-                "done": not open_one or n < 3,
-                "evidence": [
-                    {
-                        "type": "note",
-                        "ref": f"ran the tests of step {n}, exit 0",
-                        "by": "agent:claude",
-                        "at": "2026-11-18T10:00:00Z",
-                    }
-                ]
-                if n < 3
-                else [],
-            }
-            for n in range(8)
-        ],
-        "questions": [],
-        "history": [
-            {
-                "at": f"2026-11-{1 + n % 28:02d}T{n % 24:02d}:{i % 60:02d}:00Z",
-                "by": "agent:claude",
-                "text": f"Line {n} of ticket {i}: checked the page and ran the tests (exit 0).",
-            }
-            for n in range(30)
-        ],
-        "refs": [{"kind": "pr", "url": f"https://github.com/o/r/pull/{i}"}] if i % 3 == 0 else [],
-    }
-    if i % 20 == 0:
-        t["questions"] = [
-            {
-                "id": "q1",
-                "text": f"Which way for ticket {i}?",
-                "options": ["A", "B"],
-                "recommend": "A",
-                "asked_at": "2026-12-01T10:00:00Z",
-                "answer": None,
-            }
-        ]
+EXAMPLE = Path(__file__).resolve().parents[3] / "contracts" / "review" / "ticket.example.json"
+
+
+def _ticket(i: int, base: dict) -> dict:
+    """A ticket in the shape `orch` writes (the contract's example), varied like the owner's workspace (6,000
+    tickets, about 90 open, 300 in the live state): 1 in 50 open, 1 in 100 asks a question, the rest closed."""
+    open_one = i % 50 == 0
+    t = json.loads(json.dumps(base))
+    t.update(
+        id=f"t_s{i:07d}",
+        title=f"Ticket {i}: the dashboard page and its add-on",
+        status=("waiting" if i % 100 == 0 else "active") if open_one else ("done" if i % 7 else "dropped"),
+        revision=1 + i % 9,
+        created_at=f"2026-{1 + i % 11:02d}-{1 + i % 27:02d}T09:00:00Z",
+        updated_at=f"2026-{1 + i % 11:02d}-{1 + i % 27:02d}T10:{i % 60:02d}:00Z",
+        waiting_on={"kind": "question", "ref": "q1"} if i % 100 == 0 else None,
+        ext={},
+    )
+    t["checklist"] = [
+        {
+            "id": f"c{n}",
+            "text": f"Step {n} of ticket {i}",
+            "done": not open_one or n < 3,
+            "evidence": [{"type": "note", "ref": f"ran the tests of step {n}, exit 0"}] if n < 3 else [],
+        }
+        for n in range(8)
+    ]
+    t["questions"] = [{**base["questions"][0], "text": f"Which way for ticket {i}?"}] if i % 100 == 0 else []
+    if not open_one:
+        t["closed_at"] = t["updated_at"]
+    t["history"] = [
+        {
+            "at": f"2026-11-{1 + n % 28:02d}T{n % 24:02d}:{i % 60:02d}:00Z",
+            "by": "agent:claude",
+            "text": f"Line {n} of ticket {i}: checked the page and ran the tests (exit 0).",
+        }
+        for n in range(30)
+    ]
     return t
 
 
@@ -90,8 +79,9 @@ def big_ws(tmp_path_factory):
     root = tmp_path_factory.mktemp("scale") / "Big"
     tdir = root / ".orch" / "tickets"
     tdir.mkdir(parents=True)
+    base = json.loads(EXAMPLE.read_text())
     for i in range(N):
-        (tdir / f"t_s{i:07d}.json").write_text(json.dumps(_ticket(i)))
+        (tdir / f"t_s{i:07d}.json").write_text(json.dumps(_ticket(i, base)))
     return root
 
 
@@ -111,13 +101,16 @@ START = """
 import gzip, json, sys, threading, time, urllib.request
 from pathlib import Path
 from orch_dashboard import server
+from orch_dashboard.data import SELF
 from orch_dashboard.server import make_server
 server.Handler._signed_in = lambda self: True  # as conftest: this test's own browser is signed in
-srv = make_server(Path(sys.argv[1]), 0)
+srv = make_server(Path(sys.argv[1]), 0, SELF)  # as the real server: the core in this process
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{srv.server_address[1]}/api/state"
 out = []
-for _ in range(2):
+for n in range(4):  # the first answer, then three warm ones as a page asks again a moment later
+    if n:
+        time.sleep(0.3)
     t = time.perf_counter()
     req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})  # as a browser asks: compressed
     with urllib.request.urlopen(req, timeout=300) as r:
@@ -131,7 +124,8 @@ print(json.dumps(out))
 
 
 def _start(root) -> tuple[float, float]:
-    """A dashboard started in its own process: seconds to its first /api/state answer, then to a second (warm)."""
+    """A dashboard started in its own process: seconds to its first /api/state answer, then the best of three warm
+    answers a moment later."""
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))  # the same orch as this test
     done = subprocess.run(
         [sys.executable, "-c", START, str(root)],
@@ -142,14 +136,14 @@ def _start(root) -> tuple[float, float]:
         check=False,
     )
     assert done.returncode == 0, done.stderr[-2000:]
-    first, warm = json.loads(done.stdout.strip().splitlines()[-1])
-    return first, warm
+    first, *warm = json.loads(done.stdout.strip().splitlines()[-1])
+    return first, min(warm)
 
 
 def test_first_answer_with_ten_thousand_tickets(big_ws):
     index = big_ws / ".orch" / "run" / "ticket-index.json"  # the core's ticket index (orch.ticketindex)
     firsts, restarts, warms, yards = [], [], [], []
-    for _ in range(3):  # best of 3 for each: a busy runner slows single runs, rarely all three
+    for _ in range(2):  # best of 2 for each: a busy runner slows single runs, rarely both
         yards.append(_read_yardstick(big_ws))
         index.unlink(missing_ok=True)
         firsts.append(_start(big_ws)[0])  # no index: the very first start in this workspace
