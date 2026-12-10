@@ -45,6 +45,8 @@ relay/src/relaycard.rs
 relay/tests/relay_card.rs
 relay/tests/partners_vectors.rs
 scripts/gen_relay_partners_vectors.py
+relay/src/partners.rs                # invite, hello, accept, pause, remove, block between relays (ORCH-3384)
+relay/tests/partners_connect.rs
 # The phone on the one device feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5; ORCH-2834): the phone
 # signs its answers, decisions and read marks with its own key for `POST /v1/feed/messages`.
 mobile/OrchMobile/MessageV2.swift

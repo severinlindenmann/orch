@@ -2940,6 +2940,48 @@ def rp_card(body, expect):
     return "ok"
 
 
+def rp_statement(c):
+    """relay-partners.md section 6: read a hello, accept or state statement; 'ok' or the refusal code."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    b, sig, key = _rp_b64(c["bytes"]), _rp_b64(c["sig"]), _rp_b64(c["key"])
+    m = _rp_json(b)
+    if m is None:
+        return "bad_json"
+    fields = c["fields"]
+    if set(m) != set(fields) or len(m) != len(fields):
+        return "bad_field"
+    if type(m["v"]) is not int or m["v"] != 1 or m["type"] != c["purpose"]:
+        return "bad_field"
+    if type(m["created_ms"]) is not int or not 0 <= m["created_ms"] <= 2**53 - 1:
+        return "bad_field"
+    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms")):
+        return "bad_field"
+    try:
+        Ed25519PublicKey.from_public_bytes(key).verify(sig, b"orch-sig-v1\x00" + c["purpose"].encode() + b"\x00" + b)
+    except (InvalidSignature, ValueError):
+        return "bad_signature"
+    return "ok"
+
+
+def rp_invite(text):
+    """relay-partners.md section 5: the parts of an invite text, or None."""
+    t = "".join(text.split())
+    if not t.startswith("orch-partner:1:"):
+        return None
+    parts = t[len("orch-partner:1:"):].rsplit(":", 4)
+    if len(parts) != 5:
+        return None
+    origin, relay_id, fp, invite_id, secret = parts
+    sec = _rp_b64(secret)
+    if (rp_origin(origin) != origin or not re.fullmatch(r"rl_[a-z0-9]{10}", relay_id)
+            or not re.fullmatch(r"[0-9A-Z]{32}", fp) or not re.fullmatch(r"pi_[a-z0-9]{10}", invite_id)
+            or sec is None or len(sec) != 32):
+        return None
+    return {"origin": origin, "relay_id": relay_id, "fingerprint": fp, "invite_id": invite_id, "secret": secret}
+
+
 def kind_relay_partners():
     """relay-partners.md (ORCH-3383): the relay card vectors, read by an independent Python reading."""
     vec = _vec("relay-partners-v1.json")
@@ -2957,6 +2999,17 @@ def kind_relay_partners():
             fails.append(f"vectors/relay-partners-v1.json: no card case with result {want}")
     if len({c["name"] for c in vec["cards"]}) != len(vec["cards"]):
         fails.append("vectors/relay-partners-v1.json: duplicate case names")
+    # ORCH-3384: statements and invite texts
+    for c in vec.get("statements", []):
+        _expect(f"relay-partners statement {c['name']}", rp_statement(c), c["result"])
+    for i in vec.get("invites", []):
+        got = rp_invite(i["text"])
+        want = {k: i[k] for k in ("origin", "relay_id", "fingerprint", "invite_id", "secret")} if i["ok"] else None
+        _expect(f"relay-partners invite {i['text'][:40]}", got, want)
+    k = vec.get("connect")
+    if k:
+        _expect("relay-partners conn_id", base64.urlsafe_b64encode(hashlib.sha256(_rp_b64(k["hello_bytes"])).digest())
+                .rstrip(b"=").decode(), k["conn_id"])
 
 
 KINDS = {

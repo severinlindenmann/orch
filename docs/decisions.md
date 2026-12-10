@@ -323,3 +323,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   replaced by themselves (`orch-relay admin keys new --confirm-lost`). The card is served at
   `/.well-known/orch-relay`; the relay's code (8 groups of 4) is on the admin Signatures page. Contract
   `contracts/relay-partners.md`.
+- 2026-12-10 (ORCH-3384, relay partners step 2): **two relays become partners only when both admins confirmed the
+  codes.** Admin A makes a one-time invite (24 h, 5 tries, hash only); relay B checks A's card against the invite,
+  sends a signed hello; both admins read their codes on a call and each presses "The codes match". Pause is two
+  flags (each side resumes only its own), Remove ends it on both sides, Block keeps the key out for good (only new
+  keys connect again). Our side changes at once; the signed note only tells the other side. Admin page Partners
+  and `orch-relay admin partners …`. Contract `contracts/relay-partners.md` sections 5-8.

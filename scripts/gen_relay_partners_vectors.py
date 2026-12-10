@@ -6,7 +6,8 @@ Run from the repo root:
 Independent of relay/src/relaycard.rs on purpose: the expected result of every case is written here by hand, so
 the relay (relay/tests/partners_vectors.rs) and contracts/validate.py are tested against the contract, not against
 each other. The seeds below are TEST keys made from public labels; they sign nothing real.
-ORCH-3383 writes the card part; the hello, accept, call, answer, link and item parts come with ORCH-3384 to 3386.
+ORCH-3383 writes the card part, ORCH-3384 the invite text and the hello, accept and state statements; the call,
+answer, link and item parts come with ORCH-3385 and 3386.
 """
 
 from __future__ import annotations
@@ -307,17 +308,100 @@ origins = [
     {"in": "https://relay.\u212aelvin.example", "out": None},
 ]
 
+
+# ---------------------------------------------------------------- ORCH-3384: invite text and statements (5-7)
+
+HELLO = ["v", "type", "invite_id", "a_relay_id", "a_sign_key", "b_card_sha256", "created_ms", "nonce"]
+ACCEPT = ["v", "type", "conn_id", "invite_id", "from_relay", "to_relay", "a_card_sha256", "b_card_sha256",
+          "created_ms"]
+STATE = ["v", "type", "conn_id", "from_relay", "to_relay", "state", "created_ms"]
+SECRET = b64u(hashlib.sha256(b"invite secret").digest())
+INVITE_ID = "pi_cccccccccc"
+
+
+def ordered(fields, obj) -> bytes:
+    return b"{" + b",".join(compact(k) + b":" + compact(obj[k]) for k in fields) + b"}"
+
+
+def signed(who, purpose, b: bytes) -> str:
+    return b64u(Ed25519PrivateKey.from_private_bytes(seed(f"relay_{who}_sign")).sign(sig_input(purpose, b)))
+
+
+A_SHA = b64u(hashlib.sha256(A).digest())
+B_SHA = b64u(hashlib.sha256(B).digest())
+hello_obj = {"v": 1, "type": "relay-hello", "invite_id": INVITE_ID, "a_relay_id": RELAYS["a"]["relay_id"],
+             "a_sign_key": b64u(sign_pub(seed("relay_a_sign"))), "b_card_sha256": B_SHA, "created_ms": T0,
+             "nonce": b64u(hashlib.sha256(b"nonce").digest()[:16])}
+HB = ordered(HELLO, hello_obj)
+CONN = b64u(hashlib.sha256(HB).digest())
+accept_obj = {"v": 1, "type": "relay-accept", "conn_id": CONN, "invite_id": INVITE_ID,
+              "from_relay": RELAYS["a"]["relay_id"], "to_relay": RELAYS["b"]["relay_id"], "a_card_sha256": A_SHA,
+              "b_card_sha256": B_SHA, "created_ms": T0 + 60000}
+state_obj = {"v": 1, "type": "relay-state", "conn_id": CONN, "from_relay": RELAYS["b"]["relay_id"],
+             "to_relay": RELAYS["a"]["relay_id"], "state": "paused", "created_ms": T0 + 120000}
+KINDS = {"relay-hello": (HELLO, hello_obj, "b"), "relay-accept": (ACCEPT, accept_obj, "a"),
+         "relay-state": (STATE, state_obj, "b")}
+
+statements = []
+
+
+def stmt(name, purpose, b: bytes, result, signer=None, sign_as=None):
+    fields, _, who = KINDS[purpose]
+    statements.append({"name": name, "purpose": purpose, "fields": fields,
+                       "key": b64u(sign_pub(seed(f"relay_{who}_sign"))), "bytes": b64u(b),
+                       "sig": signed(signer or who, sign_as or purpose, b), "result": result})
+
+
+for purpose, (fields, obj, who) in KINDS.items():
+    short = purpose.removeprefix("relay-")
+    good = ordered(fields, obj)
+    stmt(f"{short}_ok", purpose, good, "ok")
+    stmt(f"{short}_signed_by_the_other_relay", purpose, good, "bad_signature", signer="b" if who == "a" else "a")
+    stmt(f"{short}_signed_for_another_purpose", purpose, good, "bad_signature",
+         sign_as="relay-card" if purpose != "relay-card" else "relay-hello")
+    stmt(f"{short}_extra_field", purpose, compact({**obj, "x": "y"}), "bad_field")
+    stmt(f"{short}_missing_field", purpose, compact({k: v for k, v in obj.items() if k != fields[2]}), "bad_field")
+    stmt(f"{short}_v2", purpose, ordered(fields, {**obj, "v": 2}), "bad_field")
+    stmt(f"{short}_other_type", purpose, ordered(fields, {**obj, "type": "relay-card"}), "bad_field")
+    stmt(f"{short}_negative_time", purpose, ordered(fields, {**obj, "created_ms": -1}), "bad_field")
+    stmt(f"{short}_number_as_id", purpose, ordered(fields, {**obj, fields[2]: 5}), "bad_field")
+    stmt(f"{short}_duplicate_key", purpose, good[:-1] + b',"v":1}', "bad_json")
+    stmt(f"{short}_fraction", purpose, ordered(fields, {**obj, "created_ms": 1.5}).replace(b"1.5", b"1.5"),
+         "bad_json")
+# field order does not matter for the reading (the signature covers the bytes as sent)
+stmt("state_other_order_ok", "relay-state", compact(dict(reversed(list(state_obj.items())))), "ok")
+
+INVITE = f"orch-partner:1:{RELAYS['a']['origin']}:{RELAYS['a']['relay_id']}:{FA.replace(' ', '')}:{INVITE_ID}:{SECRET}"
+INVITE_B = f"orch-partner:1:{RELAYS['b']['origin']}:{RELAYS['b']['relay_id']}:{fpr(sign_pub(seed('relay_b_sign'))).replace(' ', '')}:{INVITE_ID}:{SECRET}"
+invites = [
+    {"text": INVITE, "ok": True, "origin": RELAYS["a"]["origin"], "relay_id": RELAYS["a"]["relay_id"],
+     "fingerprint": FA.replace(" ", ""), "invite_id": INVITE_ID, "secret": SECRET},
+    {"text": "  " + INVITE_B + "\n", "ok": True, "origin": RELAYS["b"]["origin"], "relay_id": RELAYS["b"]["relay_id"],
+     "fingerprint": fpr(sign_pub(seed("relay_b_sign"))).replace(" ", ""), "invite_id": INVITE_ID, "secret": SECRET},
+    {"text": INVITE.replace("orch-partner:1:", "orch-partner:2:"), "ok": False},
+    {"text": INVITE.replace(RELAYS["a"]["origin"], "https://Relay.Acme.Example"), "ok": False},
+    {"text": INVITE.replace(RELAYS["a"]["origin"], RELAYS["a"]["origin"] + "/x"), "ok": False},
+    {"text": INVITE.replace(RELAYS["a"]["relay_id"], "rl_AAAAAAAAAA"), "ok": False},
+    {"text": INVITE.replace(INVITE_ID, "pi_ccc"), "ok": False},
+    {"text": INVITE.replace(SECRET, SECRET[:-2]), "ok": False},
+    {"text": INVITE.replace(FA.replace(" ", ""), FA.replace(" ", "").lower()), "ok": False},
+    {"text": INVITE.replace(FA.replace(" ", ""), FA.replace(" ", "")[:-1]), "ok": False},
+]
+
 doc = {
     "about": "Relay keys and the relay card (contracts/relay-partners.md). Generated by "
     "scripts/gen_relay_partners_vectors.py; do not edit by hand.",
     "version": 1,
     "card_fields": FIELDS,
     "purposes": ["relay-card", "relay-hello", "relay-accept", "relay-call", "relay-answer", "relay-link",
-                 "relay-withdraw"],
+                 "relay-withdraw", "relay-state"],
     "cards": cases,
     "box_keys": box_keys,
     "fingerprints": fingerprints,
     "origins": origins,
+    "connect": {"card_a_sha256": A_SHA, "card_b_sha256": B_SHA, "hello_bytes": b64u(HB), "conn_id": CONN},
+    "statements": statements,
+    "invites": invites,
 }
 OUT.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 print(f"wrote {OUT.relative_to(ROOT)}: {len(cases)} card cases")
