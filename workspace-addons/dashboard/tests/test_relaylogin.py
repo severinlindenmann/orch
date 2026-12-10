@@ -256,7 +256,7 @@ class _H:
         ("::ffff:127.0.0.1", "203.0.113.9", HOST, "203.0.113.9"),  # the same on a dual-stack server
         ("127.0.0.1", None, HOST, "?"),  # a proxy that does not say who called: the shared budget
         ("127.0.0.1", "not-an-address", HOST, "?"),
-        ("127.0.0.1", None, "127.0.0.1:8780", ""),  # a browser on this computer itself: not counted
+        ("127.0.0.1", None, "localhost:8780", "?"),  # Host is the caller's own words: no exemption
     ],
 )
 def test_the_client_address(peer, xff, host, want):

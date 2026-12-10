@@ -305,7 +305,7 @@ def addr_key(addr: str) -> str:
 def _addr_take(addr: str):
     """Count one start for this client address, or raise TooMany when its budget is used up. Counted before
     the relay is asked, so parallel starts cannot pass the limit. UNKNOWN shares one budget (UNKNOWN_STARTS);
-    "" (a browser on this computer itself) is not counted.
+    "" (a caller that is not a browser, such as a test) is not counted.
     Returns what `_addr_give_back` needs."""
     if not addr:
         return None
@@ -352,7 +352,7 @@ def start(root: Path, origin: str, addr: str) -> tuple[str, str]:
     """Start a sign-in for a browser on `origin` (scheme://host[:port], the address the browser used; the
     relay decides whether it may send people back there) from the client address `addr`. Returns (the relay
     page to send the browser to, the value for the browser's cookie). Raises TooMany when `addr` started too
-    many sign-ins (ADDR_STARTS); UNKNOWN = not known (one shared budget); "" = this computer, not counted."""
+    many sign-ins (ADDR_STARTS); UNKNOWN = not known (one shared budget); "" = not counted."""
     if not door_on(root):
         raise Refused(NOT_ON)
     clean = origin_of(origin)

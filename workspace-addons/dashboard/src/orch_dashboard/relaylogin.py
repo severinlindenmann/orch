@@ -62,13 +62,13 @@ def _origin(h) -> str:
 def client_addr(h) -> str:
     """The browser's address: the socket peer; when the peer is this computer (the TLS proxy in front), the
     right-most `X-Forwarded-For` entry, the one the proxy added (the relay's own rule, signin_pages.rs).
-    Without a usable X-Forwarded-For from this computer: "" for a browser on this computer itself (Host is this
-    computer's own name, not the port for other computers: not counted), else signin_relay.UNKNOWN (a proxy
-    that does not say who called: one shared budget). One proxy hop is trusted."""
+    Without a usable X-Forwarded-For from this computer: signin_relay.UNKNOWN, one shared budget (a browser on
+    this computer, or a proxy that does not say who called; Host is the caller's own words, so it exempts
+    nothing). One proxy hop is trusted."""
     try:
         peer = str(h.client_address[0])
     except (AttributeError, IndexError, TypeError):
-        return ""
+        return UNKNOWN
     try:
         ip = ipaddress.ip_address(peer.split("%", 1)[0])
     except ValueError:
@@ -83,10 +83,7 @@ def client_addr(h) -> str:
             return str(ipaddress.ip_address(entries[-1]))
     except ValueError:
         pass
-    raw = (h.headers.get("Host") or "").strip().lower()
-    host = raw.rsplit("]", 1)[0] + "]" if raw.startswith("[") else raw.split(":", 1)[0]
-    remote = getattr(h, "_remote", lambda: False)()
-    return "" if host in ("127.0.0.1", "localhost", "[::1]") and not remote else UNKNOWN
+    return UNKNOWN
 
 
 def start_post(h):
