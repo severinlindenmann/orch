@@ -3669,3 +3669,28 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 @keyframes orch-status-ok{50%{box-shadow:0 0 0 2px var(--success)}}
 @media (prefers-reduced-motion:reduce){.subagent .st.working .arc,.subagent .progress.subagent-line>span,.subagent.subagent-just{animation:none}}
 @media (max-width:480px){.subagent-teaser{margin-left:12px}.subagent-sub{white-space:normal}}
+/* Pictures and files in a chat message (UI.msgMedia, ORCH-3603; the owner picked draft A on ORCH-3413): pictures in
+   (a fixed width with max-width 100%, never min(…, 100%): a percent width lets the photo's own size widen the bubble)
+   their own shape with a height cap, one up to 240 px wide, two side by side, from three on a grid of square tiles;
+   a click opens them large. Other files are one row: icon, name, size. Gallery: Chat media. */
+.msg-media{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s2);min-width:0}
+.msg-pics{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--s1);min-width:0}
+.msg-pic{position:relative;display:block;flex:none;width:240px;max-width:100%;padding:0;border:1px solid var(--border);border-radius:var(--r2);overflow:hidden;background:var(--bg);cursor:zoom-in}
+.msg-pic img{display:block;width:100%;height:auto;max-height:320px;object-fit:cover}
+.msg-pics[data-count="2"]{flex-wrap:nowrap}  /* two side by side share one height; each is as wide as its own shape */
+.msg-pics[data-count="2"] .msg-pic{width:auto;min-width:64px;max-width:calc(50% - var(--s1) / 2)}
+.msg-pics[data-count="2"] .msg-pic img{width:auto;max-width:100%;height:200px;max-height:none}
+.msg-pics.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:360px;max-width:100%}
+.msg-pics.grid .msg-pic{width:auto;aspect-ratio:1}
+.msg-pics.grid .msg-pic img{height:100%;max-height:none}
+.msg-pic[hidden]{display:none}
+.msg-pic:hover{border-color:var(--border-strong)}
+.msg-pic:focus-visible{outline:2px solid var(--focus,var(--brand));outline-offset:2px}
+.msg-pic-more{position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 60%,transparent);color:var(--text);font-size:18px;font-weight:700}
+.msg-files{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s1);min-width:0}
+.msg-file{display:flex;width:100%;max-width:360px;min-width:0;color:var(--text)}
+.msg-file-ic{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted)}
+.msg-file-words{display:flex;align-items:baseline;gap:var(--s2);flex:1;min-width:0}
+.msg-file-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;font-weight:600}
+.msg-file-words .meta{flex:none;font-size:12px}
+.msg-file:focus-visible{outline:2px solid var(--focus,var(--brand));outline-offset:2px}
