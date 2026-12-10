@@ -474,6 +474,6 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await p3.getByRole('heading', { name: 'This invitation no longer works' }).waitFor();
   must(true, 'used link shows no longer works');
   await p3.screenshot({ path: OUT + '/used-1280.png' });
-  const real = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|410|500|503)/.test(e)); must(real.length === 0, 'no script or content-rule errors (expected 401/410 of the cut and used steps and the faked 500/503 aside): ' + real.join(' | '));
+  const real = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|410|422|500|503)/.test(e)); must(real.length === 0, 'no script or content-rule errors (expected 401/410 of the cut and used steps and the faked 422/500/503 aside): ' + real.join(' | '));
   await browser.close();
 })().catch(async (e) => { console.error('FAIL', e); if (globalThis.PG) { await globalThis.PG.screenshot({ path: OUT + '/fail.png' }); console.error('TEXT', (await globalThis.PG.locator('.toasts').innerText().catch(() => ''))); } process.exit(1); });
