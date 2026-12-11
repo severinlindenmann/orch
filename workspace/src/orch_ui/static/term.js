@@ -248,11 +248,22 @@
         const gl = new GL();
         try {
           xt.loadAddon(gl);
-          gl.onContextLoss(() => {  // the graphics card took the drawing back: stop typing, draw again with the next screen, now without WebGL
-            setTyping(false);
+          /* ORCH-3959: the browser took the drawing back (16 per page, sleep/wake, a graphics switch). The same terminal
+             draws on with the normal renderer, its screen kept; only when that fails is a whole new screen asked for
+             (no new screen came by itself: the box stayed empty for good). */
+          gl.onContextLoss(() => {
             noGL = true;
-            unmake();
-            state = 'loading'; words();
+            try {
+              gl.dispose();
+              if (!unsheet) unsheet = domSheet(host);
+              root.dataset.renderer = 'dom';
+              if (xt && typeof xt.refresh === 'function') xt.refresh(0, xt.rows - 1);  // drawn again at once by the new renderer
+            } catch (e) {
+              setTyping(false);
+              unmake();
+              state = 'loading'; words();
+              if (typeof o.onStale === 'function') o.onStale();
+            }
           });
         } catch (e) { noGL = true; xt.dispose(); xt = null; tried = false; return make(); }
       }
