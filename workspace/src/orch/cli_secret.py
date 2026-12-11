@@ -274,15 +274,31 @@ def _scan(args, root: Path) -> None:
         err.extra = {"code": "stored_keys_unreadable"}
         raise err
     found: list[dict] = []
+    inside = False
     for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
         found = secretscan.find(blob.decode("utf-8", "replace"), root, labels=labels)
         if found:
             break
     if not found:
+        # then the one scan of file bytes a relay send and a publish upload run (ORCH-3718, R4.3): packed
+        # files (zip, docx, gzip, tar) inside too, every encoding. The plain read above stays first and
+        # stricter: this command is how a helper checks a text before it goes anywhere.
+        try:
+            found, inside = secretscan.scan_file(
+                data, root, name=path.name if path is not None else None, strict=True
+            )
+        except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
+            err = Refused("orch could not finish the scan, so nothing was found safe. Scan smaller parts.")
+            err.extra = {"code": "scan_failed"}
+            raise err from None
+    if not found:
         print(json.dumps({"found": []}) if getattr(args, "json", False) else "No secrets found.")
         return
-    err = Refused(secretscan.refusal(found, root))
-    err.extra = {"code": "refused", "found": found}
+    text = secretscan.refusal(found, root)
+    if inside and found[0]["kind"] != "keys-unreadable" and " on line " in text:
+        text = text.replace(" on line ", " in a file inside it on line ", 1)
+    err = Refused(text)
+    err.extra = {"code": "refused", "found": found, **({"inside": True} if inside else {})}
     raise err
 
 
