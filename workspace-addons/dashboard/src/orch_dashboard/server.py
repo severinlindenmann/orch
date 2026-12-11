@@ -206,6 +206,9 @@ FRAME_DEST = ("script", "style", "font", "image")  # what a sandboxed add-on pag
 FRAME_CODE_DIRS = ("/kit/", "/web/")  # where a page orch ships keeps its program files
 FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src 'self'; media-src 'self'; frame-ancestors 'self'"
 PROXY_BODY = 16384
+# Shipped add-ons whose own page the owner opens with any of their sign-ins (password, relay), not only the sign-in
+# link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
+OWNER_VOUCH = ("personal",)
 
 
 def _sandboxed(csp: str | None) -> bool:
@@ -721,11 +724,29 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return True
 
     def _launch_session(self) -> bool:
-        """The sign-in link's session (not a token login): only it may vouch for the person to an add-on's own
-        page server, since the vouch cannot carry a token browser's profile yet."""
+        """The sign-in link's session (not a password or relay sign-in)."""
         if getattr(self, "session", None) is None:
             return False
         return self.session.can_act(self.headers, self._page_port())
+
+    def _vouch_person(self, addon: str) -> bool:
+        """May the dashboard vouch to an add-on's own page server that the person sent this (VOUCH_HEADER)? The
+        sign-in link's session or its frame pass; and for the add-ons in OWNER_VOUCH only (Personal, the owner's
+        own notes and mail), the owner's own password or relay sign-in or its frame pass (ORCH-3948). The vouch
+        carries no name, so it speaks only for the owner: another person's sign-in gets the read vouch."""
+        frame = getattr(self, "_frame", None)
+        if frame is not None:
+            if not frame[1]:
+                return False
+            if not getattr(self, "_frame_owner", None):
+                return True
+            return self._owner_page(addon) and tokenlogin.is_owner(self, getattr(self, "_frame_tok", None))
+        if self._launch_session():
+            return True
+        return self._owner_page(addon) and tokenlogin.is_owner(self, tokenlogin.current(self, need_page=True))
+
+    def _owner_page(self, addon: str) -> bool:
+        return addon in OWNER_VOUCH and self._shipped(addon)
 
     def _pass_tag(self) -> str:
         return framepass.pass_tag(
@@ -740,7 +761,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         the dashboard for new ones."""
         self._frame, self._frame_cors, self._frame_bad = None, False, False
         # per request, as the frame pass above (ORCH-1035): the token login and the profile of THIS request only
-        self._frame_owner = self._frame_person = None
+        self._frame_owner = self._frame_person = self._frame_tok = None
         self.__dict__.pop("_tok_cache", None)
         actions.REQUEST_PERSON.set(None)
         header = self.headers.get(framepass.FRAME_HEADER)
@@ -784,6 +805,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if owner:
                 alive = tokenlogin.alive(self, owner)
                 ok = alive is not None
+                self._frame_tok = alive
                 self._frame_person = tokenlogin.label_of(self, alive) if alive else None
         if ok:
             self._frame, self._frame_cors = hit, True
@@ -967,14 +989,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 q for q in query.split("&") if unquote_plus(q.split("=", 1)[0]) != framepass.FRAME_PARAM
             )
         up = {"Host": f"127.0.0.1:{port}", "X-Forwarded-Prefix": f"/addon/{name}"}
-        frame = getattr(self, "_frame", None)
-        # the person signed in here: vouch for them to the add-on's own page server (a sign-in link's session or its
-        # frame pass; never a token login's, since the vouch cannot carry its profile yet, ORCH-1035)
-        if (
-            (frame[1] and not getattr(self, "_frame_owner", None))
-            if frame is not None
-            else self._launch_session()
-        ):
+        # the person signed in here: vouch for them to the add-on's own page server (_vouch_person: the sign-in
+        # link, or for Personal the owner's own password or relay sign-in, ORCH-3948)
+        if self._vouch_person(name):
             from orch.pagesession import VOUCH_HEADER, vouch_key
 
             key = vouch_key(self.root, create=True)

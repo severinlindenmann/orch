@@ -54,6 +54,8 @@
     const body = await r.json().catch(() => null);
     if (r.status === 409 && body && body.error) throw new Error(body.error);
     // 401: the dashboard knows no sign-in in this browser; 403: Personal refused it. Neither is fixed by a reload.
+    // 403 with an owner: signed in as someone who is not the owner; Personal says whose it is (ORCH-3948)
+    if (r.status === 403 && body && typeof body.owner === 'string' && body.error) { const e = new Error(body.error); e.owner = body.owner; e.notYours = true; throw e; }
     if (r.status === 401 || r.status === 403) { const e = new Error(SIGN_IN); e.signIn = true; throw e; }
     if (!r.ok || !body) throw new Error('Personal could not be read. Reload the page.');
     return body;
@@ -1270,7 +1272,8 @@
     view.setAttribute('aria-busy', 'true');
     try { if (!today) today = await read('/api/today'); }
     catch (e) {
-      view.replaceChildren(e.signIn ? state('empty', 'Sign in to see Personal', e.message) : state('error', 'Personal can’t be shown right now', e.message));
+      view.replaceChildren(e.notYours ? state('empty', e.owner ? 'This is ' + e.owner + '’s Personal' : 'This Personal is not yours', e.message)
+        : e.signIn ? state('empty', 'Sign in to see Personal', e.message) : state('error', 'Personal can’t be shown right now', e.message));
       view.setAttribute('aria-busy', 'false'); return; }
     let out;
     const [screen, ...rest] = h.split('/');

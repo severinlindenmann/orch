@@ -5,6 +5,8 @@
 > the browser's localStorage and in the key folder for 30 days) acts from any computer, through any proxy. The dashboard
 > vouches for the person to an add-on page behind it (`X-Orch-Person`, a private key in the key folder). A person prints a
 > sign-in link for another computer in Settings > Sign-in (never under an agent tool; `orch login --status` says how). See `pagesession.py`.
+> Other sign-ins (password, relay) are vouched for to an add-on page only as readers (`X-Orch-Reader`), except the
+> owner's own password or relay sign-in to Personal, which gets `X-Orch-Person` (ORCH-3948, `server.py` OWNER_VOUCH).
 
 > **Token login (ORCH-1035) is retired (ORCH-3034, Login 4):** no login token makes a session any more, and no browser
 > picks a profile. A token session made before the retirement keeps acting as the profile it picked until its token
