@@ -13,6 +13,7 @@ Pure: no files, no clock, no processes. Stops and rule switches are clicks the d
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from . import words as w
@@ -46,6 +47,25 @@ def _number(label: str, value: str, pct: float, tone: str, trend, note: str | No
         n["trend_label"] = spark or f"{label}, last hour"
     if note:
         n["note"] = note
+    return n
+
+
+STATE = {
+    "Processor": {w.CALM: "Fine", w.NEAR: "Busy", w.FULL: "Very busy"},
+    "Memory": {w.CALM: "Fine", w.NEAR: "Getting tight", w.FULL: "Nearly full"},
+    "Disk": {w.CALM: "Fine", w.NEAR: "Getting full", w.FULL: "Nearly full"},
+    "Helpers": {w.CALM: "Fine", w.NEAR: "Fine", w.FULL: "New ones wait"},
+}
+PCT_LIMIT = 90  # the built-in hold rules: processor and memory above 90 for 5 minutes
+DISK_LIMIT_GB = 20  # the built-in "Disk getting full" rule: under 20 GB free
+
+
+def _tile(n: dict[str, Any], big: str, unit: str, sub: str | None, chart: dict[str, Any]) -> dict[str, Any]:
+    """The live card's tile (ORCH-3681): a big number with its unit, one state word, a line under it and what its
+    chart draws (`chart.key` in the page's `ranges`, a fixed scale `max`, the rule's `limit`)."""
+    n.update(big=big, unit=unit, state=STATE[n["label"]].get(n["tone"], "Fine"), chart=chart)
+    if sub:
+        n["sub"] = sub
     return n
 
 
@@ -101,6 +121,39 @@ def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
     if h.get("trend"):
         out[-1]["trend"] = [int(x) for x in h["trend"]][-60:]
         out[-1]["trend_label"] = "Helpers running, last hour"
+    _tile(out[0], str(_pct(cpu.get("busy"))), "%", "busy", {"key": "cpu", "max": 100, "limit": PCT_LIMIT})
+    _tile(
+        out[1],
+        str(_pct(mem_pct)) if total else "—",
+        "%" if total else "",
+        (w.memory_value(mem) + " used") if total else None,
+        {"key": "mem", "max": 100, "limit": PCT_LIMIT},
+    )
+    if disk:
+        size = float(disk.get("total_gb") or 0)
+        free = float(disk.get("free_gb") or 0)
+        days = w.days_word(disk.get("full_in_days"))
+        sub = (f"of {w.gb(size)}" if size else "") + (f" · full {days}" if days else "")
+        _tile(
+            out[2],
+            w.gb(free).removesuffix(" GB"),
+            "GB free",
+            sub.strip(" ·") or None,
+            {
+                "key": "disk_free_gb",
+                "max": round(size or max(free, 1), 1),
+                "limit": DISK_LIMIT_GB,
+                "now": round(free, 1),
+            },
+        )
+    run = int(h.get("running") or 0)
+    _tile(
+        out[-1],
+        str(run),
+        "running",
+        f"{wait} wait to start" if wait else None,
+        {"key": "helpers", "max": 4, "limit": None},
+    )
     return out
 
 
@@ -209,7 +262,16 @@ def can_go(status: dict[str, Any], cid: str) -> list[dict[str, Any]]:
 def feed(status: dict[str, Any], cid: str) -> list[dict[str, Any]]:
     acts = [a for a in status.get("actions") or [] if a.get("computer") in (cid, None)]
     acts.sort(key=lambda a: a.get("at") or "", reverse=True)
-    return [{"at": a.get("at"), "text": a.get("text") or "", "ticket": a.get("ticket")} for a in acts[:FEED_MAX]]
+    out: list[dict[str, Any]] = []
+    for a in acts:
+        text = a.get("text") or ""
+        if out and out[-1]["text"] == text:  # the same line again right after: one row with "2×"
+            out[-1]["times"] = out[-1].get("times", 1) + 1
+            continue
+        out.append({"at": a.get("at"), "text": text, "ticket": a.get("ticket")})
+        if len(out) >= FEED_MAX:
+            break
+    return out
 
 
 def rules(status: dict[str, Any]) -> dict[str, Any]:
@@ -311,6 +373,8 @@ def build(status: dict[str, Any]) -> dict[str, Any]:
             "can_go": can_go(status, cid),
             "feed": feed(status, cid),
         }
+        if c.get("ranges"):
+            views[cid]["ranges"] = c["ranges"]
     return {
         "schema": SCHEMA,
         "generated_at": status.get("generated_at"),
@@ -363,7 +427,11 @@ def _action_text(a: dict, titles: dict) -> str:
 
 
 def from_api(
-    status: dict, rules_doc: dict | None = None, actions_doc: dict | None = None, history: dict | None = None
+    status: dict,
+    rules_doc: dict | None = None,
+    actions_doc: dict | None = None,
+    history: dict | None = None,
+    ranges: dict | None = None,
 ) -> dict:
     """M1's `orch.monitor.status/1` + `rules/1` + `actions/1` (+ `history/1` for the trend lines) -> build()'s input.
 
@@ -381,6 +449,11 @@ def from_api(
     holding = status.get("holding") or []
     comps = []
     for c in status.get("computers") or []:
+        mine = (c.get("id") or "this") == "this"  # the history is this computer's: another one shows no trend
+        if not mine:
+            trend_c, free_c = {"cpu": [], "mem": [], "helpers": []}, []
+        else:
+            trend_c, free_c = trend, free
         four, det = c.get("four") or {}, c.get("details") or {}
         total, avail = det.get("memory_total_gb"), det.get("memory_available_gb")
         load = det.get("load")
@@ -397,22 +470,22 @@ def from_api(
                 "busy": four.get("cpu_pct"),
                 "cores": det.get("cores"),
                 "load": (load[0] if isinstance(load, list) and load else load),
-                "trend": trend["cpu"],
+                "trend": trend_c["cpu"],
             },
             "memory": {
                 "used_gb": round(total - avail, 1) if total is not None and avail is not None else None,
                 "total_gb": total,
                 "pressure": PRESSURE.get(det.get("pressure_level") or "", None),
                 "swap_gb": det.get("swap_gb"),
-                "trend": trend["mem"],
+                "trend": trend_c["mem"],
             },
             "disks": [
                 {
                     **d,
                     "full_in_days": d.get("full_in_days", d.get("days_to_full")),
                     **(
-                        {"trend": [round(float(d.get("total_gb") or 0) - f, 1) for f in free]}
-                        if d.get("orch") and free
+                        {"trend": [round(float(d.get("total_gb") or 0) - f, 1) for f in free_c]}
+                        if d.get("orch") and free_c
                         else {}
                     ),
                 }
@@ -421,10 +494,12 @@ def from_api(
             "helpers": {
                 "running": four.get("helpers") or 0,
                 "waiting": int(status.get("waiting") or 0),
-                "trend": trend["helpers"],
+                "trend": trend_c["helpers"],
             },
             "processes": det.get("processes"),
         }
+        if mine and ranges:
+            comp["ranges"] = ranges
         if comp["memory"]["pressure"] is None and comp["memory"]["used_gb"] is not None and total:
             comp["memory"].pop("pressure")
         comps.append(comp)
@@ -432,7 +507,11 @@ def from_api(
     if holding:
         why = str(holding[0].get("why") or "")
         hold.update(
-            why="disk" if "disk" in why.lower() else "memory",
+            why="disk"
+            if "disk" in why.lower()
+            else "processor"
+            if re.search(r"\b(processor|cpu|load)\b", why, re.IGNORECASE)
+            else "memory",
             since=holding[0].get("since"),
             waiting=int(status.get("waiting") or 0),
         )
@@ -469,10 +548,13 @@ def from_api(
         for f in status.get("folders") or []
         if f.get("cleanable") and (f.get("can_go_gb") or 0) > 0
     ]
+    from . import charts
+
     acts = list((actions_doc or {}).get("actions") or [])
     last: dict = {}
     for a in sorted(acts, key=lambda a: a.get("at") or ""):
-        last[a.get("rule")] = {"at": a.get("at"), "text": _action_text(a, titles)}
+        if a.get("do") in charts.DID:
+            last[a.get("rule")] = {"at": a.get("at"), "text": charts.action_line(a, titles)}
     rules_in = []
     for r in (rules_doc or {}).get("rules") or []:
         rules_in.append(
@@ -503,9 +585,9 @@ def from_api(
                 "rule": a.get("rule"),
                 "do": a.get("do"),
                 "ticket": a.get("ticket_key") or None,
-                "text": _action_text(a, titles),
+                "text": charts.action_line(a, titles),
             }
             for a in acts
-            if a.get("do") not in ("post-check", "clear")
+            if a.get("do") in charts.DID and a.get("rule")
         ],
     }
