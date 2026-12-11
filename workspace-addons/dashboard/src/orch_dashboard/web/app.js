@@ -652,6 +652,7 @@ function render(arrived = new Set()) {
   else crumb.textContent = pageName;
   document.title = title + ' · orch';
   paintUpdated();
+  paintSlowNote();  // a page's own slow word stays with that page
   // On a narrow screen the header is one row: workspace icon, page name, New ticket, "Menu · N".
   const needCount = needsYouTotal(), menuToggle = document.getElementById('menu-toggle');
   // ORCH-1616 (owner, less noise): the needs-you number shows in ONE place, the Review badge (the side menu, or the
@@ -1016,6 +1017,7 @@ function toSignIn() {
   signedOut = true;
   const connection = document.getElementById('connection');
   if (connection) connection.hidden = true;
+  slowNote('state', null);
   if (!state) main.replaceChildren();
   document.getElementById('side-menu')?.removeAttribute('aria-busy');  // settled: the login covers the page
   window.orchLogin?.showLogin?.();
@@ -1073,8 +1075,8 @@ async function refresh() {
     connectionNotice(connection, !!state, failKind);
   } finally {
     clearTimeout(late);
-    if (connection.dataset.kind === 'slow' && !connection.hidden) { connection.hidden = true; holdChanges(); paintUpdated(); }
-    else if (connection.hidden) holdChanges();
+    slowNote('state', null);  // an answer (or a failure, which has its own words) ends the slow word
+    if (connection.hidden) holdChanges();
     fetching = false;
     if (refreshAgain && !writing) refresh();
   }
