@@ -58,7 +58,7 @@ def test_fixtures_cover_every_format_and_several_jpeg_qualities():
 def test_the_old_check_refused_the_screenshot(name):
     """What publish.scan_files did before: every reading of the whole file with every rule."""
     data = shot(name)
-    assert any(secretscan.find(t, None, strict=False, shape=True) for t in publish._texts_of(data)), name
+    assert any(secretscan.find(t, None, strict=False, shape=True) for t in secretscan._views(data)), name
 
 
 @pytest.mark.parametrize("name", CASES)
