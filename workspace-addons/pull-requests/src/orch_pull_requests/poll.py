@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -34,6 +35,8 @@ def _orch_cmd() -> list[str]:
 
 SCHEMA = "orch.pull-requests-prs/1"
 FINAL = ("merged", "closed")
+RETRY_SECS = 300  # a ticket refresh that failed is not tried again for this long (one orch process each)
+_failed: dict[str, float] = {}  # ticket id -> when its refresh last failed (this process)
 REPOS_MAX = 10  # repositories read in one pass (one GitHub call each)
 CACHED_ENV = (
     "ORCH_PULL_REQUESTS_CACHED"  # set for the refresh the job starts: answer from prs.json, no GitHub call
@@ -393,10 +396,15 @@ def apply(root: Path, ts: list[dict], data: dict) -> list[str]:
             continue
         res = answer(t, data)
         if res["refs"] and differs(t, res):
+            if time.monotonic() - _failed.get(t["id"], -RETRY_SECS) < RETRY_SECS:
+                continue  # it failed a moment ago: not one more process every pass
             got = orch(
                 root, "pull-requests", "act", "refresh", "--by", BY, "--", t["id"], env={CACHED_ENV: "1"}
             )
-            if got is not None:
+            if got is None:
+                _failed[t["id"]] = time.monotonic()
+            else:
+                _failed.pop(t["id"], None)
                 done.append(t["id"])
     return done
 

@@ -276,6 +276,23 @@ def test_suggest_lands_in_needs_you_and_opens_only_on_the_persons_click(added):
         api.calendar_answer(added, person(), s["id"], True)
 
 
+def test_accept_stays_open_when_calendar_cannot_be_opened(added, monkeypatch):
+    import subprocess
+
+    api.calendar_rule(added, person(), "Work", "titles", None)
+    s = api.calendar_suggest(added, helper(), "Offerte", "2026-11-19T15:00+01:00", 60)
+    monkeypatch.delenv("ORCH_PERSONAL_CALENDAR_READER", raising=False)
+    for boom in (FileNotFoundError("open"), subprocess.TimeoutExpired("open", 30)):
+
+        def fail(*a, _b=boom, **k):
+            raise _b
+
+        monkeypatch.setattr(subprocess, "run", fail)
+        with pytest.raises(store.Refused, match="Open this file yourself: .*suggested-"):
+            api.calendar_answer(added, person(), s["id"], True)
+        assert any(r["id"] == s["id"] for r in cal.suggestions(added))  # still open, not lost
+
+
 def test_suggest_refused_when_rule_is_never(added):
     api.calendar_rule(added, person(), None, None, "never")
     with pytest.raises(store.Refused, match="does not let helpers suggest"):
@@ -632,3 +649,34 @@ def test_outlook_fetch_runs_outside_the_way_folder(tmp_path, monkeypatch):
     assert sorted(f.name for f in data.iterdir()) == [
         "kept.txt"
     ]  # runs in an empty folder, keeps only on purpose
+
+
+def test_clean_skips_values_of_the_wrong_type(added):
+    good = ev("Work", "2026-11-18T08:00:00+01:00", "2026-11-18T09:00:00+01:00", "Standup")
+    base = {"schema": cal.SCHEMA, "status": "ok", "zone": "Europe/Zurich"}
+    out = cal.clean({**base, "calendars": 5, "events": {"a": 1}})
+    assert out["calendars"] == [] and out["events"] == []
+    out = cal.clean(
+        {**base, "calendars": [{"id": "Work", "title": "Work"}], "events": [{**good, "people": 5}]}
+    )
+    assert len(out["events"]) == 1 and out["events"][0]["people"] == []
+    assert cal.clean({**base, "calendars": [{"id": "Work"}], "events": 7})["events"] == []
+
+
+def test_today_tile_lists_only_events_that_have_not_ended(added, monkeypatch):
+    def event(start, end, title):
+        return {"all_day": False, "start": start, "end": end, "title": title}
+
+    now = cal.dt.datetime.now(cal.dt.UTC)
+    iso = lambda d: (now + cal.dt.timedelta(hours=d)).isoformat(timespec="minutes")
+    view = {
+        "events": [
+            event(iso(-3), iso(-2), "Over"),
+            event(iso(-1), iso(1), "Running"),
+            event(iso(2), iso(3), "Later"),
+        ]
+    }
+    monkeypatch.setattr(api, "calendar_today", lambda root, who: view)
+    monkeypatch.setattr(cal, "state", lambda root: {"status": "ok"})
+    tile = api._calendar_tile(added, store.part(added, "calendar"), [], person())
+    assert [e["title"] for e in tile["events"]] == ["Running", "Later"]

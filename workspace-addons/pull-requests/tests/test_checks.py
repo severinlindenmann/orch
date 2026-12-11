@@ -404,3 +404,19 @@ def test_a_job_with_a_conclusion_is_done_although_github_says_in_progress():
     assert rows[0]["done"] is True and rows[0]["conclusion"] == "SUCCESS"
     rows = checks.jobs([{"name": "changes", "workflowName": "ci", "status": "IN_PROGRESS", "conclusion": ""}])
     assert rows[0]["done"] is False and rows[0]["conclusion"] == ""
+
+
+def test_a_wake_that_raises_does_not_lose_the_marks(on):
+    """ORCH-3824: a raise in one wake must not abort the pass before the seen marks are saved."""
+    tid = ticket(on, 1)
+    gh = FakeGitHub({1: [job("test", "FAILURE", 11)]})
+
+    def boom(root, t, text):
+        raise OSError("queue not writable")
+
+    got = tend(on, gh, waker=boom)
+    assert got["woke"] == [url(1)]
+    assert any("could not be told" in h for h in history(on, tid))
+    waker = Waker()
+    tend(on, gh, waker=waker, clock=lambda: 2000.0)
+    assert waker.calls == []  # the woke mark was saved: no second wake a minute later

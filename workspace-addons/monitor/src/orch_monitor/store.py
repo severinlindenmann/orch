@@ -49,7 +49,7 @@ def read_json(p: Path, default=None):
         if p.is_symlink() or p.stat().st_size > STATE_MAX:
             return default
         return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deep to read (ORCH-3808)
         return default
 
 
@@ -71,6 +71,17 @@ def state(root: Path) -> dict:
 
 def save_state(root: Path, s: dict) -> None:
     write_json(base(root) / "state.json", s)
+
+
+@contextlib.contextmanager
+def state_lock(root: Path, wait: float = 10.0):
+    """One writer of state.json at a time: the loop's tick and the CLI's read-change-save (a press, a dry run, a
+    stop) wait for each other instead of overwriting each other's change (ORCH-3825). Yields False when it could not
+    be had within `wait` seconds."""
+    from orch.procs import file_lock
+
+    with file_lock(base(root) / "state.lock", wait) as got:
+        yield got
 
 
 def save_now(root: Path, doc: dict) -> None:
@@ -143,7 +154,9 @@ def audit(root: Path, entry: dict) -> None:
     with contextlib.suppress(OSError):
         if p.exists() and p.stat().st_size > AUDIT_MAX:
             os.replace(p, b / "actions.1.jsonl")
-    with open(p, "a", encoding="utf-8") as f:
+    # best effort: a full disk (ENOSPC) or a locked file never aborts the tick before holds, limits and
+    # pending stops are saved (ORCH-3825)
+    with contextlib.suppress(OSError), open(p, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
@@ -216,16 +229,18 @@ def own_rules(root: Path) -> tuple[list[dict], list[dict]]:
         if f.is_symlink():
             bad.append({"file": f.name, "error": "a link; Monitor does not follow it"})
             continue
-        raw = read_json(f)
         try:
-            r = validate(raw)
+            r = validate(read_json(f))
             if r["id"] != f.stem:
                 raise RuleError("The file name and the rule id differ.")
             if r["state"] == "on" and r["then"]["do"] in ("stop", "clean") and r.get("allowed_hash") != content_hash(r):
                 r["state"] = "trying"  # changed after the yes (or never had one): back to a try run
             good.append(r)
-        except RuleError as e:
-            bad.append({"file": f.name, "error": str(e)})
+        except (RuleError, TypeError, ValueError, AttributeError, KeyError, OverflowError, RecursionError) as e:
+            # validate turns a wrong kind of value into a RuleError; this is the last guard so one file never stops
+            # every look (ORCH-3808)
+            msg = str(e) if isinstance(e, RuleError) else "A value in this rule has the wrong kind."
+            bad.append({"file": f.name, "error": msg})
     return good, bad
 
 

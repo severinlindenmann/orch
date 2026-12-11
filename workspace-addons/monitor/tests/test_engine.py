@@ -296,3 +296,155 @@ def test_the_loop_writes_state_only_when_something_changed(env, monkeypatch):
     for i in range(6):  # calm numbers that move a little every 10 s
         tick(env, T0 + i * 10, mem_avail=8.0 + (i % 2) * 0.1)
     assert len(writes) <= 3  # the first look, a minute value, at most one heartbeat
+
+
+# ---------------------------------------------------------------- ORCH-3825
+
+
+def test_a_stop_that_stopped_nothing_tells_no_ticket_and_uses_no_stop(env, monkeypatch):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    monkeypatch.setattr(act, "_send", lambda pid, force: env["signals"].append((pid, force)) or False)
+    tick(env, T0, procs=procs)
+    assert env["signals"]  # it tried
+    assert not any(a[0] == "log" and "Monitor stopped" in a[2] for a in env["notices"])
+    st = store.state(env["root"])
+    assert st.get("machine_stops", []) == []
+    assert st["rules"]["r_sim00001"].get("actions", []) == []
+
+
+def test_an_unreadable_pause_counts_as_paused(env, monkeypatch):
+    from orch import brake
+
+    def broken(root):
+        raise OSError("the pause file cannot be read")
+
+    monkeypatch.setattr(brake, "paused", broken)
+    assert act.paused(env["root"]) is True  # fail closed (R8.6)
+    monkeypatch.setattr(brake, "paused", lambda root: None)
+    assert act.paused(env["root"]) is False
+
+
+def test_a_full_disk_for_the_log_never_aborts_the_tick(env):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    (store.base(env["root"]) / "actions.jsonl").mkdir(parents=True)  # every append fails with an OSError
+    tick(env, T0, procs=procs)
+    assert env["signals"] == [(11, False)]
+    assert store.state(env["root"])["pending_stops"]  # what the tick did is saved all the same
+
+
+def test_status_keeps_the_loops_look_for_the_configured_interval(env, monkeypatch):
+    root = env["root"]
+    cfg = root / ".orch" / "config.toml"
+    cfg.write_text(cfg.read_text() + "\n[monitor]\nevery_s = 300\n")
+    doc = tick(env, T0)
+    doc["generated_at"] = api.iso(__import__("time").time() - 60)
+    store.save_now(root, doc)
+    monkeypatch.setattr(api, "snapshot", lambda r: pytest.fail("a slow loop's look is still fresh"))
+    assert api.status(root)["generated_at"] == doc["generated_at"]
+
+
+def test_cli_presses_and_the_tick_never_overwrite_each_other(env, monkeypatch):
+    import argparse
+    import contextlib
+
+    root = env["root"]
+    tick(env, T0)
+    real = store.state_lock
+    taken = []
+
+    @contextlib.contextmanager
+    def quick(r, wait=10.0):
+        taken.append(wait)
+        with real(r, 0.2) as got:
+            yield got
+
+    monkeypatch.setattr(store, "state_lock", quick)
+    tick(env, T0 + 1)
+    assert taken  # the tick reads and saves state.json under the lock
+    st = store.state(root)
+    st.setdefault("alerts", {})["k1"] = {"why": "x"}
+    store.save_state(root, st)
+    ns = argparse.Namespace(verb="seen", target=["k1"], by="human:test", json=True)
+    with real(root, 1.0) as got:  # the loop holds it: the press waits, then says so instead of overwriting
+        assert got
+        with pytest.raises(cli.Refused, match="Try again"):
+            cli.cmd_act(ns, root)
+    assert "k1" in store.state(root)["alerts"]
+    cli.cmd_act(ns, root)
+    assert "k1" not in store.state(root)["alerts"]
+
+
+# ---------------------------------------------------------------- ORCH-3808: one bad rule file never stops a look
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"when": {"metric": ["x"], "over": 1}},
+        {"limits": 5},
+        {"when": {"metric": "count", "over": 1, "for": float("inf")}},
+    ],
+)
+def test_a_bad_rule_file_is_listed_and_the_disk_hold_stays(env, bad):
+    root = env["root"]
+    rule = {
+        "id": "r_aaaaaa",
+        "title": "Sims",
+        "watch": {"programs": "Simulator"},
+        "when": {"metric": "count", "over": 1},
+        "then": {"do": "tell"},
+        **bad,
+    }
+    (store.rules_dir(root) / "r_aaaaaa.json").write_text(json.dumps(rule))
+    (store.rules_dir(root) / "r_bbbbbb.json").write_text("[" * 100_000 + "]" * 100_000)  # too deep to read
+    (store.base(root) / "builtin.json").write_text(json.dumps({"b-disk-reserve": {"limits": 5}}))
+    tick(env, T0, free=5.0)
+    doc = tick(env, T0 + 61, free=5.0)
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+    good, bad_files = store.all_rules(root)
+    assert [b["file"] for b in bad_files] == ["r_aaaaaa.json", "r_bbbbbb.json"]
+    assert any(r["id"] == "b-disk-reserve" for r in good)
+
+
+def test_the_same_failed_look_is_logged_once_and_the_log_is_capped(env, tmp_path):
+    root = env["root"]
+    from orch_monitor import runfiles, service
+
+    log = service._dir(root) / "monitor.log"
+
+    with runfiles.open_append(log) as out:
+        errors = loop.ErrorLog(root, out, limit=4000)
+        for i in range(500):  # a bit over an hour of failed looks, every 10 s
+            try:
+                raise TypeError("unhashable type: 'list'")
+            except TypeError:
+                errors.failed(now=i * 10.0)
+        text = log.read_text()
+        assert text.count("a look failed") == 1 and text.count("the same error again") == 1
+        for i in range(200):  # many different errors: the log is cut, one older copy kept
+            try:
+                raise ValueError(f"error {i}")
+            except ValueError:
+                errors.failed(now=10_000.0 + i)
+        assert "a look failed" in log.read_text()  # after a cut the whole traceback is written again
+    assert log.stat().st_size <= 4000 + 2000
+    assert (log.with_name("monitor.log.1")).stat().st_size > 4000
+
+
+def test_a_full_disk_still_cuts_the_log(env, monkeypatch):
+    import shutil
+
+    from orch_monitor import runfiles, service
+
+    log = service._dir(env["root"]) / "monitor.log"
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copyfile", full)
+    with runfiles.open_append(log) as out:
+        out.write("x" * 5000)
+        assert loop.ErrorLog(env["root"], out, limit=4000).cap() is True
+    assert log.stat().st_size == 0

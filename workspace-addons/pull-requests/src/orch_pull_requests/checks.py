@@ -252,6 +252,19 @@ def wake(root: Path, tid: str, text: str) -> str:
     return f"started the helper (run {r['run']})"
 
 
+def _guarded(fn):
+    """A wake that raises (a queue write, a live send) must not abort the pass before the seen marks are saved
+    (ORCH-3824): its reason goes into the history instead."""
+
+    def safe(root, tid, text):
+        try:
+            return fn(root, tid, text)
+        except Exception as e:  # noqa: BLE001 - the reason goes into the history
+            return f"the helper could not be told: {e.__class__.__name__}"
+
+    return safe
+
+
 # -- one pass --------------------------------------------------------------------------------------------------
 def _room(repo: str) -> tuple[bool, int | None]:
     try:
@@ -281,7 +294,7 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
     from .runner import pr_key
 
     take = take or ghlimit.take
-    wake_fn = wake_fn or wake
+    wake_fn = _guarded(wake_fn or wake)
     room = room or _room
     rooms: dict[str, tuple[bool, int | None]] = {}  # one count per repository and pass
     try:

@@ -51,6 +51,32 @@ def test_windows_answer_with_one_volume_as_an_object_and_a_usb_stick():
     assert [(d.id, d.external) for d in s.disks] == [("main", False), ("e", True)]
 
 
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "1e999"])
+def test_a_remote_nan_or_infinity_shows_as_unknown_and_the_status_json_stays_valid(bad, monkeypatch):
+    # ORCH-3690: one remote computer's NaN broke /api/status and /api/page for every computer
+    from orch_monitor import server
+
+    win = (
+        '@@json {"schema": "orch.monitor.probe.windows/1", "cores": 2, "cpu_pct": %s, "memory_total_kb": %s,'
+        ' "memory_free_kb": 1024, "volumes": {"letter": "C", "type": "Fixed", "size": %s, "free": %s},'
+        ' "procs": {"pid": 4, "name": "System", "ws": %s}}'
+    ) % ((bad,) * 5)
+    w = remote.parse_windows(win, T0)
+    assert w.cpu_pct is None and w.memory_total_gb is None and w.disks == []
+    assert w.procs[0].rss_mb == 0
+    lin_text = (FIX / "probe-linux-vps.txt").read_text()
+    sec = remote._sections(lin_text)
+    swapped = lin_text.replace(sec["load"].strip(), f"{bad.lower()} {bad.lower()} {bad.lower()}", 1)
+    assert remote.parse_linux(swapped, T0).load is None
+    body = {"computers": [{"cpu_pct": float("nan"), "load": [float("inf"), 1.0]}], "x": float("-inf")}
+
+    def refuse(tok):
+        raise AssertionError(f"{tok} is not JSON")
+
+    doc = json.loads(server._json(body), parse_constant=refuse)  # like the page's JSON.parse
+    assert doc == {"computers": [{"cpu_pct": None, "load": [None, 1.0]}], "x": None}
+
+
 @pytest.mark.parametrize(
     "text",
     ["", "@@os\nLinux\n@@cores\n4\n", "Permission denied\n", "@@json {not json", '@@json {"schema": "other"}'],

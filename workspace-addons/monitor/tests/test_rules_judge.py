@@ -223,3 +223,43 @@ def test_worse_speaks_again_only_when_clearly_worse():
     _events, ep = _run(MEM, [95] * 6)
     assert not judge.worse(MEM, ep, 96)
     assert judge.worse(MEM, ep, 99.9) or judge.worse(MEM, ep, 120)
+
+
+# ---------------------------------------------------------------- ORCH-3808: a wrong kind of value is a RuleError
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"when": {"metric": ["x"], "over": 1}},
+        {"when": {"metric": "count", "over": 1, "for": float("nan")}},
+        {"when": {"metric": "count", "over": 1, "for": float("inf")}},
+        {"when": {"metric": "count", "over": float("nan")}},
+        {"when": {"metric": "count", "over": 5, "clear": float("nan")}},
+        {"limits": 5},
+        {"limits": ["per_hour"]},
+        {"watch": {"programs": "Simulator", "started_by": ["anyone"]}},
+        {"then": {"do": ["stop"]}},
+        {"then": {"do": "stop", "pick": {"a": 1}}},
+        {"state": ["on"]},
+        {"tell": ["home"]},
+        {"ends": {"x": 1}},
+    ],
+)
+def test_a_wrong_kind_of_value_is_refused_in_plain_words(change):
+    with pytest.raises(RuleError):
+        rules.validate(_rule(**change))
+
+
+def test_a_wrong_kind_in_a_builtin_change_keeps_the_builtin():
+    good = {r["id"]: r for r in rules.builtins()}
+    rs = {
+        r["id"]: r
+        for r in rules.builtins(
+            {
+                "b-disk-low": {"when": {"metric": ["x"]}, "limits": 5},
+                "b-uv-cache": {"tell": {"x": 1}, "when": {"for": float("inf")}},
+            }
+        )
+    }
+    assert rs["b-disk-low"] == good["b-disk-low"] and rs["b-uv-cache"] == good["b-uv-cache"]

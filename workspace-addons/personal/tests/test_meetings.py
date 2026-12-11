@@ -362,3 +362,60 @@ def test_a_claimed_step_is_not_made_twice_and_a_failed_attach_is_retried(cli, ws
     code, r = jrun(cli, "meetings", "tickets", mid)
     assert code == 0 and r["made"][0]["ticket"] == step["ticket"]
     assert sum(1 for x in fake_tickets() if x["argv"][:2] == ["ticket", "new"]) == news  # no second ticket
+
+
+def test_list_and_tile_do_not_read_every_meeting_file_again(cli, ws, monkeypatch):
+    """ORCH-3823: a Today page load reads a meeting file only when its time or size changed."""
+    from orch_personal import api, meetings
+
+    jrun(cli, "add", "meetings")
+    meetings._ROW_CACHE.clear()
+    meetings.folder(ws).mkdir(parents=True)
+    for n in range(3):
+        meetings.save_meeting(
+            ws,
+            {
+                "id": f"m_00000000000{n}",
+                "title": f"M{n}",
+                "started": f"2026-11-1{n}T09:00:00Z",
+                "steps": [{"text": "x", "ticket": "t_1"}],
+                "transcript": ["line"] * 50,
+            },
+        )
+    loads = []
+    original = meetings.load
+    monkeypatch.setattr(meetings, "load", lambda root, mid: (loads.append(mid), original(root, mid))[1])
+    first = api.meetings_list(ws, api.Who(helper=False, by="human:severin"))
+    assert len(loads) == 3 and [r["title"] for r in first["meetings"]] == ["M2", "M1", "M0"]
+    assert first["meetings"][0]["steps"] == 1 and first["meetings"][0]["tickets"] == 1
+    api.meetings_list(ws, api.Who(helper=False, by="human:severin"))
+    meetings.all_meetings(ws, rows_only=True)
+    assert len(loads) == 3  # nothing read again
+    meetings.save_meeting(ws, {"id": "m_000000000001", "title": "Renamed", "started": "2026-11-11T09:00:00Z"})
+    assert "Renamed" in [
+        r["title"] for r in api.meetings_list(ws, api.Who(helper=False, by="human:severin"))["meetings"]
+    ]
+    assert len(loads) == 4  # only the changed file
+
+
+def test_a_failed_ticket_frees_every_claimed_step_and_dash_text_stays_text(
+    cli, ws, fake_tickets, monkeypatch
+):
+    """ORCH-3826: a failure on step 1 does not leave step 2 claimed for 300 s; text starting with - is no option."""
+    from orch_personal import api, meetings
+
+    _, mid = taken_in(cli, ws)
+    real = api._new_ticket
+    monkeypatch.setattr(api, "_new_ticket", lambda *a: (_ for _ in ()).throw(api.Refused("no orch")))
+    code, d = jrun(cli, "meetings", "tickets", mid)
+    assert code == 2 and "no orch" in d["error"]
+    assert all("making" not in s for s in meetings.load(ws, mid)["steps"])
+    monkeypatch.setattr(api, "_new_ticket", real)
+    before = len(fake_tickets())
+    tid = api._new_ticket(ws, "-5% churn", "note", "2026-11-20", "agent:x")
+    argv = fake_tickets()[before]["argv"]
+    assert tid and argv[:3] == ["ticket", "new", "--note"] and argv[-2:] == ["--", "-5% churn"]
+    seen = []
+    monkeypatch.setattr(api, "_run_orch", lambda root, cmd, body: seen.append(cmd) or "{}")
+    api._attach(ws, tid, "-Weekly.md", "body", "agent:x")
+    assert "--name=-Weekly.md" in seen[0] and "--name" not in seen[0]

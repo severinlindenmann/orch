@@ -59,7 +59,7 @@ def _money(cost):
 
 
 def _note(seconds, cost):
-    if round(cost, 2) > 0:
+    if round(_number(cost) or 0, 2) > 0:
         return ""
     return NOT_RECORDED if not seconds else "No cost recorded yet"
 
@@ -81,7 +81,7 @@ def build_team(answer, me=None):
         return None
     seconds, cost, finished = (
         _count(answer.get("seconds")),
-        answer.get("cost") or 0,
+        _number(answer.get("cost")) or 0,
         _count(answer.get("finished")),
     )
     each = None

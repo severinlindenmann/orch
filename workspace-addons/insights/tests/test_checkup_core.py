@@ -473,3 +473,45 @@ def test_finder(ws, fake):
         {"kind": "note", "name": "invoice-export", "text": "skill invoice-export was not used in 30 days"}
     ]
     assert "nothing" not in cc.finder_text(f)
+
+
+def test_a_deleted_lock_is_waited_for_not_an_error(ws, monkeypatch):
+    real = cc.os.open
+    state = {"n": 0}
+
+    def flaky(path, flags, mode=0o777, *a, **k):
+        if str(path).endswith("insights.lock") and state["n"] < 2:
+            state["n"] += 1
+            raise PermissionError(13, "Access is denied")  # Windows: the lock is being deleted right now
+        return real(path, flags, mode, *a, **k)
+
+    monkeypatch.setattr(cc.os, "open", flaky)
+    with cc._lock(ws):
+        pass
+    assert state["n"] == 2
+
+
+def test_a_real_permission_error_on_the_lock_is_still_reported(ws, monkeypatch):
+    def denied(path, *a, **k):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(cc.os, "open", denied)
+    monkeypatch.setattr(cc.os, "access", lambda *a: False)
+    with pytest.raises(PermissionError), cc._lock(ws):
+        pass
+
+
+def test_a_failed_accept_of_a_new_skill_leaves_no_empty_folder(ws, inrun, monkeypatch):
+    new = {"kind": "skill.new", "target": {"kind": "skill", "name": "refund-flow"},
+           "change": {"files": [{"path": "SKILL.md", "after": NEW_SKILL}]}}  # fmt: skip
+    pid = mk_tested(ws, **new)
+
+    def broken(base_dir, rel, data):
+        base_dir.mkdir(parents=True, exist_ok=True)  # the folder is made, then the write fails
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cc, "_put", broken)
+    with pytest.raises(cc.CheckupError):
+        cc.accept(ws, pid)
+    assert not (ws / ".agents/skills/refund-flow").exists()
+    assert "refund-flow" not in cc.skill_names(ws)

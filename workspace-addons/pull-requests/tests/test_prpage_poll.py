@@ -277,3 +277,17 @@ def test_plan_skips_github_own_pages(prws):
         ),
     ]
     assert poll.plan(ts) == {"acme/app": []}
+
+
+def test_a_failed_ticket_refresh_is_not_repeated_every_pass(prws, monkeypatch):
+    """ORCH-3824: differs() stays true after a failed refresh; back off instead of one process per pass."""
+    monkeypatch.setattr(poll, "_failed", {})
+    ts = [add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])]
+    data = poll.load(prws)
+    poll.read(prws, {"acme/app": [1]}, data, FakeGitHub({"acme/app": [gql_pr(1)]}))
+    tried = []
+    monkeypatch.setattr(poll, "orch", lambda *a, **k: tried.append(a) or None)
+    assert poll.apply(prws, ts, data) == [] and len(tried) == 1
+    assert poll.apply(prws, ts, data) == [] and len(tried) == 1  # backed off
+    poll._failed["t_aaaaa1"] -= poll.RETRY_SECS + 1
+    assert poll.apply(prws, ts, data) == [] and len(tried) == 2  # tried again after the pause

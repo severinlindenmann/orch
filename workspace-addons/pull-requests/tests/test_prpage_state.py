@@ -3,7 +3,7 @@
 import pytest
 from prpage_util import gql_pr
 
-from orch_pull_requests import prstate
+from orch_pull_requests import prread, prstate
 
 
 def run_(name, status="COMPLETED", conclusion="SUCCESS"):
@@ -115,3 +115,12 @@ def test_a_check_with_a_conclusion_is_finished_although_github_says_in_progress(
     assert got["word"] == "passed" and got["running"] == 0
     still = {"__typename": "CheckRun", "name": "changes", "status": "IN_PROGRESS", "conclusion": None}
     assert prstate.checks([still])["running"] == 1
+
+
+def test_more_checks_than_one_page_never_show_passed():
+    """ORCH-3824: contexts(first: 100) has a next page: a failed check past 100 may hide there."""
+    pr = gql_pr(5)
+    pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"] = {"hasNextPage": True}
+    r = prstate.row("acme/app", pr)
+    assert r["checks"]["word"] == "running" and r["status"] == "checks running"
+    assert "pageInfo" in prread.FIELDS and "hasNextPage" in prread.FIELDS

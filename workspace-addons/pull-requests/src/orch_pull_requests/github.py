@@ -85,6 +85,9 @@ class GitHub:
         got = self._run(
             "pr", "checks", url, "--json", "name,bucket,link,workflow,startedAt,completedAt,state"
         )
+        if not (got.stdout or "").strip() and "no checks reported" in (got.stderr or ""):
+            # a repository without checks: nothing to wait for (an unreadable answer is None: the entry is held)
+            return {"failed": [], "pending": [], "cancelled": []}
         try:
             rows = json.loads(got.stdout or "")
         except ValueError:
