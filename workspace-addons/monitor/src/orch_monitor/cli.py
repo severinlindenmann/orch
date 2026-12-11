@@ -873,7 +873,7 @@ def main(argv: list[str] | None = None) -> int:
     if "--" in argv:  # act <verb> --by X --json -- <target>
         i = argv.index("--")
         if any(x.startswith("-") for x in argv[i + 1 :]):  # ORCH-3995: argparse would read it as an option
-            print("Refused: A target never starts with -.", file=sys.stderr)
+            print("Refused: a target never starts with -.", file=sys.stderr)
             return 2
         argv = argv[:i] + argv[i + 1 :]
     args = parser().parse_args(argv)
