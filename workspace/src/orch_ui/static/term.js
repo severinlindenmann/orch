@@ -259,8 +259,7 @@
               root.dataset.renderer = 'dom';
               if (xt && typeof xt.refresh === 'function') xt.refresh(0, xt.rows - 1);  // drawn again at once by the new renderer
             } catch (e) {
-              setTyping(false);
-              unmake();
+              try { setTyping(false); unmake(); } catch (e2) { xt = null; tried = false; live = false; }  // the screen is asked for whatever happens
               state = 'loading'; words();
               if (typeof o.onStale === 'function') o.onStale();
             }

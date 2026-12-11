@@ -201,10 +201,23 @@ test('typing that finds the screen closed opens the stream again at once', async
   assert.equal(streams[0].closed, true);
   api.liveTermApply(b, {id: 't_a'});
   assert.equal(streams.length, 2, 'opened again at once');
-  ctx.answer = {ok: false, status: 409, text: 'Another page is typing into this screen now.'};
+  ctx.answer = {ok: false, status: 409, text: 'There is no live session to type into.'};
   streams[1].emit('hello', '{"typing_allowed":true,"page":"p2"}');
+  const late = made[0].o.onInput('late');  // went out on the new stream; an answer to a key of the old one must not close it
+  ctx.answer = {ok: true, status: 200, text: ''};
+  await late;
+  assert.equal(streams[1].closed, true, 'a 409 on the new stream itself does reopen');
+  api.liveTermApply(b, {id: 't_a'});
+  assert.equal(streams.length, 3);
+  const es3 = streams[2];
+  ctx.answer = {ok: false, status: 409, text: 'There is no live session to type into.'};
+  const t = api.liveTerms.get('t_a'); const old = t.es; t.es = streams[1];  // a key sent while the old stream was open
+  const p = made[0].o.onInput('z'); t.es = old; await p;
+  assert.equal(es3.closed, false, 'a late 409 from a key of an earlier stream keeps the new one');
+  ctx.answer = {ok: false, status: 409, text: 'Another page is typing into this screen now.'};
+  streams[1].closed = false;
   await made[0].o.onInput('y');
-  assert.equal(streams[1].closed, false, 'another page typing keeps the stream');
+  assert.equal(es3.closed, false, 'another page typing keeps the stream');
 });
 
 test('a terminal no pane shows stops typing and closes its stream at the next tick; later it is freed', () => {
