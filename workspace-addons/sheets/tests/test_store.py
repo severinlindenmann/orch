@@ -168,3 +168,22 @@ def test_refuses_a_linked_state_folder(ws, tmp_path):
     with pytest.raises(RuntimeError):
         store.record(ws, {"sheet": SID, "what": "cell"})
     assert not any(elsewhere.iterdir())
+
+
+def test_names_with_umlauts_or_other_letters_each_keep_their_own_sheet(ws):
+    """ORCH-3847: 'Müller' and 'Mäller', 'Бюджет' and '预算' each have an id; no file vanishes from the list."""
+    folder = ws / store.FOLDER
+    folder.mkdir(exist_ok=True)
+    names = ["Müller", "Mäller", "Bюджет", "Бюджет", "预算", "Straße", "Muller"]
+    for name in names:
+        book.write_bytes(bytes(book.create().to_xlsx()), folder / f"{name}.xlsx")
+    paths = {f"{store.FOLDER}/{n}.xlsx" for n in names}
+    sheets = [s for s in store.list_sheets(ws) if s["path"] in paths]
+    ids = [s["id"] for s in sheets]
+    assert len(ids) == len(set(ids)) == len(names)
+    assert all(store.ID_RE.match(i) for i in ids)
+    assert store.slug("Müller") == "muller" and store.slug("Straße") == "strasse"
+    assert store.slug("Бюджет") != store.slug("预算") and store.slug("Бюджет").startswith("sheet-")
+    for s in sheets:
+        assert store.get(ws, s["id"])["path"] == s["path"]  # each one can be read
+    assert store.new_sheet(ws, title="预算 2027")["id"] not in ids  # another non-Latin title is no clash

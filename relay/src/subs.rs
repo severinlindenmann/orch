@@ -295,13 +295,15 @@ const EVENTS_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,ticket
      ) ORDER BY seq LIMIT ?4";
 
 /// Format 2 (§12.7): the rows the fan-out index (`fan_rows`, feed.rs) marks for the subscribers of a workspace in
-/// scope, ?1..?4 as above. Only `orch.msg/2` items a workspace sent to its person or to a chat get there; never
+/// scope, ?1..?4 as above (ORCH-3730: the limit sits inside, so a reader far behind reads one page, not the whole
+/// backlog per call). Only `orch.msg/2` items a workspace sent to its person or to a chat get there; never
 /// workspace-to-workspace items.
 const EVENTS_V2_SQL: &str =
     "SELECT seq,id,from_addr,to_addr,type,created_at,ticket,reply_to,payload,acked_at
-     FROM messages WHERE seq IN (SELECT f.seq FROM json_each(?1) j JOIN fan_rows f ON f.ws=j.value
-                                 WHERE f.sub=1 AND f.seq>?2)
-       AND stored_at>=?3 ORDER BY seq LIMIT ?4";
+     FROM messages WHERE seq IN (SELECT DISTINCT f.seq FROM json_each(?1) j JOIN fan_rows f ON f.ws=j.value
+                                   JOIN messages s ON s.seq=f.seq
+                                 WHERE f.sub=1 AND f.seq>?2 AND s.stored_at>=?3 ORDER BY f.seq LIMIT ?4)
+     ORDER BY seq";
 
 pub struct Page {
     /// (seq, event)
@@ -435,7 +437,10 @@ fn event_of(
     m: &Msg,
     s: &Sub,
 ) -> rusqlite::Result<Option<Value>> {
-    let (body, extra) = store::open_payload(key, m);
+    // ORCH-3731: a message the relay cannot open makes no event (held back, logged)
+    let Some((body, extra)) = store::open_deliverable(key, m) else {
+        return Ok(None);
+    };
     let tkey = extra
         .get("key")
         .and_then(crate::rules::ticket_key)
@@ -531,7 +536,10 @@ fn event_v2(
     m: &Msg,
     s: &Sub,
 ) -> rusqlite::Result<Option<Value>> {
-    let mut msg = store::msg_json(key, m);
+    // ORCH-3731: a message the relay cannot open makes no event (held back, logged)
+    let Some(mut msg) = store::deliverable_json(key, m) else {
+        return Ok(None);
+    };
     if msg["schema"] != msgv2::SCHEMA_V2 {
         return Ok(None);
     }
@@ -616,7 +624,15 @@ fn seq_of(c: &Connection, id: &str) -> Res<i64> {
         |r| r.get(0),
     )
     .optional()?
-    .ok_or_else(|| invalid("`after` is not a known event."))
+    // ORCH-3731: an event id the relay no longer has (older than 90 days, purged) or never had: one clear answer
+    // that says to start over, never the same 422 for good
+    .ok_or_else(|| ApiError {
+        status: StatusCode::GONE,
+        code: "start_over",
+        message:
+            "That event is not kept here (any more). Start again without `after` or Last-Event-ID."
+                .into(),
+    })
 }
 
 // ---------- public routes ----------

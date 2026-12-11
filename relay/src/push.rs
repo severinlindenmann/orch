@@ -43,6 +43,8 @@ pub struct FakePusher {
     pub sent: Mutex<Vec<(bool, String, Value)>>,
     /// when set, every send is recorded and then fails with this error
     pub fail: Mutex<Option<PushError>>,
+    /// when set, every send is recorded and then waits this long (a stalled connection to Apple)
+    pub delay: Mutex<Option<std::time::Duration>>,
 }
 
 #[async_trait]
@@ -52,6 +54,10 @@ impl Pusher for FakePusher {
             .lock()
             .unwrap()
             .push((sandbox, token.to_string(), payload.clone()));
+        let delay = *self.delay.lock().unwrap();
+        if let Some(d) = delay {
+            tokio::time::sleep(d).await;
+        }
         match self.fail.lock().unwrap().clone() {
             Some(e) => Err(e),
             None => Ok(()),
@@ -79,6 +85,9 @@ impl ApnsPusher {
             cfg,
             client: reqwest::Client::builder()
                 .http2_prior_knowledge()
+                // ORCH-3727: a stalled connection to Apple never holds a push (or a sweep) without end
+                .connect_timeout(std::time::Duration::from_secs(5))
+                .timeout(std::time::Duration::from_secs(10))
                 .build()
                 .expect("http client"),
             jwt: Mutex::new(None),

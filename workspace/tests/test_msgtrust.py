@@ -1760,3 +1760,220 @@ def test_an_unknown_field_signed_as_another_workspace_stays_not_valid(ws, person
     assert (v.kind, v.code) == ("refused", "bad_field")
     c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
     assert c["state"] == "not_valid" and c["newer"] == 0
+
+
+# ---------------------------------------------------------------- too late (ORCH-3711)
+
+
+def _queued(ws, type_, body, hours_ago, reply_to=None):
+    """A message this workspace sealed `hours_ago`, waiting in the outbox since (the relay was away)."""
+    created = int(time.time() * 1000) - int(hours_ago * 3600_000)
+    msg = relay._build_message(ws, PEER, type_, body, None, reply_to, None, msgtrust._iso(created))
+    with msgtrust.as_person(True):
+        sealed = msgtrust.seal_outgoing(ws, msg)
+    assert "envelope" in sealed
+    relay._write_outbox(ws, msg["id"], json.dumps(sealed).encode())
+    return sealed
+
+
+def _signed_of(m):
+    return json.loads(msgsig.read_envelope(m["envelope"]).signed)
+
+
+def test_a_delegate_that_waited_in_the_outbox_past_its_hour_goes_out_signed_again(ws, rel):
+    old = _queued(ws, "delegate", {"text": "Run the report"}, 3)
+    allow = _queued(
+        ws, "allow", {"mode": "permanent", "kind": "delegate", "token": "ora_x"}, 2, "m_" + "a" * 16
+    )
+    fresh = _queued(ws, "start", {"key": "k", "text": "go"}, 0)
+    res = relay.resend_outbox(ws)
+    assert res["sent"] == [old["id"], allow["id"], fresh["id"]]  # the send order is kept
+    by_id = {m["id"]: m for m in rel.sent}
+    now = int(time.time() * 1000)
+    pub = signkey.public_key(ws)
+    for m in (old, allow):
+        s, before = _signed_of(by_id[m["id"]]), _signed_of(m)
+        assert now - 60_000 < s["created_ms"] <= now and s["expires_ms"] == s["created_ms"] + 3600_000
+        # only the two times are new: body, origin (a person's allow stays one) and reply_to as signed
+        assert {k: v for k, v in s.items() if k not in ("created_ms", "expires_ms")} == {
+            k: v for k, v in before.items() if k not in ("created_ms", "expires_ms")
+        }
+        e = msgsig.read_envelope(by_id[m["id"]]["envelope"])
+        assert msgsig.verify_raw(pub, msgsig.signature_input("msg", e.signed), e.sig)
+    assert _signed_of(by_id[allow["id"]])["origin"] == "person"
+    assert by_id[fresh["id"]] == fresh  # still fresh: the same bytes as saved
+    assert not list((ws / ".orch" / "outbox").glob("*.json")) and not list(
+        (ws / ".orch" / "outbox").glob(".m_*")
+    )
+
+
+def test_a_signed_again_message_keeps_its_place_and_new_bytes_when_the_relay_goes_away(ws, rel, monkeypatch):
+    old = _queued(ws, "delegate", {"text": "Run the report"}, 3)
+    newer = _queued(ws, "text", {"text": "and this"}, 0)
+
+    def away(root, raw):
+        raise relay.Refused("away")
+
+    monkeypatch.setattr(relay, "_unreachable", lambda e: True)
+    monkeypatch.setattr(relay, "_post_message", away)
+    res = relay.resend_outbox(ws)
+    assert res["waiting"] == [old["id"], newer["id"]]
+    assert [x["id"] for x in relay.outbox_list(ws)] == [old["id"], newer["id"]]
+    kept = json.loads((ws / ".orch" / "outbox" / f"{old['id']}.json").read_text())
+    assert _signed_of(kept)["created_ms"] > _signed_of(old)["created_ms"]
+
+
+def test_a_delegate_that_waited_more_than_a_week_is_not_sent_and_said(ws, rel):
+    old = _queued(ws, "delegate", {"text": "Run the report"}, 8 * 24)
+    res = relay.resend_outbox(ws)
+    assert not rel.sent and res["failed"][0]["id"] == old["id"]
+    assert relay.not_sent(ws)[old["id"]] == msgtrust.TOO_OLD_TO_SEND
+
+
+def test_an_outbox_entry_not_signed_by_this_workspace_is_never_signed_again(ws, rel):
+    m = signed_msg(
+        SEED_EVIL,
+        frm=WS,
+        to=PEER,
+        type_="delegate",
+        body={"text": "x"},
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    assert msgtrust.reseal_expiring(ws, m) is None
+    relay._write_outbox(ws, m["id"], json.dumps(m).encode())
+    relay.resend_outbox(ws)
+    assert rel.sent == [m]  # as saved: this workspace vouches only for what its own key signed
+
+
+def _failure_replies(rel, mid):
+    return [
+        m
+        for m in rel.sent
+        if m["type"] == "text"
+        and m.get("reply_to") == mid
+        and (m["body"].get("update") or {}).get("kind") == "failure"
+    ]
+
+
+def test_an_expired_delegate_is_answered_not_started_once(ws, run, rel, person):
+    accept(ws, PEER)
+    late = signed_msg(
+        SEED_PEER,
+        type_="delegate",
+        body={"text": "Run it"},
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    assert late["id"] not in handled_ids(ws) and late["id"] in rel.acked
+    assert msgtrust.refused(ws)[-1]["code"] == "expired"
+    told = _failure_replies(rel, late["id"])
+    assert len(told) == 1 and told[0]["to"] == PEER and told[0]["body"]["text"] == relay.NOT_STARTED_LATE
+    rel.acked.remove(late["id"])  # the relay hands the same message over again (a lost ack)
+    inbox(run)
+    assert len(_failure_replies(rel, late["id"])) == 1
+
+
+def test_an_expired_message_that_is_not_signed_right_gets_no_answer(ws, run, rel, person):
+    accept(ws, PEER)
+    forged = signed_msg(
+        SEED_EVIL,
+        type_="delegate",
+        body={"text": "Run it"},
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(forged)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] != "expired" and not _failure_replies(rel, forged["id"])
+
+
+def test_a_late_always_says_allowed_and_that_the_next_task_asks_again(ws, run, rel, person):
+    from orch import tickets
+
+    accept(ws, PEER)
+    tid = tickets.create(ws, "Quarterly report", "human:tester")["id"]
+    sent = relay._message(ws, PEER, "delegate", {"text": "Run it"}, tid)
+    late = signed_msg(
+        SEED_PEER,
+        type_="allow",
+        origin="person",
+        body={"mode": "permanent", "kind": "delegate", "token": "ora_" + "t" * 22},
+        reply_to=sent["id"],
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "expired"
+    assert not relay.allows(ws)["received"]  # a refused message never hands over its token
+    assert relay.receipts(ws)["got"][sent["id"]]["state"] == "allowed"
+    assert any("the next task asks them again" in str(h) for h in tickets.load(ws, tid)["history"])
+
+
+def test_the_week_counts_from_the_first_save_not_from_the_last_signing(ws, rel):
+    import os
+
+    m = _queued(ws, "delegate", {"text": "Run the report"}, 2)  # signed again an hour ago, say
+    p = ws / ".orch" / "outbox" / f"{m['id']}.json"
+    saved = time.time_ns() - 8 * 24 * 3600 * 10**9
+    os.utime(p, ns=(saved, saved))
+    res = relay.resend_outbox(ws)
+    assert not rel.sent and res["failed"][0]["id"] == m["id"]
+
+
+def test_a_delegate_taken_in_time_and_handed_over_again_late_gets_no_not_started(
+    ws, run, rel, person, monkeypatch
+):
+    accept(ws, PEER)
+    m = signed_msg(SEED_PEER, type_="delegate", body={"text": "Run it"})
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    later = int(time.time() * 1000) + 2 * 3600_000
+    monkeypatch.setattr(msgtrust, "_now_ms", lambda: later)
+    rel.acked.remove(m["id"])  # the ack was lost; the relay hands it over again after its hour
+    relay._pull(ws, 0)
+    assert msgtrust.refused(ws)[-1]["code"] == "expired"
+    assert not _failure_replies(rel, m["id"])
+
+
+def test_the_same_late_always_twice_says_it_once(ws, run, rel, person):
+    from orch import tickets
+
+    accept(ws, PEER)
+    tid = tickets.create(ws, "Quarterly report", "human:tester")["id"]
+    sent = relay._message(ws, PEER, "delegate", {"text": "Run it"}, tid)
+    late = signed_msg(
+        SEED_PEER,
+        type_="allow",
+        origin="person",
+        body={"mode": "permanent", "kind": "delegate", "token": "ora_" + "t" * 22},
+        reply_to=sent["id"],
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    rel.acked.remove(late["id"])
+    inbox(run)
+    hist = tickets.load(ws, tid)["history"]
+    assert sum("the next task asks them again" in str(h) for h in hist) == 1
+
+
+def test_a_late_allow_marked_as_a_helpers_changes_nothing(ws, run, rel, person):
+    from orch import tickets
+
+    accept(ws, PEER)
+    tid = tickets.create(ws, "Quarterly report", "human:tester")["id"]
+    sent = relay._message(ws, PEER, "delegate", {"text": "Run it"}, tid)
+    late = signed_msg(
+        SEED_PEER,
+        type_="allow",
+        origin="helper",
+        body={"mode": "permanent", "kind": "delegate", "token": "ora_" + "t" * 22},
+        reply_to=sent["id"],
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    got = relay.receipts(ws)["got"].get(sent["id"]) or {}
+    assert got.get("state") != "allowed"
+    assert not any("asks them again" in str(h) for h in tickets.load(ws, tid)["history"])

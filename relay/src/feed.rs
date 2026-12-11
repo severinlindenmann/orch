@@ -20,7 +20,7 @@ use crate::fanout::{self, Fold, Settle};
 use crate::msgsig;
 use crate::msgv2::{self, Out, SCHEMA_V2};
 use crate::state::AppState;
-use crate::store::{self, msg_from_row, msg_json, MSG_COLS};
+use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -341,10 +341,13 @@ fn store_checked(
     chk: &crate::signgate::V2Check,
 ) -> Res<()> {
     chk.attach(m);
-    chk.store(c, key, &msgv2::storage_row(m), digest)?;
-    let seq = seq_of(c, s(m, "id"))?;
-    index(c, key, seq, m, s(m, "to"))?;
-    Ok(())
+    // ORCH-3729: row and index lines together (see store_once)
+    atomic(c, || {
+        chk.store(c, key, &msgv2::storage_row(m), digest)?;
+        let seq = seq_of(c, s(m, "id"))?;
+        index(c, key, seq, m, s(m, "to"))?;
+        Ok(())
+    })
 }
 
 fn store_once(
@@ -353,10 +356,43 @@ fn store_once(
     m: &Value,
     digest: &str,
 ) -> rusqlite::Result<i64> {
-    store::insert_message(c, key, &msgv2::storage_row(m), digest)?;
-    let seq = seq_of(c, s(m, "id"))?;
-    index(c, key, seq, m, s(m, "to"))?;
-    Ok(seq)
+    // ORCH-3729: the row and its index lines go in together; a stored row without fan lines would be answered as
+    // a duplicate on the retry and never reach anyone
+    atomic(c, || {
+        store::insert_message(c, key, &msgv2::storage_row(m), digest)?;
+        let seq = seq_of(c, s(m, "id"))?;
+        index(c, key, seq, m, s(m, "to"))?;
+        Ok(seq)
+    })
+}
+
+/// ORCH-3729: run `f` as one unit on the shared connection: when it fails, everything it wrote is rolled back. A
+/// savepoint, so it nests inside a caller's transaction too.
+fn atomic<T, E: From<rusqlite::Error>>(
+    c: &Connection,
+    f: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let outer = c.is_autocommit();
+    c.execute_batch("SAVEPOINT feed_unit")?;
+    match f() {
+        Ok(v) => {
+            if let Err(e) = c.execute_batch("RELEASE feed_unit") {
+                if outer && !c.is_autocommit() {
+                    let _ = c.execute_batch("ROLLBACK");
+                }
+                return Err(e.into());
+            }
+            Ok(v)
+        }
+        Err(e) => {
+            let undone = c.execute_batch("ROLLBACK TO feed_unit").is_ok()
+                && c.execute_batch("RELEASE feed_unit").is_ok();
+            if !undone && outer && !c.is_autocommit() {
+                let _ = c.execute_batch("ROLLBACK");
+            }
+            Err(e)
+        }
+    }
 }
 
 /// After the old path stored a v2 message (api.rs, msgv2_api.rs): index it so devices see command cards, device
@@ -632,14 +668,17 @@ fn ws_read(
         return Err(not_allowed("You are not in this chat."));
     }
     let upto = m["state"]["read_up_to"].as_i64().unwrap_or(0);
-    match move_mark(c, &reader, &chat_id, &inside, upto)? {
-        Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
-        Mark::Moved(_) => {
-            m["via"] = json!({"by": "workspace"});
-            store_checked(c, key, &mut m, digest, chk)?;
-            Ok(m)
+    // ORCH-3729: the mark moves only together with its stored message
+    atomic(c, || {
+        match move_mark(c, &reader, &chat_id, &inside, upto)? {
+            Mark::Kept(n) => Ok(json!({"id": m["id"], "kept": true, "read_up_to": n})),
+            Mark::Moved(_) => {
+                m["via"] = json!({"by": "workspace"});
+                store_checked(c, key, &mut m, digest, chk)?;
+                Ok(m)
+            }
         }
-    }
+    })
 }
 
 // ---------- device writes ----------
@@ -805,23 +844,26 @@ fn device_read(
     }
     let reader = format!("human:{pid}");
     let upto = m["state"]["read_up_to"].as_i64().unwrap_or(0);
-    Ok(match move_mark(c, &reader, &chat_id, &inside, upto)? {
-        Mark::Kept(n) => (
-            StatusCode::OK,
-            Json(json!({"id": m["id"], "kept": true, "read_up_to": n})),
-        )
-            .into_response(),
-        Mark::Moved(n) => {
-            m["state"]["reader"] = reader.clone().into();
-            m["via"] = json!({"by": kind, "person": reader, "verified": true});
-            m["envelope"] = env;
-            store_once(c, key, &m, digest)?;
-            (
-                StatusCode::CREATED,
-                Json(json!({"id": m["id"], "read_up_to": n})),
+    // ORCH-3729: the mark moves only together with its stored message
+    atomic(c, || {
+        Ok(match move_mark(c, &reader, &chat_id, &inside, upto)? {
+            Mark::Kept(n) => (
+                StatusCode::OK,
+                Json(json!({"id": m["id"], "kept": true, "read_up_to": n})),
             )
-                .into_response()
-        }
+                .into_response(),
+            Mark::Moved(n) => {
+                m["state"]["reader"] = reader.clone().into();
+                m["via"] = json!({"by": kind, "person": reader, "verified": true});
+                m["envelope"] = env;
+                store_once(c, key, &m, digest)?;
+                (
+                    StatusCode::CREATED,
+                    Json(json!({"id": m["id"], "read_up_to": n})),
+                )
+                    .into_response()
+            }
+        })
     })
 }
 
@@ -1052,7 +1094,8 @@ fn page(
     let next = out.last().map(|m| m.seq);
     let items = out
         .iter()
-        .map(|m| {
+        .filter_map(|m| {
+            let msg = store::deliverable_json(key, m)?; // ORCH-3731: held back when it cannot be opened
             // the workspace the item belongs to: the other side of a device write, a command card's target
             let peer = if fanout::is_device(&m.from) || m.typ.starts_with("m2:command:") {
                 &m.to
@@ -1060,14 +1103,14 @@ fn page(
                 &m.from
             };
             let mut it = json!({"cursor": encode_cursor(m.seq), "workspace_name": store::ws_name(c, peer),
-                "message": msg_json(key, m)});
+                "message": msg});
             // who sent it, so a card says who asks even when that workspace is not on the device's list (ORCH-2854)
             if !fanout::is_device(&m.from) {
                 if let Some(n) = store::ws_name(c, &m.from) {
                     it["from_name"] = n.into();
                 }
             }
-            it
+            Some(it)
         })
         .collect();
     Ok((items, next, more))

@@ -136,6 +136,13 @@ come with the relay ticket). A group message
 is never an allow, an answer to a permission question or a start. A held person action is never run by itself on
 Accept.
 
+**Late `allow`, `delegate`, `start`** (ORCH-3711). The hour runs from sealing, and a message is sealed when it is
+saved in the outbox. When it goes out later (the relay was away), the sender signs it again first: its own key, the
+same signed fields, only `created_ms` and `expires_ms` new; only bytes its current key signed, and not after
+7 days in the outbox (then it is Not sent, said to the person). A receiver that refuses one as `expired` and did
+not take that (from, id) before answers a 1:1 `delegate` or `start` with a `failure` update ("Not started"); a
+late `allow` only marks the task Allowed on the sender's ticket, its token is never kept. Nothing late is run.
+
 **Signed v2 messages** (ORCH-2743). An `orch.msg/2` message from a workspace (`message-standard.md`: a read
 mark, a command's item or grant state to the phones) carries the same `envelope`. Its signed bytes are the message
 itself, exactly as sent without `envelope` and without the host's `seq` (message-standard.md §12.11), signed with
