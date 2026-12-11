@@ -804,8 +804,9 @@ def _run(root, reason, now, remote_allowed):
                     repo.fetch(root)
                 except repo.RemoteRefused:
                     raise  # a refused remote is reported as it is, never as offline
-                except repo.Refused:
-                    offline = True
+                except repo.Refused as e:
+                    # ORCH-3834: the kind (offline, auth, not-found, timeout ...) is reported after the local merge
+                    offline = getattr(e, "kind", None) or "offline"
                 if not offline:
                     remote = oid(root, "refs/remotes/origin/orch-state")
                     last = state.get("remote_sha") if state.get("remote_url") == url else None
@@ -928,7 +929,7 @@ def _run(root, reason, now, remote_allowed):
                 if not network:
                     break
                 if offline:
-                    raise repo.Refused("offline")
+                    raise repo.Refused(offline)
                 if head == remote:
                     state.update(remote_sha=head, remote_url=url)
                     break
@@ -941,8 +942,8 @@ def _run(root, reason, now, remote_allowed):
                     pushed = repo.push(root, head)
                 except repo.RemoteRefused:
                     raise
-                except repo.Refused:
-                    raise repo.Refused("offline") from None
+                except repo.Refused as e:
+                    raise repo.Refused(getattr(e, "kind", None) or "offline") from None
                 if pushed:
                     state.update(remote_sha=head, remote_url=url)
                     break

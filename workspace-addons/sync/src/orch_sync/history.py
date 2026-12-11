@@ -31,8 +31,8 @@ def _what(root, before, after):
 
 
 def _why(error):
-    if error == "offline":
-        return "could not reach your storage"
+    if error in repo.REMOTE_PROBLEMS:
+        return repo.REMOTE_PROBLEMS[error][1]
     if str(error).startswith("Sync stopped:") or "paused" in str(error).lower():
         return "stopped, something needs you"
     return "did not finish"
