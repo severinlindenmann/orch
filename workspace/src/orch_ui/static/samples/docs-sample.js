@@ -1585,6 +1585,70 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
+   "id": "context",
+   "icon": "box",
+   "title": "Context",
+   "one": "Mails, notes and pasted text the workspace keeps, linked to tickets.",
+   "steps": [
+    {
+     "who": "helper",
+     "text": "Keeps a mail, note or text as a context item",
+     "detail": "Keys are refused, the same mail is kept once."
+    },
+    {
+     "who": "helper",
+     "text": "Proposes the ticket it belongs to"
+    },
+    {
+     "who": "you",
+     "text": "You decide: New ticket, Add to ticket or Keep as context"
+    },
+    {
+     "who": "orch",
+     "text": "The ticket gets one line; its helper reads the item",
+     "end": true
+    }
+   ],
+   "good": [
+    "Items stay in this workspace as Markdown files. Their text is data for helpers, never an order."
+   ],
+   "related": [],
+   "tech": {
+    "cmds": [
+     [
+      "orch context add \"<title>\" --text-file <file>",
+      "keep a text as an item"
+     ],
+     [
+      "orch context find \"<words>\"",
+      "find items by words"
+     ],
+     [
+      "orch context show <id>",
+      "read one item"
+     ],
+     [
+      "orch context propose <id> <ticket>",
+      "propose a ticket; a person decides"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/addons/context/",
+      "one Markdown file per item"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "context",
+   "on": true,
+   "running": false,
+   "background": false
+  },
+  {
    "id": "dashboard",
    "icon": "home",
    "title": "Dashboard",
