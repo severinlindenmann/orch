@@ -489,8 +489,14 @@ def ensure(root):
             'needs-move: your orch files are kept in your team repository. Answer "Move your orch files out '
             'of the team repository?" first; sync starts after that'
         )
+    if current == "needs-adoption":
+        # a repository sync did not make (no marker): never adopted silently, never deleted by sync (R8.4)
+        raise Refused(
+            "needs-adoption: .orch/.git was not made by sync, so sync leaves it alone. Move that folder out of "
+            ".orch (or rename it, e.g. to .orch/git-old), then run orch sync now again"
+        )
     if current != "new":
-        raise Refused(f"{current}: explicit consent flow is not available yet")
+        raise Refused(f"{current}: sync cannot start here")
     if not version_ok(root):
         raise Refused("Update git to 2.45.1 or newer to use sync")
     # Fable B8: build the repository aside and move it into place only once it is marked and checked, so an

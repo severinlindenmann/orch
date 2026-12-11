@@ -75,7 +75,12 @@ def consent(settings):
 def status_line(s):
     if s["mode"] == "off":
         return "Sync is off."
-    run = f"running, next {local_when(s['next_run'])}" if s["running"] else "not running (orch sync start)"
+    if not s["running"]:
+        run = "not running (orch sync start)"
+    elif s.get("next_run"):
+        run = f"running, next {local_when(s['next_run'])}"
+    else:
+        run = "running, first pass now"  # next_run is written once a pass ends
     return (
         f"Sync: {s['mode']}, every {s['interval']} minutes, {run}. Last synced: {local_when(s['last_ok']) if s['last_ok'] else 'never'}. "
         f"Paused: {'yes' if s['paused'] else 'no'}."
@@ -484,6 +489,9 @@ def main(argv=None):
     p = sub.add_parser("take-remote")  # a history pause: the other computer's history becomes the base
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("send-mine")  # the other copy was emptied or made again: send this one
+    p.add_argument("--by")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("approve")
     p.add_argument("ticket")
     p.add_argument("addon")
@@ -603,6 +611,10 @@ def main(argv=None):
             from .pause import take_remote
 
             result = take_remote(root, args)
+        elif args.cmd == "send-mine":
+            from .pause import send_mine
+
+            result = send_mine(root, args)
         elif args.cmd == "approve":
             from .approval import approve
 

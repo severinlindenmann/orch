@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -533,3 +534,63 @@ def test_an_unreadable_state_file_heals_on_the_next_pass(root, junk):
     assert any("could not be read" in n for n in state["notices"])
     assert json.loads(p.read_text(encoding="utf-8"))["last_error"] is None
     assert run(root)["notices"] == []
+
+
+def _git_calls(root, monkeypatch):
+    calls = []
+    real = repo.git
+
+    def counting(*args, **kw):
+        calls.append(args[1] if len(args) > 1 else "?")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(repo, "git", counting)
+    return calls
+
+
+def _many(root, per_ticket):
+    for t in range(3):
+        tid = f"t_many{t:02d}"
+        save(root, f"tickets/{tid}.json", ticket() | {"id": tid})
+        for i in range(per_ticket):
+            save(root, f"tickets/{tid}/artifacts/f{i}.txt", f"file {i}".encode())
+
+
+def test_a_pass_runs_as_many_git_calls_for_many_files_as_for_few(tmp_path, monkeypatch):
+    counts = []
+    for per_ticket in (2, 60):
+        root = tmp_path / f"w{per_ticket}"
+        (root / ".orch").mkdir(parents=True)
+        configure(root)
+        _many(root, per_ticket)
+        success(root)
+        save(root, "tickets/t_many00/artifacts/f1.txt", b"changed")
+        with monkeypatch.context() as m:
+            calls = _git_calls(root, m)
+            success(root)
+        counts.append(len(calls))
+        assert "add" not in calls  # one update-index for all paths, not one git add per file
+        assert repo.safe(root, step.STAT_CACHE).is_file()
+    assert counts[1] <= counts[0] + 5, counts  # 180 files cost no more git processes than 6
+
+
+def test_the_stat_cache_never_hides_a_change_of_the_same_size(root):
+    configure(root)
+    save(root)
+    p = save(root, ART, b"aaaa")
+    success(root)
+    info = p.stat()
+    p.write_bytes(b"bbbb")
+    os.utime(p, ns=(info.st_atime_ns, info.st_mtime_ns))  # same size, same time: only the bytes differ
+    success(root)
+    assert repo.git(root, "show", f"HEAD:{ART}").stdout == b"bbbb"
+
+
+def test_a_secret_in_a_blob_scanned_clean_elsewhere_is_still_found(root):
+    configure(root)
+    save(root)
+    save(root, ART, b"plain words")
+    success(root)
+    save(root, ART, b"token ghp_" + b"a" * 36)
+    assert run(root)["last_error"]
+    assert "ghp_" not in repo.git(root, "show", f"HEAD:{ART}").stdout.decode()

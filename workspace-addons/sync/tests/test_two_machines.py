@@ -1,7 +1,9 @@
 import contextlib
 import json
+import os
 import re
 import subprocess
+import time
 
 import pytest
 from test_step import ART, NOW, TICKET, at, configure, run, save, set_remote, success, ticket, tracked
@@ -1120,3 +1122,45 @@ def test_step_lock_of_a_dead_holder_is_taken_over(root):
     with step.step_lock(root):
         assert p.read_text().split()[0] != str(dead.pid)
     assert not p.exists()
+
+
+def test_step_lock_left_empty_by_a_killed_holder_is_taken_over_after_a_while(root):
+    configure(root)
+    p = repo.safe(root, "run/sync/step.lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("")  # killed between creating the file and writing its token
+    with pytest.raises(repo.Refused, match="already running"), step.step_lock(root):
+        pass  # a fresh empty file may be a holder that is writing its token right now
+    old = time.time() - step.LOCK_EMPTY_AFTER - 5
+    os.utime(p, (old, old))
+    with step.step_lock(root):
+        assert p.read_text().split()[0] == str(os.getpid())
+    assert not p.exists()
+
+
+def test_step_lock_holder_survives_its_lock_file_being_removed(root):
+    configure(root)
+    with step.step_lock(root):
+        repo.safe(root, "run/sync/step.lock").unlink()
+    assert not repo.safe(root, "run/sync/step.lock").exists()
+
+
+def test_first_join_keeps_the_local_history_and_never_stacks_new_starts(machines, tmp_path, monkeypatch):
+    a, _, _ = both(machines)
+    edit(a, title="Local history worth keeping")
+    success(a)
+    old = step.oid(a, "HEAD")
+    bare = tmp_path / "second.git"
+    subprocess.run(["git", "init", "--bare", str(bare)], capture_output=True, check=True)
+    configure(a, bare)
+    monkeypatch.setattr(repo, "push", lambda *_a, **_k: (_ for _ in ()).throw(repo.Refused("offline")))
+    assert run(a)["last_error"] == "offline"
+    started = step.oid(a, "HEAD")
+    assert step.oid(a, step.KEPT_HISTORY + old) == old  # the older history keeps a name, not only the reflog
+    assert run(a)["last_error"] == "offline"
+    assert step.oid(a, "HEAD") == started  # a second failed pass reuses the new start
+    monkeypatch.undo()
+    monkeypatch.setenv("ORCH_SYNC_REMOTE_PREVIEW", "1")
+    success(a)
+    assert remote_sha(bare).decode() == started == step.oid(a, "HEAD")
+    assert old not in repo.git(a, "rev-list", "HEAD").stdout.decode()  # the new address never gets it
