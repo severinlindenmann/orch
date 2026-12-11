@@ -374,3 +374,77 @@ def test_cli_presses_and_the_tick_never_overwrite_each_other(env, monkeypatch):
     assert "k1" in store.state(root)["alerts"]
     cli.cmd_act(ns, root)
     assert "k1" not in store.state(root)["alerts"]
+
+
+# ---------------------------------------------------------------- ORCH-3808: one bad rule file never stops a look
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"when": {"metric": ["x"], "over": 1}},
+        {"limits": 5},
+        {"when": {"metric": "count", "over": 1, "for": float("inf")}},
+    ],
+)
+def test_a_bad_rule_file_is_listed_and_the_disk_hold_stays(env, bad):
+    root = env["root"]
+    rule = {
+        "id": "r_aaaaaa",
+        "title": "Sims",
+        "watch": {"programs": "Simulator"},
+        "when": {"metric": "count", "over": 1},
+        "then": {"do": "tell"},
+        **bad,
+    }
+    (store.rules_dir(root) / "r_aaaaaa.json").write_text(json.dumps(rule))
+    (store.rules_dir(root) / "r_bbbbbb.json").write_text("[" * 100_000 + "]" * 100_000)  # too deep to read
+    (store.base(root) / "builtin.json").write_text(json.dumps({"b-disk-reserve": {"limits": 5}}))
+    tick(env, T0, free=5.0)
+    doc = tick(env, T0 + 61, free=5.0)
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+    good, bad_files = store.all_rules(root)
+    assert [b["file"] for b in bad_files] == ["r_aaaaaa.json", "r_bbbbbb.json"]
+    assert any(r["id"] == "b-disk-reserve" for r in good)
+
+
+def test_the_same_failed_look_is_logged_once_and_the_log_is_capped(env, tmp_path):
+    root = env["root"]
+    from orch_monitor import runfiles, service
+
+    log = service._dir(root) / "monitor.log"
+
+    with runfiles.open_append(log) as out:
+        errors = loop.ErrorLog(root, out, limit=4000)
+        for i in range(500):  # a bit over an hour of failed looks, every 10 s
+            try:
+                raise TypeError("unhashable type: 'list'")
+            except TypeError:
+                errors.failed(now=i * 10.0)
+        text = log.read_text()
+        assert text.count("a look failed") == 1 and text.count("the same error again") == 1
+        for i in range(200):  # many different errors: the log is cut, one older copy kept
+            try:
+                raise ValueError(f"error {i}")
+            except ValueError:
+                errors.failed(now=10_000.0 + i)
+        assert "a look failed" in log.read_text()  # after a cut the whole traceback is written again
+    assert log.stat().st_size <= 4000 + 2000
+    assert (log.with_name("monitor.log.1")).stat().st_size > 4000
+
+
+def test_a_full_disk_still_cuts_the_log(env, monkeypatch):
+    import shutil
+
+    from orch_monitor import runfiles, service
+
+    log = service._dir(env["root"]) / "monitor.log"
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copyfile", full)
+    with runfiles.open_append(log) as out:
+        out.write("x" * 5000)
+        assert loop.ErrorLog(env["root"], out, limit=4000).cap() is True
+    assert log.stat().st_size == 0

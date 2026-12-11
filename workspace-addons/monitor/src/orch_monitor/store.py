@@ -49,7 +49,7 @@ def read_json(p: Path, default=None):
         if p.is_symlink() or p.stat().st_size > STATE_MAX:
             return default
         return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deep to read (ORCH-3808)
         return default
 
 
@@ -229,16 +229,18 @@ def own_rules(root: Path) -> tuple[list[dict], list[dict]]:
         if f.is_symlink():
             bad.append({"file": f.name, "error": "a link; Monitor does not follow it"})
             continue
-        raw = read_json(f)
         try:
-            r = validate(raw)
+            r = validate(read_json(f))
             if r["id"] != f.stem:
                 raise RuleError("The file name and the rule id differ.")
             if r["state"] == "on" and r["then"]["do"] in ("stop", "clean") and r.get("allowed_hash") != content_hash(r):
                 r["state"] = "trying"  # changed after the yes (or never had one): back to a try run
             good.append(r)
-        except RuleError as e:
-            bad.append({"file": f.name, "error": str(e)})
+        except (RuleError, TypeError, ValueError, AttributeError, KeyError, OverflowError, RecursionError) as e:
+            # validate turns a wrong kind of value into a RuleError; this is the last guard so one file never stops
+            # every look (ORCH-3808)
+            msg = str(e) if isinstance(e, RuleError) else "A value in this rule has the wrong kind."
+            bad.append({"file": f.name, "error": msg})
     return good, bad
 
 

@@ -17,6 +17,8 @@ FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
 EPISODES_MAX = 2000
 STATE_LOCK_WAIT_S = 15.0  # a tick waits this long for a CLI press to save state.json
+LOG_MAX = 1_000_000  # monitor.log is cut here (the older part kept once as monitor.log.1), ORCH-3808
+SAME_ERROR_EVERY_S = 3600  # a look that fails the same way again is written once an hour, never every 10 s
 
 
 class Memory:
@@ -163,14 +165,76 @@ def run_forever(root: Path, stop=None) -> None:
         mem.board.close()
 
 
-def _forever(root: Path, mem: Memory, stop) -> None:
-    import traceback
+def _cap_log(root: Path, out, limit: int = LOG_MAX) -> bool:
+    """Keep monitor.log (the loop's stdout and stderr, opened for appending) under `limit`: past it, its text moves
+    to monitor.log.1 (one older copy) and the log starts empty. Only when `out` is that very file. True when cut."""
+    import shutil
 
+    from . import service
+
+    try:
+        out.flush()
+        st = os.fstat(out.fileno())
+        if st.st_size <= limit:
+            return False
+        log = service._dir(root) / "monitor.log"
+        if log.is_symlink() or not os.path.samestat(st, log.stat()):
+            return False
+        old = log.with_name("monitor.log.1")
+        try:
+            if old.is_symlink():
+                old.unlink()
+            shutil.copyfile(log, old)
+        except OSError:  # a full disk: no older copy, but the log is still cut
+            pass
+        os.ftruncate(out.fileno(), 0)  # O_APPEND: the next line lands at the new end
+        return True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+class ErrorLog:
+    """Writes a failed look: the whole traceback when it is new, then for the same error one short line an hour."""
+
+    def __init__(self, root: Path, out=None, limit: int = LOG_MAX):
+        self.root, self.out, self.limit = root, out, limit
+        self.last, self.repeats, self.said_at = "", 0, 0.0
+
+    def cap(self) -> bool:
+        import sys
+
+        return _cap_log(self.root, self.out or sys.stderr, self.limit)
+
+    def failed(self, now: float | None = None) -> None:
+        import sys
+        import traceback
+
+        out = self.out or sys.stderr
+        now = time.monotonic() if now is None else now
+        text = traceback.format_exc()
+        if self.cap():
+            self.last = ""  # the log was cut: write the whole traceback again
+        if text != self.last:
+            self.last, self.repeats, self.said_at = text, 0, now
+            out.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "a look failed:\n" + text)
+        else:
+            self.repeats += 1
+            if now - self.said_at < SAME_ERROR_EVERY_S:
+                return
+            self.said_at = now
+            out.write(time.strftime("%Y-%m-%d %H:%M:%S ") + f"the same error again ({self.repeats} looks)\n")
+        out.flush()
+
+
+def _forever(root: Path, mem: Memory, stop) -> None:
+    errors = ErrorLog(root)
     while not (stop and stop()):
         t0 = time.monotonic()
         try:
             tick(root, mem)
         except Exception:  # noqa: BLE001 - one bad look never ends the loop
-            traceback.print_exc()
+            errors.failed()
+        else:
+            errors.cap()  # other output (a warning, a child's line) never grows the log without limit either
         cfg, _ = config.read(root)
         time.sleep(max(1.0, cfg["every_s"] - (time.monotonic() - t0)))
