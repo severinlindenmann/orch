@@ -1493,6 +1493,43 @@ def _app_tokens(root: Path) -> dict:
     }
 
 
+def _app_origins(root: Path) -> list[tuple[tuple[str, str], dict]]:
+    """[(origin, {app name: view token})]: the publish server's own address with every app this workspace
+    published, then (ORCH-3999) the private-network address publish gave an app that is only on the private
+    network (`reach` private: `https://publish.internal.example/a/<name>`, kept in the Publish list next to
+    the keys, no token in it), with only that app's token. Nothing when not connected or nothing published."""
+    origin = _publish_origin(root)
+    tokens = _app_tokens(root) if origin else {}
+    if not tokens:
+        return []
+    out: dict[tuple[str, str], dict] = {origin: tokens}
+    ledger = _saved(net.secrets_dir(root) / "files" / "shares.json")
+    apps = ledger.get("apps")
+    for a in apps if isinstance(apps, list) else []:
+        if not isinstance(a, dict) or a.get("reach") != "private":
+            continue
+        name = a.get("name")
+        if not isinstance(name, str) or name not in tokens or not isinstance(a.get("url"), str):
+            continue
+        try:
+            u = urllib.parse.urlsplit(a["url"].strip())
+        except ValueError:
+            continue
+        if (
+            u.scheme not in ("http", "https")
+            or not u.hostname
+            or u.username
+            or u.password
+            or u.query
+            or u.fragment
+        ):
+            continue
+        if u.path.rstrip("/") != f"/a/{name}":
+            continue
+        out.setdefault((u.scheme, u.netloc.lower()), {})[name] = tokens[name]
+    return list(out.items())
+
+
 def _with_token(url: str, origin: tuple[str, str], tokens: dict) -> str:
     """`url` with its view token when it is a link to an app this workspace published on its publish server
     (`/a/<name>/…`, no query or only a kept or matching `token=`), else as is."""
@@ -1542,18 +1579,20 @@ def whole_links(root: Path, obj):
     link string and a link inside text alike (the word-start guard of ORCH-3346 applies). `obj` itself when
     this workspace shared nothing."""
     out = with_own_link_keys(root, obj, in_text=True)
-    origin = _publish_origin(root)
-    tokens = _app_tokens(root) if origin else {}
-    if not tokens:
+    groups = [(origin, tokens, _app_link_rx(origin)) for origin, tokens in _app_origins(root)]
+    if not groups:
         return out
-    rx = _app_link_rx(origin)
 
     def text(o: str) -> str:
         if "/a/" not in o:
             return o
-        if not any(c.isspace() for c in o) and (w := _with_token(o, origin, tokens)) != o:
-            return w
-        return rx.sub(lambda m: _with_token(m.group(0), origin, tokens), o)
+        if not any(c.isspace() for c in o):
+            for origin, tokens, _ in groups:
+                if (w := _with_token(o, origin, tokens)) != o:
+                    return w
+        for origin, tokens, rx in groups:
+            o = rx.sub(lambda m, origin=origin, tokens=tokens: _with_token(m.group(0), origin, tokens), o)
+        return o
 
     def walk(o):
         if isinstance(o, str):
@@ -1573,13 +1612,13 @@ def mask_own_links(root: Path, obj):
     (ORCH-3539 A1): the view token of an app THIS workspace published is left out (with its `?token=`)
     only where it sits in a link to exactly that app on this workspace's publish server. Every other
     token, key or secret stays and is still refused by the scan."""
-    origin = _publish_origin(root)
-    tokens = _app_tokens(root) if origin else {}
-    if not tokens:
+    groups = [
+        (tokens, _app_link_rx(origin, r"apv_[A-Za-z0-9_-]{16,128}")) for origin, tokens in _app_origins(root)
+    ]
+    if not groups:
         return obj
-    rx = _app_link_rx(origin, r"apv_[A-Za-z0-9_-]{16,128}")
 
-    def hide(m):
+    def hide(m, tokens):
         if m.group("tok") is None or tokens.get(m.group("name")) != m.group("tok"):
             return m.group(0)
         g, a, b = m.group(0), m.start("tok") - m.start(0), m.end("tok") - m.start(0)
@@ -1587,9 +1626,14 @@ def mask_own_links(root: Path, obj):
             return g  # an address a browser could move to another app: the token is refused
         return g[: a - len("?token=")] + g[b:]  # only `?token=<that token>` leaves the scanned copy
 
+    def masked(o: str) -> str:
+        for tokens, rx in groups:
+            o = rx.sub(lambda m, tokens=tokens: hide(m, tokens), o)
+        return o
+
     def walk(o):
         if isinstance(o, str):
-            return rx.sub(hide, o) if "apv_" in o else o
+            return masked(o) if "apv_" in o else o
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):

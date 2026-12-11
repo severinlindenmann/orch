@@ -219,10 +219,10 @@ function tcRights(t) {
         given && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'take-back', 'data-ws':m.ws, 'data-key':'take-back-' + m.ws,
           'aria-label':'Take back: ' + m.name + ' asks you again'}, 'Take back') : null));
   });
+  // no money row (owner 11 Dec, ORCH-3999): the section shows only when a member has a rule to show
+  if (!rows.length) return null;
   return h('section', {'data-key':'ticket-chat-rights'}, h('h3', {className:'info-label'}, 'Who may do what here'),
-    h('div', {className:'info-card'}, ...rows,
-      h('div', {className:'info-row', 'data-key':'right-money'}, h('span', {className:'info-tile', 'aria-hidden':'true'}, iconEl('lock')),
-        h('span', {className:'grow'}, h('strong', {}, 'Spending money'), ' always asks you'))));
+    h('div', {className:'info-card'}, ...rows));
 }
 async function tcTakeBack(ws) {
   const contact = chatDm.contacts.find(c => c?.ws === ws), n = clean(contact?.name) || 'this workspace';

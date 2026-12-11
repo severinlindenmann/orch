@@ -2,7 +2,7 @@
 // the workspace "Kitchen"): a ticket chat with Kitchen in it and a long helper message. The message shows its short
 // line, about 12 lines and one Details row; at 1280 Details opens it on the right in place of the chat info, Close
 // brings the chat info back. Chat info names Media, links and files, who is in the chat, and who may do what here:
-// Kitchen may give tasks here without asking (an Always the person gave), with Take back; Spending money always asks.
+// Kitchen may give tasks here without asking (an Always the person gave), with Take back; no money row (ORCH-3999).
 // Take back is the person's own click: Kitchen then asks again, also after a reload. At 390 Details opens in place.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -58,7 +58,7 @@ module.exports = {
     must(/Kitchen may [a-z ]*open new requests[a-z ]* here without asking you/.test(may), 'chat info does not say Kitchen may open new requests without asking:\n' + info);
     must(/Kitchen may [a-z ]*have orch updated[a-z ]* here without asking you/.test(may), 'chat info does not show the Always for update requests:\n' + may);
     must(/given by/.test(may), 'chat info does not say who gave the Always:\n' + may);
-    must(/Spending money always asks you/.test(await rights.innerText()), 'chat info has no money row');
+    must(!/Spending money/.test(await rights.innerText()), 'chat info still shows the money row');
     must(/Only people in this chat can open what is shared here\./.test(info), 'chat info has no private-link sentence');
     await shot('chat-info', panel);
 

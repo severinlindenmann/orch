@@ -20,6 +20,18 @@ final class StartTests: XCTestCase {
         XCTAssertTrue(rows[1].tiles.isEmpty)
     }
 
+    /// ORCH-3999 (owner 11 Dec): only workspaces with a dashboard or a pinned page show on Start.
+    func testOnlyWorkspacesWithSomethingToOpenShow() throws {
+        let ws = try JSONCoding.decoder.decode(ListResponse<Workspace>.self,
+                                               from: Example.find("GET", "/v1/phone/workspaces").responseData).items
+        let all = StartRules.rows(ws)
+        XCTAssertEqual(StartRules.shown(all).map(\.id), [ws[0].id], "the second has neither")
+        let onlyDashboard = StartRow(id: "a", name: "A", icon: nil, color: nil, dashboard: URL(string: "https://a.example"), tiles: [])
+        let onlyPin = StartRow(id: "b", name: "B", icon: nil, color: nil, dashboard: nil, tiles: all[0].tiles)
+        let nothing = StartRow(id: "c", name: "C", icon: nil, color: nil, dashboard: nil, tiles: [])
+        XCTAssertEqual(StartRules.shown([onlyDashboard, nothing, onlyPin]).map(\.id), ["a", "b"])
+    }
+
     func testOlderRelayWithoutStartFieldsStillLists() throws {
         let json = #"{"items":[{"id":"ws_pilatus001","name":"P","description":"","tags":[],"online":true,"last_seen":null,"open_questions":0,"muted_until":null,"icon":null,"color":null}],"next":null}"#
         let ws = try JSONCoding.decoder.decode(ListResponse<Workspace>.self, from: Data(json.utf8)).items

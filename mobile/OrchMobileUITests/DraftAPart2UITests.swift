@@ -45,6 +45,8 @@ final class DraftAPart2UITests: XCTestCase {
         XCTAssertTrue(state.waitForExistence(timeout: 10))
         XCTAssertEqual(state.label, "Answered on the phone · from the relay")
         XCTAssertFalse(app.buttons["request-option-start"].exists, "the buttons go after the answer")
+        // ORCH-3999: the tapped answer stays in sight as the person's own line with its ticks
+        XCTAssertTrue(app.descendants(matching: .any)["request-sent"].exists, "the chosen answer shows on the card")
         let a = XCTAttachment(screenshot: app.screenshot()); a.name = "feed-request-answered"; a.lifetime = .keepAlways; add(a)
     }
 

@@ -153,6 +153,53 @@ final class FeedTests: XCTestCase {
         return msg(fields)
     }
 
+    /// ORCH-3999 (owner 11 Dec): "Got it" and "Working on it" from the feed are ticks under the person's text and the
+    /// "is working…" line, never a bubble; a real note still shows.
+    func testFeedReceiptsAreTicksNotBubbles() {
+        let ws = MockRelay.pilatus, id = ConversationID.general(workspace: ws)
+        let mine = PhoneMessage(message: TextMessage(id: "m_phonetext000001", from: "ph_1", to: ws, type: "text", createdAt: "2026-12-03T08:59:00Z",
+                                                     ticket: nil, body: TextBody(text: "any update?", general: true)),
+                                workspaceName: "Pilatus", deliveredAt: "2026-12-03T08:59:01Z")
+        func receipt(_ mid: String, _ sub: String, kind: String?, text: String) -> V2Message {
+            var f: [String: JSONValue] = ["id": .string(mid), "from": .string(ws), "to": .string("person"), "kind": .string("message"),
+                                          "subtype": .string(sub), "summary": .string(text), "reply_to": .string("m_phonetext000001")]
+            if let kind { f["body"] = .object(["update": .object(["kind": .string(kind)])]) }
+            return msg(f)
+        }
+        let notes = [receipt("m_gotit0000000001", "update", kind: "ack", text: "Got it"),
+                     receipt("m_working00000001", "update", kind: "working", text: "Working on it"),
+                     receipt("m_receipt00000001", "receipt", kind: nil, text: "Got it"),
+                     generalNote("m_general00000001", seq: .int(1))]
+        XCTAssertTrue(notes[0].isQuietUpdate && notes[1].isQuietUpdate && notes[2].isQuietUpdate)
+        XCTAssertFalse(notes[3].isQuietUpdate, "a real note is no receipt")
+        let items = ConversationBuilder.items(id, ConversationInputs(messages: [mine], notes: notes))
+        XCTAssertEqual(items.map(\.id), ["m_phonetext000001", "m_general00000001"])
+        XCTAssertFalse(items.contains { $0.text == "Got it" || $0.text == "Working on it" })
+        XCTAssertEqual(items.first?.receipt?.ticks, 2, "the workspace has it: two ticks")
+        // without any receipt: the relay has it (one tick) until the workspace takes it
+        var sent = mine; sent.deliveredAt = nil
+        XCTAssertEqual(ConversationBuilder.items(id, ConversationInputs(messages: [sent])).first?.receipt, .sent)
+        XCTAssertEqual(ConversationBuilder.items(id, ConversationInputs(messages: [sent], notes: [notes[0]])).first?.receipt?.ticks, 2,
+                       "a feed receipt alone says the workspace has it")
+    }
+
+    /// ORCH-3999 (owner 11 Dec): "Yes, draft them" did nothing visible. The tapped answer shows at once: a clock while it
+    /// goes, one tick when the relay has it, two when the workspace said its word, Not sent when it did not go.
+    func testRequestAnswerTicks() {
+        func r(pending: Bool = false, accepted: Bool = false, failed: Bool = false, _ s: V2ItemState? = nil) -> Receipt? {
+            RequestAnswerRules.receipt(pending: pending, accepted: accepted, failed: failed, state: s)
+        }
+        XCTAssertNil(r(), "nothing tapped")
+        XCTAssertEqual(r(pending: true), .queued)
+        XCTAssertEqual(r(pending: true, accepted: true), .sent)
+        XCTAssertEqual(r(pending: true, accepted: true, V2ItemState(value: "answered", rev: 1, fromRelay: true)), .sent, "settled by the relay")
+        XCTAssertEqual(r(pending: true, accepted: true, V2ItemState(value: "answered", rev: 2)), .delivered, "the workspace has it")
+        XCTAssertEqual(r(pending: true, V2ItemState(value: "started", rev: 3)), .delivered)
+        XCTAssertEqual(r(pending: true, V2ItemState(value: "read", rev: 1)), .queued, "read is no answer yet")
+        XCTAssertEqual(r(failed: true), .failed(NotSentNote.generic))
+        XCTAssertNil(r(pending: true, V2ItemState(value: "expired", rev: 2)), "the card's own words say it")
+    }
+
     func testGeneralNotesNeedAHostSequenceToCountAsUnread() {
         let id = ConversationID.general(workspace: MockRelay.pilatus)
         let notes = [generalNote("m_general00000001", seq: .int(7)), generalNote("m_general00000002"),

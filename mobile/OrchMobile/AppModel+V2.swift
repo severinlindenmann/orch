@@ -285,8 +285,9 @@ extension AppModel {
     /// Answer a request from the feed (§12.3): signed with this phone's key, settled by the relay at once ("Answered on
     /// the phone · from the relay" until the workspace checks it), first answer wins.
     func answerRequest(_ card: RequestCard, option: RequestCard.Option) async {
-        guard v2Pending[card.id] == nil, card.isOpen, let phone = phoneId else { return }
-        guard signsWrites else { showProblem("Pair this phone again to answer here."); return }
+        guard v2Pending[card.id] == nil, card.isOpen else { return }
+        guard let phone = phoneId, signsWrites else { showProblem("Pair this phone again to answer here."); return }
+        setV2Answer(card.id, accepted: false, failed: .some(nil))
         setV2Pending(card.id, option.id); haptic(.light)
         let key = "answer|" + card.id + "|" + option.id
         let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
@@ -294,10 +295,14 @@ extension AppModel {
         UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")
         do {
             try await sendDevice(V2Build.answer(card, option: option, phone: phone, clientId: cid))
+            setV2Answer(card.id, accepted: true)
             announceV2("Answered. \(senderName(card.owner)) is told.")
             await loadItems()
         } catch {
+            // ORCH-3999: the chosen answer stays in sight as "Not sent" with Try again (it used to vanish without a word)
             setV2Pending(card.id, nil); haptic(.error)
+            // answered elsewhere first (409): the card's own state says so, never a "Not sent" that cannot be sent again
+            if case RelayError.api(409, _, _) = error {} else { setV2Answer(card.id, failed: .some(option.id)) }
             showProblem(Self.v2Problem(error, workspace: senderName(card.owner)))
             if case RelayError.api(409, _, _) = error { await loadItems() }
         }
