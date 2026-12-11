@@ -11,7 +11,7 @@ import pytest
 from conftest import turn_on
 from fakes import WS
 
-from orch import publish
+from orch import publish, secretscan
 from orch.errors import Refused
 
 VEC_DIR = Path(__file__).resolve().parents[2] / "contracts/vectors"
@@ -1263,7 +1263,7 @@ def test_utf16_file_with_a_secret_is_scanned_not_skipped():
 
 def test_token_on_a_chunk_boundary_is_found():
     line = ("y" * 99 + "\n") * 5000  # 500 KB per chunk of text
-    pad = "z" * (publish.CHUNK - 10)  # one long line: the token straddles the first cut
+    pad = "z" * (secretscan.MAX_BYTES - 10)  # one long line: the token straddles the first cut
     data = (pad + f" {PLANT}\n" + line).encode()
     with pytest.raises(Refused):
         publish.scan_files(None, [("min.js", data)])
