@@ -2285,6 +2285,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
+    def _link_cookie(self):
+        """The sign-in link cookie this browser already sends, or None: a browser that is signed in keeps its
+        session record when it opens the dashboard again (ORCH-3715)."""
+        from http.cookies import SimpleCookie
+
+        try:
+            c = SimpleCookie(self.headers.get("Cookie") or "").get(
+                self.session.cookie_name(self._page_port())
+            )
+        except Exception:  # noqa: BLE001 - a broken cookie header: none
+            return None
+        return c.value if c is not None else None
+
     def _session_post(self):
         """POST /session: the page hands over the one-time sign-in token it got in the URL fragment; the server
         spends it and sets the session cookie (H1). Same fence as an action, from any computer."""
@@ -2303,7 +2316,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self.session is None:
             return self._send(403, b"forbidden", "text/plain")
         token = body.get("token") if isinstance(body, dict) else None
-        cookie = self.session.launch(token, tokenlogin.device(self))
+        cookie = self.session.launch(token, tokenlogin.device(self), self._link_cookie())
         if not cookie:
             return self._send(403, _link_msg(self.session, "dashboard"), "text/plain; charset=utf-8")
         # the cookie plus the page secret (PAGE_HEADER); the page keeps the secret in its localStorage
