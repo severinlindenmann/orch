@@ -163,3 +163,20 @@ def test_sign_out_everywhere_also_ends_insights(live):
     assert req(port, "POST", "/session/end", {"all": True}, **mac)[0] == 200
     assert not insights.can_act(headers, 8430)
     assert not insights.may_read(headers, 8430)
+
+
+def test_opening_the_dashboard_again_keeps_one_row_for_the_browser(live):
+    """ORCH-3715: a signed-in browser that opens the dashboard again (a new sign-in link) keeps its session:
+    one row in Settings > Sign-in, a new cookie secret and page key, the old ones refused."""
+    root, port = live
+    first = sign_in(root, port)
+    again = sign_in(root, port, cookie=first["cookie"])
+    assert again["cookie"] != first["cookie"] and again["page"] != first["page"]
+    assert again["cookie"].split(".")[0] == first["cookie"].split(".")[0]  # same record, new secrets
+    st, _, body = req(port, "GET", "/session/list", **again)
+    assert st == 200, body
+    assert len(json.loads(body)["sessions"]) == 1
+    assert req(port, "GET", "/session/list", **first)[0] in (401, 403)
+    # a browser with no cookie still gets its own row
+    other = sign_in(root, port, ua=PHONE)
+    assert other["cookie"] != first["cookie"]
