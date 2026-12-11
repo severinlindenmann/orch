@@ -1504,12 +1504,12 @@ function frameSlow(frame, src) {
   }, FRAME_SLOW_MS);
   frame.addEventListener('load', () => { if (framesSlow.delete(src)) render(); }, {once:true});
 }
+// ORCH-3772: said by the calm word in the top bar (click: try again), never a notice that pushes the page down.
 function frameSlowNotice(r, src) {
-  if (!framesSlow.has(src)) return null;
   const label = addonLabel(addons().find(a => a.name === r.id));
-  const again = h('button', {type:'button', className:'btn primary sm', 'data-key':'embed-slow-again'}, 'Try again');
-  again.addEventListener('click', () => { framesSlow.delete(src); frameShown()?.remove(); render(); });
-  return pageNotice({what:label + ' is taking longer than usual.', still:'Your tickets and everything else still work.', action:again, dataKey:'embed-slow'});
+  slowNote('page:' + r.hash, framesSlow.has(src) ? {word:label + ' is slow', title:label + ' is taking longer than usual. Your tickets and everything else still work.',
+    again:() => { framesSlow.delete(src); frameShown()?.remove(); render(); }} : null);
+  return null;
 }
 // The shown shipped add-on page asks to open another of its places (a link, or a fresh pass after a reload or an
 // expired one): the dashboard opens it, so the new page gets a pass. A link to the dashboard's own page moves it.
@@ -1684,8 +1684,10 @@ function addonBody(a, res) {
   const retry = snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-action':'retry-addon'}, 'Try again');
   // D5: one notice under the page name, the same look everywhere; the page keeps what it can still show.
   if (res.state === 'error' || !res.view) return fragment(pageNotice({tone:'error', what:'Can’t show ' + addonLabel(a) + ' right now.', still:clean(res.message || 'It did not answer.') + ' Nothing here was changed.', action:retry, dataKey:'addon-error'}));
-  return fragment(res.state === 'stale' ? pageNotice({what:addonLabel(a) + ' is taking longer than usual.', still:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''), action:retry, dataKey:'addon-stale'}) : addonNotice(res.view),
-    h('div', {id:'addon-blocks'}));
+  // ORCH-3772: late is the calm word in the top bar (click: try again); the page keeps what it shows and does not move.
+  slowNote('page:' + location.hash, res.state === 'stale' && !snapshot ? {word:addonLabel(a) + ' is slow', title:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''),
+    again:() => loadAddon(a.name, true)} : null);
+  return fragment(res.state === 'stale' ? null : addonNotice(res.view), h('div', {id:'addon-blocks'}));
 }
 // D5: a warning notice without a button of its own takes the heading's link (to a page of the dashboard) as its one
 // green button, so what to do sits with what happened (Relay: "Connect Relay").
