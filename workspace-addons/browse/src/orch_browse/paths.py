@@ -192,6 +192,16 @@ def start_lock(run: Path, wait: float = 100.0, sleep=time.sleep, clock=time.mono
         os.close(fd)  # closing frees the POSIX lock
 
 
+def broker_lock(run: Path) -> int | None:
+    """The running broker's lock, held from before it touches the profile or socket until it exits (the operating
+    system frees it then, also when it is killed). None: another broker of this ticket runs or is starting."""
+    fd = os.open(run / "broker.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    if _try_lock(fd):
+        return fd
+    os.close(fd)
+    return None
+
+
 def clean_leftovers(run: Path) -> None:
     """A broker that was killed left its temp profile behind: delete it at the next start."""
     f = run / "profile.path"

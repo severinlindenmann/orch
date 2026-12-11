@@ -99,3 +99,38 @@ def test_closes_when_idle(world, ws, capsys, monkeypatch):
     assert st.get("state") == "ended" and "15 minutes" in st.get("why", "")
     code, _out = run(capsys, "look")
     assert code == 2
+
+
+def test_two_opens_at_once_leave_one_working_browser(world, ws):
+    """ORCH-3850: the second open used to start a second broker that deleted the first's profile and socket."""
+    import subprocess
+    import sys
+    import threading
+    from pathlib import Path
+
+    results = []
+    together = threading.Barrier(2)
+
+    def one():
+        together.wait()
+        results.append(cli._browser(ws, "t_abc123", "open", ["http://site.test/"]))
+
+    threads = [threading.Thread(target=one) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(180)
+    assert [code for code, _ in results] == [0, 0], results
+    run_dir = paths.run_dir(ws, "t_abc123")
+    profile = Path((run_dir / "profile.path").read_text())
+    assert profile.is_dir()
+    late = subprocess.run(
+        [sys.executable, "-P", "-m", "orch_browse.broker", str(ws), "t_abc123"],
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    assert late.returncode == 3, late.stderr
+    assert profile.is_dir()
+    code, out = cli._browser(ws, "t_abc123", "look", [])
+    assert code == 0 and "Opening hours" in out, out

@@ -126,6 +126,9 @@ def _in_helper() -> bool:
     return bool(os.environ.get("ORCH_RUN") or os.environ.get("ORCH_AGENT"))
 
 
+BROKER_BUSY = 3  # broker.BUSY: not imported, the broker module loads the browser library
+
+
 def _start_broker(root: Path, tid: str, run: Path) -> None:
     """Start a broker and wait until it answers. Only this start counts: broker.log keeps earlier starts
     (read from the size it had before this start), and the state is set to "starting" first so an "ended" left by
@@ -142,22 +145,33 @@ def _start_broker(root: Path, tid: str, run: Path) -> None:
         start_at = 0
     old = paths.read_state(run)
     paths.write_state(run, {"state": "starting", **({"why": old["why"]} if old.get("why") else {})})
-    with open(log_file, "ab") as log:
-        proc = subprocess.Popen(
-            [sys.executable, "-P", "-m", "orch_browse.broker", str(root), tid], stdout=log, stderr=log, **kw
-        )
+
+    def spawn() -> subprocess.Popen:
+        with open(log_file, "ab") as log:
+            return subprocess.Popen(
+                [sys.executable, "-P", "-m", "orch_browse.broker", str(root), tid],
+                stdout=log,
+                stderr=log,
+                **kw,
+            )
+
+    proc = spawn()
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         r = channel.call(run, "ping", [], timeout=5)
         if r and r.get("ok"):
             return
-        if proc.poll() is not None:
-            r = channel.call(run, "ping", [], timeout=5)  # it stopped because another broker answers
-            if r and r.get("ok"):
-                return
-            break
-        st = paths.read_state(run)
-        if st.get("state") == "ended":
+        code = proc.poll()
+        if code == BROKER_BUSY:
+            # another broker of this ticket holds its lock: one starting (it answers soon) or one still closing
+            # (its "ended" is not this start's; once it is gone, start again)
+            free = paths.broker_lock(run)
+            if free is not None:
+                os.close(free)
+                # the closed one's "ended" must not stop this wait
+                paths.write_state(run, {"state": "starting"})
+                proc = spawn()
+        elif code is not None or paths.read_state(run).get("state") == "ended":
             break
         time.sleep(0.2)
     tail = ""
@@ -169,7 +183,7 @@ def _start_broker(root: Path, tid: str, run: Path) -> None:
         pass
     if "Executable doesn't exist" in tail or "playwright install" in tail:
         raise Refused(NOT_DOWNLOADED)
-    if proc.poll() is None and paths.read_state(run).get("state") == "starting":
+    if proc.poll() in (None, BROKER_BUSY) and paths.read_state(run).get("state") == "starting":
         raise Refused("The browser is still starting. Try again in a minute.")
     raise Refused("The browser did not start. Its log: " + str(log_file))
 

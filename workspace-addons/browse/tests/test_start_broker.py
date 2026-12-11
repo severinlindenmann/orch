@@ -1,6 +1,7 @@
 """Starting a broker judges only this start: an old log line or an old "ended" state never decides it."""
 
 import json
+import os
 import time
 import types
 
@@ -147,25 +148,79 @@ def test_an_open_waiting_too_long_for_another_start_says_still_starting(ws, monk
         assert again
 
 
-def test_a_broker_does_not_start_while_another_answers(ws, monkeypatch):
+def test_a_broker_does_not_start_while_another_runs_or_starts(ws, monkeypatch):
     from orch_browse import broker
 
     run = paths.run_dir(ws, "t_abc123")
     (run / "profile.path").write_text("/tmp/orch-browse-live", encoding="utf-8")
     (run / "channel.json").write_text('{"address": "live"}', encoding="utf-8")
-    monkeypatch.setattr(broker.channel, "call", lambda run_, cmd, args, timeout=0: {"ok": True})
+    first = paths.broker_lock(run)  # the first broker, still starting: it does not answer a ping yet
+    assert first is not None
     monkeypatch.setattr(broker, "_main", lambda b: pytest.fail("the second broker started"))
-    assert broker.serve(ws, "t_abc123") == 3
+    try:
+        assert broker.serve(ws, "t_abc123") == broker.BUSY == cli.BROKER_BUSY
+    finally:
+        os.close(first)
     assert (run / "profile.path").read_text(encoding="utf-8") == "/tmp/orch-browse-live"
     assert (run / "channel.json").read_text(encoding="utf-8") == '{"address": "live"}'
+    again = paths.broker_lock(run)  # freed once the first broker is gone
+    assert again is not None
+    os.close(again)
 
 
-def test_a_start_whose_broker_stopped_because_another_answers_succeeds(ws, monkeypatch):
-    run, calls = _setup(ws, monkeypatch, _Proc(exits=True))
-    monkeypatch.setattr(
-        cli.channel,
-        "call",
-        lambda run_, cmd, args, timeout=0: {"ok": True} if calls.append(cmd) or len(calls) > 1 else None,
-    )
+def test_a_start_whose_broker_found_another_starting_waits_for_that_one(ws, monkeypatch):
+    run, calls = _setup(ws, monkeypatch, _Proc(exits=True), pings_until_ready=4)
+    monkeypatch.setattr(_Proc, "poll", lambda self: cli.BROKER_BUSY)
+    other = paths.broker_lock(run)  # the other broker, starting
+    starts = []
+    real_popen = cli.subprocess.Popen
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: starts.append(1) or real_popen(*a, **k))
+    try:
+        cli._start_broker(ws, "t_abc123", run)
+    finally:
+        os.close(other)
+    assert len(calls) == 4
+    assert starts == [1]  # no second start while the other holds its lock
+
+
+def test_a_busy_broker_whose_other_never_answers_says_still_starting(ws, monkeypatch):
+    run, _ = _setup(ws, monkeypatch, _Proc())
+    monkeypatch.setattr(_Proc, "poll", lambda self: cli.BROKER_BUSY)
+    other = paths.broker_lock(run)  # the other broker, starting
+    starts = []
+    real_popen = cli.subprocess.Popen
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **k: starts.append(1) or real_popen(*a, **k))
+    try:
+        with pytest.raises(cli.Refused, match="still starting"):
+            cli._start_broker(ws, "t_abc123", run)
+    finally:
+        os.close(other)
+    assert starts == [1]
+
+
+def test_an_open_right_after_a_close_starts_again_once_the_old_broker_is_gone(ws, monkeypatch):
+    run = paths.run_dir(ws, "t_abc123")
+    old = paths.broker_lock(run)  # the old broker, still closing: it holds the lock and wrote "ended"
+    procs = []
+
+    def popen(argv, stdout, **kw):
+        procs.append(_Proc())
+        if len(procs) == 1:
+            monkeypatch.setattr(procs[0], "poll", lambda: cli.BROKER_BUSY)
+            paths.write_state(run, {"pid": 1, "state": "ended", "why": "closed"})
+            os.close(old)  # the old broker is gone now
+        return procs[-1]
+
+    monkeypatch.setattr(cli.subprocess, "Popen", popen)
+    pings = []
+
+    def call(
+        *a, **k
+    ):  # the new broker answers only after a few pings: the old "ended" must not stop the wait
+        pings.append(len(procs))
+        return {"ok": True} if pings.count(2) >= 3 else None
+
+    monkeypatch.setattr(cli.channel, "call", call)
+    monkeypatch.setattr(cli, "time", types.SimpleNamespace(monotonic=lambda: 0, sleep=lambda s: None))
     cli._start_broker(ws, "t_abc123", run)
-    assert len(calls) == 2
+    assert len(procs) == 2
