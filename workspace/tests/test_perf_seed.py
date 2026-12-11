@@ -359,14 +359,20 @@ def test_against_develop_fails_only_on_more_than_30_percent_slower():
         ]
     }
     assert mod.regressions({"ticket list": 0.7, "needs": 1.8}, same, develop)[1] == []
-    worse = {"rows": [{"page": "Home", "ms": None, "err": "Timeout"}, {"page": "Search", "ms": 400}]}
+    worse = {"rows": [{"page": "Home", "ms": None, "err": "Timeout"}, {"page": "Search", "ms": 600}]}
     lines, bad = mod.regressions({"ticket list": 0.85, "needs": 1.4}, worse, develop)
     assert bad == [
         "orch ticket list: 0.85 s, +42% against develop (0.60 s)",
         "Home fails here but works on develop (3.00 s)",
-        "Search: 0.40 s, +300% against develop (0.10 s)",
+        "Search: 0.60 s, +500% against develop (0.10 s)",
     ]
     assert "| orch ticket list | 0.85 s | 0.60 s | +42% |" in lines
+    # ORCH-3673 (owner 11 Dec): a page must be 0.4 s slower too, a command still only 0.2 s
+    page = {"rows": [{"page": "Search", "ms": 450}]}  # +350%, but 0.35 s: runner noise for a page
+    assert mod.regressions({"ticket list": 0.6, "needs": 1.4}, page, develop)[1] == []
+    assert mod.regressions({"ticket list": 0.9, "needs": 1.4}, page, develop)[1] == [
+        "orch ticket list: 0.90 s, +50% against develop (0.60 s)"  # 0.3 s more: a command fails
+    ]
 
 
 def test_against_develop_takes_the_slowest_of_develops_newest_runs(tmp_path, capsys):
@@ -389,10 +395,10 @@ def test_against_develop_takes_the_slowest_of_develops_newest_runs(tmp_path, cap
     out = capsys.readouterr().out
     assert "| Search | 0.90 s | 0.77 s | +17% |" in out and "| orch needs | 1.50 s | 1.20 s | +25% |" in out
     assert "the slowest number of its newest perf runs" in out
-    # a real slowdown is still red: slower than every one of them by more than 30%
-    slow = {"rows": [{"page": "Search", "ms": 1100}]}
+    # a real slowdown is still red: slower than every one of them by more than 30% (and 0.4 s, ORCH-3673)
+    slow = {"rows": [{"page": "Search", "ms": 1200}]}
     assert mod.against_develop(Path(newest), {"needs": 1.0}, slow, "table\n", [], also) == 1
-    assert "Search: 1.10 s, +43% against develop (0.77 s)" in capsys.readouterr().out
+    assert "Search: 1.20 s, +56% against develop (0.77 s)" in capsys.readouterr().out
     # a page that fails in develop's newest run stays failed, whatever the runs before it had
     failed = run("f.json", None, 1.0, err="Timeout")
     got = mod.slowest_of([json.loads(Path(x).read_text()) for x in (failed, newest)])
