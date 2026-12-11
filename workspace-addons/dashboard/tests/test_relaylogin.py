@@ -230,7 +230,8 @@ def test_back_with_the_cookie_signs_in_and_always_goes_to_the_start_page(live):
     assert (
         "HttpOnly" in session and "SameSite=Strict" in session and "Secure" in session and "Path=/" in session
     )
-    assert int(session.split("Max-Age=")[1].split(";")[0]) > 29 * 86400
+    # to the hard cap, not IDLE_DAYS from sign-in: the record ends it sooner without use (ORCH-3714)
+    assert int(session.split("Max-Age=")[1].split(";")[0]) == dashlogin.CAP_DAYS * 86400
     assert "orch_relay_flow" not in b.jar  # the flow cookie is gone
     page = next(c for c in b.set_cookies if c.startswith("orch_relay_page="))
     assert "HttpOnly" not in page and "SameSite=Strict" in page and "Max-Age=120" in page
