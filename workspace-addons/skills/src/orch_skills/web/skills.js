@@ -153,6 +153,17 @@
     if (needs(it)) return h('span', {className: 'badge needs', text: 'Needs a look'});
     return null;
   }
+  // ORCH-3741: what needs a look, in plain words (say), how to fix it (fix) and orch's own words (detail, in the panel
+  // under Details). An older server sends only the raw problems: they stand in for all three.
+  const looks = it => (it.looks && it.looks.length ? it.looks : (it.problems || []).map(p => ({say: p, fix: '', detail: p})));
+  const sayLine = it => {
+    const l = looks(it), first = String(l[0].say || '');
+    return l.length > 1 ? first + ' (+' + (l.length - 1) + ' more)' : first;
+  };
+  // the row's one action: the panel opens on how to fix it (Turn off is there too)
+  const fixButton = it => h('button', {className: 'btn outline sm', type: 'button', text: 'Show how to fix', 'aria-label': 'Show how to fix ' + plain(it.name),
+    onclick: e => { e.stopPropagation(); open(it, true); }});
+  const stateCell = it => (needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
   const from = it => it.from || WHERE[it.where] || '';
   function control(it) {
     if (needs(it)) return null;  // ORCH-1692: a skill that needs a look never shows a green switch; Turn off is in its panel
@@ -164,7 +175,7 @@
     return s;
   }
   function line(it) {
-    if (needs(it)) return it.problems.join(' · ');
+    if (needs(it)) return sayLine(it);
     if (it.newer) return it.newer;
     if (it.note) return it.note;
     if (it.kind === 'service' && it.signin_state) return it.signin;
@@ -254,7 +265,7 @@
       h('thead', {}, h('tr', {}, h('th', anyControl ? {scope: 'col'} : {}, anyControl ? h('span', {className: 'sr-only', text: 'On'}) : null),
         h('th', {scope: 'col', colspan: anyControl ? null : '2', text: 'Name'}),
         cols ? h('th', {scope: 'col', text: 'From'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
-      h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter') open(it); }},
+      h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(it); }},
         h('td', {}, controls.get(it)),
         narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}),
           from(it) ? h('div', {className: 'meta', 'data-from': '', text: from(it)}) : null,
@@ -263,7 +274,7 @@
           : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), h('div', {className: 'meta truncate', text: line(it)}),
             it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
-        state ? h('td', {className: narrow ? 'nowrap' : null}, badge(it)) : null)))));
+        state ? h('td', {className: narrow ? 'nowrap' : null}, stateCell(it)) : null)))));
   }
   // A second copy of the same name: say what it means in the row, not only in its panel (report r-1130-1253-ws-6).
   const copyLine = it => it.copy + (it.copy_row ? '. ' + it.copy_row : '');
@@ -281,14 +292,15 @@
   function facts(list) {
     return h('dl', {className: 'facts'}, list.filter(([, v]) => v).map(([k, v]) => [h('dt', {text: k}), h('dd', {text: v})]).flat());
   }
-  function open(it) {
+  function open(it, toFix) {
     const tools = Object.entries(it.tools || {});
     const f = it.fields || {};
     const sees = it.on ? h('div', {className: 'doc-box'}, h('strong', {text: it.name}), h('p', {className: 'meta', text: it.description || ''}))
       : h('p', {className: 'muted', text: it.note ? 'Off here. ' + it.note + '.' : 'Nothing: it is off here.'});
     const box = h('div', {className: 'stack'},
       h('div', {className: 'row'}, badge(it), h('span', {className: 'meta', text: from(it)})),
-      needs(it) ? h('div', {className: 'banner warn', role: 'status'}, it.problems.map(p => h('p', {text: p}))) : null,
+      needs(it) ? h('div', {className: 'banner warn stack', role: 'group', 'aria-label': 'How to fix it', tabindex: '-1', 'data-fix': ''}, looks(it).map(l => h('div', {},
+        h('p', {}, h('strong', {text: l.say})), l.fix ? h('p', {text: l.fix}) : null))) : null,
       it.newer ? h('div', {className: 'banner info', role: 'status'}, h('p', {text: it.newer + '.'})) : null,
       it.kind === 'login' ? (it.switch ? h('div', {className: 'stack'},
         h('p', {text: it.on ? it.on_means + '.' : it.off_means + '.'}),
@@ -311,6 +323,8 @@
       it.tool_limit ? h('p', {className: 'meta', text: it.tool_limit + '.'}) : null,
       it.locked ? h('p', {className: 'meta', text: it.locked + '.'}) : null,
       !it.edit && it.edit_why ? h('p', {className: 'meta', text: 'Edit: ' + it.edit_why + '.'}) : null,
+      needs(it) && looks(it).some(l => l.detail && l.detail !== l.say) ? h('details', {},
+        h('summary', {text: 'Details'}), looks(it).map(l => h('p', {className: 'meta', text: l.detail}))) : null,
       it.can_delete ? h('section', {className: 'stack', 'aria-label': 'Delete'},  // apart from Turn off: the one destructive action, last
         h('p', {className: 'eyebrow', text: 'Delete'}),
         h('p', {className: 'meta', text: it.where === 'mine'
@@ -330,6 +344,7 @@
     };
     document.body.append(d);
     d.showModal();
+    if (toFix) d.querySelector('[data-fix]')?.focus();  // from "Show how to fix": start on how to fix it
   }
 
   // ---- the editor (ORCH-840) ----
