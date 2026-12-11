@@ -454,3 +454,44 @@ def test_looking_after_other_work_holds_no_ticket(proj, run, new_ticket, outside
     assert code == 0
     _person(monkeypatch)
     assert holders.holder(proj, json.loads(out)["id"]) is None
+
+
+def test_touch_and_forget_at_once_keep_every_other_note(proj, outside, monkeypatch):
+    """ORCH-3978: forget holds the same lock as touch, so one session's note is never lost to another's
+    forget of a different ticket, however their read and write interleave."""
+    import threading
+
+    gone = [f"t_gone{i:02d}" for i in range(6)]
+    kept = [f"t_kept{i:02d}" for i in range(6)]
+    holders._write(proj, {tid: {"by": "agent:old", "at": time.time()} for tid in gone})
+    real = holders._read
+
+    def slow(root):
+        data = real(root)
+        time.sleep(0.02)  # widen the read-modify-write window
+        return data
+
+    monkeypatch.setattr(holders, "_read", slow)
+    holders.cli_mode(True)
+    workers = [threading.Thread(target=holders.touch, args=(proj, tid, "agent:claude")) for tid in kept]
+    workers += [threading.Thread(target=holders.forget, args=(proj, tid)) for tid in gone]
+    for w in workers:
+        w.start()
+    for w in workers:
+        w.join()
+    notes = real(proj)
+    assert sorted(notes) == sorted(kept)
+    assert all(notes[tid]["by"] == "agent:claude" for tid in kept)
+
+
+@pytest.mark.parametrize("text", ["{garbage", "[1, 2]", ""])
+def test_a_garbage_holders_file_does_not_crash(proj, new_ticket, outside, monkeypatch, text):
+    tid = new_ticket()
+    path = holders._path(proj)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    assert holders.holder(proj, tid) is None
+    holders.forget(proj, tid)
+    _note(proj, tid)
+    _person(monkeypatch)
+    assert holders.holder(proj, tid)["by"] == "agent:copilot"

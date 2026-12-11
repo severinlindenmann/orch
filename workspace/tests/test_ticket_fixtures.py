@@ -568,3 +568,34 @@ def test_removed_addon_ext_survives_ext_changes_of_another_addon(proj, run):
     code, _, err = run("ext", "set", "t_all002", "otheraddon", '{"a": 1}', "--by", "agent:fixture")
     ext = _files(proj)["t_all002"].get("ext", {})
     assert ext.get("removedaddon") == {"state": "gone", "list": [1, 2]}, (code, err)
+
+
+def test_a_refused_replace_leaves_no_sync_record(proj, monkeypatch):
+    """ORCH-3978: the lines core made are recorded as its own only once the ticket file is in place; a
+    replace refused by a sync app or a read-only file leaves the own-lines record as it was."""
+    from conftest import ensure_keys
+
+    from orch import history, procs
+    from orch.errors import Refused
+
+    ensure_keys(proj)
+    t = tickets.create(proj, "Synced work", "human:tester")
+    history.enable_sync(proj, adopt=True)
+    tickets.log(proj, t["id"], "first", "human:tester")
+    own = history._own_path(proj, t["id"])
+    before = own.read_bytes()
+    p = tickets.ticket_path(proj, t["id"])
+    real = procs.replace
+
+    def refused(src, dst):
+        if Path(dst) == p:
+            raise PermissionError(13, "Access is denied", str(dst))
+        return real(src, dst)
+
+    monkeypatch.setattr(procs, "replace", refused)
+    with pytest.raises(Refused):
+        tickets.log(proj, t["id"], "never written", "human:tester")
+    assert own.read_bytes() == before
+    monkeypatch.setattr(procs, "replace", real)
+    tickets.log(proj, t["id"], "second", "human:tester")
+    assert own.read_bytes() != before  # a write that lands is still recorded
