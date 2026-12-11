@@ -182,6 +182,7 @@ test('ORCH-3732: Sign in is outlined and opens the sign-in window; a tool orch c
   assert.deepEqual(calls[0], {op:'logins.renew', args:{name:'codex'}});
   const link = c.signInAction({...NEVER, renew:false}, 'k2');
   assert.equal(link.tag, 'a'); assert.equal(link.attrs.href, '#settings/helper'); assert.equal(link.text, 'Sign in');
+  assert.equal(link.attrs['data-key'], 'k2-sign-in', 'never the row\'s own key (two elements with one key)');
   c.snapshot = true;
   assert.equal(c.signInAction(NEVER, 'k'), null);
 });
@@ -205,7 +206,7 @@ test('ORCH-3732: #sign-in lands on Home with the keyboard on Sign in; it never s
   await flush();
   assert.equal(c.location.hash, '#home');
   assert.equal(rendered, 1);
-  assert.equal(asked, ':is(button, a)[data-key="login-stopped-codex"]');
+  assert.equal(asked, ':is(button, a):is([data-key="login-stopped-codex"], [data-key="login-stopped-codex-sign-in"])');
   assert.equal(focused, 'yes');
   assert.equal(dialogs.length, 0, 'no window and no sign-in without the person pressing Sign in');
   assert.deepEqual(calls, []);

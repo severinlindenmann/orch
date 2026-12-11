@@ -250,7 +250,8 @@ function signInAction(item, key) {
   if (!item || typeof snapshot !== 'undefined' && snapshot) return null;
   const own = renewButton(item, {key, look:'outline'});
   if (own) return own;
-  const a = h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':key || null}, item.state === 'renew' ? 'Sign in' : 'See what to fix');
+  // its own key (<key>-sign-in, as before): a row and its link never share one (s-home-blocked-first)
+  const a = h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':key ? key + '-sign-in' : null}, item.state === 'renew' ? 'Sign in' : 'See what to fix');
   return a;
 }
 // The sentence and its action as one row (a banner of the kit): Chat, ticket, New ticket and Live draw it the same way.
@@ -271,7 +272,7 @@ function signInRoute() {
   const item = window.DashHelpers?.helperSignedOut?.(state.logins);
   if (!item) return;
   setTimeout(() => {  // after the page change has drawn Home (app.js)
-    const b = typeof document === 'object' ? document.querySelector(':is(button, a)[data-key="login-stopped-' + CSS.escape(item.name) + '"]') : null;
+    const b = typeof document === 'object' ? document.querySelector(':is(button, a):is([data-key="login-stopped-' + CSS.escape(item.name) + '"], [data-key="login-stopped-' + CSS.escape(item.name) + '-sign-in"])') : null;
     if (b) { b.focus(); b.scrollIntoView?.({block:'center'}); } else location.hash = '#settings/helper';
   }, 0);
 }
