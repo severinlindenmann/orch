@@ -667,6 +667,19 @@ fn portal_has_no_inline_styles() {
 }
 
 #[test]
+fn portal_turn_on_card_counts_who_it_cuts_off() {
+    // ORCH-3759: with 0 of N valid, the card says how many would be cut off before Turn on, and Turn on asks
+    // once with that count. The behaviour itself: relay/tests/portal-polish.cjs (0 of N valid).
+    let page = include_str!("../web/portal.html");
+    assert!(page.contains("'data-cut-off':unsigned"));
+    assert!(page.contains("unsigned+' of '+rows.length+' not valid'"));
+    assert!(page.contains("would stop reaching others."));
+    assert!(page.contains("It stops"));
+    assert!(page.contains("if(unsigned&&!await confirmDialog("));
+    assert!(!page.contains("Turn this on once every workspace shows"));
+}
+
+#[test]
 fn portal_has_no_technical_details_fold() {
     let page = include_str!("../web/portal.html");
     assert!(!page.to_lowercase().contains("technical details"));
