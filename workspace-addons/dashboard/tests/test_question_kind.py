@@ -10,8 +10,9 @@ KIT = Path(__file__).resolve().parents[3] / "workspace" / "src" / "orch_ui" / "s
 
 def test_ticket_page_passes_the_kind_with_one_tap():
     app = (WEB / "app.js").read_text()
-    call = re.search(r"mountQuestion\(host, \{[^\n]*\}\);", app)
-    assert call and "oneTap:true, kind:q.kind" in call.group(0)
+    call = re.search(r"mountQuestion\(host, \{[^\n]*\},\n[^\n]*\}\);", app)
+    # ORCH-3902: Home's compact row never answers at once (5 s Undo); the ticket page keeps one tap for plain questions
+    assert call and "oneTap:!compact, kind:q.kind" in call.group(0)
 
 
 def test_needs_row_dialog_never_asks_for_one_tap():

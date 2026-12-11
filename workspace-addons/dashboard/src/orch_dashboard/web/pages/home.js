@@ -490,11 +490,13 @@ const NEEDS_SHOWN = 3;
 function reviewCardOf(id) { return array(state?.review?.cards).find(c => c && c.id === id) || null; }
 const needAddress = id => '#review?card=' + encodeURIComponent(id);
 // the row of a Needs you item: its round icon, its words and where it comes from, and its buttons at the end
+const fullName = t => [typeof t.key === 'string' && !/^t_/.test(t.key) ? t.key : '', clean(t.title)].filter(Boolean).join(' ');
 function needItemRow(id, tone, icon, title, t, side) {
   return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-need-row':id, 'data-counts':'1'},
     h('span', {className:'short-ic', 'data-tone':tone, 'aria-hidden':'true'}, iconEl(icon)),
-    h('span', {className:'grow'}, h('span', {className:'short-title'}, title),
-      h('span', {className:'short-fact'}, window.DashHelpers.keyTag(t, h), clean(t.title))),
+    // a long question or ticket name is cut (two lines, one line) and says itself whole on hover
+    h('span', {className:'grow'}, h('span', {className:'short-title', title}, title),
+      h('span', {className:'short-fact', title:fullName(t)}, window.DashHelpers.keyTag(t, h), clean(t.title))),
     h('span', {className:'short-side'}, side));
 }
 // A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with one or
@@ -562,8 +564,8 @@ function workingCard(rows) {
       live && !snapshot ? h('a', {className:'btn ghost sm', href:'#addon/' + encodeURIComponent(live.name), 'data-key':'working-all'}, 'All in Live →') : null),
     rows.map(r => h('div', {className:'short-row short-wrap', 'data-key':'working-' + r.ticket.id},
       h('span', {className:'short-ic', 'data-tone':'info', 'aria-hidden':'true'}, iconEl('play')),
-      h('span', {className:'grow'}, h('a', {className:'short-title', href:href(r.ticket.id)}, clean(r.ticket.title)),
-        h('span', {className:'short-fact', 'data-key':'working-step-' + r.ticket.id}, window.DashHelpers.keyTag(r.ticket, h), workingLine(r))),
+      h('span', {className:'grow'}, h('a', {className:'short-title', href:href(r.ticket.id), title:fullName(r.ticket)}, clean(r.ticket.title)),
+        h('span', {className:'short-fact', 'data-key':'working-step-' + r.ticket.id, title:workingLine(r)}, window.DashHelpers.keyTag(r.ticket, h), workingLine(r))),
       h('span', {className:'short-side'}, watch(r.ticket)))));
 }
 // One row instead of the Finished card: how many tickets were done today and the last one, to the done list.
@@ -576,7 +578,7 @@ function doneTodayRow(all) {
   return h('a', {className:'card home-card short-row home-done', href:n ? '#tickets?view=done-today' : '#tickets?view=done-week', 'data-key':'done-today'},
     h('span', {className:'short-ic', 'data-tone':'ok', 'aria-hidden':'true'}, iconEl('check')),
     h('span', {className:'grow'}, h('span', {className:'short-title'}, words),
-      h('span', {className:'short-fact', 'data-key':'done-last'}, 'Last: ' + clean(last.title) + ', ' + time(finishedAt(last)))),
+      h('span', {className:'short-fact', 'data-key':'done-last', title:fullName(last)}, 'Last: ' + clean(last.title) + ', ' + time(finishedAt(last)))),
     h('span', {className:'short-side'}, iconEl('chevron-right')));
 }
 function greeting() {

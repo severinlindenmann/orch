@@ -72,9 +72,7 @@ a.home-number:focus-visible{outline:none;box-shadow:var(--focus-ring);border-rad
 @media(max-width:720px){.home-finished h3{line-height:var(--touch)}.home-finished h3 a{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}}
 @media(max-width:720px){.home-number{min-height:44px}}
 /* Home A (ORCH-3902): Needs you, Working now and the done-today row are master short rows (UI.shortRow look, kit
-   widgets.css .short-row / .short-ic); the cards sit one under the other with the page's gap. */
-.home-card>.short-row:first-child{border-top:0}
-.home-card .short-title{display:block}
+   widgets.css); the cards sit one under the other with the page's gap. */
 .home-card [data-key="needs-all"]{justify-content:flex-end}
 a.home-done{color:var(--text);text-decoration:none}
 a.home-done:hover{background:var(--surface-2)}
