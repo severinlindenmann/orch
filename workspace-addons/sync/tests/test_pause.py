@@ -88,14 +88,20 @@ def test_remote_moves_recompute_before_resolution(machines):
 def test_deletion_pause_preserves_survivor(machines, path, keep):
     a, b, bare = both(machines)
     save(a, ART, b"keep this")
+    extra = [f"tickets/t_abc123/artifacts/x{n}.txt" for n in range(5)] if path == ART else []
+    for name in extra:  # ORCH-3836: one file of a few is no "many"; six are
+        save(a, name, b"more")
     success(a)
     success(b)
-    repo.git(a, "rm", "--", path)
+    repo.git(a, "rm", "--", path, *extra)
     hostile(a, bare, ["commit", "-m", "remove"])
     before = repo.safe(b, path).read_bytes()
     assert path in run(b)["paused"]["files"]
     result = pause.resolve(b, path, keep, now=NOW)
-    assert not result.get("last_error"), result
+    if extra:  # the other removed files still wait for their choice
+        assert path not in result["paused"]["files"], result
+    else:
+        assert not result.get("last_error"), result
     assert repo.safe(b, path).read_bytes() == before
 
 
@@ -1031,3 +1037,29 @@ def test_a_pause_with_no_file_to_choose_clears_when_the_remote_changes(machines,
     state = run(b)
     assert not state.get("paused") and not state.get("last_error"), state
     assert load(b)["title"] == "After the clean-up"
+
+
+def test_delete_them_takes_the_other_computers_removal(machines):
+    # ORCH-3836: many files removed on the other computer paused here and both choices kept them; Delete them
+    # applies the removal here, and the removal reaches the remote too.
+    a, b, bare = both(machines)
+    folder = "tickets/t_abc123/artifacts"
+    files = [f"{folder}/f{i}.txt" for i in range(8)]
+    for path in files:
+        save(a, path, b"shared")
+    success(a)
+    success(b)
+    for path in files[:6]:
+        (a / ".orch" / path).unlink()
+    assert run(a)["paused"]
+    assert not pause.delete_them(a, files[0], now=NOW).get("paused")
+    assert not any(p in step.entries(a, remote_sha(bare).decode()) for p in files[:6])
+    state = run(b)
+    assert state["paused"] and state["paused"]["reason"].startswith(pause.MANY), state
+    assert all(repo.safe(b, p).exists() for p in files[:6])
+    result = pause.delete_them(b, files[0], now=NOW)
+    assert not result.get("paused") and not result.get("last_error"), result
+    assert not any(repo.safe(b, p).exists() for p in files[:6])
+    assert all(repo.safe(b, p).exists() for p in files[6:])
+    success(a)
+    success(b)

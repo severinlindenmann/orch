@@ -204,7 +204,9 @@ def validate_tree(root, tree):
         raise repo.Refused("Too much to sync")
 
 
-def deletions(old, new, root=None):
+def deletions(old, new, root=None, *, allowed=frozenset()):
+    """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
+    they count for nothing here."""
     gone = [p for p in old.keys() - new.keys() if paths.ARTIFACT.fullmatch(p)]
     if root is not None:
         # Fable A7 (incoming only): an artifact cut to less than half its size counts as removed too.
@@ -214,14 +216,9 @@ def deletions(old, new, root=None):
             for p in old.keys() & new.keys()
             if paths.ARTIFACT.fullmatch(p) and old[p] != new[p] and size(new[p]) * 2 < size(old[p])
         ]
-    count = sum(bool(paths.ARTIFACT.fullmatch(p)) for p in old)
-    folders = {p.split("/")[1] for p in gone}
-    concentrated = any(
-        (n := sum(bool(paths.ARTIFACT.fullmatch(p)) and p.split("/")[1] == tid for p in old)) > 5
-        and sum(p.split("/")[1] == tid for p in gone) > n * 0.2
-        for tid in folders
-    )
-    if len(gone) > 5 or len(gone) > count * 0.2 or concentrated:
+    if allowed:  # ORCH-3836: a person's Delete them covers exactly the copy it names
+        gone = [p for p in gone if f"{p}:{old[p][1]}" not in allowed]
+    if incoming.many_removed(gone, old):
         raise pause.Pause(f"Many files were removed ({len(gone)}). Apply?", gone)
 
 
@@ -340,7 +337,11 @@ def stage(root, head, index, state, now):
     }
     if any(p not in old for p in renamed):
         write(root, "run/sync/renamed.json", encoded({p: n for p, n in renamed.items() if p in old}))
-    deletions({p: e for p, e in old.items() if p not in excluded and p not in moved}, rows)
+    deletions(
+        {p: e for p, e in old.items() if p not in excluded and p not in moved},
+        rows,
+        allowed=pause.deletable(root, prune=old),
+    )
     validate_tree(root, tree)  # every byte, including unchanged staged blobs
     held = {Path(p).stem for p in entries(root, tree) if paths.TICKET.fullmatch(p)}
     renumber(root, index, now, held=held, live=True)
@@ -581,7 +582,7 @@ def merged_tree(root, head, remote, index, now, first=False):
     renumber(root, index, now, merges, held={Path(p).stem for p in ours if paths.TICKET.fullmatch(p)})
     tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
     validate_tree(root, tree)
-    deletions(ours, entries(root, tree), root)
+    deletions(ours, entries(root, tree), root, allowed=pause.deletable(root))
     return tree, merges
 
 
@@ -623,7 +624,7 @@ def taken_tree(root, head, remote, index, now):
     renumber(root, index, now, merges, held={Path(p).stem for p in local_rows if paths.TICKET.fullmatch(p)})
     tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
     validate_tree(root, tree)
-    deletions(local_rows, entries(root, tree), root)
+    deletions(local_rows, entries(root, tree), root, allowed=pause.deletable(root))
     return tree, merges
 
 
@@ -840,7 +841,12 @@ def _run(root, reason, now, remote_allowed):
                             with tempfile.TemporaryDirectory(dir=repo.local_dir(root)) as folder:
                                 checked_ref = pause.checked_tree(root, remote, Path(folder) / "index")
                         result = incoming.check(
-                            root, checked_ref, base=base, local=head, gone=_renamed_away(root)
+                            root,
+                            checked_ref,
+                            base=base,
+                            local=head,
+                            gone=_renamed_away(root),
+                            deletable=pause.deletable(root),
                         )
                         problems = [
                             p
@@ -959,6 +965,8 @@ def _run(root, reason, now, remote_allowed):
                 if attempt:  # rejected twice: someone keeps pushing first; next tick
                     raise repo.Refused("offline")
         state["last_ok"] = now
+        if cli.read(root, "delete-files"):  # a whole pass went through: a person's Delete them is used up
+            write(root, "run/sync/delete-files.json", encoded({}))
     except (ValueError, OSError, CoreRefused) as e:
         state["last_error"] = str(e)
         if isinstance(e, pause.Pause):

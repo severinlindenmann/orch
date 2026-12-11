@@ -299,8 +299,9 @@ def rows(root):
                 if secret
                 else f"Sync paused: “{name}” changed here and on another computer."
             )
-            if "Many files" in reason:
-                text = reason + " Keep files to preserve every copy."
+            many = reason.startswith(pause.MANY) and paths.ARTIFACT.fullmatch(path)
+            if many:
+                text = reason + " Delete them removes them on every computer; Keep mine keeps them."
             if reason == pause.JUMP and path == "ticket-counter.json":
                 # LOW-5: either choice lets the far-numbered tickets you reviewed arrive; only the counter differs.
                 text = (
@@ -356,15 +357,35 @@ def rows(root):
                         },
                     ),
                 ]
+                if many:
+                    n = sum(bool(paths.ARTIFACT.fullmatch(p)) for p in paused["files"])
+                    acts.insert(
+                        0,
+                        action(
+                            "Delete them",
+                            "delete-them",
+                            path,
+                            review={
+                                "title": f"Delete {'these ' + str(n) + ' files' if n > 1 else 'this file'}?",
+                                "body": "They are removed on every computer that syncs."
+                                if n > 1
+                                else "It is removed on every computer that syncs.",
+                                "done": "Deleted.",
+                            },
+                        ),
+                    )
             out.append(
                 row(
                     "secret" if secret else "paused",
                     key,
                     text,
                     paused["since"],
-                    f"orch sync resolve {shlex.quote(path)} --keep mine|theirs",
+                    f"orch sync resolve {shlex.quote(path)} "
+                    + ("--delete|--keep mine|theirs" if many else "--keep mine|theirs"),
                     # a secret with no file to leave out has no choice to offer: a notice, not a question
-                    None if secret and not any(acts) else ["Keep mine", "Keep theirs"],
+                    None
+                    if secret and not any(acts)
+                    else (["Delete them"] if many else []) + ["Keep mine", "Keep theirs"],
                     title=Path(path).name,
                     actions=[a for a in acts if a],
                 )
