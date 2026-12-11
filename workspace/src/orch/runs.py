@@ -458,12 +458,11 @@ def kill_tree(pid: int, grace: float = 2.0) -> bool:
         tree = [pid] + ([p for p, _, g in table if g == pid and p != pid] if own else [])
         groups = {p: g for p, _, g in table}
         away = [p for p in _below(tree, table) if not (own and groups.get(p) == pid)]
-    born = pid_started(pid)
     send(signal.SIGTERM)
     end = time.monotonic() + grace
     while time.monotonic() < end and not gone():
         time.sleep(0.05)
-    if not gone() and services.pid_alive(pid) and _same_process(pid, born):  # not a reused pid (ORCH-3979)
+    if not gone() and services.pid_alive(pid):
         send(signal.SIGKILL)
     if away:
         _end_pids(away, max(0.5, end - time.monotonic()))

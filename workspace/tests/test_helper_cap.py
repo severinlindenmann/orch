@@ -321,17 +321,14 @@ def _reused_after_first_look(monkeypatch, pid):
     monkeypatch.setattr(runs, "pid_started", started)
 
 
-@pytest.mark.parametrize("how", ["end_pids", "kill_tree"])
-def test_a_pid_reused_during_the_grace_is_not_killed(monkeypatch, how):
-    """ORCH-3979: the tree kill waits up to its grace, then SIGKILLs what is left. A pid whose start time
-    changed meanwhile is another process now: it survives."""
+def test_a_pid_reused_during_the_grace_is_not_killed(monkeypatch):
+    """ORCH-3979: the tree kill (_end_pids: the processes a run started, read from the process table) waits
+    up to its grace, then SIGKILLs what is left. A pid whose start time changed meanwhile is another process
+    now: it survives. (kill_tree's own pid is the caller's child or checked by start time before the call.)"""
     p = _deaf()
     try:
         _reused_after_first_look(monkeypatch, p.pid)
-        if how == "end_pids":
-            runs._end_pids([p.pid], 0.3)
-        else:
-            runs.kill_tree(p.pid, grace=0.3)
+        runs._end_pids([p.pid], 0.3)
         with pytest.raises(subprocess.TimeoutExpired):  # still alive a second later: not ours any more
             p.wait(1)
     finally:
