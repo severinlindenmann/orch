@@ -5,12 +5,14 @@ rewritten. Fields this version does not know are kept when a record is rewritten
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
@@ -286,17 +288,65 @@ def read_state(root: Path, sid: str) -> dict:
     return d if isinstance(d, dict) else {}
 
 
-def update_state(root: Path, sid: str, **fields) -> None:
-    """Change some fields of the state file and keep the others (new file + rename)."""
+LOCK_WAIT = 30.0  # a writer holds a state lock for one read and one write: milliseconds
+
+
+@contextlib.contextmanager
+def state_lock(root: Path, sid: str, wait: float = LOCK_WAIT):
+    """Hold the state file of one service for one read-change-write, so two writers (a person's start, stop or
+    restart and the regular check) never lose each other's change (ORCH-3846). The same lock folder as check.lock:
+    one left by a process that is gone is moved aside by one atomic rename, a live holder is waited for."""
+    from .service import _drop_lock, take_lock  # service imports this module
+
     check_id(sid)
-    d = read_state(root, sid)
-    d.update(fields)
-    write_json(state_path(root, sid), d)
+    lock = state_path(root, sid).with_name(f".{sid}.lock")
+    end = time.monotonic() + wait
+    while True:
+        try:
+            if take_lock(lock):
+                break
+        except PermissionError:  # Windows: a lock folder being removed right now cannot be made yet
+            pass
+        if time.monotonic() >= end:
+            raise Refused(f"The state of {sid} is busy right now. Try again in a moment.")
+        time.sleep(0.05)  # each look at a held lock asks whether its owner still runs
+    try:
+        yield
+    finally:
+        _drop_lock(lock)
 
 
-def mark(root: Path, sid: str, running: bool) -> None:
-    """Remember when the service last changed state (the `since` of a stopped service) and what the person wants."""
-    update_state(root, sid, running=running, since=now())
+def change_state(root: Path, sid: str, change) -> dict:
+    """Run change(state) on the state file under its lock and write the result; returns what was written."""
+    with state_lock(root, sid):
+        d = read_state(root, sid)
+        change(d)
+        write_json(state_path(root, sid), d)
+        return d
+
+
+def update_state(root: Path, sid: str, **fields) -> None:
+    """Change some fields of the state file and keep the others (new file + rename, under the state lock)."""
+    change_state(root, sid, lambda d: d.update(fields))
+
+
+def bump(d: dict) -> int:
+    """Count one start, stop or restart through orch in the state `d` (`gen`): a check pass that began before it
+    keeps the numbers that change wrote instead of its own old copy (ORCH-3846)."""
+    g = d.get("gen")
+    d["gen"] = (g if isinstance(g, int) and not isinstance(g, bool) else 0) + 1
+    return d["gen"]
+
+
+def mark(root: Path, sid: str, running: bool) -> int:
+    """Remember when the service last changed state (the `since` of a stopped service) and what the person wants.
+    Returns the new `gen`."""
+
+    def change(d: dict) -> None:
+        d.update(running=running, since=now())
+        bump(d)
+
+    return change_state(root, sid, change)["gen"]
 
 
 def last_change(root: Path, sid: str) -> str | None:
