@@ -321,6 +321,45 @@ def _mark_seen(root: Path, mid: str) -> bool:
     return True
 
 
+# ORCH-3722 (owner, 10 Dec: prune after 30 days): a handled message leaves inbox-seen.json and .orch/inbox
+# 30 days after it was handled. A signed message older than 30 days is refused anyway (msgsig "too_old"),
+# and the time it was handled is never before it was made, so a pruned one can never come in again; the
+# extra 10 minutes cover a sender clock ahead of ours (msgtrust.SEEN_KEEP_MS).
+INBOX_KEEP = 30 * 24 * 3600 + 600  # seconds
+
+
+def prune_inbox(root: Path) -> int:
+    """Drop handled messages older than INBOX_KEEP from inbox-seen.json and .orch/inbox, together. Their file
+    goes first: an id whose file cannot be removed (a program holds it) stays seen, so it never looks new.
+    An entry without a time orch can read stays. Returns how many entries left. Takes the relay lock."""
+    from datetime import UTC, datetime, timedelta
+
+    cutoff = (datetime.now(UTC) - timedelta(seconds=INBOX_KEEP)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+    d = root / ".orch" / "inbox"
+    with locked(root):
+        s = seen(root)
+        old = [k for k, v in s.items() if isinstance(v, str) and stamp.fullmatch(v) and v < cutoff]
+        if not old:
+            return 0
+        drop = set(old)
+        keep_ids = {k.rsplit("/", 1)[-1] for k in s if k not in drop}  # a newer entry still names it
+        gone = []
+        for k in old:
+            mid = k.rsplit("/", 1)[-1]
+            if mid not in keep_ids and re.fullmatch(r"m_[a-z0-9]{16}", mid):
+                try:
+                    (d / f"{mid}.json").unlink(missing_ok=True)
+                except OSError:
+                    continue  # still there: it stays seen
+            gone.append(k)
+        if gone:
+            for k in gone:
+                s.pop(k, None)
+            net.write_json(_seen_path(root), s)
+    return len(gone)
+
+
 def _break_stale(lock: Path) -> bool:
     """A lock left behind (its holder is gone, or it is older than LOCK_STALE) is taken over the way the
     core's ticket lock is (tickets._break_stale, ORCH-2369): under a marker, judged again there, removed in
@@ -3064,7 +3103,8 @@ def _handled_here(root: Path, m: dict) -> bool:
 
 
 def _kept_here(root: Path, m: dict) -> bool:
-    """The message is saved in .orch/inbox or was handled already (inbox files are never pruned)."""
+    """The message is saved in .orch/inbox or was handled already (handled ones leave after 30 days:
+    prune_inbox; msgtrust refuses a message that old)."""
     return _saved_here(root, m) or _handled_here(root, m)
 
 
@@ -4566,6 +4606,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         sync_peer_results(root)
     with diag.span("relay.inbox.groups", root=root, min_ms=diag.SLOW_MS):
         sync_groups(root)
+    with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+        prune_inbox(root)  # handled messages older than 30 days leave (ORCH-3722)
     with diag.span("relay.inbox.pull", root=root, min_ms=diag.SLOW_MS):
         _, arrival = _pull(root, wait)
     d = root / ".orch" / "inbox"
