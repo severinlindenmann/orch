@@ -68,13 +68,15 @@ class GitHub:
         v = self._json("pr", "view", url, "--json", VIEW)
         if not isinstance(v, dict) or not isinstance(v.get("headRefOid"), str):
             return None
-        self._old_names(url, v.get("files"))
+        self._old_names(url, v.get("files"), v["headRefOid"])
         return v
 
-    def _old_names(self, url: str, files) -> None:
+    def _old_names(self, url: str, files, head: str) -> None:
         """Give each renamed file its old path (previousPath), which gh's file list leaves out: moving a
         workflow or queue file away changes what was there (ORCH-3815). Read only when a file was renamed; a file
-        GitHub did not answer for keeps no previousPath, and the queue then counts it as unknown."""
+        GitHub did not answer for keeps no previousPath, and the queue then counts it as unknown. The old paths
+        count only when the head is still the one the file list came from (a push in between could rename other
+        files)."""
         moved = [f for f in files or () if isinstance(f, dict) and f.get("changeType") in MOVED]
         if not moved or len(files) >= 100:  # 100 listed: the queue treats it as unknown anyway
             return
@@ -96,6 +98,9 @@ class GitHub:
                 continue
             if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair):
                 old[pair[0]] = pair[1]
+        now = self._json("pr", "view", url, "--json", "headRefOid")
+        if not isinstance(now, dict) or now.get("headRefOid") != head:
+            return
         for f in moved:
             if str(f.get("path") or "") in old:
                 f["previousPath"] = old[str(f.get("path") or "")]

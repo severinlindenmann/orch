@@ -180,6 +180,25 @@ def test_github_reads_the_old_path_of_a_renamed_file_only_when_one_was_renamed(m
     assert len(ran) == 1  # no rename: no second read
 
 
+def test_old_paths_read_after_a_push_do_not_count(monkeypatch):
+    """A push between the file list and the old-path read: the old paths belong to another head (fails closed)."""
+    gh = GitHub.__new__(GitHub)
+    view = '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "old/ci.yml", "changeType": "RENAMED"}]}'
+    heads = iter([view, '{"headRefOid": "' + "b" * 40 + '"}'])
+
+    class Got:
+        returncode = 0
+
+        def __init__(self, out):
+            self.stdout = out
+
+    monkeypatch.setattr(
+        gh, "_run", lambda *a, **k: Got(next(heads) if a[0] == "pr" else '["old/ci.yml","docs/x.yml"]\n')
+    )
+    v = gh.pr("https://github.com/acme/app/pull/5")
+    assert "previousPath" not in v["files"][0] and runner.owner_change(v)
+
+
 def test_a_rename_github_does_not_explain_stays_unknown(monkeypatch):
     gh = GitHub.__new__(GitHub)
     view = '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "old/ci.yml", "changeType": "RENAMED"}]}'
