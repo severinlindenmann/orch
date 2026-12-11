@@ -512,3 +512,37 @@ async fn busiest_connections_of_the_week() {
     assert_eq!(items.len(), 2, "{v}");
     assert!(items.iter().all(|x| x["from"] != "ph_x"), "{v}");
 }
+
+/// ORCH-3747: Online, Offline and Not set up hold every phone once, so the Overview's numbers each have a tab with the
+/// same count. A phone seen yesterday is Offline but not Seen long ago (the seed's 50 that fit no tab before).
+#[tokio::test]
+async fn every_phone_is_in_exactly_one_of_online_offline_or_not_set_up() {
+    let Seeded { t, .. } = seed().await;
+    let third = PHONES / 3;
+    // ten phones that were "seen long ago" were seen yesterday instead
+    {
+        let db = t.app.db.lock().unwrap();
+        db.execute(
+            "UPDATE phones SET last_seen=strftime('%s','now')-86400 WHERE id IN (SELECT id FROM phones WHERE token_hash IS NOT NULL AND last_seen < strftime('%s','now')-7*86400 ORDER BY id LIMIT 10)",
+            [],
+        )
+        .unwrap();
+    }
+    let v = get(&t, "/admin/api/phones?limit=15").await;
+    let c = &v["counts"];
+    let n = |k: &str| c[k].as_u64().unwrap() as usize;
+    assert_eq!(n("online") + n("offline") + n("waiting"), n("all"), "{c}");
+    assert_eq!(n("offline"), third, "{c}");
+    assert_eq!(n("away"), third - 10, "seen yesterday is not long ago: {c}");
+    // the filter lists exactly as many as its count says, and each one is set up and not online
+    let f = get(&t, "/admin/api/phones?limit=500&state=offline").await;
+    let items = f["items"].as_array().unwrap();
+    assert_eq!(f["total"], third);
+    assert_eq!(items.len(), third);
+    assert!(items.iter().all(|p| p["paired"] == true && p["online"] == false), "{f}");
+    // the plain list the Overview counts from agrees with the relay's counts
+    let all = get(&t, "/admin/api/phones").await;
+    let list = all["items"].as_array().unwrap();
+    assert_eq!(list.iter().filter(|p| p["online"] == true).count(), n("online"));
+    assert_eq!(list.iter().filter(|p| p["paired"] == false).count(), n("waiting"));
+}
