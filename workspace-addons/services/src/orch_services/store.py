@@ -268,6 +268,9 @@ def save(root: Path, rec: dict) -> None:
 def create(root: Path, rec: dict) -> None:
     """Save a NEW record: refused when the id is already taken, also by a second add of the same id at the same
     moment (the whole file is linked into place in one step, so two adds can never both win or overwrite)."""
+    import json  # here, not at the top: the shared state-file helper (ORCH-3851) takes the module's own imports
+    import secrets
+
     path = records_dir(root) / f"{rec['id']}.json"
     taken = Refused(f"There is already a service {rec['id']}. Pick another id, or remove it first.")
     if path.exists() or path.is_symlink():
