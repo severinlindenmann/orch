@@ -16,7 +16,7 @@ const SIZES = [[1440, 900], [1024, 768], [390, 844]];
 module.exports = {
   name: 'Live bar and phone tabs: nothing hidden, the shown section marked, New ticket and Chat suggestions reachable',
   covers: ['page:chat'],
-  async run({ page, open, must, orch }) {
+  async run({ page, open, must, orch, shot }) {
     for (let i = 0; i < 25; i++) orch('ticket', 'new', 'Weekly task number ' + i, '--json');
     const dress = st => {
       const into = st && (st.delta ? st.set : st);
@@ -73,13 +73,17 @@ module.exports = {
     // ORCH-3904: the phone keeps a slim top bar: Home icon, Search, New ticket (no page name, no Chat: they wait for More).
     // Search opens the one palette; New ticket opens the New ticket page; Home has no second New ticket.
     await open('#home');
-    const bar = await page.evaluate(() => { const b = document.querySelector('.topbar'), r = b.getBoundingClientRect();
+    // the Test version mark (a development build) waits for the open menu too: shown as a development build would, it
+    // must still be hidden here (the review of 11 Dec saw it with the menu closed)
+    const bar = await page.evaluate(() => { const mark = document.getElementById('topbar-build'); if (mark) mark.hidden = false;
+      const b = document.querySelector('.topbar'), r = b.getBoundingClientRect();
       const shown = [...b.querySelectorAll('a, button')].filter(e => e.offsetParent).map(e => ({ id: e.id, w: Math.round(e.getBoundingClientRect().width), h: Math.round(e.getBoundingClientRect().height) }));
       return { h: Math.round(r.height), shown, crumb: !!document.getElementById('crumb').offsetParent, sideways: document.documentElement.scrollWidth - innerWidth }; });
-    must(bar.shown.map(x => x.id).filter(x => x !== 'topbar-build').join(',') === 'topbar-ws,topbar-search,new-ticket', 'the phone top bar shows ' + JSON.stringify(bar));
+    must(bar.shown.map(x => x.id).join(',') === 'topbar-ws,topbar-search,new-ticket', 'the phone top bar shows ' + JSON.stringify(bar));
     must(!bar.crumb && bar.h <= 60 && bar.sideways <= 0, 'the phone top bar is not one slim row ' + JSON.stringify(bar));
-    must(bar.shown.filter(x => x.id !== 'topbar-build').every(x => x.h >= 44 && x.w >= 44), 'a phone top bar button is under 44 px ' + JSON.stringify(bar));
+    must(bar.shown.every(x => x.h >= 44 && x.w >= 44), 'a phone top bar button is under 44 px ' + JSON.stringify(bar));
     must(await page.locator('main [data-action="new"]:visible').count() === 0, 'Home on a phone has a second New ticket');
+    await shot('phone-topbar');
     await page.locator('#topbar-search').click();
     await page.locator('dialog.palette[open]').waitFor({ timeout: 10000 });
     must((await page.locator('dialog.palette[open]').innerText()).includes('Go to'), 'the phone Search icon does not open the palette');
