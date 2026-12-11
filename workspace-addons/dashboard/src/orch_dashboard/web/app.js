@@ -701,8 +701,10 @@ function render(arrived = new Set()) {
   const needsWords = window.DashHelpers.needsYou(needCount), contactsAddon = addons().find(a => a.dashboard?.panel === 'phone' && a.dashboard);
   // The needs-you number sits on Review (the page that lists exactly those questions and results), not on Home (ORCH-63)
   document.getElementById('side-menu')?.removeAttribute('aria-busy');
-  const searchRow = document.getElementById('side-search');
-  if (searchRow && searchRow.hidden !== !!snapshot) searchRow.hidden = !!snapshot;
+  for (const id of ['side-search', 'topbar-search']) {
+    const row = document.getElementById(id);
+    if (row && row.hidden !== !!snapshot) row.hidden = !!snapshot;
+  }
   reconcile(nav, fragment(navLink('#home', 'Home', 'home'), navLink('#tickets', 'Tickets', 'tickets'),
     snapshot ? null : navLink('#review', 'Review', 'review', needCount ? h('span', {className:'count', title:needsWords, 'aria-label':needsWords}, String(needCount)) : null),
     liveNav(navLink),
@@ -1146,11 +1148,12 @@ window.addEventListener('orch:live-sessions', () => {
   const link = tail.closest('a');
   if (link) link.setAttribute('aria-label', (link.querySelector('.nav-label')?.textContent || 'Live') + (text ? ', ' + text : ''));
 });
-// Search (ORCH-3699 A): the row on top of the menu opens the palette (pages/search.js); its keys say Cmd on a Mac.
+// Search (ORCH-3699 A): the row on top of the menu and, on a phone, the top bar's Search icon (ORCH-3904) open the
+// palette (pages/search.js); its keys say Cmd on a Mac.
 {
-  const row = document.getElementById('side-search'), keys = document.getElementById('side-search-keys');
+  const keys = document.getElementById('side-search-keys');
   if (keys && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) keys.textContent = '⌘ K';
-  row?.addEventListener('click', () => window.DashSearch?.open());
+  for (const id of ['side-search', 'topbar-search']) document.getElementById(id)?.addEventListener('click', () => window.DashSearch?.open());
 }
 // Keyboard shortcuts (persona test F6): "/" goes to the ticket search, "n" opens New ticket. Never while typing or with a window open.
 function shortcutFor(e, typing, windowOpen) {
@@ -1188,6 +1191,7 @@ function setMenu(open) {
   const more = document.querySelector('#tabbar [data-tab="more"]');
   if (more) more.setAttribute('aria-expanded', String(open));
   if (open && more) window.scrollTo(0, 0);
+  fitTopbar();  // the page name and Chat show only beside the open phone menu (ORCH-3904): measure the bar again
 }
 toggle.addEventListener('click', () => setMenu(toggle.getAttribute('aria-expanded') !== 'true'));
 // The open phone menu covers the page: going anywhere (a bottom-bar tab, a link, the back button) closes it.
