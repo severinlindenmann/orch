@@ -77,7 +77,8 @@ def _save(root: Path, names: dict[str, int]) -> None:
 
 def _again(func, path, _exc) -> None:  # a read-only file (Windows, OneDrive): make it writable, try once more
     with contextlib.suppress(OSError):
-        os.chmod(path, stat.S_IWRITE)
+        mode = os.lstat(path).st_mode
+        os.chmod(path, mode | (stat.S_IRWXU if stat.S_ISDIR(mode) else stat.S_IWRITE))  # add the bits, keep the rest
         func(path)
 
 
@@ -135,14 +136,15 @@ def remove(root: Path, name: str) -> bool:
         else:
             names[name] = offered(root).get(name, 0)
             _save(root, names)  # the list first: a refresh that runs now already skips it
-        if not _delete(folder):
-            raise Refused(
-                f"{name} is removed, but some of its files could not be deleted (a program may be using them, "
-                f"or they are read-only). Close the program that uses them, then remove {name} again."
-            )
-    with contextlib.suppress(Refused, OSError):
+        gone = _delete(folder)
+    with contextlib.suppress(Refused, OSError):  # the helpers stop seeing it even when some files stay
         skills.unlink_skill(root, name)
     skills.apply_agent_files(root)
+    if not gone:
+        raise Refused(
+            f"{name} is removed, but some of its files could not be deleted (a program may be using them, "
+            f"or they are read-only). Close the program that uses them, then remove {name} again."
+        )
     return True
 
 

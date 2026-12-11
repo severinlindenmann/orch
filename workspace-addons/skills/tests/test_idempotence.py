@@ -119,6 +119,7 @@ def test_a_remove_that_cannot_delete_every_file_says_why_and_the_next_remove_fin
         err = capsys.readouterr().err
         assert "Traceback" not in err and "Close the program that uses them, then remove github again" in err
         assert (ws / ".agents/skills/github/.orch-shared").is_file()  # the mark stays, so a retry still knows it
+        assert not os.path.lexists(ws / ".claude/skills/github")  # helpers no longer see it
         assert json.loads((ws / ".orch/skills-removed.json").read_text())["skills"] == {"github": 2}
         github = [i for i in model.build(ws)["skills"] if i["name"] == "github"]
         assert len(github) == 1 and github[0]["actions"] == ["remove", "restore"]  # shown once, Remove finishes it

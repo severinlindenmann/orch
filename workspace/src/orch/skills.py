@@ -485,12 +485,17 @@ def hidden_skills(root: Path) -> dict[str, str]:
     return out
 
 
-def _shared_skills(root: Path) -> list[Path]:
+def _shared_skills(root: Path, removed_too: bool = False) -> list[Path]:
+    """The relay's skill folders. One the person removed is left out (its delete may have stopped halfway on a
+    locked file) unless removed_too: then gitignore still covers what is left of it."""
     base = root / ".agents" / "skills"
     if not base.is_dir() or harness.is_link(base):
         return []
+    gone = set() if removed_too else set(removed_shared(root))
     out = []
     for p in sorted(base.iterdir()):
+        if p.name in gone:
+            continue
         if not harness.is_link(p) and p.is_dir() and (p / ".orch-shared").exists():
             if harness.safe_skill_name(p.name):
                 out.append(p)
@@ -523,7 +528,7 @@ def _exclude_lines(root: Path) -> list[str]:
     own = [harness.glob_escape(p.name) for p in own_skills(root)]
     for w in _skill_places(root)[1:]:
         lines += [f"{w}/{s}" for s in [*names, *own]]
-    for sh in _shared_skills(root):
+    for sh in _shared_skills(root, removed_too=True):
         en = harness.glob_escape(sh.name)
         lines += [f".agents/skills/{en}/", *[f"{w}/{en}" for w in _skill_places(root)[1:]]]
     lines.append(f"{harness.COPY_HARNESS}/")  # a copy's own AGENTS.orch.md (apply_copy_files)
