@@ -149,6 +149,7 @@ test('ticket search finds a ticket by its number', () => {
 function pageContext(snapshot = false) {
   class Element {
     constructor(tag, attrs = {}, ...children) { this.tag = tag; this.attrs = attrs; this.dataset = {}; this.children = children.flat(Infinity).filter(x => x != null); this.disabled = false; this.classList = {add(){}}; }
+    addEventListener(type, fn) { if (type === 'click') this.click = fn; }
     querySelectorAll(tag) { return this.children.flatMap(c => c instanceof Element ? [...(c.tag === tag ? [c] : []), ...c.querySelectorAll(tag)] : []); }
     replaceChildren(...children) { this.children = children; }
   }
@@ -180,10 +181,42 @@ test('a server error and a slow answer have their own words; only a failure hold
   assert.equal(connection.children[1].children[0], 'Try again');
   assert.equal(ctx.changeUnavailable(), true);
   assert.match(toasts.at(-1), /orch had a problem/);
+  // ORCH-3772: late is a calm word in the top bar; the banner over the page stays hidden, so nothing moves
+  const slow = {hidden:true, dataset:{}, replaceChildren(...c) { this.children = c; }};
+  ctx.document.getElementById = id => id === 'slow-note' ? slow : id === 'slow-note-phone' ? null : connection;
+  connection.hidden = true;
   ctx.connectionNotice(connection, true, 'slow');
-  assert.equal(connection.children[0].children[0].children[0], 'Still loading');
-  assert.equal(connection.children.length, 1, 'no Try again, and no null child (it would show as the word null)');
+  assert.equal(connection.hidden, true, 'no banner that pushes the page down');
+  assert.equal(slow.hidden, false);
+  assert.equal(slow.children[0].children[1].children[0], 'Workspace is slow');
+  assert.match(slow.children[1].children[0], /taking longer than usual/, 'the longer words for a screen reader');
   assert.equal(ctx.changeUnavailable(), false);
+  const before = slow.children;
+  ctx.connectionNotice(connection, true, 'slow');
+  assert.equal(slow.children, before, 'the same note again is not drawn again');
+  ctx.slowNote('state', null);
+  assert.equal(slow.hidden, true);
+});
+test('an add-on page keeps its own slow word, shown only on its page; the workspace word comes first', () => {
+  const {ctx} = pageContext();
+  const slow = {hidden:true, dataset:{}, replaceChildren(...c) { this.children = c; }};
+  const phone = {hidden:true, dataset:{}, replaceChildren(...c) { this.children = c; }};
+  ctx.document.getElementById = id => id === 'slow-note-phone' ? phone : slow;
+  ctx.location = {hash:'#addon/insights'};
+  let again = 0;
+  ctx.slowNote('page:#addon/insights', {word:'Insights is slow', title:'What you see is from 10:42.', again:() => again++});
+  assert.equal(slow.hidden, false);
+  const btn = slow.children[0];
+  assert.equal(btn.tag, 'button');
+  assert.equal(btn.children[1].children[0], 'Insights is slow');
+  assert.equal(phone.hidden, false, 'the phone shows it too, as a pill in the corner');
+  btn.click(); assert.equal(again, 1, 'a click tries again');
+  ctx.location.hash = '#tickets'; ctx.paintSlowNote();
+  assert.equal(slow.hidden, true, 'another page: no word');
+  ctx.location.hash = '#addon/insights'; ctx.slowNote('state', {word:'Workspace is slow', title:'t'});
+  assert.equal(slow.children[0].children[1].children[0], 'Workspace is slow');
+  ctx.slowNote('state', null);
+  assert.equal(slow.children[0].children[1].children[0], 'Insights is slow');
 });
 test('while offline the Start and Try again buttons are off and come back with the connection', () => {
   const {ctx, connection} = pageContext();
