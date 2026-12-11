@@ -123,6 +123,8 @@ def test_view_item_without_a_ticket_has_no_link(cli, ws):
         _lesson(extra="not a key value line\n"),
         _lesson(text=""),
         _lesson(text="x" * 201),
+        _lesson(text="use a > b"),  # ORCH-3807: add refuses < and >, a hand edit must not slip one in
+        _lesson(text="see <b>"),
     ],
 )
 def test_unreadable_lessons_are_counted_and_untouched(cli, ws, body):
@@ -202,3 +204,43 @@ def test_a_person_name_with_a_space_can_edit(cli, ws):
     assert e["lesson"]["changed_by"] == "human:Severin Lindenmann"
     assert store.valid_actor("human:Severin Lindenmann")
     assert not store.valid_actor("human: x") and not store.valid_actor("human:a\tb")
+
+
+def test_a_hand_edited_lesson_with_angle_brackets_keeps_the_lessons_page(cli, ws, monkeypatch):
+    """ORCH-3807: one lesson with < or > made the dashboard drop the whole view. It is left out and counted."""
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "dashboard" / "src"))
+    from orch_dashboard.views import check_view
+
+    jrun(cli, "add", "A good lesson.")
+    _write(ws, "l_bad000.md", _lesson(text="use a > b"))
+    v = view.build(ws)
+    assert [i["title"] for i in v["blocks"][0]["items"]] == ["A good lesson."]
+    assert "1 lesson file could not be read" in v["notice"]
+    checked = check_view(v)
+    assert checked is not None and checked["blocks"][0]["items"][0]["title"] == "A good lesson."
+
+
+@pytest.mark.parametrize("verb", ["edit", "review", "rm"])
+def test_edit_review_and_remove_wait_for_the_lessons_lock(cli, ws, monkeypatch, verb):
+    """ORCH-3807: only add took the lock, so a review during an edit wrote the old text back."""
+    monkeypatch.setattr(store._locked.__wrapped__, "__defaults__", (0.1,))
+    _, out = jrun(cli, "add", "Held lesson.")
+    lid = out["lesson"]["id"]
+    p = ws / ".orch" / "addons" / "lessons" / f"{lid}.md"
+    before = p.read_text(encoding="utf-8")
+    lock = ws / ".orch" / "addons" / "lessons" / store.LOCK
+    lock.write_text("", encoding="utf-8")  # another writer holds it right now
+    call = {
+        "edit": lambda: store.edit(ws, lid, "Changed lesson.", "human:severin"),
+        "review": lambda: store.review(ws, lid, "human:severin"),
+        "rm": lambda: store.remove(ws, lid),
+    }[verb]
+    with pytest.raises(store.Refused, match="being saved"):
+        call()
+    assert p.read_text(encoding="utf-8") == before and lock.exists()
+    lock.unlink()
+    call()
+    assert not lock.exists()
+    assert (not p.exists()) if verb == "rm" else p.read_text(encoding="utf-8") != before
