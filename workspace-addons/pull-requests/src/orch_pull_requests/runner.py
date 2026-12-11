@@ -1514,9 +1514,11 @@ class Runner:
             if branch in self._live:  # its checks run now (a group with the next one on top of it)
                 continue
             if url and not g.get("closed"):
-                # not shown (v None: no answer, or gone): the delete below closes it and counts its tries,
-                # so the record is never skipped forever (ORCH-3982)
                 v = self.gh.pr(url)
+                if v is None and self.gh.login() is None:  # GitHub does not answer at all: next round, no try
+                    continue
+                # not shown while GitHub answers (gone, or not readable): the delete below closes it and counts
+                # its tries, so the record is never skipped forever (ORCH-3982)
                 if v is not None and v.get("state") == "OPEN":
                     if not self.take("other", f"{url} close"):
                         continue  # no room: next round

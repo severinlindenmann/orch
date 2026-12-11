@@ -417,13 +417,11 @@ def test_a_merge_said_after_an_earlier_send_back_still_counts(ws):
 
 
 # -- ORCH-3982: the failure paths of the queue's merge on a person's Merge card (runner.merge_said) ----------
-def _said_run(ws, gh, take=None):
+def _said_run(ws, gh):
     tid, _ = _said_merge(ws, 1, f"{1:040d}")
     add(ws, 1, ticket=tid)
     asked = []
     r, _ = make(ws, gh, FakeGit(), ask=lambda *a: asked.append(a) or "X")
-    if take is not None:
-        r._take = take
     r.run()
     return r, asked
 

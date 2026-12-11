@@ -665,7 +665,7 @@ def test_a_branch_github_will_not_delete_is_counted_and_left_to_a_person_after_f
     from test_queue import FakeGitHub
 
     gh, logs = FakeGitHub({}), []
-    gh.delete_branch = lambda repo, branch: gh.deleted.append(branch) and False
+    gh.delete_branch = lambda repo, branch: (gh.deleted.append(branch), False)[1]
     store.change_group(ws, REPO, "orch-queue/develop-1", url=url(90), closed=True)
     r, seen = _tidy_runner(ws, gh, logs), []
     for _ in range(runner.TIDY_TRIES):
@@ -684,7 +684,25 @@ def test_a_group_pull_request_github_does_not_show_is_not_skipped_forever(ws):
 
     gh, logs = FakeGitHub({}), []
     store.change_group(ws, REPO, "orch-queue/develop-1", url=url(9))  # the fake GitHub shows no pull/9
+    assert gh.pr(url(9)) is None
     r = _tidy_runner(ws, gh, logs)
+    r.tidy()
+    assert gh.deleted == ["orch-queue/develop-1"] and store.groups(ws) == []
+
+
+def test_a_github_outage_uses_no_tidy_try(ws):
+    """GitHub does not answer at all (no login either): the record waits for the next round, no try used, so
+    a short outage never ends in the by-hand line."""
+    from test_queue import FakeGitHub
+
+    gh, logs = FakeGitHub({}), []
+    store.change_group(ws, REPO, "orch-queue/develop-1", url=url(9))
+    r = _tidy_runner(ws, gh, logs)
+    gh.me = None
+    for _ in range(runner.TIDY_TRIES + 1):
+        r.tidy()
+    assert gh.deleted == [] and logs == [] and [g.get("tries") for g in store.groups(ws)] == [None]
+    gh.me = "bot"
     r.tidy()
     assert gh.deleted == ["orch-queue/develop-1"] and store.groups(ws) == []
 
@@ -693,7 +711,7 @@ def test_a_group_pull_request_never_shown_and_never_deleted_ends_with_the_by_han
     from test_queue import FakeGitHub
 
     gh, logs = FakeGitHub({}), []
-    gh.delete_branch = lambda repo, branch: gh.deleted.append(branch) and False
+    gh.delete_branch = lambda repo, branch: (gh.deleted.append(branch), False)[1]
     store.change_group(ws, REPO, "orch-queue/develop-1", url=url(9))
     r = _tidy_runner(ws, gh, logs)
     for _ in range(runner.TIDY_TRIES):
