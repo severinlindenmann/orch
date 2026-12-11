@@ -75,9 +75,12 @@ test('ORCH-3495: a list below its edge says how many and which (UI.moreBelow), a
   const js = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/components.js'), 'utf8');
   const app = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/app.js'), 'utf8');
   assert.match(js, /UI\.moreBelow=\(list,o=\{\}\)=>/);
-  // ORCH-3527: the page pill steps above a control it would lie on, or is left out (browser test: more_below_page.cjs)
-  assert.match(js, /const mbUnder=pill=>/);
-  assert.match(js, /const hit=mbUnder\(btn\);if\(hit==null\)return;/);
+  // ORCH-3527, ORCH-3734: the page pill goes to a free place (no control, row, header, picture or words under it), shows
+  // only while real content goes on below the foot, never on a framed add-on page, or is left out (browser tests:
+  // more_below_page.cjs, e2e/dash_more_below.cjs)
+  assert.match(js, /const mbPage=\(btn,root\)=>/);
+  assert.match(js, /if\(e\.tagName==='IFRAME'\)return-Infinity/);
+  assert.match(js, /if\(page&&!mbPage\(btn,o\.within\|\|document\.body\)\)btn\.hidden=true/);
   assert.match(js, /n\+' more below'/);
   assert.match(js, /else list\.after\(btn\)/);  // after the list, never on top of a row
   assert.match(kit, /\.more-below\{display:flex;[^}]*border-top:1px solid var\(--border\)/);
