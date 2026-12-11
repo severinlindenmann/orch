@@ -90,24 +90,17 @@ def now() -> str:
 
 
 def _read(p: Path) -> dict:
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return d if isinstance(d, dict) else {}
+    """{} when missing or unreadable (the core's shared state-file helper: utf-8, a byte order mark skipped)."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
+    return statefile.read_json(p)
 
 
 def _write(p: Path, data: dict) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.stem}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1, ensure_ascii=False)
-            f.write("\n")
-        os.replace(tmp, p)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    """New file + rename; on Windows a reader holding the file open is waited out (shared helper)."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
+    statefile.write_json(p, data, indent=1)
 
 
 # ---------------------------------------------------------------- OS locks
