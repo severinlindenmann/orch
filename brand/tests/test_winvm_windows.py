@@ -143,3 +143,33 @@ def test_setup_retries_a_download_on_a_fresh_clone():
     setup = (ROOT / "e2e" / "winvm" / "setup.ps1").read_text(encoding="utf-8")
     body = setup.split("function Get-Checked", 1)[1].split("function Step", 1)[0]
     assert "for ($try = 1;" in body and "Start-Sleep" in body and "if ($try -ge 5) { throw }" in body
+
+
+def test_a_short_github_failure_never_ends_the_dispatcher(monkeypatch):
+    """ORCH-3864: one failed 'gh pr list' (network or GitHub hiccup) ended the service; it now waits and asks again."""
+    d = _dispatch()
+
+    def failing_gh(*args, check=True):
+        if check:
+            raise subprocess.CalledProcessError(1, ["gh", *args])
+        return subprocess.CompletedProcess(["gh", *args], 1, stdout="", stderr="could not connect")
+
+    monkeypatch.setattr(d, "gh", failing_gh)
+    assert d.release_heads() is None
+
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: subprocess.CompletedProcess(a, 0, stdout="not json", stderr=""))
+    assert d.release_heads() is None
+
+    ok = '[{"headRefOid": "abc", "headRefName": "develop", "isCrossRepository": false, "isDraft": false}]'
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: subprocess.CompletedProcess(a, 0, stdout=ok, stderr=""))
+    assert d.release_heads() == ["abc"]
+
+
+def test_the_loop_waits_instead_of_picking_when_github_did_not_answer(monkeypatch, tmp_path):
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: None)
+    monkeypatch.setattr(d, "develop_head", lambda: pytest.fail("no pick without the release pull requests"))
+    assert d.main() == 1
