@@ -432,6 +432,18 @@ pub fn expired_files(c: &Connection, now: &str) -> rusqlite::Result<Vec<String>>
     Ok(v)
 }
 
+/// Workspace ids that still own files or apps but have no workspace row (a delete that was cut off, ORCH-4010).
+pub fn orphan_workspaces(c: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(
+        "SELECT workspace FROM files WHERE workspace NOT IN (SELECT id FROM workspaces)
+         UNION SELECT workspace FROM apps WHERE workspace NOT IN (SELECT id FROM workspaces)",
+    )?;
+    let v = st
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
 pub fn file_ids_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<String>> {
     let mut st = c.prepare("SELECT id FROM files WHERE workspace=?1")?;
     let v = st

@@ -2,7 +2,7 @@
 use crate::api::Q;
 use crate::db::{self, Rights, Workspace};
 use crate::err::{ApiError, ApiResult};
-use crate::{apps, files, util, web, State};
+use crate::{apps, files, sweep, util, web, State};
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State as St};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -355,14 +355,21 @@ async fn ws_removal(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
-    let w = get_ws(&st, &id)?;
     let c = st.db.lock().unwrap();
+    let name = match db::get_workspace(&c, &id)? {
+        Some(w) => w.name,
+        // ORCH-4010: a delete that was cut off left files or apps: they can still be removed
+        None if db::orphan_workspaces(&c)?.contains(&id) => {
+            "already deleted, cleanup unfinished".into()
+        }
+        None => return Err(ApiError::not_found("No such workspace.")),
+    };
     let files = db::file_ids_of(&c, &id)?.len();
     let apps = db::all_apps(&c)?
         .into_iter()
         .filter(|a| a.workspace == id)
         .count();
-    Ok(Json(json!({"id": id, "name": w.name, "dry_run": true,
+    Ok(Json(json!({"id": id, "name": name, "dry_run": true,
         "removes": {"files": files, "apps": apps}})))
 }
 
@@ -373,33 +380,28 @@ async fn ws_delete(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
-    get_ws(&st, &id)?;
-    // The workspace row goes first (ORCH-3794): its token stops at once, an upload still on its way is not
-    // stored (files::upload inserts only for a workspace that exists), a deploy refuses at its switch, and an
-    // app move (same lock) lands either before (its app is listed here) or after (no workspace to move to).
-    let names: Vec<String> = {
-        let _g = st.app_lock.lock().await;
-        let c = st.db.lock().unwrap();
-        db::delete_workspace(&c, &id)?;
-        db::all_apps(&c)?
-            .into_iter()
-            .filter(|a| a.workspace == id)
-            .map(|a| a.name)
-            .collect()
-    };
-    let fids = db::file_ids_of(&st.db.lock().unwrap(), &id)?;
-    for f in fids {
-        files::remove(&st, &f);
-    }
-    for n in names {
-        // a running deploy of the app ends first (it refuses at its switch), then the app goes
-        let nl = apps::name_lock(&st, &n);
-        let _n = nl.lock().await;
-        let _g = st.app_lock.lock().await;
-        if db::get_app(&st.db.lock().unwrap(), &n)?.is_some_and(|a| a.workspace == id) {
-            apps::remove(&st, &n).await;
+    let exists = db::get_workspace(&st.db.lock().unwrap(), &id)?.is_some();
+    if !exists {
+        // ORCH-4010: a delete that was cut off left files or apps behind: this call finishes it
+        let left = db::orphan_workspaces(&st.db.lock().unwrap())?;
+        if !left.contains(&id) {
+            return Err(ApiError::not_found("No such workspace."));
         }
     }
+    // ORCH-4010: the work runs on its own task, so a client or proxy that gives up (a running deploy can hold
+    // an app for minutes) does not stop it halfway; the answer still waits for it.
+    let task = tokio::spawn(async move {
+        if exists {
+            // The workspace row goes first (ORCH-3794): its token stops at once, an upload still on its way is
+            // not stored (files::upload inserts only for a workspace that exists), a deploy refuses at its
+            // switch, and an app move (same lock) lands either before (its app is removed below) or after
+            // (no workspace to move to).
+            let _g = st.app_lock.lock().await;
+            db::delete_workspace(&st.db.lock().unwrap(), &id)?;
+        }
+        sweep::purge_workspace(&st, &id, true).await
+    });
+    task.await.map_err(ApiError::internal)??;
     Ok(StatusCode::NO_CONTENT)
 }
 

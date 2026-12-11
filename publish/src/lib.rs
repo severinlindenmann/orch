@@ -252,7 +252,11 @@ pub fn admin_router(st: State) -> Router {
 /// Re-starts apps that were running before a restart of the server, and runs the hourly sweep.
 pub fn start_background(st: State) {
     let s = st.clone();
-    tokio::spawn(async move { apps::resume_all(&s).await });
+    tokio::spawn(async move {
+        // a workspace delete cut off by the restart is finished first, so its apps are not started again
+        sweep::purge_orphans(&s).await;
+        apps::resume_all(&s).await
+    });
     if st.cfg.idle_secs > 0 {
         let s = st.clone();
         tokio::spawn(async move {

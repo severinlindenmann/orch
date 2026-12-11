@@ -197,8 +197,13 @@ pub fn remove(st: &State, id: &str) {
 }
 
 fn state_of(st: &State, id: &str) -> ApiResult<FileRow> {
-    let f = db::get_file(&st.db.lock().unwrap(), id)?
-        .ok_or_else(|| ApiError::not_found("No such file."))?;
+    let c = st.db.lock().unwrap();
+    let f = db::get_file(&c, id)?.ok_or_else(|| ApiError::not_found("No such file."))?;
+    // ORCH-4010: the file of a deleted workspace is gone even before its blob is cleaned up
+    if db::get_workspace(&c, &f.workspace)?.is_none() {
+        return Err(ApiError::not_found("No such file."));
+    }
+    drop(c);
     if f.expires_at
         .as_deref()
         .is_some_and(|e| e <= util::now().as_str())
