@@ -166,7 +166,7 @@ def test_a_crafted_far_column_never_grows_the_preview(art):
 def test_the_listing_is_empty_and_unavailable_without_orch(art, monkeypatch):
     root, _ = art
     monkeypatch.setattr(tf, "run_orch", lambda *a, **k: None)
-    assert tf.listing(root, None, TID) == {"available": False, "files": []}
+    assert tf.listing(root, None, TID) == {"available": False, "files": [], "phone": []}
 
 
 def test_the_listing_drops_rows_it_cannot_trust(art, monkeypatch):
@@ -187,6 +187,7 @@ def test_the_listing_drops_rows_it_cannot_trust(art, monkeypatch):
             {"name": "Bericht März.pdf", "size": 3, "mtime": "2026-11-06T16:05:00Z"},
             {"name": "ohne Zeit.txt", "size": 1, "mtime": ""},
         ],
+        "phone": [],
     }
 
 
