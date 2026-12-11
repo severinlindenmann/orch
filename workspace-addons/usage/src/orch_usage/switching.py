@@ -621,6 +621,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     on = switching_on(root)
     failed = _recent_failures(memory, at)  # account id -> when a switch to it failed, within RETRY_MINUTES
     ch = choose(accounts, found, pace, ahead, frozenset(failed))
+    served0 = memory.get("served")  # what this look saw: a different note on disk at the end is a start's
     if on:
         ch = _keep_served(memory, ch, at)
     else:
@@ -827,7 +828,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     }
     with store._lock(root):
         now = _read(memory_path(root)).get("served")  # a start may have noted one during this look
-        if isinstance(now, dict) and str(now.get("at")) > str((memory.get("served") or {}).get("at") or ""):
+        if isinstance(now, dict) and now != served0:
             memory["served"] = now
         _write(memory_path(root), memory)
         store._append_history(root, hist)

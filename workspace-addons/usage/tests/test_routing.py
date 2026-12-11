@@ -568,3 +568,23 @@ def test_the_loop_leaves_a_start_s_account_once_it_is_near_its_limit(cli, fake_s
     fake_switcher.answer(switcher_data(active=2, **use))
     out = switching.look(ws, at=at + timedelta(seconds=30), switch=go)
     assert out["did"] == "switched" and calls == [2, 1]
+
+
+def test_a_served_note_the_loop_forgot_stays_forgotten(cli, fake_switcher, ws):
+    use = {"first": (10.0, 40.0), "second": (0.0, 40.0)}
+    fake_switcher.answer(switcher_data(active=1, **use))
+    jrun(cli, "list")
+    jrun(cli, "off", "TEAMCO")
+    jrun(cli, "for", "first", "lead")
+    jrun(cli, "for", "second", "helpers")
+    jrun(cli, "switching", "on")
+
+    def go(slot):
+        fake_switcher.answer(switcher_data(active=slot, **use))
+        return True
+
+    at = datetime.now(UTC)
+    routing.decide(ws, req(), at=at, switch=go)
+    late = at + timedelta(minutes=switching.SERVED_MINUTES + 1)
+    assert switching.look(ws, at=late, switch=go)["did"] == "switched"  # too old: back to the order
+    assert "served" not in switching._read(switching.memory_path(ws))
