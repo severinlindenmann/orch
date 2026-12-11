@@ -31,7 +31,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import store
+from . import poll, store
 from .store import FINISHED, WAITING, Refused
 
 ADDON = "pull-requests"
@@ -46,6 +46,7 @@ RETRY_SECS = 600
 TRIES = 3
 GONE = "GitHub did not show it"
 SOON = "it left the merge queue a moment ago at this commit; tried again later"
+FAILED_HERE = "a check of this commit failed: push a fix"
 QUIET = (GONE, SOON, "a draft")  # passing or expected: not said on the ticket
 
 
@@ -146,6 +147,7 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
     out: dict = {"added": [], "removed": [], "skipped": []}
     keep: set[str] = set()
     stopped_on = stopped_is_on(root)
+    cache = poll.fresh(root, now)
     for t in all_tickets:
         on = is_on(t)
         ready = set(_ready_refs(t)) if not on and stopped_on else set()
@@ -188,16 +190,20 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
             if row and row.get("state") not in FINISHED:
                 continue  # in line or being checked
             prev = seen.get(k) or {}
-            v = gh.pr(url)
-            if v is None:
+            why = _why_cached(cache.get(k), prev, now)  # this round's poll said enough: no GitHub read
+            v = None if why else gh.pr(url)
+            if why:
+                pass
+            elif v is None:
                 why = GONE
             else:
                 why = _why_not(v, prev, now)
-                if why == "draft":
-                    seen.pop(k, None)  # a draft that becomes ready later is put in line then
-                    why = "a draft"
-                elif why is None and prev.get("head") == v["headRefOid"] and gh.own_checks_failed(url):
-                    why = "a check of this commit failed: push a fix"
+                if why is None and prev.get("head") == v["headRefOid"] and gh.own_checks_failed(url):
+                    why = FAILED_HERE
+                    seen[k] = {**prev, "failed_at": now}  # read again at GitHub after RETRY_SECS at the most
+            if why == "draft":
+                seen.pop(k, None)  # a draft that becomes ready later is put in line then
+                why = "a draft"
             if why:
                 _skip(root, out, seen, t, on, url, k, log, why)
                 continue
@@ -243,6 +249,26 @@ def _say(root: Path, t: dict, url: str, why: str, log) -> None:
         Exception
     ):  # a locked ticket: the log line still says it, the next pass tries again
         tickets.note_history(root, t["id"], BY, text)
+
+
+def _why_cached(c: dict | None, prev: dict, now: float) -> str | None:
+    """Why it does not go in line, from this round's poll row alone (ORCH-3818), or None: then GitHub is read as
+    before. Only the answers that cannot put it in line are taken from the row: not open, a draft, over the tries
+    or too soon at the commit tried before, or a check still failed at the commit GitHub said failed less than
+    RETRY_SECS ago (the row counts a cancelled check as failed, GitHub's own read does not). A row that says it
+    could go in line is always read again at GitHub (admit and the queue need the live state)."""
+    if not c:
+        return None
+    v = {"state": c.get("state"), "isDraft": c.get("draft") is True, "headRefOid": c["head_sha"]}
+    why = _why_not(v, prev, now)
+    if (
+        why is None
+        and prev.get("head") == c["head_sha"]
+        and (c.get("checks") or {}).get("word") == "failed"
+        and now - float(prev.get("failed_at") or -RETRY_SECS) < RETRY_SECS
+    ):
+        why = FAILED_HERE
+    return why
 
 
 def _why_not(v: dict, prev: dict, now: float) -> str | None:
