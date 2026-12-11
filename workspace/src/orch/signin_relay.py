@@ -24,6 +24,12 @@ Files in the key folder of the guarded orch home (0600, written under keys.lock,
   door off (a person turns it on again for the new relay).
 - `relay-signin-flows.json`: the open flows (`state` sha256, verifier, nonce, browser value sha256, origin,
   relay origin, created), at most FLOW_LIFE old, at most MAX_FLOWS.
+
+The relay counts every flow against the workspace (contracts/relay-signin.md: 20 open, 60 an hour), and the
+start needs no sign-in. So `start` gives each client address (an IPv6 address by its /64) its own budget,
+ADDR_STARTS, kept in memory by the page server like the password door's address tries (ORCH-3684): one
+caller cannot use up the workspace's budget and lock everyone else out. Callers whose address is not known
+share one budget (UNKNOWN_STARTS), also under the relay's.
 Nothing here logs a code, verifier, nonce or browser value.
 """
 
@@ -56,6 +62,14 @@ OFFLINE_MAX = (
     24 * 3600
 )  # a relay that cannot be reached: the session keeps working this long after its last check
 RIGHTS = ("owner", "member")
+# Starts per client address: (window in seconds, most starts in it). Far under the relay's 20 open and 60 an
+# hour per workspace, so one address never holds more than a quarter of it.
+ADDR_STARTS = ((FLOW_LIFE, 5), (3600, 10))
+# Starts whose address is not known (UNKNOWN: a proxy in front that does not say who called) share one budget,
+# still under the relay's, so a caller hidden that way cannot use up what callers with an address have left.
+UNKNOWN = "?"
+UNKNOWN_STARTS = ((FLOW_LIFE, 10), (3600, 30))
+ADDR_KEEP = 5000  # addresses remembered at most (memory stays bounded)
 BACK_PATH = "/signin/relay/back"
 _STATE_RE = re.compile(r"[A-Za-z0-9_-]{22,128}")
 _CODE_RE = re.compile(r"[A-Za-z0-9_-]{16,256}")
@@ -72,6 +86,14 @@ KEY_CHANGED = (
 BAD_HANDOVER = "The relay's answer could not be checked, so orch refused this sign-in. Try again."
 NO_RIGHT = "The relay did not give you a right to this workspace. Ask your relay admin."
 BAD_NAME = "Your relay name has characters this workspace cannot show. Ask your relay admin to rename you."
+
+
+class TooMany(Refused):
+    """Too many sign-in attempts came from this client address: `wait` seconds until the next may start."""
+
+    def __init__(self, wait: int):
+        super().__init__("Too many sign-in attempts came from here. Wait a few minutes, then try again.")
+        self.wait = max(1, int(wait))
 
 
 class Unreachable(Refused):
@@ -259,15 +281,92 @@ def forget_pin(root: Path) -> bool:
 # ---- start and finish -------------------------------------------------------------------------------
 
 
-def start(root: Path, origin: str) -> tuple[str, str]:
+_ADDR: dict[str, list[float]] = {}  # start times per client address key (this page server)
+_ADDR_LOCK = threading.Lock()
+
+
+def addr_key(addr: str) -> str:
+    """The budget key of a client address: an IPv6 address by its /64 (one network hands out many), an
+    IPv4-mapped IPv6 address as IPv4, anything else as given."""
+    import ipaddress
+
+    raw = (addr or "").strip()
+    try:
+        ip = ipaddress.ip_address(raw.split("%", 1)[0])
+    except ValueError:
+        return raw[:100]
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        return str(ipaddress.IPv6Network((ip, 64), strict=False))
+    return str(ip)
+
+
+def _addr_take(addr: str):
+    """Count one start for this client address, or raise TooMany when its budget is used up. Counted before
+    the relay is asked, so parallel starts cannot pass the limit. UNKNOWN shares one budget (UNKNOWN_STARTS);
+    "" (a caller that is not a browser, such as a test) is not counted.
+    Returns what `_addr_give_back` needs."""
+    if not addr:
+        return None
+    key, now = addr_key(addr), time.monotonic()
+    budget = UNKNOWN_STARTS if key == UNKNOWN else ADDR_STARTS
+    longest = max(w for w, _ in budget)
+    with _ADDR_LOCK:
+        times = [t for t in _ADDR.get(key, []) if now - t < longest]
+        wait = 0.0
+        for window, most in budget:
+            inside = [t for t in times if now - t < window]
+            if len(inside) >= most:
+                wait = max(wait, window - (now - inside[-most]))
+        if wait <= 0:
+            times.append(now)
+        _ADDR.pop(key, None)
+        _ADDR[key] = times  # the last seen at the end (refused ones too): the oldest addresses go first below
+        if len(_ADDR) > ADDR_KEEP:
+            for k in list(_ADDR)[: ADDR_KEEP // 5]:
+                _ADDR.pop(k, None)
+        if wait > 0:
+            raise TooMany(int(wait) + 1)
+    return key, now
+
+
+def _addr_give_back(taken) -> None:
+    """The relay made no flow (unreachable, refused): the start does not count."""
+    if taken is None:
+        return
+    key, at = taken
+    with _ADDR_LOCK:
+        times = _ADDR.get(key)
+        if times and at in times:
+            times.remove(at)
+
+
+def reset_memory() -> None:
+    """Forget the start counts per address (tests)."""
+    with _ADDR_LOCK:
+        _ADDR.clear()
+
+
+def start(root: Path, origin: str, addr: str) -> tuple[str, str]:
     """Start a sign-in for a browser on `origin` (scheme://host[:port], the address the browser used; the
-    relay decides whether it may send people back there). Returns (the relay page to send the browser to,
-    the value for the browser's cookie)."""
+    relay decides whether it may send people back there) from the client address `addr`. Returns (the relay
+    page to send the browser to, the value for the browser's cookie). Raises TooMany when `addr` started too
+    many sign-in attempts (ADDR_STARTS); UNKNOWN = not known (one shared budget); "" = not counted."""
     if not door_on(root):
         raise Refused(NOT_ON)
     clean = origin_of(origin)
     if clean is None or clean != origin.rstrip("/").lower():
         raise Refused("This address cannot be used to sign in. Open the dashboard's own address.")
+    taken = _addr_take(addr)
+    try:
+        return _start(root, clean)
+    except BaseException:
+        _addr_give_back(taken)
+        raise
+
+
+def _start(root: Path, clean: str) -> tuple[str, str]:
     cfg = net.load_service(root, "relay")
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     verifier, binding = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
