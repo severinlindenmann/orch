@@ -671,3 +671,24 @@ def test_an_unreadable_running_list_keeps_the_other_workspaces_entries(svc, proj
     assert run("start")[0] == 0
     listed = {(e["workspace"], e["addon"]) for e in services.running()}
     assert listed == {(str(proj.resolve()), "hello"), (str(ws2.resolve()), "hello")}
+
+
+def test_a_stop_while_the_running_list_is_unreadable_stops_and_never_saves_over(svc, proj, run, monkeypatch):
+    """ORCH-3981 review: the stop must not refuse after its services were stopped, and must not save over a
+    list it could not read; the dead entry drops by itself once the list can be read again."""
+    from pathlib import Path
+
+    assert run("start")[0] == 0
+    p = services.running_path()
+    before = p.read_bytes()
+    real = Path.read_text
+
+    def locked(self, *a, **kw):
+        if self == p:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    code, _, err = run("stop")
+    assert code == 0, err
+    assert not (proj / "svc.txt").exists() and p.read_bytes() == before

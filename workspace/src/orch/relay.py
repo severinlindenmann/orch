@@ -6487,7 +6487,9 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
         # ORCH-3981: the old copy is moved aside whole and put back when the new one can't go in (a Windows
         # lock); deleting it first left a skill missing or half there
         dest, old = agents / n, agents / f".{n}{_OLD_SKILL}"
-        if old.exists():
+        if old.exists() and not dest.exists():
+            os.replace(old, dest)  # last time neither copy went back in: the old one is the only one
+        elif old.exists():
             shutil.rmtree(old, ignore_errors=True)
         if dest.exists():
             os.replace(dest, old)
@@ -6501,7 +6503,9 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
     if agents.is_dir():  # shared skills that are no longer assigned
         for d in sorted(agents.iterdir()):
             if d.name.startswith(".") and d.name.endswith(_OLD_SKILL):
-                shutil.rmtree(d, ignore_errors=True)  # an old copy a lock kept last time
+                base = d.name[1 : -len(_OLD_SKILL)]
+                if (agents / base).exists() or base not in names:  # else the only copy: the next refresh
+                    shutil.rmtree(d, ignore_errors=True)  # an old copy a lock kept last time
                 continue
             if d.is_dir() and not skills._is_link(d) and (d / SHARED_MARK).exists() and d.name not in names:
                 shutil.rmtree(d)

@@ -4041,6 +4041,14 @@ def test_a_skill_refresh_that_fails_half_way_keeps_every_skill_whole(proj, run, 
     assert (b / "SKILL.md").read_text().endswith("new")
     assert sorted(p.name for p in (proj / ".agents/skills").iterdir() if p.name.startswith(".")) == []
     assert json.loads((proj / ".orch/secrets/shared.json").read_text())["version"] == 2
+    # neither copy went back in last time (the old one is the only copy): it is put back, never deleted
+    old = proj / ".agents/skills/.acme-b.orch-old"
+    b.rename(old)
+    monkeypatch.setattr(relay.os, "replace", locked_b)
+    rel.snapshot.update(version=3, skills=two(3, "newer"))
+    with pytest.raises(PermissionError):
+        relay.refresh(proj)
+    assert (b / "SKILL.md").read_text().endswith("new") and not old.exists()
 
 
 def _locked_replace(monkeypatch, match):

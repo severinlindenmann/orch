@@ -459,11 +459,12 @@ def _start(
     """Start the background process of every active add-on here. One row per add-on."""
     root = _workspace_root(root).resolve()
     skills.ensure_gitignore(root)  # .orch/run/ (runtime files of the add-ons) stays out of git
+    running(strict=True)  # refuses before anything stops or starts when the list can't be read (ORCH-3981)
     if retire:
         _retire(root)
         _stop_low(root, only)
     rows = []
-    before = running(strict=True)  # refuses before anything starts when the list can't be read
+    before = running(strict=True)
     entries = [
         e for e in before if e["workspace"] != str(root) or (only is not None and e["addon"] not in only)
     ]
@@ -540,10 +541,14 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
         rows.append(row)
+    try:
+        listed = running(strict=True)
+    except Refused:  # unreadable right now: never saved over; the stopped ones' dead pids drop later
+        return rows
     _save(
         [
             e
-            for e in running(strict=True)
+            for e in listed
             if e["workspace"] != str(root)
             or (only is not None and e["addon"] not in only)
             or e["addon"] in failed
