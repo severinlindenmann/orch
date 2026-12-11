@@ -90,18 +90,22 @@ async fn a_trickling_workspace_cannot_block_another_workspace_upload() {
     let (s, v) = upload(&t, &b, vec![4u8; 10]).await;
     assert_eq!(s, 201, "{v}");
 
-    // past the grace time A's next byte shows it is far below 32 KB/s on average: both are dropped (408)
-    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-    let _ = tx1.send(vec![1]).await;
-    let _ = tx2.send(vec![1]).await;
+    // past the grace time A is far below 32 KB/s on average: both are dropped on the clock (408), without
+    // waiting for another byte or for the 20 s idle limit
+    let started = std::time::Instant::now();
     for h in [h1, h2] {
-        let (s, v) = h.await.unwrap();
+        let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(5), h)
+            .await
+            .expect("a trickling upload kept its slot")
+            .unwrap();
         // the relay answers 408; a client still sending may see the closed connection instead (0)
         assert!(matches!(s, 408 | 0), "{s} {v}");
         if s == 408 {
             assert_eq!(v["error"].as_str(), Some("request_timeout"), "{v}");
         }
     }
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    drop((tx1, tx2));
     wait_for(&t, &a.id, 0).await;
     assert!(t.app.ws_uploads.lock().unwrap().is_empty(), "no entry left");
 

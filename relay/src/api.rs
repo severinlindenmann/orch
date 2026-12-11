@@ -706,7 +706,16 @@ async fn post_blob(
     let mut stream = body.into_data_stream();
     loop {
         let left = UPLOAD_TOTAL.saturating_sub(started.elapsed());
-        let next = tokio::time::timeout(left.min(app.upload_idle()), stream.next())
+        // ORCH-4009: the next bytes must come before the average falls below the minimum speed (checked on
+        // the clock, not only when a chunk arrives, so a stalled upload cannot keep its slot until the idle limit)
+        let behind = app
+            .upload_grace()
+            .max(std::time::Duration::from_secs_f64(
+                buf.len() as f64 / MIN_UPLOAD_BPS,
+            ))
+            .saturating_sub(started.elapsed());
+        let wait = left.min(app.upload_idle()).min(behind);
+        let next = tokio::time::timeout(wait, stream.next())
             .await
             .map_err(|_| timeout())?;
         let Some(chunk) = next else { break };
