@@ -498,6 +498,8 @@ if (typeof module === 'object' && module.exports) {
       if (bar.menu) { e.stopPropagation(); if (bar.busy) return; bar.menu = false; bar.fail = null; paint(true); menuWrap()?.querySelector('[data-lbar-new]')?.focus(); }
       else if (bar.list) { e.stopPropagation(); close(true); }
     }, true);
+    // a page change (also Back) closes the Start menu, so it never reopens by itself on the way back to Live
+    window.addEventListener('hashchange', () => { if (bar.menu && !bar.busy) { bar.menu = false; bar.fail = null; paint(true); } });
     // the layer says which sessions are open ({mode, panes, shown: ticket ids}); the ones in sight are marked current
     window.addEventListener('orch:live-sessions', () => paint());
     // a Stop and End menu opened or closed (ORCH-817): the bar's own menu opens in place of a list

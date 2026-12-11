@@ -220,7 +220,9 @@ test('ORCH-3738: one Start menu after what needs you, each start says its cost, 
   assert.match(src, /className:'btn outline sm', 'data-lbar-new':'wall'/, 'the wall\'s Start is one secondary button');
   const wall = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livewall.js'), 'utf8');
   const head = wall.slice(wall.indexOf('function liveWallHead()'), wall.indexOf('function liveWallBody()'));
-  assert.ok(head.indexOf("'wall-hero'") < head.indexOf('liveStartMenu()'), 'what needs you comes before Start');
+  const hero = head.indexOf("'wall-hero'"), start = head.indexOf('liveStartMenu()');
+  assert.ok(hero >= 0 && start >= 0, 'the wall head draws both what needs you and Start');
+  assert.ok(hero < start, 'what needs you comes before Start');
   const live = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/live.js'), 'utf8');
   assert.ok(!live.includes('data-live-new'), 'no four buttons left');
   const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
