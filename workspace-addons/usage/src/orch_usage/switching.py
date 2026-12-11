@@ -593,6 +593,9 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             }
     cfg = config(root)
     ahead = float(cfg["ahead_minutes"])
+    # what Usage switched to last, before the switcher is read: a before-start switch (routing._switch_for) that
+    # writes it while this look runs is seen at the write and wins (ORCH-3842)
+    read_mine = _read(memory_path(root)).get("mine")
     try:
         found = cswap.read()
         error = None
@@ -826,10 +829,13 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "all_at_limit": ch.all_at_limit,
         "why": why,
     }
+    stop_row = next((h for h in hist if h["what"].startswith("stopped switching")), None)
     with store._lock(root):
-        now = _read(memory_path(root)).get("served")  # a start may have noted one during this look
+        disk = _read(memory_path(root))  # a start may have written to the memory during this look
+        now = disk.get("served")
         if isinstance(now, dict) and now != served0:
             memory["served"] = now
+        _keep_a_start_switch(memory, disk, read_mine, hist, (outside_row, stop_row))
         _write(memory_path(root), memory)
         store._append_history(root, hist)
         _write(budget_path(root), budget(ch.candidates, at))
@@ -843,6 +849,21 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "all_at_limit": ch.all_at_limit,
         "pace": pace,
     }
+
+
+def _keep_a_start_switch(memory: dict, disk: dict, read_mine, hist: list[dict], stale_rows: tuple) -> None:
+    """ORCH-3842: a before-start switch (routing._switch_for) wrote `mine` while this look ran, between the look's
+    reads and its write. That switch is newer than what the look read: keep it, and drop what the look made of the
+    account in use (an outside switch, a fight, a hold), which it judged from the old account. Called under the
+    lock with the memory as it is on disk now."""
+    if disk.get("mine") == read_mine:
+        return  # nobody else wrote: the look's memory is the newest
+    for k in ("mine", "would", "outside", "hold"):
+        if k in disk:
+            memory[k] = disk[k]
+        else:
+            memory.pop(k, None)
+    hist[:] = [h for h in hist if not any(h is r for r in stale_rows if r is not None)]
 
 
 def _forecast(root: Path, memory: dict, accounts: list[dict], found: list, at: datetime) -> dict | None:
