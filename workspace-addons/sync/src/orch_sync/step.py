@@ -198,7 +198,7 @@ def validate_tree(root, tree):
             doc = document(owner, blob(root, rows[owner]))
             if doc.get("general") is True:
                 raise repo.Refused("General ticket stays local")
-    if total > 500 * MB or any(n > 200 or size > 200 * MB for n, size in folders.values()):
+    if total > repo.LARGEST_TREE or any(n > 200 or size > 200 * MB for n, size in folders.values()):
         raise repo.Refused("Too much to sync")
 
 
@@ -938,7 +938,7 @@ def _run(root, reason, now, remote_allowed):
                 for outgoing in repo.git(root, "rev-list", *revisions).stdout.decode().splitlines():
                     validate_tree(root, outgoing)
                 try:
-                    pushed = repo.push(root, head)
+                    pushed = repo.push(root, head, remote)
                 except repo.RemoteRefused:
                     raise
                 except repo.Refused:
