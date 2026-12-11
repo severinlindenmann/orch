@@ -613,6 +613,23 @@ fn portal_blur_validation_skips_submit_button() {
 }
 
 #[test]
+fn portal_groups_and_who_can_do_what_agree() {
+    // ORCH-3777: a group's switch and its members' own connections add up. Groups names the own connections and
+    // links to Who can do what filtered to the group, which says how the two combine.
+    let page = include_str!("../web/portal.html");
+    assert!(!page.contains("['May message each other']"));
+    assert!(
+        page.contains("['Messages inside the group']")
+            && page.contains("'Only '+plural(n,'connection','connections')")
+    );
+    assert!(
+        page.contains("href:'#rules?group='+enc(g.id)")
+            && page.contains("extras:[{param:'group',node:groupSel}")
+    );
+    assert!(page.contains("' does not let all its members message each other. Only these connections with Messages and files on may.'"));
+}
+
+#[test]
 fn portal_overview_is_counts_and_to_dos() {
     // ORCH-3440 (owner 8 Dec, overview A): four counts, one Needs you list, busiest connections and recent activity.
     // The 100 x 100 table of O-32 is gone; every connection is a line under Who can do what.
