@@ -8,7 +8,7 @@ Base: `http://<private-network name>:8104`, or behind a TLS reverse proxy. JSON 
 **Auth** (every route except `/v1/health`): `Authorization: Bearer ort_<43 chars>`. Wrong or missing → `401
 unauthorized`. Tokens are made by the service admin on the service machine (`orch-transcription token add <name>`),
 shown once, stored as a SHA-256 hash only (crypto.md §3). Each token has a name (`relay`, `ws_pilatus001`) and a
-per-minute limit (default 30; over it → `429 rate_limited`). Removing a token (`token remove <name>`) refuses it from
+per-minute limit on its POST calls (default 30; over it → `429 rate_limited`; reading or deleting a job is not counted). Removing a token (`token remove <name>`) refuses it from
 the next request on and deletes its jobs.
 
 Who holds a token: the relay (one token; it signs in phones and workspaces itself and keeps its own per-phone

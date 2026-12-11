@@ -552,3 +552,78 @@ async fn deleting_a_running_job_stops_it_after_the_current_piece() {
         .next()
         .is_none());
 }
+
+/// Makes the job folder read-only while it transcribes: the job's final status cannot be written.
+#[cfg(unix)]
+struct LocksFolder(std::path::PathBuf);
+#[cfg(unix)]
+impl Engine for LocksFolder {
+    fn transcribe(&self, _: &[f32], _: Option<&str>) -> Result<Transcript, String> {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+        Ok(Transcript {
+            text: "x".into(),
+            language: Some("en".into()),
+            segments: vec![],
+        })
+    }
+    fn knows_language(&self, _: &str) -> bool {
+        true
+    }
+    fn name(&self) -> String {
+        "locks".into()
+    }
+}
+
+/// ORCH-3799: a job whose final status cannot be saved does not stay "running" for ever: callers see the
+/// final state at once, and the cleanup writes it once the folder is writable again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_job_whose_status_cannot_be_saved_does_not_stay_running() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let jobs_dir = dir.path().join("jobs");
+    let app = orch_transcription::App::new(Arc::new(LocksFolder(jobs_dir.clone())), dir.path());
+    let token = app.tokens.add("tester", 1000).unwrap();
+    let h = H {
+        router: orch_transcription::router(app.clone()),
+        app,
+        dir,
+        token,
+    };
+    let (_, v) = create(&h, &h.token, Some(&b64(&KEY)), blob("audio/wav", &wav(1.0))).await;
+    let id = v["id"].as_str().unwrap().to_string();
+    start_worker(&h);
+    let v = wait_for(&h, &id, "failed").await;
+    assert_eq!(v["error"], "transcription_failed");
+    assert!(
+        !h.app.jobs.has_work(),
+        "a finished job keeps the model loaded"
+    );
+    // on disk it still says running until the folder can be written again
+    std::fs::set_permissions(&jobs_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    h.app.jobs.sweep(None, orch_transcription::tokens::now());
+    let again = orch_transcription::jobs::Jobs::open(h.dir.path());
+    let meta = again.all().into_iter().find(|m| m.id == id).unwrap();
+    assert_eq!(meta.status, orch_transcription::jobs::Status::Failed);
+    assert!(!jobs_dir.join(format!("{id}.in")).exists());
+}
+
+/// ORCH-3829 (6): a status file that does not parse is swept with its recording once it is older than a job's life.
+#[tokio::test]
+async fn an_unreadable_job_file_and_its_recording_are_swept() {
+    let h = harness(Arc::new(FakeEngine::default()));
+    let jobs = h.dir.path().join("jobs");
+    std::fs::write(jobs.join("j_aaaaaaaaaaaaaaaa.json"), b"{not json").unwrap();
+    std::fs::write(jobs.join("j_aaaaaaaaaaaaaaaa.in"), b"OPF1...").unwrap();
+    let now = orch_transcription::tokens::now();
+    // a new one stays (it could be a file being fixed by hand)
+    h.app.jobs.sweep(None, now);
+    assert!(jobs.join("j_aaaaaaaaaaaaaaaa.in").exists());
+    // after a job's whole life it goes
+    h.app
+        .jobs
+        .sweep(None, now + orch_transcription::jobs::KEEP_SECS + 60);
+    assert!(!jobs.join("j_aaaaaaaaaaaaaaaa.json").exists());
+    assert!(!jobs.join("j_aaaaaaaaaaaaaaaa.in").exists());
+}
