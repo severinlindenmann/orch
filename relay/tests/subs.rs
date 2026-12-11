@@ -203,7 +203,9 @@ async fn paging_with_after_and_next() {
     .await;
     assert_eq!(ids(&p3), all[4..]);
     assert_eq!(p3["next"], Value::Null);
-    assert_eq!(events(&t, &s, "?after=m_nosuchmessage000").await.0, 422);
+    // ORCH-3731: an event the relay does not keep (purged after 90 days) says to start over
+    let (st, v) = events(&t, &s, "?after=m_nosuchmessage000").await;
+    assert_eq!((st, v["error"].as_str()), (410, Some("start_over")), "{v}");
 }
 
 #[tokio::test]
@@ -702,7 +704,7 @@ async fn stream_live_and_resume_with_last_event_id_and_two_stream_cap() {
         vec![second, third.clone()]
     );
     assert_eq!(live.take(1).await[0].0, third);
-    // an unknown Last-Event-ID is refused before the stream opens
+    // an unknown Last-Event-ID is refused before the stream opens: start over (ORCH-3731)
     let r = t
         .http
         .get(&url)
@@ -710,7 +712,7 @@ async fn stream_live_and_resume_with_last_event_id_and_two_stream_cap() {
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), 422);
+    assert_eq!(r.status(), 410);
     // rotating the link closes the open streams
     t.admin_json(
         "POST",

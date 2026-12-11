@@ -292,6 +292,21 @@ def _entries(base: Path) -> list[Path]:
         return []
 
 
+def unfinished(root: Path, account_home: Path | None = None) -> bool:
+    """True when a bin entry holds a move that was cut off (anything but in-bin): only then is recover needed.
+    Reads the small records only, takes no lock (ORCH-3843: a page look never hashes the bin)."""
+    for where in ("workspace", "mine"):
+        try:
+            base = _bin(root, where)
+        except Exception:  # noqa: BLE001, S112  no bin (or a link on its way): nothing there
+            continue
+        for entry in _entries(base):
+            rec = _read(entry)
+            if rec is not None and rec.get("state") != "in-bin":
+                return True
+    return False
+
+
 def recover(root: Path, account_home: Path | None = None) -> list[str]:
     """Finish or undo every move that was cut off. Returns one plain line per entry it fixed."""
     done = []
@@ -316,6 +331,11 @@ def _recover_one(root: Path, where: str, entry: Path, rec: dict, account_home: P
     if state == "copying":  # the folder was never touched: drop the half copy
         _rmtree(entry)
         return f"{name}: an unfinished delete was undone; the skill is where it was."
+    if state not in ("removing", "restoring", "restored"):
+        return None  # in the bin (or unknown): nothing to finish, and no file is read (ORCH-3843)
+    if state == "restored":
+        _rmtree(entry)
+        return f"{name}: an unfinished restore was finished; it is back."
     src = _place_of(root, where, str(rec.get("from", "")), account_home)
     held = _tree(entry / ITEM)  # refused when the bin copy is a link
     if state == "removing":

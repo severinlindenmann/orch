@@ -1381,3 +1381,122 @@ async fn a_failed_grant_store_leaves_no_grant_record() {
         .unwrap();
     assert_eq!(count, 1);
 }
+
+async fn raw_status(t: &T, who: (&str, &str, &str), path: &str) -> u16 {
+    t.http
+        .get(format!("{}{}", t.base, path))
+        .header(who.0, who.1)
+        .header("Authorization", format!("Bearer {}", who.2))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// ORCH-3726: a relay file in a v2 message's attachments is readable by whoever the message reaches, and a phone's
+/// own upload sent that way is kept as long as the message (not purged after 24 hours as an unsent upload).
+#[tokio::test]
+async fn files_of_a_v2_message_reach_its_receivers_and_a_phones_upload_stays() {
+    let t = start().await;
+    let (a, b, c) = (
+        t.add_ws("Management").await,
+        t.add_ws("Orch Dev").await,
+        t.add_ws("Other").await,
+    );
+    t.rules(json!([rule(&a, &b, [true, true, false, false])]))
+        .await;
+    for w in [&a, &b] {
+        let (s, v) = t
+            .call(w, "PATCH", "/v1/me", Some(json!({"msg": {"versions": [1, 2],
+                "actions": ["message", "files", "request", "open_chat", "make_ticket", "start_ticket"]}})))
+            .await;
+        assert_eq!(s, 200, "{v}");
+    }
+    // workspace to workspace
+    let (s, up) = t.call(&a, "POST", "/v1/blobs", None).await;
+    assert_eq!(s, 201, "{up}");
+    let blob = up["blob_id"].as_str().unwrap().to_string();
+    let m = v2(
+        &a.id,
+        &b.id,
+        "message",
+        "file",
+        json!({"summary": "The plan", "attachments": [{"kind": "file", "id": blob, "name": "plan.pdf",
+            "size": up["size"], "sha256": up["sha256"]}]}),
+    );
+    let (s, v) = post(&t, &a, &m).await;
+    assert_eq!(s, 201, "{v}");
+    let path = format!("/v1/blobs/{blob}");
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Workspace", &b.id, &b.token), &path).await,
+        200,
+        "the receiver opens it"
+    );
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Workspace", &c.id, &c.token), &path).await,
+        404,
+        "nobody else"
+    );
+
+    // a workspace item to the person: its devices open the file
+    let d = device(&t, &[&b], "phone", Some(9)).await;
+    let (s, up2) = t.call(&b, "POST", "/v1/blobs", None).await;
+    assert_eq!(s, 201);
+    let blob2 = up2["blob_id"].as_str().unwrap().to_string();
+    let mut item = note(&b, 1);
+    item["attachments"] = json!([{"kind": "file", "id": blob2, "name": "photo.jpg",
+        "size": up2["size"], "sha256": up2["sha256"]}]);
+    let (s, v) = post(&t, &b, &item).await;
+    assert_eq!(s, 201, "{v}");
+    let ppath = format!("/v1/phone/blobs/{blob2}");
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Phone", &d.id, &d.token), &ppath).await,
+        200,
+        "the person's phone opens it"
+    );
+    let other = device(&t, &[&c], "phone", Some(10)).await;
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Phone", &other.id, &other.token), &ppath).await,
+        404
+    );
+
+    // a phone's own upload in its v2 message: the workspace opens it, and it outlives the 24-hour upload purge
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/blobs", t.base))
+        .header("X-Orch-Phone", &d.id)
+        .header("Authorization", format!("Bearer {}", d.token))
+        .header("Content-Type", "image/jpeg")
+        .body(vec![1u8, 2, 3])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let up3: Value = r.json().await.unwrap();
+    let blob3 = up3["blob_id"].as_str().unwrap().to_string();
+    let pm = v2(
+        &d.id,
+        &b.id,
+        "message",
+        "note",
+        json!({"summary": "Photo of the shelf", "attachments": [{"kind": "image", "id": blob3,
+            "name": "shelf.jpg", "size": up3["size"], "sha256": up3["sha256"]}]}),
+    );
+    let (s, v) = dsend(&t, &d, &pm).await;
+    assert_eq!(s, 201, "{v}");
+    let wpath = format!("/v1/blobs/{blob3}");
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Workspace", &b.id, &b.token), &wpath).await,
+        200
+    );
+    {
+        let c = t.app.db.lock().unwrap();
+        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now() + 25 * 3600).unwrap();
+    }
+    assert_eq!(
+        raw_status(&t, ("X-Orch-Workspace", &b.id, &b.token), &wpath).await,
+        200,
+        "kept past 24 h"
+    );
+}

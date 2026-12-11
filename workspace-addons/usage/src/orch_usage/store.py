@@ -491,11 +491,29 @@ def find(accounts: list[dict], ref: str) -> dict:
     raise Refused(f"More than one account matches '{ref}'. Use its full name or id from `orch usage list`.")
 
 
+def limit_over(lim: dict, at: datetime) -> bool:
+    """A limit that counts until a date whose date has passed (ORCH-3840): it no longer holds."""
+    if not isinstance(lim, dict) or lim.get("period") != "until":
+        return False
+    try:
+        return to_time(str(lim.get("until"))) <= at
+    except ValueError:
+        return False
+
+
 def expire(accounts: list[dict], rows: list[dict], at: datetime | None = None, say=None) -> None:
     """A temporary rule whose end has passed (to the minute: an end of 07:59 acts from 07:59:00) falls back to the
-    rule before it. `say(ends)`: the end in the workspace's words for the history line (when.words)."""
+    rule before it. `say(ends)`: the end in the workspace's words for the history line (when.words). A limit that
+    counts until a date is dropped once that date has passed (ORCH-3840)."""
     at = at or datetime.now(UTC)
     for a in list(accounts):
+        over = [lim for lim in a["rule"]["limits"] if limit_over(lim, at)]
+        if over:
+            old = copy.deepcopy(a["rule"])
+            a["rule"]["limits"] = [lim for lim in a["rule"]["limits"] if lim not in over]
+            ends = over[0]["until"]
+            what = f"limit until a date ended {say(ends)}" if say else "limit until a date ended"
+            rows.append(_line(USAGE, what, a, old, copy.deepcopy(a["rule"]), at=at))
         ends = a["rule"].get("ends")
         if ends and to_time(ends) <= at:
             old = copy.deepcopy(a["rule"])

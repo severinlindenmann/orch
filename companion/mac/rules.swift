@@ -60,14 +60,20 @@ func rulesWith(_ rules: [MeetingRule], _ r: MeetingRule) -> [MeetingRule] {
     let key = ruleKey(r.title)
     let rest = rules.filter { o in
         if let s = r.series, let os = o.series { return s != os }  // two series: apart, even with one title
+        // a rule without a series replaces only the one without a series: the series rules of that title stay
+        if r.series == nil && o.series != nil { return true }
         return ruleKey(o.title) != key
     }
     return Array(([r] + rest).prefix(rulesMax))
 }
 
-/// The rules without the one for this meeting.
-func rulesWithout(_ rules: [MeetingRule], title: String) -> [MeetingRule] {
-    rules.filter { ruleKey($0.title) != ruleKey(title) }
+/// The rules without this one: a series rule by its series, a rule without a series by its title (only rules
+/// without a series). Two clients' "Weekly sync" series stay apart (ORCH-3801).
+func rulesWithout(_ rules: [MeetingRule], _ r: MeetingRule) -> [MeetingRule] {
+    rules.filter { o in
+        if let s = r.series { return o.series != s }
+        return o.series != nil || ruleKey(o.title) != ruleKey(r.title)
+    }
 }
 
 /// The calendar event running now (or starting within 10 minutes): not all-day, the one whose start is nearest.
@@ -119,7 +125,7 @@ func applyAlways(_ home: URL, meeting: CalendarEvent, choice c: CardChoice, alwa
                                              workspace: w, workspaceName: workspaceName, ticket: c.ticket,
                                              newTicket: c.newTicket, made: iso.string(from: now)))
     } else if let had = ruleFor(rules, title: meeting.title, series: meeting.series) {
-        rules = rulesWithout(rules, title: had.title)
+        rules = rulesWithout(rules, had)
     } else { return }
     writeRules(home, rules)
 }
@@ -139,7 +145,7 @@ func rulesSelftest() -> Int {
     check(a.choice.byRule && a.choice.ticket == "ALTY-60" && a.choice.workspace == "w1", "a rule's card choice")
     var c = a; c.ticket = "ALTY-61"
     check(rulesWith([a, b], c) == [c, b], "a new rule for the same meeting replaces the old one")
-    check(rulesWithout([a, b], title: "jour fixe qualitätssicherung") == [b], "removed by its title")
+    check(rulesWithout([a, b], b) == [a] && rulesWithout([a, b], a) == [b], "removed: only that rule")
     let many = (0..<60).map { MeetingRule(title: "M\($0)", series: nil, workspace: "w", workspaceName: "W", ticket: nil, newTicket: false, made: "") }
     check(rulesWith(many, a).count == rulesMax, "at most \(rulesMax) rules")
     let otherClient = MeetingRule(title: "Weekly sync", series: "s7", workspace: "w3", workspaceName: "Kistler", ticket: nil, newTicket: false, made: "")
@@ -147,6 +153,10 @@ func rulesSelftest() -> Int {
     check(ruleFor([otherClient], title: "Weekly sync", series: "s8") == nil, "another series with the same title: no rule")
     check(ruleFor([otherClient], title: "Weekly sync", series: nil) == otherClient, "a one-off event with the title: the rule")
     check(rulesWith([otherClient], theirs).count == 2, "two series with one title are two rules")
+    check(rulesWithout([otherClient, theirs], otherClient) == [theirs], "Remove of one series keeps the other with the same title")
+    let oneOff = MeetingRule(title: "weekly SYNC", series: nil, workspace: "w5", workspaceName: "Me", ticket: nil, newTicket: false, made: "")
+    check(rulesWithout([otherClient, oneOff, theirs], oneOff) == [otherClient, theirs], "Remove of the rule without a series keeps the series")
+    check(rulesWith([otherClient, theirs], oneOff) == [oneOff, otherClient, theirs], "a rule without a series keeps the series rules")
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     func ev(_ title: String, _ from: Double, _ to: Double, allDay: Bool = false) -> CalendarEvent {
         CalendarEvent(title: title, start: t0.addingTimeInterval(from * 60), end: t0.addingTimeInterval(to * 60), allDay: allDay, people: [])
