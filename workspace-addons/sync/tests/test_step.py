@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from orch_sync import cli, repo, step
+from orch_sync import cli, incoming, repo, step
 
 # clock-relative (a fixed day expires: sync's 24 h future check would pause everything): 12:00 of the old fixed
 # day is "the start of this hour", the other times keep their distance from it.
@@ -387,6 +387,12 @@ def test_general_ticket_preserves_existing_folder(root, value):
     assert step.entries(root, "HEAD") == before
     assert set(repo.git(root, "ls-files").stdout.decode().splitlines()) == set(before)
     assert (root / ".orch/tickets/t_abc123/artifacts/0.txt").read_bytes() == b"local"
+
+
+def test_an_incoming_removal_that_empties_a_ticket_asks():
+    old = {f"tickets/t_abc123/artifacts/{n}.txt": None for n in range(3)}
+    assert incoming.many_removed(list(old), old, incoming=True)
+    assert not incoming.many_removed(list(old), old)  # removed on this computer: the person did it
 
 
 @pytest.mark.parametrize(
