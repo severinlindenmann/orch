@@ -1517,7 +1517,7 @@ def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
 def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict | None:
     """After a 404 for a missing blob: drop the cached ids of this view, build it again (uploads) and send
     it once. None when there is nothing to retry or the retry is refused too (the caller falls back)."""
-    from orch import phone_view
+    from orch import onesend, phone_view
 
     ids = phone_view.blob_ids_in(tv)
     if not ids:
@@ -1526,8 +1526,10 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     fresh = phone_view.view_for(root, ticket)
     if not fresh:
         return None
-    if own_phone(root, to):  # as send_text: the keys of shared links only to the own phones
-        fresh = phone_view.with_link_keys(root, fresh)
+    to_phone = to == "phones" or str(to).startswith("ph_")
+    if own_phone(root, to) or (to_phone and onesend.serves(root)):
+        # as send_text (ORCH-3994): a fan-out send keeps the file keys too; whole links only to the own phones
+        fresh = phone_view.with_link_keys(root, fresh, whole=own_phone(root, to))
     try:
         return _message(root, to, "text", {**body, "ticket_view": fresh}, ticket, reply_to, mid)
     except Refused as e:

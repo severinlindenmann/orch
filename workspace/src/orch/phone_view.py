@@ -2252,9 +2252,12 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
         if not view:
             continue  # can't build it now (no value hider): tried again next pull, until LOAD_AGE
         try:
-            relay.send_text(root, ph, NEW_TEXT, tid, "note", view=view)
-        except Refused:
-            break  # the relay is away: the next pull tries again (until LOAD_AGE)
+            _send_load(root, ph, tid, view)
+        except Refused as e:
+            if relay._unreachable(e):
+                break  # the relay is away: the next pull tries again (until LOAD_AGE)
+            taken.add(x.get("message"))  # ORCH-3994: refused for good: answered, the loads behind it go on
+            continue
         taken.add(x.get("message"))
         sent.append(tid)
 
@@ -2269,6 +2272,25 @@ def sync_loads(root: Path, now: float | None = None) -> list[str]:
 
     update_state(root, drop)
     return sent
+
+
+def _send_load(root: Path, ph: str, tid: str, view: dict) -> None:
+    """Send one loaded page. ORCH-3994: when the relay no longer has a blob the page names (404), the cached
+    ids are forgotten and the page is built and sent once more with fresh uploads (as relay.send_text does for
+    an update), so the same dead blob is never named again."""
+    from orch import relay
+
+    try:
+        relay.send_text(root, ph, NEW_TEXT, tid, "note", view=view)
+    except Refused as e:
+        ids = blob_ids_in(view)
+        if getattr(e, "status", None) != 404 or not ids or not re.search(r"blob|attachment", str(e), re.I):
+            raise
+        forget_blobs(root, blob_ids=ids)
+        fresh = view_for(root, tid, full=True)
+        if not fresh:
+            raise
+        relay.send_text(root, ph, NEW_TEXT, tid, "note", view=fresh)
 
 
 def _loadable(root: Path, state: dict, tid: str, phone: str) -> bool:
@@ -2450,10 +2472,14 @@ def sync_light(root: Path, now: float | None = None) -> list[tuple[str, str]]:
         p["id"] for p in relay._read_dir(root).get("phones", []) if str(p.get("id", "")).startswith("ph_")
     }
     # which tickets exist: the index rows; read in full only the tickets a paired phone lists (ORCH-1622)
-    known = {r["id"] for r in ticketindex.rows(root)}
+    rows = ticketindex.rows(root)
+    known = {r["id"] for r in rows}
+    # ORCH-3994: and only the open ones and those done lately (as sync_open lists them): `synced` keeps every
+    # ticket a phone was ever given (a load of an old one still works), so reading it all grew every pull
+    recent = {r["id"] for r in rows if _is_recent(r, now)}
     before = load_state(root)
     listed_ids = {tid for ph, ids in before.get("synced", {}).items() if ph in paired for tid in ids}
-    all_ = ticketindex.load(root, sorted(listed_ids & known))
+    all_ = ticketindex.load(root, sorted(listed_ids & recent))
     running = {tid: _agent(root, t)[1] for tid, t in all_.items()}  # read before the lock
     due: list[tuple[str, str, dict, str]] = []
 
