@@ -1038,3 +1038,128 @@ async fn an_accept_whose_outcome_is_unknown_keeps_our_row_waiting() {
     assert_eq!(s, 502);
     assert!(d.list().await.is_empty());
 }
+
+/// ORCH-3987: a junk state note that names a real partner (its relay id is public on its card), from `from_addr`
+/// (the proxy's X-Forwarded-For, trusted because the test calls come from this machine).
+async fn junk_note(to: &Relay, claimed: &str, from_addr: &str) -> u16 {
+    let v = json!({"v": 1, "type": "relay-state", "conn_id": "x", "from_relay": claimed,
+        "to_relay": to.relay_id(), "state": "paused", "created_ms": now_ms()});
+    let b = partners::compact(&partners::STATE_FIELDS, &v);
+    reqwest::Client::new()
+        .post(format!("{}/fed/v1/state", to.base))
+        .header("X-Forwarded-For", from_addr)
+        .json(
+            &json!({"note": URL_SAFE_NO_PAD.encode(&b), "sig": URL_SAFE_NO_PAD.encode([0u8; 64])}),
+        )
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+fn refused_lines(r: &Relay) -> i64 {
+    r.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM fed_log WHERE dir='in' AND result='refused'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn junk_calls_naming_a_partner_write_one_log_line_and_lock_out_only_their_sender() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    let before = refused_lines(&b);
+    let mut got = vec![];
+    for _ in 0..40 {
+        got.push(junk_note(&b, &a.relay_id(), "203.0.113.7").await);
+    }
+    // the same answer as for a stranger, then that address is refused for the rest of the minute
+    assert!(got.iter().all(|s| *s == 401 || *s == 429), "{got:?}");
+    assert_eq!(got[0], 401);
+    assert!(got.contains(&429), "{got:?}");
+    // one line a minute, not one per call (two if the minute turned during the test)
+    let lines = refused_lines(&b) - before;
+    assert!(
+        (1..=2).contains(&lines),
+        "{lines} refused lines for {} calls",
+        got.len()
+    );
+    // the real partner, from another address, still gets through
+    let v = a.act(&ia, "pause").await;
+    assert_eq!(v["told"], true, "{v}");
+    assert_eq!(b.only().await["shown"], "paused_them");
+}
+
+#[tokio::test]
+async fn a_flood_of_unsigned_calls_from_many_addresses_does_not_lock_out_a_partner() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    let mut limited = false;
+    for i in 0..(2 * partners::FED_CALLS_PER_MINUTE + 10) {
+        let s = reqwest::Client::new()
+            .post(format!("{}/fed/v1/hello", b.base))
+            .header(
+                "X-Forwarded-For",
+                format!("198.18.{}.{}", i / 250, i % 250 + 1),
+            )
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16();
+        if s == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "the shared cap for unsigned calls holds");
+    // the shared cap is spent; a signed note of the real partner is not counted in it
+    let v = a.act(&ia, "pause").await;
+    assert_eq!(v["told"], true, "{v}");
+    assert_eq!(b.only().await["shown"], "paused_them");
+}
+
+#[tokio::test]
+async fn old_log_lines_are_cleared_by_the_idle_sweep_with_an_index_not_per_call() {
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    let old = orch_relay::util::now() - 91 * 86400;
+    b.sql(&format!(
+        "INSERT INTO fed_log(at, dir, type, result, why) VALUES({old}, 'admin', 'invite', 'ok', 'old')"
+    ));
+    let old_lines = || -> i64 {
+        b.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM fed_log WHERE why='old'", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let plan: String = b
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "EXPLAIN QUERY PLAN DELETE FROM fed_log WHERE at < 1",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("fed_log_at"), "{plan}");
+    // a partner call does no clean-up (b's admin routes would, so look in its database)
+    assert_eq!(a.act(&ia, "pause").await["told"], true);
+    assert_eq!(old_lines(), 1);
+    orch_relay::idle::sweep(&b.app, orch_relay::util::now()).await;
+    assert_eq!(old_lines(), 0);
+}
