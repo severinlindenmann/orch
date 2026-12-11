@@ -768,13 +768,15 @@
   // ORCH-3065: how long each kind of work lasts at today's pace; the accounts it may use, in order, on a hover
   const SOON = new Set(['soon', 'out']);
   function kindsCard(fc) {
+    // ORCH-3740: a kind whose use is not read yet shows no pill; with none read there is nothing to say yet
+    if (fc.kinds.every(r => r.state === 'unknown')) return null;
     const box = h('section', {className: 'card', 'data-kinds': ''},
       h('div', {className: 'card-h'}, h('h2', {text: 'Kinds of work'}), h('span', {className: 'meta', text: fc.pace.words})));
     for (const r of fc.kinds) {
       const who = r.accounts.length ? r.accounts.join(' → ') : 'No account';
       box.append(h('div', {className: 'list-row', 'data-kind': r.kind, title: r.none_set ? who + ' · no account set for it, so it uses the subscriptions' : who},
         h('strong', {className: 'grow', text: r.word}),
-        h('span', {className: SOON.has(r.state) ? 'pill needs' : 'pill', text: r.words})));
+        r.state === 'unknown' ? null : h('span', {className: SOON.has(r.state) ? 'pill needs' : 'pill', text: r.words})));
     }
     return box;
   }
@@ -873,45 +875,52 @@
     const G = groupsOf(m), gone = m.removed || [], parts = [];
     if (m.status) parts.push(statusLine(m.status));
     parts.push(...banners(m));
-    if (!m.accounts.length) {
-      // D4 (26 Nov): the master's one empty page (.page-empty): what is missing, one sentence; Usage fills it itself
-      parts.push(h('section', {className: 'card page-empty state-empty'},
-        h('h2', {text: 'No account found yet'}), h('p', {text: 'Usage adds the helper subscriptions it finds and shows their use here. Nothing to do for you.'})));
-    } else if (m.one_account && G.sub.length === 1) {
+    // ORCH-3740: no account: the status line above says it (no second card that says there is nothing to do)
+    if (m.accounts.length && m.one_account && G.sub.length === 1) {
       parts.push(h('section', {className: 'card page-empty state-empty'},
         h('h2', {text: 'One account found'}), h('p', {text: 'Usage shows its use and warns before it runs out. Switching needs a second account.'})));
     }
     const inOrder = 'used in this order';
-    const subsNote = m.one_account || !m.switcher ? '' : m.switching ? inOrder : 'Switching by itself is off: Usage only shows and warns.';
-    const left = [];
+    const subsNote = m.one_account ? '' : !m.switcher ? 'Usage shows and warns; switching by itself is not set up on this computer.' : m.switching ? inOrder : 'Switching by itself is off: Usage only shows and warns.';
+    const left = [], adds = [];
+    // ORCH-3740: a kind of account with nothing in it is only an Add button at the end of the page
+    const later = (b) => { if (b) adds.push(b); return b; };
     // W-053 (owner 28 Nov): the accounts with their use come first (what is used, when it starts again)
     if (G.sub.length) left.push(group('Subscriptions', subsNote, G.sub.map((a, i) => tile(a, G.sub.length > 1 ? i + 1 : 0))));
     const tool = addButton('Add a helper tool', 'data-add', close => addForm(m.providers || [], close));
-    left.push(group('Helper tools', G.tool.length ? 'Helpers ask here which one to use and stop at the limit.' : '',
-      G.tool.map((a, i) => tile(a, G.tool.length > 1 ? i + 1 : 0)),
-      [removedRow(gone.filter(r => r.type === 'helper-tool'), 'helper tool'), h('div', {className: 'usage-adds'}, tool.button), tool.host]));
+    const toolGone = gone.filter(r => r.type === 'helper-tool');
+    if (G.tool.length || toolGone.length) {
+      left.push(group('Helper tools', G.tool.length ? 'Helpers ask here which one to use and stop at the limit.' : '',
+        G.tool.map((a, i) => tile(a, G.tool.length > 1 ? i + 1 : 0)),
+        [removedRow(toolGone, 'helper tool'), h('div', {className: 'usage-adds'}, tool.button), tool.host]));
+    } else later(tool);
     const right = [];
     // API credits: each its own account, never added together per provider (owner, ORCH-624)
     const canKey = !!(m.key_new && (m.key_new.providers || []).length);
-    if (G.api.length || gone.some(r => r.type === 'api-key') || canKey) {
-      const key = canKey ? addButton('Add an API key', 'data-key-add', close => keyForm(null, close)) : null;
+    const key = canKey ? addButton('Add an API key', 'data-key-add', close => keyForm(null, close)) : null;
+    const keyGone = gone.filter(r => r.type === 'api-key');
+    if (G.api.length || keyGone.length) {
       right.push(group('API credits', G.api.length ? inOrder : '', G.api.map((a, i) => tile(a, G.api.length > 1 ? i + 1 : 0)),
-        [removedRow(gone.filter(r => r.type === 'api-key'), 'credit'), key ? h('div', {className: 'usage-adds'}, key.button) : null, key ? key.host : null]));
-    }
-    parts.push(right.length ? h('div', {className: 'usage-ov'}, h('div', {className: 'usage-col'}, left), h('div', {className: 'usage-col'}, right)) : h('div', {className: 'usage-col'}, left));
+        [removedRow(keyGone, 'credit'), key ? h('div', {className: 'usage-adds'}, key.button) : null, key ? key.host : null]));
+    } else later(key);
+    if (left.length || right.length) parts.push(right.length && left.length ? h('div', {className: 'usage-ov'}, h('div', {className: 'usage-col'}, left), h('div', {className: 'usage-col'}, right)) : h('div', {className: 'usage-col'}, left.length ? left : right));
     // ORCH-2795: model gateways (Databricks AI Gateway): helpers run through them like on any other account
     const gwHost = h('div', {'data-gateway-form': ''});
     const gw = m.gateway_new ? addButton('Add a model gateway', 'data-gateway-add', close => gatewayForm(m, null, close)) : null;
-    parts.push(group('Model gateways', 'Helpers run here by the order, for the kinds of work you pick, up to the limit.',
-      G.gw.map((a, i) => tile(a, G.gw.length > 1 ? i + 1 : 0, gwHost)), [gwHost, gw ? h('div', {className: 'usage-adds'}, gw.button) : null, gw ? gw.host : null]));
+    if (G.gw.length) {
+      parts.push(group('Model gateways', 'Helpers run here by the order, for the kinds of work you pick, up to the limit.',
+        G.gw.map((a, i) => tile(a, G.gw.length > 1 ? i + 1 : 0, gwHost)), [gwHost, gw ? h('div', {className: 'usage-adds'}, gw.button) : null, gw ? gw.host : null]));
+    } else later(gw);
     const under = [];
-    if (m.forecast) under.push(kindsCard(m.forecast));
+    const kinds = m.forecast ? kindsCard(m.forecast) : null;
+    if (kinds) under.push(kinds);
     under.push(history(m.history || []));
     if (m.share) under.push(spreadCard(m.share));
     parts.push(h('div', {className: 'usage-ov2'}, under));
     // today's helper starts per source and the Prepare line follow the short summary
     if (m.spread && m.spread.sources.length && window.UI?.spark) parts.push(today(m.spread));
     if (m.prepare) parts.push(prepareLine(m.prepare));
+    if (adds.length) parts.push(group('Add an account', '', [], [h('div', {className: 'usage-adds'}, adds.map(a => a.button)), ...adds.map(a => a.host)]));
     return parts;
   }
 
@@ -1146,8 +1155,9 @@
     auto.checked = !!m.switching;
     auto.disabled = !embedded || !m.switcher || m.one_account;
     // one account: the empty card below says why switching is off; no second sentence up here
-    autoNote.hidden = m.switcher || !embedded;
-    autoNote.textContent = m.switcher ? '' : 'Switching needs the account switcher on this computer. Usage shows and warns.';
+    // ORCH-3740: the page opens with the status line; why switching is off is said next to the subscriptions
+    autoNote.hidden = true;
+    autoNote.textContent = '';
     const edit = $('edit');
     edit.hidden = editing;
     edit.disabled = !embedded || !m.accounts.length || null;
