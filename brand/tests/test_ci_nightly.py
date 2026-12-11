@@ -44,3 +44,17 @@ def test_the_route_steps_see_the_nightly_as_a_schedule_run():
 def test_the_nightly_runs_no_more_add_on_suites_than_the_schedule_did():
     # the schedule never matched the manual run's Mac clause of the add-on suites; the nightly input must not either
     assert "(github.event_name == 'workflow_dispatch' && !inputs.nightly && needs.route.outputs.where == 'mac')" in CI
+
+
+def test_the_ci_nightly_starts_the_other_nightlies_without_a_cron():
+    # ORCH-3909: their own orch scripts were never allowed, so the allowed ci-nightly run starts them
+    job = CI[CI.index("\n  nightlies:\n") : CI.index("\n  gate:\n")]
+    assert "if: inputs.nightly && github.ref == 'refs/heads/develop'" in job
+    assert "actions: write" in job
+    assert "for w in quarantine.yml perf.yml w2w-phone.yml; do" in job
+    assert "-f nightly=true" in job
+    for name in ("quarantine", "perf", "w2w-phone"):
+        wf = (ROOT / ".github" / "workflows" / f"{name}.yml").read_text()
+        on = wf[wf.index("\non:\n") :]
+        assert "cron:" not in on.split("\njobs:")[0]
+        assert re.search(r"^      nightly:\n", on, re.MULTILINE), name
