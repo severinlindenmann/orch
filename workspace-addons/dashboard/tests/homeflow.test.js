@@ -169,9 +169,14 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
   assert.equal(text(key(p2, 'needs-card')), 'Needs you0Nothing needs you now.');
   assert.ok(!key(p2, 'blocked'));
   // a result whose card cannot be closed yet (a question still open on it) opens on Review
-  const one = homeCtx([{id:'r1', key:'PIL-1', title:'Result', status:'review'}], [], {review:cards(rcard('r1', {blocked:'A question on this ticket still waits for your answer.', ask:'Look at the French version.'})),
+  const one = homeCtx([{id:'r1', key:'PIL-1', title:'Result', status:'review'}], [], {review:cards(rcard('r1', {blocked:'A question on this ticket still waits for your answer.', need:'A question on this ticket still waits for your answer'})),
     counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}]}}}).home();
-  assert.match(text(key(one, 'need-core:review:r1')), /^checkLook at the French version\.PIL-1 ?ResultOpen to decide$/);
+  assert.match(text(key(one, 'need-core:review:r1')), /^checkA question on this ticket still waits for your answer\.PIL-1 ?ResultOpen to decide$/);
+  // a result the Reviewer left for the person (the core's stopped: reviewer:unsure item) is a result row with Close it
+  const unsure = homeCtx([{id:'r2', key:'PIL-2', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r2', {ask:'Look at the result: Close it if it is right, or press Keep working.'})),
+    counts:{needs_you:{stopped:1, queue:[], items:[{ticket:'r2', question:null, stopped:'reviewer:unsure', row:'core:unsure:r2'}]}}}).home();
+  assert.match(text(key(unsure, 'need-core:review:r2')), /^checkThe result is ready to check\.PIL-2 ?Paint the roomComment$/, 'never the card\'s words about Review\'s buttons');
+  assert.equal(key(unsure, 'need-close-core:review:r2').attrs['data-result'], 'core:review:r2');
   // a read-only copy answers nothing: Open goes to the ticket
   const copy = homeCtx(list, calm, {review:cards(qcard('t1', true)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}}}, {snapshot:true}).home();
   assert.equal(key(copy, 'need-open-core:q:t1:q1').attrs.href, '#ticket/t1');

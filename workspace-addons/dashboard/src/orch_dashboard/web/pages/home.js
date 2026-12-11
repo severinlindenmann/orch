@@ -515,19 +515,22 @@ function needQuestionRow(item, fill) {
 function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;
-  const id = 'core:review:' + t.id, card = reviewCardOf(id), ask = clean(card?.card?.ask || '');
+  // the card's short need ("A part you asked for may be missing") when it has one; its long ask names Review's buttons
+  const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.?$/, '.');
   const here = !snapshot && card && !card.card?.blocked && typeof card.digest === 'string';
   const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
     h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
     : h('a', {className:'btn outline sm', href:snapshot ? href(t.id) : needAddress(id), 'data-key':'need-open-' + id}, snapshot ? 'Open' : 'Open to decide');
-  return needItemRow(id, 'ok', 'check', ask || 'The result is ready to check.', t, side);
+  return needItemRow(id, 'ok', 'check', need.length > 1 ? need : 'The result is ready to check.', t, side);
 }
 function needsCard(items, waiting, filled) {
   const rows = [];
   for (const i of items) {
     if (rows.length >= NEEDS_SHOWN) break;
     const fill = filled && !rows.length;
-    const row = i.question ? needQuestionRow(i, fill) : !i.stopped && !i.start && !i.row ? needResultRow(i, fill) : null;
+    // a result the Reviewer left for the person (stopped: reviewer:unsure) is its Check card on Review: a result row too
+    const result = !i.question && !i.start && (!i.stopped || i.stopped === 'reviewer:unsure');
+    const row = i.question ? needQuestionRow(i, fill) : result ? needResultRow(i, fill) : null;
     if (row) rows.push(row);
   }
   const rest = Math.max(0, waiting - rows.length);
@@ -577,8 +580,9 @@ function doneTodayRow(all) {
     h('span', {className:'short-side'}, iconEl('chevron-right')));
 }
 function greeting() {
-  const hour = now().getHours(), who = clean(String(state.people?.me || state.who || '')).trim();
-  return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (who && who.length <= 40 ? ', ' + who : '');
+  // the name the person picked ("You: ..."), never the computer's login
+  const hour = now().getHours(), who = clean(String(state.people?.me || '')).trim();
+  return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (who && who !== state.login && who.length <= 40 ? ', ' + who : '');
 }
 function home() {
   const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:needCount} = needsToday(), all = tickets();
