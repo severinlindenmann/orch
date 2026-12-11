@@ -25,6 +25,41 @@ fn check_blob(blob: &Bytes) -> ApiResult<()> {
     Ok(())
 }
 
+/// The workspace's file quota (ORCH-4008): one more file of `stored` bytes (in place of `except`, for a
+/// replace) must stay within its count and byte limits. Checked before the body is read (cheap, with the
+/// announced length) and again under the database lock with the stored row.
+pub fn quota(
+    st: &State,
+    c: &rusqlite::Connection,
+    ws: &str,
+    except: &str,
+    stored: i64,
+) -> ApiResult<()> {
+    let (n, bytes) = db::file_use(c, ws, except)?;
+    let max_files = st.cfg.workspace_max_files;
+    if max_files > 0 && n + 1 > max_files {
+        return Err(ApiError::new(
+            507,
+            "quota_exceeded",
+            format!(
+                "This workspace already has {n} files, the most it may keep. Delete some first."
+            ),
+        ));
+    }
+    let max_bytes = (st.cfg.workspace_max_mb as i64).saturating_mul(1024 * 1024);
+    if max_bytes > 0 && bytes.saturating_add(stored) > max_bytes {
+        return Err(ApiError::new(
+            507,
+            "quota_exceeded",
+            format!(
+                "This workspace's files would take more than {} MB. Delete some first.",
+                st.cfg.workspace_max_mb
+            ),
+        ));
+    }
+    Ok(())
+}
+
 // Old clients omit the original size; invalid claims fall back to the stored blob length.
 fn content_size(blob: &Bytes, original_size: Option<i64>) -> i64 {
     original_size
@@ -82,20 +117,25 @@ pub fn replace(
     check_blob(&blob)?;
     let size = content_size(&blob, original_size);
     let f = own_live(st, w, id)?;
+    let stored = blob.len() as i64;
+    quota(st, &st.db.lock().unwrap(), &w.id, id, stored)?;
     let tmp = blob_path(st, &format!("{id}.{}.tmp", util::rand_id(12)));
     std::fs::write(&tmp, &blob)?;
-    if let Err(e) = std::fs::rename(&tmp, blob_path(st, id)) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
-    // a delete or sweep may have removed the row meanwhile: do not leave an orphan blob
-    {
+    // the quota again, the swap and the new size under one lock: parallel uploads cannot all pass, and a
+    // delete or sweep that removed the row meanwhile leaves no orphan blob
+    let swapped = (|| {
         let c = st.db.lock().unwrap();
         if db::get_file(&c, id)?.is_none() {
-            let _ = std::fs::remove_file(blob_path(st, id));
             return Err(ApiError::not_found("No such file."));
         }
-        db::update_file_size(&c, id, size)?;
+        quota(st, &c, &w.id, id, stored)?;
+        std::fs::rename(&tmp, blob_path(st, id))?;
+        db::update_file_size(&c, id, size, stored)?;
+        Ok(())
+    })();
+    if let Err(e) = swapped {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
     Ok(json!({
         "id": id,
@@ -115,6 +155,8 @@ pub fn upload(
     check_blob(&blob)?;
     let size = content_size(&blob, original_size);
     let id = format!("f_{}", util::rand_id(16));
+    let stored = blob.len() as i64;
+    quota(st, &st.db.lock().unwrap(), &w.id, "", stored)?;
     std::fs::write(blob_path(st, &id), &blob)?;
     let row = FileRow {
         id: id.clone(),
@@ -123,7 +165,12 @@ pub fn upload(
         created_at: util::now(),
         expires_at: expires_at.clone(),
     };
-    match db::insert_file(&st.db.lock().unwrap(), &row) {
+    // checked again with the insert under one lock: parallel uploads of one workspace cannot all pass
+    let stored_row = {
+        let c = st.db.lock().unwrap();
+        quota(st, &c, &w.id, "", stored).and_then(|_| Ok(db::insert_file(&c, &row, stored)?))
+    };
+    match stored_row {
         Ok(true) => {}
         Ok(false) => {
             // the workspace was deleted while the file came in
@@ -132,7 +179,7 @@ pub fn upload(
         }
         Err(e) => {
             let _ = std::fs::remove_file(blob_path(st, &id));
-            return Err(e.into());
+            return Err(e);
         }
     }
     Ok(json!({

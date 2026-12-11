@@ -143,6 +143,132 @@ pub async fn me_patch(
     Ok((StatusCode::ACCEPTED, Json(out)))
 }
 
+/// Largest app bundle.
+pub const MAX_BUNDLE: usize = 100 * 1024 * 1024;
+
+fn content_length(h: &HeaderMap) -> i64 {
+    h.get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(0)
+}
+
+/// Uploads of one workspace read at the same time (files and app bundles together, ORCH-4008).
+pub const UPLOADS_PER_WORKSPACE: usize = 2;
+
+/// A workspace's place among its own uploads, given back when dropped (also when the request is
+/// cancelled while it waits for a server turn).
+struct WsPlace {
+    st: State,
+    ws: String,
+}
+
+impl WsPlace {
+    fn take(st: &State, ws: &str) -> ApiResult<Self> {
+        let mut m = st.uploading.lock().unwrap();
+        let n = m.entry(ws.to_string()).or_default();
+        if *n >= UPLOADS_PER_WORKSPACE {
+            return Err(ApiError::new(
+                429,
+                "rate_limited",
+                "This workspace is already sending two uploads. Try again when one is done.",
+            ));
+        }
+        *n += 1;
+        Ok(WsPlace {
+            st: st.clone(),
+            ws: ws.to_string(),
+        })
+    }
+}
+
+impl Drop for WsPlace {
+    fn drop(&mut self) {
+        let mut m = self.st.uploading.lock().unwrap();
+        if let Some(n) = m.get_mut(&self.ws) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.ws);
+            }
+        }
+    }
+}
+
+/// One upload's turn to hold its body in memory (ORCH-4008): a place among the workspace's own uploads
+/// (a third answers 429 at once) and one of the server's `uploads_at_once` turns (waited for at most
+/// `upload_wait_ms`, then 503). Given back when dropped.
+pub struct UploadTurn {
+    _permit: tokio::sync::OwnedSemaphorePermit,
+    _place: WsPlace,
+}
+
+/// Takes an upload turn; refuses at once (413) a body whose announced length is over `cap`.
+pub async fn upload_turn(
+    st: &State,
+    ws: &str,
+    h: &HeaderMap,
+    cap: usize,
+    too_big: &str,
+) -> ApiResult<UploadTurn> {
+    let announced = h
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if announced.is_some_and(|n| n > cap as u64) {
+        return Err(ApiError::too_large(too_big));
+    }
+    let place = WsPlace::take(st, ws)?;
+    let wait = std::time::Duration::from_millis(st.cfg.upload_wait_ms);
+    let permit = tokio::time::timeout(wait, st.uploads.clone().acquire_owned())
+        .await
+        .map_err(|_| ApiError::new(503, "busy", "Publish is busy. Try again in a moment."))?
+        .map_err(ApiError::internal)?;
+    Ok(UploadTurn {
+        _permit: permit,
+        _place: place,
+    })
+}
+
+/// Reads a whole upload body while holding an `UploadTurn`: at most `cap` bytes (413), at most
+/// `upload_secs` in all and `upload_idle_secs` without a byte (408): a stalled upload gives its turn back.
+pub async fn read_body(
+    st: &State,
+    _turn: &UploadTurn,
+    body: Body,
+    cap: usize,
+    too_big: &str,
+) -> ApiResult<Bytes> {
+    use http_body_util::BodyExt;
+    let started = std::time::Instant::now();
+    let total = std::time::Duration::from_secs(st.cfg.upload_secs);
+    let idle = std::time::Duration::from_secs(st.cfg.upload_idle_secs);
+    let slow = || {
+        ApiError::new(
+            408,
+            "request_timeout",
+            "The upload took too long. Try again.",
+        )
+    };
+    let mut body = body;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        let left = total.saturating_sub(started.elapsed());
+        let next = tokio::time::timeout(left.min(idle), body.frame())
+            .await
+            .map_err(|_| slow())?;
+        let Some(frame) = next else { break };
+        let frame = frame.map_err(|_| ApiError::invalid("The upload was interrupted."))?;
+        if let Ok(data) = frame.into_data() {
+            if buf.len() + data.len() > cap {
+                return Err(ApiError::too_large(too_big));
+            }
+            buf.extend_from_slice(&data);
+        }
+    }
+    Ok(Bytes::from(buf))
+}
+
 pub async fn files_post(
     St(st): St<State>,
     h: HeaderMap,
@@ -154,14 +280,12 @@ pub async fn files_post(
         return Err(ApiError::forbidden("This workspace may not upload files."));
     }
     let expires = expiry(&st, &w, &q, "files")?;
-    let bytes: Bytes = axum::body::to_bytes(body, st.cfg.max_blob_bytes())
-        .await
-        .map_err(|_| {
-            ApiError::too_large(format!(
-                "The file is larger than {} MB.",
-                st.cfg.max_file_mb
-            ))
-        })?;
+    // the quota before a single body byte (with the announced length), again under the insert lock
+    let announced = content_length(&h);
+    files::quota(&st, &st.db.lock().unwrap(), &w.id, "", announced)?;
+    let too_big = format!("The file is larger than {} MB.", st.cfg.max_file_mb);
+    let turn = upload_turn(&st, &w.id, &h, st.cfg.max_blob_bytes(), &too_big).await?;
+    let bytes = read_body(&st, &turn, body, st.cfg.max_blob_bytes(), &too_big).await?;
     let v = files::upload(&st, &w, bytes, expires, q.size)?;
     Ok((StatusCode::CREATED, Json(v)).into_response())
 }
@@ -247,14 +371,10 @@ pub async fn files_put(
         return Err(ApiError::forbidden("This workspace may not upload files."));
     }
     files::own_live(&st, &w, &id)?;
-    let bytes: Bytes = axum::body::to_bytes(body, st.cfg.max_blob_bytes())
-        .await
-        .map_err(|_| {
-            ApiError::too_large(format!(
-                "The file is larger than {} MB.",
-                st.cfg.max_file_mb
-            ))
-        })?;
+    files::quota(&st, &st.db.lock().unwrap(), &w.id, &id, content_length(&h))?;
+    let too_big = format!("The file is larger than {} MB.", st.cfg.max_file_mb);
+    let turn = upload_turn(&st, &w.id, &h, st.cfg.max_blob_bytes(), &too_big).await?;
+    let bytes = read_body(&st, &turn, body, st.cfg.max_blob_bytes(), &too_big).await?;
     Ok(Json(files::replace(&st, &w, &id, bytes, q.size)?))
 }
 
@@ -275,10 +395,17 @@ pub async fn apps_put(
         ));
     }
     let expires = expiry(&st, &w, &q, "apps")?;
-    let bytes = axum::body::to_bytes(body, 100 * 1024 * 1024)
-        .await
-        .map_err(|_| ApiError::too_large("The app bundle is larger than 100 MB."))?;
-    apps::deploy(&st, &w, &name, bytes, expires, q.want_new_token())
+    // ORCH-4008: the workspace's one deploy place, its app count and an upload turn come BEFORE the body
+    // is read, so one workspace cannot hold many bundles in memory at once
+    apps::app_quota(&st, &w, &name)?;
+    let slot = apps::DeploySlot::take(&st, &w.id)?;
+    let too_big = "The app bundle is larger than 100 MB.";
+    let turn = upload_turn(&st, &w.id, &h, MAX_BUNDLE, too_big).await?;
+    let bytes = read_body(&st, &turn, body, MAX_BUNDLE, too_big).await?;
+    // the turn is for reading only: a long build must not hold up other uploads. The bundle stays in
+    // memory through the deploy, at most one per workspace (its deploy place).
+    drop(turn);
+    apps::deploy(&st, slot, &w, &name, bytes, expires, q.want_new_token())
         .await
         .map(Json)
 }

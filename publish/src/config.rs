@@ -9,6 +9,18 @@ pub struct Config {
     pub private_listen: Option<String>,
     pub private_url: Option<String>,
     pub max_file_mb: u64,
+    /// Upload bodies (files and app bundles) held in memory at the same time, over all workspaces (ORCH-4008).
+    pub uploads_at_once: usize,
+    /// How long an upload waits for its turn before the answer "busy" (503).
+    pub upload_wait_ms: u64,
+    /// A whole upload body at most this long; a slow or stalled one gives its turn back (408).
+    pub upload_secs: u64,
+    /// Seconds an upload may send nothing before it is ended (408).
+    pub upload_idle_secs: u64,
+    /// Per workspace: most files, most stored file bytes and most apps (ORCH-4008; 0 = no limit).
+    pub workspace_max_files: i64,
+    pub workspace_max_mb: u64,
+    pub workspace_max_apps: i64,
     pub default_days: i64,
     pub max_days: i64,
     pub admin_token: String,
@@ -172,6 +184,13 @@ impl Config {
             private_listen: None,
             private_url: None,
             max_file_mb: 100,
+            uploads_at_once: 4,
+            upload_wait_ms: 5_000,
+            upload_secs: 900,
+            upload_idle_secs: 30,
+            workspace_max_files: 2_000,
+            workspace_max_mb: 5_120,
+            workspace_max_apps: 20,
             default_days: 7,
             max_days: 90,
             admin_token,
@@ -220,6 +239,13 @@ impl Config {
             .map(|v| v.trim().trim_end_matches('/').to_string())
             .filter(|v| !v.is_empty());
         c.max_file_mb = env_or("MAX_FILE_MB", c.max_file_mb);
+        c.uploads_at_once = env_or("UPLOADS_AT_ONCE", c.uploads_at_once).max(1);
+        c.upload_wait_ms = env_or("UPLOAD_WAIT_MS", c.upload_wait_ms);
+        c.upload_secs = env_or("UPLOAD_SECS", c.upload_secs).max(1);
+        c.upload_idle_secs = env_or("UPLOAD_IDLE_SECS", c.upload_idle_secs).max(1);
+        c.workspace_max_files = env_or("WORKSPACE_MAX_FILES", c.workspace_max_files);
+        c.workspace_max_mb = env_or("WORKSPACE_MAX_MB", c.workspace_max_mb).min(1 << 40);
+        c.workspace_max_apps = env_or("WORKSPACE_MAX_APPS", c.workspace_max_apps);
         c.default_days = env_or("DEFAULT_DAYS", c.default_days);
         c.max_days = env_or("MAX_DAYS", c.max_days);
         c.health_secs = env_or("HEALTH_SECS", c.health_secs);
