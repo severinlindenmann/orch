@@ -4,6 +4,10 @@ use crate::{apps, db, err::ApiResult, files, util, State};
 /// running deploy of one of its apps to end (the admin delete); else such an app is left for the next sweep.
 /// Safe to run again: it lists what is left each time.
 pub async fn purge_workspace(st: &State, id: &str, wait: bool) -> ApiResult<()> {
+    // only ever what a deleted workspace left (never a workspace that exists)
+    if db::get_workspace(&st.db.lock().unwrap(), id)?.is_some() {
+        return Ok(());
+    }
     let fids = db::file_ids_of(&st.db.lock().unwrap(), id)?;
     for f in fids {
         files::remove(st, &f);
@@ -35,13 +39,23 @@ pub async fn purge_workspace(st: &State, id: &str, wait: bool) -> ApiResult<()> 
     Ok(())
 }
 
+/// ORCH-4010: finishes workspace deletes that were cut off (server restart, error). Runs in the hourly sweep
+/// and at start, before the apps are resumed.
+pub async fn purge_orphans(st: &State) {
+    let orphans = match db::orphan_workspaces(&st.db.lock().unwrap()) {
+        Ok(v) => v,
+        Err(e) => return tracing::warn!("leftovers of deleted workspaces cannot be listed: {e}"),
+    };
+    for w in orphans {
+        if let Err(e) = purge_workspace(st, &w, false).await {
+            tracing::warn!(workspace = %w, "leftovers of a deleted workspace not removed: {}", e.message);
+        }
+    }
+}
+
 /// Removes expired files and apps, and what is left of deleted workspaces. Runs hourly; tests call it directly.
 pub async fn sweep(st: &State) {
-    // ORCH-4010: a workspace delete that was cut off (server restart, error) is finished here
-    let orphans = db::orphan_workspaces(&st.db.lock().unwrap()).unwrap_or_default();
-    for w in orphans {
-        let _ = purge_workspace(st, &w, false).await;
-    }
+    purge_orphans(st).await;
     let now = util::now();
     let (ids, names) = {
         let c = st.db.lock().unwrap();
