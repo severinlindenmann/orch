@@ -7,11 +7,11 @@ import json
 import os
 import secrets
 import sys
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from orch import statefile
 from orch.errors import Refused as CoreRefused
 from orch.net import when as local_when
 
@@ -43,8 +43,9 @@ def remote_allowed():
 
 def read(root, name):
     p = repo.safe(root, f"run/sync/{name}.json")
-    data = json.loads(p.read_text()) if p.exists() else {}
-    if not isinstance(data, dict):
+    notes = []
+    data = statefile.read_json(p, kind=None, notes=notes)  # utf-8 on every OS, a byte order mark is skipped
+    if notes or not isinstance(data, dict):
         raise repo.Refused("Invalid local sync settings or state")
     return data
 
@@ -89,14 +90,8 @@ def status_line(s):
 
 def save_settings(root, settings):
     target = repo.safe(root, "run/sync/settings.json")
-    with tempfile.NamedTemporaryFile(mode="w", dir=repo.local_dir(root), delete=False) as f:
-        json.dump(settings, f)
-        f.flush()
-        os.fsync(f.fileno())
-    try:
-        os.replace(f.name, target)
-    finally:
-        Path(f.name).unlink(missing_ok=True)
+    # Windows: a reader holding the file open is waited out
+    statefile.write_json(target, settings, indent=None, fsync=True)
 
 
 ADDRESS = "run/sync/address.json"  # the address the person chose (set / use-public), written by apply_set
@@ -141,8 +136,8 @@ def address_confirmed(root, address):
     if not isinstance(address, str) or not address:
         return False
     try:
-        data = json.loads(repo.safe(root, ADDRESS).read_text())
-    except (ValueError, OSError, RecursionError):
+        data = statefile.read_json(repo.safe(root, ADDRESS), None, kind=None)
+    except (ValueError, OSError):
         return False
     return isinstance(data, dict) and data.get("sha256") == _address_record(address)["sha256"]
 
@@ -161,8 +156,8 @@ def confirmed_remote(root, settings):
 def address_change(root):
     """{old, new, by, at} of a remote address change that waits for the person's Undo or Keep, else None."""
     try:
-        data = json.loads(repo.safe(root, ADDRESS_CHANGE).read_text())
-    except (ValueError, OSError, RecursionError, repo.Refused):
+        data = statefile.read_json(repo.safe(root, ADDRESS_CHANGE), None, kind=None)
+    except (ValueError, OSError, repo.Refused):
         return None
     if not isinstance(data, dict) or not all(
         isinstance(data.get(k), str) and data[k] for k in ("old", "new")
