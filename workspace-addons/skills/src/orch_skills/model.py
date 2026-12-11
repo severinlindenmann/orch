@@ -618,8 +618,9 @@ def build(root: Path, account_home: Path | None = None) -> dict:
     from . import bin as skill_bin
 
     root = Path(root)
-    with contextlib.suppress(Exception), skill_bin.locked(root, wait=1.0):  # a cut-off move is finished or undone
-        skill_bin.recover(root, account_home)  # first; while another change runs, the next look does it
+    if skill_bin.unfinished(root, account_home):  # ORCH-3843: the lock and the hashing only for a cut-off move
+        with contextlib.suppress(Exception), skill_bin.locked(root, wait=1.0):  # it is finished or undone
+            skill_bin.recover(root, account_home)  # first; while another change runs, the next look does it
     lg = logins(root)
     data = {
         "schema": SCHEMA,

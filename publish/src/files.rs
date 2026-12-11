@@ -123,9 +123,17 @@ pub fn upload(
         created_at: util::now(),
         expires_at: expires_at.clone(),
     };
-    if let Err(e) = db::insert_file(&st.db.lock().unwrap(), &row) {
-        let _ = std::fs::remove_file(blob_path(st, &id));
-        return Err(e.into());
+    match db::insert_file(&st.db.lock().unwrap(), &row) {
+        Ok(true) => {}
+        Ok(false) => {
+            // the workspace was deleted while the file came in
+            let _ = std::fs::remove_file(blob_path(st, &id));
+            return Err(ApiError::unauthorized());
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(blob_path(st, &id));
+            return Err(e.into());
+        }
     }
     Ok(json!({
         "id": id,

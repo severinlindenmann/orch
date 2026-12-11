@@ -145,6 +145,8 @@ class FakeService:
                             svc.loaded, job["polls"] = True, 0
                         job["polls"] += 1
                         st = "running" if job["polls"] < 2 else ("failed" if svc.mode == "fail" else "done")
+                        if svc.mode == "stuck":  # a job that never leaves running (ORCH-3798)
+                            st = "running"
                     out = {"id": parts[3], "status": st}
                     if st == "failed":
                         out["error"] = "transcription_failed"
@@ -207,7 +209,7 @@ class Companion:
     """orch Companion headless with a fake call (yes at 3 s, call app off at 9 s) and fake audio; the wanted file
     is renewed every second as the workspace would, with the transcription service."""
 
-    def __init__(self, exe, home, port, others=None, call=YES_CALL, own=False, mic=False):
+    def __init__(self, exe, home, port, others=None, call=YES_CALL, own=False, mic=False, env=None):
         self.home = home
         self.others = others or {}  # more workspaces that want calls: name -> service
         (home / "wanted").mkdir(parents=True)
@@ -227,6 +229,7 @@ class Companion:
             "ORCH_COMPANION_PIECE_SECONDS": "4",
             "ORCH_COMPANION_RETRY_SECONDS": "1",
             "ORCH_COMPANION_POLL_SECONDS": "0.1",
+            **(env or {}),
         }
         argv = [str(exe), "--headless", "--fake-input", str(fake), "--fake-audio"]
         if mic:  # the real microphone path on a fake device; "<seconds> mic <hz>" lines switch it (ORCH-3031)
@@ -582,6 +585,23 @@ def test_service_down_shows_a_plain_message_keeps_the_recording_and_retries(tmp_
         c.close()
         if svc:
             svc.stop()
+
+
+@MAC
+def test_a_job_that_never_finishes_goes_back_to_the_line_and_says_so(tmp_path, companion_exe):
+    # ORCH-3798: the wait for one piece's job has an end; the job is deleted on the service, the wait is shown
+    svc = FakeService(mode="stuck")
+    c = Companion(companion_exe, tmp_path / "home", svc.port, env={"ORCH_COMPANION_PIECE_WAIT_SECONDS": "2"})
+    try:
+        _, t = c.wait(lambda t: t["state"] == "waiting" and "is busy" in (t.get("problem") or ""), 60)
+        assert "tries again at" in t["problem"] and "The recording is kept." in t["problem"]
+        assert svc.deleted, "the stuck job was not deleted on the service"
+        svc.mode = "ok"  # the service works again: the transcript comes
+        _, t = c.wait(lambda t: t["state"] == "done", 60)
+        assert {x["who"] for x in t["lines"]} == {"me", "others"}
+    finally:
+        c.close()
+        svc.stop()
 
 
 @MAC

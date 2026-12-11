@@ -461,7 +461,8 @@ test('home: notices fold into one quiet line, are not counted, and Show lists th
   const c = context(items, {needsList:() => needs, snapshot:false, button:(label, cls, click) => ({tag:'button', attrs:{className:cls}, children:[label], click}), addons:() => [{name:'sync', dashboard:{label:'Sync'}}], addonLabel:a => a.dashboard.label});
   const text = JSON.stringify(c.home());
   assert.equal(c.needsToday().count, 1);
-  assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting assert.match(text, /3 sync notes, nothing to do/); assert.doesNotMatch(text, /Restored it/);
+  assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
+  assert.match(text, /3 sync notes, nothing to do/); assert.doesNotMatch(text, /Restored it/);
 });
 
 // Dash 01: clean() drops leading test tags and trailing machine stamps, keeps a title that is only a tag.
@@ -846,7 +847,8 @@ test('home: a ticket in Review that also asks a question counts once, and the ti
   assert.equal(today.count, today.groups.length + today.review.length, 'one question per ticket plus the results shown as result rows');
   assert.equal(today.count, 4);
   const page = JSON.stringify(c.home());
-  assert.match(page, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting assert.doesNotMatch(page, /2 questions · 2 results to review/);  // ORCH-1616
+  assert.match(page, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
+  assert.doesNotMatch(page, /2 questions · 2 results to review/);  // ORCH-1616
 });
 test('ORCH-705: work that stopped is part of the one number, so Home, the top bar, Menu, the Focus bar and the wall agree', () => {
   const items = [{id:'a', title:'T a', status:'review'}, {id:'d', title:'T d', status:'review'}, {id:'b', title:'T b', status:'active'}, {id:'c', title:'T c', status:'waiting'}];
@@ -857,7 +859,8 @@ test('ORCH-705: work that stopped is part of the one number, so Home, the top ba
   assert.equal(c.needsToday().count, 4);
   assert.equal(c.needsYouTotal(), 4, 'the number the top bar, Menu, Focus bar and wall read');
   const page = JSON.stringify(c.home());
-  assert.match(page, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting assert.doesNotMatch(page, /2 stuck tickets · 1 question/);  // ORCH-1616
+  assert.match(page, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
+  assert.doesNotMatch(page, /2 stuck tickets · 1 question/);  // ORCH-1616
 });
 test('ORCH-184: one finish time and one wait time per ticket on every page', () => {
   const t = {id:'a', status:'done', done_at:'2026-11-15T10:24:00Z', updated_at:'2026-11-17T09:00:00Z', history:[{at:'2026-11-13T08:00:00Z', text:'Status review -> done'}]};
@@ -948,4 +951,32 @@ test('home: a result the merge queue holds is no row and no count, only one line
   assert.match(text, /1 in the merge queue, nothing to do/);
   assert.doesNotMatch(text, /Queued fix/);
   assert.equal(c.queueLine([]), null, 'nothing held: no line');
+});
+// ORCH-3737: Home said "All 244 tickets" while the Tickets list it opens said "Ticket · 241". One fixture, both numbers.
+test('ORCH-3737: Home\'s "All N tickets" opens a Tickets list whose header says the same N', () => {
+  const items = [
+    {id:'o', key:'P-1', title:'Open', status:'open'}, {id:'a', key:'P-2', title:'Working', status:'active'},
+    {id:'d1', key:'P-3', title:'Done one', status:'done'}, {id:'d2', key:'P-4', title:'Done two', status:'done'},
+    {id:'x', key:'P-5', title:'Dropped', status:'dropped'},
+    {id:'r', key:'P-6', title:'Every morning', status:'open', repeat:{cron:'0 7 * * *'}},  // Ongoing: not in Work
+    {id:'k', key:'P-7', title:'Kept, asks', status:'active', kept_open:true, questions:[{id:'q1', text:'Which?'}]},  // Ongoing but needs you: in Work
+  ];
+  // the server knows of 5 finished tickets; the page holds only the 2 newest (older ones load on demand)
+  const counts = {total:8, by_status:{open:2, active:2, done:5, dropped:1}};
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null), addEventListener(){}, dataset:{}, classList:{add(){}}});
+  for (const storedTopOn of [false, true]) {
+    const loc = {hash:'#home'};
+    const c = context(items.filter(t => t.status !== 'dropped'), {h, iconEl:() => null, parentLine:() => null, snapshot:false, locks:new Set(), URLSearchParams,
+      location:loc, history:{replaceState(_, __, next) { loc.hash = next; }}, localStorage:{getItem:() => storedTopOn ? '1' : null, setItem(){}},
+      state:{ticket_counts:counts}, heading:(t, sub, o) => h('h1', {}, t, sub, o?.actions), button:label => ({tag:'button', children:[label], dataset:{}})});
+    const link = nodes(c.home(), n => n.attrs?.['data-key'] === 'all-tickets')[0];
+    assert.ok(link, 'Home links to all tickets');
+    const n = Number(/^All (\d+) tickets →$/.exec(link.children.join(''))[1]);
+    assert.equal(n, 8, '2 open + 1 Ongoing that needs you + 5 finished; dropped and Ongoing left out');
+    loc.hash = link.attrs.href;
+    c.syncTicketAddress();
+    c.snapshot = true;  // rows without their action menus: only the header is checked here
+    const head = nodes(c.ticketTable(c.filteredTickets()), n => n.tag === 'th' && /^Ticket · /.test(n.children.join('')))[0];
+    assert.equal(head.children.join(''), 'Ticket · ' + n, storedTopOn ? 'also when Top tickets only was left on' : 'the same N');
+  }
 });

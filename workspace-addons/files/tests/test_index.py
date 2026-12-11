@@ -284,3 +284,39 @@ def test_a_file_that_cannot_be_read_now_is_tried_again(ws, monkeypatch):
     monkeypatch.setattr(walk, "read_head", real)
     index.refresh(ws)
     assert index.search(ws, "december")["items"][0]["path"] == "notes.md"
+
+
+def test_an_anchored_folder_rule_hides_only_the_top_folder():
+    """ORCH-3796: '/logs/' hides the top logs folder, as git does, not docs/logs too."""
+    ig = walk.Ignore("", ["/logs/", "cache/"])
+    assert ig.match("logs", True) is True
+    assert ig.match("docs/logs", True) is None
+    assert ig.match("docs/cache", True) is True  # no leading slash: any depth
+
+
+def test_a_walk_cut_short_keeps_the_ticket_files_and_deletes_nothing(built, monkeypatch):
+    """ORCH-3796: past MAX_FILES the ticket files left the index and refresh deleted every row past the cap."""
+    before = index.tree(built)
+    monkeypatch.setattr(walk, "MAX_FILES", 2)
+    cut: list = []
+    got = [e.path for e in walk.walk(str(built), cut=cut)]
+    assert cut == [True]
+    assert ".orch/tickets/t_abc123/artifacts/summary.md" in got
+    assert len([p for p in got if not p.startswith(".orch/")]) == 2
+    index.refresh(built)
+    assert index.tree(built) == before  # nothing was deleted
+
+
+def test_a_folder_counts_only_its_own_case(built):
+    """ORCH-3796: LIKE ignores case, so 'Finance' also counted a 'finance/...' folder (a different one on Linux)."""
+    con = index.connect(built, write=True)
+    try:
+        con.execute(
+            "INSERT INTO files(path, folder, name, kind, size, mtime, ticket, private) "
+            "VALUES('finance/q1/x.md', 'finance/q1', 'x.md', 'md', 1, 1, NULL, 0)"
+        )
+        con.commit()
+    finally:
+        con.close()
+    assert [f["name"] for f in index.folder(built, "Finance")["folders"]] == []
+    assert [f["name"] for f in index.folder(built, "finance")["folders"]] == ["q1"]

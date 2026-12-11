@@ -151,6 +151,20 @@ def test_insights_is_a_page_server(ws):
     assert token and pagelaunch.consume_launch_token(ws, "insights", token)
 
 
+def test_a_wrong_launch_token_leaves_the_pending_link(ws, monkeypatch):
+    """ORCH-3724: any well-formed POST /session spent the pending one-time link (it then said "already
+    used"). A wrong token now leaves it; the right one spends it, and so does expiry."""
+    token = pagelaunch.write_launch_token(ws, "dashboard")
+    assert pagelaunch.consume_launch_token(ws, "dashboard", "x" * len(token)) is False
+    assert pagelaunch.consume_launch_token(ws, "dashboard", token) is True
+    assert pagelaunch.consume_launch_token(ws, "dashboard", token) is False  # single use
+    old = pagelaunch.write_launch_token(ws, "dashboard")
+    later = time.time() + 3600
+    monkeypatch.setattr(pagelaunch.time, "time", lambda: later)
+    assert pagelaunch.consume_launch_token(ws, "dashboard", "y" * len(old)) is False
+    assert not (orch_home.key_dir(ws) / "launch-dashboard.token").exists()  # expired: spent
+
+
 def test_insights_launch_token_refused_without_a_shipped_manifest(ws, monkeypatch):
     """Insights in LAUNCH_SERVERS is not enough: the launch token needs the add-on in SHIPPED_ADDONS. With it
     unshipped (an older orch) no token is written and none is accepted; focus and dashboard keep theirs."""

@@ -22,15 +22,27 @@ enum PhoneKey {
         let load: @Sendable () -> Data?
         let save: @Sendable (Data) -> Bool
         let delete: @Sendable () -> Void
+        /// True while a stored key cannot be read right now (the phone is locked, ORCH-3697), as opposed to no key at all.
+        let unreadable: @Sendable () -> Bool
+
+        init(load: @escaping @Sendable () -> Data?, save: @escaping @Sendable (Data) -> Bool, delete: @escaping @Sendable () -> Void,
+             unreadable: @escaping @Sendable () -> Bool = { false }) {
+            self.load = load; self.save = save; self.delete = delete; self.unreadable = unreadable
+        }
+
+        private static func copy() -> (OSStatus, Data?) {
+            var q = PhoneKey.query
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var out: AnyObject?
+            let status = SecItemCopyMatching(q as CFDictionary, &out)
+            return (status, out as? Data)
+        }
 
         static let keychain = Store(
             load: {
-                var q = PhoneKey.query
-                q[kSecReturnData as String] = true
-                q[kSecMatchLimit as String] = kSecMatchLimitOne
-                var out: AnyObject?
-                guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
-                return out as? Data
+                let (status, data) = Store.copy()
+                return status == errSecSuccess ? data : nil
             },
             save: { data in
                 SecItemDelete(PhoneKey.query as CFDictionary)
@@ -40,7 +52,8 @@ enum PhoneKey {
                 q[kSecAttrSynchronizable as String] = false
                 return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
             },
-            delete: { SecItemDelete(PhoneKey.query as CFDictionary) }
+            delete: { SecItemDelete(PhoneKey.query as CFDictionary) },
+            unreadable: { Store.copy().0 == errSecInteractionNotAllowed }
         )
 
         static func memory() -> Store {
@@ -57,6 +70,18 @@ enum PhoneKey {
     static func current() -> Curve25519.Signing.PrivateKey? {
         guard let raw = store.load(), raw.count == 32 else { return nil }
         return try? Curve25519.Signing.PrivateKey(rawRepresentation: raw)
+    }
+
+    /// The key exists but cannot be read now: the phone was locked a few seconds ago (the key is readable only while it
+    /// is unlocked). A signed send waits for the next unlock instead of going unsigned (ORCH-3697).
+    struct Locked: Error, Equatable {}
+
+    /// The key to sign with; nil = this phone has no key (paired before keys), so its sends go unsigned. Throws `Locked`
+    /// while a key is there but unreadable.
+    static func forSigning() throws -> Curve25519.Signing.PrivateKey? {
+        if let key = current() { return key }
+        if store.unreadable() { throw Locked() }
+        return nil
     }
 
     /// A fresh key for a new pairing; replaces any old one. CryptoKit never makes a weak public key, but the
