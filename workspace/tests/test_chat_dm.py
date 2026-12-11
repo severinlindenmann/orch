@@ -909,6 +909,36 @@ def test_unread_counts_only_their_messages_after_the_read_mark(dm, monkeypatch):
     assert chat.contacts(root)[0]["unread"] == 0
 
 
+def _taken(root, mid, run="r_abcdefgh"):
+    """The pickup list says a helper run took this passed-on text (relay.pickup_started)."""
+    p = relay._pickups_path(root)
+    data = net.read_json(p, {}) if p.exists() else {}
+    data[mid] = {"from": WS, "ticket": "t_abcdef", "at": "2026-11-09T10:00:00Z", **({"run": run} if run else {})}
+    p.parent.mkdir(parents=True, exist_ok=True)
+    net.write_json(p, data, True)
+
+
+def test_a_message_a_helper_took_is_not_unread(dm):
+    """ORCH-3954 (owner, 11 Dec): a workspace text a helper here already took is not unread; one that still
+    waits for a helper (or the person's OK) is. The mark stays when the pickup list later forgets it."""
+    root, _ = dm
+    _inbound(root, 1)
+    _inbound(root, 2)
+    _inbound(root, 3)
+    chat.dm_sync(root, WS)
+    assert chat.contacts(root)[0]["unread"] == 3
+    _taken(root, "m_in00000000000001")
+    _taken(root, "m_in00000000000002", run=None)  # passed on, no helper yet: still unread
+    assert chat.contacts(root)[0]["unread"] == 2
+    _taken(root, "m_in00000000000003")
+    assert chat.contacts(root)[0]["unread"] == 1
+    chat.dm_sync(root, WS)  # the thread keeps that a helper took them
+    thread = net.read_json(chat._dm_path(root, WS), {})
+    assert [m.get("taken", False) for m in thread["messages"]] == [True, False, True]
+    relay._pickups_path(root).unlink()  # the pickup list keeps only its newest 300
+    assert chat.contacts(root)[0]["unread"] == 1
+
+
 def test_a_conversation_from_before_the_read_mark_is_not_suddenly_unread(dm):
     root, _ = dm
     old = [{"id": f"m_old{i:013d}", "at": "2026-11-01T10:00:00Z", "by": WS, "text": "old"} for i in range(3)]

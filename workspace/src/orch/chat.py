@@ -1254,15 +1254,30 @@ def _contacts_list(root: Path) -> list[dict]:
 _DM_SUMMARY: dict = {}  # path -> ((mtime_ns, size), (count, last_at, unread)): a GET does not parse every thread again
 
 
-def _dm_unread(data: dict) -> int:
+def _dm_unread(data: dict, taken: frozenset | set = frozenset()) -> int:
     """How many of the other workspace's messages came after the person's read mark (O-18: only their
     messages count, never one of ours). A thread from before the mark existed counts nothing until the next
-    message arrives (the import then puts the mark before it)."""
+    message arrives (the import then puts the mark before it). ORCH-3954 (owner, 11 Dec): a message a helper
+    here already took (`taken`: the pickup list, or the mark the thread keeps) is not unread."""
     if "read" not in data:
         return 0
     rows = data["messages"]
     at = next((i for i, m in enumerate(rows) if m.get("id") == data["read"]), -1) if data["read"] else -1
-    return sum(1 for m in rows[at + 1 :] if m.get("by") == data["ws"])
+    return sum(
+        1 for m in rows[at + 1 :] if m.get("by") == data["ws"] and not m.get("taken") and m.get("id") not in taken
+    )
+
+
+def _dm_taken(root: Path) -> tuple[tuple, frozenset]:
+    """(the pickup list's file stamp, ids of the workspace texts a helper run took). Empty when unreadable."""
+    try:
+        st = relay._pickups_path(root).stat()
+        stamp: tuple = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (), frozenset()
+    with contextlib.suppress(Exception):  # a broken pickup list never hides the contacts
+        return stamp, frozenset(r["id"] for r in relay.pickups(root) if r.get("run"))
+    return stamp, frozenset()
 
 
 def _dm_summary(root: Path, ws: str) -> tuple[int, str, int]:
@@ -1271,7 +1286,8 @@ def _dm_summary(root: Path, ws: str) -> tuple[int, str, int]:
         st = path.stat()
     except OSError:
         return 0, "", 0
-    key = (st.st_mtime_ns, st.st_size)
+    stamp, taken = _dm_taken(root)
+    key = (st.st_mtime_ns, st.st_size, stamp)
     hit = _DM_SUMMARY.get(str(path))
     if hit and hit[0] == key:
         return hit[1]
@@ -1280,7 +1296,7 @@ def _dm_summary(root: Path, ws: str) -> tuple[int, str, int]:
     except Refused:
         return 0, "", 0
     messages = data["messages"] = data["messages"][-500:]
-    value = (len(messages), str(messages[-1].get("at", ""))[:40] if messages else "", _dm_unread(data))
+    value = (len(messages), str(messages[-1].get("at", ""))[:40] if messages else "", _dm_unread(data, taken))
     if len(_DM_SUMMARY) > 2000:
         _DM_SUMMARY.clear()
     _DM_SUMMARY[str(path)] = (key, value)
@@ -1669,8 +1685,13 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
             changed.add(ws)
         sent_ids = relay.posted_ids(root)
         refused = relay.not_sent(root)
+        taken = _dm_taken(root)[1]
         for ws, thread in data.items():
             for m in thread["messages"]:
+                if m.get("by") == ws and not m.get("taken") and m.get("id") in taken:
+                    # ORCH-3954: a helper took it; the thread keeps that once the pickup list forgets it
+                    m["taken"] = True
+                    changed.add(ws)
                 rid = m.get("relay_id")
                 if (
                     m.get("by") == "you"

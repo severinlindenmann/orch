@@ -226,9 +226,9 @@ test('opening a workspace before the contacts load shows its name and a loading 
   assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /not in your contacts|Loading…/);
 });
 
-// ORCH-3018: one list newest first, like a messenger: workspace chats and groups mixed by their last message, the
-// loading line while the contacts load; no Workspaces or Groups headings.
-test('chat list: one list newest first, workspace chats and groups mixed by time', () => {
+// ORCH-3018: one list newest first, like a messenger; ORCH-3954 (owner, 11 Dec): the workspace chats are pinned on
+// top under your helper, above the rule, the loading line in their place while the contacts load; no headings.
+test('chat list: workspace chats pinned on top, the rest newest first', () => {
   const c = context();
   vm.runInContext(`chatUi.open = 'chat'; chatDm.contacts = []; chatDm.loaded = false;
     state.groups = {hosted:[{id:'g_old', title:'Old group', members:[{ws:'ws_a', name:'A', joined_at:'2026-11-10T09:00:00Z'}], tasks:[]},
@@ -241,8 +241,9 @@ test('chat list: one list newest first, workspace chats and groups mixed by time
   vm.runInContext("chatDm.loaded = true; chatDm.contacts = [{ws:'" + WS + "',name:'Pilatus',count:2,last_at:'2026-11-12T09:00:00Z'}]", c);
   view = text();
   assert.doesNotMatch(view, /Loading…/);
-  assert.ok(view.indexOf('New group') < view.indexOf('Pilatus') && view.indexOf('Pilatus') < view.indexOf('Old group'),
-    'the workspace chat sits between the groups by its time');
+  assert.ok(view.indexOf('Pilatus') < view.indexOf('chat-list-rule') && view.indexOf('chat-list-rule') < view.indexOf('New group'),
+    'the workspace chat is pinned above the rule, though a group is newer');
+  assert.ok(view.indexOf('New group') < view.indexOf('Old group'), 'the groups stay newest first');
   vm.runInContext("chatDm.loaded = false; chatDm.contacts = []; chatDm.error = true", c);
   assert.match(text(), /Could not load · Try again/);
 });
