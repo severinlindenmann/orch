@@ -136,11 +136,37 @@ PAGE_CSP = (
 PAGE_ESC = b'<script>addEventListener("keydown",function(e){if(e.key==="Escape")parent.postMessage("orch-viewer-escape","*")})</script>'
 
 
+def phone_files(root: Path, tid: str) -> list[dict]:
+    """[{name, size}] of what a phone sent to the ticket (.orch/tickets/<tid>/files/, the files themselves, never a
+    sub-folder): the chat shows each one's size (ORCH-3603). No folder on the way may be a link; links and dot files
+    are left out; nothing is read."""
+    import os
+
+    if not isinstance(tid, str) or not TID.fullmatch(tid):
+        return []
+    d = Path(root)
+    for part in (".orch", "tickets", tid, "files"):
+        d = d / part
+        if d.is_symlink() or not d.is_dir():
+            return []
+    out = []
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if e.name.startswith(".") or len(e.name) > MAX_NAME or not e.is_file(follow_symlinks=False):
+                    continue
+                out.append({"name": e.name, "size": e.stat(follow_symlinks=False).st_size})
+    except OSError:
+        return []
+    return sorted(out, key=lambda f: f["name"])[:200]
+
+
 def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
-    """{"available": bool, "files": [{name, size, mtime}]}. `available` is False when orch cannot list files."""
+    """{"available": bool, "files": [{name, size, mtime}], "phone": [{name, size}]}. `available` is False when orch
+    cannot list files; "phone" is what a phone sent (phone_files)."""
     rows = run_orch(orch_bin, ["ticket", "artifacts", tid, "--json"], root)
     if not isinstance(rows, list):
-        return {"available": False, "files": []}
+        return {"available": False, "files": [], "phone": phone_files(root, tid)}
     files = []
     for r in rows[:200]:
         if (
@@ -158,7 +184,7 @@ def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
                     "mtime": r["mtime"] if isinstance(r.get("mtime"), str) else "",
                 }
             )
-    return {"available": True, "files": files}
+    return {"available": True, "files": files, "phone": phone_files(root, tid)}
 
 
 def preview_kind(name: str) -> str:
