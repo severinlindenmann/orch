@@ -3669,3 +3669,34 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 @keyframes orch-status-ok{50%{box-shadow:0 0 0 2px var(--success)}}
 @media (prefers-reduced-motion:reduce){.subagent .st.working .arc,.subagent .progress.subagent-line>span,.subagent.subagent-just{animation:none}}
 @media (max-width:480px){.subagent-teaser{margin-left:12px}.subagent-sub{white-space:normal}}
+/* Area chart over time (UI.areaChart, ORCH-3681): line and a light fill in the tone colour (calm brand, near warning,
+   full danger), a fixed scale, a dashed limit line, a dotted base line before the history starts, a cross line and a
+   small tip on hover or touch. Height --area-h (default 56px). Gallery: Monitor. */
+.area-chart{position:relative;color:var(--brand);min-width:0}
+.area-chart[data-tone="near"]{color:var(--warning)}.area-chart[data-tone="full"]{color:var(--danger)}
+.area-chart svg{display:block;width:100%;height:var(--area-h,56px);overflow:visible;touch-action:pan-y}
+.area-chart .area-fill{fill:currentColor;fill-opacity:.14;stroke:none}
+.area-chart .area-line{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.area-chart .area-limit{stroke:var(--text-faint);stroke-width:1;stroke-dasharray:3 3}
+.area-chart .area-before{stroke:var(--border-strong);stroke-width:1;stroke-dasharray:1 3}
+.area-chart .area-cross{stroke:var(--text-muted);stroke-width:1}
+.area-chart .area-tip{position:absolute;top:calc(-1 * var(--s5));right:0;font-size:var(--fs-meta);color:var(--text);font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+/* Monitor's live card (ORCH-3681): four tiles (`.mon-live` of `.mon-tile`) with a big number (`.mon-big`), one state
+   word (`.mon-state`, `.is-near` warning, `.is-full` danger), a line under it (`.mon-sub`) and UI.areaChart; disk in the
+   Hour view is a capacity bar (`.mon-cap`, used part filled, the rule's limit as a tick at --limit); one time axis under
+   the row (`.mon-axis`). */
+.mon-live{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s5)}
+.mon-tile{display:grid;gap:var(--s1);align-content:start;min-width:0}
+.mon-tile-h{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s2);font-size:var(--fs-meta);color:var(--text-muted)}
+.mon-state{white-space:nowrap}.mon-state.is-near{color:var(--warning)}.mon-state.is-full{color:var(--danger)}
+.mon-big{margin:0;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mon-big strong{font-size:var(--fs-5);font-weight:600}
+.mon-big span{font-size:var(--fs-meta);color:var(--text-muted)}
+.mon-sub{margin:0 0 var(--s2);font-size:var(--fs-meta);color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mon-cap{position:relative;height:var(--s2);margin-top:calc(var(--s7) - var(--s2));border-radius:var(--radius);background:var(--surface-3);overflow:visible}
+.mon-cap>span{position:absolute;inset:0 auto 0 0;width:var(--used,0%);border-radius:inherit;background:var(--text-faint)}
+.mon-cap.is-near>span{background:var(--warning)}.mon-cap.is-full>span{background:var(--danger)}
+.mon-cap::after{content:"";position:absolute;top:calc(-1 * var(--s1));bottom:calc(-1 * var(--s1));left:var(--limit,100%);width:1px;background:var(--text-faint)}
+.mon-axis{display:flex;justify-content:space-between;margin-top:var(--s2);font-size:var(--fs-meta);color:var(--text-faint)}
+@media (max-width:900px){.mon-live{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}.mon-big strong{font-size:var(--fs-4)}}
+@media (max-width:600px){.card-h .segmented{flex-basis:100%}}
