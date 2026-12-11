@@ -521,7 +521,7 @@ function pageRoute() {
     return {kind:'review', hash:'#review' + (rest ? '?' + rest : '')};
   }
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
-  if (hash === '#addons' && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
+  if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is General; #settings/<tab> opens that tab (r.hash stays #settings so switching tabs is not a page change).
   const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
@@ -625,7 +625,8 @@ function navAddons(pages, here, navLink) {
   const word = open ? 'Fewer' : 'More (' + rest.length + ')';
   // ORCH-3903 (A): the last row under More is All add-ons…, the page with every add-on (on and off); with nothing under
   // More it is the last row of the list. It shows while its page is open, More closed or not.
-  const all = !window.DashAddons || (rest.length && !open && here !== '#addons') ? null : allAddonsRow(navLink);
+  // a read-only copy has no add-on list (no state.settings), so it has no All add-ons page either
+  const all = snapshot || !window.DashAddons || (rest.length && !open && here !== '#addons') ? null : allAddonsRow(navLink);
   return h('div', {className:'nav-addons', 'data-key':'nav-addons'},
     h('div', {className:'nav-head'}, h('p', {className:'eyebrow'}, 'Add-ons')),
     pinned.length ? h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, pinned.map(row), rest.length ? null : all) : null,

@@ -110,5 +110,6 @@ if (typeof module === 'object' && module.exports) {
       n.total ? h('p', {className:'meta', role:'status', 'data-key':'addons-none', hidden:anyShown || !addonsFind.trim()}, 'No add-on matches “' + addonsFind.trim() + '”.') : null,
       group('on', 'On', n.on, true), group('off', 'More to turn on', n.off, false), empty));
   }
-  window.DashAddons = {page:addonsPage, count:() => addonsList(addonsSource()).total};
+  // the menu's number needs only the two lists (not every page's live line), so a menu redraw stays cheap
+  window.DashAddons = {page:addonsPage, count:() => addonsList({installed:array(state?.settings?.addons), available:array(state?.settings?.available)}).total};
 }
