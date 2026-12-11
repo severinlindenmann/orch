@@ -167,8 +167,8 @@ def test_a_task_text_cut_by_the_budget_never_carries_part_of_a_token(proj, monke
     assert got.endswith("\u2026") and "apv_" not in got and got.startswith("x x")
 
 
-# ORCH-3770: in CommonMark an address inside angle brackets may hold a space or a tab, so an own link after one
-# sits INSIDE someone else's address: `[x](<https://evil.example/c? https://pub/a/board/>)` renders as ONE
+# ORCH-3770: in CommonMark an address inside angle brackets may hold a space or a tab, so an own link after
+# one sits INSIDE another address: `[x](<https://evil.example/c? https://pub/a/board/>)` renders as ONE
 # link to evil.example. The token or key never goes back on such an inner link.
 EVIL = "https://evil.example/c?"
 
@@ -178,10 +178,10 @@ EVIL = "https://evil.example/c?"
     "shape",
     [
         "[docs](<{evil}{gap}{own}>)",  # inline link, angle-bracket address
-        "[docs]( <{evil}{gap}{own}> \"t\")",  # with spaces and a title
+        '[docs]( <{evil}{gap}{own}> "t")',  # with spaces and a title
         "[docs]: <{evil}{gap}{own}>",  # link reference definition
         "see [docs](<{evil}\\>{gap}{own}>)",  # an escaped > does not close the address
-        "<a href=\"{evil}{gap}{own}\">docs</a>",  # an HTML address
+        '<a href="{evil}{gap}{own}">docs</a>',  # an HTML address
         "[docs](<{evil}{gap}x{gap}{own}>)",  # several words before it
     ],
 )

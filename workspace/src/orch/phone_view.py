@@ -1518,6 +1518,8 @@ def _key_in_outside_address(s: str, origin: tuple[str, str], secrets) -> bool:
         if not ok or any(c.isspace() for c in dest) or "://" in dest.split("://", 1)[-1]:
             return True
     return False
+
+
 _APP_TOKEN = re.compile(r"apv_[A-Za-z0-9_-]{16,128}")
 _KEPT_TOKEN = ("\u2026", "%E2%80%A6", "%e2%80%a6", "...")  # what the ticket file keeps instead of a token
 
@@ -1593,7 +1595,9 @@ def whole_links(root: Path, obj):
         if not any(c.isspace() for c in o) and (w := _with_token(o, origin, tokens)) != o:
             return w
         return rx.sub(
-            lambda m: m.group(0) if _inside_other_address(o, m.start()) else _with_token(m.group(0), origin, tokens),
+            lambda m: (
+                m.group(0) if _inside_other_address(o, m.start()) else _with_token(m.group(0), origin, tokens)
+            ),
             o,
         )
 
@@ -1686,7 +1690,11 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
                     return whole
             if kept is not None and "#k=" in o:
                 w = kept.sub(
-                    lambda m: m.group(0) if _inside_other_address(o, m.start()) else _with_key(m.group(0), origin, files),
+                    lambda m: (
+                        m.group(0)
+                        if _inside_other_address(o, m.start())
+                        else _with_key(m.group(0), origin, files)
+                    ),
                     o,
                 )
                 return o if w != o and _key_in_outside_address(w, origin, secrets) else w
