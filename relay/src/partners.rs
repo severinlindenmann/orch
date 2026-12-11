@@ -1052,12 +1052,20 @@ fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
         let _ = fail("clock", StatusCode::UNAUTHORIZED, "", "clock");
         return Err(clock_refusal());
     }
-    if live_by_relay(c, &app.key, &card.relay_id)?.is_some() || live_by_key(c, &card.sign_key)? {
+    if live_by_key(c, &card.sign_key)? {
         return Err(fail(
             "already_partner",
             StatusCode::CONFLICT,
             "Your relay is already a partner of this relay (or waiting). Its admin must remove it first.",
             "already a partner",
+        ));
+    }
+    if let Some(other) = live_by_relay(c, &app.key, &card.relay_id)? {
+        return Err(relay_id_taken(
+            c,
+            &other,
+            &card,
+            |code, status, msg, why| fail(code, status, msg, why),
         ));
     }
     Ok(HelloStep::Check(Box::new(HelloOk {
@@ -1070,9 +1078,41 @@ fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
     })))
 }
 
+/// A hello whose card names a relay id that a partner here (not removed) already has under another code
+/// (ORCH-3769). The relay id is a random label, not bound to the key, so a relay holding an invite could claim
+/// another relay's id: it is refused, and the line goes on the row that has the id, naming the address that
+/// claimed it, so the admin sees it. A hello never replaces a row; only the admin pasting an invite does (see
+/// `admin_accept_invite`), so a fake claim that came first cannot keep the real relay out.
+fn relay_id_taken(
+    c: &Connection,
+    other: &Row,
+    card: &Card,
+    fail: impl Fn(&'static str, StatusCode, &str, &str) -> ApiError,
+) -> ApiError {
+    log(
+        c,
+        Some(&other.id),
+        "in",
+        "hello",
+        "refused",
+        &format!(
+            "the relay at {} claims this relay id under another code",
+            card.origin
+        ),
+    );
+    fail(
+        "relay_id_taken",
+        StatusCode::CONFLICT,
+        "This relay already has a partner with your relay id under another code. Send their admin an invite from your relay instead.",
+        "relay id taken by another code",
+    )
+}
+
 /// `POST /fed/v1/hello` `{"invite_id","secret","card","card_sig","hello","sig"}`: relay B answers our invite.
-/// Its card must also be served at its own address with the same key and relay id, so nobody can show another
-/// company's name, address or relay id under their own key.
+/// Its card must also be served at its own address with the same key and relay id. That binds only the address:
+/// nobody can show another relay's address under their own key, but the name and the relay id are what B says.
+/// The codes the two admins compare are what tells them apart; a relay id held here under another code is
+/// refused (`relay_id_taken`).
 async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
     let ok = || Json(json!({"ok": true, "state": "waiting"}));
     let h = {
@@ -1118,13 +1158,19 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
         }
     }
     // Again under the lock: the invite still open, no partner with this relay or key meanwhile.
-    if live_by_relay(&c, &app.key, &h.card.relay_id)?.is_some()
-        || live_by_key(&c, &h.card.sign_key)?
-    {
+    if live_by_key(&c, &h.card.sign_key)? {
         return Err(refuse(
             StatusCode::CONFLICT,
             "already_partner",
             "Your relay is already a partner of this relay (or waiting).",
+        ));
+    }
+    if let Some(other) = live_by_relay(&c, &app.key, &h.card.relay_id)? {
+        return Err(relay_id_taken(
+            &c,
+            &other,
+            &h.card,
+            |code, status, msg, _| refuse(status, code, msg.to_string()),
         ));
     }
     let id = rand_id("pt_", 10);
@@ -1537,6 +1583,19 @@ async fn admin_cancel_invite(
 
 /// `POST /admin/api/partners/accept` `{"invite": "<text>"}`: we got an invite. Checks their card against the
 /// invite, sends our hello; both relays now wait for both admins to confirm the codes.
+/// A row the admin's pasted invite may replace: still waiting, never confirmed by our admin, and under another
+/// code than the invite's (the same code is the same relay: already connected or waiting).
+fn replaceable(r: &Row, invite_code: &str) -> bool {
+    r.state == "waiting"
+        && !r.ours_ok
+        && msgsig::fingerprint(&r.sign_key)
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .map(|c| c.to_ascii_uppercase())
+            .collect::<String>()
+            != invite_code.to_ascii_uppercase()
+}
+
 async fn admin_accept_invite(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1558,8 +1617,10 @@ async fn admin_accept_invite(
                 "This invite is from your own relay. Send it to the other relay's admin.",
             ));
         }
-        if live_by_relay(&c, &app.key, &inv.relay_id)?.is_some() {
-            return Err(conflict("You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first."));
+        if let Some(r) = live_by_relay(&c, &app.key, &inv.relay_id)? {
+            if !replaceable(&r, &inv.fingerprint) {
+                return Err(conflict("You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first."));
+            }
         }
     }
     let (card, their_body) = fetch_card(&inv).await?;
@@ -1577,13 +1638,22 @@ async fn admin_accept_invite(
         if card.sign_key == me.sign_public {
             return Err(invalid("This invite is from your own relay."));
         }
-        if live_by_relay(&c, &app.key, &card.relay_id)?.is_some()
-            || live_by_key(&c, &card.sign_key)?
-        {
+        if live_by_key(&c, &card.sign_key)? {
             return Err(conflict(
                 "You are already connected to this relay, or waiting for it.",
             ));
         }
+        // ORCH-3769: a row with this relay id under another code that you never confirmed is replaced: this
+        // invite's code was checked against the card at its own address, a hello that came first was not.
+        let replaced = match live_by_relay(&c, &app.key, &card.relay_id)? {
+            Some(r) if replaceable(&r, &inv.fingerprint) => Some(r),
+            Some(_) => {
+                return Err(conflict(
+                    "You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first.",
+                ))
+            }
+            None => None,
+        };
         let mut nonce = [0u8; 16];
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce);
         let hv = json!({"v": 1, "type": "relay-hello", "invite_id": inv.invite_id, "a_relay_id": card.relay_id,
@@ -1593,6 +1663,31 @@ async fn admin_accept_invite(
         let our: Value = serde_json::from_str(&me.card_body).map_err(|_| internal("own card"))?;
         let id = rand_id("pt_", 10);
         let tx = c.unchecked_transaction()?;
+        if let Some(r) = &replaced {
+            let was = r.card.as_ref().map(|c| c.origin.as_str()).unwrap_or("?");
+            let n = tx.execute(
+                "UPDATE partners SET state='removed', ended_at=?2, end_why='removed_by_you'
+                    WHERE id=?1 AND state='waiting' AND ours_ok=0",
+                params![r.id, now()],
+            )?;
+            if n != 1 {
+                // confirmed or changed while their card was fetched
+                return Err(conflict(
+                    "You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first.",
+                ));
+            }
+            log(
+                &tx,
+                Some(&r.id),
+                "admin",
+                "remove",
+                "ok",
+                &format!(
+                    "replaced by the invite you pasted from {}: same relay id, another code (this one was at {was})",
+                    card.origin
+                ),
+            );
+        }
         tx.execute(
             "INSERT INTO partners(id, conn_id, relay_id, sign_key, card, role, invite_id, our_card_sha, their_card_sha,
                 state, created_at) VALUES(?1,?2,?3,?4,?5,'invitee',?6,?7,?8,'waiting',?9)",
@@ -1660,6 +1755,7 @@ async fn admin_accept_invite(
                         "blocked" => "Their relay has blocked your relay's code.".to_string(),
                         "clock" => "The clocks of the two relays differ by more than 5 minutes. Set the server's clock.".to_string(),
                         "already_partner" => "Their relay already has your relay as a partner. Ask their admin to remove it first.".to_string(),
+                        "relay_id_taken" => "Their relay already has a partner with your relay id under another code. Send their admin an invite from your relay instead.".to_string(),
                         _ => format!("Their relay refused the invite ({code}). Ask their admin for a new invite."),
                     };
                     (StatusCode::BAD_GATEWAY, "refused_by_them", msg)
