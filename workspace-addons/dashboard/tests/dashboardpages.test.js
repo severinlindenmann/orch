@@ -12,7 +12,7 @@ function context(items, extra = {}) {
     shown:t => t, clean:v => v, name:() => '', href:id => '#ticket/' + id, snapshot:true,
     chip:(text, cls) => h('span', {className:'chip ' + cls}, text), statusChip:t => h('span', {}, t.status),
     needsList:() => [], state:{}, starting:new Set(), sorted:v => v, STATUS_CHOICES:helpers.STATUS_CHOICES,
-    heading:(...text) => h('h1', {}, text), now:() => new Date(), parse:() => null, capitalise:v => v,
+    heading:(...text) => h('h1', {}, text), now:() => new Date(), parse:() => null, capitalise:v => v, iconEl:n => h('i', {}, n),
     emptyRow:text => h('p', {}, text), card:(key,title,count,body) => h('section', {}, title,count,body),
     activeTicket:() => true, ticketAttentionChip:() => null, titleTag:() => null, ...extra});
   for (const file of ['home', 'tickets']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/' + file + '.js'), 'utf8'), c);
@@ -50,36 +50,34 @@ test('list groups have owner order and every ticket belongs to exactly one group
   // ORCH-152: To do (ready) and Backlog (open, where new tickets land) are two groups
   assert.deepEqual(Array.from(groups, g => Array.from(g.tickets, t => t.id)), [['question'],['active'],['waiting'],['ready'],['open'],['review'],['done']]);
 });
-// O-01 D (28 Nov): no question or result is a row on Home; they are one line that opens Review.
-test('home: questions and results are never rows; one line says how many wait in Review', () => {
+// Home A (ORCH-3902): the questions are Needs you rows; what does not fit is one link to Review.
+test('home: the questions are Needs you rows (a read-only copy opens the ticket); the rest is one link to Review', () => {
   const t = {id:'p',title:'Pick a plan',status:'active',questions:[{id:'q1',text:'First?'},{id:'q2',text:'Second?'}]};
   const r = {id:'a', key:'PIL-54', title:'Pay invoice', status:'review'};
   const needs = t.questions.map(q => ({id:q.id,ticket:t.id,title:q.text,answer:{question:q.id}}));
-  const c = context([t, r], {needsList:() => needs});
+  const c = context([t, r], {needsList:() => needs, iconEl:n => n});
   const home = c.home(), text = JSON.stringify(home);
-  assert.equal(nodes(home, n => n.attrs?.['data-need-row']).length, 0);
-  assert.match(text, /Things to look at/); assert.doesNotMatch(text, /First\?|Second\?|Pay invoice|Test results|Result to review/);
-  const line = nodes(home, n => n.attrs?.['data-key'] === 'review-line')[0];
-  assert.match(JSON.stringify(line), /2 questions and 1 result wait in Review/);
-  assert.equal(nodes(line, n => n.tag === 'a')[0].attrs.href, '#review');
+  assert.equal(nodes(home, n => n.attrs?.['data-need-row']).length, 2);
+  assert.match(text, /Good (morning|afternoon|evening)/); assert.match(text, /3 things need you/); assert.match(text, /First\?/);
+  assert.deepEqual(nodes(home, n => /^need-open-/.test(n.attrs?.['data-key'] || '')).map(n => n.attrs.href), ['#ticket/p', '#ticket/p']);
+  const all = nodes(home, n => n.attrs?.['data-key'] === 'review-all')[0];
+  assert.equal(all.attrs.href, '#review'); assert.match(JSON.stringify(all), /All 3 in Review/);
   assert.equal(nodes(home, n => /chip/.test(n.attrs?.className || '')).length, 0);
-  assert.match(text, /Nothing is blocked\./); assert.doesNotMatch(text, /Details|Technical details|Working now/);
+  assert.doesNotMatch(text, /Nothing is blocked|Details|Technical details/);
 });
 // ORCH-58 (owner, 16 Nov): the ticket number goes before every title.
-test('home rows: a finished row has the number before the title, no chip and its finish time; All N tickets leads on', () => {
+test('home: one row says the tickets done today and the last one with its time; All N tickets leads on', () => {
   const today = new Date(); today.setHours(9, 5);
   const items = [{id:'a', key:'PIL-54', title:'Pay invoice', status:'active'}, {id:'d', key:'PIL-55', title:'Book room', status:'done', done_at:today.toISOString()}];
-  const home = context(items, {parse:v => v ? new Date(v) : null, time:d => d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0')}).home(), text = JSON.stringify(home);
-  assert.match(text, /"children":\["PIL-55"\]\}," ","Book room"/, 'finished row shows the number');
-  assert.doesNotMatch(text, /"(review|done)"\]/);
-  assert.match(text, /"9:05"/); assert.match(text, /All 2 tickets →/);
-  assert.doesNotMatch(text, /No result written yet/);
+  const home = context(items, {iconEl:n => n, now:() => new Date(), parse:v => v ? new Date(v) : null, time:d => d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0')}).home(), text = JSON.stringify(home);
+  assert.match(text, /1 ticket done today/); assert.match(text, /Last: Book room, 9:05/);
+  assert.match(text, /All 2 tickets →/);
 });
 test('home: the Needs you heading shows the count (one per open question plus results to check, ORCH-63)', () => {
   const items = ['a', 'b', 'c'].map(id => ({id, title:'T ' + id, status:'active', questions:[{id:id + '1', text:'One?'}, {id:id + '2', text:'Two?'}]}));
   const needs = items.flatMap(t => t.questions.map(q => ({id:q.id, ticket:t.id, title:q.text, answer:{question:q.id}})));
   const text = JSON.stringify(context(items, {needsList:() => needs, button:label => ({tag:'button', children:[label]})}).home());
-  assert.match(text, /Things to look at/); assert.doesNotMatch(text, /\d+ things? needs? you/);
+  assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
   assert.equal(helpers.needsYouCount(needs), 6);
   assert.equal(helpers.needsYouCount([{id:'x'}, {id:'y', ticket:'a'}, {id:'z', ticket:'a', answer:{question:'q1'}}], [{id:'r'}]), 2, 'rows without a question are not counted');
   assert.equal(helpers.needsYouCount([], []), 0);
@@ -91,7 +89,7 @@ test('home: the badge and Menu count (needsToday) equal the Needs you heading an
   const c = context(items, {needsList:() => needs, today:() => '2026-11-12', localStorage:{getItem:() => JSON.stringify(later)}, button:label => ({tag:'button', children:[label]})});
   const text = JSON.stringify(c.home());
   assert.equal(c.needsToday().count, 4);
-  assert.match(text, /Things to look at/); assert.doesNotMatch(text, /\d+ things? needs? you/);
+  assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
   const app = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/app.js'), 'utf8');
   assert.match(app, /const needCount = needsYouTotal\(\)/); assert.doesNotMatch(app, /needsList\(\)\.length/);
 });
@@ -104,9 +102,9 @@ test('home: a failed start is on the page and in the number, as its row carries 
   // the Review badge said 2 above a Needs you list of 5 (3 failed starts): the number is what the list carries
   assert.equal(c.needsToday().count, 2);
   assert.ok(c.needsYouTicketIds().has('f'), 'the Tickets Needs you view lists it too');
-  assert.match(text, /Things to look at/); assert.doesNotMatch(text, /\d+ things? needs? you/);
+  assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
   const only = JSON.stringify(context([items[1]], {needsList:() => [], button:label => ({tag:'button', children:[label]})}).home());
-  assert.match(only, /could not start/); assert.match(only, /Things to look at/); assert.doesNotMatch(only, /All clear/);
+  assert.match(only, /could not start/); assert.match(only, /Good (morning|afternoon|evening)/); assert.doesNotMatch(only, /All clear/);
 });
 
 // Real /api/state shape from the test network (sanitized): `children` is a list of ids, `parent` an id.
@@ -463,7 +461,7 @@ test('home: notices fold into one quiet line, are not counted, and Show lists th
   const c = context(items, {needsList:() => needs, snapshot:false, button:(label, cls, click) => ({tag:'button', attrs:{className:cls}, children:[label], click}), addons:() => [{name:'sync', dashboard:{label:'Sync'}}], addonLabel:a => a.dashboard.label});
   const text = JSON.stringify(c.home());
   assert.equal(c.needsToday().count, 1);
-  assert.match(text, /Things to look at/); assert.doesNotMatch(text, /\d+ things? needs? you/); assert.match(text, /3 sync notes, nothing to do/); assert.doesNotMatch(text, /Restored it/);
+  assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting assert.match(text, /3 sync notes, nothing to do/); assert.doesNotMatch(text, /Restored it/);
 });
 
 // Dash 01: clean() drops leading test tags and trailing machine stamps, keeps a title that is only a tag.
@@ -563,7 +561,7 @@ test('home: headline and badge are one number (questions + results); changes to 
   const c = context(items, {needsList:() => needs, button:label => ({tag:'button', children:[label]})});
   const text = JSON.stringify(c.home());
   assert.equal(c.needsToday().count, 3);
-  assert.match(text, /Things to look at/); assert.doesNotMatch(text, /\d+ things? needs? you/);
+  assert.match(text, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting
   assert.doesNotMatch(text, /1 question · 2 results to review/);  // ORCH-1616: the date alone under the heading
 });
 test('toasts: successes leave after 5 s even under the pointer, sit bottom-right and do not centre over the page', () => {
@@ -848,7 +846,7 @@ test('home: a ticket in Review that also asks a question counts once, and the ti
   assert.equal(today.count, today.groups.length + today.review.length, 'one question per ticket plus the results shown as result rows');
   assert.equal(today.count, 4);
   const page = JSON.stringify(c.home());
-  assert.match(page, /Things to look at/); assert.doesNotMatch(page, /\d+ things? needs? you/); assert.doesNotMatch(page, /2 questions · 2 results to review/);  // ORCH-1616
+  assert.match(page, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting assert.doesNotMatch(page, /2 questions · 2 results to review/);  // ORCH-1616
 });
 test('ORCH-705: work that stopped is part of the one number, so Home, the top bar, Menu, the Focus bar and the wall agree', () => {
   const items = [{id:'a', title:'T a', status:'review'}, {id:'d', title:'T d', status:'review'}, {id:'b', title:'T b', status:'active'}, {id:'c', title:'T c', status:'waiting'}];
@@ -859,7 +857,7 @@ test('ORCH-705: work that stopped is part of the one number, so Home, the top ba
   assert.equal(c.needsToday().count, 4);
   assert.equal(c.needsYouTotal(), 4, 'the number the top bar, Menu, Focus bar and wall read');
   const page = JSON.stringify(c.home());
-  assert.match(page, /Things to look at/); assert.doesNotMatch(page, /\d+ things? needs? you/); assert.doesNotMatch(page, /2 stuck tickets · 1 question/);  // ORCH-1616
+  assert.match(page, /Good (morning|afternoon|evening)/);  // Home A (ORCH-3902): the greeting assert.doesNotMatch(page, /2 stuck tickets · 1 question/);  // ORCH-1616
 });
 test('ORCH-184: one finish time and one wait time per ticket on every page', () => {
   const t = {id:'a', status:'done', done_at:'2026-11-15T10:24:00Z', updated_at:'2026-11-17T09:00:00Z', history:[{at:'2026-11-13T08:00:00Z', text:'Status review -> done'}]};

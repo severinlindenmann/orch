@@ -21,6 +21,7 @@
     if (!storage) { try { storage = root.localStorage; } catch (_) { /* Optional storage. */ } }
     const state = root.QuestionCardState.create({key: 'orch.q.' + question.ticket + '.' + question.id,
       send: opts.send, storage, clock: opts.clock});
+    const compact = opts.compact === true;
     const card = make('article', compact ? 'qcard qcompact' : 'qcard');
     const meta = make('div', 'row qmeta');
     const badge = make('span', 'badge attn', 'Needs you');
@@ -33,7 +34,6 @@
     /* opts.compact (ORCH-3902, Home's Needs you row): the row already says the question and its ticket, so the card is
        only its choices as small buttons in one line (the suggested one filled when opts.fill: one filled button per
        page), the same 5 s Undo and the same send. No "Write your own" and no Discard: those stay on the full card. */
-    const compact = opts.compact === true;
     const title = make('h3', plain || compact ? 'sr-only' : '', plain ? 'Your answer' : question.title);
     title.id = 'qcard-title-' + (++serial);
     card.setAttribute('aria-labelledby', title.id);

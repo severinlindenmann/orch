@@ -438,8 +438,8 @@ def test_ticket_rows_use_one_status_chip_and_inline_next_step():
 
 def test_home_counts_a_starting_ticket_and_the_sidebar_badge_has_words():
     src = webjs.all_js()
-    # O-01 D (28 Nov): In progress is one of the numbers of Home's one row, no card of its own
-    assert "part('in-progress', inProgress, 'in progress'" in src and "Getting started…" in src
+    # Home A (ORCH-3902): no number row on Home; In progress is the Tickets list's own view
+    assert "part('in-progress'" not in src and "Getting started…" in src
     assert "needsYou(needCount)" in src  # 5A: the badge says what it counts
 
 

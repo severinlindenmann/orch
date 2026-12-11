@@ -498,7 +498,7 @@ function needItemRow(id, tone, icon, title, t, side) {
     h('span', {className:'short-side'}, side));
 }
 // A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with one or
-// two choices answer here, in the master question card's compact row (the ticket page's send, act('answer')); the
+// two choices answer here, in the master question card's compact row (the ticket page's own send, op answer); the
 // others open on Review with what will happen (R2.4, R7.3).
 function needQuestionRow(item, fill) {
   const t = ticketOf(item.ticket), q = array(t?.questions).find(x => x.id === item.question);
@@ -606,7 +606,7 @@ function home() {
   const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-1698: the top bar (and its New ticket) is hidden under the phone tabs, so Home offers it itself on a phone
   // ORCH-1699: a workspace with no ticket yet never links to "All 0 tickets"; its empty page names the first step
-  const head = heading(all.length ? greeting() : 'Nothing needs you', all.length ? said : day, {
+  const head = heading(all.length ? greeting() : blocked.length || also.length ? 'Things to look at' : 'Nothing needs you', all.length ? said : day, {
     actions:fragment(snapshot || !all.length ? null : h('button', {type:'button', className:'btn outline sm phone-only', 'data-action':'new', 'data-key':'new-ticket-phone'}, 'New ticket'),
       all.length ? h('a', {className:'btn ghost sm', href:'#tickets', 'data-key':'all-tickets'}, 'All ' + all.length + (all.length === 1 ? ' ticket →' : ' tickets →')) : null)});
   // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, Insights and `orch counts` say the

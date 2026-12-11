@@ -169,3 +169,34 @@ test('because: one quiet line under the suggested choice only, in both looks; no
   w.QuestionCard.mount(empty, {...question, because: '  '}, {storage, plain: true, send: async () => ({status: 200})});
   assert.equal(why(empty).length, 0, 'an empty reason: no line');
 });
+
+test('ORCH-3902: the compact card (Home Needs you row) is its choices as small buttons, only the suggested one filled with fill, 5 s Undo, one send', async () => {
+  const w = {};
+  globalThis.window = w;
+  delete require.cache[require.resolve('../static/question-card-state.js')];
+  delete require.cache[require.resolve('../static/question-card.js')];
+  w.QuestionCardState = require('../static/question-card-state.js');
+  require('../static/question-card.js');
+  const storage = {getItem: () => null, setItem() {}, removeItem() {}};
+  const question = {ticket: 't_1', id: 'q1', title: 'Which login button should stay?', text: 'long words', options: [{text: 'E-mail'}, {text: 'Google', suggested: true}]};
+  const draw = fill => {
+    const host = new Node_('div'); host.ownerDocument = doc;
+    const sent = [];
+    const mounted = w.QuestionCard.mount(host, question, {storage, compact: true, fill, send: async a => { sent.push(a); return {status: 200}; }});
+    const buttons = host.all(n => n.tag === 'button');
+    return {host, mounted, sent, buttons};
+  };
+  const {host, mounted, sent, buttons} = draw(true);
+  assert.equal(host.children[0].className, 'qcard qcompact');
+  assert.deepEqual(buttons.map(b => [b.textContent, b.className]), [['Google', 'btn sm primary'], ['E-mail', 'btn sm outline']], 'the suggested one first and filled');
+  assert.ok(!host.all(n => n.textContent === 'long words' || /answer-own|qdiscard|Write your own/.test(n.className + n.textContent)).length, 'no text, no Write your own, no Discard');
+  assert.equal(host.all(n => n.tag === 'h3')[0].className, 'sr-only', 'the question stays for screen readers');
+  buttons[0].click(); await Promise.resolve();
+  assert.deepEqual(sent, [], 'the 5 s Undo first');
+  const undo = host.all(n => n.tag === 'button')[0];
+  assert.equal(undo.textContent, 'Undo 5'); assert.equal(undo.className, 'btn outline sm');
+  mounted.destroy();
+  const quiet = draw(false);
+  assert.deepEqual(quiet.buttons.map(b => b.className), ['btn sm outline', 'btn sm outline'], 'without fill nothing is filled');
+  quiet.mounted.destroy();
+});
