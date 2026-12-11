@@ -503,3 +503,76 @@ def test_login_status_names_the_relay_door_only_while_the_relay_is_on(tws, monke
 def test_start_refuses_an_address_with_a_path(tws):
     with pytest.raises(Refused, match="cannot be used"):
         signin_relay.start(tws, ORIGIN + "/x")
+
+
+# ---- ORCH-3980: the end branches of the relay session re-check ----------------------------------------
+
+
+def _row(tws, sid):
+    d = home_mod.key_dir(tws, create=False)
+    return next((r for r in dashlogin._load(d, dashlogin._SESSIONS, "sessions") if r["sid"] == sid), None)
+
+
+def test_recheck_ends_the_session_when_the_door_was_closed(tws, monkeypatch):
+    s = _session(tws)
+    monkeypatch.setattr(signin_relay, "door_on", lambda root: False)  # closed without turn_off's sweep
+    assert signin_relay.recheck(tws, _row(tws, s["sid"])) == "end"
+    assert _row(tws, s["sid"]) is None
+
+
+def test_recheck_ends_a_session_made_with_another_relay(tws):
+    s = _session(tws)
+    row = _row(tws, s["sid"])
+    assert row["iss"] == RELAY
+    fake(tws).calls.clear()
+    assert signin_relay.recheck(tws, {**row, "iss": "https://other-relay.example.org"}) == "end"
+    assert _row(tws, s["sid"]) is None
+    assert fake(tws).calls == []  # ended before asking any relay
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_recheck_ends_the_session_when_the_relay_refuses_this_workspace(tws, monkeypatch, status):
+    s = _session(tws)
+    relay = fake(tws)
+
+    def refused(method, url, *a, **k):
+        if url.endswith("/v1/signin/check"):
+            err = Refused("The relay refused this workspace's token.")
+            err.status = status
+            raise err
+        return relay.call_json(method, url, *a, **k)
+
+    monkeypatch.setattr(net, "call_json", refused)
+    assert signin_relay.recheck(tws, _row(tws, s["sid"])) == "end"
+    assert _row(tws, s["sid"]) is None
+
+
+def test_recheck_keeps_the_session_on_a_server_error(tws, monkeypatch):
+    s = _session(tws)
+
+    def broken(*a, **k):
+        err = Refused("The relay had a problem.")
+        err.status = 502
+        raise err
+
+    monkeypatch.setattr(net, "call_json", broken)
+    assert signin_relay.recheck(tws, _row(tws, s["sid"])) == "offline"
+    assert _row(tws, s["sid"]) is not None
+
+
+def test_recheck_drops_the_right_of_an_owner_made_member(tws):
+    fake(tws).people["rp_anna1"]["right"] = "owner"
+    s = _session(tws)
+    assert _row(tws, s["sid"])["right"] == "owner"
+    fake(tws).people["rp_anna1"]["right"] = "member"  # the relay admin lowered the right
+    assert signin_relay.recheck(tws, _row(tws, s["sid"])) == "ok"
+    assert _row(tws, s["sid"])["right"] == "member"
+    _age(tws, s["sid"], signin_relay.CHECK_EVERY + 1)
+    assert dashlogin.session(tws, s["cookie"], s["page"])["right"] == "member"
+
+
+def test_recheck_ends_a_session_whose_right_is_gone(tws):
+    s = _session(tws)
+    fake(tws).people["rp_anna1"]["right"] = "none"  # no right the workspace knows
+    assert signin_relay.recheck(tws, _row(tws, s["sid"])) == "end"
+    assert _row(tws, s["sid"]) is None

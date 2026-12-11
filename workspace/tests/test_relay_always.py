@@ -200,3 +200,24 @@ def test_a_workspace_wide_always_lets_a_v1_hand_over_run(ws):
         grants.end(ws, g["id"], by="human:Severin")
         grants.end(ws, chat_only["id"], by="human:Severin")
     assert relay.allowed(ws, deleg) is None
+
+
+# ---- ORCH-3980: an Always with an end time -------------------------------------------------------------
+
+
+def test_live_leaves_out_a_grant_past_its_end_and_keeps_a_future_one():
+    now = "2026-12-11T12:00:00Z"
+    assert grants.live({"id": "g1", "expires_at": "2026-12-11T11:59:59Z"}, now) is False
+    assert grants.live({"id": "g2", "expires_at": "2026-12-11T12:00:00Z"}, now) is False  # ends then
+    assert grants.live({"id": "g3", "expires_at": "2026-12-11T12:00:01Z"}, now) is True
+    assert grants.live({"id": "g4", "expires_at": "2027-01-01T00:00:00Z"}, now) is True
+    assert grants.live({"id": "g5"}, now) is True  # no end time: lives until taken back
+    assert grants.live({"id": "g6", "taken_back_at": "2026-12-10T00:00:00Z"}, now) is False
+
+
+def test_live_reads_the_clock_when_no_time_is_given(monkeypatch):
+    from orch import tickets
+
+    monkeypatch.setattr(tickets, "now", lambda: "2026-12-11T12:00:00Z")
+    assert grants.live({"expires_at": "2026-12-11T11:00:00Z"}) is False
+    assert grants.live({"expires_at": "2026-12-11T13:00:00Z"}) is True

@@ -9,6 +9,8 @@ import pytest
 
 from orch import adapters, chat, runs, tickets
 
+REAL_KILL_TREE = runs.kill_tree  # before the autouse fixture swaps it out
+
 
 def _ago(seconds):
     return (datetime.now(UTC) - timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -409,3 +411,29 @@ def test_a_ticket_someone_took_meanwhile_is_not_put_in_waiting(proj, new_ticket,
     assert runs.check_start_timeout(proj, tid) is None
     assert runs.read(proj, tid)["hand"] is True
     assert tickets.load(proj, tid)["status"] == "active"
+
+
+def test_kill_tree_on_windows_without_taskkill_says_it_did_not_stop(monkeypatch, capsys):
+    """ORCH-3979: no taskkill.exe in the system folder: kill_tree only prints, and tells its caller so."""
+    from orch import safegit
+
+    calls = []
+    monkeypatch.setattr(safegit, "taskkill_exe", lambda: None)
+    monkeypatch.setattr(runs.subprocess, "run", lambda *a, **k: calls.append(a))
+    with monkeypatch.context() as m:
+        m.setattr(runs.os, "name", "nt")
+        assert REAL_KILL_TREE(12345) is False
+    assert calls == [] and "was not stopped" in capsys.readouterr().err
+
+
+def test_a_stop_that_cannot_kill_on_windows_is_not_reported_as_stopped(proj, new_ticket, run, monkeypatch):
+    """ORCH-3979: the caller of a kill that could not even try (Windows without taskkill) keeps the claim and
+    says so; it never says "Stopped"."""
+    from orch import runs_live
+
+    tid = new_ticket()
+    runs.claim(proj, tid, "human:tester", "claude", pid=os.getpid())  # the helper is a live process
+    monkeypatch.setattr(runs, "kill_tree", lambda *a, **k: False)
+    code, out, err = run("run", "stop", tid, "--by", "human:tester")
+    assert code != 0 and "Stopped" not in out and runs_live.NOT_STOPPED in err
+    assert runs.read(proj, tid) is not None  # the claim stays: the helper still runs

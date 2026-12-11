@@ -318,3 +318,41 @@ def test_a_hashed_data_file_runs_from_its_copy(proj):
     d.mkdir()
     argv = runonce.job_argv(proj, d, {**p, "folder": str(proj)})
     assert argv[2] == str(d / "arg2.txt") and (d / "arg2.txt").read_text() == "a\n"
+
+
+def test_threads_counting_uses_lose_none(proj):
+    """ORCH-3979: every use is counted under the list lock; N threads at once lose no count."""
+    import threading
+
+    runonce._save(proj, [{"v": runonce.POLICY, "id": "a_1", "cwd": os.path.realpath(proj), "uses": 0}])
+    n = 8
+    go = threading.Barrier(n)
+
+    def use():
+        go.wait()
+        runonce._touch(proj, "a_1")
+
+    ts = [threading.Thread(target=use) for _ in range(n)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert [r["uses"] for r in runonce._load(proj)] == [n]
+
+
+def test_a_save_whose_replace_fails_keeps_the_old_list_and_leaves_no_temp_file(proj, monkeypatch):
+    """ORCH-3979: a refused replace (a Windows reader holds the list open) keeps the old list whole and
+    leaves no temp file beside it."""
+    rows = [{"v": runonce.POLICY, "id": "a_1", "cwd": os.path.realpath(proj), "uses": 3}]
+    runonce._save(proj, rows)
+    path = runonce._list_path(proj)
+    before = path.read_bytes()
+
+    def refused(*a, **k):
+        raise PermissionError(13, "The process cannot access the file")
+
+    with monkeypatch.context() as m, pytest.raises(PermissionError):
+        m.setattr(os, "replace", refused)
+        runonce._save(proj, [])
+    assert path.read_bytes() == before and runonce._load(proj) == rows
+    assert [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")] == []

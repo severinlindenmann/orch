@@ -2235,6 +2235,12 @@ def attach(root: Path, tid: str, watch: bool) -> None:
     os.execvpe(tmux_prog(), ["tmux", *rest], env)  # the program found also off PATH; its name stays tmux
 
 
+NOT_STOPPED = (
+    "orch could not stop the helper: taskkill.exe is missing from the Windows system folder. "
+    "Close the helper's window or end its process in Task Manager, then run the stop again."
+)
+
+
 def _close(root: Path, rec: dict, interrupt: bool) -> None:
     """End the agent, its tmux session and the claim. The work done stays; so does the session id."""
     tid, run = rec["ticket"], rec["run"]
@@ -2268,8 +2274,8 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
         now = runs.read(root, tid)
         if now and now["run"] != run:
             return
-        if runs._running(pid, started):
-            runs.kill_tree(pid)
+        if runs._running(pid, started) and runs.kill_tree(pid) is False:  # Windows without taskkill.exe
+            raise Refused(NOT_STOPPED)  # the claim stays: the helper still runs, never "Stopped"
     if tree:
         with contextlib.suppress(Exception):
             runs._end_pids([p for p in tree if p not in (rec.get("pid"), rec.get("agent_pid"))], 2.0)

@@ -3,6 +3,7 @@ card and on a ticket that carries one, with one line why; a signed-in person (da
 phone answers it. Bug fixes and follow-up problems (no draft card) are accepted by the Reviewer as before."""
 
 import json
+import os
 import time
 
 import pytest
@@ -444,3 +445,54 @@ def test_a_person_finishes_a_plain_ticket_from_the_terminal_as_before(proj, run,
     code, out, err = run("ticket", "status", tid, "done", "--by", ME)
     assert code == 0, out + err
     assert tickets.load(proj, tid)["status"] == "done"
+
+
+# ---- ORCH-3980: person_granted run for real (no stand-in) -----------------------------------------------
+
+
+def _grant_file_count(proj):
+    from orch import renew
+
+    d = renew._grants(proj)
+    return len(list(d.iterdir())) if d.exists() else 0
+
+
+def test_a_real_grant_makes_a_person_once(proj, person_grant, monkeypatch):
+    from orch import renew
+
+    for k in renew.RUN_MARKS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    person_grant(proj)
+    assert ownerpick.person_granted(proj, ME) is True
+    assert ownerpick.person_granted(proj, ME) is False  # used up by the first call
+    assert _grant_file_count(proj) == 0
+
+
+def test_an_agent_actor_is_refused_and_its_grant_is_used_up(proj, person_grant, monkeypatch):
+    from orch import renew
+
+    for k in renew.RUN_MARKS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    person_grant(proj)
+    assert ownerpick.person_granted(proj, "agent:helper") is False
+    # the grant is gone: a later person call in this process has nothing left to use
+    assert ownerpick.person_granted(proj, ME) is False and _grant_file_count(proj) == 0
+    assert not os.environ.get(renew.GRANT_ENV)
+
+
+@pytest.mark.parametrize("mark", ["ORCH_TICKET", "ORCH_RUN", "ORCH_JOB", "ORCH_AGENT", "tool"])
+def test_a_helper_environment_is_refused_even_with_a_live_grant(proj, person_grant, monkeypatch, mark):
+    from orch import renew
+
+    for k in renew.RUN_MARKS:
+        monkeypatch.delenv(k, raising=False)
+    if mark == "tool":
+        monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    else:
+        monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+        monkeypatch.setenv(mark, "x_1")
+    person_grant(proj)
+    assert ownerpick.person_granted(proj, ME) is False
+    assert _grant_file_count(proj) == 0  # used up all the same

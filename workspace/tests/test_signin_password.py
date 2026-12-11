@@ -374,3 +374,75 @@ def test_only_the_owner_resets_the_owner_or_a_manager(tws):
     assert signin.reset(tws, mia["id"], ben["id"])  # a manager resets a person who does not manage people
     assert signin.reset(tws, owner["id"], ole["id"])  # the owner resets a manager
     assert signin.reset(tws, mia["id"], mia["id"])  # and anyone resets themselves
+
+
+# ---- ORCH-3980: the step-up check and a new authenticator, their refusals -----------------------------
+
+
+@pytest.fixture
+def frozen(monkeypatch):
+    """One clock in the middle of a code step: the codes of this test never cross a 30 s step."""
+    at = (int(time.time()) // signin.STEP) * signin.STEP + signin.STEP // 2
+    monkeypatch.setattr(time, "time", lambda: float(at))
+    return at
+
+
+def _wrong(key_text, offset=0):
+    """A six-digit code that is not the right one for that step."""
+    return "000000" if _code(key_text, offset) != "000000" else "111111"
+
+
+def _stored(ws, pid):
+    p = signin._person(signin._load_for_write(signin._dir(ws, create=False)), pid)
+    return {k: p.get(k) for k in ("totp", "totp_last", "recovery", "totp_pending", "fails")}
+
+
+def test_step_up_code_works_once(tws, frozen):
+    p, key, _ = _set_up(tws)
+    code = _code(key, 1)  # the setup used this step's code: the next one is fresh
+    assert signin.verify_code(tws, p["id"], code) is True
+    assert signin.verify_code(tws, p["id"], code) is False  # the same code again: refused (replay)
+
+
+def test_five_wrong_step_up_codes_lock_the_person(tws, frozen):
+    p, key, _ = _set_up(tws)
+    for _ in range(signin.FAIL_MAX):
+        assert signin.verify_code(tws, p["id"], _wrong(key, 1)) is False
+    with pytest.raises(signin.TooMany):
+        signin.verify_code(tws, p["id"], _code(key, 1))  # even the right code waits
+
+
+def test_step_up_for_an_unknown_person_is_false(tws, frozen):
+    p, key, _ = _set_up(tws)
+    assert signin.verify_code(tws, "p_nobody0", _code(key, 1)) is False
+    assert signin.verify_code(tws, p["id"], _code(key, 1)) is True  # the real person is not held up
+
+
+def test_a_wrong_code_for_the_new_authenticator_keeps_the_old_one_and_its_recovery_codes(tws, frozen):
+    p, key, codes = _set_up(tws)
+    new = signin.authenticator_begin(tws, p["id"])
+    before = _stored(tws, p["id"])
+    with pytest.raises(Refused):
+        signin.authenticator_finish(tws, p["id"], _wrong(new["key"]))
+    after = _stored(tws, p["id"])
+    assert after["totp"] == before["totp"] and after["recovery"] == before["recovery"]
+    assert after["totp_pending"] == before["totp_pending"]  # the person may type the code again
+    signin.reset_memory()
+    assert _sign_in(tws, key=key, offset=1)["person"]["id"] == p["id"]  # the old authenticator still works
+
+
+@pytest.mark.parametrize("how", ["expired", "missing"])
+def test_a_new_authenticator_without_a_live_pending_one_is_refused(tws, frozen, monkeypatch, how):
+    p, key, _ = _set_up(tws)
+    if how == "expired":
+        new = signin.authenticator_begin(tws, p["id"])
+        later = int(frozen) + signin.SETUP_LIFE + 1
+        monkeypatch.setattr(signin, "_now", lambda: later)
+        code = _code(new["key"])
+    else:
+        code = _code(key, 1)
+    before = _stored(tws, p["id"])
+    with pytest.raises(Refused, match="took too long"):
+        signin.authenticator_finish(tws, p["id"], code)
+    after = _stored(tws, p["id"])
+    assert after["totp"] == before["totp"] and after["recovery"] == before["recovery"]

@@ -42,6 +42,7 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
+from orch import procs
 from orch.errors import Refused
 
 POLICY = 1  # bump when the rules below change: entries made under older rules are not used
@@ -292,11 +293,14 @@ def _load(root: Path) -> list[dict]:
 def _save(root: Path, rows: list[dict]) -> None:
     p = _list_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump({"entries": rows[-ENTRIES_MAX:]}, fh, ensure_ascii=False, indent=1)
-    os.replace(tmp, p)
+    tmp = p.with_name(f".{p.name}.{secrets.token_hex(4)}.tmp")  # own name per write, never another's
+    try:
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"entries": rows[-ENTRIES_MAX:]}, fh, ensure_ascii=False, indent=1)
+        procs.replace(tmp, p)  # waits out a Windows reader holding the list open
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 @contextlib.contextmanager
