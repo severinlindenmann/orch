@@ -264,7 +264,9 @@ def write_atomic(path: Path, data: bytes, private: bool = False) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.chmod(tmp, 0o600 if private else 0o644)
-        os.replace(tmp, path)  # replaces a planted link, does not write through it
+        from orch import procs
+
+        procs.replace(tmp, path)  # replaces a planted link (never writes through it); waits on Windows
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -291,6 +293,18 @@ def read_json(path: Path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return default
+
+
+def read_json_for_write(path: Path, default):
+    """The JSON document a write changes (read, change, write back). A missing or broken file gives the
+    default; a file that is there but cannot be read right now (antivirus, OneDrive, a Windows sharing
+    violation) raises its OSError, so the write never saves over what is in it (ORCH-3981)."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    except ValueError:
         return default
 
 

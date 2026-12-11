@@ -120,10 +120,19 @@ def local_url(u: object) -> str | None:
     return u if isinstance(u, str) and len(u) <= 200 and URL_RE.match(u) else None
 
 
-def _load() -> list[dict]:
+def _load(strict: bool = False) -> list[dict]:
+    """The running list. A missing or broken file is empty; strict (a read that is written back): a file that
+    is there but cannot be read right now raises its OSError, so a save never drops the other workspaces'
+    services (ORCH-3981)."""
     try:
         data = json.loads(running_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return []
+    except OSError:
+        if strict:
+            raise
+        return []
+    except ValueError:
         return []
     if not isinstance(data, list):
         return []
@@ -144,9 +153,18 @@ def _save(entries: list[dict]) -> None:
     procs.write_text_atomic(p, json.dumps(entries, indent=2) + "\n")
 
 
-def running() -> list[dict]:
-    """What runs now, by workspace: entries whose pid is gone are dropped (and the file is rewritten)."""
-    entries = _load()
+def running(strict: bool = False) -> list[dict]:
+    """What runs now, by workspace: entries whose pid is gone are dropped (and the file is rewritten). A file
+    that can't be read right now: empty and never rewritten; strict (a caller that saves it): Refused."""
+    try:
+        entries = _load(strict=True)
+    except OSError as e:
+        if strict:
+            raise Refused(
+                f"orch could not read its list of running services just now ({e.strerror or e}). "
+                "Try again in a moment."
+            ) from None
+        return []
     alive = [e for e in entries if pid_alive(e["pid"])]
     if len(alive) != len(entries):
         _save(alive)
@@ -277,7 +295,8 @@ def _retire(root: Path, stopped: list[str] | None = None) -> list[str]:
                 f"Stopped the old {e['addon']} page of {root.name}: it is now part of the dashboard."
             )
     if gone:
-        _save([e for e in _load() if e["pid"] not in gone])
+        with contextlib.suppress(OSError):  # unreadable right now: never saved over; dead pids drop later
+            _save([e for e in _load(strict=True) if e["pid"] not in gone])
     return lines
 
 
@@ -444,7 +463,7 @@ def _start(
         _retire(root)
         _stop_low(root, only)
     rows = []
-    before = running()
+    before = running(strict=True)  # refuses before anything starts when the list can't be read
     entries = [
         e for e in before if e["workspace"] != str(root) or (only is not None and e["addon"] not in only)
     ]
@@ -524,7 +543,7 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     _save(
         [
             e
-            for e in running()
+            for e in running(strict=True)
             if e["workspace"] != str(root)
             or (only is not None and e["addon"] not in only)
             or e["addon"] in failed

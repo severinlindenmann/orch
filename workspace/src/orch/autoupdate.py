@@ -63,10 +63,19 @@ def _home() -> Path:
     return addons.home()
 
 
-def _read(name: str) -> dict:
+def _read(name: str, strict: bool = False) -> dict:
+    """A missing or broken file is empty. strict (a read the tick writes back): a file that is there but
+    cannot be read right now raises its OSError, so a live attempt or failed_sha is never forgotten
+    (ORCH-3981)."""
     try:
         d = json.loads((_home() / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        if strict:
+            raise
+        return {}
+    except ValueError:
         return {}
     return d if isinstance(d, dict) else {}
 
@@ -82,7 +91,9 @@ def _write(name: str, data: dict | None) -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(json.dumps(data).encode("utf-8"))
-        os.replace(tmp, p)
+        from orch import procs
+
+        procs.replace(tmp, p)  # waits out a reader holding it on Windows
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -99,10 +110,13 @@ def set_enabled(on: bool, by: str = "human:owner") -> bool:
     if on and by.startswith("agent:"):
         raise Refused("Only a person can turn on automatic updates (Settings > About & updates).")
     _write("auto-update.json", {"on": bool(on), "by": by[:80], "at": int(time.time())})
-    if on:  # look soon after it was turned on, not in an hour
-        st = _read("auto-update-state.json")
-        st["next"] = 0
-        _write("auto-update-state.json", st)
+    if on:  # look soon after it was turned on, not in an hour (unreadable now: the next look as planned)
+        try:
+            st = _read("auto-update-state.json", strict=True)
+            st["next"] = 0
+            _write("auto-update-state.json", st)
+        except OSError:
+            pass
     return bool(on)
 
 
@@ -418,10 +432,17 @@ def tick(
     """One look (the dashboard calls it about once a minute). `start()` runs the detached `orch update` and
     returns its pid. Returns what happened: off | updating | updated | failed | later | current | unknown |
     waiting: <why> | started | error."""
+    try:
+        return _tick(root, start, last_click, clicking, now)
+    except OSError:  # ORCH-3981: its state can't be read or written right now (a Windows lock): next look
+        return "waiting: orch could not use its update state just now"
+
+
+def _tick(root: Path, start, last_click: float | None, clicking: bool, now: float | None) -> str:
     from orch import services, updateinfo
 
     now = time.time() if now is None else now
-    st = _read("auto-update-state.json")
+    st = _read("auto-update-state.json", strict=True)
     if st.get(
         "attempt"
     ):  # an update this tick started: its outcome, even if the setting was turned off since
@@ -480,7 +501,7 @@ def tick(
     st.pop("busy_since", None)
     try:
         with services.locked(timeout=1):  # one dashboard of this machine starts it, never two
-            st = _read("auto-update-state.json")
+            st = _read("auto-update-state.json", strict=True)
             if st.get("attempt"):
                 return "updating"
             for k in ("busy_since", "hold_until", "behind", "req_next"):
@@ -526,7 +547,7 @@ def tick(
                 return "failed"
             _write("auto-update-state.json", st)
     except Exception:  # noqa: BLE001 - the lock timed out: not quiet
-        st = _read("auto-update-state.json")
+        st = _read("auto-update-state.json", strict=True)  # unreadable: never saved over
         st["next"] = now + RETRY_BUSY
         _write("auto-update-state.json", st)
         return "waiting: orch is restarting its services"

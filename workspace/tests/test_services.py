@@ -643,3 +643,31 @@ def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
     code, out, err = run("start")
     assert code == 0, err
     assert out.index("Stop: orch stop") < out.index("After a restart of this server")
+
+
+def test_an_unreadable_running_list_keeps_the_other_workspaces_entries(svc, proj, run, tmp_path, monkeypatch):
+    """ORCH-3981: running.json read as [] on a sharing violation, and workspace B's start then saved only its
+    own entry: A's service was forgotten and not started again after an update. Now B's start refuses before
+    anything starts, the file stays as it was, and once it can be read both are listed."""
+    from pathlib import Path
+
+    assert run("start")[0] == 0
+    p = services.running_path()
+    before = p.read_bytes()
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    real = Path.read_text
+
+    def locked(self, *a, **kw):
+        if self == p:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    code, out, err = run("start")
+    assert code != 0 and "could not read" in out + err
+    assert services.running() == []  # a view only shows less, and never rewrites it
+    assert p.read_bytes() == before and not (ws2 / "svc.txt").exists()
+    monkeypatch.setattr(Path, "read_text", real)
+    assert run("start")[0] == 0
+    listed = {(e["workspace"], e["addon"]) for e in services.running()}
+    assert listed == {(str(proj.resolve()), "hello"), (str(ws2.resolve()), "hello")}

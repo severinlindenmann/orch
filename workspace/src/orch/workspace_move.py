@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from orch.errors import Refused
@@ -24,6 +25,48 @@ NOT_A_PERSON = (
 
 def _hash_key(path: str) -> str:
     return hashlib.sha256(path.encode("utf-8")).hexdigest()[:32]  # = config._perm_key of that real path
+
+
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _is_windows_path(p: str) -> bool:
+    return bool(_DRIVE.match(p)) or p.startswith("\\\\")
+
+
+def _win_plain(p: str) -> str:
+    """A Windows path with backslashes and without its long-path prefix: \\\\?\\C:\\x is C:\\x and
+    \\\\?\\UNC\\srv\\x is \\\\srv\\x."""
+    p = p.replace("/", "\\")
+    if p[:8].upper() == "\\\\?\\UNC\\":
+        return "\\\\" + p[8:]
+    if p.startswith("\\\\?\\"):
+        return p[4:]
+    return p
+
+
+def _forms(path: str) -> list[str]:
+    """The spellings of one folder that may key a record (ORCH-3981): on Windows a record may hold c:\\ where
+    the binding says C:\\, or the \\\\?\\ long-path form of the same folder."""
+    if not _is_windows_path(path):
+        return [path]
+    plain = _win_plain(path)
+    out = [path, plain]
+    if _DRIVE.match(plain):
+        for d in (plain[0].upper(), plain[0].lower()):
+            out += [d + plain[1:], "\\\\?\\" + d + plain[1:]]
+    elif plain.startswith("\\\\"):
+        out.append("\\\\?\\UNC\\" + plain[2:])
+    return list(dict.fromkeys(out))
+
+
+def _same(a: str, b: str) -> bool:
+    """One folder: exact, or (Windows paths, which ignore case) the same after the long-path prefix."""
+    if a == b:
+        return True
+    if not (_is_windows_path(a) and _is_windows_path(b)):
+        return False
+    return _win_plain(a).casefold() == _win_plain(b).casefold()
 
 
 MOVED, NONE, FAILED = "moved", "none", "failed"
@@ -65,10 +108,13 @@ def _rewrite(f: Path, change) -> str:
     return FAILED
 
 
-def _rename_key(old_key: str, new_key: str):
+def _rename_key(old_keys: list[str], new_key: str):
     def change(doc) -> bool:
-        if not isinstance(doc, dict) or old_key not in doc or new_key in doc:
-            return False  # nothing to move, or the new folder has its own entry already: keep that one
+        if not isinstance(doc, dict) or new_key in doc:
+            return False  # the new folder has its own entry already: keep that one
+        old_key = next((k for k in old_keys if k in doc), None)
+        if old_key is None:
+            return False  # nothing to move
         doc[new_key] = doc.pop(old_key)
         return True
 
@@ -80,8 +126,8 @@ def _rename_prefix(old: str, new: str):
         if not isinstance(doc, dict):
             return False
         moved = False
-        for k in [k for k in doc if isinstance(k, str) and k.startswith(f"{old}\t")]:
-            nk = f"{new}\t{k[len(old) + 1 :]}"
+        for k in [k for k in doc if isinstance(k, str) and "\t" in k and _same(k.split("\t", 1)[0], old)]:
+            nk = new + "\t" + k.split("\t", 1)[1]
             if nk not in doc:
                 doc[nk] = doc.pop(k)
                 moved = True
@@ -98,7 +144,8 @@ def _rename_field(old: str, new: str, wid: str | None = None):
         for e in doc:
             if (
                 isinstance(e, dict)
-                and e.get("workspace") == old
+                and isinstance(e.get("workspace"), str)
+                and _same(e["workspace"], old)
                 and (wid is None or e.get("workspace_id") == wid)
             ):
                 e["workspace"] = new
@@ -113,8 +160,8 @@ def move_records(home: Path, old: str, new: str, wid: str) -> tuple[list[str], l
     Safe to run again: what already moved has nothing of the old path left."""
     done, failed = [], []
     for name, change in (
-        ("permissions.json", _rename_key(_hash_key(old), _hash_key(new))),
-        ("copies.json", _rename_key(_hash_key(old), _hash_key(new))),
+        ("permissions.json", _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))),
+        ("copies.json", _rename_key([_hash_key(f) for f in _forms(old)], _hash_key(new))),
         ("ports.json", _rename_prefix(old, new)),
         ("consent.json", _rename_field(old, new, wid)),
     ):
