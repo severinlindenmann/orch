@@ -1526,7 +1526,7 @@ def decide(
     return out
 
 
-WONT_Q = re.compile(r"won'?t do", re.I)
+WONT_Q = "Mark step {cid} as won't do?"  # the one question the orch skill tells a helper to ask
 
 
 def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
@@ -1534,9 +1534,7 @@ def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in the
     history, never silently dropped."""
     cid, picked = q.get("check"), d.get("picked")
-    if not (cid and d.get("action") == "use" and isinstance(picked, str) and WONT_Q.search(q.get("text") or "")):
-        return
-    if not picked.strip().lower().startswith("yes"):
+    if not (cid and d.get("action") == "use" and picked == "yes" and q.get("text") == WONT_Q.format(cid=cid)):
         return
     try:
         tickets.check_wont_do(root, tid, cid, by)
