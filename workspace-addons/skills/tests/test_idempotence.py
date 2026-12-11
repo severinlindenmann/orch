@@ -2,6 +2,8 @@
 that runs the command twice) and leaves the files as the first one did."""
 
 import json
+import os
+import sys
 
 import pytest
 
@@ -101,3 +103,28 @@ def test_the_cli_repeats_turn_off_and_on_with_the_same_exit_code(ws, capsys):
                 == 0
             )
             assert json.loads(capsys.readouterr().out)["changed"] is want
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="a read-only folder holds its files here")
+def test_a_remove_that_cannot_delete_every_file_says_why_and_the_next_remove_finishes_it(ws, capsys):
+    from orch_skills import shared
+
+    _offer(ws, github=2)
+    stuck = ws / ".agents/skills/github/scripts"
+    stuck.mkdir()
+    (stuck / "run.sh").write_text("echo hi\n")
+    stuck.chmod(0o500)  # its file cannot be deleted, like a file another program holds open on Windows
+    try:
+        assert cli.main(["--dir", str(ws), "act", "remove", "--by", "human:Anna", "--", "skill:admin:github"]) == 2
+        err = capsys.readouterr().err
+        assert "Traceback" not in err and "Close the program that uses them, then remove github again" in err
+        assert (ws / ".agents/skills/github/.orch-shared").is_file()  # the mark stays, so a retry still knows it
+        assert json.loads((ws / ".orch/skills-removed.json").read_text())["skills"] == {"github": 2}
+        github = [i for i in model.build(ws)["skills"] if i["name"] == "github"]
+        assert len(github) == 1 and github[0]["actions"] == ["remove", "restore"]  # shown once, Remove finishes it
+    finally:
+        stuck.chmod(0o700)
+    assert model.act(ws, "remove", "skill:admin:github")["changed"] is True
+    assert not (ws / ".agents/skills/github").exists()
+    assert json.loads((ws / ".orch/skills-removed.json").read_text())["skills"] == {"github": 2}
+    assert shared.remove(ws, "github") is False
