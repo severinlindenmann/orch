@@ -148,27 +148,41 @@ jobs:
           npm install --silent --prefix "$RUNNER_TEMP/pw" playwright@1.64.1
           (cd "$RUNNER_TEMP/pw" && npx playwright install --with-deps chromium)
           echo "PW_DIR=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
-      - name: develop's page times (its newest finished perf run)
+      # ORCH-3673: develop's three newest runs and this runner's speed, as the limits job does (ORCH-3112,
+      # ORCH-2399). Against one develop run from a fast machine every queue group was red on 11 Dec, each on
+      # other pages none of them changed.
+      - name: develop's page times (its three newest finished perf runs)
         if: inputs.against_develop
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           dir="$RUNNER_TEMP/pages-develop"
+          n=0; also=""
           for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow perf.yml --branch develop --status completed \
               --limit 10 --json databaseId -q '.[].databaseId'); do
-            rm -rf "$dir"
-            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n page-times -D "$dir" && [ -s "$dir/page-times.json" ]; then
+            to="$dir"; [ "$n" -gt 0 ] && to="$dir-$((n + 1))"
+            rm -rf "$to"
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n page-times -D "$to" && [ -s "$to/page-times.json" ]; then
               echo "develop's page times: perf run $id"
-              echo "AGAINST=$dir/page-times.json" >> "$GITHUB_ENV"
-              break
+              if [ "$n" -eq 0 ]; then echo "AGAINST=$to/page-times.json" >> "$GITHUB_ENV"; else also="$also $to/page-times.json"; fi
+              n=$((n + 1))
+              [ "$n" -ge 3 ] && break
             fi
           done
-          [ -n "${AGAINST:-}" ] || [ -s "$dir/page-times.json" ] || echo "No develop page times yet: only failed reads fail."
+          echo "AGAINST_ALSO=${also# }" >> "$GITHUB_ENV"
+          [ "$n" -gt 0 ] || echo "No develop page times yet: only failed reads fail."
+      - name: This runner's speed
+        run: |
+          python3 scripts/perf_calibrate.py measure "$PERF_BASE/out/calibration.json"
+          for f in ${AGAINST:-} ${AGAINST_ALSO:-}; do
+            python3 scripts/perf_calibrate.py scale "$f" "$PERF_BASE/out/calibration.json"
+          done
       - name: Every page, cold and warm
         timeout-minutes: 20
         run: |
           if [ "${{ inputs.against_develop }}" = "true" ]; then
-            python3 e2e/perf/page_times.py "$PERF_BASE" --against "${AGAINST:-$RUNNER_TEMP/none.json}"
+            also=(); for f in ${AGAINST_ALSO:-}; do also+=(--also "$f"); done
+            python3 e2e/perf/page_times.py "$PERF_BASE" --against "${AGAINST:-$RUNNER_TEMP/none.json}" ${also[@]+"${also[@]}"}
           else
             python3 e2e/perf/page_times.py "$PERF_BASE"
           fi

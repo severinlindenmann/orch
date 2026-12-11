@@ -61,6 +61,33 @@ def test_the_merge_queue_fails_on_failed_reads_and_regressions_only():
     assert pt._against(now, None) == ["Files: /addon/files/api/tickets answered 502"]
 
 
+def test_the_merge_queue_compares_with_the_slowest_of_develops_runs(tmp_path, monkeypatch):
+    # ORCH-3673: one develop run from a fast machine (Personal warm 0.20 s) turned every queue group red
+    pt = _page_times()
+    files = []
+    for i, ms in enumerate((200, 650, 400)):  # newest first
+        f = tmp_path / f"develop-{i}.json"
+        f.write_text(json.dumps({"dash": {"rows": [_row("Personal (warm)", ms)]}}), encoding="utf-8")
+        files.append(str(f))
+    now = {"rows": [_row("Personal (warm)", 700)]}
+    seen = {}
+
+    def measure(ws, orch, out):
+        return now
+
+    monkeypatch.setattr(pt, "measure", measure)
+    monkeypatch.setattr(pt, "turn_on", lambda *a: None)
+    monkeypatch.setattr(pt.baseline, "orch_python", lambda orch: "python3")
+    monkeypatch.setattr(pt.check_limits, "summarize", lambda text: seen.setdefault("text", text))
+    monkeypatch.setattr(pt.shutil, "which", lambda name: "/bin/orch")
+    monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    (tmp_path / "pages5").mkdir()
+    base = ["--tickets", "5", "--limits", str(PERF / "limits.json"), "--against", files[0]]
+    assert pt.main([str(tmp_path), *base]) == 1  # against the newest run alone: +250%
+    assert "Personal (warm): 0.70 s" in seen.pop("text")
+    assert pt.main([str(tmp_path), *base, "--also", files[1], "--also", files[2]]) == 0  # against 0.65 s: +8%
+
+
 def test_every_menu_addon_page_is_measured():
     pt = _page_times()
     assert {"factory", "files", "insights", "skills", "usage", "focus"} <= set(pt.PAGE_ADDONS)

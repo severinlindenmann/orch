@@ -2,7 +2,7 @@
 open each core and add-on page twice in a new browser (cold, then warm) and fail on a slow page or a failed read.
 
 usage: python e2e/perf/page_times.py <base folder> [--tickets 2000] [--limits e2e/perf/limits.json]
-         [--against <develop's out/page-times.json>]
+         [--against <develop's out/page-times.json> [--also <an older develop run's page-times.json>]...]
 
 Run it like check_limits.py: orch installed as a tool and on PATH, ORCH_HOME a throwaway folder with
 ORCH_HOME_STRICT=1, PW_DIR the folder holding node_modules/playwright, <base> a throwaway folder.
@@ -11,6 +11,9 @@ the second open right after (warm), and every read or add-on file that answered 
 - The owner's limits (limits.json: page_cold_seconds 3, page_warm_seconds 1) fail the run nightly and by hand.
 - --against (the merge queue, R8.3): the limits are only shown; a page fails only when it is more than 30% slower
   than on develop (check_limits.regressions), or when it fails here and works on develop.
+- --also (ORCH-3673, as check_limits.py since ORCH-3112): the same file of develop's runs before it; each page is
+  compared with the slowest of them. One develop run is one machine: on 11 Dec every queue group was red against a
+  fast one (Personal warm 0.20 s there, 0.60-0.76 s in each group, a page none of them changed).
 - A read that answers 400 or more fails the run in both modes: that is a broken page, not a slow one (the Files
   page answered 502 and showed nothing).
 A miss is measured once more and the better number of the two counts (as check_limits.py). Writes
@@ -100,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--against", default=None, help="develop's out/page-times.json: fail only on a >30%% regression"
     )
+    ap.add_argument("--also", action="append", default=[], help="the same file of a develop run before it")
     a = ap.parse_args(argv)
     if os.environ.get("ORCH_HOME_STRICT") != "1":
         raise SystemExit("Run it in a throwaway home: ORCH_HOME=<throwaway folder>, ORCH_HOME_STRICT=1.")
@@ -113,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     ws = base / f"pages{a.tickets}"
     stand_in = baseline.seed(ws, a.tickets, orch, py) if not ws.exists() else None
-    develop = check_limits._develop(a.against) if a.against else None
+    develop = check_limits._develop(a.against, a.also) if a.against else None
     try:
         turn_on(ws, orch, ("dashboard", *PAGE_ADDONS))
         dash = measure(ws, orch, out / "pages-1.json")
