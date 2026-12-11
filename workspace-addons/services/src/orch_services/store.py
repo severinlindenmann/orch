@@ -283,13 +283,17 @@ def create(root: Path, rec: dict) -> None:
             os.link(tmp, path)  # fails when the name exists: one winner
         except FileExistsError:
             raise taken from None
-        except OSError:  # a disk without hard links: claim the name, then fill it
+        except OSError:  # a disk without hard links (FAT, some network disks): claim the name, then fill it
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
             except FileExistsError:
                 raise taken from None
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(tmp.read_text(encoding="utf-8"))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(tmp.read_text(encoding="utf-8"))
+            except BaseException:  # never leave an empty record that keeps the id taken
+                path.unlink(missing_ok=True)
+                raise
     finally:
         if tmp.exists():
             tmp.unlink()

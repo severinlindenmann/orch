@@ -430,7 +430,7 @@ def _emit(args, data: dict, text: str) -> int:
 
 def _file_trouble(e: OSError) -> str:
     """One plain sentence for a file orch could not read or change."""
-    what = f" {Path(e.filename).name}" if e.filename else ""
+    what = f" {Path(str(e.filename)).name}" if e.filename else ""
     why = e.strerror or type(e).__name__
     return (
         f"orch could not read or change the file{what} ({why}). Close any program that has it open, check that"
@@ -1175,7 +1175,7 @@ def main(argv=None) -> int:
         return run(args)
     except Refused as e:
         return _fail(args, str(e))
-    except (
-        OSError
-    ) as e:  # a file another program holds, or one orch may not change: one sentence, no traceback (R8.4)
+    except BrokenPipeError:  # the reader went away (orch ... | head): as before
+        raise
+    except OSError as e:  # a file held by another program, or one orch may not change (R8.4)
         return _fail(args, _file_trouble(e))

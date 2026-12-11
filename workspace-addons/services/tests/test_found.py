@@ -810,3 +810,24 @@ def test_a_systemd_command_with_spaces_in_a_path_stays_whole():
     ]
     assert _execstart_argv('{ argv[]="/broken a ; ignore_errors=no }') == ['"/broken', "a"]
     assert _execstart_argv("") == []
+
+
+def test_start_times_still_come_when_one_process_ended_meanwhile(monkeypatch):
+    import subprocess as sp
+
+    from orch_services import found
+
+    out = "  812 Tue Nov 17 16:19:15 2026\n"  # ps exits 1: pid 999 is gone, 812 is still listed
+    monkeypatch.setattr(found, "_tool", lambda argv, timeout=20: sp.CompletedProcess(argv, 1, out, ""))
+    assert found._started_at([812, 999]) == {812: found._utc_from_ps("Tue Nov 17 16:19:15 2026")}
+
+
+def test_an_unquoted_systemd_command_keeps_its_backslashes():
+    from orch_services.found import _execstart_argv
+
+    assert _execstart_argv(r"{ argv[]=/usr/bin/grep -E \d+ x ; ignore_errors=no }") == [
+        "/usr/bin/grep",
+        "-E",
+        r"\d+",
+        "x",
+    ]

@@ -272,10 +272,12 @@ def health(
     ended: bool = False,
     down: dict | None = None,
     owner: object = ASK,
+    seen: dict | None = None,
 ) -> dict:
     """{"ok", "how", "text"} in plain words (the mockup's health line). `starting`: just started through orch.
     `ended`: it ran once and ended cleanly (exit 0) and the computer did not start it again: not a failure.
-    `owner`: who listens on the port as the last check found it (owns_port's answer); ASK = look now."""
+    `owner`: who listens on the port as the last check found it (owns_port's answer); ASK = look now. `seen` gets
+    the answer under "own" when it was looked up now."""
     port = rec.get("port")
     how = "answers on its address" if port else "process alive"
     alive = bool(st and st.running)
@@ -291,7 +293,11 @@ def health(
         if starting:
             return {"ok": False, "starting": True, "how": how, "text": "Starting…"}
         return {"ok": False, "how": how, "text": "Alive, but does not answer on its address"}
-    if port and (owns_port(st.pid, port) if owner is ASK else owner) is False:
+    if owner is ASK and port:
+        owner = owns_port(st.pid, port)
+        if seen is not None:
+            seen["own"] = owner
+    if port and owner is False:
         return {"ok": False, "how": how, "text": "Alive, but another program answers on its address"}
     return {"ok": True, "how": how, "text": "Answers on its address" if port else "Process alive"}
 
@@ -648,13 +654,11 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     ended = wanted and _ended_cleanly(drv, spec, st, runs, w.get("runs"))
     w["ended"] = ended  # the list says the same as this check (row_extra)
     down = down_reason(root, rec, st) if wanted else None
-    port = rec.get("port")
-    owner: object = ASK
+    seen: dict = {}
+    h = health(rec, st, wanted, just_started(root, sid), ended, down, ASK, seen)
     w.pop("owner", None)
-    if port and st and st.running and st.pid:  # the page reuses this answer until the next check
-        owner = owns_port(st.pid, port)
-        w["owner"] = {"pid": st.pid, "port": port, "own": owner}
-    h = health(rec, st, wanted, just_started(root, sid), ended, down, owner)
+    if "own" in seen and st and st.pid:  # the page reuses this answer until the next check
+        w["owner"] = {"pid": st.pid, "port": rec.get("port"), "own": seen["own"]}
     if not wanted:  # stopped by the person: nothing to watch; an open question is no longer needed
         if w["question"] and w["question"].get("open"):
             _take_back(root, w, f"{rec['name']} was stopped.")

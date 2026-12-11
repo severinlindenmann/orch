@@ -251,7 +251,9 @@ def _started_at(pids: list[int]) -> dict[int, str]:
         return {}
     ps = _tool(["ps", "-o", "pid=,lstart=", "-p", ",".join(str(p) for p in sorted(set(pids)))])
     out: dict[int, str] = {}
-    for line in (ps.stdout if ps and ps.returncode == 0 else "").splitlines():
+    for line in (
+        ps.stdout if ps else ""
+    ).splitlines():  # exit 1 when one of them ended: the others still count
         head, _, rest = line.strip().partition(" ")
         if head.isdigit():
             when = _utc_from_ps(rest)
@@ -288,10 +290,15 @@ def _execstart_argv(text: str) -> list[str]:
     m = re.search(r"argv\[\]=(.*?) ; ignore_errors=", text) or re.search(r"argv\[\]=(.*?) ;", text)
     if not m:
         return []
+    words = m.group(1)
+    if (
+        '"' not in words and "'" not in words
+    ):  # nothing quoted (older systemd too): word by word, backslashes kept
+        return words.split()[:64]
     try:
-        return shlex.split(m.group(1))[:64]
+        return shlex.split(words)[:64]
     except ValueError:  # an unclosed quote: word by word, as before
-        return m.group(1).split()[:64]
+        return words.split()[:64]
 
 
 def _systemd_since(text: str) -> str | None:

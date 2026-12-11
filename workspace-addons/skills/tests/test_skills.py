@@ -369,6 +369,7 @@ def test_a_settings_file_saved_by_notepad_is_switched_and_keeps_its_style(ws):
         ('{\n\t"a": 1\n}\n', '\n\t"skillOverrides"'),
         ('{"a": 1}', '"skillOverrides"'),
         ('{\n  "a": 1\n}', '\n  "skillOverrides"'),
+        ("{}\n", '\n  "skillOverrides"'),
     ],
 )
 def test_a_switch_keeps_tabs_one_line_and_no_end_newline(ws, before, indent):

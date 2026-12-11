@@ -87,8 +87,8 @@ def _json_text(doc: dict, like: bytes | None = None) -> str:
         nl = "\r\n" if "\r\n" in text else "\n"
         end = nl if text.endswith("\n") else ""
         lines = [ln for ln in text.splitlines() if ln.strip()]
-        if len(lines) == 1:
-            indent = None  # all on one line
+        if len(lines) == 1 and lines[0].replace(" ", "") != "{}":
+            indent = None  # all on one line (an empty {} gets the usual 2 spaces)
         elif len(lines) > 1:
             ws = lines[1][: len(lines[1]) - len(lines[1].lstrip())]
             indent = "\t" if ws.startswith("\t") else len(ws)
