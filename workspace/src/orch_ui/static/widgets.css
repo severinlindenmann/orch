@@ -3690,3 +3690,22 @@ dialog.dialog.palette[open]{display:flex;flex-direction:column}
 .palette-none{padding:var(--s3) var(--s2)}
 .palette-foot{margin:0;padding:var(--s2) var(--s3);border-top:1px solid var(--border)}
 @media (max-width:720px){.nav-search .nav-kbd{display:none}dialog.dialog.palette{width:calc(100% - 16px);margin-top:8px;max-height:calc(100dvh - 16px)}.palette-row{min-height:var(--touch)}.palette-foot{display:none}}
+/* All add-ons (ORCH-3903, owner picked A): one tile per add-on in a grid (3 / 2 / 1 columns). The tile is the link to its
+   page: icon in a soft brand square, the name, one live line (on) or what it does (off); an off add-on has its Turn on
+   at the end. `.addon-tile-tag` is the quiet "· in menu" after the name. `.addon-find` is the page's find box,
+   `.addon-group` one titled list (On, More to turn on). */
+.addon-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3)}
+.addon-tile{display:flex;align-items:center;gap:var(--s3);min-width:0;min-height:72px;padding:var(--s3);border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface);color:var(--text);text-decoration:none}
+a.addon-tile:hover{border-color:var(--border-strong)}
+a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.addon-tile[hidden]{display:none}
+.addon-tile-ic{display:inline-grid;place-items:center;flex:none;width:40px;height:40px;border-radius:var(--radius);background:var(--brand-soft);color:var(--brand)}
+.addon-tile-text{display:grid;gap:2px;flex:1;min-width:0}
+.addon-tile-text strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.addon-tile-text .meta{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.addon-tile-tag{font-weight:400;color:var(--text-muted);font-size:var(--fs-meta)}
+.addon-tile .btn{flex:none}
+.input.addon-find{max-width:420px}
+.addon-group{display:grid;gap:var(--s3);margin-top:var(--s3)}
+@media (max-width:899px){.addon-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:599px){.addon-tiles{grid-template-columns:minmax(0,1fr)}}

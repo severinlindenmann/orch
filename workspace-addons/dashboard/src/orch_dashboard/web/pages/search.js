@@ -3,7 +3,7 @@
 // palette (kit UI.palette). It lists, from the state the page already has (no read of its own):
 //   Needs you        the workspace's one needs-you list (state.counts.needs_you.items, the Review badge's number)
 //   Helpers working  the live sessions at work (window.LiveSessions, the Live bar's list); Enter watches in Live
-//   Go to            Home, Tickets, Review, Live, Chat, every add-on page, Settings, Documentation
+//   Go to            Home, Tickets, Review, Live, Chat, every add-on page, All add-ons, Settings, Documentation
 //   Do               New ticket, Report a problem
 //   Tickets          once something is typed: tickets by key or title, then "Search all tickets for …"
 // searchGroups is pure (tests/search_palette.test.js); the rest wires it to the page.
@@ -69,6 +69,7 @@ if (typeof module === 'object' && module.exports) {
       if (state?.chat || state?.general) core.push({id:'chat', label:'Chat', icon:'chat', href:'#chat'});
       const own = (typeof menuPages === 'function' ? menuPages() : []).filter(a => a !== live)
         .map(a => ({id:'addon-' + a.name, label:addonLabel(a), icon:a.dashboard?.icon || a.icon, href:'#addon/' + encodeURIComponent(a.name), addon:true, words:a.name}));
+      if (window.DashAddons) own.push({id:'addons', label:'All add-ons', icon:'box', href:'#addons', addon:true, words:'add-ons addons turn on'});
       const end = snapshot ? [] : [{id:'settings', label:'Settings', icon:'settings', href:'#settings'}, {id:'docs', label:'Documentation', icon:'book', href:'#docs'}];
       return core.concat(own, end);
     }
