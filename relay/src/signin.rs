@@ -41,6 +41,9 @@ pub const PERSON_WRONG_SECS: i64 = 15 * 60;
 /// Failures per client address in the window.
 pub const ADDR_FAIL_MAX: i64 = 30;
 pub const ADDR_FAIL_SECS: i64 = 3600;
+/// A browser that signed a person in stays known this long: it keeps its own count of wrong tries for that
+/// person, so strangers who use up the person's count do not lock it out (ORCH-3771).
+pub const KNOWN_SECS: i64 = 90 * 24 * 3600;
 /// Flows per workspace per hour, and open at once.
 pub const FLOWS_PER_HOUR: i64 = 60;
 pub const FLOWS_OPEN: i64 = 20;
@@ -77,7 +80,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             expires_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS signin_failures(k TEXT NOT NULL, at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS signin_failures_k ON signin_failures(k, at);
-        CREATE INDEX IF NOT EXISTS person_rights_ws ON person_rights(workspace);",
+        CREATE INDEX IF NOT EXISTS person_rights_ws ON person_rights(workspace);
+        CREATE TABLE IF NOT EXISTS signin_known(hash TEXT NOT NULL, person TEXT NOT NULL, expires_at INTEGER NOT NULL,
+            PRIMARY KEY(hash, person));",
     )?;
     // The address the relay may send people back to (admin "Dashboard address"), and the person a phone belongs to.
     let _ = c.execute("ALTER TABLE workspaces ADD COLUMN dashboard_url TEXT", []);
@@ -99,6 +104,7 @@ pub fn purge(c: &Connection, now: i64) {
     );
     let _ = c.execute("DELETE FROM signin_codes WHERE expires_at<?1", [now]);
     let _ = c.execute("DELETE FROM signin_oidc WHERE expires_at<?1", [now]);
+    let _ = c.execute("DELETE FROM signin_known WHERE expires_at<?1", [now]);
     let _ = c.execute(
         "DELETE FROM signin_failures WHERE at<?1",
         [now - ADDR_FAIL_SECS.max(PERSON_WRONG_SECS)],
@@ -354,6 +360,43 @@ pub fn person_key(person: Option<&str>, typed: &str) -> String {
 /// counter: a right password never clears it, so knowing the password does not buy more code guesses.
 pub fn code_key(person: &str) -> String {
     format!("c:{person}")
+}
+
+/// The counter of a person's password tries from one browser that signed them in before (see `KNOWN_SECS`).
+pub fn browser_key(person: &str, browser_hash: &str) -> String {
+    format!("b:{person}:{browser_hash}")
+}
+
+/// Did this browser (the hash of its known-browser cookie) sign this person in before?
+pub fn known_browser(c: &Connection, browser_hash: &str, person: &str) -> bool {
+    c.query_row(
+        "SELECT 1 FROM signin_known WHERE hash=?1 AND person=?2 AND expires_at>=?3",
+        params![browser_hash, person, now()],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+/// Remember the browser after a full sign-in: a new cookie value every time (the people the old value knew are
+/// copied over to it), so a value set from outside is never kept for long. The old value still works for
+/// `FLOW_SECS`, in case the answer that carried the new one never reached the browser.
+pub fn remember_browser(c: &Connection, old_hash: Option<&str>, new_hash: &str, person: &str) {
+    if let Some(old) = old_hash {
+        let t = now();
+        let _ = c.execute(
+            "INSERT OR IGNORE INTO signin_known(hash,person,expires_at)
+             SELECT ?2,person,expires_at FROM signin_known WHERE hash=?1 AND expires_at>=?3",
+            params![old, new_hash, t],
+        );
+        let _ = c.execute(
+            "UPDATE signin_known SET expires_at=MIN(expires_at,?2) WHERE hash=?1",
+            params![old, t + FLOW_SECS],
+        );
+    }
+    let _ = c.execute(
+        "INSERT OR REPLACE INTO signin_known(hash,person,expires_at) VALUES(?1,?2,?3)",
+        params![new_hash, person, now() + KNOWN_SECS],
+    );
 }
 
 pub fn addr_blocked(c: &Connection, addr: &str) -> bool {
@@ -1092,6 +1135,7 @@ async fn reset_person(
         [&id],
     )?;
     tx.execute("DELETE FROM person_recovery WHERE person=?1", [&id])?;
+    tx.execute("DELETE FROM signin_known WHERE person=?1", [&id])?;
     // a sign-in in progress or a code not yet exchanged ends too
     tx.execute("DELETE FROM signin_codes WHERE person=?1", [&id])?;
     tx.execute(
@@ -1123,6 +1167,7 @@ async fn del_person(
         "DELETE FROM person_rights WHERE person=?1",
         "DELETE FROM person_links WHERE person=?1",
         "DELETE FROM person_recovery WHERE person=?1",
+        "DELETE FROM signin_known WHERE person=?1",
         "DELETE FROM signin_codes WHERE person=?1",
         "UPDATE signin_flows SET step='done' WHERE person=?1 AND step!='done'",
     ] {

@@ -788,6 +788,143 @@ async fn five_wrong_tries_then_a_wait_even_for_the_right_password_and_unknown_na
     assert_eq!(r.status(), 303);
 }
 
+fn known_cookie(r: &reqwest::Response) -> Option<String> {
+    r.headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("orch_known="))
+        .map(|v| v.split(';').next().unwrap().to_string())
+}
+
+/// ORCH-3771: a stranger's five wrong tries for a name (one address, one flow) do not lock out a browser that
+/// signed that person in before; a new browser still waits, and the known browser has its own count.
+#[tokio::test]
+async fn strangers_wrong_tries_do_not_lock_out_a_browser_that_signed_in_before() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let w2 = t.add_ws("Shop").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner", &w2.id: "member" })).await;
+    // Anna signs in once in her browser: it is remembered
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, "Anna", PW).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&ck),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303);
+    let known = known_cookie(&r).expect("a known-browser cookie after a full sign-in");
+    // a stranger: five wrong tries for Anna from one address
+    let f = start_flow(&t, &w2).await;
+    let path = format!("/signin/{}/password", f.flow);
+    for _ in 0..5 {
+        let r = page_post(
+            &t,
+            &path,
+            &[("name", "Anna"), ("password", "wrong password")],
+            None,
+            Some(ORIGIN),
+        )
+        .await;
+        assert_eq!(r.status(), 401);
+    }
+    // a new browser waits, even with the right password
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        None,
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429);
+    // a made-up known cookie is no help
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some("orch_known=made-up-value"),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429);
+    // Anna's browser signs in with the right one, on the other workspace too
+    let f = start_flow(&t, &w2).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/password", f.flow),
+        &[("name", "Anna"), ("password", PW)],
+        Some(&known),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303, "the known browser is not locked out");
+    let ck = set_cookie(&r).unwrap();
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&format!("{ck}; {known}")),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303);
+    let rotated = known_cookie(&r).expect("a new known-browser value");
+    assert_ne!(rotated, known, "the value changes at every sign-in");
+    // the old value still works a short while (the answer with the new one may have been lost), then not
+    let f = start_flow(&t, &w).await;
+    let path = format!("/signin/{}/password", f.flow);
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some(&known),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303, "the old value works for a short while");
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_known SET expires_at=expires_at-601", [])
+        .unwrap();
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some(&known),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429, "then the old value is forgotten");
+    // the known browser has its own five tries, then it waits too
+    for _ in 0..5 {
+        let r = page_post(
+            &t,
+            &path,
+            &[("name", "Anna"), ("password", "wrong")],
+            Some(&rotated),
+            Some(ORIGIN),
+        )
+        .await;
+        assert_eq!(r.status(), 401);
+    }
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some(&rotated),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429);
+}
+
 #[tokio::test]
 async fn a_right_password_does_not_reset_the_count_of_wrong_codes() {
     let t = start().await;
