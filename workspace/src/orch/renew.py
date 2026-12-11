@@ -469,6 +469,12 @@ def _waits_for_login(t: dict) -> bool:
     return w.get("signin") is True or (w.get("start") is True and "login" in str(w.get("ref") or "").lower())
 
 
+def waits_for_signin(t: dict) -> bool:
+    """ORCH-3774: a ticket that waits only for the helper's sign-in (an answer or a Save while signed out)."""
+    w = t.get("waiting_on") or {}
+    return _prepare_waits_for_signin(t) or (t.get("status") == "waiting" and w.get("signin") is True)
+
+
 def _prepare_waits_for_signin(t: dict) -> bool:
     """ORCH-3774: Save while the helper was signed out: the ticket is prepared once the sign-in works."""
     p = t.get("prepare") if isinstance(t.get("prepare"), dict) else {}

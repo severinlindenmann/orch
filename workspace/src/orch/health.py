@@ -884,15 +884,27 @@ def check(
     from orch import checkfiles
 
     now = now or datetime.now(UTC)
-    before = signed_out(root)
     doc = save(root, overview(root, now, due_only=due_only, only=only), now, checkfiles.notice(root))
-    # ORCH-3774: signed in again (also in a terminal): the work that waited for it goes on
-    if go_on and before and not signed_out(root):
-        with contextlib.suppress(Exception):
-            from orch import renew
-
-            renew.go_on(root, before["helper"])
+    if go_on:
+        _go_on_after_signin(root)
     return doc
+
+
+def _go_on_after_signin(root: Path) -> None:
+    """ORCH-3774: the helper is signed in (also from a terminal) and tickets still wait for its sign-in:
+    they go on. Asked at every check, not only at the change, so a failed or missed go-on is tried again
+    next time."""
+    try:
+        from orch import renew
+
+        if signed_out(root) or not any(renew.waits_for_signin(t) for t in tickets.list_all(root)):
+            return
+        renew.go_on(root, adapters.load(adapters.chosen(root), root)["adapter"])
+    except Exception as e:  # noqa: BLE001  a check never fails on this; the next one tries again
+        from orch import diag
+
+        with contextlib.suppress(Exception):
+            diag.log("health.go_on_failed", "warn", root=root, error=e.__class__.__name__)
 
 
 SIGNIN_WAIT = "Waits for the sign-in: {label} is not signed in yet"  # ORCH-3774: the one waiting line

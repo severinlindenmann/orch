@@ -132,16 +132,32 @@ def test_sign_in_lets_both_kinds_of_waiting_ticket_go_on(proj, chosen, starts, n
     assert (answered, runs_live.AUTOMATION_BY, False) in starts and len(went) == 1
 
 
-def test_a_check_that_finds_the_sign_in_working_goes_on_by_itself(proj, chosen, monkeypatch):
-    _logins(proj, "renew")
+def test_every_check_with_the_sign_in_working_lets_waiting_tickets_go_on(
+    proj, chosen, new_ticket, monkeypatch
+):
     rows = [{"name": "claude", "label": "Claude", "kind": "login", "state": "works", "helper": "claude"}]
     monkeypatch.setattr(health, "overview", lambda root, now=None, **kw: rows)
     went = []
     monkeypatch.setattr(renew, "go_on", lambda root, helper: went.append(helper) or [])
     health.check(proj)
-    assert went == ["claude"]
-    health.check(proj)  # still signed in: nothing more
-    assert went == ["claude"]
-    _logins(proj, "renew")
+    assert went == []  # nothing waits: no go-on
+    tid = new_ticket("Answered")
+    tickets.set_status(proj, tid, "ready", "human:t")
+    tickets.wait_for_signin(proj, tid, "Waits for the sign-in: Claude is not signed in yet", "orch")
     health.check(proj, go_on=False)  # renew.after says itself which tickets went on
-    assert went == ["claude"]
+    assert went == []
+    health.check(proj)
+    health.check(proj)  # still waiting (a go-on that failed): tried again, not only at the change
+    assert went == ["claude", "claude"]
+    rows[0]["state"] = "renew"
+    health.check(proj)  # signed out: nothing goes on
+    assert went == ["claude", "claude"]
+
+
+def test_an_answer_on_a_review_ticket_waits_for_the_sign_in_too(proj, chosen, starts, new_ticket):
+    _logins(proj, "renew")
+    tid = new_ticket("In review")
+    tickets.apply_op(proj, tid, lambda t: t.update(status="review"), by=tickets.SYSTEM)
+    runs_live._start_for_answer(proj, tid, "human:t")
+    assert starts == [] and tickets.load(proj, tid)["status"] == "waiting"
+    assert renew.waits_for_signin(tickets.load(proj, tid))

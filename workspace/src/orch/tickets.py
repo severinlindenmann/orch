@@ -2301,11 +2301,11 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
 def wait_for_signin(root: Path, tid: str, line: str, by: str) -> bool:
     """ORCH-3774: a start that did not happen because the helper tool is signed out (an answer that would
     start it): the ticket is Waiting with one plain line, the same word on its page, the list and the CLI,
-    and goes on by itself once the sign-in works (renew.go_on). Done, Review and Working tickets are left
-    alone. Returns True when it was moved."""
+    and goes on by itself once the sign-in works (renew.go_on). Done and Working tickets are left alone.
+    Returns True when it was moved."""
 
     def op(ticket):
-        if hidden_kind(ticket) or ticket["status"] not in ("open", "ready", "waiting"):
+        if hidden_kind(ticket) or ticket["status"] not in ("open", "ready", "review", "waiting"):
             return NO_WRITE
         w = ticket.get("waiting_on") or {}
         if ticket["status"] == "waiting" and not (w.get("start") is True or w.get("kind") == "question"):
