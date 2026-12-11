@@ -851,36 +851,60 @@ pub const FED_REFUSED_PER_SOURCE_MINUTE: u32 = 10;
 
 type Windows = std::sync::Mutex<std::collections::HashMap<(String, String), (i64, u32)>>;
 
-/// Count one more in this minute's window of `key` (per relay: two test relays in one process do not share it);
-/// with `limit` 0 only read. True while the count is within `limit`.
+/// The per-minute counters of one cap: (the minute they were last cleared, counts by (relay, key)).
+type Minutes = std::sync::Mutex<(i64, std::collections::HashMap<(String, String), (i64, u32)>)>;
+/// Keys one cap counts in one minute (the map never grows past it). Past it, a new key of the minute is not counted
+/// per address (ORCH-3987 review): a shared overflow count would let a flood from many addresses refuse a real
+/// partner. Such a flood is still held: every hello counts against the shared cap (FED_CALLS_PER_MINUTE), and an
+/// accept or state note needs a partner's signature (a wrong one writes at most one log line per partner a minute).
+const WINDOW_KEYS_MAX: usize = 10_000;
+
+/// Count `add` more in this minute's window of `key` (per relay: two test relays in one process do not share it);
+/// with `add` 0 only read (nothing is stored). True while the count is within `limit`.
 fn window(
-    w: &'static std::sync::OnceLock<Windows>,
+    w: &'static std::sync::OnceLock<Minutes>,
     relay: &str,
     key: &str,
     add: u32,
     limit: u32,
 ) -> bool {
-    let mut m = w
+    let mut g = w
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let minute = now() / 60;
-    if m.len() > 10_000 {
-        m.retain(|_, (at, _)| *at == minute);
+    if g.0 != minute {
+        g.1.clear(); // a new minute: every count starts again (cleared once a minute, never per call)
+        g.0 = minute;
     }
-    let e = m
-        .entry((relay.to_string(), key.to_string()))
-        .or_insert((minute, 0));
-    if e.0 != minute {
-        *e = (minute, 0);
+    let k = (relay.to_string(), key.to_string());
+    if !g.1.contains_key(&k) && g.1.len() >= WINDOW_KEYS_MAX {
+        return true;
     }
+    if add == 0 {
+        return g.1.get(&k).is_none_or(|e| e.1 <= limit);
+    }
+    let e = g.1.entry(k).or_insert((minute, 0));
     e.1 = e.1.saturating_add(add);
     e.1 <= limit
 }
 
-static SHARED: std::sync::OnceLock<Windows> = std::sync::OnceLock::new();
-static SOURCE: std::sync::OnceLock<Windows> = std::sync::OnceLock::new();
-static SOURCE_REFUSED: std::sync::OnceLock<Windows> = std::sync::OnceLock::new();
+/// The address a per-source cap counts: an IPv6 address by its /64 (one host holds a whole /64), IPv4 as it is.
+fn source_key(addr: &str) -> String {
+    match addr.parse::<std::net::IpAddr>().map(|a| a.to_canonical()) {
+        // an IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4 address
+        Ok(std::net::IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(v4) => v4.to_string(),
+        Err(_) => addr.to_string(),
+    }
+}
+
+static SHARED: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
+static SOURCE: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
+static SOURCE_REFUSED: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
 
 /// In front of every `/fed/v1/*` route, before the body is read and before the method is checked: closed (no
 /// open invite, no partner) answers exactly like a route that does not exist; then the caps: per source address
@@ -902,7 +926,7 @@ async fn fed_gate(
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|c| c.0);
-    let source = crate::signin_pages::client_addr(peer, req.headers());
+    let source = source_key(&crate::signin_pages::client_addr(peer, req.headers()));
     if !window(
         &SOURCE_REFUSED,
         relay,
@@ -2024,6 +2048,31 @@ async fn admin_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ORCH-3987 review: a read never stores a key; past WINDOW_KEYS_MAX a new key is not counted (the map does
+    /// not grow, nobody else is refused); an IPv6 host counts as its /64, an IPv4-mapped address as IPv4.
+    #[test]
+    fn the_per_source_counters_stay_bounded() {
+        static W: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
+        assert!(window(&W, "r", "a", 0, 1));
+        assert!(W.get().unwrap().lock().unwrap().1.is_empty());
+        for i in 0..WINDOW_KEYS_MAX {
+            assert!(window(&W, "r", &i.to_string(), 1, 1));
+        }
+        assert!(
+            window(&W, "r", "new", 1, 0),
+            "full: a new key is not counted"
+        );
+        assert_eq!(W.get().unwrap().lock().unwrap().1.len(), WINDOW_KEYS_MAX);
+        assert!(!window(&W, "r", "0", 1, 1), "a known key still counts");
+        assert_eq!(source_key("::ffff:203.0.113.7"), "203.0.113.7");
+        assert_eq!(
+            source_key("2001:db8:1:2:aaaa::1"),
+            source_key("2001:db8:1:2:bbbb::9")
+        );
+        assert_ne!(source_key("2001:db8:1:2::1"), source_key("2001:db8:1:3::1"));
+        assert_eq!(source_key("203.0.113.7"), "203.0.113.7");
+    }
 
     /// ORCH-3988: a call refused before it went out (address not allowed, name not found) is told apart from one
     /// that may have reached them, so a hello that was never sent does not keep the partner waiting for 24 h.
