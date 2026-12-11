@@ -66,9 +66,30 @@ def _fold(prefix):
     return "/".join(scan.norm_segment(s) for s in prefix.split("/"))
 
 
-def check(root, ref="origin/orch-state", *, base="HEAD", local=None, gone=()) -> Result:
+SMALL = (
+    10  # below this many files (in all, or in one ticket) the share rule does not apply: 1 of 4 is no "many"
+)
+
+
+def many_removed(gone, old):
+    """True when removing `gone` (artifact paths) from `old` (every path before) needs a person: more than 5
+    files, or more than a fifth of 10 or more files, in all or in one ticket. Shared by both directions."""
+    arts = [p for p in old if paths.ARTIFACT.fullmatch(p)]
+    if len(gone) > 5 or (len(arts) >= SMALL and len(gone) > len(arts) * 0.2):
+        return True
+    for tid in {p.split("/")[1] for p in gone}:
+        n = sum(p.split("/")[1] == tid for p in arts)
+        if n >= SMALL and sum(p.split("/")[1] == tid for p in gone) > n * 0.2:
+            return True
+    return False
+
+
+def check(
+    root, ref="origin/orch-state", *, base="HEAD", local=None, gone=(), deletable=frozenset()
+) -> Result:
     """PR 4 must merge result.commit only after accepting result.problems. `gone`: local paths a person
-    renamed away (orch sync resolve --rename-local) that the next stage removes: no case clash with them."""
+    renamed away (orch sync resolve --rename-local) that the next stage removes: no case clash with them.
+    `deletable`: "path:blob" of removals a person allowed (pause.deletable)."""
     # The step supplies the common ancestor: a new local-only ticket is not a remote deletion.
     problems = []
     tip = None
@@ -153,8 +174,11 @@ def check(root, ref="origin/orch-state", *, base="HEAD", local=None, gone=()) ->
                     )
                 elif paths.ARTIFACT.fullmatch(path):
                     deleted.append(path)
-        count = sum(bool(paths.ARTIFACT.fullmatch(e[3])) for e in old)
-        if len(deleted) > 5 or len(deleted) > count * 0.2:
+        # a person's "Delete them" (pause.delete_them) covers exactly the removed copy it names
+        # Delete them is bound to this machine's synced copy (HEAD), which may differ from the common ancestor
+        before = {e[3]: e[2] for e in old} | ({e[3]: e[2] for e in tree(root, local)} if local else {})
+        deleted = [p for p in deleted if f"{p}:{before.get(p)}" not in deletable]
+        if many_removed(deleted, [e[3] for e in old]):
             problems.append(Problem("", "needs-confirm", f"Many files were removed ({len(deleted)}). Apply?"))
         old_oids = {e[3]: e[2] for e in old}
         for _, _, oid, path in entries:

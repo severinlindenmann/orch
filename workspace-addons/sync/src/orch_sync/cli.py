@@ -27,6 +27,7 @@ ACT_VERBS = (
     "keep-mine",
     "keep-theirs",
     "leave-out",
+    "delete-them",
     "allow",
     "ignore",
     "leave-deleted",
@@ -468,6 +469,8 @@ def main(argv=None):
     p.add_argument("path")
     choice = p.add_mutually_exclusive_group(required=True)
     choice.add_argument("--keep", choices=("mine", "theirs"))
+    # many files removed: yes, remove them on every computer (ORCH-3836)
+    choice.add_argument("--delete", action="store_true")
     # a name that differs from this machine's only in case: keep my file name, or rename my file
     choice.add_argument("--keep-local-name", action="store_true")
     choice.add_argument("--rename-local", metavar="NEW_NAME")
@@ -586,6 +589,10 @@ def main(argv=None):
 
             if args.keep:
                 result = resolve(root, args.path, args.keep, args)
+            elif args.delete:
+                from .pause import delete_them
+
+                result = delete_them(root, args.path, args)
             else:
                 result = resolve_case(root, args.path, args, rename=args.rename_local)
         elif args.cmd == "keep-key":

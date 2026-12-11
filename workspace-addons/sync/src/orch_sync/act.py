@@ -340,6 +340,11 @@ def act(root, settings, args):
 
         result = leave_out(root, target, args)
         return {"paused": bool(result.get("paused")), "text": "Left out. It stays on this computer."}
+    if verb == "delete-them":
+        from .pause import delete_them
+
+        result = delete_them(root, target, args)
+        return {"paused": bool(result.get("paused")), "text": "Deleted."}
     if verb in ("allow", "ignore"):
         from .approval import approve
 

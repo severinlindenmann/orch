@@ -174,12 +174,15 @@ def test_force_push_closed(machines):
 @pytest.mark.parametrize("path", [TICKET, ART])
 def test_incoming_deletion_closed(machines, path):
     a, b, bare = both(machines)
+    extra = [f"tickets/t_abc123/artifacts/x{n}.txt" for n in range(5)] if path == ART else []
     if path == ART:
         save(a, ART, b"artifact")
+        for name in extra:  # ORCH-3836: one file of a few is no "many"; six are
+            save(a, name, b"more")
         success(a)
         success(b)
         success(a)
-    repo.git(a, "rm", "--", path)
+    repo.git(a, "rm", "--", path, *extra)
     tip = hostile(a, bare, ["commit", "-m", "delete"])
     head = step.oid(b, "HEAD")
     before = (b / ".orch" / path).read_bytes()

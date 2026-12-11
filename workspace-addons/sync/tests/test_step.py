@@ -148,17 +148,94 @@ def test_missing_ticket_restored(root):
 def test_artifact_deletion_threshold(root):
     configure(root)
     save(root)
-    p = save(root, ART, b"hello")
+    files = [f"tickets/t_abc123/artifacts/{n}.txt" for n in range(7)]
+    for path in files:
+        save(root, path, b"hello")
     success(root)
     head = step.oid(root, "HEAD")
-    p.unlink()
-    assert run(root)["paused"]["files"] == [ART]
-    assert ART in tracked(root)
+    for path in files[:6]:
+        (root / ".orch" / path).unlink()
+    assert sorted(run(root)["paused"]["files"]) == files[:6]
+    assert set(files) <= tracked(root)
     assert step.oid(root, "HEAD") == head
     from orch_sync.pause import resolve
 
-    assert not resolve(root, ART, "mine", now=NOW).get("last_error")
-    assert p.read_bytes() == b"hello"
+    assert sorted(resolve(root, files[0], "mine", now=NOW)["paused"]["files"]) == files[1:6]
+    assert (root / ".orch" / files[0]).read_bytes() == b"hello"
+
+
+def test_removing_one_of_a_few_files_syncs_without_a_pause(root):
+    # ORCH-3836: 1 of 4 files was "more than a fifth" and paused Backup
+    configure(root)
+    save(root)
+    files = [f"tickets/t_abc123/artifacts/{n}.txt" for n in range(4)]
+    for path in files:
+        save(root, path, b"hello")
+    success(root)
+    (root / ".orch" / files[0]).unlink()
+    assert not success(root).get("paused")
+    assert files[0] not in tracked(root) and set(files[1:]) <= tracked(root)
+
+
+def test_delete_them_removes_the_files_and_ends_the_pause(root):
+    # ORCH-3836: the only choices put the files back; Delete them is the way out, bound to the synced copy
+    from orch_sync import needs, pause
+
+    configure(root)
+    save(root)
+    files = [f"tickets/t_abc123/artifacts/{n}.txt" for n in range(8)]
+    for path in files:
+        save(root, path, b"hello")
+    success(root)
+    for path in files[:6]:
+        (root / ".orch" / path).unlink()
+    assert sorted(run(root)["paused"]["files"]) == files[:6]
+    row = next(r for r in needs.rows(root) if r["title"] == "0.txt")
+    assert row["answer"]["options"] == ["Delete them", "Keep mine", "Keep theirs"]
+    button = row["actions"][0]
+    assert (button["label"], button["verb"], button["review"]["title"]) == (
+        "Delete them",
+        "delete-them",
+        "Delete these 6 files?",
+    )
+    with pytest.raises(repo.Refused):
+        pause.delete_them(root, files[7], now=NOW)  # only a file the pause lists
+    result = pause.delete_them(root, files[0], now=NOW)
+    assert not result.get("paused") and not result.get("last_error"), result
+    assert tracked(root) & set(files) == set(files[6:])
+    assert not any((root / ".orch" / p).exists() for p in files[:6])
+    assert not needs.rows(root)
+    # used up: the records go once the files are gone, a later removal asks again
+    assert not success(root).get("paused")
+    assert cli.read(root, "delete-files") == {}
+
+
+def test_delete_them_does_not_cover_a_file_that_changed(root):
+    from orch_sync import pause
+
+    configure(root)
+    save(root)
+    files = [f"tickets/t_abc123/artifacts/{n}.txt" for n in range(7)]
+    for path in files:
+        save(root, path, b"hello")
+    success(root)
+    for path in files[:6]:
+        (root / ".orch" / path).unlink()
+    head = step.entries(root, "HEAD")
+    gone = {p: e for p, e in head.items() if p not in files[:6]}
+    other = "0" * 40  # a record for another copy of the file (changed since, or planted) covers nothing
+    store = {files[0]: {"kind": "delete-file", "target": f"{files[0]}:{other}", "id": "x", "blob": other}}
+    step.write(root, "run/sync/delete-files.json", step.encoded(store))
+    with pytest.raises(repo.Refused, match="Many files"):
+        step.deletions(head, gone, allowed=pause.deletable(root))
+    assert pause.deletable(root, prune=head) == frozenset() and cli.read(root, "delete-files") == {}
+    # the record for exactly these copies lets them go
+    store = {
+        p: {"kind": "delete-file", "target": f"{p}:{head[p][1]}", "id": "x", "blob": head[p][1]}
+        for p in files[:6]
+    }
+    step.write(root, "run/sync/delete-files.json", step.encoded(store))
+    step.deletions(head, gone, allowed=pause.deletable(root))
 
 
 def test_invalid_ticket_skipped(root):
@@ -313,7 +390,8 @@ def test_general_ticket_preserves_existing_folder(root, value):
 
 
 @pytest.mark.parametrize(
-    ("count", "removed", "blocked"), [(5, 2, False), (6, 2, True), (30, 6, True), (6, 1, False)]
+    ("count", "removed", "blocked"),
+    [(5, 2, False), (6, 2, False), (9, 2, False), (10, 3, True), (30, 6, True), (6, 1, False)],
 )
 def test_deletion_limits_per_ticket(count, removed, blocked):
     old = {f"tickets/t_abc123/artifacts/{n}.txt": None for n in range(count)}
