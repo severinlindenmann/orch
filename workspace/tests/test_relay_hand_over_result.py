@@ -138,6 +138,27 @@ def test_without_a_files_rule_only_the_text_goes(proj, run, rel):
     assert [m["type"] for m in sent] == ["text"] and "result file" not in sent[0]["body"]["text"]
 
 
+def test_a_result_file_that_cannot_reach_the_relay_keeps_the_whole_result_for_the_next_try(proj, run, rel):
+    """ORCH-3712: a timeout or server error on the file upload is no refusal. Before, the file was dropped,
+    the text said Finished and the result was marked sent, so the other workspace never got the file."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    _finish(proj, run, tid)
+    down = ("POST", "/v1/blobs", lambda m, q, b: (503, {"error": "unavailable", "message": "Try later."}))
+    rel.routes.insert(0, down)
+    assert run("relay", "inbox")[0] == 0
+    assert _back(rel) == [], "no Finished without its file while the relay cannot take the file"
+    t = _ticket(run, tid)
+    assert "result_sent" not in t["ext"]["relay"]
+    assert not any(h["text"].startswith("Result sent") for h in t["history"])
+    rel.routes.remove(down)
+    assert run("relay", "inbox")[0] == 0
+    sent = _back(rel)
+    assert [m["type"] for m in sent] == ["file", "text"]
+    assert sent[1]["body"]["text"].splitlines()[-1] == "1 result file sent with it."
+    assert _ticket(run, tid)["ext"]["relay"]["result_sent"] == sent[1]["id"]
+
+
 def test_a_ticket_that_only_claims_a_hand_over_sends_nothing(proj, run, rel):
     """ext.relay can come from somewhere else (a synced ticket file): a result only ever goes to the workspace
     whose hand-over message is in this computer's own inbox."""
