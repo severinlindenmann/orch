@@ -2126,9 +2126,12 @@ def test_shown_is_fast_on_a_long_run():
                         "text": "ls" if call % 3 or via == "hook" else "rm",
                     }
                 )
-    start = time.monotonic()
+    # CPU time of this thread, not wall-clock time: a stalled or busy test machine (the Windows VM took 2.7 s
+    # here once, after two green runs of the same commit) must not turn it red. The indexed path takes about
+    # 0.02 s for these 10,000 lines, the full rescan it replaced about 15 s.
+    start = time.thread_time()
     kept = record._shown(events)
-    assert time.monotonic() - start < 2
+    assert time.thread_time() - start < 2
     # agreeing calls keep their two log lines; a disagreeing one (every third) also keeps its started hook
     # line (its finished hook line comes after a log line of the call), and both log lines are marked
     assert len(kept) == 2 * 2500 + len(range(0, 2500, 3))
