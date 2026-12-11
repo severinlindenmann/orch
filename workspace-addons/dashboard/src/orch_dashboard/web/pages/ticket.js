@@ -2111,7 +2111,37 @@ function ghRepo(t) {
   for (const other of others) { const m = ghUrls(other)[0]; if (m) return m[1]; }
   return null;
 }
+// ORCH-3940: a file of this ticket named in plain text (a summary, a message: "Overview page added (x.html)") opens
+// that file; before, the name was text only and the person did not find the file. Only names the Files tab lists.
+function fileLinkTargets(t) {
+  if (snapshot || typeof resultFiles !== 'function') return [];
+  const seen = new Set(), out = [];
+  for (const {kind, file} of resultFiles(t)) {
+    const name = String(file?.name || '');
+    if (name.length < 3 || seen.has(name)) continue;
+    seen.add(name); out.push({kind, name});
+  }
+  return out.sort((a, b) => b.name.length - a.name.length);  // the longer name first: "a-2.html" before "a.html"
+}
+function linkFileNames(t, s, targets = fileLinkTargets(t)) {
+  if (!targets.length || typeof s !== 'string' || !s) return [s];
+  const edge = c => !c || !/[\w.\-/]/.test(c);  // the name is not part of a longer word or path
+  for (const f of targets) {
+    let at = s.indexOf(f.name);
+    const fits = i => edge(s[i - 1]) && (edge(s[i + f.name.length]) || (s[i + f.name.length] === '.' && edge(s[i + f.name.length + 1])));
+    while (at >= 0 && !fits(at)) at = s.indexOf(f.name, at + 1);
+    if (at < 0) continue;
+    const a = h('a', {href:fileUrl(t.id, f.kind, f.name), 'data-key':'file-link-' + f.name}, f.name);
+    a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); previewFile(t.id, f.kind, f.name); });
+    return [...linkFileNames(t, s.slice(0, at), targets), a, ...linkFileNames(t, s.slice(at + f.name.length), targets)].filter(x => x !== '');
+  }
+  return [s];
+}
 function linkRefs(t, value) {
+  const out = linkGhRefs(t, value);
+  return (Array.isArray(out) ? out : [out]).flatMap(x => typeof x === 'string' ? linkFileNames(t, x) : [x]);
+}
+function linkGhRefs(t, value) {
   const s = clean(value);
   if (!/(^|[^\w&/])#\d/.test(s)) return s;
   const repo = ghRepo(t);

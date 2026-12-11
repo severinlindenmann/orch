@@ -6251,6 +6251,21 @@ def _attach_file(
     real_dir = Path(os.path.realpath(dest_dir))
     if real_dir != dest_dir or not str(real_dir).startswith(str(base / ".orch" / "tickets") + os.sep):
         raise Refused("The evidence folder of this ticket is not inside this workspace.")
+    try:
+        src_fd = os.open(cur_src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        raise Refused("evidence files cannot be refs. Give the real file.") from None
+    with os.fdopen(src_fd, "rb") as src:
+        if os.fstat(src.fileno()).st_size > MAX_PROOF_BYTES:
+            raise Refused(_too_big(cur_src.name))
+        data = src.read(MAX_PROOF_BYTES + 1)  # bounded: a file that grows while we copy is refused too
+    if len(data) > MAX_PROOF_BYTES:
+        raise Refused(_too_big(cur_src.name))
+    from orch import secretscan
+
+    secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+        data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+    )
     name = _proof_name(cur_src.name)
     dest, n = dest_dir / name, 1
     while True:
@@ -6258,32 +6273,22 @@ def _attach_file(
             fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
             break
         except FileExistsError:
+            # ORCH-3940: the same file proved on another step is the copy already there (one file on the
+            # ticket, not "name-2" beside it); a different file of that name gets the next free name
+            if _same_bytes(dest, data):
+                fd = None
+                break
             n += 1
             stem, dot, ext = name.rpartition(".")
             dest = dest_dir / (f"{stem}-{n}.{ext}" if dot and stem else f"{name}-{n}")
-    try:
-        src_fd = os.open(cur_src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:
-        os.close(fd)
-        os.unlink(dest)
-        raise Refused("evidence files cannot be refs. Give the real file.") from None
-    try:
-        with os.fdopen(src_fd, "rb") as src, os.fdopen(fd, "wb") as out:
-            if os.fstat(src.fileno()).st_size > MAX_PROOF_BYTES:
-                raise Refused(_too_big(cur_src.name))
-            data = src.read(MAX_PROOF_BYTES + 1)  # bounded: a file that grows while we copy is refused too
-            if len(data) > MAX_PROOF_BYTES:
-                raise Refused(_too_big(cur_src.name))
-            from orch import secretscan
-
-            secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
-                data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
-            )
-            out.write(data)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(dest)
-        raise
+    if fd is not None:
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(dest)
+            raise
     ev = {
         "type": "file",
         "ref": dest.relative_to(base).as_posix(),
@@ -6305,6 +6310,18 @@ def proof_present(root: Path, ev: dict) -> bool:
     if ev.get("type") != "file" or not ref.startswith(".orch/tickets/") or "/evidence/" not in ref:
         return True
     return (root / ref).is_file()
+
+
+def _same_bytes(path: Path, data: bytes) -> bool:
+    """True when `path` is a plain file (no link followed) holding exactly `data`."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode) or os.fstat(f.fileno()).st_size != len(data):
+            return False
+        return f.read(len(data) + 1) == data
 
 
 def proof_source(root: Path, tid: str, ev: dict) -> bytes | None:
@@ -6492,7 +6509,9 @@ def attach_name(hint, originals: bool = False) -> str:
         if originals:
             raise Refused(
                 "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF and "
-                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can."
+                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can. Any other file (a web "
+                "page, a table, code, a zip): put it in the ticket's artifacts folder (orch ticket "
+                "artifacts-dir <id>); it shows on the ticket by itself."
             )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
@@ -6792,6 +6811,19 @@ def _is_found_copy(root: Path, tid: str, f: Path) -> bool:
         return clean_found(json.loads(raw.decode("utf-8"))) == mine
     except (OSError, ValueError, Refused):
         return False
+
+
+def already_in_results(root: Path, tid: str, hint, data: bytes) -> dict | None:
+    """ORCH-3940: the file to attach is already in this ticket's artifacts folder (same name, same bytes),
+    e.g. a helper attaching the page it wrote there. Every file there shows on the ticket by itself, whatever
+    its type: nothing to attach. The entry of artifacts_list, else None."""
+    base = re.split(r"[\\/]", str(hint))[-1].strip()
+    if not base or not isinstance(data, bytes):
+        return None
+    for f in artifacts_list(root, tid):
+        if f["name"] == base and f["size"] == len(data) and _same_bytes(root / f["path"], data):
+            return f
+    return None
 
 
 def artifacts_list(root: Path, tid: str) -> list[dict]:

@@ -93,6 +93,16 @@ def test_same_name_twice_keeps_both(proj, run, tid):
     assert len(set(refs)) == 2 and [(proj / r).read_text() for r in refs] == ["1", "2"]
 
 
+def test_same_file_on_two_steps_is_one_copy(proj, run, tid):
+    # ORCH-3940: one page proved on two steps showed twice on the ticket (page.html and page-2.html)
+    (proj / "page.html").write_text("<p>overview</p>")
+    run("check", "done", tid, "c1", "--file", "page.html")
+    run("check", "done", tid, "c2", "--file", "page.html")
+    refs = [c["evidence"][0]["ref"] for c in read(proj, tid)["checklist"]]
+    assert refs[0] == refs[1] == f".orch/tickets/{tid}/evidence/page.html"
+    assert sorted(x.name for x in (proj / ".orch" / "tickets" / tid / "evidence").iterdir()) == ["page.html"]
+
+
 def test_several_files_on_one_step_are_all_kept(proj, run, tid):
     # ORCH-448: pictures at 1280, 1920 and 390 on one step; before, only the last --file was kept
     for w in ("1280", "1920", "390"):
