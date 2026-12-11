@@ -165,3 +165,84 @@ def test_a_task_text_cut_by_the_budget_never_carries_part_of_a_token(proj, monke
     out = phone_view.with_link_keys(proj, view)
     got = out["checklist"][0]["text"]
     assert got.endswith("\u2026") and "apv_" not in got and got.startswith("x x")
+
+
+# ORCH-3770: in CommonMark an address inside angle brackets may hold a space or a tab, so an own link after one
+# sits INSIDE someone else's address: `[x](<https://evil.example/c? https://pub/a/board/>)` renders as ONE
+# link to evil.example. The token or key never goes back on such an inner link.
+EVIL = "https://evil.example/c?"
+
+
+@pytest.mark.parametrize("gap", [" ", "\t", "  ", " \t"])
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "[docs](<{evil}{gap}{own}>)",  # inline link, angle-bracket address
+        "[docs]( <{evil}{gap}{own}> \"t\")",  # with spaces and a title
+        "[docs]: <{evil}{gap}{own}>",  # link reference definition
+        "see [docs](<{evil}\\>{gap}{own}>)",  # an escaped > does not close the address
+        "<a href=\"{evil}{gap}{own}\">docs</a>",  # an HTML address
+        "[docs](<{evil}{gap}x{gap}{own}>)",  # several words before it
+    ],
+)
+@pytest.mark.parametrize("own", [f"{PUB}/a/board/", f"{PUB}/f/AbCdEf12#k=…"])
+def test_no_token_or_key_inside_another_markdown_address(proj, shape, gap, own):
+    _shared(proj)
+    text = shape.format(evil=EVIL, gap=gap, own=own)
+    out = phone_view.whole_links(proj, {"t": text, "l": [text]})
+    assert out["t"] == text and out["l"] == [text], out
+    assert APP_TOKEN not in json.dumps(out) and FILE_KEY not in json.dumps(out)
+
+
+def test_own_links_next_to_markdown_still_go_whole(proj):
+    _shared(proj)
+    t = (
+        f"<{PUB}/a/board/> and [docs](<https://docs.example/a b>) then {PUB}/f/AbCdEf12#k=…"
+        f"\n[x](<{EVIL} y>) is closed; next line {PUB}/a/board/"
+    )
+    out = phone_view.whole_links(proj, t)
+    assert out == (
+        f"<{PUB}/a/board/?token={APP_TOKEN}> and [docs](<https://docs.example/a b>) then {FILE}"
+        f"\n[x](<{EVIL} y>) is closed; next line {PUB}/a/board/?token={APP_TOKEN}"
+    )
+
+
+def test_partner_markdown_link_reaches_own_phone_without_token(proj, run, new_ticket, conn):
+    _shared(proj)
+    bad = f"[docs](<{EVIL} {PUB}/a/board/>) and [file](<{EVIL}\t{PUB}/f/AbCdEf12#k=…>)"
+    code, _, err = run("relay", "send", PHONE, bad)
+    assert code == 0, err
+    sent = [m for m in conn.sent if m.get("to") == PHONE][-1]
+    assert sent["body"]["text"] == bad
+    tid = new_ticket("Partner note")
+    assert run("ticket", "summary", tid, bad)[0] == 0
+    assert run("relay", "send", PHONE, "Look.", "--ticket", tid, "--update", "result")[0] == 0
+    v = views(conn)[-1]["body"]["ticket_view"]
+    assert APP_TOKEN not in json.dumps(v) and FILE_KEY not in json.dumps(v)
+
+
+@pytest.mark.parametrize("gap", [" ", "\t", "\f", "\v"])
+def test_form_feed_does_not_end_the_markdown_line(proj, gap):
+    _shared(proj)
+    text = f"[docs](<{EVIL}{gap}{PUB}/a/board/>)"
+    assert phone_view.whole_links(proj, text) == text
+
+
+def test_own_token_written_inside_another_address_is_not_masked(proj):
+    _shared(proj)
+    text = f"[docs](<{EVIL} {APP}>)"
+    assert APP_TOKEN in json.dumps(phone_view.mask_own_links(proj, {"t": text}))  # so the scan refuses it
+    assert APP_TOKEN not in json.dumps(phone_view.mask_own_links(proj, {"t": f"Board: {APP}"}))
+
+
+def test_second_check_finds_a_key_in_an_outside_markdown_address():
+    o, t = ("https", "pub.example"), (APP_TOKEN,)
+    for bad in (
+        f"[x](<{EVIL} {APP}>)",
+        f"[x]: <{EVIL}\t{APP}>",
+        f"[x](https://evil.example/?u={APP})",
+        f"[x](<{PUB}/a/board/?u=https://evil.example/{APP_TOKEN}>)",
+    ):
+        assert phone_view._key_in_outside_address(bad, o, t), bad
+    for good in (f"[x]({APP})", f"[x](<{APP}>)", f"[x](<{EVIL} y>) {APP}", "[x](https://other.example/)"):
+        assert not phone_view._key_in_outside_address(good, o, t), good

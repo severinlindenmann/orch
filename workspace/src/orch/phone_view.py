@@ -1479,6 +1479,45 @@ def _url_keys(view, origin, files):
 _SP = "[ \t\n\r\f\v]"
 _WORD_START = rf"(?:^|(?<={_SP})|(?<=^[(<\[\"'])|(?<={_SP}[(<\[\"']))"
 _APP_NAME = re.compile(r"[a-z0-9-]{1,63}")
+
+# ORCH-3770: in CommonMark an address inside angle brackets may hold a space or a tab (`[x](<https://other/c?
+# https://pub/a/app/>)`, also `[x]: <…>` and an HTML `<a href="… …">`), so an own link after a space can sit
+# INSIDE another address and the phone renders one link to the other site. A backslash pair (`\>`) never
+# closes such an address.
+_ESCAPED = re.compile(r"\\.", re.DOTALL)
+
+
+def _inside_other_address(s: str, i: int) -> bool:
+    """True when position `i` of `s` lies inside an address that began before it on the same line: after an
+    unclosed `<` that is not right before `i`, or after a markdown `](` with no `)` yet and something other
+    than space or `<` between it and `i`. Then the link at `i` keeps its cut form (safe)."""
+    line = max(s.rfind("\n", 0, i), s.rfind("\r", 0, i)) + 1  # only these end a markdown line
+    before = _ESCAPED.sub("__", s[line:i])
+    lt = before.rfind("<")
+    if lt > before.rfind(">") and lt != len(before) - 1:
+        return True
+    op = before.rfind("](")
+    return op != -1 and ")" not in before[op + 2 :] and before[op + 2 :].strip(" \t<") != ""
+
+
+_MD_DEST = re.compile(r"\](?:\(|:)[ \t]*(?:<((?:\\.|[^<>\\\n])*)>|([^\s<>()]+))")
+
+
+def _key_in_outside_address(s: str, origin: tuple[str, str], secrets) -> bool:
+    """True when a markdown link address in `s` (`](…)` or `]: …`, angle brackets or bare) carries one of
+    `secrets` and does not belong to the publish server `origin`: the second check after keys went back."""
+    for m in _MD_DEST.finditer(s):
+        dest = m.group(1) if m.group(1) is not None else m.group(2)
+        if not any(x in dest for x in secrets):
+            continue
+        try:
+            p = urllib.parse.urlsplit(dest.strip())
+            ok = (p.scheme, p.netloc.lower()) == origin and not p.username and not p.password
+        except ValueError:
+            ok = False
+        if not ok or any(c.isspace() for c in dest) or "://" in dest.split("://", 1)[-1]:
+            return True
+    return False
 _APP_TOKEN = re.compile(r"apv_[A-Za-z0-9_-]{16,128}")
 _KEPT_TOKEN = ("\u2026", "%E2%80%A6", "%e2%80%a6", "...")  # what the ticket file keeps instead of a token
 
@@ -1553,11 +1592,17 @@ def whole_links(root: Path, obj):
             return o
         if not any(c.isspace() for c in o) and (w := _with_token(o, origin, tokens)) != o:
             return w
-        return rx.sub(lambda m: _with_token(m.group(0), origin, tokens), o)
+        return rx.sub(
+            lambda m: m.group(0) if _inside_other_address(o, m.start()) else _with_token(m.group(0), origin, tokens),
+            o,
+        )
+
+    secrets = tuple(tokens.values()) + tuple(_saved(net.secrets_dir(root) / "files" / "keys.json").values())
 
     def walk(o):
         if isinstance(o, str):
-            return text(o)
+            w = text(o)
+            return o if w != o and _key_in_outside_address(w, origin, secrets) else w
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):
@@ -1582,6 +1627,8 @@ def mask_own_links(root: Path, obj):
     def hide(m):
         if m.group("tok") is None or tokens.get(m.group("name")) != m.group("tok"):
             return m.group(0)
+        if _inside_other_address(m.string, m.start()):
+            return m.group(0)  # inside another address (ORCH-3770): the token stays and the scan refuses it
         g, a, b = m.group(0), m.start("tok") - m.start(0), m.end("tok") - m.start(0)
         if not _plain_app_path(urllib.parse.urlsplit(g[: a - len("?token=")]).path):
             return g  # an address a browser could move to another app: the token is refused
@@ -1615,6 +1662,7 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
     if not files:
         return obj
     kept = None
+    secrets = tuple(v for v in files.values() if isinstance(v, str) and v)
     if in_text:
         # only a link that starts the text or follows a space or an opening mark: never one inside another
         # address (`https://other/?u=https://pub/f/x#k=…` would hand the key to the other site).
@@ -1637,7 +1685,11 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
                 if whole != o or kept is None:
                     return whole
             if kept is not None and "#k=" in o:
-                return kept.sub(lambda m: _with_key(m.group(0), origin, files), o)
+                w = kept.sub(
+                    lambda m: m.group(0) if _inside_other_address(o, m.start()) else _with_key(m.group(0), origin, files),
+                    o,
+                )
+                return o if w != o and _key_in_outside_address(w, origin, secrets) else w
             return o
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
