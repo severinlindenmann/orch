@@ -158,7 +158,7 @@ class _Answer(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def https_remote(tmp_path, monkeypatch):
     if sys.platform == "win32":
-        pytest.skip("Git for Windows checks certificates with schannel, which ignores GIT_SSL_CAINFO")
+        pytest.skip("Git for Windows checks TLS with schannel, which ignores GIT_SSL_CAINFO")
     if not shutil.which("openssl"):
         pytest.skip("openssl is needed for the local https server")
     key, cert = tmp_path / "key.pem", tmp_path / "cert.pem"
@@ -185,7 +185,7 @@ def https_remote(tmp_path, monkeypatch):
         check=False,
     )
     if made.returncode:
-        pytest.skip("this openssl cannot make a test certificate")
+        pytest.skip("this openssl cannot make the test TLS key pair")
     servers = []
 
     def start(status):
