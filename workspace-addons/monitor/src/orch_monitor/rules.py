@@ -26,6 +26,55 @@ LIVE_AT_ONCE = ("tell", "suggest", "hold_starts")  # reversible: live at once; s
 PICKS = ("all", "oldest", "newest", "biggest")
 ID_RE = re.compile(r"^(?:r_[a-z0-9]{6,16}|b-[a-z0-9-]{2,40})$")
 TID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
+REPEATS_MAX = 2  # repeats (* + {n,m}) in one program pattern: each one more multiplies the work on a long line
+
+
+def slow_pattern(p: str) -> bool:
+    """A program pattern that can take very long on one command line (ORCH-3995): a repeat inside a repeat
+    ((a+)+, ((a*))*), a choice or an optional part inside a repeat ((a|aa)+, (a?)+), a back reference, or more
+    than REPEATS_MAX repeats. Read from the tree Python's own parser builds (flags such as (?x) included), so
+    the check sees what the matcher runs."""
+    from re import _constants as c
+    from re import _parser
+
+    try:
+        tree = _parser.parse(p)
+    except (re.error, RecursionError):
+        return True
+    repeat_ops = {c.MAX_REPEAT, c.MIN_REPEAT} | ({c.POSSESSIVE_REPEAT} if hasattr(c, "POSSESSIVE_REPEAT") else set())
+    count = 0
+
+    def slow(items, in_repeat: bool) -> bool:
+        nonlocal count
+        for op, av in items:
+            if op in (c.GROUPREF, c.GROUPREF_EXISTS):
+                return True
+            if op in repeat_ops:
+                _lo, hi, sub = av
+                if in_repeat:
+                    return True
+                if hi != 1:  # an optional part (?) alone is cheap; any other repeat counts
+                    count += 1
+                    if count > REPEATS_MAX:
+                        return True
+                if slow(sub, hi != 1):
+                    return True
+            elif op == c.BRANCH:
+                if in_repeat or any(slow(b, in_repeat) for b in av[1]):
+                    return True
+            elif op == c.SUBPATTERN:
+                if slow(av[-1], in_repeat):
+                    return True
+            elif op in (c.ASSERT, c.ASSERT_NOT):
+                if slow(av[1], in_repeat):
+                    return True
+            elif op == getattr(c, "ATOMIC_GROUP", None) and slow(av, in_repeat):
+                return True
+        return False
+
+    return slow(tree, False)
+
+
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 DURATION_RE = re.compile(r"^(\d{1,5})(s|m|h|d)$")
 PER_HOUR_DEFAULT = 3
@@ -139,6 +188,12 @@ def validate(raw: object) -> dict:
             re.compile(target)
         except re.error as e:
             raise RuleError(f"The program pattern '{target}' is not valid: {e}.") from e
+        if slow_pattern(target):
+            # ORCH-3995: it runs on every program's command line each tick; (a+)+ could stall the loop
+            raise RuleError(
+                f"The program pattern '{target}' could be slow (a repeat inside a repeat, a back reference or more "
+                f"than {REPEATS_MAX} repeats); use plain names, e.g. node|python."
+            )
         sb = watch.get("started_by", "orch")
         if sb not in ("orch", "anyone"):
             raise RuleError('started_by is "orch" (programs helpers started) or "anyone".')

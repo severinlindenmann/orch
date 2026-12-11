@@ -209,7 +209,10 @@ def cmd_computer(args, root: Path) -> int:
     if c is None:
         raise Refused(f"Monitor reads no computer {name}. See them: orch monitor computers")
     if args.sub == "remove":
-        remote.remove(root, name)
+        try:
+            remote.remove(root, name)
+        except ValueError as e:
+            raise Refused(str(e)) from None
         looks = remote.saved(root)
         looks.pop(name, None)
         remote.save_looks(root, looks)
@@ -646,7 +649,7 @@ def view_doc(root: Path) -> dict:
             "type": "stat",
             "label": "Disk free" + (f" ({full})" if full else ""),
             "value": _n(f["disk_free_gb"], " GB"),
-            **({"tone": "warn"} if (f["disk_free_gb"] or 1e9) < 20 else {}),
+            **({"tone": "warn"} if f["disk_free_gb"] is not None and f["disk_free_gb"] < 20 else {}),
         },
         {"type": "stat", "label": "Helpers running", "value": f["helpers"]},
     ]
@@ -869,6 +872,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" in argv:  # act <verb> --by X --json -- <target>
         i = argv.index("--")
+        if any(x.startswith("-") for x in argv[i + 1 :]):  # ORCH-3995: argparse would read it as an option
+            print("Refused: A target never starts with -.", file=sys.stderr)
+            return 2
         argv = argv[:i] + argv[i + 1 :]
     args = parser().parse_args(argv)
     try:

@@ -116,6 +116,9 @@ def _disks_for(sel: str, ds: list[Disk], orch_id: str | None) -> list[Disk]:
     return [d for d in ds if d.id == sel]
 
 
+ARGS_SEARCHED = 1000  # ORCH-3995: a rule's pattern reads at most this much of each command line, every tick
+
+
 def program_members(rule: dict, ctx: Ctx) -> list[dict]:
     """The programs a program rule sees now, each {pid, start, name, memory_gb, cpu, age_s, ticket, run, ended}.
     Protected programs are never members. started_by orch: only programs with a launch record."""
@@ -124,7 +127,7 @@ def program_members(rule: dict, ctx: Ctx) -> list[dict]:
     only_ticket = w.get("ticket")
     out = []
     for p in ctx.sample.procs:
-        if not pat.search(p.name) and not pat.search(p.args):
+        if not pat.search(p.name) and not pat.search(p.args[:ARGS_SEARCHED]):
             continue
         if protected(p, ctx.helper_pids):
             continue

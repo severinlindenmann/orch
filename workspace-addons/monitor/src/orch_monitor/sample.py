@@ -125,6 +125,9 @@ def _read(path: str) -> str:
 # ---------------------------------------------------------------- processor
 
 
+ONE_SHOT_WAIT_S = 0.25
+
+
 class CpuMeter:
     """Processor busy in percent between two reads (Linux /proc/stat, Windows GetSystemTimes). macOS has no cheap
     counter without a native module: there it is the sum of the process table's %CPU over the cores (what `top`
@@ -151,8 +154,26 @@ class CpuMeter:
         idle = nums[3] + (nums[4] if len(nums) > 4 else 0)  # idle + iowait
         return idle, sum(nums[:8])
 
+    def _from_table(self) -> bool:
+        return MAC or (not WINDOWS and not os.path.exists("/proc/stat"))
+
+    def prime(self) -> None:
+        """A first read of the counters (Linux, Windows), so the next read has something to compare with."""
+        if not self._from_table():
+            self._prev = self._times()
+
+    def read_now(self, procs: list[Proc], cores: int) -> float | None:
+        """One look without the loop (ORCH-3995: the first read of a new meter was always None on Linux and
+        Windows, so a dry run never saw a cpu_pct rule): primed before, and read once more after a short wait
+        when the counters had not moved yet."""
+        v = self.read(procs, cores)
+        if v is None and not self._from_table() and self._prev is not None:
+            time.sleep(ONE_SHOT_WAIT_S)
+            v = self.read(procs, cores)
+        return v
+
     def read(self, procs: list[Proc], cores: int) -> float | None:
-        if MAC or (not WINDOWS and not os.path.exists("/proc/stat")):
+        if self._from_table():
             if not procs:
                 return None
             return round(min(100.0, sum(p.cpu for p in procs) / max(1, cores)), 1)
@@ -462,14 +483,17 @@ def cores() -> int:
 
 
 def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
+    one_shot = meter is None  # a dry run or `orch monitor` without the loop: no earlier read to compare with
     meter = meter or CpuMeter()
+    if one_shot:
+        meter.prime()
     procs = processes() if with_procs else []
     n = cores()
     total, avail, level, swap = memory()
     return Sample(
         t=time.time(),
         cores=n,
-        cpu_pct=meter.read(procs, n),
+        cpu_pct=meter.read_now(procs, n) if one_shot else meter.read(procs, n),
         load=load(),
         memory_total_gb=total,
         memory_available_gb=avail,
