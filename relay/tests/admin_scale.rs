@@ -540,10 +540,21 @@ async fn every_phone_is_in_exactly_one_of_online_offline_or_not_set_up() {
     let items = f["items"].as_array().unwrap();
     assert_eq!(f["total"], third);
     assert_eq!(items.len(), third.min(100));
-    assert!(items.iter().all(|p| p["paired"] == true && p["online"] == false), "{f}");
+    assert!(
+        items
+            .iter()
+            .all(|p| p["paired"] == true && p["online"] == false),
+        "{f}"
+    );
     // the plain list the Overview counts from agrees with the relay's counts
     let all = get(&t, "/admin/api/phones").await;
     let list = all["items"].as_array().unwrap();
-    assert_eq!(list.iter().filter(|p| p["online"] == true).count(), n("online"));
-    assert_eq!(list.iter().filter(|p| p["paired"] == false).count(), n("waiting"));
+    assert_eq!(
+        list.iter().filter(|p| p["online"] == true).count(),
+        n("online")
+    );
+    assert_eq!(
+        list.iter().filter(|p| p["paired"] == false).count(),
+        n("waiting")
+    );
 }
