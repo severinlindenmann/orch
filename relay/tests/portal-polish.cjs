@@ -189,7 +189,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  check('ORCH-3759 0 of N valid: confirming turns it on',()=>assert.equal(w.portalDemo.require_signed,true));
  w.portalDemo.require_signed=false;d.querySelectorAll('.toast [aria-label="Dismiss notification"]').forEach(b=>b.click());await new Promise(r=>setTimeout(r,300));
  w.portalDemo.signatures=keepSigs.map(x=>({...x,key:{state:'active',fingerprint:'X',registered_at:x.key?.registered_at||'2026-12-01T00:00:00Z',key_id:'k'}}));await go('signatures');
- check('ORCH-3759 all valid: no warning, plain Turn on',()=>{const c=card();assert.equal(c.querySelector('[data-cut-off]'),null);assert.match(c.textContent,/Every workspace shows a valid signature/);assert.ok(!byText(c,'button','Turn on').classList.contains('danger'))});
+ check('ORCH-3759 all valid: no warning, plain Turn on',()=>{const c=card();assert.equal(c.querySelector('[data-cut-off]'),null);assert.match(c.textContent,/Every workspace is valid: you can turn this on/);assert.ok(!byText(c,'button','Turn on').classList.contains('danger'))});
  w.portalDemo.signatures=keepSigs;
  const wsPanel=api.workspaceSheet(w.portalDemo.workspaces[0]);
  check('P-021 waiting noun and phones reaching this workspace',()=>{const t=wsPanel.textContent;assert.match(t,/No messages waiting/);assert.match(t,/Demo phone → Marketing/)});
