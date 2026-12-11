@@ -2,7 +2,7 @@
 
 import io
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import jrun, switcher_data
@@ -504,3 +504,67 @@ def test_the_stored_pace_counts_before_a_start_and_never_crashes(cli, fake_switc
     old = "2026-01-01T00:00:00Z"  # a pace older than the loop keeps it: forgotten
     switching._write(switching.memory_path(ws), {"pace": {"5h": {"per_minute": 10.0, "at": old}}})
     assert routing.decide(ws, req(), at=at)["go"] is True
+
+
+# ---------------------------------------------------------------- starts and the loop take turns (ORCH-3841)
+
+
+def test_the_loop_keeps_the_account_a_start_just_switched_to(cli, fake_switcher, ws):
+    """first 'for lead', second 'for helpers': a helper start switches to second; the 30 s loop used to switch back
+    to first (the first good account in order), and the next helper start flipped again. Each flip is a real
+    switch. Lead and helper starts alternate with the loop between them: one switch per change of kind, none by
+    the loop while the account a start used has room; once no start used it for a while, the order wins again."""
+    use = {"first": (10.0, 40.0), "second": (0.0, 40.0)}
+    fake_switcher.answer(switcher_data(active=1, **use))
+    jrun(cli, "list")
+    jrun(cli, "off", "TEAMCO")
+    jrun(cli, "for", "first", "lead")
+    jrun(cli, "for", "second", "helpers")
+    jrun(cli, "switching", "on")
+    calls = []
+
+    def go(slot):
+        calls.append(slot)
+        fake_switcher.answer(switcher_data(active=slot, **use))
+        return True
+
+    t0 = datetime.now(UTC)
+    steps = [req(), req(manager=True), req(), req(), req(manager=True), req()]  # helper, lead, helper, ...
+    for i, r in enumerate(steps):
+        at = t0 + timedelta(minutes=2 * i)
+        ans = routing.decide(ws, r, at=at, switch=go)
+        assert ans["go"] is True and ans["account"] == ("first" if r["manager"] else "second"), ans
+        for s in (5, 35, 65):  # the loop looks every 30 s until the next start
+            out = switching.look(ws, at=at + timedelta(seconds=s), switch=go)
+            assert out["did"] == "stay", (i, out)
+    assert calls == [2, 1, 2, 1, 2]  # only the starts switched, once per change of kind of work
+    assert sum(r["what"].startswith("switched to") for r in store.history(ws)) == 5
+
+    # no start used second for a while: the loop goes back to the first account in order
+    late = t0 + timedelta(minutes=2 * len(steps) + switching.SERVED_MINUTES)
+    out = switching.look(ws, at=late, switch=go)
+    assert out["did"] == "switched" and out["active"] == "second" and out["target"] == "first"
+    assert calls[-1] == 1
+
+
+def test_the_loop_leaves_a_start_s_account_once_it_is_near_its_limit(cli, fake_switcher, ws):
+    use = {"first": (10.0, 40.0), "second": (0.0, 40.0)}
+    fake_switcher.answer(switcher_data(active=1, **use))
+    jrun(cli, "list")
+    jrun(cli, "off", "TEAMCO")
+    jrun(cli, "for", "second", "helpers")
+    jrun(cli, "switching", "on")
+    jrun(cli, "for", "first", "lead")
+    calls = []
+
+    def go(slot):
+        calls.append(slot)
+        fake_switcher.answer(switcher_data(active=slot, **use))
+        return True
+
+    at = datetime.now(UTC)
+    assert routing.decide(ws, req(), at=at, switch=go)["account"] == "second"
+    use["second"] = (97.0, 40.0)  # second fills up: kept no longer
+    fake_switcher.answer(switcher_data(active=2, **use))
+    out = switching.look(ws, at=at + timedelta(seconds=30), switch=go)
+    assert out["did"] == "switched" and calls == [2, 1]

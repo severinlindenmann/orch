@@ -50,6 +50,10 @@ DEFAULT_EARLY = {"5h": 90.0, "week": 100.0}
 SWITCH_TIMEOUT = 30
 FIGHT_MINUTES = 60  # outside switches back to the same account this close together count as one fight
 FIGHT_TRIES = 1  # after an outside switch Usage switches away this many times more, then stops and asks
+# ORCH-3841: the account a helper start ran on (its kind's 'for' rule picked it) is kept by the loop this long after
+# the last such start, while it stays good. Without it the loop went back to the first account in order 30 s later
+# and the next start of that kind switched again: every flip a real account switch.
+SERVED_MINUTES = 30
 
 
 CLEAR_MINUTES = 10  # a warning counts as cleared only after it was gone this long (no new card per flicker)
@@ -437,6 +441,35 @@ def choose(
     return Choice(None, active, cands, True, "every account is at its limit")
 
 
+def note_served(root: Path, account_id: str, word: str, at: datetime) -> None:
+    """A helper start for `word` work runs on this subscription: the loop keeps it for SERVED_MINUTES."""
+    with store._lock(root):
+        memory = _read(memory_path(root))
+        memory["served"] = {"to": account_id, "for": word, "at": _iso(at)}
+        _write(memory_path(root), memory)
+
+
+def _keep_served(memory: dict, ch: Choice, at: datetime) -> Choice:
+    """The choice with the account a recent helper start ran on kept, while it is active and good; else `ch`.
+    A served note that no longer applies (too old, another account in use) is forgotten."""
+    s = memory.get("served")
+    if not isinstance(s, dict):
+        memory.pop("served", None)
+        return ch
+    try:
+        recent = at - store.to_time(str(s.get("at"))) < timedelta(minutes=SERVED_MINUTES)
+    except (TypeError, ValueError):
+        recent = False
+    a = ch.active
+    if not recent or a is None or a.account["id"] != s.get("to"):
+        memory.pop("served", None)
+        return ch
+    if not a.good or ch.target is None or ch.target.use.key == a.use.key:
+        return ch  # near a limit: the order decides again; or the order already stays
+    why = f"{a.account['label']} runs {s.get('for') or 'helper'} work started at {s.get('at')}; kept while it has room"
+    return Choice(a, a, ch.candidates, False, why)
+
+
 # ---------------------------------------------------------------- one look
 
 
@@ -588,6 +621,10 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     on = switching_on(root)
     failed = _recent_failures(memory, at)  # account id -> when a switch to it failed, within RETRY_MINUTES
     ch = choose(accounts, found, pace, ahead, frozenset(failed))
+    if on:
+        ch = _keep_served(memory, ch, at)
+    else:
+        memory.pop("served", None)
     hist: list[dict] = []
     did = "stay"
 
@@ -789,6 +826,9 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "why": why,
     }
     with store._lock(root):
+        now = _read(memory_path(root)).get("served")  # a start may have noted one during this look
+        if isinstance(now, dict) and str(now.get("at")) > str((memory.get("served") or {}).get("at") or ""):
+            memory["served"] = now
         _write(memory_path(root), memory)
         store._append_history(root, hist)
         _write(budget_path(root), budget(ch.candidates, at))
