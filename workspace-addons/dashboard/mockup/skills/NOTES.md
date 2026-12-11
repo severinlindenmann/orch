@@ -31,3 +31,8 @@
 - ORCH-3011: a row with no switch (it needs a look) keeps no empty room on its left: its name takes the switch's room
   (`colspan="2"`, the master hides the empty first cell). The page runs the product script, so it shows the same.
 - errors/addon-off.html (ORCH-3009): the top bar of a turned-off add-on's page reads the page's own name ("Usage").
+
+- ORCH-3741 (UX audit 10 Dec, finding 10): a Needs-a-look row says in one plain sentence what is wrong (no parser
+  words, no program names) and has one action, Show how to fix, which opens the panel on how to fix it (fitted to who
+  can change the file: Edit, the file itself, an orch update, the admin). orch's own words sit under Details lower in
+  the panel. The Preview tag is the grey page tag every other page has. Demo rows carry `looks` like the real model.
