@@ -48,7 +48,8 @@ def test_the_nightly_runs_no_more_add_on_suites_than_the_schedule_did():
 
 def test_the_ci_nightly_starts_the_other_nightlies_without_a_cron():
     # ORCH-3909: their own orch scripts were never allowed, so the allowed ci-nightly run starts them
-    job = CI[CI.index("\n  nightlies:\n") : CI.index("\n  gate:\n")]
+    start = CI.index("\n  nightlies:\n") + 1
+    job = CI[start : start + re.search(r"\n  [a-z-]+:\n", CI[start:]).start()]  # up to the next job
     assert "if: inputs.nightly && github.ref == 'refs/heads/develop'" in job
     assert "actions: write" in job
     assert "for w in quarantine.yml perf.yml w2w-phone.yml; do" in job

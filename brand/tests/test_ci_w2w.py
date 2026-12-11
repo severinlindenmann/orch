@@ -143,7 +143,8 @@ def test_the_phone_walk_stays_nightly_and_by_hand():
     # nightly: no cron since ORCH-3132 (GitHub fired it 7-9 h late); an orch repeat runs it with nightly=true
     assert "schedule:" not in on and "      nightly:\n" in on and "'w2w-phone (nightly)'" in phone
     # ci.yml names it only in the job that the ci nightly uses to start it (ORCH-3909), never for a pull request
-    nightlies = CI[CI.index("\n  nightlies:\n") : CI.index("\n  gate:\n")]
+    start = CI.index("\n  nightlies:\n") + 1
+    nightlies = CI[start : start + re.search(r"\n  [a-z-]+:\n", CI[start:]).start()]  # up to the next job
     assert "if: inputs.nightly && github.ref == 'refs/heads/develop'" in nightlies
     assert "w2w-phone.yml" not in CI.replace(nightlies, "") and "w2w: true" not in CI
 
