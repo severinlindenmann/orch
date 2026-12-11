@@ -187,3 +187,52 @@ def test_names_with_umlauts_or_other_letters_each_keep_their_own_sheet(ws):
     for s in sheets:
         assert store.get(ws, s["id"])["path"] == s["path"]  # each one can be read
     assert store.new_sheet(ws, title="预算 2027")["id"] not in ids  # another non-Latin title is no clash
+
+
+def test_a_big_write_is_one_log_line_in_one_write(ws, monkeypatch):
+    """ORCH-3849: a set of many cells logged one line (and one open) per cell held the write lock for long."""
+    opened = []
+    real = store.runfiles.open_append
+    monkeypatch.setattr(store.runfiles, "open_append", lambda p: opened.append(p) or real(p))
+    cells = {f"{book.col_name(c)}{r}": str(r * c) for r in range(20, 40) for c in range(1, 11)}
+    out = store.set_cells(ws, SID, 0, cells, by="agent:claude")
+    assert len(out["changed"]) == 200 and len(opened) == 1
+    [c] = store.changes(ws, SID)
+    assert (c["what"], c["ref"], c["count"], c["rev"]) == ("cells", "A20:J39", 200, 1)
+    assert c["text"] == "changed 200 cells in A20:J39" and c["who"]["kind"] == "helper"
+    # a few cells still get a line each, from one write
+    opened.clear()
+    store.set_cells(ws, SID, 0, {"A20": "x", "B20": "y"}, by="agent:claude")
+    assert len(opened) == 1
+    assert [(c["what"], c["ref"]) for c in store.changes(ws, SID)][:2] == [("cell", "B20"), ("cell", "A20")]
+
+
+def test_the_log_is_read_from_its_end_and_kept_small(ws, monkeypatch):
+    """ORCH-3849: every poll read the whole log and the log never shrank."""
+    state = ws / store.STATE
+    state.mkdir(parents=True)
+    log = state / "changes.jsonl"
+    line = json.dumps({"at": 1, "sheet": SID, "by": "agent:claude", "what": "cell", "ref": "A1", "new": "x"})
+    log.write_text((line + "\n") * 100_000, encoding="utf-8")  # an old, very long log
+    read = []
+    real = store._tail
+    monkeypatch.setattr(store, "_tail", lambda p, limit: read.append(limit) or real(p, limit))
+    store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "newest"})
+    assert len(store._all_changes(ws)) == store.KEEP_CHANGES
+    assert store.overview(ws)["recent"][0]["text"] == "newest"
+    assert read and max(read) <= store.LOG_BYTES // 2 + store.TAIL_BYTES
+    # past LOG_BYTES the next write cuts the log back to its newest lines
+    monkeypatch.setattr(store, "LOG_BYTES", 200_000)
+    store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "after the cut"})
+    assert log.stat().st_size <= 100_000
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[-1])["text"] == "after the cut" and json.loads(lines[-2])["text"] == "newest"
+    assert all(json.loads(x) for x in lines)  # no half line at the start
+    assert not [p for p in state.iterdir() if p.name.startswith(".tmp-")]
+
+
+def test_a_long_typed_text_is_kept_short_in_the_log(ws):
+    store.set_cell(ws, SID, 0, "A20", "x" * 5000, by="agent:claude")
+    [c] = store.changes(ws, SID)
+    assert c["new"] == "x" * store.LOG_TEXT + "…"
+    assert store.read_sheet(ws, SID)["rows"][19][0]["v"] == "x" * 5000
