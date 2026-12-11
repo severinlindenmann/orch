@@ -667,6 +667,19 @@ fn portal_has_no_inline_styles() {
 }
 
 #[test]
+fn portal_signed_only_card_counts_who_turn_on_cuts_off() {
+    // ORCH-3759: with 0 of N valid, the card says how many would be cut off before Turn on, and Turn on asks
+    // once with that count. The behaviour itself: relay/tests/portal-polish.cjs (0 of N valid).
+    let page = include_str!("../web/portal.html");
+    assert!(page.contains("'data-cut-off':unsigned"));
+    assert!(page.contains("unsigned+' of '+rows.length+' not valid'"));
+    assert!(page.contains("would stop reaching others until "));
+    assert!(page.contains("(unsigned===1?' workspace has no valid signature. It stops'"));
+    assert!(page.contains("if(unsigned&&!await confirmDialog('Turn on signed messages only?'"));
+    assert!(!page.contains("Turn this on once every workspace shows a valid signature"));
+}
+
+#[test]
 fn portal_has_no_technical_details_fold() {
     let page = include_str!("../web/portal.html");
     assert!(!page.to_lowercase().contains("technical details"));
