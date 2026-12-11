@@ -21,6 +21,7 @@ from orch import (
     devexpert,
     diag,
     ghlimit,
+    ghmerge,
     history,
     nextstep,
     procs,
@@ -71,6 +72,7 @@ KEYS = (
     "update.auto",
     *config.INSIGHTS_KEYS,
     *ghlimit.SETTING_KEYS,
+    "github.accounts",
     "github.dev_expert",
     "github.dev_expert_repo",
     "github.unblock",
@@ -350,6 +352,7 @@ def _config(args, root: Path) -> None:
             "insights.keep_days": lambda: config.record_keep_days(root),
             "insights.max_mb": lambda: config.record_max_mb(root),
             **{key: (lambda k=k: ghlimit.limits()[k]) for key, k in ghlimit.SETTING_KEYS.items()},
+            "github.accounts": lambda: ",".join(f"{o}={x}" for o, x in sorted(ghmerge.accounts().items())),
             "github.dev_expert": lambda: devexpert.role(root),
             "github.dev_expert_repo": lambda: devexpert.repo(root),
             "github.unblock": lambda: unblock.role(root),
@@ -375,6 +378,19 @@ def _config(args, root: Path) -> None:
         kind = ghlimit.SETTING_KEYS[args.key]
         v = ghlimit.set_limit(kind, args.value)
         _out(args, {args.key: v}, f"Saved: at most {v} {ghlimit.WHAT[kind]} per hour on this computer.")
+    elif args.sub == "set" and args.key == "github.accounts":  # ORCH-3958: per computer, in the orch home
+        owner, eq, login = args.value.partition("=")
+        if not eq:
+            raise Refused("Give owner=login (e.g. acme=pat-work), or owner= to forget it.")
+        doc = ghmerge.set_account(owner, login)
+        owner = owner.strip().lower()
+        _out(
+            args,
+            {args.key: doc},
+            f"Saved: GitHub pull requests of {owner} are read and merged here as {doc[owner]}."
+            if owner in doc
+            else f"Saved: {owner} uses the active gh sign-in again.",
+        )
     elif args.sub == "set" and args.key == "github.dev_expert":
         v = devexpert.set_role(root, args.value)
         _out(

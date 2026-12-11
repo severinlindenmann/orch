@@ -95,24 +95,209 @@ def own_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in TOKEN_VARS}
 
 
-def _gh(gh: str, args: list[str], timeout: int) -> subprocess.CompletedProcess:
+def _gh(gh: str, args: list[str], timeout: int, about: str = "") -> subprocess.CompletedProcess:
+    """gh as the person (no helper token); about: owner/repo when the call does not name it (api user)."""
     try:
-        return subprocess.run(
-            [gh, *args],
-            env=own_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-        )
+        return _as_account(gh, args, own_env(), lambda env: _run(gh, args, timeout, env), about)
     except subprocess.TimeoutExpired:
         raise GitHubUnreachable(
             "GitHub did not answer in time. Try again in a minute, or " + OPEN_IT.lower()
         ) from None
     except OSError:
         raise Refused(NO_GH) from None
+
+
+def _run(gh: str, args: list[str], timeout: int, env: dict | None) -> subprocess.CompletedProcess:
+    """One gh call; env None: this process's own environment."""
+    return subprocess.run(
+        [gh, *args], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=timeout, stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+
+
+# ------------------------------------------------------------------ several GitHub logins (ORCH-3958)
+#
+# gh can be signed in to github.com with several accounts, but uses only the active one. A person with a
+# personal and a work account then got "Could not resolve to a Repository" for the work repositories on a
+# merge card. When that happens, the person's other gh logins on this computer are tried, one call at a
+# time (GH_TOKEN for that call only; the token is never written down or shown), and the login that could see
+# the repository is remembered per owner (user or organization) in the orch home: github-accounts.json, also
+# set by hand with `orch config set github.accounts <owner>=<login>`. Helper token variables are still never
+# used for a person's call (_gh): only the person's own gh logins.
+
+ACCOUNTS_FILE = "github-accounts.json"
+# what gh says when the account it used cannot see the repository (a private one of another owner)
+NO_ACCESS = re.compile(r"Could not resolve to a Repository", re.I)
+LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+OWNER = LOGIN  # a user or organization name follows the same rule
+_OWNER_IN = re.compile(r"(?:^https://github\.com/|^repos/)([A-Za-z0-9-]{1,39})/[A-Za-z0-9_.-]+")
+GH_HOST = "github.com"
+
+
+def _owner_of(args: list[str]) -> str | None:
+    """The owner of the repository a gh call is about (a pull request address or a repos/... API path)."""
+    for a in args:
+        m = _OWNER_IN.match(str(a))
+        if m:
+            return m[1].lower()
+    return None
+
+
+def _accounts_path():
+    from orch import addons
+
+    return addons.home() / ACCOUNTS_FILE
+
+
+def accounts() -> dict[str, str]:
+    """{owner: login} this computer remembers; {} when there is none or no usable orch home."""
+    try:
+        doc = json.loads(_accounts_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, Refused):
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    return {
+        k.lower(): v
+        for k, v in doc.items()
+        if isinstance(k, str) and isinstance(v, str) and OWNER.fullmatch(k) and LOGIN.fullmatch(v)
+    }
+
+
+def set_account(owner: str, login: str | None) -> dict[str, str]:
+    """Remember (login) or forget (None or "") which gh sign-in reads `owner`'s repositories here."""
+    from orch import config
+
+    owner = (owner or "").strip().lower()
+    if not OWNER.fullmatch(owner):
+        raise Refused("Give the GitHub owner (user or organization) as owner=login, e.g. acme=pat-work.")
+    login = (login or "").strip()
+    if login and not LOGIN.fullmatch(login):
+        raise Refused("That is not a GitHub login.")
+    doc = accounts()
+    if login:
+        doc[owner] = login
+    else:
+        doc.pop(owner, None)
+    config._write_private(_accounts_path(), doc)
+    _SEEN.pop(owner, None)  # the file says it now
+    return doc
+
+
+# this process's own memory (a dashboard runs for days): the login per owner that answered last, also when
+# the file could not be written, and each login's token, read once from gh's store (dropped on a refusal)
+_SEEN: dict[str, str] = {}
+_TOKENS: dict[str, str] = {}
+# what gh says when a remembered sign-in's token no longer works
+BAD_TOKEN = re.compile(r"Bad credentials|HTTP 401|authentication required", re.I)
+
+
+def remembered(owner: str) -> str | None:
+    """The gh login the calls about `owner`'s repositories use here, None: gh's active one."""
+    owner = owner.lower()
+    return accounts().get(owner) or _SEEN.get(owner)  # a person's own setting comes first
+
+
+def _logins(gh: str) -> list[str]:
+    """The github.com accounts gh is signed in with here, the active one first ([] when it cannot say)."""
+    env = own_env()
+    try:
+        v = _run(gh, ["auth", "status", "--hostname", GH_HOST, "--json", "hosts"], 10, env)
+        rows = (json.loads(v.stdout or "{}").get("hosts") or {}).get(GH_HOST) or []
+        found = [
+            (not r.get("active"), r["login"])
+            for r in rows
+            if isinstance(r, dict) and isinstance(r.get("login"), str) and LOGIN.fullmatch(r["login"])
+        ]
+        if found:
+            return [login for _, login in sorted(found, key=lambda x: x[0])]
+        # an older gh has no --json here: its text names every account and marks the active one
+        v = _run(gh, ["auth", "status", "--hostname", GH_HOST], 10, env)
+    except (subprocess.TimeoutExpired, OSError, ValueError, AttributeError):
+        return []
+    logins, active, cur = [], None, None
+    for line in f"{v.stdout or ''}\n{v.stderr or ''}".splitlines():
+        m = re.search(r"account ([A-Za-z0-9-]{1,39})\b", line)
+        if m:
+            cur = m[1]
+            if cur not in logins:
+                logins.append(cur)
+        elif cur and re.search(r"Active account:\s*true", line, re.I):
+            active = cur
+    if active is None and len(logins) > 1:
+        return []  # cannot tell the active one: try nothing rather than the wrong order
+    return [*([active] if active else []), *(x for x in logins if x != active)]
+
+
+def _login_env(gh: str, login: str) -> dict | None:
+    """This process's environment with only `login`'s github.com gh token in it; None: gh has none."""
+    env = {**own_env(), "GH_HOST": GH_HOST}  # the token is github.com's: never sent to another host
+    token = _TOKENS.get(login)
+    if token is None:
+        try:
+            v = _run(gh, ["auth", "token", "--hostname", GH_HOST, "--user", login], 10, own_env())
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        token = (v.stdout or "").strip()
+        if v.returncode != 0 or not token or any(c.isspace() for c in token):
+            return None
+        _TOKENS[login] = token
+    return {**env, "GH_TOKEN": token}
+
+
+def _no_access(cp: subprocess.CompletedProcess) -> bool:
+    return cp.returncode != 0 and NO_ACCESS.search(f"{cp.stderr or ''}\n{cp.stdout or ''}") is not None
+
+
+def _as_account(
+    gh: str, args: list[str], env: dict | None, run, about: str = ""
+) -> subprocess.CompletedProcess:
+    """run(env) with the gh sign-in that can see the repository the call is about: the remembered one first,
+    else gh's active one; when that cannot see the repository, each other sign-in of the person in turn,
+    and the first that can is remembered. The first answer stands when none can."""
+    owner = _owner_of(args) or _owner_of([f"repos/{about}"] if about else [])
+    if owner is None:
+        return run(env)
+    saved = remembered(owner)
+    tried: set[str] = set()
+    if saved:
+        tried.add(saved.lower())
+        senv = _login_env(gh, saved)
+        if senv is not None:
+            got = run(senv)
+            bad = got.returncode != 0 and BAD_TOKEN.search(f"{got.stderr or ''}\n{got.stdout or ''}")
+            if bad:
+                _TOKENS.pop(saved, None)  # signed out or renewed: read it again next time
+            if not bad and not _no_access(got):
+                return got
+        _SEEN.pop(owner, None)
+    first = run(env)
+    if not _no_access(first):
+        return first
+    logins = _logins(gh)
+    helper_token = any(k in (os.environ if env is None else env) for k in TOKEN_VARS)
+    if logins and not helper_token:
+        tried.add(logins[0].lower())  # the active sign-in already answered `first`
+    for login in logins:
+        if login.lower() in tried:
+            continue
+        tried.add(login.lower())
+        lenv = _login_env(gh, login)
+        if lenv is None:
+            continue
+        try:
+            got = run(lenv)
+        except subprocess.TimeoutExpired:
+            continue  # keep the clear answer of the first try
+        if got.returncode == 0:
+            _SEEN[owner] = login
+            try:
+                set_account(owner, login)
+            except (OSError, Refused):
+                pass  # still answered; only not remembered on disk
+            diag.log("ghmerge.account", "info", owner=owner, login=login)
+            return got
+    return first
 
 
 def _first_line(text: str) -> str:
@@ -144,10 +329,7 @@ def _view(gh: str, url: str, env_own: bool) -> tuple[str, str, str, str, str]:
 def _gh_plain(gh: str, args: list[str], timeout: int) -> subprocess.CompletedProcess:
     """Reading only, with whatever login this process has (a helper's is fine to read)."""
     try:
-        return subprocess.run(
-            [gh, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=timeout, stdin=subprocess.DEVNULL,
-        )  # fmt: skip
+        return _as_account(gh, args, None, lambda env: _run(gh, args, timeout, env))
     except subprocess.TimeoutExpired:
         raise Refused("GitHub did not answer in time. Try again in a minute.") from None
     except OSError:
@@ -739,6 +921,15 @@ def merge(
             n += 1
 
 
+def _login_of(gh: str, repo: str) -> str:
+    """The login of the person's gh sign-in that the calls about `repo` use."""
+    who = _answered(_gh(gh, ["api", "user", "--jq", ".login"], 15, about=repo))
+    login = who.stdout.strip()
+    if who.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login):
+        raise Refused(NO_GH)
+    return login
+
+
 def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> dict:
     """One try of merge(); GitHubUnreachable when GitHub gave no answer at any step."""
     repo, num = _parts(url)
@@ -747,11 +938,12 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
     gh = shutil.which("gh")
     if gh is None:
         raise Refused(NO_GH)
-    who = _answered(_gh(gh, ["api", "user", "--jq", ".login"], 15))
-    login = who.stdout.strip()
-    if who.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login):
-        raise Refused(NO_GH)
+    owner = repo.split("/")[0].lower()
+    saved = remembered(owner)
+    login = _login_of(gh, repo)
     state, review, now, author, base = _view(gh, url, env_own=True)
+    if remembered(owner) != saved:  # ORCH-3958: reading it found another of the person's gh logins
+        login = _login_of(gh, repo)
     if state == "MERGED":
         return {"login": login, "already": True}
     if state != "OPEN":
