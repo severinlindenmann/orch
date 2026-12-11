@@ -64,6 +64,8 @@ test('the selected tab is brought into view when a row is first cut (About & upd
 test('a tap on the chevron scrolls the row on; a tap on a half-hidden tab brings it into view', () => {
   const {row, tabs, UI, fire} = world([100, 100, 100, 100, 100]);
   UI.tabRows();
+  fire('click', row, {clientX:260});
+  assert.equal(row.scrollLeft, 0, 'a tap on the fade beside the chevron does not scroll');
   fire('click', row, {clientX:290});
   assert.equal(row.scrollLeft, 200, 'scrolled on by most of the row width (210), capped at the end');
   row.scrollLeft = 0; fire('scroll', row);
@@ -78,6 +80,8 @@ test('the kit draws the hint: a fade and a chevron pinned to the cut end, a fade
   assert.match(CSS, /\.tabs\[data-more\]::before,\.tabs\[data-more\]::after\{content:'';position:sticky;right:0;[^}]*opacity:0;pointer-events:none/);
   assert.match(CSS, /\.tabs\[data-more\]::before\{order:98;width:56px;margin-left:-56px;background:linear-gradient\(90deg,transparent,var\(--bg\)/);
   assert.match(CSS, /\.tabs\[data-more\]::after\{order:99;z-index:1;width:24px;margin-left:-24px;background:var\(--text\);[^}]*mask:url/);
-  assert.match(CSS, /\.tabs\[data-more-end\]::before,\.tabs\[data-more-end\]::after\{opacity:1;pointer-events:auto/);
+  assert.match(CSS, /\.tabs\[data-more-end\]::before,\.tabs\[data-more-end\]::after\{opacity:1\}/);
+  assert.match(CSS, /\.tabs\[data-more-end\]::after\{pointer-events:auto/, 'only the chevron takes a tap; the fade lets taps reach the tab under it');
+  assert.match(CSS, /\.tabs\[data-more\]\{scroll-padding-inline:40px 56px\}/, 'a tab reached by keyboard clears the fade');
   assert.doesNotMatch(CSS, /\.tabs\{background:linear-gradient/, 'the old faint shadow is gone');
 });
