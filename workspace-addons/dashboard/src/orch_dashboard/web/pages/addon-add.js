@@ -303,12 +303,14 @@ function ajPaint() {
   render();
 }
 // Open the dialog: on the job when one should be shown, else on the pick list (it reads the add-ons again first).
-function addonCatalog(show) {
+// pick: an add-on already ticked when the window opens (its Turn on on the All add-ons page, ORCH-3903)
+function addonCatalog(show, pick = null) {
   if (snapshot) return;
   if (aj.d) return;
   const showJob = show === 'job' || ajLive(aj.job);
   aj.phase = showJob ? 'job' : 'pick';
   if (!showJob) { aj.picked.clear(); aj.err = ''; if (aj.job) ajMarkSeen(aj.job.id); }  // a new pick closes the last run
+  if (!showJob && typeof pick === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(pick)) aj.picked.add(pick);
   const {d} = dialog('Add add-ons', 'dialog sheet-phone ui-bottom-close', 'settings-other');
   aj.d = d; aj.title = d.querySelector('h2'); aj.title.tabIndex = -1;
   aj.live = h('p', {className:'sr-only', role:'status', 'aria-live':'polite', 'data-key':'addon-job-say'});

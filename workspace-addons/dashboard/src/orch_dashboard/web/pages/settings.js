@@ -1629,14 +1629,34 @@ const addonSettingsHref = id => snapshot || !id || id === 'dashboard' || !state?
 function addonHeaderNodes(id) {
   const header = addonViews[id]?.view?.header;
   if (!header || snapshot) return [];
-  const out = [];
-  if (header.status) out.push(h('span', {className:'badge ' + (header.status.tone === 'good' ? 'done' : header.status.tone && header.status.tone !== 'neutral' ? 'paused' : ''), role:'status'}, (header.status.tone === 'good' ? '● ' : '') + clean(header.status.label)));
+  const out = [];  // the view's status is the heading's one status line (addonStatusLine), not a pill here (ORCH-3903)
   const to = header.link && !noticeTakesLink(addonViews[id].view) ? OrchBlocks.appHash(header.link.to) : null;
   if (to) out.push(h('a', {className:'btn ghost sm', href:to}, clean(header.link.label)));
   const op = header.button?.action?.op;
   if (op === 'link.share' && isPublish(id)) out.push(h('button', {type:'button', className:'btn primary sm', 'data-native':'link-share'}, 'Share a file'));
   else if (op === 'addon.refresh') out.push(h('button', {type:'button', className:'btn outline sm', 'data-action':'retry-addon'}, clean(header.button.label)));
   return out;
+}
+// ORCH-3903 (owner picked A): every add-on page starts with one header: its name, ONE status line (what it does, then
+// the status its view gives: "Runs tickets on a schedule · 3 on, 1 paused"), Settings, its one filled button. The status
+// part is redrawn in place when the view arrives (paintAddon), so the heading never jumps.
+const ADDON_DOT = {good:'ok', ok:'ok', warn:'warn', warning:'warn', paused:'warn', needs:'warn', bad:'err', error:'err', danger:'err', working:'work'};
+function addonStatusDot(tone) { return ADDON_DOT[tone] || ''; }
+function addonStatusLine(head, id) {
+  const status = snapshot ? null : addonViews[id]?.view?.header?.status;
+  const label = clean(status?.label || '');
+  // the old pill's tone stays as a kit dot before the words: good green, warning amber, error red; neutral none
+  const tone = addonStatusDot(status?.tone);
+  const text = head?.querySelector?.('.page-top-text') || head?.firstElementChild;
+  if (!text) return head;
+  let line = text.querySelector(':scope > p.muted'), span = line?.querySelector('[data-key="addon-status"]');
+  if (!label) { if (span) { span.remove(); if (!line.textContent.trim()) line.remove(); } return head; }
+  if (!line) { line = h('p', {className:'muted'}); text.append(line); }
+  const lead = [...line.childNodes].filter(n => n !== span).map(n => n.textContent).join('').trim();
+  if (!span) { span = h('span', {'data-key':'addon-status', role:'status'}); line.append(span); }
+  span.dataset.tone = tone || 'neutral';
+  span.replaceChildren(lead ? ' · ' : '', ...(tone ? [h('span', {className:'dot-' + tone, 'aria-hidden':'true'}), ' '] : []), label);
+  return head;
 }
 const syncNative = () => !snapshot && array(state.settings?.addons).some(a => a.name === SYNC && a.active);
 function addonTab(id) {
@@ -1660,9 +1680,9 @@ function addonTab(id) {
   if (panelOf(id) === 'repeats') {
     const add = snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-native':'repeat'}, iconEl('plus'), 'New repeat');
     if (add) add.onclick = () => repeatsDialog(null, id);
-    return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || 'Repeat work on a plan you choose.', {settings, actions:h('div', {className:'row'}, slot, add)}), addonHost(id));
+    return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || 'Repeat work on a plan you choose.', {settings, actions:h('div', {className:'row'}, slot, add)}), id), addonHost(id));
   }
-  return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings, actions:slot}), addonHost(id));
+  return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings, actions:slot}), id), addonHost(id));
 }
 // The add-on whose blocks view is on screen: its own tab.
 function shownAddon() {
@@ -1769,6 +1789,7 @@ function paintAddon(id) {
   reconcile(host, template);
   const slot = document.getElementById('addon-header');
   if (slot) { slot.replaceChildren(...addonHeaderNodes(id)); bindAddonControls(slot); }
+  addonStatusLine(main.querySelector('[data-key="heading"]'), id);
   bindAddonControls(host);
   host.querySelectorAll('[data-action="retry-addon"]').forEach(n => { n.disabled = false; });
   window.scrollTo(...scroll);

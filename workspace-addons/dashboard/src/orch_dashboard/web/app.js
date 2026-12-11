@@ -282,7 +282,7 @@ function startNav(hash) {
 // The skeleton for an address before the state is there (no state needed).
 function hashKind(hash) {
   const k = String(hash || '').split('?')[0].replace(/^#/, '').split('/')[0];
-  return k === 'ticket' ? 'ticket' : k === 'tickets' ? 'tickets' : k === 'settings' ? 'settings' : ['addon', 'open', 'chat', 'general'].includes(k) ? 'page' : 'home';
+  return k === 'ticket' ? 'ticket' : k === 'tickets' ? 'tickets' : k === 'settings' ? 'settings' : ['addon', 'addons', 'open', 'chat', 'general'].includes(k) ? 'page' : 'home';
 }
 // #addon/<name> of an add-on that is installed but off: say so and offer the switch (ORCH-242), not a bare 404.
 function offAddonName(hash) {
@@ -520,6 +520,8 @@ function pageRoute() {
     const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&');
     return {kind:'review', hash:'#review' + (rest ? '?' + rest : '')};
   }
+  // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
+  if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is General; #settings/<tab> opens that tab (r.hash stays #settings so switching tabs is not a page change).
   const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
@@ -588,6 +590,16 @@ function followAddress(hash) {
   history.replaceState(null, '', hash);
   renderedRoute = route().hash;
 }
+// ORCH-3699 (owner picked A, 11 Dec): Live sits in the main menu right under Review while an add-on with live sessions is
+// on, with "2 working" while helpers work (the Live bar's list, pages/search.js searchWorking); it leaves the Add-ons list.
+function liveWorkingTail() {
+  const n = window.DashSearch?.working?.() || 0;
+  return h('span', {className:'meta nav-tail', 'data-key':'nav-live-working'}, n ? n + ' working' : '');
+}
+function liveNav(navLink) {
+  const live = menuPages().find(a => a.page?.live_session === true);
+  return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+}
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
 // the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).
 // The page that is open stays in the menu even when it is under More and More is closed.
@@ -611,11 +623,26 @@ function navAddons(pages, here, navLink) {
   };
   const shownRest = open ? rest : rest.filter(a => here === url(a));
   const word = open ? 'Fewer' : 'More (' + rest.length + ')';
+  // ORCH-3903 (A): the last row under More is All add-ons…, the page with every add-on (on and off); with nothing under
+  // More it is the last row of the list. It shows while its page is open, More closed or not.
+  // a read-only copy has no add-on list (no state.settings), so it has no All add-ons page either
+  const all = snapshot || !window.DashAddons || (rest.length && !open && here !== '#addons') ? null : allAddonsRow(navLink);
   return h('div', {className:'nav-addons', 'data-key':'nav-addons'},
     h('div', {className:'nav-head'}, h('p', {className:'eyebrow'}, 'Add-ons')),
-    pinned.length ? h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, pinned.map(row)) : null,
+    pinned.length ? h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, pinned.map(row), rest.length ? null : all) : null,
     rest.length ? h('button', {type:'button', className:'nav-item nav-more', 'data-key':'nav-more', 'aria-expanded':String(open), 'aria-controls':open ? 'nav-rest' : null, 'aria-label':word}, navIcon(open ? 'less' : 'more'), h('span', {className:'nav-label'}, word)) : null,
-    shownRest.length ? h('nav', {id:'nav-rest', 'aria-label':'More add-ons', 'data-key':'nav-rest'}, shownRest.map(row)) : null);
+    shownRest.length || (rest.length && all) ? h('nav', {id:'nav-rest', 'aria-label':'More add-ons', 'data-key':'nav-rest'}, shownRest.map(row), all) : null);
+}
+// The menu's way to the All add-ons page (ORCH-3903): "All add-ons…" with how many there are.
+function allAddonsRow(navLink) {
+  const n = window.DashAddons?.count?.() || 0;
+  return h('div', {className:'nav-row', 'data-key':'nav-row-all-addons'}, navLink('#addons', 'All add-ons…', 'addons', n ? h('span', {className:'meta nav-tail', 'data-key':'nav-all-addons-n'}, String(n)) : null));
+}
+// No add-on with a page is on (ORCH-3903): the Add-ons part of the menu is one row, Turn on add-ons, to the same page.
+function noAddonsNav(navLink) {
+  if (snapshot || !window.DashAddons) return null;
+  return h('div', {className:'nav-addons', 'data-key':'nav-addons'},
+    h('nav', {'aria-label':'Add-ons', 'data-key':'nav-pinned'}, h('div', {className:'nav-row', 'data-key':'nav-row-turn-on-addons'}, navLink('#addons', 'Turn on add-ons', 'addons'))));
 }
 function render(arrived = new Set()) {
   if (!state) return;
@@ -627,7 +654,7 @@ function render(arrived = new Set()) {
   const scroll = [window.scrollX, window.scrollY];
   const active = document.activeElement;
   const activeKey = nodeKey(active);
-  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
+  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
   document.getElementById('workspace-name').textContent = clean(state.settings?.ws_name || state.workspace || 'Workspace');
@@ -675,15 +702,18 @@ function render(arrived = new Set()) {
   const needsWords = window.DashHelpers.needsYou(needCount), contactsAddon = addons().find(a => a.dashboard?.panel === 'phone' && a.dashboard);
   // The needs-you number sits on Review (the page that lists exactly those questions and results), not on Home (ORCH-63)
   document.getElementById('side-menu')?.removeAttribute('aria-busy');
+  const searchRow = document.getElementById('side-search');
+  if (searchRow && searchRow.hidden !== !!snapshot) searchRow.hidden = !!snapshot;
   reconcile(nav, fragment(navLink('#home', 'Home', 'home'), navLink('#tickets', 'Tickets', 'tickets'),
     snapshot ? null : navLink('#review', 'Review', 'review', needCount ? h('span', {className:'count', title:needsWords, 'aria-label':needsWords}, String(needCount)) : null),
+    liveNav(navLink),
     state.chat || state.general ? navLink('#chat', 'Chat', 'chat', chatBadge()) : null,
     // Relay (the phone and workspaces add-on) is a top-level entry, not inside the Add-ons fold-out
     contactsAddon ? navLink('#addon/' + encodeURIComponent(contactsAddon.name), addonLabel(contactsAddon), contactsAddon.dashboard.icon || contactsAddon.icon) : null));
   paintTabbar(here, needCount, needsWords);
-  const pages = menuPages();  // Contacts is above; a place=settings page waits under More
+  const pages = menuPages().filter(a => a.page?.live_session !== true);  // Contacts and Live are above; a place=settings page waits under More
   const sideAddons = document.getElementById('side-addons');
-  if (sideAddons) reconcile(sideAddons, fragment(pages.length ? navAddons(pages, here, navLink) : null));
+  if (sideAddons) reconcile(sideAddons, fragment(pages.length ? navAddons(pages, here, navLink) : noAddonsNav(navLink)));
   showMarkedRow();
   // Settings and, beside it, the Documentation book (ORCH-735): a page about how orch and each add-on work
   // icons in the one-row person block (ORCH-1880), their words on hover
@@ -697,7 +727,7 @@ function render(arrived = new Set()) {
   const tileRects = r.kind === 'tickets' && !changed && typeof boardTileRects === 'function' ? boardTileRects(main) : null;
   // a page that cannot be drawn softly loads once the normal way (pages/soft.js)
   try {
-  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : addonTab(r.id);
+  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
   window.FileViewer?.linkify?.(content);
   reconcile(main, content);
   } catch (err) {
@@ -1103,6 +1133,22 @@ function dialog(title, cls = 'dialog', lock = '') {
 }
 document.getElementById('new-ticket').hidden = snapshot;
 document.getElementById('new-ticket').addEventListener('click', () => openNewTicket());
+// The Live bar's list changes every few seconds: only the number of the Live row is drawn again, never the menu.
+window.addEventListener('orch:live-sessions', () => {
+  const tail = document.querySelector('#side-nav [data-key="nav-live-working"]');
+  if (!tail) return;
+  const n = window.DashSearch?.working?.() || 0, text = n ? n + ' working' : '';
+  if (tail.textContent === text) return;
+  tail.textContent = text;
+  const link = tail.closest('a');
+  if (link) link.setAttribute('aria-label', (link.querySelector('.nav-label')?.textContent || 'Live') + (text ? ', ' + text : ''));
+});
+// Search (ORCH-3699 A): the row on top of the menu opens the palette (pages/search.js); its keys say Cmd on a Mac.
+{
+  const row = document.getElementById('side-search'), keys = document.getElementById('side-search-keys');
+  if (keys && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) keys.textContent = '⌘ K';
+  row?.addEventListener('click', () => window.DashSearch?.open());
+}
 // Keyboard shortcuts (persona test F6): "/" goes to the ticket search, "n" opens New ticket. Never while typing or with a window open.
 function shortcutFor(e, typing, windowOpen) {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || typing || windowOpen) return '';
@@ -1403,7 +1449,7 @@ main.addEventListener('click', async event => {
     settingsConfirm('Move to private?', 'Removes them from the team repo and keeps your files.', '', 'Move to private', send);
     return;
   }
-  if (action === 'addon-catalog') { if (!snapshot) addonCatalog(); return; }
+  if (action === 'addon-catalog') { if (!snapshot) addonCatalog(undefined, control.dataset.name || null); return; }
   if (action === 'relay-reconnect') { await relayReconnect(control); return; }
   if (action === 'relay-connect') { await relayConnect(); return; }
   if (action === 'relay-note') { await relayNote(); return; }
