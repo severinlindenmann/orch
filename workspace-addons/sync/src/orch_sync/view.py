@@ -7,7 +7,7 @@ left out). Reads the same facts as the Sync card (`act.status`); changes nothing
 import re
 from datetime import UTC, datetime
 
-from . import act
+from . import act, repo
 
 STATE = {
     "off": ("Sync is off", "neutral"),
@@ -16,6 +16,10 @@ STATE = {
     "syncing": ("Syncing now", "neutral"),
     "paused": ("Sync is paused, something needs you", "needs-you"),
     "offline": ("Sync can't reach the other place right now", "warn"),
+    "problem": (
+        "Sync can't send the backup, something needs you",
+        "needs-you",
+    ),  # the line is the problem's own
 }
 MODE = {"off": "Off", "local": "On this computer", "remote": "On this computer and a remote place"}
 
@@ -72,6 +76,8 @@ def build(root, settings, now=None):
         }
         unreadable = True
     text, tone = STATE.get(s["shown"], STATE["never"])
+    if s.get("problem"):  # ORCH-3834: what failed at the storage, with its next step
+        text = s["problem"]
     rows = []  # the choice below says the current setting; no extra row (owner sweep 14 Nov)
     if s["mode"] != "off" and not unreadable:
         # W-058d (owner 28 Nov): one line first: where the backup goes and when it last worked
@@ -161,8 +167,8 @@ def build(root, settings, now=None):
             notice_tone="warn",
             button={"label": "Try again", "action": {"op": "addon.refresh"}},
         )
-    elif s["shown"] in ("paused", "offline"):
+    elif s["shown"] in ("paused", "offline", "problem"):
         view.update(notice=clean(text), notice_tone=tone)
-    elif s["last_error"] and s["last_error"] != "offline":
+    elif s["last_error"] and s["last_error"] not in repo.REMOTE_PROBLEMS:
         view.update(notice=clean(f"{text}. Last problem: {s['last_error']}"), notice_tone="warn")
     return view

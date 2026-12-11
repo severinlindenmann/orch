@@ -564,6 +564,19 @@ test('Backup distinguishes local history, a remote destination and an unconfirme
   const remote = 'git@example.org:team/a-repository-with-a-long-name.git';
   assert.ok(text(byKey(syncPage({...BASE, ...INFO, remote}).page, 'sync-where-info')).includes(remote));
 });
+test('ORCH-3834: a sign-in, address or rule problem says what failed and the next step, never offline', () => {
+  const problem = 'Your storage did not accept the sign-in. Sign in to it with git on this computer (or renew the token), then sync again';
+  const {page} = syncPage({...BASE, ...INFO, shown:'problem', last_error:'auth', problem});
+  const banner = byKey(page, 'sync-error');
+  assert.ok(text(banner).includes(problem + '.'));
+  assert.doesNotMatch(text(banner), /could not reach/);
+  assert.doesNotMatch(text(byKey(page, 'sync-when-info')), /Waiting for a connection/);
+  const {c, ui} = context();
+  ui.card = {...BASE, shown:'problem', last_error:'auth', problem};
+  const card = c.syncCard(ON);
+  assert.equal(text(byKey(card, 'sync-status')), 'Not synced, see below');
+  assert.match(byKey(card, 'sync-status').attrs.className, /you/);
+});
 test('Backup never promises a next run while paused, offline or stopped', () => {
   for (const [change, expected] of [[{shown:'paused'}, /Paused/], [{shown:'offline'}, /Waiting for a connection/], [{running:false}, /Sync is stopped/]]) {
     const {page} = syncPage({...BASE, ...INFO, ...change});

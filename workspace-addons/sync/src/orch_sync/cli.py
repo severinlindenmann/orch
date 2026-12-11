@@ -78,7 +78,7 @@ def status_line(s):
     return (
         f"Sync: {s['mode']}, every {s['interval']} minutes, {run}. Last synced: {local_when(s['last_ok']) if s['last_ok'] else 'never'}. "
         f"Paused: {'yes' if s['paused'] else 'no'}."
-        + (f" Problem: {s['last_error']}" if s["last_error"] else "")
+        + (f" Problem: {repo.problem(s['last_error']) or s['last_error']}" if s["last_error"] else "")
         + (
             f" {address_change_text(s['address_change'])} Undo: orch sync address undo. Keep: orch sync address keep."
             if s.get("address_change")

@@ -29,6 +29,76 @@ NEEDS_NETWORK = "Sync needs an https or ssh address."
 GIT_FAILED = "Sync could not update its copy of the files. It tries again on its own; if this stays, run: orch sync status"
 
 
+# ORCH-3834 (R8.4): a failed push, fetch or ls-remote is one of these kinds, never only "offline". Each one has the
+# status line (Backup page, `orch sync status`) with its one next step, and the short line of the sync history.
+REMOTE_PROBLEMS = {
+    "offline": (
+        "Sync can't reach the other place right now. It tries again on its own",
+        "could not reach your storage",
+    ),
+    "timeout": (
+        "Your storage took too long to answer. Sync tries again on its own",
+        "your storage took too long to answer",
+    ),
+    "auth": (
+        (
+            "Your storage did not accept the sign-in. Sign in to it with git on this computer"
+            " (or renew the token), then sync again"
+        ),
+        "your storage did not accept the sign-in",
+    ),
+    "not-found": (
+        "Nothing was found at the Backup address. Check the address, and that your sign-in may see it",
+        "nothing found at the Backup address",
+    ),
+    "rejected": (
+        "Your storage refused the backup (a rule there blocks it). Allow changes to the orch-state branch there",
+        "your storage refused the backup",
+    ),
+}
+
+
+def problem(error):
+    """The status line with its next step for a remote kind other than plain offline; None otherwise (offline keeps
+    the page's own words)."""
+    return REMOTE_PROBLEMS[error][0] if error in REMOTE_PROBLEMS and error != "offline" else None
+
+
+class RemoteFailed(Refused):
+    """A push, fetch or ls-remote that failed: `kind` is a key of REMOTE_PROBLEMS. The message stays GIT_FAILED,
+    so a caller that only knows Refused says what it said before."""
+
+    def __init__(self, kind):
+        super().__init__(GIT_FAILED)
+        self.kind = kind
+
+
+# Read from git's stderr in English (safegit.env sets LC_ALL=C). Over ssh the remote side writes to the same
+# stream, so a remote can pick which of these lines is shown: the kind only chooses the words and the next step,
+# never what sync does (every kind is retried and backed off alike).
+_AUTH = re.compile(
+    rb"authentication failed|could not read (username|password)|terminal prompts disabled|permission denied \("
+    rb"|returned error: 40[13]\b|invalid (username|credentials)|host key verification failed"
+    rb"|bad credentials|access denied|http basic: access denied",
+    re.IGNORECASE,
+)
+_NOT_FOUND = re.compile(
+    rb"repository not found|repository '[^'\n]*' not found|does not appear to be a git repository"
+    rb"|returned error: 404\b|project you were looking for could not be found",
+    re.IGNORECASE,
+)
+_REJECTED = re.compile(rb"\[remote rejected\]|hook declined|protected branch", re.IGNORECASE)
+
+
+def classify(stderr):
+    """The kind of a failed network call from git's English stderr: auth, not-found, rejected or offline."""
+    text = bytes(stderr or b"")[-16384:]
+    for kind, pattern in (("auth", _AUTH), ("not-found", _NOT_FOUND), ("rejected", _REJECTED)):
+        if pattern.search(text):
+            return kind
+    return "offline"
+
+
 CONFIG = re.compile(
     r"core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)"
     r"|remote\.origin\.(url|fetch)|branch\.orch-state\.(remote|merge)|user\.(name|email)"
@@ -277,8 +347,14 @@ def git(
                     cmd, input=input, capture_output=True, env=env, timeout=timeout, check=False
                 )
             if result.returncode not in allowed_codes:
+                if args[0] in NETWORK:
+                    raise RemoteFailed(classify(result.stderr))
                 raise Refused(GIT_FAILED)
             return result
+        except subprocess.TimeoutExpired as e:
+            if args[0] in NETWORK:
+                raise RemoteFailed("timeout") from e
+            raise Refused(GIT_FAILED) from e
         except (OSError, subprocess.SubprocessError) as e:
             raise Refused(GIT_FAILED) from e
 
@@ -610,7 +686,10 @@ def push(root, head, timeout=60):
         return False
     if pushed.returncode == 0 and not any(line.startswith(b"!") for line in lines):
         return True
-    raise Refused(GIT_FAILED)
+    # a `!` line that is not a plain [rejected] (a hook, a protected branch: "[remote rejected]") is refused there
+    if any(line.startswith(b"!\t") for line in lines):
+        raise RemoteFailed("rejected")
+    raise RemoteFailed(classify(pushed.stderr))
 
 
 def set_remote(root, url):
