@@ -124,6 +124,21 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
     ] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
     }
+    // Older databases: files get their stored blob bytes (ORCH-4008; the claimed size is the best guess for
+    // old rows). One transaction: the column never exists without its values.
+    {
+        let tx = c.unchecked_transaction()?;
+        if tx
+            .execute(
+                "ALTER TABLE files ADD COLUMN stored INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .is_ok()
+        {
+            tx.execute("UPDATE files SET stored=size", [])?;
+        }
+        tx.commit()?;
+    }
     // Older databases: apps get a reach (existing rows stay public).
     let _ = c.execute(
         "ALTER TABLE apps ADD COLUMN reach TEXT NOT NULL DEFAULT 'public'",
@@ -324,13 +339,39 @@ fn file_from(r: &Row) -> rusqlite::Result<FileRow> {
 
 /// Inserts the file only while its workspace exists (a workspace deleted during the upload gets no file):
 /// `false` when the workspace is gone.
-pub fn insert_file(c: &Connection, f: &FileRow) -> rusqlite::Result<bool> {
+/// `stored` is the blob's length on disk (the quota counts it, never the claimed `size`).
+pub fn insert_file(c: &Connection, f: &FileRow, stored: i64) -> rusqlite::Result<bool> {
     let n = c.execute(
-        "INSERT INTO files(id,workspace,size,created_at,expires_at)
-         SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=?2)",
-        params![f.id, f.workspace, f.size, f.created_at, f.expires_at],
+        "INSERT INTO files(id,workspace,size,created_at,expires_at,stored)
+         SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=?2)",
+        params![
+            f.id,
+            f.workspace,
+            f.size,
+            f.created_at,
+            f.expires_at,
+            stored
+        ],
     )?;
     Ok(n == 1)
+}
+
+/// A workspace's files: how many and their stored bytes, leaving out the file `except` (a replace).
+pub fn file_use(c: &Connection, workspace: &str, except: &str) -> rusqlite::Result<(i64, i64)> {
+    c.query_row(
+        "SELECT count(*), coalesce(sum(stored),0) FROM files WHERE workspace=?1 AND id<>?2",
+        params![workspace, except],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
+
+/// How many apps a workspace owns.
+pub fn app_count(c: &Connection, workspace: &str) -> rusqlite::Result<i64> {
+    c.query_row(
+        "SELECT count(*) FROM apps WHERE workspace=?1",
+        [workspace],
+        |r| r.get(0),
+    )
 }
 
 pub fn get_file(c: &Connection, id: &str) -> rusqlite::Result<Option<FileRow>> {
@@ -350,8 +391,11 @@ pub fn update_file_expiry(c: &Connection, id: &str, expires_at: &str) -> rusqlit
     Ok(())
 }
 
-pub fn update_file_size(c: &Connection, id: &str, size: i64) -> rusqlite::Result<()> {
-    c.execute("UPDATE files SET size=?2 WHERE id=?1", params![id, size])?;
+pub fn update_file_size(c: &Connection, id: &str, size: i64, stored: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE files SET size=?2, stored=?3 WHERE id=?1",
+        params![id, size, stored],
+    )?;
     Ok(())
 }
 

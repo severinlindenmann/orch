@@ -68,6 +68,10 @@ pub struct Inner {
     pub app_names: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// workspaces with an app deploy queued or running: one at a time each (a second one answers 429)
     pub deploys: Mutex<std::collections::HashSet<String>>,
+    /// upload bodies held in memory now, over all workspaces (`cfg.uploads_at_once` turns; ORCH-4008)
+    pub uploads: Arc<tokio::sync::Semaphore>,
+    /// per workspace: uploads being read now (at most `api::UPLOADS_PER_WORKSPACE`)
+    pub uploading: Mutex<std::collections::HashMap<String, usize>>,
     /// per workspace: when it stored its last new own-domain names (`domains::set`, at most a few an hour)
     pub domain_names: Mutex<std::collections::HashMap<String, Vec<i64>>>,
     pub http: Http,
@@ -93,6 +97,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
     let http = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http();
     let app_key = util::load_or_create_key(&cfg.data_dir.join("app-cap.key"))?;
+    let turns = cfg.uploads_at_once.max(1);
     Ok(Arc::new(Inner {
         cfg,
         db: Mutex::new(conn),
@@ -100,6 +105,8 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         app_lock: tokio::sync::Mutex::new(()),
         app_names: Mutex::new(Default::default()),
         deploys: Mutex::new(Default::default()),
+        uploads: Arc::new(tokio::sync::Semaphore::new(turns)),
+        uploading: Mutex::new(Default::default()),
         domain_names: Mutex::new(Default::default()),
         http,
         app_key,
