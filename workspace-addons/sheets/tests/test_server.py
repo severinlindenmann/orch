@@ -188,3 +188,19 @@ def test_charts_on_the_sheet_page(srv, ws):
     assert code == 200 and h["Content-Type"].startswith("image/svg+xml") and b"<svg" in body
     assert get(srv, f"/api/chart?s={SID}&c=nope")[0] == 400
     assert get(srv, f"/api/chart?s={SID}&c=../x")[0] == 404
+
+
+def test_a_broken_xlsx_gets_plain_words_not_a_dropped_connection(srv, ws):
+    """ORCH-3854: the engine's own error on a broken file was not caught; the page saw the connection drop."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("xl/workbook.xml", "<workbook")  # broken xml: the engine refuses it
+    (ws / "sheets" / "travel-budget.xlsx").write_bytes(buf.getvalue())
+    code, _, body = get(srv, f"/api/sheet?s={SID}")
+    assert code == 400 and b"orch cannot open this file" in body
+    code, out = post(srv, {"op": "set", "args": {"sheet": SID, "tab": 0, "ref": "E3", "text": "1"}})
+    assert code == 400 and "orch cannot open this file" in out

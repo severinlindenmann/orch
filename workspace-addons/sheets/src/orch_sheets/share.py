@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import re
 import secrets
 import shutil
@@ -57,15 +56,9 @@ def _shares_path(root: Path) -> Path:
     return store._state(root) / "shares.json"
 
 
-def _shares(root: Path) -> dict:
-    p = Path(root) / store.STATE / "shares.json"
-    try:
-        fd = os.open(p, os.O_RDONLY | runfiles.NOFOLLOW)
-        with os.fdopen(fd, "rb") as f:
-            data = json.loads(f.read(4 * 1024 * 1024) or b"null")
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+def _shares(root: Path, strict: bool = False) -> dict:
+    """shares.json. Every writer passes strict=True: a broken file is refused, never written over (ORCH-3854)."""
+    return store.read_list(Path(root) / store.STATE / "shares.json", strict)
 
 
 def _save_shares(root: Path, data: dict) -> None:
@@ -243,7 +236,7 @@ def build_bundle(root: Path, meta: dict, name: str, dest: Path) -> Path:
 
 def _mark(root: Path, sid: str, shared: bool, app: str | None) -> None:
     with store.writing(root):
-        reg = store._registry(root)
+        reg = store._registry(root, strict=True)
         meta = store.get(root, sid) or {}
         cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta.get("path")}
         cur["shared"] = shared
@@ -302,6 +295,10 @@ def share(
     if meta is None:
         raise Refused(f"There is no sheet called {sid}. See the sheets with orch sheets list.", "not_found")
     with _sharing(root):
+        # both lists must be readable before anything is made: a new app whose keys cannot be kept here could
+        # never be closed (ORCH-3854)
+        _shares(root, strict=True)
+        store._registry(root, strict=True)
         cur = share_of(root, sid)
         if cur:
             return _change_share(root, sid, cur, can, days, private, reset)
@@ -409,7 +406,7 @@ def _new_share(root: Path, sid: str, meta: dict, can: str, days: int | None, pri
 
 def _store_share(root: Path, sid: str, entry: dict) -> None:
     with store.writing(root):
-        data = _shares(root)
+        data = _shares(root, strict=True)
         data[sid] = entry
         _save_shares(root, data)
 
@@ -474,14 +471,17 @@ def _unshare(root: Path, sid: str, discard: bool) -> dict:
                 f"Publish did not stop the link ({e}). Nothing was forgotten; try again in a moment."
             ) from None
     with store.writing(root):
-        data = _shares(root)
+        data = _shares(root, strict=True)
         data.pop(sid, None)
         _save_shares(root, data)
     _mark(root, sid, False, None)
     store.record(
         root, {"sheet": sid, "by": "agent:sheets", "what": "share", "text": "stopped sharing (links closed)"}
     )
-    return {"sheet": sid, "stopped": True, "revision": (pulled or {}).get("revision")}
+    out = {"sheet": sid, "stopped": True, "revision": (pulled or {}).get("revision")}
+    if (pulled or {}).get("made_plain"):
+        out["made_plain"] = pulled["made_plain"]
+    return out
 
 
 # ---------- the remote copy ----------
@@ -515,7 +515,7 @@ def _cap(root: Path, sid: str, share_: dict, fresh: bool = False) -> str:
     except urllib.error.HTTPError as e:
         loc = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
         if loc is None:
-            raise _gone(e.code) from None
+            raise _not_the_app(root, share_, e.code) from None
     except (urllib.error.URLError, OSError, TimeoutError):
         raise Refused(
             "The shared sheet can't be reached right now. Try again in a moment.", "offline"
@@ -543,6 +543,19 @@ def _cap(root: Path, sid: str, share_: dict, fresh: bool = False) -> str:
     share_["cap"] = base
     _store_share(root, sid, share_)
     return base
+
+
+def _not_the_app(root: Path, share_: dict, code: int) -> Refused:
+    """A 401/403/404 that is not the app's own JSON answer: publish says that for an app it no longer has, but a
+    sign-in or proxy page in between says it too. Only publish's own list decides it is gone (ORCH-3854)."""
+    if code in (401, 403, 404) and _app_listed(root, share_["app"]) is not False:
+        return Refused(
+            f"The shared sheet did not answer itself (HTTP {code}): something in between (a sign-in page or a "
+            "proxy) answered instead. Nothing was changed. Try again in a moment, or open the link in a browser "
+            "to see what is in the way.",
+            "offline",
+        )
+    return _gone(code)
 
 
 def _gone(code: int) -> Refused:
@@ -592,7 +605,7 @@ def _call(root: Path, sid: str, path: str, body: dict | None = None) -> tuple[by
                 raise Refused(why or f"The shared sheet said no (HTTP {e.code}).", code) from None
             if attempt == 0 and e.code in (301, 302, 303, 307, 308, 401, 404):
                 continue  # publish: the secret address changed (a reset elsewhere); look it up again
-            raise _gone(e.code) from None
+            raise _not_the_app(root, share_, e.code) from None
         except (urllib.error.URLError, OSError, TimeoutError):
             raise Refused(
                 "The shared sheet can't be reached right now. Try again in a moment.", "offline"
@@ -629,6 +642,54 @@ def remote_set(
     return json.loads(data)
 
 
+# Formulas that reach outside the sheet when the file is opened in Excel or another program: links, web calls,
+# other programs (DDE, `cmd|...`), add-in calls and other files ('[book.xlsx]Sheet1'!A1). R3.2: a partner on the
+# link must never get one of these into the owner's own file (ORCH-3854).
+_OUTSIDE = re.compile(
+    r"(?<![A-Za-z0-9_.])(?:_xlfn\.)?(?:HYPERLINK|WEBSERVICE|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED|"
+    r"IMPORTRANGE|IMAGE|RTD|CALL|REGISTER|REGISTER\.ID|EXEC|DDE|DDEAUTO)\s*\(",
+    re.IGNORECASE,
+)
+
+
+def reaches_outside(text: object) -> bool:
+    """True for a formula that can reach outside the sheet (see _OUTSIDE). Words in quotes do not count."""
+    if not isinstance(text, str) or not text.startswith("="):
+        return False
+    bare = re.sub(r'"[^"]*"', '""', text)
+    return bool(_OUTSIDE.search(bare)) or any(ch in bare for ch in "|[\\")
+
+
+def _defuse(root: Path, remote: bytes, local: bytes) -> tuple[bytes, list[str]]:
+    """The shared copy with every formula that reaches outside and was typed on the link (not the same as in the
+    file here) made plain text: it shows what was typed and runs nothing. -> (bytes, the cells, 'Tab!A1')."""
+    state = store._state(root)
+    try:
+        model = book.load_bytes(remote, state)
+    except ValueError:
+        raise Refused("The shared copy could not be read. Nothing was changed here.", "refused") from None
+    try:
+        mine = book.load_bytes(local, state)
+    except ValueError:
+        mine = None
+    tabs = book.all_tabs(model)
+    own = {name: i for i, name in enumerate(book.all_tabs(mine))} if mine is not None else {}
+    made: list[str] = []
+    for sheet, row, col in model.get_all_cells():
+        text = model.get_cell_content(sheet, row, col)
+        if not reaches_outside(text):
+            continue
+        j = own.get(tabs[sheet])
+        if j is not None and mine.get_cell_content(j, row, col) == text:
+            continue  # the owner's own formula, there before it was shared
+        model.set_user_input(sheet, row, col, "'" + text)
+        made.append(f"{tabs[sheet]}!{book.col_name(col)}{row}")
+    if not made:
+        return remote, []
+    model.evaluate()
+    return bytes(model.to_xlsx()), made
+
+
 def pull(root: Path, sid: str) -> dict:
     """The shared copy becomes the file here (a backup of the old one first) at the shared revision, and who
     changed what on the link comes into this workspace's change list."""
@@ -647,11 +708,13 @@ def pull(root: Path, sid: str) -> dict:
         path = store._inside(root, meta["path"])
         if path is None:
             raise Refused(f"The file of {sid} is gone ({meta['path']}).", "gone")
-        reg = store._registry(root)
+        reg = store._registry(root, strict=True)
         cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
         local_rev = int(cur.get("rev") or 0)
         pulled = int(cur.get("pulled_rev", local_rev))
-        backup = safety.backup(root, sid, path.read_bytes(), store._state(root))
+        local = path.read_bytes()
+        data, made_plain = _defuse(root, data, local)
+        backup = safety.backup(root, sid, local, store._state(root))
         book.write_bytes(data, path)
         cur.update(rev=rev, fingerprint=safety.fingerprint(data), pulled_rev=rev, backup=backup)
         reg[sid] = cur
@@ -668,6 +731,18 @@ def pull(root: Path, sid: str) -> dict:
                 {k: c[k] for k in ("at", "tab", "ref", "old", "new", "rev") if k in c}
                 | {"sheet": sid, "by": by[:80], "what": "cell"},
             )
+        if made_plain:
+            store.record(
+                root,
+                {
+                    "sheet": sid,
+                    "by": "agent:sheets",
+                    "what": "safety",
+                    "text": f"made {len(made_plain)} formula(s) typed on the link plain text, because they reach "
+                    f"outside the sheet (links, web or other programs): {', '.join(made_plain[:20])}",
+                    "rev": rev,
+                },
+            )
         store.record(
             root,
             {
@@ -678,4 +753,7 @@ def pull(root: Path, sid: str) -> dict:
                 "rev": rev,
             },
         )
-    return {"sheet": sid, "revision": rev, "changes": len(fresh), "backup": backup}
+    out = {"sheet": sid, "revision": rev, "changes": len(fresh), "backup": backup}
+    if made_plain:
+        out["made_plain"] = made_plain
+    return out
