@@ -151,6 +151,9 @@ orch-publish admin apps move <name> <workspace id> --dry-run   # then without --
 ```
 Publish has no groups (they live on the relay). `GET /admin/api/workspaces/<id>/removal` answers
 `removes: {files, apps}` (a separate route, so an older server answers 404 instead of deleting).
+A delete runs to its end even when the admin client gives up waiting (a running deploy of one of its apps is waited
+for). One that was cut off anyway (a restart) can be run again: both routes still answer while files or apps of the
+deleted workspace are left, its files are no longer served, and the hourly sweep removes what is left (ORCH-4010).
 
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the

@@ -1,7 +1,47 @@
-use crate::{apps, db, files, util, State};
+use crate::{apps, db, err::ApiResult, files, util, State};
 
-/// Removes expired files and apps. Runs hourly; tests call it directly.
+/// Removes the files and apps of a workspace whose row is already gone (ORCH-4010). `wait`: wait for a
+/// running deploy of one of its apps to end (the admin delete); else such an app is left for the next sweep.
+/// Safe to run again: it lists what is left each time.
+pub async fn purge_workspace(st: &State, id: &str, wait: bool) -> ApiResult<()> {
+    let fids = db::file_ids_of(&st.db.lock().unwrap(), id)?;
+    for f in fids {
+        files::remove(st, &f);
+    }
+    let names: Vec<String> = db::all_apps(&st.db.lock().unwrap())?
+        .into_iter()
+        .filter(|a| a.workspace == id)
+        .map(|a| a.name)
+        .collect();
+    for n in names {
+        // a running deploy of the app ends first (it refuses at its switch), then the app goes
+        let nl = apps::name_lock(st, &n);
+        let _n = if wait {
+            nl.lock().await
+        } else {
+            let Ok(g) = nl.try_lock() else { continue };
+            g
+        };
+        let _g = st.app_lock.lock().await;
+        let ours = {
+            let c = st.db.lock().unwrap();
+            db::get_workspace(&c, id)?.is_none()
+                && db::get_app(&c, &n)?.is_some_and(|a| a.workspace == id)
+        };
+        if ours {
+            apps::remove(st, &n).await;
+        }
+    }
+    Ok(())
+}
+
+/// Removes expired files and apps, and what is left of deleted workspaces. Runs hourly; tests call it directly.
 pub async fn sweep(st: &State) {
+    // ORCH-4010: a workspace delete that was cut off (server restart, error) is finished here
+    let orphans = db::orphan_workspaces(&st.db.lock().unwrap()).unwrap_or_default();
+    for w in orphans {
+        let _ = purge_workspace(st, &w, false).await;
+    }
     let now = util::now();
     let (ids, names) = {
         let c = st.db.lock().unwrap();
