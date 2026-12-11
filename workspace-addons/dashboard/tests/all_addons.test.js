@@ -59,3 +59,28 @@ test('the page is served, loaded before app.js, routed, and reached from the men
   assert.match(app, /'Turn on add-ons'/);
   assert.match(fs.readFileSync(path.join(WEB, 'pages', 'search.js'), 'utf8'), /href:'#addons'/);
 });
+
+test('a read-only copy has no All add-ons: no menu row, no route, no Search entry (it has no add-on list)', () => {
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8'), search = fs.readFileSync(path.join(WEB, 'pages', 'search.js'), 'utf8');
+  assert.match(app, /hash === '#addons' && !snapshot/);
+  assert.match(app, /const all = snapshot \|\| !window\.DashAddons/);
+  assert.match(search, /window\.DashAddons && !snapshot\) own\.push\(\{id:'addons'/);
+});
+
+test('the menu number counts only the installed and shipped lists, not every page line', () => {
+  const src = fs.readFileSync(path.join(WEB, 'pages', 'addons.js'), 'utf8');
+  assert.match(src, /count:\(\) => addonsList\(\{installed:array\(state\?\.settings\?\.addons\), available:array\(state\?\.settings\?\.available\)\}\)\.total/);
+});
+
+test('an add-on page status line keeps its tone as a kit dot: good green, warning amber, error red, neutral none', () => {
+  const vm = require('node:vm');
+  const settings = fs.readFileSync(path.join(WEB, 'pages', 'settings.js'), 'utf8');
+  const code = /const ADDON_DOT = [^\n]+\nfunction addonStatusDot[^\n]+/.exec(settings);
+  assert.ok(code, 'addonStatusDot is in settings.js');
+  const box = {};
+  vm.runInNewContext(code[0] + '\nthis.dot = addonStatusDot;', box);
+  assert.deepEqual(['good', 'warn', 'warning', 'bad', 'error', 'working', 'neutral', undefined, 'other'].map(box.dot),
+    ['ok', 'warn', 'warn', 'err', 'err', 'work', '', '', '']);
+  assert.match(settings, /h\('span', \{className:'dot-' \+ tone, 'aria-hidden':'true'\}\)/);
+  assert.match(settings, /span\.dataset\.tone = tone \|\| 'neutral'/);
+});

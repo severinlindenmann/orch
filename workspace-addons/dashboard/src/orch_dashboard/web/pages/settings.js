@@ -1640,8 +1640,13 @@ function addonHeaderNodes(id) {
 // ORCH-3903 (owner picked A): every add-on page starts with one header: its name, ONE status line (what it does, then
 // the status its view gives: "Runs tickets on a schedule · 3 on, 1 paused"), Settings, its one filled button. The status
 // part is redrawn in place when the view arrives (paintAddon), so the heading never jumps.
+const ADDON_DOT = {good:'ok', ok:'ok', warn:'warn', warning:'warn', paused:'warn', needs:'warn', bad:'err', error:'err', danger:'err', working:'work'};
+function addonStatusDot(tone) { return ADDON_DOT[tone] || ''; }
 function addonStatusLine(head, id) {
-  const label = snapshot ? '' : clean(addonViews[id]?.view?.header?.status?.label || '');
+  const status = snapshot ? null : addonViews[id]?.view?.header?.status;
+  const label = clean(status?.label || '');
+  // the old pill's tone stays as a kit dot before the words: good green, warning amber, error red; neutral none
+  const tone = addonStatusDot(status?.tone);
   const text = head?.querySelector?.('.page-top-text') || head?.firstElementChild;
   if (!text) return head;
   let line = text.querySelector(':scope > p.muted'), span = line?.querySelector('[data-key="addon-status"]');
@@ -1649,7 +1654,8 @@ function addonStatusLine(head, id) {
   if (!line) { line = h('p', {className:'muted'}); text.append(line); }
   const lead = [...line.childNodes].filter(n => n !== span).map(n => n.textContent).join('').trim();
   if (!span) { span = h('span', {'data-key':'addon-status', role:'status'}); line.append(span); }
-  span.textContent = (lead ? ' · ' : '') + label;
+  span.dataset.tone = tone || 'neutral';
+  span.replaceChildren(lead ? ' · ' : '', ...(tone ? [h('span', {className:'dot-' + tone, 'aria-hidden':'true'}), ' '] : []), label);
   return head;
 }
 const syncNative = () => !snapshot && array(state.settings?.addons).some(a => a.name === SYNC && a.active);

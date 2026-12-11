@@ -69,7 +69,7 @@ if (typeof module === 'object' && module.exports) {
       if (state?.chat || state?.general) core.push({id:'chat', label:'Chat', icon:'chat', href:'#chat'});
       const own = (typeof menuPages === 'function' ? menuPages() : []).filter(a => a !== live)
         .map(a => ({id:'addon-' + a.name, label:addonLabel(a), icon:a.dashboard?.icon || a.icon, href:'#addon/' + encodeURIComponent(a.name), addon:true, words:a.name}));
-      if (window.DashAddons) own.push({id:'addons', label:'All add-ons', icon:'box', href:'#addons', addon:true, words:'add-ons addons turn on'});
+      if (window.DashAddons && !snapshot) own.push({id:'addons', label:'All add-ons', icon:'box', href:'#addons', addon:true, words:'add-ons addons turn on'});
       const end = snapshot ? [] : [{id:'settings', label:'Settings', icon:'settings', href:'#settings'}, {id:'docs', label:'Documentation', icon:'book', href:'#docs'}];
       return core.concat(own, end);
     }
