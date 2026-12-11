@@ -3080,9 +3080,13 @@ def sync_open(root: Path, now: float | None = None) -> list[str]:
             progress = tickets.progress_text({"checklist": _shown_checklist(t)})
             text = f"Tasks: {progress}" if progress else NEW_TEXT
             try:
+                view = light_view(root, t)
+            except Refused:
+                continue  # ORCH-3993: a stored value in its text: only this ticket waits, not older ones
+            try:
                 # ORCH-3541 (B1): titles first. The phone gets the light row; the full page and its files
                 # come when the person opens the ticket there (body.load, sync_loads).
-                relay.send_text(root, ph, text, t["id"], "note", view=light_view(root, t))
+                relay.send_text(root, ph, text, t["id"], "note", view=view)
             except Refused:
                 break  # the relay is away or refuses this phone: the next pull tries again
             have.add(t["id"])

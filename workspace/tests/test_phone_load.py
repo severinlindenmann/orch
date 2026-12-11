@@ -77,6 +77,30 @@ def test_open_tickets_reach_the_phone_as_light_rows_first(proj, new_ticket, conn
     assert_valid(tv)
 
 
+def test_a_ticket_with_a_stored_value_never_keeps_older_ones_off_the_phone(
+    proj, new_ticket, conn, monkeypatch
+):
+    """ORCH-3993: a stored key value in its text refuses its light row; it waits, the older one is listed."""
+    from orch.errors import Refused
+
+    older = new_ticket("Plan the spring fair")
+    newer = new_ticket("Token in the title")
+    t = tickets.load(proj, older)
+    t["created_at"] = "2026-12-01T09:00:00Z"  # clearly older: the newer one is tried first
+    tickets.save(proj, t)
+    real = phone_view.light_view
+
+    def light(root, t):
+        if t["id"] == newer:
+            raise Refused("A stored key value is in this ticket's text, so no light update was sent.")
+        return real(root, t)
+
+    monkeypatch.setattr(phone_view, "light_view", light)
+    sent = phone_view.sync_open(proj)
+    assert older in sent and newer not in sent
+    assert views_for(conn, older) and not views_for(conn, newer)
+
+
 def jpeg_with_exif() -> bytes:
     """A structurally plain JPEG with an APP1 Exif segment holding a location (what a phone camera writes)."""
 
