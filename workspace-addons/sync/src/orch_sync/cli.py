@@ -43,7 +43,7 @@ def remote_allowed():
 
 def read(root, name):
     p = repo.safe(root, f"run/sync/{name}.json")
-    data = json.loads(p.read_text()) if p.exists() else {}
+    data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     if not isinstance(data, dict):
         raise repo.Refused("Invalid local sync settings or state")
     return data
@@ -141,7 +141,7 @@ def address_confirmed(root, address):
     if not isinstance(address, str) or not address:
         return False
     try:
-        data = json.loads(repo.safe(root, ADDRESS).read_text())
+        data = json.loads(repo.safe(root, ADDRESS).read_text(encoding="utf-8"))
     except (ValueError, OSError, RecursionError):
         return False
     return isinstance(data, dict) and data.get("sha256") == _address_record(address)["sha256"]
@@ -161,7 +161,7 @@ def confirmed_remote(root, settings):
 def address_change(root):
     """{old, new, by, at} of a remote address change that waits for the person's Undo or Keep, else None."""
     try:
-        data = json.loads(repo.safe(root, ADDRESS_CHANGE).read_text())
+        data = json.loads(repo.safe(root, ADDRESS_CHANGE).read_text(encoding="utf-8"))
     except (ValueError, OSError, RecursionError, repo.Refused):
         return None
     if not isinstance(data, dict) or not all(

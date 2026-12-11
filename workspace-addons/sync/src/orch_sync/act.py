@@ -64,7 +64,7 @@ def _syncing(root):
 
     p = repo.safe(root, "run/sync/step.lock")
     try:
-        return p.is_file() and not procs.owner_dead(p.read_text())
+        return p.is_file() and not procs.owner_dead(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
 

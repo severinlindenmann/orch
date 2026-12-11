@@ -405,3 +405,47 @@ def test_other_authors_still_fail_the_ticket_schema():
         note = {"at": NOW, "by": bad, "text": "x"}
         with pytest.raises(Exception, match="Ticket has a problem"):
             step.document(TICKET, json.dumps({**ticket(), "history": [note]}).encode())
+
+
+def _windows_locale(monkeypatch):
+    """Read text like Windows without UTF-8 mode: a read with no encoding uses cp1252 (ORCH-3832)."""
+    from pathlib import Path
+
+    real = Path.read_text
+
+    def read_text(self, encoding=None, errors=None, **kw):
+        return real(self, encoding=encoding or "cp1252", errors=errors, **kw)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+def test_a_state_with_an_accented_name_is_read_as_utf8_on_windows(root, monkeypatch):
+    """ORCH-3832: 'Í' is C3 8D in UTF-8 and 0x8D is undefined in cp1252: a locale read bricked every later pass."""
+    configure(root)
+    save(root)
+    assert run(root)["last_error"] is None
+    p = root / ".orch/run/sync/state.json"
+    state = json.loads(p.read_text(encoding="utf-8"))
+    state["skipped"] = ["tickets/t_abc123/artifacts/Índice.pdf: the name has characters sync can't send"]
+    p.write_bytes(step.encoded(state))
+    assert b"\xc3\x8d" in p.read_bytes()
+    _windows_locale(monkeypatch)
+    assert cli.read(root, "state")["skipped"] == state["skipped"]
+    assert cli.main(["--dir", str(root), "status"]) == 0
+    again = run(root)
+    assert again["last_error"] is None
+    assert again["notices"] == []  # read as it is, not started again
+
+
+@pytest.mark.parametrize("junk", [b"\xff\xfe not json", b"{broken", b"[]"])
+def test_an_unreadable_state_file_heals_on_the_next_pass(root, junk):
+    configure(root)
+    save(root)
+    assert run(root)["last_error"] is None
+    p = root / ".orch/run/sync/state.json"
+    p.write_bytes(junk)
+    state = run(root)
+    assert state["last_error"] is None
+    assert any("could not be read" in n for n in state["notices"])
+    assert json.loads(p.read_text(encoding="utf-8"))["last_error"] is None
+    assert run(root)["notices"] == []

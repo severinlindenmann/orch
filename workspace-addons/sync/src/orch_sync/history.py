@@ -66,7 +66,7 @@ def note(root, now, text):
 def read(root, all_=False):
     """[{at, ok, text}] newest first (the last SHOWN unless all_, then oldest first); [] when unreadable."""
     try:
-        data = json.loads(repo.safe(root, FILE).read_text())
+        data = json.loads(repo.safe(root, FILE).read_text(encoding="utf-8"))
         rows = [
             {"at": str(e["at"])[:40], "ok": e["ok"] is True, "text": str(e["text"])[:120]}
             for e in data["entries"]
