@@ -97,7 +97,9 @@ def _session_answer(h, pid: str, gen: int, extra: dict | None = None):
     if not s:
         return _text(h, 503, "The sign-in could not be saved. Try again.")
     p = signin.person(h.root, pid) or {}
-    max_age = int(s["expires"] - time.time())
+    # the cookie lives to the hard cap; the server record ends the session IDLE_DAYS after its last use (a use
+    # renews only the record, the cookie is never sent again), like the link door's cookie_life (ORCH-3714)
+    max_age = dl.CAP_DAYS * 86400
     body = {"secret": s["page"], "login": "password", "person": p.get("name"), **(extra or {})}
     return _json(
         h,
