@@ -148,27 +148,98 @@ def _skill_sources(root: Path, account_home: Path | None) -> list[tuple[str, str
     return found
 
 
-def _skill_problems(root: Path, head: dict, meta: dict, keys: set[str]) -> list[str]:
+def _look(detail: str, say: str, fix: str) -> dict:
+    """One thing that needs a look (ORCH-3741): a plain sentence for the row, how to fix it, and orch's own words."""
+    return {"say": say, "fix": fix, "detail": detail}
+
+
+OFF_HERE = "or turn it off here if you do not use it."
+SET_UP = " on this computer (or ask whoever looks after it), "
+EDIT_FIX = "Open Edit and "
+
+
+def _file_fix(where: str, what: str) -> str:
+    """How to fix a skill's own file, by who can change it: orch's own skills come with orch, a shared one from the
+    admin; this workspace's open in Edit; one on this computer is a file only (ORCH-3741)."""
+    if where == "orch":
+        return "It comes with orch, so an orch update fixes it. Until then, turn it off here if it gets in the way."
+    if where == "admin":
+        return "Your admin shared it: ask them to fix it, or remove it from here."
+    if where == "workspace":
+        return EDIT_FIX + f"{what}, " + OFF_HERE
+    return f"In its file on this computer, {what}, " + OFF_HERE
+
+
+def _skill_looks(root: Path, head: dict, meta: dict, keys: set[str], where: str = "workspace") -> list[dict]:
     out = []
     if meta.get("status") == "retired":
-        out.append("Retired, but helpers still see it")
+        out.append(
+            _look(
+                "Retired, but helpers still see it",
+                "It is marked as no longer used, but helpers still get it.",
+                "Turn it off, or delete it if nobody needs it any more.",
+            )
+        )
     if head.get("unreadable"):
-        out.append("orch cannot read its header. " + head["unreadable"])
+        out.append(
+            _look(
+                "orch cannot read its header. " + head["unreadable"],
+                "orch cannot read the top of its file, so helpers may not find it.",
+                _file_fix(where, "fix the lines at the top (what orch saw is under Details)"),
+            )
+        )
     elif len((head.get("description") or "").strip()) < DESC_MIN:
-        out.append("Has no real description")
+        out.append(
+            _look(
+                "Has no real description",
+                "It has no description, so helpers do not know when to use it.",
+                _file_fix(where, "write one sentence on when to use it"),
+            )
+        )
     for prog in [p.strip() for p in (meta.get("requires") or "").split(",") if p.strip()]:
         if shutil.which(prog) is None:
-            out.append(f"Not ready here: a program it needs is not installed ({prog})")
+            out.append(
+                _look(
+                    f"Not ready here: a program it needs is not installed ({prog})",
+                    "It needs a program that is not installed on this computer.",
+                    f"Install {prog}" + SET_UP + OFF_HERE,
+                )
+            )
     for login in [p.strip() for p in (meta.get("requires-logins") or "").split(",") if p.strip()]:
         if login not in keys:
-            out.append(f"Needs the login {login}, which is not stored here")
+            out.append(
+                _look(
+                    f"Needs the login {login}, which is not stored here",
+                    "It needs a login that is not stored here.",
+                    f"Store the login {login} with orch" + SET_UP + OFF_HERE,
+                )
+            )
     rb = meta.get("review-by") or ""
     try:
         if rb and date.fromisoformat(rb) < date.today():
-            out.append(f"Review date passed ({rb})")
+            out.append(
+                _look(
+                    f"Review date passed ({rb})",
+                    "Its Look again on date has passed.",
+                    _file_fix(where, "check it is still right and set a new date"),
+                )
+            )
     except ValueError:
         pass
     return out
+
+
+def _login_look() -> dict:
+    return _look(
+        "Its login is not stored here",
+        "Its login is not stored here.",
+        "Store its login with orch" + SET_UP + OFF_HERE,
+    )
+
+
+def _signin_look(asker: dict | None, name: str) -> dict:
+    how = signin.how(asker, name)
+    return _look("Needs a sign-in. " + how, "It needs a sign-in before helpers can use it.", how)
 
 
 def _kept_copy(root: Path, name: str) -> bool:
@@ -300,7 +371,8 @@ def skills(root: Path, account_home: Path | None = None, keys: set[str] | None =
             if limits and where == "workspace":
                 t = limits[0]
                 item["tool_limit"] = f"{t['label']} {t['switches']['skill_limit']}, so {t['label']} still sees it"
-        item["problems"] = _skill_problems(root, head, meta, keys or set()) if item["on"] else []
+        looks = _skill_looks(root, head, meta, keys or set(), where) if item["on"] else []
+        item["problems"], item["looks"] = [x["detail"] for x in looks], looks
         if where == "admin":
             item["actions"] = ["remove"]
             if waiting:
@@ -473,6 +545,7 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             else ("Web service at " + c["host"] if c.get("host") else "Connected service"),
             "tools": states,
             "problems": ["Its login is not stored here"] if c.get("state") == "missing-key" and on else [],
+            "looks": [_login_look()] if c.get("state") == "missing-key" and on else [],
         }
         if c.get("profile"):
             it["signin"] = (
@@ -483,7 +556,9 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             st = seen["servers"][c["name"]]
             it["signin"], it["signin_state"] = signin.text(st, seen["checked_at"], asker, c["name"]), st
             if st == "needs-sign-in" and on:
-                it["problems"].append("Needs a sign-in. " + signin.how(asker, c["name"]))
+                look = _signin_look(asker, c["name"])
+                it["problems"].append(look["detail"])
+                it["looks"].append(look)
         else:
             it["signin"] = "Not checked yet. The sign-in itself happens in your helper tool, not in orch"
         it["actions"] = ["check"] if check else []
@@ -532,6 +607,7 @@ def _account_services(seen: dict, asker: dict | None, taken: set[str]) -> list[d
             "description": f"In your {label} account",
             "tools": {},
             "problems": ["Needs a sign-in. " + signin.how(asker, name)] if st == "needs-sign-in" else [],
+            "looks": [_signin_look(asker, name)] if st == "needs-sign-in" else [],
             "signin": signin.text(st, seen["checked_at"], asker, name),
             "signin_state": st,
             "actions": ["check"] if asker else [],
@@ -633,6 +709,11 @@ def build(root: Path, account_home: Path | None = None) -> dict:
         "bin": skill_bin.rows(root, account_home),
     }
     _edit_offers(root, data)
+    for it in data["skills"]:
+        if "edit" not in it:  # no Edit button in its panel: the fix points at the file itself (ORCH-3741)
+            for look in it.get("looks", []):
+                if look["fix"].startswith(EDIT_FIX):
+                    look["fix"] = "In its file, " + look["fix"][len(EDIT_FIX) :]
     for kind in ("skills", "instructions", "services", "logins"):
         for it in data[kind]:
             it["can_off"] = it.get("switch") is not None and "locked" not in it
