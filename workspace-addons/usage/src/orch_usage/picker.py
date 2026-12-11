@@ -156,7 +156,7 @@ def _tidy(starts: dict, at: datetime) -> None:
         if hours is None:
             continue
         try:
-            since = store.to_time(e.get("started_at") or e["at"])
+            since = store.to_time((e["state"] == "started" and e.get("started_at")) or e["at"])
         except (KeyError, TypeError, ValueError):
             since = at
         if at - since > timedelta(hours=hours):

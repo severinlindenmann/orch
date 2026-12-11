@@ -23,6 +23,7 @@ from . import CreditUse
 # Past this size a log is read from shortly before the period start only (the lines are written in time order),
 # never as a whole: the file is never rotated, and every decide/ask reads it several times (ORCH-3852).
 TAIL_FROM = 4 * 1024 * 1024
+WHOLE_MAX = 64 * 1024 * 1024  # a log read whole (a limit without a period start) is not read past this size
 STEP = 64 * 1024  # halving stops when the span is this small
 MARGIN = timedelta(days=2)  # a step's last line can come after later lines: start this much earlier
 # One process reads the same log many times per decision: the parsed lines are kept, and only new bytes read again.
@@ -109,6 +110,10 @@ def _offset(f, size: int, start: datetime) -> int:
     return f.tell()
 
 
+class _TooBig(Exception):
+    pass
+
+
 def _rows(path: Path, start: datetime | None) -> list[dict]:
     """The log's lines as dicts: all of them, or for a big log those from shortly before `start`. Kept per process
     and read on from where the last read ended while the file only grows."""
@@ -128,7 +133,11 @@ def _rows(path: Path, start: datetime | None) -> list[dict]:
             fits = f.read(min(64, c["end"])) == c["seam"]
         if not fits:
             base = _offset(f, size, want) if want is not None else 0
-            c = {"key": key, "from": want if base else None, "end": base, "rows": [], "seam": b""}
+            if want is None and size > WHOLE_MAX:
+                raise _TooBig
+            f.seek(max(0, base - 64))
+            seam = f.read(base - max(0, base - 64))  # the bytes before the start, to see a rewrite next time
+            c = {"key": key, "from": want if base else None, "end": base, "rows": [], "seam": seam}
         f.seek(c["end"])
         chunk = f.read(size - c["end"])
     whole = chunk.rfind(b"\n") + 1
@@ -150,6 +159,8 @@ def read(source: dict, since: str | None) -> CreditUse:
     start = _when(since)
     try:
         lines = _rows(path, start)
+    except _TooBig:
+        return CreditUse(spent=None, since=since, note="The spend log is too big to read whole.")
     except OSError:
         return CreditUse(spent=None, since=since, note="The spend log could not be read.")
     rows, by_id = [], {}
