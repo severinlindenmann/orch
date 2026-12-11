@@ -6,13 +6,13 @@ rewritten. Fields this version does not know are kept when a record is rewritten
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
-import secrets
 import sys
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+
+from orch import statefile
 
 SCHEMA = "orch.services.service/1"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -184,18 +184,9 @@ def check_port(port: int | None) -> int | None:
 
 
 def write_json(path: Path, data: dict) -> None:
-    """New file next to the target, then rename (R8.2): a reader never sees half a file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    try:
-        with open(tmp, "x", encoding="utf-8") as f:
-            f.write(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    """New file next to the target, then rename (R8.2): a reader never sees half a file; on Windows a reader
+    holding the file open is waited out (the core's shared state-file helper)."""
+    statefile.write_json(path, data, indent=1, fsync=True)
 
 
 def _valid(d: object, sid: str) -> bool:
@@ -215,10 +206,7 @@ def _valid(d: object, sid: str) -> bool:
 def _read(path: Path) -> dict | None:
     if path.is_symlink() or not path.is_file():
         return None
-    try:
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
-        return None
+    d = statefile.read_json(path, None)  # a file saved by Windows Notepad (byte order mark) reads too
     return d if _valid(d, path.stem) else None
 
 
@@ -276,22 +264,18 @@ def delete(root: Path, sid: str) -> None:
 
 def read_state(root: Path, sid: str) -> dict:
     """The state file of a service ({} when there is none or it cannot be read)."""
-    p = state_path(root, sid)
-    if p.is_symlink():
-        return {}
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
-        return {}
-    return d if isinstance(d, dict) else {}
+    return statefile.read_json(state_path(root, sid))
 
 
 def update_state(root: Path, sid: str, **fields) -> None:
-    """Change some fields of the state file and keep the others (new file + rename)."""
+    """Change some fields of the state file and keep the others (new file + rename). Under the service's own
+    lock, so the checker and a person changing other fields at the same moment never undo each other."""
     check_id(sid)
-    d = read_state(root, sid)
-    d.update(fields)
-    write_json(state_path(root, sid), d)
+    p = state_path(root, sid)
+    with statefile.locked(p.with_name(f".{sid}.lock"), wait=10.0, error=Refused):
+        d = read_state(root, sid)
+        d.update(fields)
+        write_json(p, d)
 
 
 def mark(root: Path, sid: str, running: bool) -> None:

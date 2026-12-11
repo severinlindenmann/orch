@@ -19,8 +19,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -202,20 +200,14 @@ def newer_format(root: Path) -> bool:
 
 
 def _write(root: Path, s: dict | None) -> None:
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     d = store.ensure(root)
     d.mkdir(parents=True, exist_ok=True)
     if s is None:
         path(root).unlink(missing_ok=True)
         return
-    body = json.dumps({"schema": SCHEMA, "share": s}, indent=1, ensure_ascii=False) + "\n"
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".share.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(body)
-        os.replace(tmp, path(root))
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    statefile.write_json(path(root), {"schema": SCHEMA, "share": s}, indent=1)
 
 
 def apply(root: Path, who: str, changes: dict | None, preset: str | None = None, clear: bool = False) -> dict:
