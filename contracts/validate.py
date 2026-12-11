@@ -87,6 +87,7 @@ V = {
     "pull-requests-ext": validator("addons/pull-requests/ext"),
     "factory-proposal": validator("addons/factory/proposal"),
     "lessons-list": validator("addons/lessons/list"),
+    "context-item": validator("addons/context/item"),
 }
 # The [workspace] agent + [agents.<name>] part of .orch/config.toml: a $def of agent-adapter.schema.json.
 _adapters = json.loads((HERE / "agent-adapter.schema.json").read_text(encoding="utf-8"))
@@ -3012,6 +3013,168 @@ def kind_relay_partners():
                 .rstrip(b"=").decode(), k["conn_id"])
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Context item (contracts/addons/context/README.md, orch.context/1): the contract's model of reading, writing, sending
+# and receiving one item file. The Context add-on and the later Send from Personal run replay vectors/context-item-v1.json.
+
+CX_ORDER = ("id", "kind", "title", "from", "sent_at", "source", "source_id", "added_at", "added_by", "tickets",
+            "proposed", "choice", "choice_by", "choice_at", "via", "via_from", "via_name", "via_message", "via_item")
+CX_TEXT = ("title", "from", "source", "source_id", "via_name")  # always written as JSON strings
+CX_LISTS = ("tickets", "proposed")
+CX_LOCAL = ("tickets", "proposed", "choice", "choice_by", "choice_at", "via", "via_from", "via_name", "via_message",
+            "via_item")  # never leave the workspace; dropped from a received header too
+CX_TEXT_MAX = 256 * 1024
+CX_KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+CX_ID = re.compile(r"^cx_[a-z0-9]{10}$")
+CX_LIST = re.compile(r"^\[\s*([A-Za-z0-9_]+(\s*,\s*[A-Za-z0-9_]+)*)?\s*\]$")
+
+
+def cx_parse(text):
+    """One item file -> (header, raw, body) or an error word. `raw` keeps each key's value as written, so unknown
+    keys are written back unchanged."""
+    if text.startswith("﻿"):
+        text = text[1:]
+    text = text.replace("\r\n", "\n")
+    if not text.startswith("---\n"):
+        return "no_header"
+    end = text.find("\n---\n", 3)
+    if end < 0:
+        if text.endswith("\n---"):
+            end, body = len(text) - 4, ""
+        else:
+            return "no_header"
+    else:
+        body = text[end + 5:]
+    header, raw = {}, {}
+    for line in text[4:end].split("\n") if end > 4 else []:
+        if ": " not in line and not line.endswith(":"):
+            return "bad_line"
+        key, _, val = line.partition(":")
+        val = val.strip()
+        if not CX_KEY.match(key):
+            return "bad_key"
+        if key in header:
+            return "duplicate_key"
+        raw[key] = val
+        if val.startswith('"'):
+            try:
+                val = json.loads(val)
+            except ValueError:
+                return "bad_string"
+            if not isinstance(val, str):
+                return "bad_string"
+        elif key in CX_LISTS:
+            m = CX_LIST.match(val)
+            if not m:
+                return "bad_list"
+            val = [v.strip() for v in val[1:-1].split(",") if v.strip()]
+        header[key] = val
+    if len(body.encode("utf-8")) > CX_TEXT_MAX:
+        return "text_too_long"
+    return header, raw, body
+
+
+def cx_write(header, raw, body):
+    """Header + text -> the file text orch writes: known keys in CX_ORDER, free text as JSON strings, lists only when
+    not empty, then unknown keys as they were written, in their order."""
+    lines = []
+    for k in CX_ORDER:
+        if k not in header:
+            continue
+        v = header[k]
+        if k in CX_LISTS:
+            if v:
+                lines.append(f"{k}: [{', '.join(v)}]")
+        elif k in CX_TEXT:
+            lines.append(f"{k}: {json.dumps(v, ensure_ascii=False)}")
+        else:
+            lines.append(f"{k}: {v}")
+    lines += [f"{k}: {raw[k]}" for k in raw if k not in CX_ORDER]
+    return "---\n" + "\n".join(lines) + "\n---\n" + body
+
+
+def cx_send(text, *, message_id, sender, to, chat, created_at, blob):
+    """The item as it leaves: its file without the local keys, and the one v2 file message that carries it."""
+    header, raw, body = cx_parse(text)
+    h = {k: v for k, v in header.items() if k not in CX_LOCAL}
+    r = {k: v for k, v in raw.items() if k not in CX_LOCAL}
+    out = cx_write(h, r, body)
+    data = out.encode("utf-8")
+    msg = {"schema": "orch.msg/2", "id": message_id, "from": sender, "to": to, "chat": chat, "created_at": created_at,
+           "kind": "message", "subtype": "file", "summary": header["title"],
+           "attachments": [{"kind": "file", "id": blob, "name": f"{header['id']}.md", "mime": "text/markdown",
+                            "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}],
+           "body": {"context": {"schema": "orch.context/1", "item": header["id"], "kind": header["kind"]}}}
+    return out, msg
+
+
+def cx_receive(msg, text, *, new_id, now, via_name, stored=()):
+    """A received message (+ its first attachment's text) -> the new local item file, `"duplicate"`, or None when it
+    is not an item (it then stays a normal file message in Chat). `stored` = (via_message, via_from, via_item) of the
+    items already here."""
+    ctx = (msg.get("body") or {}).get("context")
+    att = msg.get("attachments") or []
+    if not isinstance(ctx, dict) or ctx.get("schema") != "orch.context/1" or not att:
+        return None
+    item = ctx.get("item")
+    if not isinstance(item, str) or not CX_ID.match(item) or att[0].get("name") != f"{item}.md":
+        return None
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != att[0].get("sha256"):
+        return None
+    got = cx_parse(text)
+    if isinstance(got, str):
+        return None
+    header, raw, body = got
+    if header.get("id") != item:
+        return None
+    for vm, vf, vi in stored:
+        if vm == msg["id"] or (vf, vi) == (msg["from"], item):
+            return "duplicate"
+    h = {k: v for k, v in header.items() if k not in CX_LOCAL}
+    r = {k: v for k, v in raw.items() if k not in CX_LOCAL}
+    h.update({"id": new_id, "added_at": now, "added_by": "orch", "choice": "open", "via": "workspace",
+              "via_from": msg["from"], "via_name": via_name, "via_message": msg["id"], "via_item": item})
+    return cx_write(h, r, body)
+
+
+def kind_context_item():
+    """Context item (contracts/addons/context/README.md, vectors/context-item-v1.json): every item file in
+    addons/context/files reads, is named after its id and fits item.schema.json; every parse case; the travel case
+    (send -> one v2 file message that fits message-v2.schema.json -> the received file, byte for byte); every receive
+    case (local keys dropped, not an item, duplicates)."""
+    vi, vm = V["context-item"], _w("message-v2")
+    vec = _vec("context-item-v1.json")
+    files = HERE / "addons" / "context" / "files"
+    for f in sorted(files.glob("cx_*.md")):
+        got = cx_parse(f.read_text(encoding="utf-8"))
+        if isinstance(got, str):
+            fails.append(f"context-item {f.name}: unreadable ({got})")
+            continue
+        _expect(f"context-item {f.name} id is the file name", got[0].get("id"), f.stem)
+        _expect(f"context-item {f.name} fits the schema", _msgs(vi, got[0]), [])
+        _expect(f"context-item {f.name} writes back the same", cx_write(got[0], got[1], got[2]),
+                f.read_text(encoding="utf-8"))
+    for c in vec["parse"]:
+        got = cx_parse(c["text"] + "x" * c.get("pad", 0))
+        if "error" in c:
+            _expect(f"context-item parse {c['name']}", got, c["error"])
+        else:
+            _expect(f"context-item parse {c['name']}", (got[0], got[2]) if not isinstance(got, str) else got,
+                    (c["header"], c["body"]))
+    t = vec["travel"]
+    out, msg = cx_send((HERE / "addons" / "context" / t["source"]).read_text(encoding="utf-8"), **t["send"])
+    _expect("context-item travel sent file", out, t["sent_file"])
+    _expect("context-item travel message", msg, t["message"])
+    _expect("context-item travel message fits message-v2", _msgs(vm, msg), [])
+    _expect("context-item travel summary rule", ms_summary(msg["summary"]), "ok")
+    _expect("context-item travel received file", cx_receive(msg, out, **t["receive"]),
+            (HERE / "addons" / "context" / t["received"]).read_text(encoding="utf-8"))
+    for c in vec["receive"]:
+        _expect(f"context-item receive {c['name']} message fits message-v2", _msgs(vm, c["message"]), [])
+        got = cx_receive(c["message"], c["text"], stored=[tuple(x) for x in c.get("stored", [])], **t["receive"])
+        _expect(f"context-item receive {c['name']}", got, c["want"])
+
+
 KINDS = {
     "review-card": kind_review_card,
     "activity": kind_activity,
@@ -3031,6 +3194,7 @@ KINDS = {
     "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
     "relay-partners": kind_relay_partners,
+    "context-item": kind_context_item,
 }
 
 
