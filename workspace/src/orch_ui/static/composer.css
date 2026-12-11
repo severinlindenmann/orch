@@ -52,3 +52,9 @@
 .composer-box .staged-files:empty,.composer-box .attachment-error:empty,.composer-box [data-delivery]:empty{display:none}
 .composer-box p{margin:0}
 @media(max-width:600px){.composer-box .composer-keys{display:none}}
+
+[data-delivery][data-state=sending]::before{content:'';display:inline-block;width:.6em;height:.6em;margin-right:.5em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:composer-spin .8s linear infinite;vertical-align:-.05em}
+[data-delivery][data-state=sent]{color:var(--ok,#2e9e6b);animation:composer-fade .25s ease-out}
+@keyframes composer-spin{to{transform:rotate(360deg)}}
+@keyframes composer-fade{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){[data-delivery][data-state=sending]::before{animation:none}[data-delivery][data-state=sent]{animation:none}}

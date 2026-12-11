@@ -389,3 +389,10 @@ test('an unsure item gets one card with up to three tickets, New ticket and Keep
   const chip = nodes(box, n => n.attrs?.['data-chat-action'] === 'jump-unsure');
   assert.equal(chip.length, 1); assert.match(chip[0].textContent, /1 needs you/);
 });
+// ORCH-3929: a sent message shows in the thread at once, dimmed, with "Sending"
+test('a message just sent is a pending row with its text and a Sending state', () => {
+  const c = context();
+  const row = c.chatPendingRow({id:'out-1', text:'hello there', files:[], at:'2026-12-11T10:00:00Z'});
+  assert.match(row.textContent, /hello there/);
+  assert.match(row.textContent, /Sending/);
+});
