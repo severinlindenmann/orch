@@ -351,6 +351,10 @@ pub async fn apps_restart(
     Path(name): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let w = auth(&st, &h)?;
+    // the same right as deploy and settings: a workspace whose app right was taken away does not run its apps
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
     own_app(&st, &w, &name)?;
     apps::restart(&st, &name, Some(&w.id)).await.map(Json)
 }
@@ -361,6 +365,10 @@ pub async fn apps_stop(
     Path(name): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let w = auth(&st, &h)?;
+    // the same right as deploy and settings: a workspace whose app right was taken away does not run its apps
+    if !w.rights.apps {
+        return Err(ApiError::forbidden("This workspace may not publish apps."));
+    }
     own_app(&st, &w, &name)?;
     apps::stop(&st, &name, Some(&w.id)).await.map(Json)
 }
@@ -372,6 +380,9 @@ pub async fn apps_delete(
 ) -> ApiResult<StatusCode> {
     let w = auth(&st, &h)?;
     own_app(&st, &w, &name)?;
+    // a running deploy of this app ends first: its files are not removed under it
+    let nl = apps::name_lock(&st, &name);
+    let _n = nl.lock().await;
     let _g = st.app_lock.lock().await;
     // again under the lock: the app may have moved to another workspace meanwhile (admin move)
     own_app(&st, &w, &name)?;

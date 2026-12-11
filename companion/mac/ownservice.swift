@@ -30,6 +30,13 @@ func ownServiceAddress(_ raw: String) -> (url: String?, problem: String?) {
     return (s.hasSuffix("/") ? String(s.dropLast()) : s, nil)
 }
 
+/// The same scheme, host and port (case does not matter): the one place a saved key may go.
+func sameOrigin(_ a: String, _ b: String) -> Bool {
+    guard let x = URLComponents(string: a), let y = URLComponents(string: b), let hx = x.host, let hy = y.host
+    else { return false }
+    return x.scheme?.lowercased() == y.scheme?.lowercased() && hx.lowercased() == hy.lowercased() && x.port == y.port
+}
+
 func ownServiceKeyOK(_ k: String) -> Bool {
     let t = k.trimmingCharacters(in: .whitespacesAndNewlines)
     return t.hasPrefix("ort_") && t.count == 47 && !t.contains(where: { $0.isWhitespace })
@@ -62,13 +69,15 @@ final class OwnService {
     }
 
     /// Saves the address and (when given) the key. Returns the words to show when something is wrong; then
-    /// nothing changed. An empty key keeps the saved one (only with a saved one).
+    /// nothing changed. An empty key keeps the saved one only for the same host: a key never goes to an address
+    /// it was not saved with (ORCH-3829).
     func save(address raw: String, key: String?) -> String? {
         let a = ownServiceAddress(raw)
         guard let u = a.url else { return a.problem }
         var k = key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if k.isEmpty {
             guard let old = load() else { return "Enter the key of the transcription service." }
+            guard sameOrigin(old.url, u) else { return "A new address needs its key. Enter the key for this service." }
             k = old.token
         }
         guard ownServiceKeyOK(k) else { return "This is not a transcription key. It starts with ort_." }
@@ -177,10 +186,16 @@ func ownServiceSelftest() -> Int {
     check(s.save(address: "https://t.example.org", key: nil) != nil && s.address == nil, "no key: refused, nothing saved")
     check(s.save(address: "https://t.example.org", key: key) == nil && s.load() == Service(url: "https://t.example.org", token: key),
           "saved and read back")
-    check(s.save(address: "https://u.example.org", key: "") == nil && s.load() == Service(url: "https://u.example.org", token: key),
-          "address changed, key kept")
+    check(s.save(address: "https://u.example.org", key: "") != nil && s.load() == Service(url: "https://t.example.org", token: key),
+          "another host with no key: refused, the key never goes to it")
+    check(s.save(address: "https://T.example.org/v1", key: "") == nil && s.load() == Service(url: "https://T.example.org/v1", token: key),
+          "the same host, key kept")
+    check(s.save(address: "https://u.example.org", key: key) == nil && s.load() == Service(url: "https://u.example.org", token: key),
+          "another host with its key: saved")
     check(s.save(address: "https://v.example.org", key: "ort_bad") != nil && s.load()?.url == "https://u.example.org",
           "a bad key changes nothing")
+    check(!sameOrigin("https://a.example.org", "https://a.example.org:8443") && !sameOrigin("http://a", "https://a"),
+          "another port or scheme is another address")
     s.remove()
     check(s.load() == nil, "removed")
     try? FileManager.default.removeItem(at: dir)
