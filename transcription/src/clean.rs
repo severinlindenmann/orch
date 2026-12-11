@@ -98,6 +98,11 @@ const ALWAYS: &[&[&str]] = &[
     &["untertitel", "swr"],
     &["untertitel", "br"],
     &["sendung", "untertitelt"],
+    // ORCH-3971: the same credit worded without "Untertitel" ("ARD Text im Auftrag von Funk")
+    &["im", "auftrag", "funk"],
+    &["im", "auftrag", "des", "zdf"],
+    &["ard", "text", "im", "auftrag"],
+    &["zdf", "text", "im", "auftrag"],
     &["subtitles", "by"],
     &["subtitled", "by"],
     &["amara", "org"],
@@ -290,6 +295,10 @@ mod tests {
             "Vertraue und glaube, es hilft, es heilt die göttliche Kraft!",
             "Untertitel im Auftrag des ZDF für funk, 2017",
             "Untertitel der Amara.org-Community",
+            // ORCH-3971: a real Teams call of 11 Dec, first line of the call
+            "ARD Text im Auftrag von Funk",
+            "ZDF Text im Auftrag von funk, 2017",
+            "Untertitelung im Auftrag des ZDF, 2021",
             "Subtitles by the Amara.org community",
             "[Musik]",
             "*Applaus*",
@@ -309,6 +318,9 @@ mod tests {
             "Ja, genau.",
             "Thank you, Anna, for the numbers.",
             "Wir glauben, dass das funktioniert.",
+            "Wir arbeiten im Auftrag des Kunden.",
+            "Funk ist ein Kanal von ARD und ZDF.",
+            "Schau mal im ARD Text nach.",
             "Can you check the subtitles, I wrote them by hand last week for the new video?",
             "♪ Happy birthday",
         ] {
