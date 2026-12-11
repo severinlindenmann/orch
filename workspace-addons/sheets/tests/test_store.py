@@ -223,10 +223,13 @@ def test_the_log_is_read_from_its_end_and_kept_small(ws, monkeypatch):
     assert read and max(read) <= store.LOG_BYTES // 2 + store.TAIL_BYTES
     # past LOG_BYTES the next write cuts the log back to its newest lines
     monkeypatch.setattr(store, "LOG_BYTES", 200_000)
-    store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "after the cut"})
+    store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "no lock, no cut"})
+    assert log.stat().st_size > 200_000  # a writer without the lock never cuts (it could lose another's line)
+    with store.writing(ws):
+        store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "after the cut"})
     assert log.stat().st_size <= 100_000
     lines = log.read_text(encoding="utf-8").splitlines()
-    assert json.loads(lines[-1])["text"] == "after the cut" and json.loads(lines[-2])["text"] == "newest"
+    assert json.loads(lines[-1])["text"] == "after the cut" and json.loads(lines[-3])["text"] == "newest"
     assert all(json.loads(x) for x in lines)  # no half line at the start
     assert not [p for p in state.iterdir() if p.name.startswith(".tmp-")]
 
@@ -236,3 +239,17 @@ def test_a_long_typed_text_is_kept_short_in_the_log(ws):
     [c] = store.changes(ws, SID)
     assert c["new"] == "x" * store.LOG_TEXT + "…"
     assert store.read_sheet(ws, SID)["rows"][19][0]["v"] == "x" * 5000
+
+
+def test_a_line_break_inside_a_typed_text_keeps_its_entry(ws):
+    store.set_cell(ws, SID, 0, "A20", "one\u2028two\u0085three", by="agent:claude")
+    [c] = store.changes(ws, SID)
+    assert c["new"] == "one\u2028two\u0085three"
+
+
+def test_the_tail_keeps_a_line_that_starts_right_at_the_cut(tmp_path):
+    log = tmp_path / "changes.jsonl"
+    log.write_bytes(b"aaaa\nbbbb\ncccc\n")
+    assert store._tail(log, 10) == ["bbbb", "cccc"]  # bbbb starts exactly 10 bytes from the end
+    assert store._tail(log, 9) == ["cccc"]  # a cut line is dropped
+    assert store._tail(log, 100) == ["aaaa", "bbbb", "cccc"]

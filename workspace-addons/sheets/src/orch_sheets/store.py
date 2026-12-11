@@ -34,13 +34,18 @@ BULK_LOG = 50  # a write that changes more cells is logged as one line for the r
 LOG_TEXT = 500  # a typed text is kept this short in the log (the sheet holds the whole text)
 TAIL_BYTES = 2 * 1024 * 1024  # a read takes at most this much from the end of the log
 LOG_BYTES = 4 * 1024 * 1024  # past this size the log is cut back to its newest lines
+_held = threading.local()  # this thread is inside writing(): only then is the log cut (no append is lost)
 
 
 @contextlib.contextmanager
 def writing(root: Path):
     """The one way in for every write: this process's lock, then the lock across processes."""
     with _lock, safety.write_lock(_state(Path(root))):
-        yield
+        _held.on = True
+        try:
+            yield
+        finally:
+            _held.on = False
 
 
 class Conflict(Exception):
@@ -189,16 +194,18 @@ def _changes_file(root: Path) -> Path:
 def _tail(path: Path, limit: int) -> list[str]:
     """The last lines of the log within its last `limit` bytes (a cut first line is dropped); [] when missing."""
     try:
-        fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW | getattr(os, "O_BINARY", 0))
     except OSError:
         return []
     with os.fdopen(fd, "rb") as f:
         size = os.fstat(f.fileno()).st_size
-        start = max(0, size - limit)
+        start = max(0, size - limit - 1)  # one byte more: a cut that falls on a line start keeps that line
         f.seek(start)
-        data = f.read(limit)
-    lines = data.decode("utf-8", "replace").splitlines()
-    return lines[1:] if start and lines else lines
+        data = f.read(size - start)
+    if start:
+        data = data[data.find(b"\n") + 1 :] if b"\n" in data else b""
+    # only \n ends a line: a typed text may hold other line breaks (U+2028) unescaped
+    return [x for x in data.decode("utf-8", "replace").split("\n") if x.strip()]
 
 
 def _all_changes(root: Path) -> list[dict]:
@@ -232,8 +239,8 @@ def record(root: Path, entry: dict) -> None:
 
 
 def record_many(root: Path, entries: list[dict]) -> None:
-    """Append the entries in one write (a long typed text kept short), then cut the log back when it grew past
-    LOG_BYTES. Callers hold writing() when the entries belong to a file write."""
+    """Append the entries in one write (a long typed text kept short). Past LOG_BYTES the log is cut back, only by a
+    caller inside writing() (every cell write is), so no append of another writer is lost to the cut."""
     if not entries:
         return
     now = int(time.time())
@@ -246,9 +253,11 @@ def record_many(root: Path, entries: list[dict]) -> None:
         lines.append(json.dumps(e, ensure_ascii=False) + "\n")
     path = _state(root) / "changes.jsonl"
     with runfiles.open_append(path) as f:
-        f.write("".join(lines))
-        size = f.tell()
-    if size > LOG_BYTES:
+        os.write(
+            f.fileno(), "".join(lines).encode("utf-8")
+        )  # one write: a writer without the lock cannot split it
+        size = os.fstat(f.fileno()).st_size
+    if size > LOG_BYTES and getattr(_held, "on", False):
         _cut(path)
 
 
