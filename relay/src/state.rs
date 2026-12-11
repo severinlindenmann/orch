@@ -115,8 +115,10 @@ pub struct App {
     /// Waiting for an upload slot / silence between two chunks, in ms (fields so tests can shorten them).
     pub upload_wait_ms: std::sync::atomic::AtomicU64,
     pub upload_idle_ms: std::sync::atomic::AtomicU64,
-    /// From this age on, an upload must average at least 16 KB/s (tests lower it).
+    /// From this age on, an upload must average at least 16 KB/s (phone) or 32 KB/s (workspace) (tests lower it).
     pub upload_grace_ms: std::sync::atomic::AtomicU64,
+    /// workspace id -> its uploads in flight (ORCH-4009: a few per workspace, so one cannot hold every slot)
+    pub ws_uploads: Mutex<HashMap<String, usize>>,
     /// phone id -> bytes reserved by its upload in flight (one at a time per phone)
     pub upload_inflight: Mutex<HashMap<String, i64>>,
     /// phone id -> (window start, calls in window) for `POST /v1/phone/invitations/redeem`
@@ -212,6 +214,7 @@ impl App {
             upload_idle_ms: 20_000.into(),
             upload_grace_ms: 30_000.into(),
             upload_inflight: Mutex::new(HashMap::new()),
+            ws_uploads: Mutex::new(HashMap::new()),
             push_budget: Mutex::new(HashMap::new()),
             webhook_rate: Mutex::new(HashMap::new()),
             webhook_bytes: Mutex::new(HashMap::new()),
@@ -227,6 +230,13 @@ impl App {
     pub fn upload_wait(&self) -> std::time::Duration {
         std::time::Duration::from_millis(
             self.upload_wait_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    pub fn upload_grace(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.upload_grace_ms
                 .load(std::sync::atomic::Ordering::Relaxed),
         )
     }
