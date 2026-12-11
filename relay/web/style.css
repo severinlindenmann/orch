@@ -210,7 +210,7 @@ input::placeholder,textarea::placeholder,.input::placeholder{color:var(--text-fa
 .person-pick>.row{align-items:center;gap:8px;min-height:44px}
 .list-switch{display:inline-flex;align-items:center;gap:8px}.review-body>.chip{justify-self:start;width:max-content}
 .move-bar{align-items:center;gap:8px;flex-wrap:wrap}.move-bar select{max-width:220px}.member-list{display:grid}
-a.stat-tile{color:var(--text);text-decoration:none}a.stat-tile:hover{border-color:var(--border-strong)}a.stat-tile .stat-value{color:var(--brand)}
+a.stat-tile,.stat-tile a.stat-value{color:var(--text);text-decoration:none}a.stat-tile:hover{border-color:var(--border-strong)}a.stat-tile .stat-value,.stat-tile a.stat-value{color:var(--brand)}
 .needs-row h3{font-size:14px;font-weight:500}.needs-row p{margin:2px 0 0}
 .overview-cols{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;align-items:start}
 @media(max-width:960px){.overview-cols{grid-template-columns:minmax(0,1fr)}}
