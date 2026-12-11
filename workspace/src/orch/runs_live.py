@@ -2564,10 +2564,6 @@ def cleanup(root: Path) -> list[str]:
             continue
         if tickets.is_manager(root, tid):
             continue  # ORCH-147: the Manager is always on; only the person stops it or starts it fresh
-        if _runs_check_wait(rec):
-            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
-        if _keeps_busy(root, rec):
-            continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         try:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):
@@ -2576,7 +2572,13 @@ def cleanup(root: Path) -> list[str]:
         # the full hour, so Continue on a Review ticket keeps its session (fb4). Attention keeps the hour.
         short = live.get("state") == "idle" and _finished(root, tid) and _crowded(root)
         lim = min(limit, FINISHED_IDLE_SECONDS) if short else limit
-        if (idle > lim or _done_for(root, tid, limit)) and _claim_close(root, rec, short and idle <= limit):
+        if not (idle > lim or _done_for(root, tid, limit)):
+            continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
+        if _runs_check_wait(rec):
+            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
+        if _keeps_busy(root, rec):
+            continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
+        if _claim_close(root, rec, short and idle <= limit):
             try:
                 _close(root, rec, interrupt=False)
             except Exception:  # the close failed: input may go in again; the next cleanup tries again
@@ -2804,7 +2806,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     for f in files:
         tid = f.stem
         items = _slot_items(root, tid, f, now)
-        if not items or runs.read(root, tid):
+        if not items or runs.held(root, tid):
             continue
         if _status(root, tid) in ("done", "dropped"):
             # ORCH-2295: a closed ticket never starts by itself (ORCH-247), so it holds no place in line
@@ -2854,7 +2856,7 @@ def start_waiting(root: Path) -> list[str]:
         if _full(root) or _held(root):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        if not items or runs.read(root, tid):
+        if not items or runs.held(root, tid):
             continue
         if auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
