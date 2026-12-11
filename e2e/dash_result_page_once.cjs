@@ -63,7 +63,7 @@ test('a web page result loads once while the ticket changes, and the summary lin
     await page.goto(BASE + '/#ticket/t_page01');
     await page.waitForSelector('iframe.preview-live', {timeout: 15_000});
     await page.waitForTimeout(1500);
-    const first = views.length; if (process.env.SHOW_VIEWS) console.log('frame loads at start', first);
+    const first = views.length;
     assert.ok(first >= 1, 'the page is shown in a frame');
     // the ticket changes: new history lines, steps and summary words, each read as a new state
     for (round = 1; round <= 6; round++) {
@@ -76,6 +76,15 @@ test('a web page result loads once while the ticket changes, and the summary lin
     const link = page.locator(`[data-key="summary"] a[data-key="file-link-${PAGE}"]`);
     assert.equal(await link.count(), 1, 'the file name in the summary is a link');
     assert.deepEqual(errors, []);
+    if (process.env.SHOTS_DIR) {  // pictures of the summary for the pull request (ORCH-3940), at three widths
+      fs.mkdirSync(process.env.SHOTS_DIR, {recursive: true});
+      for (const [w, hgt] of [[1280, 900], [1920, 1080], [390, 844]]) {
+        await page.setViewportSize({width: w, height: hgt});
+        await page.waitForTimeout(400);
+        await page.locator('[data-key="summary"]').scrollIntoViewIfNeeded();
+        await page.screenshot({path: path.join(process.env.SHOTS_DIR, `summary-${w}.png`)});
+      }
+    }
   } finally {
     await browser.close();
   }

@@ -447,3 +447,16 @@ def test_own_copy_file_accepted_other_refused(proj, run, tid, tmp_path, monkeypa
 
 def test_own_copy_resolves_none_without_copy(proj, tid):
     assert tickets._own_copy(proj, tid) is None
+
+
+def test_a_pipe_where_the_copy_would_go_is_never_opened(proj, run, tid):
+    # ORCH-3940 review: the same-bytes check must not open a pipe (it would wait for ever)
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no pipes here")
+    d = proj / ".orch" / "tickets" / tid / "evidence"
+    d.mkdir(parents=True, exist_ok=True)
+    os.mkfifo(d / "page.html")
+    (proj / "page.html").write_text("<p>x</p>")
+    code, _, _ = run("check", "done", tid, "c1", "--file", "page.html")
+    assert code == 0
+    assert read(proj, tid)["checklist"][0]["evidence"][0]["ref"].endswith("/evidence/page-2.html")

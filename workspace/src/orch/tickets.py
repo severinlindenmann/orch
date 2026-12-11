@@ -6313,9 +6313,12 @@ def proof_present(root: Path, ev: dict) -> bool:
 
 
 def _same_bytes(path: Path, data: bytes) -> bool:
-    """True when `path` is a plain file (no link followed) holding exactly `data`."""
+    """True when `path` is a plain file (no link followed) holding exactly `data`. A pipe or device is never
+    opened (opening a pipe would wait for ever)."""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return False
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError:
         return False
     with os.fdopen(fd, "rb") as f:

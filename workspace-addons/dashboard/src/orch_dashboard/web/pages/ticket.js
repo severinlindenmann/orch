@@ -2118,28 +2118,33 @@ function fileLinkTargets(t) {
   const seen = new Set(), out = [];
   for (const {kind, file} of resultFiles(t)) {
     const name = String(file?.name || '');
-    if (name.length < 3 || seen.has(name)) continue;
+    if (!/[^./]\.[A-Za-z0-9]{1,8}$/.test(name) || seen.has(name)) continue;  // a name with a type (x.html), never a plain word
     seen.add(name); out.push({kind, name});
   }
   return out.sort((a, b) => b.name.length - a.name.length);  // the longer name first: "a-2.html" before "a.html"
 }
-function linkFileNames(t, s, targets = fileLinkTargets(t)) {
-  if (!targets.length || typeof s !== 'string' || !s) return [s];
+// `whole` and `from`..`to`: the part of the whole text looked at; the edges are read in the whole text, so a name
+// right after a link just made is still seen as part of a longer word.
+function linkFileNames(t, whole, targets = fileLinkTargets(t), from = 0, to = whole.length) {
+  if (!targets.length || from >= to) return from < to ? [whole.slice(from, to)] : [];
   const edge = c => !c || !/[\w.\-/]/.test(c);  // the name is not part of a longer word or path
   for (const f of targets) {
-    let at = s.indexOf(f.name);
-    const fits = i => edge(s[i - 1]) && (edge(s[i + f.name.length]) || (s[i + f.name.length] === '.' && edge(s[i + f.name.length + 1])));
-    while (at >= 0 && !fits(at)) at = s.indexOf(f.name, at + 1);
-    if (at < 0) continue;
+    const end = i => i + f.name.length;
+    const fits = i => end(i) <= to && edge(whole[i - 1]) && (edge(whole[end(i)]) || (whole[end(i)] === '.' && edge(whole[end(i) + 1])));
+    let at = whole.indexOf(f.name, from);
+    while (at >= 0 && end(at) <= to && !fits(at)) at = whole.indexOf(f.name, at + 1);
+    if (at < 0 || end(at) > to) continue;
     const a = h('a', {href:fileUrl(t.id, f.kind, f.name), 'data-key':'file-link-' + f.name}, f.name);
     a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); previewFile(t.id, f.kind, f.name); });
-    return [...linkFileNames(t, s.slice(0, at), targets), a, ...linkFileNames(t, s.slice(at + f.name.length), targets)].filter(x => x !== '');
+    return [...linkFileNames(t, whole, targets, from, at), a, ...linkFileNames(t, whole, targets, end(at), to)];
   }
-  return [s];
+  return [whole.slice(from, to)];
 }
 function linkRefs(t, value) {
-  const out = linkGhRefs(t, value);
-  return (Array.isArray(out) ? out : [out]).flatMap(x => typeof x === 'string' ? linkFileNames(t, x) : [x]);
+  const out = linkGhRefs(t, value), targets = fileLinkTargets(t);
+  if (!targets.length) return out;  // nothing to link: what it gave before (a string stays a string)
+  const linked = (Array.isArray(out) ? out : [out]).flatMap(x => typeof x === 'string' && x ? linkFileNames(t, x, targets) : [x]);
+  return linked.length === 1 && typeof linked[0] === 'string' ? linked[0] : linked;
 }
 function linkGhRefs(t, value) {
   const s = clean(value);

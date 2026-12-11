@@ -16,7 +16,7 @@ function ctx(files, snapshot = false) {
   vm.runInContext(src.slice(start, end), c);
   return {c, opened};
 }
-const links = out => out.filter(n => typeof n !== 'string');
+const links = out => typeof out === 'string' ? [] : out.filter(n => typeof n !== 'string');
 const page = {kind:'artifacts', file:{name:'overview-dis-3478-2026-12-11.html'}};
 
 test('the summary names the result page: it becomes a link that opens it', () => {
@@ -50,4 +50,13 @@ test('#123 links still work beside a file name', () => {
   const t = {id:'t_1', refs:[{url:'https://github.com/o/r/pull/141'}]};
   const out = c.linkRefs(t, 'PR #141 and overview-dis-3478-2026-12-11.html');
   assert.deepEqual(Array.from(links(out), a => a.attrs.href), ['https://github.com/o/r/pull/141', '/api/file?t=t_1&k=artifacts&n=overview-dis-3478-2026-12-11.html']);
+});
+
+test('review points: names glued together and names without a type stay plain; nothing matched gives the text back', () => {
+  const {c} = ctx([page, {kind:'artifacts', file:{name:'todo'}}, {kind:'artifacts', file:{name:'a.txt'}}]);
+  assert.equal(links(c.linkRefs({id:'t_1'}, 'a.txta.txt and -a.txt-a.txt')).length, 0);
+  assert.equal(c.linkRefs({id:'t_1'}, 'the todo list is long'), 'the todo list is long');
+  assert.equal(ctx([]).c.linkRefs({id:'t_1'}, 'plain words'), 'plain words');
+  const two = c.linkRefs({id:'t_1'}, 'a.txt, a.txt');
+  assert.equal(links(two).length, 2);
 });
