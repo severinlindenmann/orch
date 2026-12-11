@@ -1,0 +1,147 @@
+"""ORCH-3774: while the helper tool is signed out, Save ticket and an answer start no run that can only fail.
+
+The ticket says once, plainly, that it waits for the sign-in, with one state word (Backlog for a saved ticket,
+Waiting for an answered one), and goes on by itself once the sign-in works.
+"""
+
+import pytest
+
+from orch import adapters, health, renew, runs, runs_live, tickets
+
+
+def _logins(proj, state, helper="claude"):
+    row = {"name": helper, "label": "Claude", "kind": "login", "state": state, "helper": helper}
+    health.save(proj, [row])
+
+
+@pytest.fixture
+def chosen(monkeypatch):
+    monkeypatch.setattr(adapters, "chosen", lambda root: "claude")
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    calls: list[tuple] = []
+
+    def fake_start(root, tid, by, **kw):
+        if kw.get("prepare") and not kw.get("_prepare"):
+            return runs.start_prepare(root, tid, by, agent=kw.get("agent"))
+        calls.append((tid, by, bool(kw.get("_prepare"))))
+        return {"ticket": tid, "run": "r_1", "agent": "claude", "log": "x", "mode": "oneshot"}
+
+    monkeypatch.setattr(runs, "start", fake_start)
+    monkeypatch.setattr(runs_live, "_full", lambda root: 0)
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": None)
+    return calls
+
+
+def _texts(proj, tid):
+    return [h["text"] for h in tickets.load(proj, tid)["history"]]
+
+
+# ------------------------------------------------------------------------------------- signed out or not
+
+
+@pytest.mark.parametrize(
+    "state, out", [("renew", True), ("works", False), ("soon", False), ("unreachable", False)]
+)
+def test_signed_out_reads_only_a_failed_login_of_the_chosen_helper(proj, chosen, state, out):
+    _logins(proj, state)
+    got = health.signed_out(proj)
+    assert bool(got) is out
+    if out:
+        assert got["line"] == "Waits for the sign-in: Claude is not signed in yet"
+
+
+def test_another_helpers_failed_login_or_no_check_does_not_count(proj, chosen):
+    assert health.signed_out(proj) is None  # never checked: starts as before
+    _logins(proj, "renew", helper="codex")
+    assert health.signed_out(proj) is None
+
+
+# ------------------------------------------------------------------------------------------------- Save
+
+
+def test_save_while_signed_out_starts_no_prepare_and_says_it_waits_once(proj, chosen, starts, new_ticket):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    r = runs.start(proj, tid, "human:t", prepare=True)
+    assert r["skipped"].startswith("Waits for the sign-in") and starts == []
+    t = tickets.load(proj, tid)
+    assert t["status"] == "open" and t["prepare"]["state"] == "waiting" and t["prepare"]["signin"] is True
+    runs.start(proj, tid, "human:t", prepare=True)  # a second Save says nothing new
+    assert sum("Waits for the sign-in" in x for x in _texts(proj, tid)) == 1
+    assert not any(x.startswith(tickets.NOT_PREPARED) for x in _texts(proj, tid))
+
+
+def test_save_while_signed_in_prepares_as_before(proj, chosen, starts, new_ticket):
+    _logins(proj, "works")
+    tid = new_ticket("Draft the January newsletter")
+    assert "skipped" not in runs.start(proj, tid, "human:t", prepare=True)
+    assert starts == [(tid, "human:t", True)]
+
+
+# ----------------------------------------------------------------------------------------------- answers
+
+
+def test_an_answer_while_signed_out_starts_nothing_and_the_ticket_waits(proj, chosen, starts, new_ticket):
+    _logins(proj, "renew")
+    tid = new_ticket("Draft the January newsletter")
+    tickets.set_status(proj, tid, "ready", "human:t")
+    assert runs_live._start_for_answer(proj, tid, "human:t") is None
+    assert starts == []  # no "You started the helper" for a run that can only fail
+    t = tickets.load(proj, tid)
+    assert t["status"] == "waiting"  # one word: Waiting on the page, in the list and in the CLI
+    assert t["waiting_on"]["signin"] is True and "start" not in t["waiting_on"]  # nothing failed to start
+    assert t["waiting_on"]["ref"] == "Waits for the sign-in: Claude is not signed in yet"
+    runs_live._start_for_answer(proj, tid, "human:t")  # a second answer: still said once
+    assert sum("Waits for the sign-in" in x for x in _texts(proj, tid)) == 1
+
+
+def test_an_answer_while_signed_in_starts_the_helper(proj, chosen, starts, new_ticket):
+    _logins(proj, "works")
+    tid = new_ticket("Draft the January newsletter")
+    runs_live._start_for_answer(proj, tid, "human:t")
+    assert starts == [(tid, "human:t", False)]
+
+
+def test_a_dated_wait_keeps_its_own_reason(proj, new_ticket):
+    tid = new_ticket("Wait for Monday")
+    tickets.apply_op(
+        proj, tid,
+        lambda t: t.update(status="waiting", waiting_on={"kind": "time", "until": "2030-01-01T00:00:00Z"}),
+        by=tickets.SYSTEM,
+    )  # fmt: skip
+    assert tickets.wait_for_signin(proj, tid, "Waits for the sign-in: X", "orch") is False
+    assert tickets.load(proj, tid)["waiting_on"]["kind"] == "time"
+
+
+# ------------------------------------------------------------------------------------- after the sign-in
+
+
+def test_sign_in_lets_both_kinds_of_waiting_ticket_go_on(proj, chosen, starts, new_ticket):
+    _logins(proj, "renew")
+    saved, answered = new_ticket("Saved"), new_ticket("Answered")
+    runs.start(proj, saved, "human:t", prepare=True)
+    tickets.set_status(proj, answered, "ready", "human:t")
+    runs_live._start_for_answer(proj, answered, "human:t")
+    assert starts == []
+    _logins(proj, "works")
+    went = renew.go_on(proj, "claude")
+    assert (saved, runs_live.AUTOMATION_BY, True) in starts  # prepared now
+    assert (answered, runs_live.AUTOMATION_BY, False) in starts and len(went) == 1
+
+
+def test_a_check_that_finds_the_sign_in_working_goes_on_by_itself(proj, chosen, monkeypatch):
+    _logins(proj, "renew")
+    rows = [{"name": "claude", "label": "Claude", "kind": "login", "state": "works", "helper": "claude"}]
+    monkeypatch.setattr(health, "overview", lambda root, now=None, **kw: rows)
+    went = []
+    monkeypatch.setattr(renew, "go_on", lambda root, helper: went.append(helper) or [])
+    health.check(proj)
+    assert went == ["claude"]
+    health.check(proj)  # still signed in: nothing more
+    assert went == ["claude"]
+    _logins(proj, "renew")
+    health.check(proj, go_on=False)  # renew.after says itself which tickets went on
+    assert went == ["claude"]

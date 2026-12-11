@@ -2233,8 +2233,8 @@ def mark_working(root: Path, tid: str, by: str, agent_label: str) -> None:
         ticket["started"] = True
         w = ticket.get("waiting_on") or {}
         if ticket["status"] not in ("open", "ready", "review") and not (
-            ticket["status"] == "waiting" and w.get("start") is True
-        ):  # a start that was waiting for a sign-in (wait_for_start) is Working again
+            ticket["status"] == "waiting" and (w.get("start") is True or w.get("signin") is True)
+        ):  # a start that was waiting for a sign-in (wait_for_start, wait_for_signin) is Working again
             return NO_WRITE if was_started else None
         ticket["status"] = "active"
         ticket["waiting_on"] = None
@@ -2298,11 +2298,37 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
             raise
 
 
+def wait_for_signin(root: Path, tid: str, line: str, by: str) -> bool:
+    """ORCH-3774: a start that did not happen because the helper tool is signed out (an answer that would
+    start it): the ticket is Waiting with one plain line, the same word on its page, the list and the CLI,
+    and goes on by itself once the sign-in works (renew.go_on). Done, Review and Working tickets are left
+    alone. Returns True when it was moved."""
+
+    def op(ticket):
+        if hidden_kind(ticket) or ticket["status"] not in ("open", "ready", "waiting"):
+            return NO_WRITE
+        w = ticket.get("waiting_on") or {}
+        if ticket["status"] == "waiting" and not (w.get("start") is True or w.get("kind") == "question"):
+            return NO_WRITE  # a dated or outside wait keeps its own reason; one for the sign-in is said once
+        ticket["status"] = "waiting"  # never "start": nothing failed to start, nothing was started
+        ticket["waiting_on"] = {"kind": "external", "ref": line[:200], "signin": True}
+        add_history(ticket, by, f"No helper started: {line}")
+        return True
+
+    try:
+        return apply_op(root, tid, op, by=SYSTEM)[1] is True
+    except (Refused, FileNotFoundError):
+        if ticket_path(root, tid).exists():
+            raise
+        return False
+
+
 def resume_after_start_wait(root: Path, tid: str, by: str) -> None:
     """The agent is up now: a ticket that wait_for_start put in Waiting is Working again."""
 
     def op(ticket):
-        if ticket["status"] != "waiting" or (ticket.get("waiting_on") or {}).get("start") is not True:
+        w = ticket.get("waiting_on") or {}
+        if ticket["status"] != "waiting" or (w.get("start") is not True and w.get("signin") is not True):
             return NO_WRITE
         ticket["status"] = "active"
         ticket["waiting_on"] = None
@@ -3008,10 +3034,13 @@ def set_prepare(
     why: str | None = None,
     run: str | None = None,
     line: str | None = None,
+    signin: bool = False,
 ) -> bool:
-    """Write where the prepare run stands. Prepared and Not prepared yet get one history line. Only a ticket
-    still in Backlog changes: one a person or a helper moved on meanwhile keeps its newer state, and an older
-    run's result never overwrites a newer run's. Returns True when written."""
+    """Write where the prepare run stands. signin (state waiting): it waits for the helper's sign-in, not
+    for a free helper (ORCH-3774); renew.go_on prepares it once the sign-in works. Prepared and Not
+    prepared yet get one history line. Only a ticket still in Backlog changes: one a person or a helper
+    moved on meanwhile keeps its newer state, and an older run's result never overwrites a newer run's.
+    Returns True when written."""
     if state not in PREPARE_STATES:
         raise ValueError(state)
 
@@ -3026,6 +3055,10 @@ def set_prepare(
             rec["run"] = run
         if why:
             rec["why"] = " ".join(str(why).split())[:200]
+        if signin and state == "waiting":
+            if cur.get("state") == "waiting" and cur.get("signin") is True:
+                return NO_WRITE  # said once
+            rec["signin"] = True
         if state == "prepared":  # what Prepare left, so Start can tell what changed since (ORCH-739)
             rec["seen"] = _prepare_seen(root, ticket)
         ticket["prepare"] = rec
@@ -3198,6 +3231,8 @@ def prepare_state(root: Path, ticket: dict) -> dict | None:
     state, why = p["state"], p.get("why")
     if state in ("waiting", "preparing", "not_prepared") and ticket.get("status") != "open":
         return None  # a person started the work meanwhile: Prepare is over, nothing to show
+    if state == "waiting" and p.get("signin") is True and why:  # ORCH-3774: no run and no line, on purpose
+        return {"state": state, "words": str(why), "signin": True}
     if state in ("waiting", "preparing"):
         from orch import runs, runs_live
 

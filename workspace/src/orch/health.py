@@ -871,14 +871,52 @@ def last(root: Path) -> dict | None:
 
 
 def check(
-    root: Path, now: datetime | None = None, *, due_only: bool = False, only: str | None = None
+    root: Path,
+    now: datetime | None = None,
+    *,
+    due_only: bool = False,
+    only: str | None = None,
+    go_on: bool = True,
 ) -> dict:
     """Run every check now (due_only: only those whose interval ran out; only: just this one) and keep the
-    result, with the notice for a workspace that still runs the built-in checks the old way."""
+    result, with the notice for a workspace that still runs the built-in checks the old way. go_on: when the
+    helper was signed out and is signed in now, the work that waited for it goes on (renew.go_on)."""
     from orch import checkfiles
 
     now = now or datetime.now(UTC)
-    return save(root, overview(root, now, due_only=due_only, only=only), now, checkfiles.notice(root))
+    before = signed_out(root)
+    doc = save(root, overview(root, now, due_only=due_only, only=only), now, checkfiles.notice(root))
+    # ORCH-3774: signed in again (also in a terminal): the work that waited for it goes on
+    if go_on and before and not signed_out(root):
+        with contextlib.suppress(Exception):
+            from orch import renew
+
+            renew.go_on(root, before["helper"])
+    return doc
+
+
+SIGNIN_WAIT = "Waits for the sign-in: {label} is not signed in yet"  # ORCH-3774: the one waiting line
+
+
+def signed_out(root: Path, agent: str | None = None) -> dict | None:
+    """ORCH-3774: the helper tool a start would use (agent, else the workspace's chosen one) is signed out by
+    the last saved check: {helper, label, line}, else None. Read only, no new check and no AI call. Only a
+    login that failed counts ("renew"); a check that could not tell (unreachable) or none yet starts as
+    before."""
+    try:
+        helper = adapters.load(agent or adapters.chosen(root), root)["adapter"]
+    except Exception:  # noqa: BLE001  no helper chosen or known: nothing is signed out
+        return None
+    for r in (last(root) or {}).get("items") or []:
+        if (
+            isinstance(r, dict)
+            and r.get("helper") == helper
+            and (r.get("kind") or "login") == "login"
+            and r.get("state") == "renew"
+        ):
+            label = str(r.get("label") or r.get("name") or helper).strip()
+            return {"helper": helper, "label": label, "line": SIGNIN_WAIT.format(label=label)}
+    return None
 
 
 # ------------------------------------------------------------------------------------------------ by itself
