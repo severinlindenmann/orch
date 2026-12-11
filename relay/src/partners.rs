@@ -686,8 +686,10 @@ async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
 
 /// POST a statement to the other relay. `Ok((status, answer))` when it answered at all.
 async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value), String> {
-    let u = reachable(&format!("{origin}{path}"))?;
-    let client = client_for(&u).await?;
+    // ORCH-3988: a refusal before anything went out is marked, so a caller knows it changed nothing there
+    let not_sent = |e: String| format!("{NOT_SENT} ({e})");
+    let u = reachable(&format!("{origin}{path}")).map_err(not_sent)?;
+    let client = client_for(&u).await.map_err(not_sent)?;
     let r = client
         .post(u)
         .header("user-agent", "orch-relay")
@@ -711,6 +713,13 @@ async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value),
 
 /// `post_to`'s error when the call never reached their relay (so it surely changed nothing there).
 const NO_CONNECT: &str = "could not connect";
+/// `post_to`'s error start when the call was never sent (address refused, name not found, client not built).
+const NOT_SENT: &str = "not sent";
+
+/// Did `post_to` fail before anything reached their relay (ORCH-3988)?
+fn never_sent(e: &str) -> bool {
+    e == NO_CONNECT || e.starts_with(NOT_SENT)
+}
 
 /// A Remove note is sent again (`retry_notes`) for this long after the Remove.
 pub const NOTE_RETRY_TTL: i64 = 7 * 86400;
@@ -783,10 +792,15 @@ async fn deliver(
         ),
         Err(e) => (false, e.clone()),
     };
-    // A Remove note stays due until their relay answered it for good (not busy, not down).
+    // A Remove note stays due until their relay answered it for good (taken, or they hold no such partner).
+    // Not sent, busy, down and a clock refusal are sent again (ORCH-3988: a 401 "clock" is not final).
     if typ == "removed" {
-        let again =
-            matches!(&res, Err(_) | Ok((429, _))) || matches!(&res, Ok((s, _)) if *s >= 500);
+        let again = match &res {
+            Err(_) => true,
+            Ok((s, v)) => {
+                matches!(*s, 408 | 429) || *s >= 500 || (*s == 401 && peer_code(v) == "clock")
+            }
+        };
         let _ = c.execute(
             "UPDATE partners SET pending_note=?2 WHERE id=?1",
             params![id, again.then_some("removed")],
@@ -1717,7 +1731,7 @@ async fn admin_accept_invite(
             let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
             Ok((StatusCode::CREATED, Json(row_json(&r, &our_code(&app, &c)))))
         }
-        Err(e) if e != NO_CONNECT => {
+        Err(e) if !never_sent(&e) => {
             // ORCH-3728: the hello may have reached them (no answer in time, a broken connection): their relay may
             // have taken the invite and keep us waiting. Our row stays waiting, so both sides still agree.
             let msg = format!("Their relay did not answer ({e}), so it is not known whether it took the invite. The partner stays waiting here: if their admin sees you, confirm the codes; if not, remove it and ask for a new invite.");
@@ -1946,8 +1960,10 @@ async fn admin_action(
                 if !live {
                     return Err(conflict("This partner is already removed."));
                 }
+                // ORCH-3988: the note is due from this moment, so a restart during the send or missing keys
+                // still leave it for `retry_notes`
                 c.execute(
-                    "UPDATE partners SET state='removed', ended_at=?2, end_why='removed_by_you' WHERE id=?1",
+                    "UPDATE partners SET state='removed', ended_at=?2, end_why='removed_by_you', pending_note='removed' WHERE id=?1",
                     params![id, t],
                 )?;
                 log(&c, Some(&id), "admin", "remove", "ok", "");
@@ -1961,8 +1977,10 @@ async fn admin_action(
                     params![key_hash(&r.sign_key), r.relay_id, msgsig::fingerprint(&r.sign_key), name, t],
                 )?;
                 // Every partner row with this key ends, not only this one.
+                // ORCH-3988: like Remove, the note to them is due before it is sent
                 c.execute(
-                    "UPDATE partners SET state='removed', ended_at=?2, end_why='blocked'
+                    "UPDATE partners SET state='removed', ended_at=?2, end_why='blocked',
+                        pending_note=CASE WHEN id=?1 AND state!='removed' THEN 'removed' ELSE pending_note END
                      WHERE (id=?1 OR sign_key=?3) AND (state!='removed' OR id=?1)",
                     params![id, t, r.sign_key.to_vec()],
                 )?;
@@ -2001,4 +2019,22 @@ async fn admin_action(
     let mut v = row_json(&r, &our_code(&app, &c));
     v["told"] = told.into();
     Ok(Json(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ORCH-3988: a call refused before it went out (address not allowed, name not found) is told apart from one
+    /// that may have reached them, so a hello that was never sent does not keep the partner waiting for 24 h.
+    #[tokio::test]
+    async fn a_call_refused_before_sending_is_marked_never_sent() {
+        let e = post_to("http://localhost:1", "/fed/v1/hello", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(never_sent(&e), "{e}");
+        assert!(never_sent(NO_CONNECT));
+        assert!(!never_sent("no answer within 10 s"));
+        assert!(!never_sent("the connection broke off"));
+    }
 }

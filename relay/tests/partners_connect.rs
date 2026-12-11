@@ -1011,6 +1011,35 @@ async fn a_remove_their_relay_missed_is_sent_again_when_it_is_back() {
     assert_eq!(due, 0);
 }
 
+/// ORCH-3988: the Remove note is due from the moment of the Remove, so a restart during the send or our own keys
+/// missing at that time still leave it for `retry_notes`; a Block of a live partner too.
+#[tokio::test]
+async fn a_remove_or_block_without_our_keys_stays_due_for_the_retry() {
+    let due = |r: &Relay| -> i64 {
+        r.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM partners WHERE pending_note='removed'",
+                [],
+                |x| x.get(0),
+            )
+            .unwrap()
+    };
+    let (a, b) = (relay().await, relay().await);
+    let (ia, _) = connect(&a, &b).await;
+    a.sql("DELETE FROM relay_keys");
+    let v = a.act(&ia, "remove").await;
+    assert_eq!(v["told"], false, "{v}");
+    assert_eq!(due(&a), 1, "the Remove note waits for the retry");
+    let (c, d) = (relay().await, relay().await);
+    let (ic, _) = connect(&c, &d).await;
+    c.sql("DELETE FROM relay_keys");
+    c.act(&ic, "block").await;
+    assert_eq!(due(&c), 1, "the Block note waits for the retry");
+}
+
 /// ORCH-3728: when their relay fails while it answers our hello, it may have taken the invite; our row stays
 /// waiting instead of being deleted, so the two relays never disagree for good. A clear refusal still deletes it.
 #[tokio::test]
