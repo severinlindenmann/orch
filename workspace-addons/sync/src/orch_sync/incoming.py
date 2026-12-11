@@ -71,15 +71,17 @@ SMALL = (
 )
 
 
-def many_removed(gone, old):
+def many_removed(gone, old, *, incoming=False):
     """True when removing `gone` (artifact paths) from `old` (every path before) needs a person: more than 5
-    files, or more than a fifth of 10 or more files, in all or in one ticket. Shared by both directions."""
+    files, or more than a fifth of 10 or more files, in all or in one ticket. Shared by both directions; a
+    removal from the other computer (`incoming`) that empties a ticket of 2 or more files asks too."""
     arts = [p for p in old if paths.ARTIFACT.fullmatch(p)]
     if len(gone) > 5 or (len(arts) >= SMALL and len(gone) > len(arts) * 0.2):
         return True
     for tid in {p.split("/")[1] for p in gone}:
         n = sum(p.split("/")[1] == tid for p in arts)
-        if n >= SMALL and sum(p.split("/")[1] == tid for p in gone) > n * 0.2:
+        removed = sum(p.split("/")[1] == tid for p in gone)
+        if (n >= SMALL and removed > n * 0.2) or (incoming and n >= 2 and removed >= n):
             return True
     return False
 
@@ -178,7 +180,7 @@ def check(
         # Delete them is bound to this machine's synced copy (HEAD), which may differ from the common ancestor
         before = {e[3]: e[2] for e in old} | ({e[3]: e[2] for e in tree(root, local)} if local else {})
         deleted = [p for p in deleted if f"{p}:{before.get(p)}" not in deletable]
-        if many_removed(deleted, [e[3] for e in old]):
+        if many_removed(deleted, [e[3] for e in old], incoming=True):
             problems.append(Problem("", "needs-confirm", f"Many files were removed ({len(deleted)}). Apply?"))
         old_oids = {e[3]: e[2] for e in old}
         for _, _, oid, path in entries:

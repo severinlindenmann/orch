@@ -218,7 +218,7 @@ def deletions(old, new, root=None, *, allowed=frozenset()):
         ]
     if allowed:  # ORCH-3836: a person's Delete them covers exactly the copy it names
         gone = [p for p in gone if f"{p}:{old[p][1]}" not in allowed]
-    if incoming.many_removed(gone, old):
+    if incoming.many_removed(gone, old, incoming=root is not None):
         raise pause.Pause(f"Many files were removed ({len(gone)}). Apply?", gone)
 
 
