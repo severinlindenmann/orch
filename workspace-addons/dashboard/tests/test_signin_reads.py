@@ -157,7 +157,12 @@ def test_a_browser_that_is_not_signed_in_gets_the_sign_in_page_alone(live, path,
         assert mark not in page, mark
     # it brings what every sign-in needs (a sign-in link, the relay, password and setup doors) and nothing more
     # ORCH-3569: each file is linked with its content version (`?v=`)
-    scripts = [s.split("?v=")[0] for s in re.findall(r'<script src="([^"]+)"', page)]
+    # ORCH-3569 step 4: scripts in a row come as one bundle; opened up they are the same files
+    from orch_dashboard import server as srv_mod
+
+    scripts = []
+    for s in (s.split("?v=")[0] for s in re.findall(r'<script src="([^"]+)"', page)):
+        scripts.extend(srv_mod.bundle_parts(s) if srv_mod.BUNDLE_NAME.fullmatch(s) else [s])
     assert scripts[0] == "session.js" and "login.js" in scripts and "kit/widgets.js" in scripts
     assert not [s for s in scripts if not (s.startswith("kit/") or s in ("session.js", "login.js"))]
 

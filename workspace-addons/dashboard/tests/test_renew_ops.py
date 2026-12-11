@@ -119,9 +119,14 @@ def test_every_script_the_page_loads_is_served(server):
     import re
     import urllib.request
 
+    from orch_dashboard import server as srv_mod
+
     index = urllib.request.urlopen(server + "/").read().decode()
-    srcs = [s for s in re.findall(r'<script src="([^"]+)"', index) if not s.startswith(("http", "kit/"))]
-    assert "pages/renew.js" in [s.split("?v=")[0] for s in srcs]  # ORCH-3569: linked with its version
+    srcs = []  # ORCH-3569: linked with its version, or inside a bundle (each file must still be served alone)
+    for s in re.findall(r'<script src="([^"]+)"', index):
+        srcs.extend([s, *srv_mod.bundle_parts(s)] if srv_mod.BUNDLE_NAME.fullmatch(s) else [s])
+    srcs = [s for s in srcs if not s.startswith(("http", "kit/"))]
+    assert "pages/renew.js" in [s.split("?v=")[0] for s in srcs]
     for src in srcs:
         with urllib.request.urlopen(f"{server}/{src}") as r:
             assert r.status == 200, src
