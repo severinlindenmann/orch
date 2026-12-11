@@ -101,10 +101,16 @@ const BUSY = () => {
     {name:'claude', label:'Claude', kind:'login', state:'renew', helper:'claude', chosen:false, stops:[], sign_in:'claude login'}]};
   return {tickets, rows, state:{counts, logins, start_line:{why:'the usage limit is reached', waiting:['o1']}}};
 };
-test('O-01 D: Home lists blocked work first, one line and one action each; questions and results are one line that opens Review', () => {
+// Home A (ORCH-3902, owner picked A on ORCH-3699): the review cards of the questions and results, as `orch review list` gives them
+const cards = (...list) => ({cards:list});
+const qcard = (t, oneTap) => ({id:'core:q:' + t + ':q1', ticket:t, key:'q1', digest:'d', one_tap:oneTap, options:['Blue', 'Green']});
+const rcard = (t, more = {}) => ({id:'core:review:' + t, ticket:t, key:'review', kind:'check', digest:'cd-' + t, card:{kind:'check', title:'Result ' + t, ok_label:'Close it', ...more}});
+test('Home A: blocked work first, one line and one action each; Needs you lists the core items, three at most, then All N in Review', () => {
   const {tickets, rows, state} = BUSY();
+  state.review = cards(qcard('t1', true), qcard('t2', false), rcard('r1'), rcard('r2'), rcard('r3'));
+  tickets[0].questions[0].options = ['Blue', 'Green']; tickets[1].questions[0].options = ['Blue', 'Green'];
   const c = homeCtx(tickets, rows, state, {reviewPausedLine:() => h('div', {'data-key':'review-paused', className:'banner attn'}, 'Automation is paused. Nothing starts by itself.')});
-  const page = c.home(), all = text(page), blocked = key(page, 'blocked');
+  const page = c.home(), blocked = key(page, 'blocked');
   assert.match(text(blocked), /^Blocked now6/);
   const kinds = nodes(blocked).filter(n => n.attrs?.['data-blocked']).map(n => n.attrs['data-blocked']);
   assert.deepEqual(kinds, ['login', 'addon', 'start', 'stopped', 'stopped', 'stopped'], 'a tool that stopped, a service work needs, a helper that cannot start, then the work that stopped');
@@ -114,44 +120,62 @@ test('O-01 D: Home lists blocked work first, one line and one action each; quest
   assert.match(text(key(page, 'need-core:permission:t3')), /waits for your OK on its screen\.PIL-3 ?Book the room/);
   assert.match(text(key(page, 'start-failed-t7')), /could not start: .*PIL-7 ?Translate the flyer/);
   assert.match(text(key(page, 'need-services:failing-web')), /Shop preview keeps stopping\. It is needed for: PIL-3\./, 'W-054 A: a failing service that work depends on is said on Home, with Restart');
-  // review stuff is never a row or a card on Home: not a question, not its answers, not a result, not the Reviewer's doubt
-  assert.doesNotMatch(all, /Which colour|Blue|Green|Result r1|Too big for a small fix|Landing page/);
-  assert.ok(!nodes(page).some(n => /answer-option|question-title/.test(n.attrs?.className || '')));
-  const line = key(page, 'review-line');
-  assert.equal(text(line), '2 questions, 3 results and 1 more wait in ReviewOpen Review');
+  // Needs you: the core's items that are not a blocked row, in its order, three rows, the rest behind one link
+  const needs = key(page, 'needs-card');
+  assert.equal(text(key(needs, 'needs-count')), '6');
+  assert.deepEqual(keys(needs, /^need-core:/).map(n => n.attrs['data-key']), ['need-core:q:t1:q1', 'need-core:q:t2:q1', 'need-core:review:r1']);
+  // a plain question (the core's one_tap, two choices) answers in its row: the master compact card mounts on this host
+  const host = key(needs, 'need-answer-core:q:t1:q1');
+  assert.deepEqual([host.attrs['data-question'], host.attrs['data-ticket'], host.attrs['data-compact'], host.attrs['data-fill']], ['q1', 't1', '1', '1'], 'nothing filled in Blocked now: the first row fills its suggested answer');
+  assert.match(text(key(needs, 'need-core:q:t1:q1')), /Which colour for 1\?PIL-1 ?Newsletter/);
+  // one that is not one tap opens first, on its Review card
+  assert.equal(key(needs, 'need-open-core:q:t2:q1').attrs.href, '#review?card=' + encodeURIComponent('core:q:t2:q1'));
+  assert.equal(text(key(needs, 'need-open-core:q:t2:q1')), 'Open to decide');
+  // a result closes in its row through the Review path, Comment opens its card
+  assert.equal(key(needs, 'need-close-core:review:r1').attrs['data-result'], 'core:review:r1');
+  assert.equal(key(needs, 'need-comment-core:review:r1').attrs.href, '#review?card=' + encodeURIComponent('core:review:r1'));
+  assert.equal(text(key(page, 'review-all')), 'All 6 in Review →');
   assert.equal(key(page, 'review-all').attrs.href, '#review');
-  assert.match(key(page, 'review-all').attrs.className, /primary/, 'the one filled button of the page');
-  // a blocked row with a filled button of its own (orch can renew that sign-in) is the main thing: Open Review steps back
+  // a filled Renew in Blocked now is the one filled button: no Needs you row fills its suggested answer
   const renew = homeCtx(tickets, rows, state, {renewButton:() => h('button', {className:'btn primary sm'}, 'Renew')}).home();
-  assert.match(key(renew, 'review-all').attrs.className, /outline/);
-  assert.equal(nodes(renew).filter(n => /\bprimary\b/.test(n.attrs?.className || '')).length, 1, 'exactly one filled button');
-  // THE number (the Review badge) is the rows of Blocked now that it counts plus the Review line
+  assert.equal(key(renew, 'need-answer-core:q:t1:q1').attrs['data-fill'], null);
+  // THE number (the Review badge) is the rows of Blocked now that it counts plus the Needs you rows and their rest
   const sum = nodes(page).reduce((n, x) => n + (Number(x.attrs?.['data-counts']) || 0), 0);
   assert.equal(c.needsToday().count, 10); assert.equal(sum, 10);
+  assert.match(text(key(page, 'heading')) || text(page), /10 things need you/, 'the heading says the day and the number');
   // an intentional pause and a full start line are calm notices above, never rows of Blocked now; the merge queue is a quiet line
   assert.ok(key(page, 'review-paused') && key(page, 'start-line'));
   assert.ok(!nodes(blocked).some(n => ['review-paused', 'start-line', 'needs-queue'].includes(n.attrs?.['data-key'])));
   assert.match(text(key(page, 'needs-queue')), /2 in the merge queue, nothing to do/);
-  // the order of the page
-  const order = ['blocked', 'review-line', 'tiles', 'finished-today', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
+  const order = ['blocked', 'needs-card', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
-  // ORCH-3401: the number row says the same Blocked count as the card above it (was "Blocked now 6" over "0 blocked")
-  assert.equal(text(key(page, 'tiles')), '2 in progress0 helpers working · 6 blocked1 not started0 finished today', 'the numbers are one row');
+  assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
 });
-test('O-01 D: with nothing blocked Home says so in one line; Open Review is the one filled button; nothing waiting says that too', () => {
-  const {tickets, rows, state} = BUSY();
+test('Home A: with nothing blocked there is no Blocked card; the first row fills its suggested answer; nothing waiting says so', () => {
+  const {tickets, rows} = BUSY();
   const calm = rows.filter(r => r.kind === 'question'), list = tickets.filter(t => !['t7'].includes(t.id));
-  const c = homeCtx(list, calm, {counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}, {ticket:'t2', question:'q1'}, {ticket:'r1'}]}, in_progress:[], not_started:[]}});
+  list[0].questions[0] = {...list[0].questions[0], options:['Blue', 'Green'], recommended:'Blue'};
+  list[1].questions[0] = {...list[1].questions[0], options:['Blue', 'Green']};
+  const c = homeCtx(list, calm, {review:cards(qcard('t1', true), qcard('t2', true), rcard('r1')), people:{me:'Anna'},
+    counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}, {ticket:'t2', question:'q1'}, {ticket:'r1'}]}, in_progress:[], not_started:[]}});
   const page = c.home();
-  assert.equal(text(key(page, 'blocked')), 'Nothing is blocked.');
-  assert.equal(text(key(page, 'review-line')), '2 questions and 1 result wait in ReviewOpen Review');
-  assert.match(key(page, 'review-all').attrs.className, /primary/);
+  assert.ok(!key(page, 'blocked'), 'a calm Home has no Blocked card');
+  assert.equal(key(page, 'need-answer-core:q:t1:q1').attrs['data-fill'], '1', 'the first row fills its suggested answer');
+  assert.equal(key(page, 'need-answer-core:q:t2:q1').attrs['data-fill'], null, 'one filled button per page');
+  assert.ok(!key(page, 'review-all'), 'three rows or fewer: no All link');
+  assert.match(text(page), /^Good afternoon, AnnaSaturday 14 November · 3 things need you/);
   const quiet = homeCtx([{id:'o1', title:'Plan the trip', status:'ready'}], [], {counts:{needs_you:{stopped:0, queue:[], items:[]}, in_progress:[], not_started:['o1']}}), p2 = quiet.home();
-  assert.match(text(p2), /^Nothing needs you/);
-  assert.equal(text(key(p2, 'review-line')), 'Nothing waits in Review.');
-  assert.equal(text(key(p2, 'blocked')), 'Nothing is blocked.');
-  const one = homeCtx([{id:'r1', title:'Result', status:'review'}], [], {counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}]}}});
-  assert.match(text(key(one.home(), 'review-line')), /^1 result waits in Review/);
+  assert.match(text(p2), /^Good afternoonSaturday 14 November(?! ·)/);
+  assert.equal(text(key(p2, 'needs-card')), 'Needs you0Nothing needs you now.');
+  assert.ok(!key(p2, 'blocked'));
+  // a result whose card cannot be closed yet (a question still open on it) opens on Review
+  const one = homeCtx([{id:'r1', key:'PIL-1', title:'Result', status:'review'}], [], {review:cards(rcard('r1', {blocked:'A question on this ticket still waits for your answer.', ask:'Look at the French version.'})),
+    counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}]}}}).home();
+  assert.match(text(key(one, 'need-core:review:r1')), /^checkLook at the French version\.PIL-1 ?ResultOpen to decide$/);
+  // a read-only copy answers nothing: Open goes to the ticket
+  const copy = homeCtx(list, calm, {review:cards(qcard('t1', true)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}}}, {snapshot:true}).home();
+  assert.equal(key(copy, 'need-open-core:q:t1:q1').attrs.href, '#ticket/t1');
+  assert.ok(!key(copy, 'need-answer-core:q:t1:q1'));
 });
 test('ORCH-3401: a stopped login is ONE blocked thing: the card number and "N blocked" are the core count, a blocked ticket is a line', () => {
   // the walk of 7 Dec: "Blocked now 1" (the Codex login) over "0 blocked"; Insights and orch counts said 0 too
@@ -162,17 +186,14 @@ test('ORCH-3401: a stopped login is ONE blocked thing: the card number and "N bl
   const page = c.home();
   assert.match(text(key(page, 'blocked')), /^Blocked now1The Codex login stopped working\./);
   assert.equal(text(key(page, 'blocked-count')), '1');
-  assert.match(text(key(page, 'tiles')), /· 1 blocked/, 'the number row says what the card says');
   // the login and a blocked ticket with no row of its own: 2 in both places, the ticket as one line with Show
   const two = {count:2, items:[...blocked.items, {kind:'ticket', ticket:'o1', why:'quiet'}], tickets:['o1']};
   const p2 = homeCtx([{id:'o1', title:'Plan the trip', status:'active', stuck:'quiet'}], [], {logins:{items:[login]}, counts:{...base, blocked:two}}).home();
   assert.equal(text(key(p2, 'blocked-count')), '2');
   assert.match(text(key(p2, 'blocked-tickets')), /^1 ticket is blocked\.Show$/);
-  assert.match(text(key(p2, 'tiles')), /· 2 blocked/);
   // only a blocked ticket: the calm card names it, the number agrees
   const p3 = homeCtx([{id:'o1', title:'Plan the trip', status:'active', stuck:'quiet'}], [], {counts:{...base, blocked:{count:1, items:[two.items[1]], tickets:['o1']}}}).home();
-  assert.match(text(key(p3, 'blocked')), /1 ticket is blocked\./);
-  assert.match(text(key(p3, 'tiles')), /· 1 blocked/);
+  assert.match(text(key(p3, 'blocked')), /^Blocked now11 ticket is blocked\.Show$/);
 });
 test('O-01 D: the blocked rows act: Merge merges that pull request, Remind sends the fixed words, Try again starts the helper', async () => {
   const {tickets, rows, state} = BUSY(), c = homeCtx(tickets, rows, state), page = c.home();
@@ -189,27 +210,19 @@ test('O-01 D: the blocked rows act: Merge merges that pull request, Remind sends
   assert.ok(!nodes(key(copy, 'blocked')).some(n => n.tag === 'button'));
   assert.ok(nodes(key(copy, 'need-core:permission:t3')).some(n => n.tag === 'a' && text(n) === 'Open'));
 });
-test('O-01 D: Finished is the five newest finished tickets, each one title and one short result; the rest behind one link', () => {
+test('Home A: one row says how many tickets were done today and the last one, to the done list', () => {
   const when = i => new Date(Date.parse('2026-11-14T11:00:00Z') - i * 26 * 3600000).toISOString();  // spread over several days
-  const many = Array.from({length:7}, (_, i) => ({...done('d' + i, 'Done ' + i, when(i), 'Result ' + i + '.'), key:'PIL-' + (10 + i)}));
-  const bare = {id:'bare', key:'PIL-30', title:'No words', status:'done', done_at:'2026-11-14T11:30:00Z', checklist:[]};
-  const short = {id:'kp2', key:'KP-2', title:'Draft the start page', status:'done', done_at:'2026-11-14T11:40:00Z', summary:'Entwurf liegt in start.md', checklist:[]};
-  const long = {...done('long', 'A long one', '2026-11-14T11:50:00Z', 'Sales are up eight percent on September in every region we sell in. ' + 'More words follow here. '.repeat(20)), key:'PIL-31'};
+  const many = Array.from({length:4}, (_, i) => ({...done('d' + i, 'Done ' + i, when(i), 'Result ' + i + '.'), key:'PIL-' + (10 + i)}));
   const draw = list => homeCtx(list, []).home();
-  const page = draw([{id:'w', title:'Plan', status:'active'}, ...many, bare, short, long]), fin = key(page, 'finished-today');
-  assert.deepEqual(keys(fin, /^ticket-/).map(n => n.attrs['data-key']), ['ticket-long', 'ticket-kp2', 'ticket-bare', 'ticket-d0', 'ticket-d1'], 'newest first, also from earlier days');
-  assert.match(text(key(fin, 'ticket-d1')), /PIL-11.*Done 1.*Result 1\./);
-  assert.ok(!key(fin, 'finished-result-bare'), 'a finished ticket with nothing written shows no line');
-  assert.equal(text(key(fin, 'finished-result-kp2')), 'Entwurf liegt in start.md', 'the summary stands in for a missing outcome (ORCH-2297)');
-  const said = key(fin, 'finished-result-long');
-  assert.ok(text(said).length <= 111 && /^Sales are up eight percent/.test(text(said)), 'one short result');
-  assert.match(said.attrs.className, /tile-t/, 'the master two-line text clamp');
-  assert.match(text(key(fin, 'finished-done')), /Done tickets/);
-  assert.ok(!key(page, 'what-changed'), 'no second list of finished work below');
-  assert.match(text(key(page, 'tile-finished-today')), /^4 finished today$/);
-  const few = draw([{id:'w', title:'Plan', status:'active'}, many[0]]);
-  assert.ok(!key(few, 'finished-done'));
-  assert.match(text(key(draw([{id:'w', title:'Plan', status:'active'}]), 'finished-today')), /Nothing finished yet\./);
+  const page = draw([{id:'w', title:'Plan', status:'active'}, ...many, {id:'kp2', key:'KP-2', title:'Draft the start page', status:'done', done_at:'2026-11-14T11:40:00Z', checklist:[]}]);
+  const row = key(page, 'done-today');
+  assert.equal(row.attrs.href, '#tickets?view=done-today');
+  assert.match(text(row), /^check2 tickets done todayLast: Draft the start page, /);
+  assert.ok(!key(page, 'finished-today') && !key(page, 'what-changed'), 'no Finished card, no second list');
+  const old = draw([{id:'w', title:'Plan', status:'active'}, many[2]]);
+  assert.match(text(key(old, 'done-today')), /^checkNo ticket done today yetLast: Done 2, /);
+  assert.equal(key(old, 'done-today').attrs.href, '#tickets?view=done-week');
+  assert.ok(!key(draw([{id:'w', title:'Plan', status:'active'}]), 'done-today'), 'nothing done yet: no row');
 });
 test('CX-01: the Helpers row and the number of helpers working come from one reading of the run', () => {
   const row = (state, more = {}) => ({ticket:{id:'x'}, state, word:helpers.HELPER_WORDS[state], detail:'', finished:false, idle:null, ...more});
@@ -229,18 +242,19 @@ test('CX-01: the Helpers row and the number of helpers working come from one rea
   assert.equal(helpers.helperShown(row('you', {finished:true})).state, 'you');
   assert.equal(helpers.helpersWorking([row('working'), row('starting'), row('working', {finished:true}), row('stuck', {finished:true, idle:27}), row('idle'), row('you')]), 3);
 
-  // on Home: the walk's case (ORCH-2154: finished, nothing running for 27 min) beside a helper at work
+  // Home A: Working now lists the helpers at work with their step; a finished ticket's run is not one (Live keeps it)
   const tickets = [{id:'fin', key:'ORCH-2154', title:'Workspace shows new_key', status:'done', done_at:'2026-11-14T11:00:00Z', checklist:[]},
-    {id:'on', key:'ORCH-2289', title:'Nightly perf run', status:'done', done_at:'2026-11-14T10:00:00Z', checklist:[]}, {id:'w', key:'ORCH-9', title:'Plan', status:'active'}];
-  const runs = {fin:{running:true, idle_seconds:27 * 60, helper:{state:'stuck', detail:'Nothing running for 27 min'}}, on:{running:true, age_seconds:600, helper:{state:'working'}}};
-  const c = homeCtx(tickets, [], {runs}), page = c.home();
-  assert.equal(text(key(page, 'helpers-fin')), 'Workspace shows new_key|Finished|Nothing running for 27 min|Open ticket');
-  assert.equal(key(page, 'helpers-fin').attrs['data-state'], 'finished', 'no Stuck pill');
-  assert.equal(text(key(page, 'helpers-on')), 'Nightly perf run|Working|Ticket finished; helper still running|Stop');
-  assert.match(text(key(page, 'tile-helpers')), /^1 helper working$/, 'the number counts the rows that say Working');
-  key(page, 'helpers-fin-open').onclick();
-  assert.equal(c.location.hash, '#ticket/fin');
-  assert.ok(!nodes(key(page, 'helpers-fin')).some(n => text(n) === 'Stop'));
+    {id:'w', key:'ORCH-9', title:'Write the November newsletter', status:'active', checklist:[{id:'c1', text:'Plan', done:true}, {id:'c2', text:'Write the five sections', state:'doing'}, {id:'c3', text:'Send'}]}];
+  const runs = {fin:{running:true, idle_seconds:27 * 60, helper:{state:'stuck', detail:'Nothing running for 27 min'}}, w:{running:true, age_seconds:600, helper:{state:'working'}}};
+  const opened = [];
+  const c = homeCtx(tickets, [], {runs, counts:{tickets:{w:{step:{n:2, of:3}}}}}), page = c.home();
+  c.window.LiveLayer = {open:(id, pin) => opened.push([id, pin])};
+  const card = key(page, 'working-card');
+  assert.deepEqual(keys(card, /^working-(?!card|all|step)/).map(n => n.attrs['data-key']), ['working-w']);
+  assert.equal(text(key(card, 'working-step-w')), 'ORCH-9 Step 2 of 3 · Write the five sections', 'the step, no minutes');
+  key(card, 'watch-w').onclick();
+  assert.deepEqual(opened, [['w', true]], 'Watch opens the helper in the Live layer');
+  assert.ok(!key(homeCtx(tickets, [], {}).home(), 'working-card'), 'no helper at work: no card');
 });
 test('W-017: day one is "Write your first ticket" with one filled New ticket; a sign-in notice is one line, one button, only for the chosen helper tool, no terminal', () => {
   const login = (name, chosen, more = {}) => ({name, label:name[0].toUpperCase() + name.slice(1), kind:'login', state:'renew', helper:name, chosen, stops:[], sign_in:name + ' login', ...more});
@@ -251,7 +265,7 @@ test('W-017: day one is "Write your first ticket" with one filled New ticket; a 
   assert.match(text(key(other, 'empty')), /Write your first ticket/);
   const firsts = nodes(other).filter(n => /\bprimary\b/.test(n.attrs?.className || ''));
   assert.deepEqual(firsts.map(text), ['New ticket'], 'one filled button');
-  assert.ok(!key(other, 'review-line') && !key(other, 'tiles') && !key(other, 'finished-today') && !key(other, 'all-tickets'), 'nothing else on day one');
+  assert.ok(!key(other, 'needs-card') && !key(other, 'working-card') && !key(other, 'done-today') && !key(other, 'all-tickets'), 'nothing else on day one');
   // the chosen tool is signed out: one line with one button above the first step
   const own = homeCtx([], [], {logins:{items:[login('codex', true)]}}).home(), row = key(own, 'login-stopped-codex');
   assert.equal(text(row), 'The Codex login stopped working.Helpers start no new work.Sign in');
@@ -268,23 +282,16 @@ test('W-017: day one is "Write your first ticket" with one filled New ticket; a 
 });
 test('ORCH-2626: one word Blocked; the empty card agrees with the blocked number', () => {
   const page = homeCtx([{id:'w', title:'Plan', status:'active', stuck:'quiet'}, {id:'v', title:'Other', status:'active'}], []).home();
-  assert.match(text(key(page, 'tiles')), /1 blocked/);
-  assert.equal(text(key(page, 'blocked')), 'Nothing waits on you. 1 ticket is blocked.Show');
+  assert.equal(text(key(page, 'blocked')), 'Blocked now11 ticket is blocked.Show');
   assert.equal(key(page, 'blocked-show').attrs.href, '#tickets?view=stuck');
   assert.doesNotMatch(text(page), /\bstuck\b/i);
 });
 test('W-054 A: Home names a service only through the add-on’s own row (work depends on it); a background service that stopped starts with one click', () => {
   const tickets = [{id:'w', title:'Plan', status:'active'}];
   const none = homeCtx(tickets, []).home();
-  assert.equal(text(key(none, 'blocked')), 'Nothing is blocked.', 'no row from the add-on: Home says nothing about services');
+  assert.ok(!key(none, 'blocked'), 'no row from the add-on: Home says nothing about services');
   const svc = homeCtx(tickets, [], {services:[{addon:'sync', running:false}, {addon:'mail', running:false, idle:true}]}, {addons:() => [{name:'sync', dashboard:{label:'sync'}}]}).home();
   assert.equal(text(key(svc, 'background')), 'Sync has stopped.Its work waits. Your tickets and everything else still work.Start Sync');
   assert.equal(key(svc, 'background').attrs['data-blocked'], 'service');
 });
 
- test('W-021: the count names working helpers even at zero and links Stuck to its list', () => {
-  const c = ctx(), row = c.homeNumbers(19, 4, 2, 0, 8);
-  assert.match(text(row), /0 helpers working · 8 blocked/);
-  assert.equal(nodes(row).find(n => n.attrs['data-key'] === 'tile-stuck').attrs.href, '#tickets?view=stuck');
-  assert.match(text(c.homeNumbers(1, 0, 0, 1, 0)), /1 helper working · 0 blocked/);
-});

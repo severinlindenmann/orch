@@ -16,22 +16,6 @@ function changeError(result) {
   if (/^q[0-9]+ changed after it was shown/.test(text)) return 'This question changed since you saw it. Look at it again, then answer.';
   return text;
 }
-const finishedAt = t => parse(window.DashHelpers.doneAt(t));
-
-// What a finished row says under its title (ORCH-1849): the outcome or completion note the helper or a person wrote,
-// one short line. With none written it says the ticket's summary (the ticket page's "In short"), else names the
-// result file of a finished task (ORCH-2297: the two pages said different things); "No result written yet" only when
-// the ticket has none of them, never a made-up line.
-const FINISHED_CHARS = 110;
-function finishedSaid(t) {
-  const words = changedWords(t), said = words ? plainChanged(changedText(words), FINISHED_CHARS) : '';
-  if (said) return said;
-  const short = plainChanged(clean(t.summary || ''), FINISHED_CHARS);
-  if (short) return short;
-  const files = [...new Set(array(t.checklist).filter(c => c.done && !c.wont_do).flatMap(c => array(c.evidence))
-    .filter(ev => (ev.type || ev.kind) === 'file').map(ev => clean(ev.title || String(ev.ref || '').split(/[\\/]/).pop())).filter(Boolean))];
-  return files.length ? 'Result: ' + files[0] + (files.length > 1 ? ' and ' + (files.length - 1) + ' more' : '') : '';
-}
 // A row of the quiet list at the foot of Home (O-01 D): something to know that is neither blocked work nor a card of
 // the Review page: an add-on's own row with its buttons, a notice, a wait that is late.
 function noteRow(row) {
@@ -187,67 +171,6 @@ function startFailedRow(t, sf) {
     window.orch.toast(result.ok ? 'Starting again' : changeError(result), result.ok ? 'ok' : 'error');
   });
   return blockedRow(key, 'start', clean(sf.text), ticketLink(t), again, {'data-counts':'1'});
-}
-// Helpers (ORCH-61, owner pick A on ORCH-64): one row per running helper with ORCH-n, step, minutes and the core's
-// state word (Working, Needs you, Waiting, Idle, Stuck); Remind on an idle or stuck row. The same kit widget
-// (UI.helperList) draws the live list of the other add-on page.
-// CX-01 (28 Nov: "1 helper working" above a Stuck row with Stop for work that was finished): a row on a finished
-// ticket is read once (DashHelpers.helperShown): nothing running is "Finished" with Open ticket, a process that still
-// runs says so and keeps Stop, and a run orch cannot read says that. The number beside it counts the same rows.
-function helpersCard(rows) {
-  const key = 'helpers';
-  const action = (r, label, run, done) => ({label, key:key + '-' + r.ticket.id + '-' + label.toLowerCase().replace(/\s+/g, '-'), run:async () => {
-    const lock = key + '-' + r.ticket.id;
-    if (changeUnavailable() || locks.has(lock)) return;
-    locks.add(lock);
-    try {
-      const result = await run();
-      window.orch.toast(result.ok ? done : changeError(result), result.ok ? 'ok' : 'error');
-    } finally { locks.delete(lock); render(); }
-  }});
-  const acts = {
-    stop:r => action(r, 'Stop', () => act('run.stop', {ticket:r.ticket.id}), 'Helper stopped'),
-    remind:r => action(r, 'Remind', () => nudgeHelper(r.ticket.id, NUDGE), 'Message sent'),
-    open:r => ({label:'Open ticket', key:key + '-' + r.ticket.id + '-open', run:() => { location.hash = href(r.ticket.id); }}),
-  };
-  return window.UI.helperList(rows.map(r => {
-    const shown = window.DashHelpers.helperShown(r);
-    return {key:typeof r.ticket.key === 'string' ? r.ticket.key : '', title:clean(r.ticket.title), href:href(r.ticket.id),
-      state:shown.state, word:shown.word, meta:shown.meta != null ? shown.meta : window.UI.helperMeta(r), dataKey:key + '-' + r.ticket.id,
-      // Open ticket is a plain way to the ticket: it shows in a read-only copy too
-      actions:!shown.act || (snapshot && shown.act !== 'open') ? [] : [acts[shown.act](r)]};
-  }), {dataKey:'helpers'});
-}
-// ORCH-2140: the ids of the open tickets that wait for nobody are the core's (orch counts), so Home and `orch counts`
-// say the same. O-01 D: the numbers are one quiet row under the Review line, never tiles.
-function openLists(all, waits) {
-  const c = state.counts || {};
-  if (Array.isArray(c.in_progress) && Array.isArray(c.not_started)) {
-    const pick = ids => ids.map(ticketOf).filter(Boolean);
-    return {inProgress:pick(c.in_progress), notStarted:pick(c.not_started)};
-  }
-  // a snapshot without the core's count: the same rule from the tickets themselves
-  const open = all.filter(t => ['open', 'ready', 'active', 'waiting', 'blocked'].includes(shown(t).status) && !waits.has(t.id));
-  const begun = t => !['open', 'ready'].includes(shown(t).status) || array(t.checklist).some(x => window.DashHelpers.resolved(x));
-  return {inProgress:open.filter(begun), notStarted:open.filter(t => !begun(t))};
-}
-function homeNumbers(inProgress, notStarted, finishedToday, working, stuck = 0) {
-  const part = (key, n, words, to) => h(to ? 'a' : 'span', {className:'home-number', 'data-key':'tile-' + key, ...(to ? {href:to} : {})}, h('strong', {}, String(n)), ' ' + words);
-  return h('div', {className:'row home-numbers', 'data-key':'tiles'},
-    part('in-progress', inProgress, 'in progress', '#tickets'),
-    h('span', {className:'row'}, part('helpers', working, working === 1 ? 'helper working' : 'helpers working'), ' · ', part('stuck', stuck, 'blocked', '#tickets?view=stuck')),
-    part('not-started', notStarted, 'not started', '#tickets'),
-    part('finished-today', finishedToday, 'finished today', '#tickets?view=done-today'));
-}
-// O-01 D: what waits in Review is one line with the way there. The parts are the ones the Review badge counts.
-function reviewLine(n, questions, results, filled) {
-  if (!n) return h('section', {className:'card home-card', 'data-key':'review-line', 'data-counts':'0'}, h('div', {className:'card-row muted'}, 'Nothing waits in Review.'));
-  const part = (k, one, many) => k > 0 ? k + ' ' + (k === 1 ? one : many) : '', more = n - questions - results;
-  const parts = more < 0 || more === n ? [n + (n === 1 ? ' thing' : ' things')] : [part(questions, 'question', 'questions'), part(results, 'result', 'results'), more ? more + ' more' : ''].filter(Boolean);
-  const words = (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0]) + (n === 1 ? ' waits' : ' wait') + ' in Review';
-  return h('section', {className:'card home-card', 'data-key':'review-line', 'data-counts':String(n)},
-    h('div', {className:'card-row'}, h('span', {className:'grow'}, h('strong', {}, words)),
-      h('a', {className:'btn ' + (filled ? 'primary' : 'outline') + ' sm', href:'#review', 'data-key':'review-all'}, 'Open Review')));
 }
 // One row of a quiet list: the title, one line saying where it comes from, and ONE button.
 function listRow(key, title, meta, action, attrs = {}) {
@@ -481,21 +404,6 @@ function changedText(words) {
   if (!head || detail.startsWith(head.replace(/…$/, ''))) return detail;
   return head + (/[.!?…]$/.test(head) ? ' ' : '. ') + detail;
 }
-// "Finished" on Home (O-01 D): the five newest finished tickets, each one title and one short line of its result
-// (finishedSaid), then one link to all of them in the Tickets list.
-const FINISHED_SHOWN = 5;
-function finishedRow(t) {
-  const at = finishedAt(t), said = finishedSaid(t);
-  return h('div', {className:'card-row home-finished', 'data-key':'ticket-' + t.id},
-    h('div', {className:'grow'}, h('h3', {className:'truncate'}, h('a', {href:href(t.id), title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), titleTag(t)),
-      said ? h('p', {className:'meta tile-t', 'data-key':'finished-result-' + t.id, title:said}, said) : null),
-    at ? h('span', {className:'meta nowrap'}, time(at)) : null);
-}
-function finishedCard(all) {
-  const done = all.filter(t => t.status === 'done' && finishedAt(t)).sort((a, b) => finishedAt(b) - finishedAt(a));
-  const more = done.length > FINISHED_SHOWN ? h('div', {className:'card-row', 'data-key':'finished-done'}, h('a', {className:'btn ghost sm', href:'#tickets?view=done-week'}, 'Done tickets →')) : null;
-  return card('finished-today', 'Finished', '', done.length ? [...done.slice(0, FINISHED_SHOWN).map(finishedRow), more] : [emptyRow('Nothing finished yet.')]);
-}
 // What helpers need (ORCH-45, drawn and chosen on ORCH-43): a login, connection or key that runs out within three days
 // is a row in Needs you; one that stopped working or cannot be reached is the red banner at the top, naming the tickets
 // it stops. The Renew button comes from the renew step (a page function renewButton) when it is there; until then
@@ -572,12 +480,109 @@ function lineBanner() {
     h('p', {className:'grow'}, h('strong', {}, lineWords(line))),
     line.limit || /started by itself .*the most it starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:'#settings/helper', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
 }
-// Home (O-01 D, owner 28 Nov): blocked work first, then ONE line for what waits in Review, the numbers in one row,
-// Helpers and the five newest finished tickets. No question or result card is drawn here: Review has them all.
+// Home A (ORCH-3902, owner picked A on ORCH-3699, 11 Dec; replaces O-01 D's one Review line): a calm page. The heading
+// says the day and how many things need the person; Blocked now stays first while anything stops work; then Needs you
+// (the core's one list, at most three rows: a plain question answers in one click with 5 s Undo, anything that costs
+// money, cannot be undone or has more than two choices opens first; a result to check closes in one click or takes a
+// comment on Review), Working now (one row per helper at work, its step; it changes only when a step is done) and one
+// row for the tickets done today.
+const NEEDS_SHOWN = 3;
+function reviewCardOf(id) { return array(state?.review?.cards).find(c => c && c.id === id) || null; }
+const needAddress = id => '#review?card=' + encodeURIComponent(id);
+// the row of a Needs you item: its round icon, its words and where it comes from, and its buttons at the end
+function needItemRow(id, tone, icon, title, t, side) {
+  return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-need-row':id, 'data-counts':'1'},
+    h('span', {className:'short-ic', 'data-tone':tone, 'aria-hidden':'true'}, iconEl(icon)),
+    h('span', {className:'grow'}, h('span', {className:'short-title'}, title),
+      h('span', {className:'short-fact'}, window.DashHelpers.keyTag(t, h), clean(t.title))),
+    h('span', {className:'short-side'}, side));
+}
+// A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with one or
+// two choices answer here, in the master question card's compact row (the ticket page's send, act('answer')); the
+// others open on Review with what will happen (R2.4, R7.3).
+function needQuestionRow(item, fill) {
+  const t = ticketOf(item.ticket), q = array(t?.questions).find(x => x.id === item.question);
+  if (!t || !q) return null;
+  const id = 'core:q:' + t.id + ':' + q.id, card = reviewCardOf(id), options = array(q.options);
+  const here = !snapshot && card?.one_tap === true && options.length >= 1 && options.length <= 2;
+  const side = here ? h('div', {'data-question':q.id, 'data-ticket':t.id, 'data-compact':'1', 'data-fill':fill ? '1' : null, 'data-key':'need-answer-' + id})
+    : snapshot ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':'need-open-' + id}, 'Open')
+    : h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-open-' + id}, 'Open to decide');
+  return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side);
+}
+// A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
+// same 5 s Undo); Comment opens its card on Review. A card that cannot be closed yet (a question still open) opens there.
+function needResultRow(item, fill) {
+  const t = ticketOf(item.ticket);
+  if (!t) return null;
+  const id = 'core:review:' + t.id, card = reviewCardOf(id), ask = clean(card?.card?.ask || '');
+  const here = !snapshot && card && !card.card?.blocked && typeof card.digest === 'string';
+  const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
+    h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
+    : h('a', {className:'btn outline sm', href:snapshot ? href(t.id) : needAddress(id), 'data-key':'need-open-' + id}, snapshot ? 'Open' : 'Open to decide');
+  return needItemRow(id, 'ok', 'check', ask || 'The result is ready to check.', t, side);
+}
+function needsCard(items, waiting, filled) {
+  const rows = [];
+  for (const i of items) {
+    if (rows.length >= NEEDS_SHOWN) break;
+    const fill = filled && !rows.length;
+    const row = i.question ? needQuestionRow(i, fill) : !i.stopped && !i.start && !i.row ? needResultRow(i, fill) : null;
+    if (row) rows.push(row);
+  }
+  const rest = Math.max(0, waiting - rows.length);
+  const all = rest ? h('div', {className:'card-row', 'data-key':'needs-all', 'data-counts':String(rest)},
+    h('span', {className:'meta grow'}, rows.length ? '' : waiting + (waiting === 1 ? ' thing waits' : ' things wait') + ' in Review'),
+    h('a', {className:'btn ghost sm', href:'#review', 'data-key':'review-all'}, 'All ' + waiting + ' in Review →')) : null;
+  return h('section', {className:'card home-card', 'data-key':'needs-card'},
+    h('header', {className:'card-h'}, h('h2', {}, 'Needs you'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'needs-count'}, String(waiting))),
+    rows.length || all ? [rows, all] : h('div', {className:'card-row muted', 'data-key':'needs-none', 'data-counts':'0'}, 'Nothing needs you now.'));
+}
+// Working now: the helpers at work, each "Step x of y · the task". No minutes or live lines (those move every few
+// seconds and stay in Live); Watch opens the helper in the Live layer without leaving Home.
+function liveAddon() { return (typeof menuPages === 'function' ? menuPages() : typeof addons === 'function' ? addons() : []).find(a => a?.page?.live_session === true) || null; }
+function workingLine(r) {
+  const t = r.ticket, step = r.step, task = step ? array(t.checklist).filter(Boolean)[step.n - 1] : null;
+  const words = step ? 'Step ' + step.n + ' of ' + step.of + (task?.text ? ' · ' + clean(task.text) : '') : r.word || 'Working';
+  return words.length > 90 ? words.slice(0, 89) + '…' : words;
+}
+function workingCard(rows) {
+  const live = liveAddon();
+  const watch = t => {
+    if (snapshot) return null;
+    const b = h('button', {type:'button', className:'btn ghost sm', 'data-key':'watch-' + t.id}, iconEl('target'), 'Watch');
+    b.onclick = () => { if (typeof window.LiveLayer?.open === 'function') window.LiveLayer.open(t.id, true); else location.hash = href(t.id); };
+    return b;
+  };
+  return h('section', {className:'card home-card', 'data-key':'working-card'},
+    h('header', {className:'card-h'}, h('h2', {}, 'Working now'), h('span', {className:'grow'}),
+      live && !snapshot ? h('a', {className:'btn ghost sm', href:'#addon/' + encodeURIComponent(live.name), 'data-key':'working-all'}, 'All in Live →') : null),
+    rows.map(r => h('div', {className:'short-row short-wrap', 'data-key':'working-' + r.ticket.id},
+      h('span', {className:'short-ic', 'data-tone':'info', 'aria-hidden':'true'}, iconEl('play')),
+      h('span', {className:'grow'}, h('a', {className:'short-title', href:href(r.ticket.id)}, clean(r.ticket.title)),
+        h('span', {className:'short-fact', 'data-key':'working-step-' + r.ticket.id}, window.DashHelpers.keyTag(r.ticket, h), workingLine(r))),
+      h('span', {className:'short-side'}, watch(r.ticket)))));
+}
+// One row instead of the Finished card: how many tickets were done today and the last one, to the done list.
+const finishedAt = t => parse(window.DashHelpers.doneAt(t));
+function doneTodayRow(all) {
+  const done = all.filter(t => t.status === 'done' && finishedAt(t)).sort((a, b) => finishedAt(b) - finishedAt(a));
+  if (!done.length) return null;
+  const n = done.filter(t => finishedAt(t).toDateString() === now().toDateString()).length, last = done[0];
+  const words = n ? n + (n === 1 ? ' ticket done today' : ' tickets done today') : 'No ticket done today yet';
+  return h('a', {className:'card home-card short-row home-done', href:n ? '#tickets?view=done-today' : '#tickets?view=done-week', 'data-key':'done-today'},
+    h('span', {className:'short-ic', 'data-tone':'ok', 'aria-hidden':'true'}, iconEl('check')),
+    h('span', {className:'grow'}, h('span', {className:'short-title'}, words),
+      h('span', {className:'short-fact', 'data-key':'done-last'}, 'Last: ' + clean(last.title) + ', ' + time(finishedAt(last)))),
+    h('span', {className:'short-side'}, iconEl('chevron-right')));
+}
+function greeting() {
+  const hour = now().getHours(), who = clean(String(state.people?.me || state.who || '')).trim();
+  return (hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening') + (who && who.length <= 40 ? ', ' + who : '');
+}
 function home() {
-  const {notices, failed, groups, changes, logins, stuck, questions, results, queued, count:needCount} = needsToday(), all = tickets();
-  // a ticket waiting for review is the person's result, never an idle helper (ORCH-407); its left-over session is
-  // closed by orch run tend (the core's count leaves it out the same way, ORCH-476)
+  const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:needCount} = needsToday(), all = tickets();
+  // a ticket waiting for review is the person's result, never an idle helper (ORCH-407)
   const helpers = window.DashHelpers.helperRows(all, state.runs, state.counts).filter(r => !(r.ticket.status === 'review' && ['idle', 'stuck'].includes(r.state)));
   const stopped = stuck.filter(g => g.row.kind !== 'reviewer:unsure');
   // an add-on's own row that says something is broken and offers the fix (a service work depends on, W-054 A)
@@ -587,7 +592,7 @@ function home() {
   const mark = (el, kind) => { el.setAttribute?.('data-blocked', kind); el.setAttribute?.('data-counts', '0'); return el; };
   const blocked = [...signIns.map(loginStoppedRow), stoppedServicesRow(), ...broken.map(g => mark(needActionsRow(g.row, 'need-' + g.row.id), 'addon')),
     ...failed.map(([t, sf]) => startFailedRow(t, sf)), ...stopped.map(g => stoppedRow(g.row))].filter(Boolean);
-  // THE number (the Review badge) minus the blocked rows that are part of it: what the Review line says
+  // THE number (the Review badge) minus the blocked rows that are part of it: what Needs you holds
   const waiting = Math.max(0, needCount - stopped.length - failed.length);
   // what is neither blocked nor a card of Review, quiet at the foot: a login that runs out soon, an add-on's own
   // row, changes to put live, the notes, the merge queue and what is parked
@@ -597,21 +602,20 @@ function home() {
     ...(notices.length ? [notesLine(notices), ...(notesOpen ? notices.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
   const banner = [lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
-  const title = blocked.length || waiting || logins.soon.length || other.length || changes.length ? 'Things to look at' : 'Nothing needs you';
-  const today = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
+  const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
+  const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-1698: the top bar (and its New ticket) is hidden under the phone tabs, so Home offers it itself on a phone
   // ORCH-1699: a workspace with no ticket yet never links to "All 0 tickets"; its empty page names the first step
-  const head = heading(title, today, {
+  const head = heading(all.length ? greeting() : 'Nothing needs you', all.length ? said : day, {
     actions:fragment(snapshot || !all.length ? null : h('button', {type:'button', className:'btn outline sm phone-only', 'data-action':'new', 'data-key':'new-ticket-phone'}, 'New ticket'),
       all.length ? h('a', {className:'btn ghost sm', href:'#tickets', 'data-key':'all-tickets'}, 'All ' + all.length + (all.length === 1 ? ' ticket →' : ' tickets →')) : null)});
-  // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, the "N blocked" below it, Insights and
-  // `orch counts` say the same. The card lists what stops work as rows, and the blocked tickets that have no row of
-  // their own as one line with Show.
+  // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, Insights and `orch counts` say the
+  // same. The card lists what stops work as rows, and the blocked tickets that have no row of their own as one line.
   const {count:blockedCount, tickets:stuckOnly} = blockedNow(all, [...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket)], blocked.length);
-  const stuckLine = stuckOnly && blocked.length ? h('div', {className:'card-row muted', 'data-key':'blocked-tickets', 'data-blocked':'tickets', 'data-counts':'0'},
+  const stuckLine = stuckOnly ? h('div', {className:'card-row muted', 'data-key':'blocked-tickets', 'data-blocked':'tickets', 'data-counts':'0'},
     h('span', {className:'grow'}, stuckOnly + (stuckOnly === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
     h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show')) : null;
-  const blockedCard = blocked.length ? h('section', {className:'card home-card', 'data-key':'blocked', id:'needs-you'},
+  const blockedCard = blocked.length || stuckLine ? h('section', {className:'card home-card', 'data-key':'blocked', id:'needs-you'},
     h('header', {className:'card-h'}, h('h2', {}, 'Blocked now'), h('span', {className:'grow'}), h('span', {className:'meta', 'data-key':'blocked-count'}, String(blockedCount))), blocked, stuckLine) : null;
   const alsoCard = also.length ? h('section', {className:'card home-card', 'data-key':'needs-notes-card'}, also) : null;
   if (!all.length) {
@@ -621,17 +625,13 @@ function home() {
     return fragment(head, banner, blockedCard, window.UI?.pageEmpty ? window.UI.pageEmpty({title:first, text, step, dataKey:'empty'})
       : h('section', {className:'card page-empty', 'data-key':'empty'}, h('h2', {}, first), h('p', {}, text), step), alsoCard);
   }
-  const {inProgress, notStarted} = openLists(all, new Set([...groups.map(g => g.row.ticket), ...all.filter(t => t.status === 'review').map(t => t.id)].filter(Boolean)));
-  const finishedToday = all.filter(t => t.status === 'done' && finishedAt(t)?.toDateString() === now().toDateString()).length;
-
-  // a read-only copy has no run data: no Helpers card
-  const helpersEl = helpers.length && window.UI?.helperList ? helpersCard(helpers) : null, finished = finishedCard(all);
-  return fragment(head, banner,
-    blockedCard || calmBlocked(stuckOnly),
-    // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
-    snapshot && !waiting ? null : reviewLine(waiting, questions, results, !snapshot && !blocked.some(holdsFilled)),
-    homeNumbers(inProgress.length, notStarted.length, finishedToday, window.DashHelpers.helpersWorking(helpers), blockedCount),
-    helpersEl ? h('div', {className:'columns home-columns', 'data-key':'columns'}, h('div', {className:'stack', 'data-key':'left'}, finished), h('aside', {className:'stack', 'data-key':'right'}, helpersEl)) : finished,
+  // a read-only copy has no run data: no Working now card
+  const working = helpers.filter(r => ['working', 'starting'].includes(window.DashHelpers.helperShown(r).state) && !r.finished);
+  // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
+  return fragment(head, banner, blockedCard,
+    snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled)),
+    working.length ? workingCard(working) : null,
+    doneTodayRow(all),
     alsoCard);
 }
 // ORCH-3401: {count, tickets}: the one Blocked count (the core's counts.blocked) and how many of it are blocked tickets
@@ -645,14 +645,6 @@ function blockedNow(all, rowTickets, rowCount) {
   const rows = new Set(rowTickets);
   const stuck = all.filter(t => isStuck(t) && !rows.has(t.id)).length;
   return {count:rowCount + stuck, tickets:stuck};
-}
-// ORCH-2626: one word, Blocked (owner, 30 Nov). With no blocked row for the person but blocked tickets in the numbers
-// below, the empty card says so instead of "Nothing is blocked." next to "1 blocked".
-function calmBlocked(n) {
-  const row = !n ? h('div', {className:'card-row muted'}, 'Nothing is blocked.')
-    : h('div', {className:'card-row muted'}, h('span', {className:'grow'}, 'Nothing waits on you. ' + n + (n === 1 ? ' ticket is' : ' tickets are') + ' blocked.'),
-      h('a', {className:'btn ghost sm', href:'#tickets?view=stuck', 'data-key':'blocked-show'}, 'Show'));
-  return h('section', {className:'card home-card', 'data-key':'blocked', 'data-empty':''}, row);
 }
 // Three different states, three sets of words: nothing arrived (offline), the server answered with a failure
 // (error), the answer is only late (slow: no failure, nothing is held back).

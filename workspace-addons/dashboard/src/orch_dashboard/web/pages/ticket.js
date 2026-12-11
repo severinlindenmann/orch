@@ -3365,6 +3365,8 @@ function mountQuestion(host, q, context = {}) {
   let sendAnswer;
   const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text)}, {
     plain:context.plain === true,
+    compact:context.compact === true,
+    fill:context.fill === true,
     // ORCH-3069: Discard settles a question that no longer matters; the helper is told and the ticket can move on
     discard: async () => {
       const lock = context.lock || host.dataset.key;

@@ -21,7 +21,7 @@
     if (!storage) { try { storage = root.localStorage; } catch (_) { /* Optional storage. */ } }
     const state = root.QuestionCardState.create({key: 'orch.q.' + question.ticket + '.' + question.id,
       send: opts.send, storage, clock: opts.clock});
-    const card = make('article', 'qcard');
+    const card = make('article', compact ? 'qcard qcompact' : 'qcard');
     const meta = make('div', 'row qmeta');
     const badge = make('span', 'badge attn', 'Needs you');
     meta.append(badge, make('span', 'muted', question.key || ('Ticket ' + question.ticket)));
@@ -30,13 +30,18 @@
        Needs you line and repeated title (kept for screen readers). Its choices are the answer tiles (.answer-option,
        ORCH-2388): the one look of a question's choices, the same as on Home, with Suggested marked on its tile. */
     const plain = opts.plain === true;
-    const title = make('h3', plain ? 'sr-only' : '', plain ? 'Your answer' : question.title);
+    /* opts.compact (ORCH-3902, Home's Needs you row): the row already says the question and its ticket, so the card is
+       only its choices as small buttons in one line (the suggested one filled when opts.fill: one filled button per
+       page), the same 5 s Undo and the same send. No "Write your own" and no Discard: those stay on the full card. */
+    const compact = opts.compact === true;
+    const title = make('h3', plain || compact ? 'sr-only' : '', plain ? 'Your answer' : question.title);
     title.id = 'qcard-title-' + (++serial);
     card.setAttribute('aria-labelledby', title.id);
     const status = make('div', 'qstatus');
     status.setAttribute('aria-live', 'polite');
     const controls = make('div', 'qcontrols');
-    if (plain) card.append(title, ...(question.text ? [make('p', 'muted', question.text)] : []), status, controls);
+    if (compact) card.append(title, status, controls);
+    else if (plain) card.append(title, ...(question.text ? [make('p', 'muted', question.text)] : []), status, controls);
     else card.append(meta, title, make('p', 'muted', question.text), status, controls);
     root.FileViewer?.linkify?.(card);
     el.replaceChildren(card);
@@ -45,6 +50,19 @@
        suggested choice, as Live shows it; never under a choice that is not the suggested one. */
     const because = typeof question.because === 'string' ? question.because.trim().slice(0, 300) : '';
     function choices() {
+      if (compact) {
+        const row = make('div', 'qoptions');
+        [...(question.options || [])].sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested)).forEach(option => {
+          const node = button(option.text, 'btn sm ' + (option.suggested && opts.fill ? 'primary' : 'outline'), () => {
+            const result = state.choose(option.text, {immediate: question.oneTap === true && question.kind == null});
+            if (!result.ok) { status.className = 'qstatus error'; status.textContent = result.error; }
+          });
+          if (option.suggested) node.title = 'Suggested' + (because ? ': ' + because : '');
+          row.append(node);
+        });
+        controls.append(row);
+        return;
+      }
       const options = make('div', plain ? 'answer-options' : 'qoptions');
       [...(question.options || [])].sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested)).forEach(option => {
         const pick = () => choose(option.text, {immediate: question.oneTap === true && question.kind == null});
@@ -139,7 +157,7 @@
       badge.className = 'badge ' + (phase === 'sent' ? 'success' : 'attn');
       if (phase === 'pending') {
         status.textContent = "Answering '" + s.answer + "'...";
-        undoButton = button('Undo ' + s.secondsLeft, 'btn', () => state.undo());
+        undoButton = button('Undo ' + s.secondsLeft, compact ? 'btn outline sm' : 'btn', () => state.undo());
         controls.append(undoButton);
       } else if (phase === 'sending') {
         status.textContent = "Sending '" + s.answer + "'...";

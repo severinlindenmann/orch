@@ -652,6 +652,12 @@ dialog.sheet{width:100%}
 .qstatus.conflict,.qstatus.notsent{color:var(--warning)}
 .qstatus.error{color:var(--danger)}
 .qcard[data-phase=sent]{border-left-color:var(--success)}
+/* ORCH-3902: the compact card of a Home Needs you row: the choices as small buttons at the row's end, Undo in place */
+.qcard.qcompact{padding:0;background:none;border:0;border-radius:0;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s2)}
+.qcompact .qcontrols,.qcompact .qoptions{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0}
+.qcompact .qstatus{font-size:var(--fs-meta);color:var(--text-muted)}
+.qcompact .qstatus.pending{padding:0;background:none}
+.qcompact .qstatus.error{color:var(--danger)}
 .evs{display:flex;gap:var(--s3);flex-wrap:wrap}
 .tile{display:flex;flex-direction:column;gap:var(--s1);width:136px;min-height:var(--h);padding:0;background:none;border:0;text-align:left;flex:none}
 .tile-img{position:relative;display:block;width:136px;height:84px;border-radius:var(--r1);overflow:hidden;background:var(--surface-2);border:1px solid var(--border)}
@@ -712,6 +718,9 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .section-head{flex-wrap:wrap}
   .qoptions{align-items:stretch;flex-direction:column}
   .qcard[data-phase=pending] .qcontrols .btn{width:100%}
+  .qcompact .qoptions{flex-direction:row;align-items:center}
+  .qcard.qcompact{justify-content:flex-start}
+  .qcompact[data-phase=pending] .qcontrols .btn{width:auto}
   .preview-page{padding:var(--s4)}
   .preview-metrics{grid-template-columns:minmax(0,1fr)}
 }
