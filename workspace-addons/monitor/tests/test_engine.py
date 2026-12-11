@@ -296,3 +296,54 @@ def test_the_loop_writes_state_only_when_something_changed(env, monkeypatch):
     for i in range(6):  # calm numbers that move a little every 10 s
         tick(env, T0 + i * 10, mem_avail=8.0 + (i % 2) * 0.1)
     assert len(writes) <= 3  # the first look, a minute value, at most one heartbeat
+
+
+def test_a_worse_rule_speaks_once_more_not_on_every_tick(env):
+    """ORCH-3809: b-disk-low fires at 19 GB free; at 14 GB it speaks once more, then stays quiet while it stays."""
+    root = env["root"]
+    t = T0
+    for _ in range(8):  # 19 GB free for longer than the rule's 5 minutes: it fires
+        tick(env, t, free=19.0)
+        t += 60
+    for _ in range(30):  # 14 GB free, a look every 10 s for 5 minutes
+        tick(env, t, free=14.0)
+        t += 10
+    spoke = [a for a in store.actions(root, rule="b-disk-low") if a.get("do") == "suggest"]
+    assert len(spoke) == 2  # the fire, then one "worse"; never one per look
+    tick(env, t, free=8.0)  # clearly worse than when it last spoke: once more
+    tick(env, t + 10, free=8.0)
+    spoke = [a for a in store.actions(root, rule="b-disk-low") if a.get("do") == "suggest"]
+    assert len(spoke) == 3
+
+
+def test_a_suggest_keeps_one_proposal_per_alert_and_drops_it_on_clear(env):
+    """ORCH-3809: a newer proposal replaces the alert's old one, and the rule clearing takes it away."""
+    from orch_monitor import judge
+
+    root, tid = env["root"], env["tid"]
+    rule = rules.validate(
+        {
+            "id": "r_sugg0001",
+            "title": "Too many sims",
+            "watch": {"programs": "Sim"},
+            "when": {"metric": "count", "over": 1, "for": "0s", "clear": 1},
+            "then": {"do": "suggest"},
+            "tell": "starter",
+            "ticket": tid,
+            "made_by": "agent:claude",
+        }
+    )
+    members = [{"pid": 11, "start": T0 - 900, "name": "Sim", "memory_gb": 1.0, "ticket": tid}]
+    target = {"key": "Sim", "label": "Sim", "ticket": tid, "members": members, "values": {}}
+    st = {"rules": {}, "proposals": {}, "alerts": {}, "holds": {}, "pending_stops": {}}
+    ep, said = None, []
+    for i, n in enumerate([2, 2, 10, 10, 10, 10, 1]):
+        target["values"] = {"count": n}
+        event, ep = judge.step(rule, n, ep, T0 + i * 10)
+        said += act.handle(root, rule, target, event, ep, st, None, T0 + i * 10)
+        if n == 10:
+            alert = st["alerts"]["r_sugg0001|Sim"]
+            assert list(st["proposals"]) == [alert["proposal"]]  # one proposal, the alert's newest
+    assert [r["do"] for r in said] == ["suggest", "suggest", "clear"]  # fire, worse once, clear
+    assert sum(1 for a in env["notices"] if a[0] == "log") == 2
+    assert st["alerts"] == {} and st["proposals"] == {}  # cleared: the button goes with the alert
