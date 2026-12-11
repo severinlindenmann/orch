@@ -1153,14 +1153,14 @@ def test_first_join_keeps_the_local_history_and_never_stacks_new_starts(machines
     bare = tmp_path / "second.git"
     subprocess.run(["git", "init", "--bare", str(bare)], capture_output=True, check=True)
     configure(a, bare)
-    monkeypatch.setattr(repo, "push", lambda *_a, **_k: (_ for _ in ()).throw(repo.Refused("offline")))
-    assert run(a)["last_error"] == "offline"
-    started = step.oid(a, "HEAD")
-    assert step.oid(a, step.KEPT_HISTORY + old) == old  # the older history keeps a name, not only the reflog
-    assert run(a)["last_error"] == "offline"
-    assert step.oid(a, "HEAD") == started  # a second failed pass reuses the new start
-    monkeypatch.undo()
-    monkeypatch.setenv("ORCH_SYNC_REMOTE_PREVIEW", "1")
+    with monkeypatch.context() as m:  # not monkeypatch.undo(): that also drops the conftest's private HOME
+        m.setattr(repo, "push", lambda *_a, **_k: (_ for _ in ()).throw(repo.Refused("offline")))
+        assert run(a)["last_error"] == "offline"
+        started = step.oid(a, "HEAD")
+        # the older history keeps a name, not only the reflog
+        assert step.oid(a, step.KEPT_HISTORY + old) == old
+        assert run(a)["last_error"] == "offline"
+        assert step.oid(a, "HEAD") == started  # a second failed pass reuses the new start
     success(a)
     assert remote_sha(bare).decode() == started == step.oid(a, "HEAD")
     assert old not in repo.git(a, "rev-list", "HEAD").stdout.decode()  # the new address never gets it
