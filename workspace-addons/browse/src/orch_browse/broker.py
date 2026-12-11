@@ -1383,6 +1383,11 @@ def serve(root: Path, tid: str) -> int:
     faulthandler.enable()
     if hasattr(faulthandler, "register") and hasattr(__import__("signal"), "SIGUSR1"):
         faulthandler.register(__import__("signal").SIGUSR1)  # a stuck broker shows its stack in broker.log
+    r = channel.call(paths.run_dir(root, tid), "ping", [], timeout=5)
+    if r and r.get("ok"):
+        # a broker already serves this ticket: starting would delete its profile and take its socket
+        print("A browser already runs for this ticket; this start stops.", file=sys.stderr, flush=True)
+        return 3
     asyncio.run(_main(Broker(root, tid)))
     return 0
 

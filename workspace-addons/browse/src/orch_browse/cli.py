@@ -152,6 +152,9 @@ def _start_broker(root: Path, tid: str, run: Path) -> None:
         if r and r.get("ok"):
             return
         if proc.poll() is not None:
+            r = channel.call(run, "ping", [], timeout=5)  # it stopped because another broker answers
+            if r and r.get("ok"):
+                return
             break
         st = paths.read_state(run)
         if st.get("state") == "ended":
@@ -193,7 +196,13 @@ def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]
                 "This ticket's site list is empty, so no page can open. Ask the person to add the site: "
                 f"orch browse sites add {tid} <site> (or, for every ticket: orch browse sites --workspace add <site>)"
             )
-        _start_broker(root, tid, run)
+        with paths.start_lock(run) as got:
+            if not got:
+                return 2, "The browser is still starting. Try again in a minute."
+            # another open may have started it while this one waited for the lock
+            r = channel.call(run, "ping", [], timeout=5)
+            if not (r and r.get("ok")):
+                _start_broker(root, tid, run)
     if cmd == "ask-person":
         cmd = "ask"
         print(
