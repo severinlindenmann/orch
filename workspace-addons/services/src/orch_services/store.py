@@ -265,6 +265,36 @@ def save(root: Path, rec: dict) -> None:
     write_json(records_dir(root) / f"{rec['id']}.json", rec)
 
 
+def create(root: Path, rec: dict) -> None:
+    """Save a NEW record: refused when the id is already taken, also by a second add of the same id at the same
+    moment (the whole file is linked into place in one step, so two adds can never both win or overwrite)."""
+    path = records_dir(root) / f"{rec['id']}.json"
+    taken = Refused(f"There is already a service {rec['id']}. Pick another id, or remove it first.")
+    if path.exists() or path.is_symlink():
+        raise taken
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        with open(tmp, "x", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, path)  # fails when the name exists: one winner
+        except FileExistsError:
+            raise taken from None
+        except OSError:  # a disk without hard links: claim the name, then fill it
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                raise taken from None
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(tmp.read_text(encoding="utf-8"))
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def delete(root: Path, sid: str) -> None:
     check_id(sid)
     for p in (records_dir(root) / f"{sid}.json", state_path(root, sid)):

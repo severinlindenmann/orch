@@ -346,3 +346,69 @@ def test_the_first_previews_record_stays_orchs(ws):
         assert switches.owned(ws, "claude", "rules") == ["/h/CLAUDE.md"]
     rec.write_text(json.dumps({"schema": "orch.skills-owned/1", "skills": [1, None]}), encoding="utf-8")
     assert switches.owned(ws, "claude", "skill") == []
+
+
+# ---------------------------------------------------------------- ORCH-3853: Notepad files, style kept, no tracebacks
+
+
+def test_a_settings_file_saved_by_notepad_is_switched_and_keeps_its_style(ws):
+    """A byte order mark, CRLF line ends and 4-space indent stay: one switch is a small change, not a whole file."""
+    (ws / ".claude").mkdir(exist_ok=True)
+    raw = json.dumps({"hooks": {"SessionStart": []}}, indent=4).replace("\n", "\r\n")
+    (ws / SETTINGS).write_bytes(("﻿" + raw + "\r\n").encode("utf-8"))
+    assert model.turn(ws, "skill:workspace:release-walk", on=False)["changed"]
+    got = (ws / SETTINGS).read_bytes()
+    assert got.startswith("﻿".encode()) and got.endswith(b"}\r\n") and b"\n" not in got.replace(b"\r\n", b"")
+    assert b'\r\n    "hooks": {' in got and b'\r\n        "release-walk": "off"' in got
+    assert json.loads(got.decode("utf-8-sig"))["skillOverrides"] == {"release-walk": "off"}
+
+
+@pytest.mark.parametrize(
+    "before,indent",
+    [
+        ('{\n\t"a": 1\n}\n', '\n\t"skillOverrides"'),
+        ('{"a": 1}', '"skillOverrides"'),
+        ('{\n  "a": 1\n}', '\n  "skillOverrides"'),
+    ],
+)
+def test_a_switch_keeps_tabs_one_line_and_no_end_newline(ws, before, indent):
+    (ws / ".claude").mkdir(exist_ok=True)
+    (ws / SETTINGS).write_text(before, newline="")
+    model.turn(ws, "skill:workspace:release-walk", on=False)
+    got = (ws / SETTINGS).read_bytes().decode()
+    assert indent in got and got.endswith("\n") == before.endswith("\n") and "\r" not in got
+
+
+def test_switches_json_text_of_a_new_file_is_two_spaces():
+    assert switches._json_text({"a": 1}) == '{\n  "a": 1\n}\n'
+
+
+def test_toml_and_shared_files_with_a_byte_order_mark_are_read(ws):
+    from orch_skills import shared, tomlswitch
+
+    assert tomlswitch._strict("﻿[mcp_servers.x]\nenabled = false\n") == {"mcp_servers": {"x": {"enabled": False}}}
+    p = ws / shared.SHARED
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes("﻿".encode() + json.dumps({"offered": {"github": 3}}).encode())
+    assert shared.offered(ws) == {"github": 3}
+
+
+def test_a_damaged_history_is_read_without_a_crash(ws, capsys):
+    p = ws / cli.HISTORY
+    p.parent.mkdir(parents=True, exist_ok=True)
+    good = json.dumps({"who": "human:Anna", "what": "off", "name": "x"})
+    p.write_bytes(b"\xff\xfe broken \x80\n" + good.encode() + b"\n")
+    assert cli.main(["--dir", str(ws), "history", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["history"]
+    assert [r["name"] for r in rows] == ["x"]
+
+
+def test_a_file_orch_may_not_change_is_one_sentence_not_a_traceback(ws, capsys, monkeypatch):
+    def deny(*a, **k):
+        raise PermissionError(13, "Permission denied", str(ws / SETTINGS))
+
+    monkeypatch.setattr(model, "turn", deny)
+    code = cli.main(["--dir", str(ws), "act", "off", "skill:orch:orch-hello", "--json"])
+    assert code == 2
+    err = json.loads(capsys.readouterr().out)["error"]
+    assert err.startswith("orch could not read or change the file settings.local.json (Permission denied)")
