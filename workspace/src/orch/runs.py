@@ -820,6 +820,7 @@ def claim(
     prepare: bool = False,
     hand: bool = False,
     retry_of: str | None = None,
+    start_opts: dict | None = None,
 ) -> dict:
     """Take the claim on a ticket, or raise Busy. A busy ticket queues `busy_text` as input (same lock).
     hand: `orch run claim` with no process of orch's (a session or a sprint job works on it): its start
@@ -878,6 +879,8 @@ def claim(
             retry_of
         ):  # the one retry of a start that ran out of time: in the record from the start (ORCH-3658)
             rec["retry_of"] = retry_of
+        if start_opts:  # how this start was asked for, so its one retry starts the same way (ORCH-3992)
+            rec["start_opts"] = start_opts
         if prepare:
             rec["prepare"] = True
         if any(not i.get("delivered_at") for i in _pending_read(root, tid)):
@@ -1307,6 +1310,9 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
     if rec.get("retry_of") or rec.get("prepare") or tickets.is_general(root, tid):
         return False
     st = start_state(rec, at)
+    # ORCH-3992: the first start's API credit, model, --allow, fresh and priority, not only its tool and mode
+    opts = rec.get("start_opts") if isinstance(rec.get("start_opts"), dict) else {}
+    credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else opts.get("credit")
     try:
         start(
             root,
@@ -1314,6 +1320,11 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
             rec.get("by") or "orch",
             agent=rec.get("agent"),
             mode=rec.get("mode"),
+            fresh=bool(opts.get("fresh")),
+            allow=opts.get("allow") or None,
+            credit=credit or None,
+            model=opts.get("model"),
+            priority=opts.get("priority") or "normal",
             _retry_of=rec["run"],
         )
     except Exception as e:  # noqa: BLE001 - the retry may be refused (limit, busy): the ticket then waits
@@ -2366,6 +2377,16 @@ def start(
         if mode == "live"
         else no_live_reason(a, live_ok, credit=credit is not None, asked=asked, by=by, prepare=_prepare)
     )
+
+    def start_opts(how: str) -> dict:
+        """The start's own choices (runs_live.again plus model and priority), names and words only."""
+        o = runs_live.again(how, agent, fresh, allow, credit)
+        if model:
+            o["model"] = model
+        if priority != "normal":
+            o["priority"] = priority
+        return o
+
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -2380,6 +2401,8 @@ def start(
             model_hint=model_hint,
             over_limit=over_limit,
             start=runs_live.again("live", agent, fresh, allow),
+            start_opts=start_opts("live"),
+            retry_of=_retry_of,
         )
         r["notes"] = notes + r.get("notes", []) + ([notice] if notice else [])
         if gone:
@@ -2425,6 +2448,7 @@ def start(
             busy_text=None if _prepare else text,
             prepare=_prepare,
             **({"retry_of": _retry_of} if _retry_of else {}),
+            start_opts=start_opts("oneshot"),
             # until the wrapper is spawned this process holds the claim: when it is killed (the dashboard
             # cuts a slow Start off; on Windows that gives no clean-up) the claim reads dead at once and the
             # next Start replaces it, instead of looking alive for the whole lease (ORCH-2362)
