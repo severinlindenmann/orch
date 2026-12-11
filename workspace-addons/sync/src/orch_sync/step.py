@@ -156,7 +156,9 @@ def document(path, data):
             schema = Path(__file__).parent / "schemas" / f"{name}.schema.json"
             if not schema.exists():  # the wheel includes these authoritative contracts
                 schema = Path(__file__).resolve().parents[4] / "contracts" / f"{name}.schema.json"
-            validator = Draft202012Validator(json.loads(schema.read_text()), format_checker=FormatChecker())
+            validator = Draft202012Validator(
+                json.loads(schema.read_text(encoding="utf-8")), format_checker=FormatChecker()
+            )
             if not validator.is_valid(value) or doc.get("id") != Path(path).stem:
                 raise pause.Pause(f"Ticket has a problem: {path}", [path])
     return doc
@@ -734,11 +736,11 @@ def step_lock(root):
         try:
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            if not procs.owner_dead(p.read_text()):
+            if not procs.owner_dead(p.read_text(encoding="utf-8")):
                 raise repo.Refused("Sync is already running") from None
             p.unlink()
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(procs.own_token())
     from .approval import manifest_cache
 
@@ -765,7 +767,12 @@ def _remote_moved(root, paused, remote_allowed):
 
 
 def _run(root, reason, now, remote_allowed):
-    previous = cli.read(root, "state")
+    try:
+        previous, unreadable = cli.read(root, "state"), False
+    except (ValueError, RecursionError):
+        # ORCH-3832: a state file that cannot be read (bad bytes, broken JSON) must not stop every pass for good:
+        # start from an empty state; this pass writes a good one again. A pause is found again by looking.
+        previous, unreadable = {}, True
     paused = pause.verified_pause(root, previous)  # a planted or edited pause is none: look again
     previous = {**previous, "paused": paused}
     if paused:
@@ -775,6 +782,8 @@ def _run(root, reason, now, remote_allowed):
             return previous
         previous = {**previous, "paused": None}  # the remote changed: look again
     state = previous | {"last_error": None, "skipped": [], "notices": [], "reason": reason}
+    if unreadable:
+        state["notices"].append("The sync state file could not be read; sync started it again")
     remote = started = None
     try:
         repo.local_dir(root)

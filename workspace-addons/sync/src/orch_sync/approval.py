@@ -54,7 +54,11 @@ def local_ext(root):
     of a ticket while it is not there. Old records with mac or counter fields load as before (fields ignored)."""
     p = repo.safe(root, LOCAL_EXT)
     try:
-        data = json.loads(p.read_text()) if p.is_file() and p.stat().st_size <= LOCAL_EXT_BYTES else None
+        data = (
+            json.loads(p.read_text(encoding="utf-8"))
+            if p.is_file() and p.stat().st_size <= LOCAL_EXT_BYTES
+            else None
+        )
     except (OSError, ValueError, RecursionError):
         data = None
     if not isinstance(data, dict) or data.get("schema") != LOCAL_EXT_SCHEMA:
@@ -92,7 +96,7 @@ def held(root, tid=None):
     for p in sorted(folder.glob(f"{tid}-*.json" if tid else "t_*.json")):
         owner = p.name.split("-", 1)[0]
         try:
-            data = json.loads(p.read_text()) if p.stat().st_size <= 1024 * 1024 else None
+            data = json.loads(p.read_text(encoding="utf-8")) if p.stat().st_size <= 1024 * 1024 else None
         except (OSError, ValueError, RecursionError):
             data = None
         if _block_ok(root, owner, data):
