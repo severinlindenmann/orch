@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, remote, rules, store
+from . import act, api, catalogue, charts, remote, rules, store
 from .rules import RuleError
 
 ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
@@ -664,6 +664,7 @@ def view_doc(root: Path) -> dict:
         }
     )
     rd = api.rules_doc(root)
+    blocks.extend(charts.blocks(root, rd["rules"]))
     blocks.append(
         {
             "type": "table",

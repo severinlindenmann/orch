@@ -30,6 +30,10 @@ ENTRY_WORDS = {
     "run-logs": "old run logs",
     "simulators": "unused Simulators",
     "browser-profiles": "test browser profiles",
+    "vm-run-logs": "old Windows test run folders",
+    "simulators-unavailable": "unused Simulators",
+    "uv-cache": "unused Python packages",
+    "npm-cache": "unused npm packages",
 }
 
 
@@ -166,7 +170,9 @@ def sentence(status: dict[str, Any], computer: dict[str, Any]) -> dict[str, Any]
 
     waiting = int(hold.get("waiting") or (computer.get("helpers") or {}).get("waiting") or 0)
     if hold.get("on") and cid == "this":
-        why = "the disk is nearly full" if hold.get("why") == "disk" else "memory is nearly full"
+        why = {"disk": "the disk is nearly full", "processor": "the processor is overloaded"}.get(
+            hold.get("why"), "memory is nearly full"
+        )
         who = count_word(waiting, "helper") + (" waits" if waiting == 1 else " wait") if waiting else "New helpers wait"
         say, tone = f"{who} to start: {why}.", FULL
     elif d_tone == FULL:
@@ -234,7 +240,9 @@ def needs_rows(status: dict[str, Any]) -> list[dict[str, Any]]:
         s = sentence(status, c)
         stop = next((a for a in s["actions"] if a.get("verb") == "stop"), None)
         if cid == "this" and hold.get("on"):
-            title = f"{name}: {'disk' if hold.get('why') == 'disk' else 'memory'} full"
+            title = f"{name}: " + {"disk": "disk full", "processor": "processor overloaded"}.get(
+                hold.get("why"), "memory full"
+            )
             text = " ".join(x for x in (s["say"], s["more"]) if x)
             rows.append(
                 _row(
