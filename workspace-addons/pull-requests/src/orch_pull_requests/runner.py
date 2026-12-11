@@ -821,9 +821,11 @@ class Runner:
     def unblock(self, repo: str, base: str) -> None:
         """Something merged into base: no check blocks it; the entries held back wait no longer."""
         self._last_red.pop((repo, base), None)
-        if not any((b["repo"], b["base"]) == (repo, base) for b in store.blocks(self.root)):
+        gone = [b for b in store.blocks(self.root) if b["repo"] == repo and (b["base"] == base or not base)]
+        if not gone:
             return
-        store.set_block(self.root, repo, base, None)
+        for b in gone:
+            store.set_block(self.root, repo, b["base"], None)
         self.log(f"Something merged into {base}: the merge queue builds groups again.")
         for r in store.waiting(self.root):
             if r.get("repo") == repo and str(r.get("why") or "").startswith(BLOCKED):
