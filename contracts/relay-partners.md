@@ -155,19 +155,20 @@ bytes: new on every connect, so nothing of an earlier connection applies to a ne
    not match the relay at that address"); A is never called. A partner that is not removed with the same code:
    `409`. A partner with the invite's relay id under another code: `409` once B's admin confirmed it; while it
    is still waiting for B's admin it is removed (`removed_by_you`, a log line names both addresses) and replaced
-   by this one, because this invite's code was checked at its own address and that hello's was not. So a relay
-   that claimed another relay's id first cannot keep the real one out (ORCH-3769).
+   by this one, because pasting an invite is the admin's own choice of whom to connect and a hello is not; if
+   A then refuses the hello, the replaced row comes back as it was. So a relay that claimed another relay's id
+   first cannot keep the real one out (ORCH-3769).
 2. B stores A as `waiting` and posts `POST /fed/v1/hello` to A:
    `{"invite_id", "secret", "card", "card_sig", "hello", "sig"}` (`card`, `card_sig` = B's served card).
 3. A checks, in order: the invite exists and is open (else `401 invite_gone`, no try counted); the secret matches
    in constant time (`401 bad_code`); B's card (section 4, `422 bad_card`); B is not A itself; B's signing key is
    not blocked (`403 blocked`, with the date); the hello verifies with the key in B's card (`401 bad_hello`) and
    names this invite, A's relay id, A's signing key and the hash of B's card; `created_ms` within 5 minutes of A's
-   clock (`401 clock`); no partner that is not removed has B's signing key (`409 already_partner`) or B's relay
-   id under another key (`409 relay_id_taken`; the line goes on that partner's log with the address that claimed
-   it). Then A fetches B's card from the **origin in B's card** (same rules as step 1) and requires the same
-   signing key and relay id there (`422 bad_card`), so nobody can show another relay's address under their own
-   key. The name and the relay id are only what B says: the relay id is a random label, not bound to the key
+   clock (`401 clock`); no partner that is not removed has B's signing key (`409 already_partner`). Then A
+   fetches B's card from the **origin in B's card** (same rules as step 1) and requires the same signing key and
+   relay id there (`422 bad_card`), so nobody can show another relay's address under their own key. Then no
+   partner that is not removed may have B's relay id under another key (`409 relay_id_taken`; a line on that
+   partner's log names B's checked address). The name and the relay id are only what B says: the relay id is a random label, not bound to the key
    (it stays when keys are made new), so the codes the admins compare are what tell relays apart (ORCH-3769).
    A hello never replaces a partner. Every refusal after the first check counts as a try. In **one
    transaction** A checks the invite is still open, marks it used and stores B as `waiting`. If the hello fails,

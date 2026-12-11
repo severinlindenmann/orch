@@ -1060,14 +1060,8 @@ fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
             "already a partner",
         ));
     }
-    if let Some(other) = live_by_relay(c, &app.key, &card.relay_id)? {
-        return Err(relay_id_taken(
-            c,
-            &other,
-            &card,
-            |code, status, msg, why| fail(code, status, msg, why),
-        ));
-    }
+    // A relay id held here under another key is checked in `hello`, after B's card was fetched from its own
+    // address, so the address logged on that partner is one B really serves.
     Ok(HelloStep::Check(Box::new(HelloOk {
         invite_id,
         label,
@@ -1081,8 +1075,8 @@ fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
 /// A hello whose card names a relay id that a partner here (not removed) already has under another code
 /// (ORCH-3769). The relay id is a random label, not bound to the key, so a relay holding an invite could claim
 /// another relay's id: it is refused, and the line goes on the row that has the id, naming the address that
-/// claimed it, so the admin sees it. A hello never replaces a row; only the admin pasting an invite does (see
-/// `admin_accept_invite`), so a fake claim that came first cannot keep the real relay out.
+/// claimed it (checked: B serves that card there), so the admin sees it. A hello never replaces a row; only the admin pasting an invite does (see
+/// `admin_accept_invite`, the admin's own choice), so a fake claim that came first cannot keep the real relay out.
 fn relay_id_taken(
     c: &Connection,
     other: &Row,
@@ -1170,7 +1164,7 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
             &c,
             &other,
             &h.card,
-            |code, status, msg, _| refuse(status, code, msg.to_string()),
+            |code, status, msg, why| count_try(&c, &h.invite_id, code, status, msg, why),
         ));
     }
     let id = rand_id("pt_", 10);
@@ -1581,21 +1575,23 @@ async fn admin_cancel_invite(
     Ok(Json(json!({"ok": true})))
 }
 
-/// `POST /admin/api/partners/accept` `{"invite": "<text>"}`: we got an invite. Checks their card against the
-/// invite, sends our hello; both relays now wait for both admins to confirm the codes.
-/// A row the admin's pasted invite may replace: still waiting, never confirmed by our admin, and under another
-/// code than the invite's (the same code is the same relay: already connected or waiting).
+/// A row the admin's pasted invite may replace (ORCH-3769): still waiting, never confirmed by our admin, and under
+/// another code than the invite's (the same code is the same relay: already connected or waiting). The paste is
+/// the admin's own choice of whom to connect; a hello is not.
 fn replaceable(r: &Row, invite_code: &str) -> bool {
-    r.state == "waiting"
-        && !r.ours_ok
-        && msgsig::fingerprint(&r.sign_key)
-            .chars()
+    let norm = |s: &str| {
+        s.chars()
             .filter(|c| !c.is_whitespace() && *c != '-')
             .map(|c| c.to_ascii_uppercase())
             .collect::<String>()
-            != invite_code.to_ascii_uppercase()
+    };
+    r.state == "waiting"
+        && !r.ours_ok
+        && norm(&msgsig::fingerprint(&r.sign_key)) != norm(invite_code)
 }
 
+/// `POST /admin/api/partners/accept` `{"invite": "<text>"}`: we got an invite. Checks their card against the
+/// invite, sends our hello; both relays now wait for both admins to confirm the codes.
 async fn admin_accept_invite(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1624,7 +1620,7 @@ async fn admin_accept_invite(
         }
     }
     let (card, their_body) = fetch_card(&inv).await?;
-    let (id, hello_body) = {
+    let (id, hello_body, replaced) = {
         let c = app.db.lock().unwrap();
         let me = me(&app, &c)?;
         if let Some(at) = blocked_at(&c, &card.sign_key)? {
@@ -1643,8 +1639,8 @@ async fn admin_accept_invite(
                 "You are already connected to this relay, or waiting for it.",
             ));
         }
-        // ORCH-3769: a row with this relay id under another code that you never confirmed is replaced: this
-        // invite's code was checked against the card at its own address, a hello that came first was not.
+        // ORCH-3769: a row with this relay id under another code that you never confirmed is replaced by the
+        // invite you chose to paste (it comes back if their relay refuses this one).
         let replaced = match live_by_relay(&c, &app.key, &card.relay_id)? {
             Some(r) if replaceable(&r, &inv.fingerprint) => Some(r),
             Some(_) => {
@@ -1706,7 +1702,7 @@ async fn admin_accept_invite(
         tx.commit()?;
         let body = json!({"invite_id": inv.invite_id, "secret": inv.secret, "card": our["card"], "card_sig": our["sig"],
             "hello": b64(&hb), "sig": sign(&me, "relay-hello", &hb)});
-        (id, body)
+        (id, body, replaced.map(|r| r.id))
     };
     let res = post_to(&inv.origin, "/fed/v1/hello", &hello_body).await;
     let c = app.db.lock().unwrap();
@@ -1742,6 +1738,21 @@ async fn admin_accept_invite(
         }
         other => {
             c.execute("DELETE FROM partners WHERE id=?1", [&id])?;
+            if let Some(old) = &replaced {
+                // our new row is gone: the row it replaced comes back as it was
+                c.execute(
+                    "UPDATE OR IGNORE partners SET state='waiting', ended_at=NULL, end_why=NULL WHERE id=?1",
+                    [old],
+                )?;
+                log(
+                    &c,
+                    Some(old),
+                    "admin",
+                    "remove",
+                    "undone",
+                    "the invite that replaced it was refused",
+                );
+            }
             let (status, code, msg) = match &other {
                 Ok((s, v)) => {
                     let code = if *s == 404 {

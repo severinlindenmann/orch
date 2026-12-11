@@ -1172,3 +1172,34 @@ async fn a_pasted_invite_does_not_replace_a_partner_the_admin_confirmed() {
     assert_eq!(s, 409, "{v}");
     assert_eq!(a.only().await["their_code"], b.code());
 }
+
+#[tokio::test]
+async fn a_row_replaced_by_an_invite_their_relay_refuses_comes_back() {
+    // B claimed C's relay id first; A's admin pastes a C invite that is already used: C refuses it, so A keeps
+    // the row it had (nothing is lost on a failed attempt).
+    let (a, b, c, d) = (relay().await, relay().await, relay().await, relay().await);
+    let card = pose_as(&b, &c);
+    let p = partners::parse_invite(a.invite("x").await["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        a.fed(
+            "/fed/v1/hello",
+            &hello_body(&card, &p, &a, &b.signer(), now_ms())
+        )
+        .await
+        .0,
+        200
+    );
+    let before = a.only().await;
+    let inv_c = c.invite("A").await;
+    assert_eq!(d.accept(inv_c["text"].as_str().unwrap()).await.0, 201);
+    let (s, v) = a.accept(inv_c["text"].as_str().unwrap()).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (502, Some("refused_by_them")),
+        "{v}"
+    );
+    let after = a.only().await;
+    assert_eq!(after["id"], before["id"]);
+    assert_eq!(after["state"], "waiting");
+    assert_eq!(after["end_why"], Value::Null);
+}
