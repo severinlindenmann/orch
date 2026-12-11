@@ -148,7 +148,7 @@ _send = _signal
 def stop_programs(members: list[dict], table, helper_pids: set, now: float) -> list[dict]:
     """Politely stop these programs and what they started (children first), each only after its start time is
     checked again. Returns [{pid, start, name, memory_gb, ok}]; the force follows later (pending). On Windows a
-    refused polite stop is ok too: the force step is what stops a console program there."""
+    refused polite stop of a program that still runs is ok too: the force step stops a console program there."""
     done = []
     by_pid = {p.pid: p for p in table}
     for m in members:
@@ -166,8 +166,9 @@ def stop_programs(members: list[dict], table, helper_pids: set, now: float) -> l
                 continue
             sent = _send(g["pid"], False)
             # Windows: taskkill without /F is refused by console programs ("can only be terminated forcefully").
-            # Such a program still waits for the force step (its start time is checked again before it).
-            done.append({**g, "ok": sent or WINDOWS})
+            # Such a program, when it still runs, waits for the force step (its start time is checked again then).
+            ok = sent or (WINDOWS and _still_same(g["pid"], g["start"]))
+            done.append({**g, "ok": ok})
     return done
 
 

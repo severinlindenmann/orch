@@ -77,3 +77,17 @@ def test_windows_program_without_start_time_is_never_signalled(monkeypatch):
     monkeypatch.setattr(act, "_send", lambda pid, force: signals.append(pid) or True)
     table = [Proc(600, 4, None, 0.0, 0.0, None, "node.exe", "node.exe")]
     assert act.stop_programs([_member(600, None)], table, set(), T0) == [] and signals == []
+
+
+def test_windows_refused_polite_stop_of_a_gone_program_is_not_counted(monkeypatch):
+    monkeypatch.setattr(act, "WINDOWS", True)
+    checks = iter([True, False])  # same before the polite stop, gone after it
+    monkeypatch.setattr(act, "_still_same", lambda pid, start: next(checks))
+    monkeypatch.setattr(act, "_send", lambda pid, force: False)
+    table = [Proc(600, 4, None, 0.0, 0.0, 40.0, "node.exe", "node.exe")]
+    assert act.stop_programs([_member(600, T0 - 40)], table, set(), T0)[0]["ok"] is False
+
+
+def test_windows_pid_reused_after_the_snapshot_has_no_age(monkeypatch):
+    _fake_windows(monkeypatch, [(600, 500, "node.exe")], {600: T0 + 30})
+    assert sample.processes_windows(now=T0)[0].age_s is None

@@ -444,8 +444,12 @@ def _win_started(pid: int) -> float | None:
     Without it no program would have an age: Monitor could not tell orch's programs and stop rules skipped all."""
     from ctypes import wintypes
 
-    k = ctypes.windll.kernel32
+    k = ctypes.WinDLL("kernel32", use_last_error=True)  # own handle: never change the shared windll's types
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k.OpenProcess.restype = wintypes.HANDLE
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.GetProcessTimes.restype = wintypes.BOOL
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
     h = k.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
         return None
@@ -467,16 +471,18 @@ def _win_table() -> list[tuple[int, int, str]]:
 
 def processes_windows(now: float | None = None) -> list[Proc]:
     """Every process with its age, so launch records and the start-time check before a stop work on Windows."""
+    now = time.time() if now is None else now
     try:
         table = _win_table()
     except (ImportError, OSError, ValueError, AttributeError):
         return []
-    now = time.time() if now is None else now
     out = []
     for pid, ppid, name in table:
         try:
             st = _win_started(pid) if pid > 4 else None  # 0 idle, 4 System: never opened
         except (OSError, ValueError, AttributeError):
+            st = None
+        if st is not None and st > now + 1:  # started after the snapshot: the pid was reused in between
             st = None
         age = max(0.0, now - st) if st is not None else None
         out.append(Proc(pid, ppid, None, 0.0, 0.0, age, name[:80], name))
