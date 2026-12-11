@@ -122,7 +122,20 @@ OPTIONS = (
 # safegit empties core.sshCommand (it never talks to a network); an EMPTY sshCommand would be run as a shell
 # command, so sync's network calls name git's own default, `ssh` from the sanitized PATH. GIT_SSH_COMMAND, if
 # the person set one, still wins.
-NETWORK_OPTIONS = ("core.sshCommand=ssh -o BatchMode=yes",)  # never a prompt (no terminal, nobody to answer)
+NETWORK_OPTIONS = (
+    # never a prompt (no terminal, nobody to answer); a dead ssh link ends within a minute (no answer to 4 checks)
+    "core.sshCommand=ssh -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
+    # A transfer may run long (see transfer_timeout); one that stalls still ends: https below 1 KB/s for a minute
+    "http.lowSpeedLimit=1000",
+    "http.lowSpeedTime=60",
+)
+# Time limits of the network calls (ORCH-3835). A reachability probe (ls-remote) gets NET_TIMEOUT. A fetch or push
+# moves files: NET_TIMEOUT plus its size at a slow uplink (RATE, about 2 Mbit/s), never more than MAX_TRANSFER.
+# A fixed 60 s cut a first push of 100 MB at 10 Mbit/s every pass, which then counted as offline and started over.
+NET_TIMEOUT = 60
+RATE = 250_000  # bytes per second
+LARGEST_TREE = 500_000_000  # the most one tree may hold (step.validate_tree): about what one fetch brings
+MAX_TRANSFER = 3600
 # An address that was only typed (`orch sync act check`): not the person's own ssh command either, in batch mode,
 # with no credential helper (safegit's empty one; helpers only for the configured origin) and no prompt; no ssh
 # config, and none of the person's keys or agent identities offered to a host that was only typed.
@@ -646,9 +659,23 @@ def inspect_local(root, url):
         raise refuse()
 
 
-def fetch(root, timeout=60):
+def transfer_timeout(size):
+    """Seconds a fetch or push of `size` bytes may take: NET_TIMEOUT plus the size at RATE, at most MAX_TRANSFER."""
+    return min(NET_TIMEOUT + max(0, int(size)) / RATE, MAX_TRANSFER)
+
+
+def outgoing_size(root, head, remote=None):
+    """Bytes of the objects a push of `head` sends that `remote` does not have yet (git's own count of their
+    stored size, close to what goes over the wire)."""
+    revisions = [head] + (["--not", remote] if remote else [])
+    out = git(root, "rev-list", "--objects", "--disk-usage", *revisions).stdout.strip()
+    return int(out) if out.isdigit() else 0
+
+
+def fetch(root, timeout=None):
     """Fable A11/B3: fetch only the state branch, never every branch a peer pushes. A remote without the
-    branch yet (a new empty repository) is empty, not offline."""
+    branch yet (a new empty repository) is empty, not offline. The probe that tells offline gets NET_TIMEOUT; the
+    fetch itself, whose size is not known before, gets the time of the largest tree sync takes in."""
     ref = "refs/remotes/origin/orch-state"
     # The exit code says whether the branch is there (2 = absent), never a text the remote can print or that
     # depends on git's language.
@@ -658,20 +685,24 @@ def fetch(root, timeout=60):
         "--exit-code",
         "origin",
         "refs/heads/orch-state",
-        timeout=timeout,
+        timeout=NET_TIMEOUT if timeout is None else timeout,
         allowed_codes=(0, 2),
     )
     if probe.returncode == 2:
         git(root, "update-ref", "-d", ref)
         return
+    if timeout is None:
+        timeout = transfer_timeout(LARGEST_TREE)
     git(root, "fetch", "--no-tags", "origin", f"+refs/heads/orch-state:{ref}", timeout=timeout)
 
 
-def push(root, head, timeout=60):
+def push(root, head, remote=None, timeout=None):
     """Push `head` as the state branch. True when the remote took it; False when it refused it as not a fast
     forward (someone pushed first: fetch and merge again). Read from git's --porcelain lines on stdout (flag
     `!` and `[rejected]`), never from stderr, which the remote side can write to and which depends on git's
-    language."""
+    language. `remote`: the remote's last fetched commit; the time limit grows with what is sent beyond it."""
+    if timeout is None:
+        timeout = transfer_timeout(outgoing_size(root, head, remote))
     pushed = git(
         root,
         "push",

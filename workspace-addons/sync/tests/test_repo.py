@@ -1,5 +1,6 @@
 import hashlib
 import itertools
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -826,3 +827,69 @@ def test_recover_junction(ready, monkeypatch):
     monkeypatch.setattr(repo.shutil, "rmtree", forbidden)
     repo.recover(ready)
     assert removed == [junction]
+
+
+def test_transfer_timeout_grows_with_size():
+    # ORCH-3835: a fixed 60 s cut a first push of 100 MB at 10 Mbit/s (about 80 s) every pass
+    assert repo.transfer_timeout(0) == repo.NET_TIMEOUT
+    assert repo.transfer_timeout(100_000_000) >= 100_000_000 / 1_250_000 * 2  # twice what 10 Mbit/s needs
+    assert repo.transfer_timeout(10**12) == repo.MAX_TRANSFER
+    assert repo.transfer_timeout(repo.LARGEST_TREE) <= repo.MAX_TRANSFER
+
+
+def _timeouts(monkeypatch):
+    seen, real = [], repo.git
+
+    def spy(root, *args, **kw):
+        seen.append((args[0], kw.get("timeout", 60)))
+        return real(root, *args, **kw)
+
+    monkeypatch.setattr(repo, "git", spy)
+    return seen
+
+
+def test_push_time_limit_follows_what_is_sent(ready, tmp_path, monkeypatch):
+    bare = tmp_path / "clean.git"
+    subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+    repo.set_remote(ready, str(bare))
+    big = ready / ".orch/big.bin"
+    big.write_bytes(os.urandom(3_000_000))  # random: does not compress
+    repo.git(ready, "add", "-f", "big.bin")
+    repo.git(ready, "commit", "-m", "big")
+    head = repo.git(ready, "rev-parse", "HEAD").stdout.decode().strip()
+    assert repo.outgoing_size(ready, head) >= 3_000_000
+    seen = _timeouts(monkeypatch)
+    assert repo.push(ready, head) is True
+    limit = next(t for verb, t in seen if verb == "push")
+    assert limit == repo.transfer_timeout(repo.outgoing_size(ready, head)) > repo.NET_TIMEOUT + 10
+    # nothing new beyond the remote: the base limit only
+    assert repo.outgoing_size(ready, head, head) == 0
+    seen.clear()
+    assert repo.push(ready, head, head) is True
+    assert next(t for verb, t in seen if verb == "push") == repo.NET_TIMEOUT
+
+
+def test_fetch_probe_stays_short_and_the_download_may_take_long(ready, tmp_path, monkeypatch):
+    bare = tmp_path / "clean.git"
+    subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+    repo.set_remote(ready, str(bare))
+    head = repo.git(ready, "rev-parse", "HEAD").stdout.decode().strip()
+    assert repo.push(ready, head) is True
+    seen = _timeouts(monkeypatch)
+    repo.fetch(ready)
+    assert dict(seen)["ls-remote"] == repo.NET_TIMEOUT  # offline is still told within a minute
+    assert dict(seen)["fetch"] == repo.transfer_timeout(repo.LARGEST_TREE) > repo.NET_TIMEOUT
+
+
+def test_a_stalled_transfer_still_ends():
+    ssh = next(o for o in repo.NETWORK_OPTIONS if o.startswith("core.sshCommand="))
+    assert "BatchMode=yes" in ssh and "ServerAliveInterval=15" in ssh and "ServerAliveCountMax=4" in ssh
+    assert (
+        "http.lowSpeedLimit=1000" in repo.NETWORK_OPTIONS and "http.lowSpeedTime=60" in repo.NETWORK_OPTIONS
+    )
+
+
+def test_stop_waits_for_a_usual_pass():
+    from orch_sync import service
+
+    assert service.STOP_WAIT == 2 * repo.NET_TIMEOUT
