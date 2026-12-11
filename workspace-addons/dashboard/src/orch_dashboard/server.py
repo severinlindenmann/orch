@@ -2325,6 +2325,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 
     def _act_run(self, body, op_name, session: bool):
         self._act_log(f"{op_name} start")
+        if getattr(self.server, "state_cache", None) is not None:
+            self.server.state_cache.active()  # ORCH-3671: somebody works on the page, builds are prompt again
         try:
             if body.get("op") == "update.start":  # the Update button in Settings
                 from . import update
