@@ -111,7 +111,7 @@ def test_command_sets_an_end_with_a_time_and_the_history_names_it(cli, fake_swit
     assert code == 0 and "(ends 19 Nov 2026, 08:00 CET)" in out
     a = store.find(store.load(zurich)["accounts"], "TEAMCO")
     assert a["rule"]["ends"] == "2026-11-19T07:00:00Z"
-    assert store.history(zurich)[0]["what"] == "rule ends 19 Nov 2026, 08:00 CET"
+    assert store.history(zurich)[0]["what"].startswith("rule ends 19 Nov 2026, 08:00 CET, then ")
 
 
 def test_command_end_at_its_next_reset(cli, fake_switcher, zurich):
@@ -119,7 +119,7 @@ def test_command_end_at_its_next_reset(cli, fake_switcher, zurich):
     _seed(cli)
     code, d = jrun(cli, "end", "TEAMCO", "reset", "--by", "human:owner")
     assert code == 0 and d["account"]["rule"]["ends"] == "2026-11-19T06:59:00Z"
-    assert store.history(zurich)[0]["what"] == "rule ends 19 Nov 2026, 07:59 CET"
+    assert store.history(zurich)[0]["what"].startswith("rule ends 19 Nov 2026, 07:59 CET, then ")
 
 
 def test_a_click_with_a_time_and_at_reset(cli, fake_switcher, zurich):

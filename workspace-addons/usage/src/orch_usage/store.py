@@ -941,8 +941,27 @@ def set_period(
     _rule_change(a, rows, who, f"counts over {PERIOD_WORDS[new]}", rule, end)
 
 
+def limits_words(rule: dict | None) -> str:
+    """The limits of a rule in a few words: '90% per week, $100 per month', or 'no limits'."""
+    parts = []
+    for lim in (rule or {}).get("limits") or []:
+        v = fmt_value(lim["value"], lim["unit"])
+        parts.append(
+            f"{v} until {str(lim.get('until'))[:10]}"
+            if lim["period"] == "until"
+            else f"{v} per {PERIOD_WORDS[lim['period']]}"
+        )
+    return ", ".join(parts) or "no limits"
+
+
+def after_end(a: dict) -> str:
+    """What a temporary rule falls back to when it ends (expire), in words: 'then no limits' (ORCH-3852)."""
+    return f"then {limits_words(a.get('prev'))}"
+
+
 def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "") -> None:
-    """End the current rule at a time; it then falls back to the rule before its last change. None: no end.
+    """End the current rule at a time; it then falls back to the rule before its last change (the history line says
+    to what: 'then no limits'; the owner kept this on ORCH-3852). None: no end.
     `said`: the end in the workspace's words for the history line ('2026-11-19 08:00')."""
     old = copy.deepcopy(a["rule"])
     if end is None:
@@ -953,7 +972,8 @@ def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = ""
         return
     a["rule"]["ends"] = end
     if a["rule"] != old:
-        rows.append(_line(who, f"rule ends {said or local_text(end)}", a, old, copy.deepcopy(a["rule"])))
+        what = f"rule ends {said or local_text(end)}, {after_end(a)}"
+        rows.append(_line(who, what, a, old, copy.deepcopy(a["rule"])))
 
 
 def set_left(a: dict, rows: list[dict], who: str, value: float | None, at: str | None = None) -> None:

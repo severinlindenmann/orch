@@ -112,3 +112,21 @@ def test_time_zone_data_comes_with_usage_on_windows():
         d.replace(" ", "").startswith("tzdata") and "sys_platform=='win32'" in d.replace(" ", "")
         for d in deps
     )
+
+
+def test_ending_a_permanent_limit_says_what_it_falls_back_to(cli, fake_switcher, ws):
+    """Owner on ORCH-3852 q1: keep the fall-back to the rule before; the end line says what that is."""
+    from conftest import jrun
+
+    jrun(cli, "list")
+    jrun(cli, "limit", "second", "90", "--by", "human:owner")
+    code, d = jrun(cli, "end", "second", "2099-01-01T10:00", "--by", "human:owner")
+    assert code == 0 and "then no limits" in d["next"]
+    assert store.history(ws)[0]["what"].endswith(", then no limits")
+    jrun(cli, "limit", "second", "50", "--end", "2099-02-01", "--by", "human:owner")
+    a = store.find(store.load(ws)["accounts"], "second")
+    assert store.after_end(a) == "then no limits"  # the temporary rule keeps the same rule to go back to
+    store.expire([a], [], datetime(2099, 3, 1, tzinfo=UTC))
+    assert a["rule"]["limits"] == []
+    b = {"prev": {"limits": [{"value": 90, "unit": "%", "period": "week"}]}}
+    assert store.after_end(b) == "then 90% per week"

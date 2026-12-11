@@ -320,7 +320,7 @@ def test_end_shows_local_time_with_zone_and_the_history_line_has_the_date(cli, f
     ends = store.find(store.load(ws)["accounts"], "TEAMCO")["rule"]["ends"]
     t = store.to_time(ends).astimezone()
     local = f"{t.day} {t:%b %Y, %H:%M %Z}".strip()  # the kit's date format with the zone (ORCH-599)
-    assert store.history(ws)[0]["what"] == f"rule ends {local}"
+    assert store.history(ws)[0]["what"].startswith(f"rule ends {local}, then ")
     _, text, _ = cli("history")
     assert f"rule ends {local}" in text
 
