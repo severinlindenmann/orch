@@ -50,8 +50,9 @@ document.addEventListener('click',e=>{const b=e.target.closest?.('[data-copy],[d
    page; no column that sticks = no value (the style sheet's own default counts). */
 let colFrame=0;
 UI.fitColumns=()=>{colFrame=0;const b=document.body;if(!b)return;const n=$$('.rail-sheet,.review-side').find(n=>n.getClientRects().length&&getComputedStyle(n).position==='sticky'),top=n?Math.max(0,Math.round(n.getBoundingClientRect().top))+'px':'';if(b.style.getPropertyValue('--col-top')===top)return;if(top)b.style.setProperty('--col-top',top);else b.style.removeProperty('--col-top')};
-const fitSoon=()=>{if(!colFrame&&typeof requestAnimationFrame==='function')colFrame=requestAnimationFrame(UI.fitColumns)};
-if(typeof addEventListener==='function'){addEventListener('resize',fitSoon);addEventListener('scroll',fitSoon,{capture:true,passive:true})}
+let tabsDue=false;/* a resize also measures the tab rows (ORCH-3742), in the same frame */
+const fitSoon=()=>{if(!colFrame&&typeof requestAnimationFrame==='function')colFrame=requestAnimationFrame(()=>{UI.fitColumns();if(tabsDue){tabsDue=false;tabRowsNow()}})};
+if(typeof addEventListener==='function'){addEventListener('resize',()=>{tabsDue=true;fitSoon()});addEventListener('scroll',fitSoon,{capture:true,passive:true})}
 /* More below (owner picked draft C, ORCH-3495). No scrollbars on the dashboard, so a list that goes on below its edge says
    so: UI.moreBelow(list) puts one row after the list ("3 more below · Usage, Skills"), counted from the rows that are
    below the edge, named by their words; a click moves the list down. UI.moreBelow(null,{page:true,within}) does the same for the
@@ -76,9 +77,8 @@ const flag=(n,k,on)=>{if(on){if(n.dataset[k]===undefined)n.dataset[k]=''}else if
 const tabReveal=(row,tab)=>{const r=row.getBoundingClientRect(),t=tab.getBoundingClientRect();if(!r.width)return;if(t.left<r.left+40)row.scrollLeft-=r.left+40-t.left;else if(t.right>r.right-56)row.scrollLeft+=t.right-(r.right-56)};
 const tabSize=typeof ResizeObserver==='function'?new ResizeObserver(es=>es.forEach(e=>tabRow(e.target.closest?.('.tabs')||e.target))):null;
 const tabRow=row=>{if(!row)return;if(tabSize&&!row._tabSize){row._tabSize=true;tabSize.observe(row);for(const c of row.children)tabSize.observe(c)}const room=row.scrollWidth-row.clientWidth,over=room>1&&getComputedStyle(row).overflowX!=='visible',x=Math.max(0,row.scrollLeft);flag(row,'more',over);flag(row,'moreStart',over&&x>2);flag(row,'moreEnd',over&&x<room-2);if(over&&!row._tabSeen){row._tabSeen=true;const sel=$('[aria-selected=true],[aria-current=page]',row);if(sel)tabReveal(row,sel)}};
-let tabFrame=0;const tabRowsSoon=()=>{if(!tabFrame&&typeof requestAnimationFrame==='function')tabFrame=requestAnimationFrame(()=>{tabFrame=0;$$('.tabs').forEach(tabRow)})};UI.tabRows=tabRowsSoon;
+const tabRowsNow=()=>$$('.tabs').forEach(tabRow);let tabFrame=0;const tabRowsSoon=()=>{if(!tabFrame&&typeof requestAnimationFrame==='function')tabFrame=requestAnimationFrame(()=>{tabFrame=0;tabRowsNow()})};UI.tabRows=tabRowsSoon;
 document.addEventListener('scroll',e=>{if(e.target.classList?.contains('tabs'))tabRow(e.target)},{capture:true,passive:true});
-if(typeof addEventListener==='function')addEventListener('resize',tabRowsSoon);
 document.addEventListener('click',e=>{const row=e.target.closest?.('.tabs');if(!row)return;if(e.target===row){if(row.dataset.moreEnd!==undefined&&e.clientX>row.getBoundingClientRect().right-32)row.scrollBy({left:Math.round(row.clientWidth*.7),behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});return}const tab=e.target.closest('button,a');if(tab&&row.dataset.more!==undefined)tabReveal(row,tab)});
 function init(){menus();$$('details.menu-layer').forEach(layer);$$('input.switch').forEach(n=>n.setAttribute('role','switch'));$$('[role=tablist]').forEach(g=>$$('[role=tab]',g).forEach(b=>b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1))}
 document.addEventListener('DOMContentLoaded',()=>{init();fitSoon();tabRowsSoon();document.fonts?.ready?.then(tabRowsSoon);new MutationObserver(fitSoon).observe(document.body,{attributes:true});new MutationObserver(()=>{init();fitSoon();tabRowsSoon()}).observe(document.body,{childList:true,subtree:true})});
