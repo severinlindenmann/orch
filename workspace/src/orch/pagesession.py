@@ -272,12 +272,13 @@ class PageSession:
         keep_session(root, server, port, self.cookie, self.secret)
 
     # -- the launch token (one time, 120 s) ----------------------------------------------------------
-    def launch(self, token, device: str = "") -> str | None:
+    def launch(self, token, device: str = "", current=None) -> str | None:
         """Spend the launch token. Returns the cookie value to set, or None; the page secret for the answer
-        body is `secret_for(cookie)`. On the dashboard every sign-in makes its own session record (a new id,
-        `device` as its label). A SECOND use of a token that was already spent revokes the session minted from
-        it (its record ends, and the server's shared one gets a new cookie and secret) and logs one line
-        without any token value."""
+        body is `secret_for(cookie)`. On the dashboard a sign-in makes its own session record (a new id,
+        `device` as its label), unless `current`, the link cookie the browser already sends, still works: then
+        that record is kept with a new cookie and page secret (ORCH-3715). A SECOND use of a token that was
+        already spent revokes the session minted from it (its record ends, and the server's shared one gets a
+        new cookie and secret) and logs one line without any token value."""
         if not self.active or not isinstance(token, str) or not _TOKEN_RE.fullmatch(token):
             return None
         digest = hashlib.sha256(token.encode()).hexdigest()
@@ -309,8 +310,10 @@ class PageSession:
                     self._insights_generation = generation
             self.revoked = False
             if self.records:
-                rec = _records().open_link_session(self.root, device)
+                rec = _records().open_link_session(self.root, device, current)
                 if rec:
+                    for old in [k for k, v in self._from.items() if v == rec["sid"]]:
+                        del self._from[old]  # a kept record answers only to its newest link's reuse
                     self._from[digest] = rec["sid"]
                     self._minted[rec["cookie"]] = rec["page"]
                     return rec["cookie"]
