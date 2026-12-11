@@ -30,7 +30,7 @@ const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 process.env.FOCUS_SHOTS_SETTLE_MS = process.env.FOCUS_SHOTS_SETTLE_MS || '2500';
 const FOCUS_PARTS = 2;
 const PARTS = ['all', 'pages', ...Array.from({ length: FOCUS_PARTS }, (_, i) => `focus-${i + 1}`)];
-const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'focus_insights_retry'];
+const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'dash_more_below', 'focus_insights_retry'];
 
 const argv = process.argv.slice(2);
 const part = argv[0] === '--part' ? argv[1] : argv.length ? null : 'all';
