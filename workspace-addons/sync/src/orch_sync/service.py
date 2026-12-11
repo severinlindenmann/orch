@@ -4,14 +4,13 @@ ends at once); process.json {pid, nonce, started}, written by the loop after it 
 end after the current pass; loop.log. A pid from process.json is signalled only while the lock is held and that pid
 is alive with the recorded start time. The same rule on every OS (fcntl.flock on POSIX, msvcrt.locking on Windows)."""
 
-import json
 import os
 import re
 import secrets
 import time
 from pathlib import Path
 
-from orch import procs, services
+from orch import procs, services, statefile
 
 from . import orchcli, repo
 
@@ -30,11 +29,9 @@ STOP_WAIT = 120.0  # seconds stop waits for the pass to finish (a fetch and a pu
 def read(root, relative):
     """A JSON object from .orch/<relative>, or {} (missing, a link on the way, not an object)."""
     try:
-        p = repo.safe(root, relative)
-        data = json.loads(p.read_bytes()) if p.is_file() else {}
+        return statefile.read_json(repo.safe(root, relative))
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
 
 
 def _open_lock(root, create=False):
