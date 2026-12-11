@@ -193,6 +193,11 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .topbar-chip .menu-title{padding:4px 8px 0;font-weight:500;color:var(--text)}
 .topbar-chip .menu-pop .meta{padding:0 8px 8px}
 .topbar-chip .menu-item{display:flex;width:100%;justify-content:flex-start}
+.topbar-slow{display:inline-flex;align-items:center;min-width:0;font-size:12px;line-height:16px;color:var(--text-muted)}.topbar-slow[hidden]{display:none}
+.slow-float,.slow-float:not([hidden]){display:none}
+body:has(>.tabbar) .slow-float:not([hidden]){display:inline-flex;position:fixed;top:8px;right:12px;z-index:30;padding:2px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface)}
+.slow-float>.btn{min-height:0;height:auto;padding:0;border:0;background:none}
+.topbar-slow-word,.topbar-slow>.btn{display:inline-flex;align-items:center;gap:6px;color:var(--text-muted);font-weight:400;white-space:nowrap}.topbar-slow>.btn:hover{color:var(--text)}
 .topbar>.topbar-chip:not([hidden])~.topbar-wait,.topbar>.topbar-chip:not([hidden])~.topbar-actions{margin-left:0}
 /* One row on a wide screen (persona test F1): the title area gives way (cut with …) before the bar wraps to two rows */
 @media(min-width:900px){.topbar{flex-wrap:nowrap}.topbar>*{flex-shrink:0}.topbar>.breadcrumb{flex-shrink:1;min-width:0}}
