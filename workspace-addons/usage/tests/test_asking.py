@@ -433,3 +433,28 @@ def test_times_in_words_are_on_the_workspace_clock(west_computer_tokyo_workspace
         accounts[0]["rule"]["ends"] = "2026-11-20T03:00:00Z"  # 12:00 in Tokyo
     routing.decide(ws, {"ticket": "t_aaaaaa", "agent": "x", "agents": ["x"]}, at=AT)
     assert any(r["what"] == "rule ended 20 Nov 2026, 12:00 JST" for r in store.history(ws))
+
+
+def test_a_limit_until_a_date_ends_when_its_date_has_passed(ws, tmp_path):
+    """ORCH-3840: an account at its until-a-date budget is refused before the date and goes again after it; the
+    passed limit is dropped with a history line."""
+    from datetime import timedelta
+
+    log = _log(tmp_path / "openai.jsonl", [{"t": "2026-11-18 10:00:00", "usd": 60}])
+    known = [store.check_known(k) for k in openai_known(log)]
+    asking.ask(ws, "reviews", "openai", known=known, at=AT)
+    until = "2026-11-21T00:00:00Z"
+    with store.change(ws) as (accounts, _rows):
+        (a,) = accounts
+        a["rule"]["limits"] = [{"value": 50, "unit": "$", "period": "until", "until": until, "since": RESET}]
+    ans = asking.ask(ws, "reviews", "openai", at=AT)
+    assert ans["go"] is False and "reached $50 (until a date)" in ans["why"], ans
+    (a,) = store.load(ws)["accounts"]
+    later = store.to_time(until) + timedelta(hours=1)
+    assert routing._credit_room(a, later, root=ws)[0] is True  # past its date: counted nowhere
+    assert asking._left(a, later, ws) is None
+    ans = asking.ask(ws, "reviews", "openai", at=later)
+    assert ans["go"] is True, ans
+    (a,) = store.load(ws)["accounts"]
+    assert a["rule"]["limits"] == []
+    assert any(r["what"].startswith("limit until a date ended") for r in store.history(ws))
