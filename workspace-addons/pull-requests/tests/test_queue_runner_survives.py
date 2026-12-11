@@ -73,7 +73,7 @@ def test_an_error_in_retry_after_a_failed_process_does_not_end_the_runner(ws):
     r.process, r.retry = process, retry
     r.recover = lambda: None
     r.run()  # before ORCH-3817 the ValueError from retry ended the runner with a traceback
-    assert n == [1] and not r.gave_up
+    assert n == [1, 1] and not r.gave_up and states(ws) == {1: "merged"}  # back in line, then merged
     assert any("hit an error (ValueError: damaged queue file)" in s for s in lines)
 
 

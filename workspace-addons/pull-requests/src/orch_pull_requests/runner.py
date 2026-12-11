@@ -287,7 +287,7 @@ class Runner:
                         # nothing waits, so nothing is held up: the runner stays until the side-by-side check of
                         # the last group ends (its verdict is the point of it), and takes what is added meanwhile
                         self.sleep(SHADOW_LOOK_SECS)
-                        idle = True
+                        idle, failed = True, 0
                         continue
                     return rounds
                 idle = not batch
@@ -317,12 +317,26 @@ class Runner:
                         "The next queue add or watcher pass starts a fresh one."
                     )
                     self.gave_up = True
+                    self._back_in_line()
                     return rounds
                 self.log(
                     f"The merge queue hit an error ({why}); it tries again in {PAUSE_SECS // 60} minutes."
                 )
+                self._back_in_line()
                 self.sleep(PAUSE_SECS)
                 idle = True
+
+    def _back_in_line(self) -> None:
+        """After an error outside process(): entries the round left 'running' go back to the front of the line
+        (between rounds nothing of this runner runs). A store that still fails is the next round's error."""
+        try:
+            stuck = [r["url"] for r in store.read(self.root) if r.get("state") == RUNNING]
+            if stuck:
+                store.back_to_front(self.root, stuck, "the merge queue hit an error; waits again")
+        except Exception as e:  # noqa: BLE001 - counted when the next round fails on it
+            self.log(
+                f"The entries of the failed round could not be put back in line yet ({e.__class__.__name__})."
+            )
 
     def sign_in(self) -> bool:
         """Which login gh uses; False (and the runner does not run) when unknown or not the set one."""
