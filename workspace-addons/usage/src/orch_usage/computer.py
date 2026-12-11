@@ -443,6 +443,7 @@ def _history(shared: Path, root: Path, what: str, who: str = "usage") -> None:
         "after": None,
         "workspace": label(root),
     }
+    shared.mkdir(parents=True, exist_ok=True)
     append_lines(shared / "history.jsonl", [line])
 
 
