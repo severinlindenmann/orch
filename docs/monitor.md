@@ -101,7 +101,8 @@ are made writable first. This takes over the hand-made bridge `~/orch-dev/script
   never list (system programs, the person's desktop, orch itself, the shared Simulator service). A person may allow
   one rule wider (`orch monitor rule wide <id>`; back to a try run).
 - **Polite, then force**: SIGTERM (Windows `taskkill`) to the program and what it started, children first; force after
-  20 seconds.
+  20 seconds (Windows `taskkill /T /F`; also when a console program refused the polite `taskkill`). On Windows the
+  start times come from the system (`GetProcessTimes`), so launch records and the check before a signal work there.
 - **Limits**: at most 3 actions an hour per rule, 10 stops an hour on the computer; a rule that hits its limit in two
   episodes in a row goes back to `trying` and says so on Home (self-brake).
 - **`orch pause`** stops every stop and clean. It never lifts a hold (a full disk must still hold new starts).

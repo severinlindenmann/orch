@@ -439,16 +439,53 @@ def program_name(args: str) -> str:
     return (re.split(r"[\\/]", first)[-1] or first)[:80]
 
 
+def _win_started(pid: int) -> float | None:
+    """Windows: when a process started (epoch seconds, GetProcessTimes), else None (gone, or not ours to open).
+    Without it no program would have an age: Monitor could not tell orch's programs and stop rules skipped all."""
+    from ctypes import wintypes
+
+    k = ctypes.windll.kernel32
+    k.OpenProcess.restype = wintypes.HANDLE
+    h = k.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        c, e, kt, ut = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(h, *(ctypes.byref(x) for x in (c, e, kt, ut))):
+            return None
+        ticks = (c.dwHighDateTime << 32) | c.dwLowDateTime
+        return ticks / 1e7 - 11644473600 if ticks else None
+    finally:
+        k.CloseHandle(h)
+
+
+def _win_table() -> list[tuple[int, int, str]]:
+    from orch.procs import _win_processes  # (pid, ppid, exe name) from the system snapshot
+
+    return _win_processes()
+
+
+def processes_windows(now: float | None = None) -> list[Proc]:
+    """Every process with its age, so launch records and the start-time check before a stop work on Windows."""
+    try:
+        table = _win_table()
+    except (ImportError, OSError, ValueError, AttributeError):
+        return []
+    now = time.time() if now is None else now
+    out = []
+    for pid, ppid, name in table:
+        try:
+            st = _win_started(pid) if pid > 4 else None  # 0 idle, 4 System: never opened
+        except (OSError, ValueError, AttributeError):
+            st = None
+        age = max(0.0, now - st) if st is not None else None
+        out.append(Proc(pid, ppid, None, 0.0, 0.0, age, name[:80], name))
+    return out
+
+
 def processes() -> list[Proc]:
     if WINDOWS:
-        try:
-            from orch.procs import _win_processes  # (pid, ppid, exe name) from the system snapshot
-        except ImportError:
-            return []
-        try:
-            return [Proc(pid, ppid, None, 0.0, 0.0, None, name[:80], name) for pid, ppid, name in _win_processes()]
-        except (OSError, ValueError, AttributeError):
-            return []
+        return processes_windows()
     # -ww: Linux ps cuts args at 80 columns when piped, so a pattern late in a long line was never seen
     exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
     return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
