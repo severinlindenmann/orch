@@ -172,8 +172,7 @@ def test_the_note_comparison_rule_needs_one_code_span_and_a_plain_word(text):
 
 def test_a_later_publish_chunk_keeps_the_text_rule(monkeypatch):
     """Security review: a later chunk may start inside a comment; only the first chunk reads scripts."""
-    monkeypatch.setattr(publish, "CHUNK", 64)
-    monkeypatch.setattr(publish, "OVERLAP", 8)
-    page = "<!-- " + "x" * 80 + "\n<script>\npassword: hunter2\n</script> -->\n"
+    monkeypatch.setattr(secretscan, "MAX_BYTES", 140_002)  # the smallest window _scan_bytes allows
+    page = "<!-- " + "x" * 200_000 + "\n<script>\npassword: hunter2\n</script> -->\n"
     with pytest.raises(Refused):
         publish.scan_files(None, [("index.html", page.encode())])
