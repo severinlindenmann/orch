@@ -2237,7 +2237,7 @@ def attach(root: Path, tid: str, watch: bool) -> None:
 
 NOT_STOPPED = (
     "orch could not stop the helper: taskkill.exe is missing from the Windows system folder. "
-    "Run orch doctor to see what is wrong."
+    "Close the helper's window or end its process in Task Manager, then run the stop again."
 )
 
 
