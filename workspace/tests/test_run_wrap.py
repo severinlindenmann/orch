@@ -501,3 +501,52 @@ def test_other_tools_get_no_claude_settings(proj, run, monkeypatch):
     monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "codex", ["codex"]) == 0
     assert seen and all(ACCOUNT_SWITCH not in e for e in seen)
+
+
+@pytest.mark.parametrize("where", ["plan", "record_session", "release"])
+def test_a_wrapper_crash_mid_loop_leaves_no_claim_and_no_working(proj, run, monkeypatch, where):
+    """ORCH-3979: plan, record_session or release raising inside the turn loop must not leave the claim on
+    the ticket and the ticket Working (only a later `run status` would have set it right)."""
+    from orch import adapters
+
+    tid = _ticket_with_check(proj, run)
+    rec = runs.claim(proj, tid, "x", "codex")
+    tickets.mark_working(proj, tid, "human:t", "Codex")
+    assert tickets.load(proj, tid)["status"] == "active"
+    monkeypatch.setattr(runs, "_on_term", lambda *a: None)
+    monkeypatch.setattr(runs, "_run_turn", lambda *a: (0, ""))
+
+    def boom(*a, **k):
+        raise RuntimeError("disk gone")
+
+    if where == "plan":  # turn 1 ends with input waiting, so the wrapper plans turn 2: that plan breaks
+        real = runs.release
+        calls = []
+
+        def release_once_kept(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                return {"released": False, "pending": True}
+            return real(*a, **k)
+
+        monkeypatch.setattr(runs, "release", release_once_kept)
+        monkeypatch.setattr(runs, "plan", boom)
+    elif where == "record_session":
+        monkeypatch.setattr(adapters, "parse_session", lambda *a, **k: "a1b2c3")
+        monkeypatch.setattr(adapters, "transcript_exists", lambda *a, **k: None)
+        monkeypatch.setattr(tickets, "record_session", boom)
+    else:
+        real = runs.release
+        calls = []
+
+        def release_breaks_once(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("disk gone")
+            return real(*a, **k)
+
+        monkeypatch.setattr(runs, "release", release_breaks_once)
+    with pytest.raises(RuntimeError):
+        runs.wrap(proj, rec["run"], tid, "codex", ["codex"])
+    assert runs.read(proj, tid) is None  # the claim went with the wrapper
+    assert tickets.load(proj, tid)["status"] != "active"  # and the ticket is not left Working

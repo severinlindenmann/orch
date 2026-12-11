@@ -925,3 +925,35 @@ def test_uninstall_stops_every_helper_session_and_names_it(proj, run, lab, tmp_p
     assert runs_live.tmux(proj, "list-sessions").returncode != 0  # no server of this workspace is left
     _until(lambda: not runs._running(rec.get("pid"), rec.get("pid_started")), what="the run's process ended")
     assert not (proj / ".orch" / "run").exists()
+
+
+def test_sigterm_with_a_held_guard_kills_the_tree_first(proj, run, monkeypatch):
+    """ORCH-3979: the submit watcher's check holds the guard; the SIGTERM handler ends the agent's tree at
+    once and only then waits out the check before the claim goes. Waiting first (up to 30 s) left the
+    agent and the claim behind when a SIGKILL came in that window."""
+    import threading
+
+    tid = _ticket(run)
+    rec = runs.claim(proj, tid, "x", "fake", "oneshot")
+    monkeypatch.setattr(runs, "_terminating", False)
+    killed = []
+
+    class Agent:
+        pid = 424242
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, *a, **k: killed.append(pid))
+    current = {"guard": threading.Lock(), "stop": threading.Event(), "proc": Agent()}
+    current["guard"].acquire()  # the watcher's check is under way
+    t = threading.Thread(target=runs.term_release, args=(proj, tid, rec["run"], current), daemon=True)
+    t.start()
+    end = time.monotonic() + 5
+    while not killed and time.monotonic() < end:
+        time.sleep(0.02)
+    assert killed == [424242] and t.is_alive()  # the tree is gone while the check still runs
+    assert current["stop"].is_set() and runs.read(proj, tid) is not None  # the claim waits for the check
+    current["guard"].release()
+    t.join(10)
+    assert runs.read(proj, tid) is None
