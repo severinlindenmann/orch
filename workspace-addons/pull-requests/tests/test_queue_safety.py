@@ -650,3 +650,53 @@ def test_delete_branch_trusts_only_the_reference_does_not_exist_answer(monkeypat
             g, "_run", lambda *a, _e=stderr, **k: subprocess.CompletedProcess(a, 1, "", _e), raising=False
         )
         assert g.delete_branch("acme/app", "orch-queue/x") is gone, stderr
+
+
+# -- ORCH-3982: the group branch tidy-up gives up after TIDY_TRIES and never skips a branch forever ----------
+def _tidy_runner(ws, gh, logs):
+    from test_queue import FakeGit
+    from test_queue import make as make_fake
+
+    r, _ = make_fake(ws, gh, FakeGit(), log=logs.append)
+    return r
+
+
+def test_a_branch_github_will_not_delete_is_counted_and_left_to_a_person_after_five_tries(ws):
+    from test_queue import FakeGitHub
+
+    gh, logs = FakeGitHub({}), []
+    gh.delete_branch = lambda repo, branch: gh.deleted.append(branch) and False
+    store.change_group(ws, REPO, "orch-queue/develop-1", url=url(90), closed=True)
+    r, seen = _tidy_runner(ws, gh, logs), []
+    for _ in range(runner.TIDY_TRIES):
+        r.tidy()
+        seen.append([g.get("tries") for g in store.groups(ws)])
+    assert seen == [[1], [2], [3], [4], []] and len(gh.deleted) == runner.TIDY_TRIES
+    assert logs == [
+        f"The group branch orch-queue/develop-1 of {REPO} could not be deleted 5 times; delete it by hand."
+    ]
+
+
+def test_a_group_pull_request_github_does_not_show_is_not_skipped_forever(ws):
+    """gh.pr gives None (GitHub did not answer, or the pull request is gone): before ORCH-3982 the round
+    skipped the record without a try, so the branch was never deleted and never left to a person."""
+    from test_queue import FakeGitHub
+
+    gh, logs = FakeGitHub({}), []
+    store.change_group(ws, REPO, "orch-queue/develop-1", url=url(9))  # the fake GitHub shows no pull/9
+    r = _tidy_runner(ws, gh, logs)
+    r.tidy()
+    assert gh.deleted == ["orch-queue/develop-1"] and store.groups(ws) == []
+
+
+def test_a_group_pull_request_never_shown_and_never_deleted_ends_with_the_by_hand_line(ws):
+    from test_queue import FakeGitHub
+
+    gh, logs = FakeGitHub({}), []
+    gh.delete_branch = lambda repo, branch: gh.deleted.append(branch) and False
+    store.change_group(ws, REPO, "orch-queue/develop-1", url=url(9))
+    r = _tidy_runner(ws, gh, logs)
+    for _ in range(runner.TIDY_TRIES):
+        r.tidy()
+    assert store.groups(ws) == [] and len(gh.deleted) == runner.TIDY_TRIES
+    assert logs and logs[-1].endswith("could not be deleted 5 times; delete it by hand.")

@@ -277,3 +277,44 @@ def test_plan_skips_github_own_pages(prws):
         ),
     ]
     assert poll.plan(ts) == {"acme/app": []}
+
+
+# -- ORCH-3982: the page's pass ends a waiting merge queue entry GitHub shows merged (#1458) ----------------
+def _queued(root, *rows):
+    from orch_pull_requests import store
+
+    for n, state in rows:
+        store.add(root, PR.format(n), None, "agent:t", login="bot")
+        if state != store.WAITING:
+            store.set_state(root, PR.format(n), state, "in the group", group=PR.format(500))
+    return store
+
+
+def test_a_merged_row_ends_only_the_waiting_entry_and_leaves_the_running_one_to_the_runner(prws):
+    store = _queued(prws, (1, "waiting"), (2, "running"))
+    data = {"prs": {PR.format(n): {"state": "MERGED", "head_sha": f"{n:040d}"} for n in (1, 2)}}
+    assert poll.end_merged_in_queue(prws, data) == [PR.format(1)]
+    rows = {r["number"]: r for r in store.read(prws)}
+    assert rows[1]["state"] == "merged" and rows[1]["why"] == f"{PR.format(1)} is merged already."
+    assert rows[2]["state"] == "running" and rows[2]["why"] == "in the group"
+
+
+def test_a_cached_row_of_another_head_that_is_not_merged_does_not_end_it(prws):
+    """Waiting entries keep no head; GitHub's merged is final, so only a MERGED row ends one. A cached row of
+    an older or a newer head that is still open (or closed) leaves the entry in line."""
+    store = _queued(prws, (1, "waiting"), (2, "waiting"))
+    data = {"prs": {
+        PR.format(1): {"state": "OPEN", "head_sha": "e" * 40},
+        PR.format(2): {"state": "CLOSED", "head_sha": "f" * 40},
+        PR.format(3): {"state": "MERGED", "head_sha": "a" * 40},  # another pull request, not in line
+    }}  # fmt: skip
+    assert poll.end_merged_in_queue(prws, data) == []
+    assert [r["state"] for r in store.read(prws)] == ["waiting", "waiting"]
+
+
+def test_a_damaged_queue_file_never_stops_the_pass(prws):
+    from orch_pull_requests import store
+
+    store.folder(prws).mkdir(parents=True, exist_ok=True)
+    store._file(prws).write_text("{not json", encoding="utf-8")
+    assert poll.end_merged_in_queue(prws, {"prs": {PR.format(1): {"state": "MERGED"}}}) == []

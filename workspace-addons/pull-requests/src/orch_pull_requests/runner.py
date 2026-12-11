@@ -1428,8 +1428,10 @@ class Runner:
             if said and said["head"] == e["head"]:  # the person said Merge on this commit (ORCH-1118)
                 got = self.merge_said(e, said, line)
                 if got is None:
-                    self.retry(
-                        [e], f"its group {url} was green, but the write limit had no room for the review"
+                    self.retry(  # no room is no fault of the pull request: no try used, like NO_ROOM
+                        [e],
+                        f"its group {url} was green, but the write limit had no room for the review",
+                        count=False,
                     )
                 else:
                     self.finish(e, *got)
@@ -1512,16 +1514,16 @@ class Runner:
             if branch in self._live:  # its checks run now (a group with the next one on top of it)
                 continue
             if url and not g.get("closed"):
+                # not shown (v None: no answer, or gone): the delete below closes it and counts its tries,
+                # so the record is never skipped forever (ORCH-3982)
                 v = self.gh.pr(url)
-                if v is None:
-                    continue
-                if v.get("state") == "OPEN":
+                if v is not None and v.get("state") == "OPEN":
                     if not self.take("other", f"{url} close"):
                         continue  # no room: next round
                     if self.gh.close(url):
                         store.change_group(self.root, repo, branch, closed=True)
                     # a close GitHub refused: deleting the branch below closes the pull request too
-                else:
+                elif v is not None:
                     store.change_group(self.root, repo, branch, closed=True)
             if not self.take("other", f"{repo} delete {branch}"):
                 continue
