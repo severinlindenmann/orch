@@ -2,7 +2,7 @@
 One entry per step: when, whether it worked, and one plain line (what changed, or why it did not finish).
 Only display text; nothing here is read for a decision, so an unreadable or edited file just shows less."""
 
-import json
+from orch import statefile
 
 from . import paths, repo
 
@@ -66,7 +66,7 @@ def note(root, now, text):
 def read(root, all_=False):
     """[{at, ok, text}] newest first (the last SHOWN unless all_, then oldest first); [] when unreadable."""
     try:
-        data = json.loads(repo.safe(root, FILE).read_text())
+        data = statefile.read_json(repo.safe(root, FILE), None, kind=None)
         rows = [
             {"at": str(e["at"])[:40], "ok": e["ok"] is True, "text": str(e["text"])[:120]}
             for e in data["entries"]
