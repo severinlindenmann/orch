@@ -68,7 +68,7 @@ function dirtySave(f,snapshot){
  const update=()=>{const dirty=snapshot()!==saved;b.disabled=!dirty||!!f.dataset.busy;b.classList.toggle('primary',dirty);b.classList.toggle('outline',!dirty);hint.textContent=dirty?'Unsaved changes.':'No changes to save.'};
  f._updateDirty=update;f._saved=()=>{saved=snapshot()};f.addEventListener('input',update);f.addEventListener('change',update);update();return f;
 }
-const submit=t=>el('button',{type:'submit',class:'primary'},t);
+const submit=(t,cls='primary')=>el('button',{type:'submit',class:cls},t);
 let fieldId=0;
 const field=(label,input,hint)=>{if(!input.id)input.id='field-'+(++fieldId);return el('div',{class:'field'},el('label',{htmlFor:input.id},label),input,hint?el('small',{class:'hint'},hint):null)};
 const input=(name,value='',extra={})=>el('input',{name,value,...extra});
@@ -787,7 +787,7 @@ async function subscribersPage(v=epoch){
  await lv.draw();if(v!==epoch)return;
  const curl=el('details',{class:'card sub-try'},el('summary',{},'Test the link (for developers)'),subscriberCurl());
  const doc=el('div',{class:'row'},el('p',{class:'meta muted grow'},'A short guide another tool can read to use a subscriber link.'),button('Copy doc',()=>copy(subscriberDoc()),'outline'));
- $('#top-add').hidden=!subList.length;
+ topWanted=!!subList.length;syncTopAdd();
  show(el('header',{class:'page-heading'},el('h1',{tabindex:-1},'Subscribers'),el('p',{class:'muted'},'Let another app or tool get a copy of your workspace messages.')),lv.node,doc,curl);
  const sync=openSync(v,id=>subList.find(s=>s.id===id),subscriberSheet,()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
@@ -836,7 +836,7 @@ async function phones(v){
   cells:p=>[el('span',{class:'row'},el('span',{class:'dot '+(p.paired===false?'idle':p.online?'live':'needs'),'aria-hidden':'true'}),el('strong',{},p.name),el('span',{class:'meta muted'},p.kind==='browser'?'Browser':'Phone')),p.person_name||'Nobody yet',reachText(p.workspaces),p.idle_warning?el('span',{class:'chip warning'},'Removed soon'):phoneStatus(p)],
   none:()=>empty('No phones or browsers yet','Connect one: a phone scans its code with the orch app; a browser opens its link.',button('New code or link',()=>newPhoneSheet(),'primary'))});
  const [,lim]=await Promise.all([lv.draw(),api('/idle-limits').catch(()=>null)]);if(v!==epoch)return;
- const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and must be paired again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save'))))):null;
+ const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and must be paired again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save','outline'))))):null; // B2: the page's main action stays the one filled button
  const on=phoneList.filter(p=>p.online).length;
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Phones and browsers'),el('p',{class:'meta muted'},phoneList.length.toLocaleString()+' · '+on+' online')),lv.node,limCard);
  const sync=openSync(v,id=>lv.find(id)||phoneList.find(p=>p.id===id),p=>phoneSheet(p,()=>lv.draw()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
@@ -1108,15 +1108,21 @@ setInterval(refreshVisible,60000);
 let lastRoute=null,loadingTimer;
 // The one main action of a page sits in the top bar (ORCH-3440): a link, or a panel that opens on the page.
 const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New code or link',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
+// B2 (ORCH-3776): one filled button per screen. When the page itself shows a filled button (an empty state's own
+// Add workspace / Add person / Add partner, or a form's main button), the top bar's copy steps aside. It waits for the
+// page to load, so it does not flash on and off.
+let topWanted=false;
+function syncTopAdd(){const t=$('#top-add');const own=[...app.querySelectorAll(':is(button,a,input).primary')].some(b=>!b.closest('dialog')&&b.checkVisibility());const hide=!topWanted||own||pageLoading;if(t.hidden!==hide)t.hidden=hide}
+new MutationObserver(syncTopAdd).observe(app,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','class','open','style']});
 async function route(){
  refreshDraft=null;
 document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');
  onParams=null;const hk=hashState().key,key=screens.some(([k])=>k===hk)?hk:'overview',title=screens.find(([k])=>k===key)[1];
  for(const l of document.querySelectorAll('link.list-css'))l.media=WIDGET_PAGES.includes(key)?'all':'not all';document.title='orch relay · '+title;$('#crumb').textContent=title;for(const a of $('#nav').children){a.classList.toggle('active',a.hash==='#'+key);if(a.hash==='#'+key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  if(!token){auth();return}document.body.classList.remove('signedout');const v=++epoch;
- const topAdd=$('#top-add'),top=TOP_ACTIONS[key];topAdd.hidden=!top;if(top){topAdd.textContent=top[0];topAdd.href=typeof top[1]==='string'?top[1]:'#'+key;topAdd.onclick=typeof top[1]==='function'?e=>{e.preventDefault();top[1]()}:null}document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
+ const topAdd=$('#top-add'),top=TOP_ACTIONS[key];topWanted=!!top;pageLoading=true;syncTopAdd();if(top){topAdd.textContent=top[0];topAdd.href=typeof top[1]==='string'?top[1]:'#'+key;topAdd.onclick=typeof top[1]==='function'?e=>{e.preventDefault();top[1]()}:null}document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
  pageLoading=true;const slow=loadingTimer=setTimeout(()=>{if(v===epoch)app.replaceChildren(skeleton())},300);
- try{await loadPage(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow);if(v===epoch)pageLoading=false}
+ try{await loadPage(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow);if(v===epoch){pageLoading=false;syncTopAdd()}}
 }
 for(const [key,title,hidden]of screens)if(!hidden){if(['groups','webhooks'].includes(key))$('#nav').append(el('hr',{'aria-hidden':'true'}));$('#nav').append(el('a',{href:'#'+key,class:'nav-item'},uiIcon(key),title))}
 // P-011: the skip link moves focus past the menu to the page title without changing the address.
