@@ -374,22 +374,32 @@ async fn ws_delete(
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
     get_ws(&st, &id)?;
+    // The workspace row goes first (ORCH-3794): its token stops at once, an upload still on its way is not
+    // stored (files::upload inserts only for a workspace that exists), a deploy refuses at its switch, and an
+    // app move (same lock) lands either before (its app is listed here) or after (no workspace to move to).
+    let names: Vec<String> = {
+        let _g = st.app_lock.lock().await;
+        let c = st.db.lock().unwrap();
+        db::delete_workspace(&c, &id)?;
+        db::all_apps(&c)?
+            .into_iter()
+            .filter(|a| a.workspace == id)
+            .map(|a| a.name)
+            .collect()
+    };
     let fids = db::file_ids_of(&st.db.lock().unwrap(), &id)?;
     for f in fids {
         files::remove(&st, &f);
     }
-    // one hold of the app lock from listing the apps to deleting the workspace: an app move (which takes the
-    // same lock) lands either before (and its app is listed here) or after (and finds no workspace)
-    let _g = st.app_lock.lock().await;
-    let names: Vec<String> = db::all_apps(&st.db.lock().unwrap())?
-        .into_iter()
-        .filter(|a| a.workspace == id)
-        .map(|a| a.name)
-        .collect();
     for n in names {
-        apps::remove(&st, &n).await;
+        // a running deploy of the app ends first (it refuses at its switch), then the app goes
+        let nl = apps::name_lock(&st, &n);
+        let _n = nl.lock().await;
+        let _g = st.app_lock.lock().await;
+        if db::get_app(&st.db.lock().unwrap(), &n)?.is_some_and(|a| a.workspace == id) {
+            apps::remove(&st, &n).await;
+        }
     }
-    db::delete_workspace(&st.db.lock().unwrap(), &id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -464,6 +474,8 @@ async fn app_delete(
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
     app_exists(&st, &n)?;
+    let nl = apps::name_lock(&st, &n);
+    let _n = nl.lock().await;
     let _g = st.app_lock.lock().await;
     apps::remove(&st, &n).await;
     Ok(StatusCode::NO_CONTENT)

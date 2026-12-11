@@ -261,7 +261,8 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             cur = con.cursor()
             n = 0
             show = person_state(root)["show_ignored"]
-            for e in walk.walk(str(root), leave_out(root), show_ignored=show):
+            cut: list = []
+            for e in walk.walk(str(root), leave_out(root), show_ignored=show, cut=cut):
                 seen.add(e.path)
                 k = known.get(e.path)
                 if k and k[1] == e.size and k[2] == e.mtime:
@@ -304,7 +305,8 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
                 n += 1
                 if n % 5000 == 0:
                     con.commit()
-            gone = [v[0] for p, v in known.items() if p not in seen]
+            # a walk cut short at MAX_FILES did not see the rest: never delete what it did not reach (ORCH-3796)
+            gone = [] if cut else [v[0] for p, v in known.items() if p not in seen]
             for i in range(0, len(gone), 500):
                 part = gone[i : i + 500]
                 q = ",".join("?" * len(part))
@@ -574,10 +576,10 @@ def folder(root: Path, path: str) -> dict:
         ]
         subs: dict[str, int] = {}
         if prefix:
-            like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            # not LIKE: it ignores case for ASCII, so 'Docs/' also counted 'docs/...' on Linux (ORCH-3796)
             rows = con.execute(
-                "SELECT folder, count(*) FROM files WHERE ticket IS NULL AND folder LIKE ? ESCAPE '\\' GROUP BY folder",
-                (like,),
+                "SELECT folder, count(*) FROM files WHERE ticket IS NULL AND substr(folder, 1, ?) = ? GROUP BY folder",
+                (len(prefix), prefix),
             )
         else:
             rows = con.execute(

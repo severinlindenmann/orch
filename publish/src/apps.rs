@@ -206,6 +206,29 @@ fn choose_port(st: &State) -> ApiResult<u16> {
         .ok_or_else(|| ApiError::internal("no free app port"))
 }
 
+/// The lock of one app name: a deploy holds it from start to end, a delete takes it before the global
+/// `app_lock` (always in this order), the hourly sweep skips an app whose lock is taken.
+pub fn name_lock(st: &State, name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    st.app_names
+        .lock()
+        .unwrap()
+        .entry(name.to_string())
+        .or_default()
+        .clone()
+}
+
+/// A free app port, kept out of `choose_port` until the returned guard is dropped. Chosen under the global
+/// lock (as every other `choose_port`), so two deploys never get the same port.
+async fn reserve_port(st: &State) -> ApiResult<Reserved> {
+    let _g = st.app_lock.lock().await;
+    let p = choose_port(st)?;
+    st.sleep.reserved_ports.lock().unwrap().insert(p);
+    Ok(Reserved {
+        st: st.clone(),
+        port: Some(p),
+    })
+}
+
 async fn health_ok(st: &State, port: u16, path: &str) -> bool {
     let req = axum::http::Request::get(format!("http://127.0.0.1:{port}{path}"))
         .body(Body::empty())
@@ -393,17 +416,25 @@ async fn deploy_now(
     expires_at: Option<String>,
     new_token: bool,
 ) -> ApiResult<Value> {
-    let _g = st.app_lock.lock().await;
-    let existing = db::get_app(&st.db.lock().unwrap(), name)?;
-    if existing.as_ref().is_some_and(|e| e.workspace != w.id) {
-        return Err(ApiError::conflict("This app name is already taken."));
-    }
-    if existing.is_none() {
-        // a new app never inherits the variables of an older app with the same name (fail closed)
-        crate::appenv::remove(&st.cfg, name).map_err(|_| {
-            ApiError::internal("The old variables of this name could not be cleared.")
-        })?;
-    }
+    // One deploy of a name at a time. The global app lock is held only for the checks here and for the
+    // switch at the end, never through extract, build, test and health check (ORCH-3797): a wake, restart
+    // or delete of every other app goes on meanwhile.
+    let nl = name_lock(st, name);
+    let _n = nl.lock().await;
+    let existing = {
+        let _g = st.app_lock.lock().await;
+        let existing = db::get_app(&st.db.lock().unwrap(), name)?;
+        if existing.as_ref().is_some_and(|e| e.workspace != w.id) {
+            return Err(ApiError::conflict("This app name is already taken."));
+        }
+        if existing.is_none() {
+            // a new app never inherits the variables of an older app with the same name (fail closed)
+            crate::appenv::remove(&st.cfg, name).map_err(|_| {
+                ApiError::internal("The old variables of this name could not be cleared.")
+            })?;
+        }
+        existing
+    };
     let root = st.cfg.app_root(name);
     let vroot = root.join(format!("v{}", util::rand_id(8)));
     let r = deploy_inner(
@@ -469,7 +500,9 @@ async fn deploy_inner(
     }
     let base = format!("/a/{name}");
     let data_dir = st.cfg.app_data_dir(name);
-    let test_port = choose_port(st)?;
+    // kept through build and test: a deploy of another app picks other ports meanwhile
+    let test_res = reserve_port(st).await?;
+    let test_port = test_res.port.unwrap_or_default();
     // build
     let container = container_mode();
     let build = match m.stack.as_str() {
@@ -554,9 +587,14 @@ async fn deploy_inner(
     }
     rm_tree(&step_dir(st, name, vroot)).await;
     // start the new version next to the old one
+    // the test port is free again (as before, the new version may get the same one)
+    drop(test_res);
     let mut port = 0;
+    let mut _port_res = None;
     if m.stack != "static" {
-        port = choose_port(st)?;
+        let r = reserve_port(st).await?;
+        port = r.port.unwrap_or_default();
+        _port_res = Some(r);
         if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
         {
             let why = if f.ended && m.stack == "docker" {
@@ -574,8 +612,32 @@ async fn deploy_inner(
             );
         }
     }
+    // switch, under the global lock: read the row again, the app may have changed while this deploy ran
+    let _g = st.app_lock.lock().await;
+    let (current, ws_alive) = {
+        let c = st.db.lock().unwrap();
+        (
+            db::get_app(&c, name)?,
+            db::get_workspace(&c, &w.id)?.is_some(),
+        )
+    };
+    if !ws_alive {
+        // the workspace was deleted meanwhile (ORCH-3794): no app row for a workspace that is gone
+        return Err(ApiError::unauthorized());
+    }
+    let same = match (existing, current.as_ref()) {
+        (None, None) => true,
+        (Some(e), Some(c)) => c.workspace == w.id && c.code_dir == e.code_dir,
+        _ => false,
+    };
+    if !same {
+        return Err(ApiError::conflict(
+            "The app was changed or deleted while this deploy ran. Deploy again.",
+        ));
+    }
+    // settings changed during the build (link, reach, expiry) are the base for the new row
+    let existing = current.as_ref();
     std::fs::create_dir_all(&data_dir)?;
-    // switch
     let mut view_token = None;
     let mut hash = existing.and_then(|e| e.view_token_hash.clone());
     // an app that moves between the private network and the internet gets a new link
@@ -625,6 +687,8 @@ async fn deploy_inner(
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
     touch(st, name);
+    // the new version is live: stopping and removing the old one needs only the name lock
+    drop(_g);
     if let Some(o) = old_proc {
         st.runner.stop_taken(o).await;
     }

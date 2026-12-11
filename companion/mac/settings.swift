@@ -391,7 +391,7 @@ final class SettingsWindow: NSObject {
 
     @objc func ruleRemoved(_ b: NSButton) {
         guard let home = rulesHome, shownRules.indices.contains(b.tag) else { return }
-        writeRules(home, rulesWithout(shownRules, title: shownRules[b.tag].title))
+        writeRules(home, rulesWithout(shownRules, shownRules[b.tag]))
         refresh()
     }
 

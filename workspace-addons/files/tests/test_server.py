@@ -338,3 +338,14 @@ def test_zip_files_and_drawings_are_checked_before_they_are_served(srv, built, m
         assert get(srv, "/api/file?p=Sales%2F" + name)[0] == 404, name
     for name in good:
         assert get(srv, "/api/file?p=Sales%2F" + name)[0] == 200, name
+
+
+def test_a_star_that_cannot_be_saved_answers(srv, built, monkeypatch):
+    """ORCH-3796: an OSError while saving a star ended the request with no answer."""
+
+    def full(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(state, "_save", full)
+    code, text = post(srv, {"op": "star", "args": {"path": "notes.md"}})
+    assert code == 500 and "could not be saved" in text
