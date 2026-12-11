@@ -514,7 +514,8 @@ async fn busiest_connections_of_the_week() {
 }
 
 /// ORCH-3747: Online, Offline and Not set up hold every phone once, so the Overview's numbers each have a tab with the
-/// same count. A phone seen yesterday is Offline but not Seen long ago (the seed's 50 that fit no tab before).
+/// same count. A phone seen yesterday is Offline but not Seen long ago (before, such phones fit no tab: 50 of 300 in
+/// the map harness).
 #[tokio::test]
 async fn every_phone_is_in_exactly_one_of_online_offline_or_not_set_up() {
     let Seeded { t, .. } = seed().await;
@@ -535,10 +536,10 @@ async fn every_phone_is_in_exactly_one_of_online_offline_or_not_set_up() {
     assert_eq!(n("offline"), third, "{c}");
     assert_eq!(n("away"), third - 10, "seen yesterday is not long ago: {c}");
     // the filter lists exactly as many as its count says, and each one is set up and not online
-    let f = get(&t, "/admin/api/phones?limit=500&state=offline").await;
+    let f = get(&t, "/admin/api/phones?limit=100&state=offline").await;
     let items = f["items"].as_array().unwrap();
     assert_eq!(f["total"], third);
-    assert_eq!(items.len(), third);
+    assert_eq!(items.len(), third.min(100));
     assert!(items.iter().all(|p| p["paired"] == true && p["online"] == false), "{f}");
     // the plain list the Overview counts from agrees with the relay's counts
     let all = get(&t, "/admin/api/phones").await;

@@ -222,7 +222,7 @@ async function overview(v){
  // A tile with one number is one link; a tile whose note has numbers of its own links each number to its filter.
  const tile=(label,value,href,...notes)=>{const parts=notes.filter(Boolean);
   if(parts.every(x=>typeof x==='string'))return el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},parts.join(' · ')));
-  return el('div',{class:'stat-tile'},el('span',{class:'stat-label'},label),el('a',{class:'stat-value',href},value),el('span',{class:'stat-delta'},...parts.flatMap((x,i)=>[i?' · ':null,typeof x==='string'?x:link(x[0],x[1])]).filter(Boolean)))};
+  return el('div',{class:'stat-tile'},el('span',{class:'stat-label'},label),el('a',{class:'stat-value',href,'aria-label':label+': '+value},value),el('span',{class:'stat-delta'},...parts.flatMap((x,i)=>[i?' · ':null,typeof x==='string'?x:link(x[0],x[1])]).filter(Boolean)))};
  const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),'#workspaces',[num(on)+' online','#workspaces?f=online'],never?[num(never)+' not connected yet','#workspaces?f=never']:null),
   tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up','#phones?f=waiting']:null),
   ppl?tile('People',num(ppl.counts.all),'#people',[num(ppl.counts.set_up)+' set up','#people?f=set_up']):null,
