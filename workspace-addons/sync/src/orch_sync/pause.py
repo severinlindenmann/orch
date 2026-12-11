@@ -353,7 +353,7 @@ def resolve(root, path, keep, args=None, *, now=None):
         return step._run(root, "resolved", now, cli.remote_allowed())
 
 
-MANY = "Many files were removed"  # the deletion gate's pause (step.deletions, incoming.check)
+MANY = "Many files were removed"  # the pause for many removed files (step.deletions, incoming.check)
 
 
 def deletable(root, prune=None):
