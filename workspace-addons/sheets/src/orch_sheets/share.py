@@ -449,6 +449,9 @@ def unshare(root: Path, sid: str, discard: bool = False) -> dict:
 
 
 def _unshare(root: Path, sid: str, discard: bool) -> dict:
+    # both lists must be writable before the link is closed: else the sheet stays marked shared with no app
+    _shares(root, strict=True)
+    store._registry(root, strict=True)
     cur = share_of(root, sid)
     if cur is None:
         raise Refused(f"{sid} is not shared.", "not_found")
@@ -644,10 +647,11 @@ def remote_set(
 
 # Formulas that reach outside the sheet when the file is opened in Excel or another program: links, web calls,
 # other programs (DDE, `cmd|...`), add-in calls and other files ('[book.xlsx]Sheet1'!A1). R3.2: a partner on the
-# link must never get one of these into the owner's own file (ORCH-3854).
+# link must never get one of these into the owner's own file (ORCH-3854). Any prefix counts (_xlfn., _xlws.,
+# _xludf.), and so does any |, [ or \ outside quotes: a harmless formula made text is the safe mistake here.
 _OUTSIDE = re.compile(
-    r"(?<![A-Za-z0-9_.])(?:_xlfn\.)?(?:HYPERLINK|WEBSERVICE|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED|"
-    r"IMPORTRANGE|IMAGE|RTD|CALL|REGISTER|REGISTER\.ID|EXEC|DDE|DDEAUTO)\s*\(",
+    r"(?<![A-Za-z0-9_])(?:HYPERLINK|WEBSERVICE|IMPORTDATA|IMPORTXML|IMPORTHTML|IMPORTFEED|"
+    r"IMPORTRANGE|IMAGE|RTD|CALL|REGISTER|REGISTER\.ID|EXEC|DDE|DDEAUTO|INDIRECT)\s*\(",
     re.IGNORECASE,
 )
 

@@ -483,6 +483,8 @@ def test_pull_makes_formulas_typed_on_the_link_that_reach_outside_plain_text(ws,
     [
         ('=HYPERLINK("x")', True),
         ("=_xlfn.WEBSERVICE(A1)", True),
+        ("=_xlws.WEBSERVICE(A1)", True),
+        ('=SUM(INDIRECT("B"&1))', True),
         ("=cmd|' /C calc'!A0", True),
         ("='[other.xlsx]Sheet1'!A1", True),
         ('=CONCAT("HYPERLINK(", "|")', False),
@@ -514,3 +516,11 @@ def test_a_broken_shares_list_is_refused_not_written_over(ws, pub, cli):
     code, err = cli("share", "travel-budget")
     assert code == 2 and "nothing was changed" in err["error"]
     assert f.read_bytes() == b"{broken"
+
+
+def test_unshare_with_a_broken_list_closes_nothing(ws, pub, cli):
+    _, out = cli("share", "travel-budget")
+    (store._state(ws) / "sheets.json").write_bytes(b"{broken")
+    code, err = cli("unshare", "travel-budget", "--discard")
+    assert code == 2 and "nothing was changed" in err["error"]
+    assert out["app"] in pub.apps

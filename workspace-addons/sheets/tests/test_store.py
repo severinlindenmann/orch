@@ -241,3 +241,11 @@ def test_a_missing_sheet_list_is_still_fine(ws):
     assert not (ws / store.STATE / "sheets.json").exists()
     store.set_cell(ws, SID, 0, "E3", "1", by="human:t")
     assert store.get(ws, SID)["rev"] >= 1
+
+
+def test_link_ticket_with_a_broken_list_changes_no_ticket(ws):
+    calls = []
+    (store._state(ws) / "sheets.json").write_bytes(b"{broken")
+    with pytest.raises(store.Unreadable):
+        store.link_ticket(ws, SID, "DM1-14", call=lambda root, *a, by=None: calls.append(a) or {})
+    assert calls == []

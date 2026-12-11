@@ -450,6 +450,7 @@ def link_ticket(root: Path, sid: str, ticket: str, call=None) -> dict:
     meta = get(root, sid)
     if meta is None:
         raise FileNotFoundError(sid)
+    _registry(root, strict=True)  # a broken list refuses before the ticket is changed (read again below)
     t = call(root, "ticket", "show", ticket, by=None)
     if not isinstance(t, dict) or not isinstance(t.get("id"), str):
         raise ValueError("That ticket is not here.")  # noqa: TRY004 - the caller shows the words
