@@ -498,3 +498,29 @@ def test_stack_and_needs_carry_the_helpers_reason_for_its_suggested_answer(tk):
     home = {r["ticket"]: r for r in needs.core_rows(root) if r.get("answer")}
     assert home[a]["answer"]["because"] == "Sales has not seen the prices"
     assert "because" not in home[b]["answer"]
+
+
+def _wont_q(root, tid, cid):
+    _, q = tickets.ask(
+        root, tid, f"Mark step {cid} as won't do?", ["yes", "No, run it in CI"], None, "agent:claude", check=cid
+    )
+    return q
+
+
+def test_yes_on_a_wont_do_question_marks_the_step(tk, monkeypatch):
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    proj, tid = tk
+    tickets.check_add(proj, tid, "Run on iOS", "agent:claude")
+    q = _wont_q(proj, tid, "c1")
+    review.decide(proj, tid, q["id"], "ok", "yes", None, by=ME, via="test")
+    step = tickets.load(proj, tid)["checklist"][0]
+    assert step["wont_do"] is True and step["done"] is False
+
+
+def test_no_on_a_wont_do_question_leaves_the_step_open(tk, monkeypatch):
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    proj, tid = tk
+    tickets.check_add(proj, tid, "Run on iOS", "agent:claude")
+    q = _wont_q(proj, tid, "c1")
+    review.decide(proj, tid, q["id"], "ok", "No, run it in CI", None, by=ME, via="test")
+    assert not tickets.load(proj, tid)["checklist"][0].get("wont_do")

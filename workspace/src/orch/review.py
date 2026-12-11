@@ -1522,7 +1522,29 @@ def decide(
         decision=d,
         person=person,
     )
+    _mark_wont_do(root, tid, q, d, by)
     return out
+
+
+WONT_Q = re.compile(r"won'?t do", re.I)
+
+
+def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
+    """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch skill
+    says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in the
+    history, never silently dropped."""
+    cid, picked = q.get("check"), d.get("picked")
+    if not (cid and d.get("action") == "use" and isinstance(picked, str) and WONT_Q.search(q.get("text") or "")):
+        return
+    if not picked.strip().lower().startswith("yes"):
+        return
+    try:
+        tickets.check_wont_do(root, tid, cid, by)
+    except Refused as e:
+        import contextlib
+
+        with contextlib.suppress(Refused, OSError):
+            tickets.note_history(root, tid, by, f"Could not mark {cid} as won't do: {e}")
 
 
 def merge_url(q: dict) -> str | None:
@@ -1890,7 +1912,9 @@ def change(
     }
     entry["answer"] = _plain_answer(old, d)
     entry["decision"] = d
-    return tickets.record_answered(root, tid, entry, by, via, replaces=qid, person=person)
+    out = tickets.record_answered(root, tid, entry, by, via, replaces=qid, person=person)
+    _mark_wont_do(root, tid, old, d, by)
+    return out
 
 
 # ---------------------------------------------------------------- the stack
