@@ -51,7 +51,11 @@ SIGNIN_PREFIX = "Sign in to "  # session.js shows the sign-in notice for a refus
 VOUCH_HEADER = "X-Orch-Person"  # the dashboard's word to an add-on page behind it: the person sent this
 READ_VOUCH_HEADER = "X-Orch-Reader"  # the dashboard's word that a signed-in person reads this (never acts)
 SESSION_LIFE = 30 * 24 * 3600  # seconds a page session lasts (cookie Max-Age and the kept session file)
+# Said only to a browser whose session ended because ANOTHER browser opened the link it signed in with (ORCH-3773).
 REVOKED_MSG = f"Someone else tried to use this sign-in link. Sign in again: {LOGIN_LINE}."
+# launch(): this browser already holds a live session (the one this very link made, or any for a link that no longer
+# works): nothing is spent, revoked or set; the page goes on signed in (ORCH-3773). Never a cookie value.
+KEPT = "kept"
 # A page server started from a helper session never lets anyone in (see PageSession.active). Say so, and how
 # to get a page you can use: a start by the person restarts it (restart_watch_only).
 WATCH_ONLY_MSG = (
@@ -272,17 +276,30 @@ class PageSession:
         keep_session(root, server, port, self.cookie, self.secret)
 
     # -- the launch token (one time, 120 s) ----------------------------------------------------------
-    def launch(self, token, device: str = "") -> str | None:
-        """Spend the launch token. Returns the cookie value to set, or None; the page secret for the answer
-        body is `secret_for(cookie)`. On the dashboard every sign-in makes its own session record (a new id,
-        `device` as its label). A SECOND use of a token that was already spent revokes the session minted from
-        it (its record ends, and the server's shared one gets a new cookie and secret) and logs one line
-        without any token value."""
+    def launch(self, token, device: str = "", headers=None, port: int | None = None) -> str | None:
+        """Spend the launch token. Returns the cookie value to set, KEPT, or None; the page secret for the
+        answer body is `secret_for(cookie)`. On the dashboard every sign-in makes its own session record (a new
+        id, `device` as its label). A SECOND use of a token that was already spent revokes the session minted
+        from it (its record ends, and the server's shared one gets a new cookie and secret) and logs one line
+        without any token value; unless the request comes from the browser that holds that very session
+        (its cookie AND page secret in `headers`, for `port`): then it is KEPT, the person just opened their
+        own link again (ORCH-3773). A link that no longer works in a browser that holds a live session is
+        KEPT too (nothing is granted: it is signed in already)."""
         if not self.active or not isinstance(token, str) or not _TOKEN_RE.fullmatch(token):
             return None
         digest = hashlib.sha256(token.encode()).hexdigest()
+
+        def held() -> dict | None:  # the live session record this request already holds (cookie + page secret)
+            if headers is None or port is None:
+                return None
+            return self.record(headers, port)
+
         with self._lock:
             if digest in self.spent:
+                sid = self._from.get(digest)
+                mine = held() if sid else None
+                if mine is not None and hmac.compare_digest(str(mine.get("sid") or ""), sid):
+                    return KEPT
                 sid = self._from.pop(digest, None)
                 if sid:
                     with contextlib.suppress(Exception):
@@ -298,7 +315,7 @@ class PageSession:
                 )
                 return None
             if not pagelaunch.consume_launch_token(self.root, self.server, token):
-                return None
+                return KEPT if held() is not None else None
             self.spent.add(digest)
             if self.server == "insights":
                 # A fresh sign-in after Sign out everywhere gets a new pair, never the ended one.

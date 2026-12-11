@@ -4,6 +4,7 @@ the core run as `sys.executable -I -m orch` (never ORCH_BIN). Needs orch importa
 import http.client
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -379,12 +380,15 @@ def test_orch_bin_from_the_environment_is_ignored():
 
 
 def test_second_use_of_a_link_ends_the_session_and_says_so(live):
+    """Another browser (no session) opens a used link: the session it made ends. The browser that opened it
+    again hears only that the link was used (it is not "someone else" to itself); the browser that was signed out
+    by it hears that someone else tried (ORCH-3773)."""
     root, port = live
     tok = pagelaunch.write_launch_token(root, "dashboard")
     st, ck, _ = post(port, "/session", {"token": tok})
     assert st == 200
     st, _, body = post(port, "/session", {"token": tok})
-    assert st == 403 and b"Someone else tried to use this sign-in link" in body
+    assert st == 403 and b"already used" in body and b"Someone else" not in body
     st, _, body = post(
         port,
         "/api/act",
@@ -392,6 +396,66 @@ def test_second_use_of_a_link_ends_the_session_and_says_so(live):
         {"Cookie": ck.split(";")[0]},
     )
     assert st == 403 and b"Someone else tried" in body  # the first page's cookie no longer works
+
+
+ACT = {"op": "answer", "args": {"ticket": "t_abc123", "question": "q1", "digest": "a" * 64, "answer": "x"}}
+
+
+def test_the_same_browser_opening_its_own_link_again_stays_signed_in(live, monkeypatch):
+    """ORCH-3773: sign in with a link, then open the SAME link again in that browser (mail, bookmark, history).
+    The browser holds the session the link made (cookie and page secret): nothing is revoked or set, no words."""
+    root, port = live
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: SimpleNamespace(returncode=0, stdout="{}", stderr=""))
+    tok = pagelaunch.write_launch_token(root, "dashboard")
+    st, ck, body = post(port, "/session", {"token": tok})
+    cookie = ck.split(";")[0]
+    SECRETS[cookie] = json.loads(body)["secret"]
+    st, ck2, body = post(port, "/session", {"token": tok}, {"Cookie": cookie})
+    assert st == 200 and ck2 is None and json.loads(body) == {"kept": True}
+    assert b"Someone else" not in body
+    assert SERVERS[port].RequestHandlerClass.keywords["session"].revoked is False
+    assert post(port, "/api/act", ACT, {"Cookie": cookie})[0] == 200  # still signed in
+    # and again, any number of times
+    assert post(port, "/session", {"token": tok}, {"Cookie": cookie})[0] == 200
+    assert post(port, "/api/act", ACT, {"Cookie": cookie})[0] == 200
+
+
+def test_another_browser_opening_a_used_link_ends_the_first_and_only_the_first_hears_someone_else(live, monkeypatch):
+    """ORCH-3773: a second browser opens the used link. It is told plainly that the link was used; the first
+    browser's session ends and only it is told that someone else tried. A cookie without its page secret, or the
+    session of ANOTHER link, is not the holder of this link's session."""
+    root, port = live
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: SimpleNamespace(returncode=0, stdout="{}", stderr=""))
+    other = session(root, port)  # this browser signed in with a different link
+    tok = pagelaunch.write_launch_token(root, "dashboard")
+    st, ck, body = post(port, "/session", {"token": tok})
+    first = ck.split(";")[0]
+    SECRETS[first] = json.loads(body)["secret"]
+    st, _, body = post(port, "/session", {"token": tok}, {"Cookie": other})  # holds a session, not this link's
+    assert st == 403 and b"already used" in body and b"Someone else" not in body
+    st, _, body = post(port, "/api/act", ACT, {"Cookie": first})
+    assert st == 403 and b"Someone else tried to use this sign-in link" in body  # the first browser was signed out
+
+
+def test_a_cookie_without_its_page_secret_does_not_keep_a_used_link(live):
+    root, port = live
+    tok = pagelaunch.write_launch_token(root, "dashboard")
+    st, ck, _ = post(port, "/session", {"token": tok})
+    cookie = ck.split(";")[0]
+    st, _, body = post(port, "/session", {"token": tok}, {"Cookie": cookie, "X-Orch-Page": None})
+    assert st == 403 and b"already used" in body
+    assert SERVERS[port].RequestHandlerClass.keywords["session"].revoked is True
+
+
+def test_a_link_that_no_longer_works_in_a_signed_in_browser_keeps_it_signed_in(live):
+    """After a restart the server forgot which links were spent: the old link is refused by its token file, but a
+    browser that holds a live session just goes on."""
+    root, port = live
+    cookie = session(root, port)
+    st, _, body = post(port, "/session", {"token": "y" * 30}, {"Cookie": cookie})
+    assert st == 200 and json.loads(body) == {"kept": True}
+    st, _, body = post(port, "/session", {"token": "y" * 30})  # a browser with no session
+    assert st == 403 and b"already used" in body
 
 
 def test_a_watch_only_server_says_a_helper_started_it_not_that_the_link_was_used(live):
@@ -457,7 +521,7 @@ def test_print_launch_url_gives_the_page_a_session_once_and_reuse_revokes(live):
         orch_home.key_dir(root).glob("launch-dashboard.token")
     )  # spent
     st, _, body = post(port, "/session", {"token": token})
-    assert st == 403 and b"Someone else tried to use this sign-in link" in body
+    assert st == 403 and b"already used" in body and b"Someone else" not in body
     st, _, _ = post(
         port,
         "/api/act",
