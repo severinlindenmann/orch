@@ -216,7 +216,62 @@ def test_m1_documents_draw_the_same_page():
     assert "action" not in bare["helpers"]["rows"][0] and not any(
         a.get("verb") == "stop" for a in bare["sentence"]["actions"]
     )
-    assert [f["text"] for f in v["feed"]] == ["Busy computer: new helpers wait: New helper starts wait."]
+    # the rule's title already says what happens: no "New helper starts wait" after it; checks are left out
+    assert [f["text"] for f in v["feed"]] == ["Busy computer: new helpers wait."]
     busy = next(r for r in m["rules"]["rows"] if r["id"] == "b-busy")
     assert busy["then"] == "When memory is under pressure for 5 min: new helpers wait." and busy["who"] == "Built in"
     assert m["rules"]["meta"] == "1 on, 1 trying"
+
+
+def test_live_tiles_have_a_big_number_a_state_word_and_what_their_chart_draws(busy):
+    nums = page.build(busy)["views"]["this"]["numbers"]
+    by = {n["label"]: n for n in nums}
+    assert by["Processor"]["big"] == "64" and by["Processor"]["unit"] == "%"
+    assert by["Processor"]["chart"] == {"key": "cpu", "max": 100, "limit": 90}
+    assert by["Memory"]["state"] == "Nearly full" and by["Memory"]["sub"].endswith(" used")
+    assert by["Disk"]["unit"] == "GB free" and by["Disk"]["chart"]["limit"] == 20
+    assert by["Disk"]["chart"]["max"] > by["Disk"]["chart"]["limit"] and by["Disk"]["chart"]["now"] > 0
+    assert by["Helpers"]["sub"] == "2 wait to start" and by["Helpers"]["state"] == "New ones wait"
+    assert all(n["state"] for n in nums)
+
+
+def test_history_ranges_belong_to_this_computer_only():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    other = copy.deepcopy(status["computers"][0])
+    other.update(id="orch-edge", name="orch-edge")
+    status["computers"].append(other)
+    hist = {"points": [{"t": 1, "cpu": 40, "mem": 50, "helpers": 3, "disk_free_gb": 20}]}
+    ranges = {"hour": {"start": 0, "end": 3600, "step": 0, "first": 1, "points": []}}
+    m = page.build(page.from_api(status, None, None, hist, ranges))
+    assert m["views"]["this"]["ranges"] == ranges
+    assert "ranges" not in m["views"]["orch-edge"]
+    assert not any(n.get("trend") for n in m["views"]["orch-edge"]["numbers"])  # never this computer's line
+
+
+def test_the_same_line_twice_in_a_row_is_one_row_with_a_count():
+    st = {
+        "computers": [],
+        "actions": [
+            {"at": "2026-12-10T13:40:00Z", "computer": "this", "text": "Clean old test temp folders: 0.1 GB freed."},
+            {"at": "2026-12-10T13:40:01Z", "computer": "this", "text": "Clean old test temp folders: 0.1 GB freed."},
+            {"at": "2026-12-10T13:38:00Z", "computer": "this", "text": "Processor overloaded: new helpers wait."},
+        ],
+    }
+    f = page.feed(st, "this")
+    assert [(x["text"], x.get("times", 1)) for x in f] == [
+        ("Clean old test temp folders: 0.1 GB freed.", 2),
+        ("Processor overloaded: new helpers wait.", 1),
+    ]
+
+
+def test_a_processor_hold_says_processor_not_memory():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    status["holding"] = [{"rule": "b-cpu-hold", "why": "Processor overloaded: new helpers wait", "since": None}]
+    v = page.build(page.from_api(status))["views"]["this"]
+    assert "processor is overloaded" in v["sentence"]["say"] and "memory" not in v["sentence"]["say"]
+
+
+def test_a_memory_hold_with_download_in_its_words_stays_memory():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    status["holding"] = [{"rule": "r_x", "why": "Memory short while a download runs", "since": None}]
+    assert "memory" in page.build(page.from_api(status))["views"]["this"]["sentence"]["say"]
