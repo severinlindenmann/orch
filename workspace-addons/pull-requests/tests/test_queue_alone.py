@@ -115,6 +115,87 @@ def test_owner_change_reads_workflows_and_code_owners():
     assert runner.owner_change({})  # GitHub listed no files: a person merges it (fails closed)
 
 
+def test_moving_a_workflow_or_queue_file_away_counts_its_old_path():
+    """ORCH-3815: gh lists only the new path of a renamed file; the old one is a change too."""
+    moved = {"path": "old/ci.yml", "changeType": "RENAMED", "previousPath": ".github/workflows/ci.yml"}
+    assert runner.owner_change({"files": [moved]})
+    away = {
+        "path": "x/q.py",
+        "changeType": "RENAMED",
+        "previousPath": "workspace-addons/pull-requests/src/q.py",
+    }
+    assert not runner.owner_change({"files": [away]})
+    inside = {"path": "src/b.py", "changeType": "RENAMED", "previousPath": "src/a.py"}
+    assert not runner.owner_change({"files": [inside]})
+    # a rename whose old path GitHub did not give: unknown, so a person merges it (fails closed)
+    assert runner.owner_change({"files": [{"path": "src/b.py", "changeType": "RENAMED"}]})
+    # a copy leaves its old file as it was: only the new path counts
+    assert not runner.owner_change({"files": [{"path": "src/b.py", "changeType": "COPIED"}]})
+
+
+def test_a_pull_request_that_moves_a_queue_file_away_runs_alone(ws):
+    add(ws, 1, 2, 3)
+    away = {
+        "path": "attic/q.py",
+        "changeType": "RENAMED",
+        "previousPath": "workspace-addons/pull-requests/src/q.py",
+    }
+    gh = FakeGitHub({1: {"files": [away]}, 2: {}, 3: {}})
+    r, calls = make(ws, gh, FakeGit())
+    r.run()
+    assert members(gh, calls) == [[1], [2, 3]] and set(states(ws).values()) == {"merged"}
+
+
+def test_a_rename_without_its_old_path_runs_alone(ws):
+    r, _ = make(ws, FakeGitHub({}), FakeGit())
+    why = r.lone_reason({"files": [{"path": "src/b.py", "changeType": "RENAMED"}]}, False)
+    assert "renames a file" in why
+    assert r.lone_reason({"files": [{"path": "src/b.py", "changeType": "MODIFIED"}]}, False) == ""
+
+
+def test_github_reads_the_old_path_of_a_renamed_file_only_when_one_was_renamed(monkeypatch):
+    gh = GitHub.__new__(GitHub)
+    ran = []
+    view = (
+        '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "old/ci.yml", "changeType": "RENAMED"},'
+        ' {"path": "src/a.py", "changeType": "MODIFIED"}]}'
+    )
+    rest = '["old/ci.yml",".github/workflows/ci.yml"]\n'
+
+    class Got:
+        returncode = 0
+
+        def __init__(self, out):
+            self.stdout = out
+
+    monkeypatch.setattr(gh, "_run", lambda *a, **k: ran.append(a) or Got(view if a[0] == "pr" else rest))
+    v = gh.pr("https://github.com/acme/app/pull/5")
+    assert v["files"][0]["previousPath"] == ".github/workflows/ci.yml" and "previousPath" not in v["files"][1]
+    assert any("repos/acme/app/pulls/5/files?per_page=100" in a for a in ran)
+    assert runner.owner_change(v)
+
+    ran.clear()
+    view = '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "src/a.py", "changeType": "MODIFIED"}]}'
+    gh.pr("https://github.com/acme/app/pull/5")
+    assert len(ran) == 1  # no rename: no second read
+
+
+def test_a_rename_github_does_not_explain_stays_unknown(monkeypatch):
+    gh = GitHub.__new__(GitHub)
+    view = '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "old/ci.yml", "changeType": "RENAMED"}]}'
+
+    class Got:
+        def __init__(self, code, out):
+            self.returncode, self.stdout = code, out
+
+    for code, out in ((1, ""), (0, '"ab"\n[1, 2]\nnot json\n')):
+        monkeypatch.setattr(
+            gh, "_run", lambda *a, c=code, o=out, **k: Got(0, view) if a[0] == "pr" else Got(c, o)
+        )
+        v = gh.pr("https://github.com/acme/app/pull/5")
+        assert "previousPath" not in v["files"][0] and runner.owner_change(v)
+
+
 def test_github_sets_and_reads_the_mark(monkeypatch):
     gh = GitHub.__new__(GitHub)
     ran = []

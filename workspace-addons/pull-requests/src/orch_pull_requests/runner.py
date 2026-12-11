@@ -576,9 +576,11 @@ class Runner:
             return ""
         if len(files) >= 100:  # GitHub lists at most 100 files: what it left out could be CI
             return "it changes too many files to tell whether CI is among them"
+        changed = changed_paths(files)
+        if changed is None:
+            return "it renames a file and GitHub did not say its old name, so CI could be among them"
         paths = settings.alone_paths(self.root)
-        for f in files:
-            path = str(f.get("path") or "") if isinstance(f, dict) else ""
+        for path in changed:
             if any(path.startswith(x) for x in paths):
                 return f"it changes CI or the merge queue ({path})"
         return ""
@@ -1848,11 +1850,29 @@ def owner_change(v: dict) -> bool:
     files = v.get("files")
     if not isinstance(files, list) or len(files) >= 100:  # not listed, or a workflow could be in the rest
         return True
+    changed = changed_paths(files)
+    if changed is None:  # a file was renamed from a path GitHub did not say: it could have been a workflow
+        return True
+    return any(p.startswith(WORKFLOW_DIR) or p in OWNERS_FILES for p in changed)  # the folder is code-owned
+
+
+def changed_paths(files: list) -> list[str] | None:
+    """Every path the pull request changes: each file's path and, for a renamed one, the path it came from (gh
+    lists only the new one; moving a workflow away changes the workflow folder, ORCH-3815). None when a renamed
+    file has no old path, so the caller fails closed."""
+    from .github import MOVED
+
+    out = []
     for f in files:
-        path = str(f.get("path") or "") if isinstance(f, dict) else ""
-        if path.startswith(WORKFLOW_DIR) or path in OWNERS_FILES:  # the folder is code-owned
-            return True
-    return False
+        if not isinstance(f, dict):
+            continue
+        out.append(str(f.get("path") or ""))
+        if f.get("changeType") in MOVED:
+            old = f.get("previousPath")
+            if not isinstance(old, str) or not old:
+                return None
+            out.append(old)
+    return out
 
 
 def _ask_merge(root: Path, tid: str, url: str) -> str | None:

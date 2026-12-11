@@ -15,6 +15,9 @@ VIEW = (
 )
 # the commit status the queue sets on what it checked (a develop rule can require it)
 MARK = "orch/merge-queue"
+MOVED = (
+    "RENAMED",
+)  # gh's changeType of a file moved from another path (a copy leaves the old file as it was)
 # GitHub also answers 404 when the token cannot see the ref: only this 422 line means the branch is really gone
 GONE = ("reference does not exist",)
 RUNS_MOST = 1000  # GitHub's limit for a search of workflow runs by time
@@ -63,7 +66,39 @@ class GitHub:
         """{state, isDraft, baseRefName, headRefOid, number, title, closingIssuesReferences, reviewDecision}
         or None when GitHub did not answer."""
         v = self._json("pr", "view", url, "--json", VIEW)
-        return v if isinstance(v, dict) and isinstance(v.get("headRefOid"), str) else None
+        if not isinstance(v, dict) or not isinstance(v.get("headRefOid"), str):
+            return None
+        self._old_names(url, v.get("files"))
+        return v
+
+    def _old_names(self, url: str, files) -> None:
+        """Give each renamed file its old path (previousPath), which gh's file list leaves out: moving a
+        workflow or queue file away changes what was there (ORCH-3815). Read only when a file was renamed; a file
+        GitHub did not answer for keeps no previousPath, and the queue then counts it as unknown."""
+        moved = [f for f in files or () if isinstance(f, dict) and f.get("changeType") in MOVED]
+        if not moved or len(files) >= 100:  # 100 listed: the queue treats it as unknown anyway
+            return
+        try:
+            repo, number = parse_url(url)
+        except Refused:
+            return
+        got = self._run(
+            "api", "--paginate", f"repos/{repo}/pulls/{number}/files?per_page=100",
+            "--jq", ".[] | select(.previous_filename != null) | [.filename, .previous_filename] | @json",
+        )  # fmt: skip
+        if got.returncode != 0:
+            return
+        old = {}
+        for line in (got.stdout or "").splitlines():
+            try:
+                pair = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair):
+                old[pair[0]] = pair[1]
+        for f in moved:
+            if str(f.get("path") or "") in old:
+                f["previousPath"] = old[str(f.get("path") or "")]
 
     def own_checks_failed(self, url: str) -> bool:
         """True when one of the pull request's own checks has already failed (gh exits 8 while some run)."""
