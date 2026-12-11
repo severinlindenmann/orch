@@ -121,6 +121,11 @@ def test_phone_tabs_always_mark_where_you_are():
                 f"{page.relative_to(mockups)}: the phone tabs mark {len(marked)} tabs, not 1"
             )
     home = (mockups / "home" / "home.html").read_text(encoding="utf-8")
-    assert re.search(r'class="btn outline sm phone-only"[^>]*>New ticket<', home), (
-        "phone Home mockup has no New ticket"
+    # ORCH-3904: the phone keeps a slim top bar with Search and New ticket, so Home has no second New ticket
+    bar = re.search(r'<header class="topbar[^"]*">.*?</header>', home, re.S).group(0)
+    assert "topbar-search" in bar and re.search(r'aria-label="New ticket"', bar), (
+        "phone Home mockup's top bar has no Search or New ticket"
+    )
+    assert not re.search(r'class="btn outline sm phone-only"[^>]*>New ticket<', home), (
+        "phone Home mockup still has a second New ticket"
     )
