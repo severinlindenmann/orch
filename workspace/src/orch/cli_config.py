@@ -379,6 +379,8 @@ def _config(args, root: Path) -> None:
         v = ghlimit.set_limit(kind, args.value)
         _out(args, {args.key: v}, f"Saved: at most {v} {ghlimit.WHAT[kind]} per hour on this computer.")
     elif args.sub == "set" and args.key == "github.accounts":  # ORCH-3958: per computer, in the orch home
+        if not _actor(args).startswith("human:"):  # which login merges for the person: the person decides
+            raise Refused("Only a person sets which GitHub login is used here.")
         owner, eq, login = args.value.partition("=")
         if not eq:
             raise Refused("Give owner=login (e.g. acme=pat-work), or owner= to forget it.")

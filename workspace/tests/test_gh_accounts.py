@@ -230,3 +230,17 @@ def test_the_injected_token_is_pinned_to_github_com(proj, gh, monkeypatch):
     monkeypatch.setenv("GH_HOST", "ghe.example.com")
     env = ghmerge._login_env("/fake/bin/gh", "pat-work")
     assert env["GH_HOST"] == "github.com" and env["GH_TOKEN"] == "tok-work"
+
+
+def test_only_a_person_sets_the_login(proj, run, gh):
+    code, out, err = run("config", "set", "github.accounts", "acme=pat-work", "--by", "agent:x")
+    assert code != 0 and "Only a person" in out + err
+    assert ghmerge.accounts() == {}
+
+
+def test_a_helper_token_read_never_uses_the_persons_logins(proj, gh, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "helper-token-value")
+    ghmerge.set_account("acme", "pat-work")
+    got = ghmerge._gh_plain("/fake/bin/gh", ["pr", "view", PR, "--json", "baseRefName"], 5)
+    assert got.returncode != 0  # the helper's token cannot see it, and stays the one that asked
+    assert not any(c[:2] in (["auth", "token"], ["auth", "status"]) for c in gh.calls)

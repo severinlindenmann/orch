@@ -256,8 +256,8 @@ def _as_account(
     else gh's active one; when that cannot see the repository, each other sign-in of the person in turn,
     and the first that can is remembered. The first answer stands when none can."""
     owner = _owner_of(args) or _owner_of([f"repos/{about}"] if about else [])
-    if owner is None:
-        return run(env)
+    if owner is None or any(k in (os.environ if env is None else env) for k in TOKEN_VARS):
+        return run(env)  # a helper's token reads as itself: the person's logins only for the person's calls
     saved = remembered(owner)
     tried: set[str] = set()
     if saved:
@@ -275,9 +275,8 @@ def _as_account(
     if not _no_access(first):
         return first
     logins = _logins(gh)
-    helper_token = any(k in (os.environ if env is None else env) for k in TOKEN_VARS)
-    if logins and not helper_token:
-        tried.add(logins[0].lower())  # the active sign-in already answered `first`
+    if logins:
+        tried.add(logins[0].lower())  # the active one already answered `first`
     for login in logins:
         if login.lower() in tried:
             continue
