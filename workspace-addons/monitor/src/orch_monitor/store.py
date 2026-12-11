@@ -226,6 +226,8 @@ def own_rules(root: Path) -> tuple[list[dict], list[dict]]:
             good.append(r)
         except RuleError as e:
             bad.append({"file": f.name, "error": str(e)})
+        except Exception:  # noqa: BLE001 - a wrong type validate() did not foresee: this file only, never the tick
+            bad.append({"file": f.name, "error": "a value has the wrong type; Monitor skips this rule"})
     return good, bad
 
 
@@ -245,7 +247,7 @@ def all_rules(root: Path) -> tuple[list[dict], list[dict]]:
     from .rules import builtins
 
     own, bad = own_rules(root)
-    return builtins(builtin_overrides(root)) + own, bad
+    return builtins(builtin_overrides(root), bad) + own, bad
 
 
 def find_rule(root: Path, rid: str) -> dict | None:
