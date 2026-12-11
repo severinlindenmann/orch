@@ -34,6 +34,7 @@
 <aside class="sidebar" id="side-menu" aria-label="Workspace navigation">
 <div class="side-head"><a class="brand" href="#home" aria-label="orch home"><svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="12" r="3" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="var(--brand)"/></svg><span class="brand-word">orch</span></a><button type="button" class="btn ghost icon sm side-toggle" id="side-toggle" aria-controls="side-menu" aria-expanded="true" aria-label="Close menu" title="Close menu"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/></svg></button></div>
 <div class="workspace ws-switch"><span class="wsb ws-badge-slot" aria-hidden="true"></span><span class="ws-text"><strong id="workspace-name">Workspace</strong><span class="meta">Workspace</span></span><span class="ws-chev" aria-hidden="true">⌄</span></div>
+<button type="button" class="nav-item nav-search" id="side-search" aria-keyshortcuts="Control+K Meta+K" aria-label="Search" hidden><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span class="nav-label">Search</span><kbd class="nav-kbd" id="side-search-keys">Ctrl K</kbd></button>
 <div class="sidebar-scroll">
 <nav id="side-nav" aria-label="Main"></nav>
 <div id="side-addons"></div>
@@ -42,10 +43,11 @@
 <div class="side-foot person-row">
 <div id="side-person" class="person-switch" hidden></div>
 <nav id="side-settings" class="side-settings" aria-label="Settings"></nav>
+<div class="side-settings side-report"><button type="button" class="nav-item nav-icon-only" id="report-problem" data-action="report-problem" aria-label="Report a problem" title="Report a problem"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4m8-4v4M5 10h14M6 6h12a1 1 0 0 1 1 1v4a7 7 0 0 1-14 0V7a1 1 0 0 1 1-1z"/><path d="M12 18v4"/></svg></button></div>
 </div>
 </aside>
 <div class="shell-body">
-<header class="topbar"><a class="topbar-ws" id="topbar-ws" href="#home" aria-label="Home"><img src="logo.svg" alt=""></a><span class="meta breadcrumb"><span id="crumb">Home</span><span id="updated"></span></span><a class="badge needs" id="topbar-build" href="#settings/about" hidden>Test version</a><span class="topbar-actions"><button type="button" class="btn ghost sm" id="report-problem" data-action="report-problem" aria-label="Report a problem"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4m8-4v4M5 10h14M6 6h12a1 1 0 0 1 1 1v4a7 7 0 0 1-14 0V7a1 1 0 0 1 1-1z"/><path d="M12 18v4"/></svg><span class="btn-word-wide">Report a problem</span></button><button type="button" class="btn ghost sm" id="open-agent" data-action="open-agent" aria-label="Chat" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2 6 7 3-7 2-2 7-2-7-7-2 7-3z"/></svg><span class="btn-word-wide">Chat</span></button><button type="button" class="btn outline sm" id="new-ticket" aria-label="New ticket" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="btn-word">New ticket</span></button><button type="button" class="btn ghost sm mobile-menu" id="menu-toggle" aria-expanded="false" aria-controls="side-menu">Menu</button></span></header>
+<header class="topbar"><a class="topbar-ws" id="topbar-ws" href="#home" aria-label="Home"><img src="logo.svg" alt=""></a><span class="meta breadcrumb menu-open-only"><span id="crumb">Home</span><span id="updated"></span></span><a class="badge needs menu-open-only" id="topbar-build" href="#settings/about" hidden>Test version</a><span class="topbar-actions"><button type="button" class="btn ghost icon topbar-search" id="topbar-search" aria-keyshortcuts="Control+K Meta+K" aria-label="Search" title="Search" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button><button type="button" class="btn ghost sm menu-open-only" id="open-agent" data-action="open-agent" aria-label="Chat" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2 6 7 3-7 2-2 7-2-7-7-2 7-3z"/></svg><span class="btn-word-wide">Chat</span></button><button type="button" class="btn outline sm" id="new-ticket" aria-label="New ticket" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="btn-word">New ticket</span></button><button type="button" class="btn ghost sm mobile-menu" id="menu-toggle" aria-expanded="false" aria-controls="side-menu">Menu</button></span></header>
 <div id="connection" class="banner attn" role="status" hidden></div>
 <p id="page-said" class="sr-only" role="status" aria-live="polite"></p>
 <main id="content" class="page" tabindex="-1" aria-label="Dashboard"><div class="skeleton-page sk-home loading-home" aria-busy="true"><p class="sr-only" role="status">Loading…</p><div class="skeleton sk-title" aria-hidden="true"></div><div class="skeleton sk-card sk-band" aria-hidden="true"></div><div class="skeleton sk-row" aria-hidden="true"></div><div class="skeleton line short" aria-hidden="true"></div><div class="sk-columns" aria-hidden="true"><div class="sk-stack"><div class="skeleton sk-card"></div><div class="skeleton sk-card"></div></div><div class="sk-stack"><div class="skeleton sk-card"></div></div></div></div></main>
@@ -118,6 +120,8 @@
 <script src="pages/livebar.js"></script>
 <script src="pages/soft.js"></script>
 <script src="pages/report.js"></script>
+<script src="pages/search.js"></script>
+<script src="pages/addons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

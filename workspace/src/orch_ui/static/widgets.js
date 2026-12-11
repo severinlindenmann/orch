@@ -184,8 +184,9 @@ UI.tabbar=(items,o)=>{o=o||{};const nav=el('nav','tabbar'+(o.sample?' tabbar-sam
  (items||[]).forEach(it=>nav.append(tabItem(it)));return nav};
 UI.tabbar.update=(nav,items)=>{(items||[]).forEach(it=>{const n=[...nav.children].find(x=>x.dataset.tab===(it.key||it.label));if(n)fillTab(n,it)})};
 /* Short rows (ORCH-73): UI.shortGroup({title, icon:'needs'|'working'|..., count, folded, onToggle, rows, more, key}) -> <section class="card short-group">.
-   rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child}. more: {label, onClick}. */
-UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':''));const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
+   rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child, icon (an icon name or node:
+   the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words)}. more: {label, onClick}. */
+UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':'')+(r.wrap?' short-wrap':''));if(r.icon){const i=el('span','short-ic');i.setAttribute('aria-hidden','true');if(r.tone)i.dataset.tone=r.tone;if(typeof r.icon!=='string')i.append(r.icon);else if(typeof window.icon==='function')i.innerHTML=window.icon(r.icon,16);row.append(i)}const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
  if(r.href)t.href=r.href;t.title=(r.key?r.key+' ':'')+(r.title||'');if(r.key){const k=el('span','key',r.key);t.append(k,document.createTextNode(' '))}t.append(document.createTextNode(r.title||''));g.append(t);
  if(r.fact)g.append(el('span','short-fact',r.fact));row.append(g);if(r.side){const s=el('span','short-side');s.append(r.side);row.append(s)}
  if(r.dataKey)row.dataset.key=r.dataKey;return row};
@@ -1108,4 +1109,35 @@ UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done'
   card.append(body);set(!!(key&&subOpen.has(key)))}
  if(key){const was=subSeen.get(key);if(was==='running'&&state!=='running')card.classList.add('subagent-just');subSeen.set(key,state);if(subSeen.size>200)subSeen.delete(subSeen.keys().next().value)}
  return card};
+/* Search palette (ORCH-3699, owner picked A on 11 Dec): one window from the menu's Search row or Ctrl/Cmd K on any page.
+   o.items(q) -> [{head, rows:[{id, label, icon, key, hint, href, run}]}]: the groups for what is typed so far, drawn as one
+   list (role listbox on the field, aria-activedescendant); arrows choose, Enter opens (href) or runs (run), Esc or the
+   esc button close it. o.placeholder, o.label, o.foot (one quiet line under the list), o.none(q) (words when nothing
+   matches). Returns {open(), close(), toggle(), redraw(), el}; the window is made on the first open. */
+UI.palette=o=>{let d=null,input=null,list=null,at=0,rows=[];const api={el:null};
+ const icon=(name)=>{if(!name||typeof window.icon!=='function')return null;const t=document.createElement('template');t.innerHTML=window.icon(name,16);return t.content};
+ const mark=()=>{rows.forEach((r,i)=>{r.node.setAttribute('aria-selected',String(i===at));r.node.classList.toggle('is-on',i===at)});const on=rows[at];if(on){input.setAttribute('aria-activedescendant',on.node.id);on.node.scrollIntoView?.({block:'nearest'})}else input.removeAttribute('aria-activedescendant')};
+ const choose=i=>{const r=rows[i];if(!r)return;const row=r.row;Promise.resolve(d.close()).then(()=>{if(row.href)location.href=row.href;else if(typeof row.run==='function')row.run()})};
+ api.redraw=()=>{if(!d)return;const q=input.value.trim();let groups=[];try{groups=(o.items?o.items(q):[])||[]}catch(e){groups=[]}
+  rows=[];list.textContent='';let n=0;
+  groups.filter(g=>g&&Array.isArray(g.rows)&&g.rows.length).forEach((g,gi)=>{const head=el('p','palette-head',g.head||'');head.id='palette-h'+gi;head.setAttribute('role','presentation');const box=el('div','palette-group');box.setAttribute('role','group');box.setAttribute('aria-labelledby',head.id);
+   g.rows.forEach(row=>{const it=el('div','palette-row');it.id='palette-r'+(n++);it.setAttribute('role','option');if(row.id)it.dataset.key='palette-'+row.id;const ic=icon(row.icon);if(ic){const w=el('span','palette-ic');w.setAttribute('aria-hidden','true');w.append(ic);it.append(w)}
+    const name=el('span','palette-name');if(row.key)name.append(el('span','palette-key',row.key),' ');name.append(row.label||'');it.append(name);if(row.hint)it.append(el('span','palette-hint',row.hint));
+    const i=rows.length;it.addEventListener('mousemove',()=>{if(at!==i){at=i;mark()}});it.addEventListener('click',()=>choose(i));rows.push({row,node:it});box.append(it)});
+   list.append(head,box)});
+  if(!rows.length){const none=el('p','palette-none meta',o.none?o.none(q):'Nothing found.');none.setAttribute('role','status');list.append(none)}
+  at=Math.min(at,Math.max(0,rows.length-1));input.setAttribute('aria-expanded',String(!!rows.length));mark()};
+ const make=()=>{d=el('dialog','dialog palette ui-bottom-close');d.setAttribute('aria-label',o.label||'Search');
+  const top=el('div','palette-top'),ic=icon('search');if(ic){const w=el('span','palette-ic');w.setAttribute('aria-hidden','true');w.append(ic);top.append(w)}
+  input=el('input','palette-q');input.type='text';input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls','palette-list');input.setAttribute('aria-label',o.label||'Search');input.placeholder=o.placeholder||'Search';input.autocomplete='off';input.spellcheck=false;
+  const esc=el('button','palette-esc');esc.type='button';esc.setAttribute('aria-label','Close');esc.append(el('kbd','','esc'));esc.onclick=()=>d.close();top.append(input,esc);
+  list=el('div','palette-list');list.id='palette-list';list.setAttribute('role','listbox');list.setAttribute('aria-label',o.label||'Search');
+  d.append(top,list);if(o.foot)d.append(el('p','palette-foot meta',o.foot));
+  input.addEventListener('input',()=>{at=0;api.redraw()});
+  input.addEventListener('keydown',e=>{if(e.isComposing)return;const k=e.key;if(k==='ArrowDown'||k==='ArrowUp'){e.preventDefault();if(rows.length){at=(at+(k==='ArrowDown'?1:-1)+rows.length)%rows.length;mark()}}else if(k==='Enter'){e.preventDefault();choose(at)}});
+  document.body.append(d);api.el=d};
+ api.open=()=>{if(!d)make();if(d.open){input.focus();input.select();return}input.value='';at=0;api.redraw();d.showModal();input.focus()};
+ api.close=()=>d&&d.open?d.close():undefined;
+ api.toggle=()=>d&&d.open?api.close():api.open();
+ return api};
 })();

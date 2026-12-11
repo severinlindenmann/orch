@@ -775,9 +775,10 @@ def test_v1_home_and_ticket_controls():
     js = webjs.all_js()
     home = js[js.index("function changeUnavailable") : js.index("// Chat (former General)")]
     tickets = js[js.index("function filterTickets") : js.index("function ticketNotFound")]
-    # O-01 D (28 Nov): Home draws no question card and sends no answer; one line opens Review, where they are
-    assert "answer-options" not in home and "act('answer'" not in home
-    assert "'Open Review'" in home and "href:'#review'" in home
+    # Home A (ORCH-3902): a Needs you row answers through the one master question card (data-question, mounted by
+    # app.js, the ticket page's send); Home itself sends no answer; the rest is one link to Review
+    assert "answer-options" not in home and "act('answer'" not in home and "'data-compact':'1'" in home
+    assert "' in Review →'" in home and "href:'#review'" in home
     assert "locks.delete(key)" in home
     assert "function skeletonFor(" in js and "'data-key':'loading'" in js
     assert "function connectionNotice(connectionEl, hadState, kind = 'offline')" in home

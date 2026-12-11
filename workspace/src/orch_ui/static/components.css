@@ -86,6 +86,13 @@ td.title-cell,th.title-cell{width:100%;max-width:0}
 .nav-item:hover{background:var(--surface);color:var(--text)}
 .nav-item[aria-current=page]{background:var(--nav-selected);color:var(--text)}
 .nav-item .count,.nav-item .addon-tag,.nav-item .badge{margin-left:auto}
+/* ORCH-3699 A: a quiet word at the end of a menu row (Live: "2 working"), and the Search row on top of the menu: a field
+   look (border, card colour), the keys at its end; it opens the search palette (UI.palette) */
+.nav-item .nav-tail{margin-left:auto;font-size:var(--fs-meta);color:var(--text-muted)}
+.nav-item .nav-tail:empty{display:none}
+.nav-search{width:100%;border:1px solid var(--border);background:var(--surface);cursor:pointer}
+.nav-search[hidden]{display:none}
+.nav-search .nav-kbd{margin-left:auto;font-size:var(--fs-meta);line-height:16px}
 .ic{flex:none;display:block}
 /* An icon sizes itself (owner 14 Nov: an unsized SVG rendered as a giant circle). :where keeps every specific size rule winning. */
 :where(svg.ic,svg.ico,.ico>svg){width:20px;height:20px}
@@ -530,6 +537,7 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 .shell:is([data-side=rail],[data-live-rail]) .ws-switch{padding:8px;justify-content:center}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar .nav-item{justify-content:center;padding:8px}
 .shell:is([data-side=rail],[data-live-rail]) .nav-item .count{position:absolute;top:0;right:0;min-width:16px;min-height:16px;height:16px;padding:0 4px}
+.shell:is([data-side=rail],[data-live-rail]) .nav-item :is(.nav-tail,.nav-kbd){display:none}
 .shell:is([data-side=rail],[data-live-rail]) .nav-group{position:relative}
 .shell:is([data-side=rail],[data-live-rail]) .nav-group>summary:after{display:none}
 .shell:is([data-side=rail],[data-live-rail]) .side-foot{gap:8px}
@@ -644,6 +652,12 @@ dialog.sheet{width:100%}
 .qstatus.conflict,.qstatus.notsent{color:var(--warning)}
 .qstatus.error{color:var(--danger)}
 .qcard[data-phase=sent]{border-left-color:var(--success)}
+/* ORCH-3902: the compact card of a Home Needs you row: the choices as small buttons at the row's end, Undo in place */
+.qcard.qcompact{padding:0;background:none;border:0;border-radius:0;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s2)}
+.qcompact .qcontrols,.qcompact .qoptions{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0}
+.qcompact .qstatus{font-size:var(--fs-meta);color:var(--text-muted)}
+.qcompact .qstatus.pending{padding:0;background:none}
+.qcompact .qstatus.error{color:var(--danger)}
 .evs{display:flex;gap:var(--s3);flex-wrap:wrap}
 .tile{display:flex;flex-direction:column;gap:var(--s1);width:136px;min-height:var(--h);padding:0;background:none;border:0;text-align:left;flex:none}
 .tile-img{position:relative;display:block;width:136px;height:84px;border-radius:var(--r1);overflow:hidden;background:var(--surface-2);border:1px solid var(--border)}
@@ -704,6 +718,9 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .section-head{flex-wrap:wrap}
   .qoptions{align-items:stretch;flex-direction:column}
   .qcard[data-phase=pending] .qcontrols .btn{width:100%}
+  .qcompact .qoptions{flex-direction:row;align-items:center}
+  .qcard.qcompact{justify-content:flex-start}
+  .qcompact[data-phase=pending] .qcontrols .btn{width:auto}
   .preview-page{padding:var(--s4)}
   .preview-metrics{grid-template-columns:minmax(0,1fr)}
 }
