@@ -4448,7 +4448,8 @@ def _helper_not_started(t: dict) -> bool:
 
 def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
     """Send the files, then the text (the text last: it is what says Finished). Returns its message id.
-    Raises Refused when the text itself may not go (a secret in the summary, no rule any more)."""
+    Raises Refused when the text itself may not go (a secret in the summary, no rule any more), and when the
+    relay cannot be reached for a file or the text (_unreachable: the caller tries the whole result again)."""
     tid, to, hand_over = t["id"], r["from"], r["message"]
     title = _hand_over_title(root, t, hand_over)
     files = _result_files(root, t)
@@ -4462,6 +4463,11 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
             send_file(root, to, f, f"Result file of: {title}", tid, hand_over, mid=fid)
             sent += 1
         except Refused as e:
+            if _unreachable(e):
+                # ORCH-3712: no answer, a timeout or a server error is no refusal: the whole result waits for
+                # the next pass (sync_peer_results), never a Finished without its file; the files that went
+                # already have fixed ids, so the next pass counts them through 409
+                raise
             if getattr(e, "status", None) == 409:
                 sent += 1  # the relay has this file message already
             # any other refusal (a secret in the file, too big for the relay): the file stays here
