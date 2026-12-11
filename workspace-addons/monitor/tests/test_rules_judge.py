@@ -134,6 +134,19 @@ def test_builtin_override_applies_and_a_bad_one_is_ignored():
     assert rs["b-uv-cache"]["then"]["entry"] == "uv-cache"
 
 
+def test_wrong_types_are_refused_in_plain_words():
+    with pytest.raises(RuleError, match="limits is an object"):
+        rules.validate(_rule(limits=5))
+    with pytest.raises(RuleError, match="measures one of"):
+        rules.validate(_rule(when={"metric": ["count"], "over": 2}))
+    with pytest.raises(RuleError, match="known entries"):
+        rules.validate(_rule(watch={"folders": "uv-cache"}, then={"do": "clean", "entry": ["uv-cache"]}))
+    bad = []
+    rs = {r["id"]: r for r in rules.builtins({"b-disk-reserve": {"limits": 5}}, bad)}
+    assert rs["b-disk-reserve"]["limits"]["per_hour"] == rules.PER_HOUR_DEFAULT
+    assert bad and bad[0]["file"] == "builtin.json (b-disk-reserve)"
+
+
 # ---------------------------------------------------------------- judge
 
 MEM = rules.validate(

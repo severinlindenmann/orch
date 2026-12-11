@@ -17,6 +17,7 @@ reached, server or VM, production yes/no. Errors pass the secret hider before th
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -110,26 +111,46 @@ def save(root: Path, computers: list[dict]) -> None:
     store.write_json(path(root), {"schema": SCHEMA, "computers": computers})
 
 
+@contextlib.contextmanager
+def _editing(root: Path):
+    """The file's own list as written (also entries load() skips: a person's entry with a typo is kept for them
+    to fix), changed under a lock so two changes at once never lose one (ORCH-3995). Saved when the block ends."""
+    from orch.procs import file_lock
+
+    with file_lock(store.base(root) / "computers.lock", 10.0) as got:
+        if not got:
+            raise ValueError("Another change to the computers list is under way. Try again in a moment.")
+        p = path(root)
+        data = store.read_json(p, None)
+        if data is None and p.exists():
+            raise ValueError(f"{p.name} can't be read. Fix it by hand (or remove it), then try again.")
+        if not isinstance(data, dict):
+            data = {}
+        entries = data.get("computers") if isinstance(data.get("computers"), list) else []
+        yield entries
+        store.write_json(p, {**data, "schema": SCHEMA, "computers": entries})
+
+
 def add(root: Path, raw: dict) -> dict:
     c = clean_entry(raw)
-    have, _ = load(root)
-    if any(x["name"] == c["name"] for x in have):
-        raise ValueError(
-            f"There is a computer {c['name']} already. Remove it first: orch monitor computer remove {c['name']}"
-        )
-    if len(have) >= MAX_COMPUTERS:
-        raise ValueError(f"Monitor watches at most {MAX_COMPUTERS} other computers. Remove one first.")
-    save(root, [*have, c])
+    with _editing(root) as entries:
+        have, _ = load(root)
+        if any(x["name"] == c["name"] for x in have):
+            raise ValueError(
+                f"There is a computer {c['name']} already. Remove it first: orch monitor computer remove {c['name']}"
+            )
+        if len(have) >= MAX_COMPUTERS:
+            raise ValueError(f"Monitor watches at most {MAX_COMPUTERS} other computers. Remove one first.")
+        entries.append(c)
     return c
 
 
 def remove(root: Path, name: str) -> bool:
-    have, _ = load(root)
-    keep = [c for c in have if c["name"] != name]
-    if len(keep) == len(have):
-        return False
-    save(root, keep)
-    return True
+    with _editing(root) as entries:
+        keep = [x for x in entries if not (isinstance(x, dict) and x.get("name") == name)]
+        gone = len(keep) != len(entries)
+        entries[:] = keep
+    return gone
 
 
 # ---------------------------------------------------------------- running a fixed command with a cap

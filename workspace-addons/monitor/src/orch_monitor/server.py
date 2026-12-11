@@ -70,7 +70,10 @@ def answer(root: Path, path: str, query: str) -> tuple[int, dict]:
     """(HTTP code, JSON body) of one API path. The same functions as the CLI's --json (R4.3)."""
     from . import api
 
-    q = parse_qs(query, max_num_fields=6)
+    try:
+        q = parse_qs(query, max_num_fields=6)
+    except ValueError:  # ORCH-3995: too many fields is a bad question, never a dropped answer
+        return 400, {"error": "Ask with at most 6 fields."}
 
     def one(k: str) -> str:
         return (q.get(k) or [""])[0]
@@ -88,7 +91,8 @@ def answer(root: Path, path: str, query: str) -> tuple[int, dict]:
     if path == "/api/actions":
         lim = one("limit")
         rule, ticket = one("rule") or None, one("ticket") or None
-        if (rule and not RID.match(rule)) or (ticket and not TID.match(ticket)) or (lim and not lim.isdigit()):
+        ok_lim = not lim or (lim.isascii() and lim.isdigit() and len(lim) <= 6)  # "²" is a digit, not a number
+        if (rule and not RID.match(rule)) or (ticket and not TID.match(ticket)) or not ok_lim:
             return 400, {"error": "Ask with limit=<number>, rule=<rule id> or ticket=<ticket id>."}
         return 200, api.actions_doc(root, int(lim or 100), rule, ticket)
     if path == "/api/history":

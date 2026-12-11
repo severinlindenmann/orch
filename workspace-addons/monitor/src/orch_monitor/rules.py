@@ -26,6 +26,55 @@ LIVE_AT_ONCE = ("tell", "suggest", "hold_starts")  # reversible: live at once; s
 PICKS = ("all", "oldest", "newest", "biggest")
 ID_RE = re.compile(r"^(?:r_[a-z0-9]{6,16}|b-[a-z0-9-]{2,40})$")
 TID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
+REPEATS_MAX = 2  # repeats (* + {n,m}) in one program pattern: each one more multiplies the work on a long line
+
+
+def slow_pattern(p: str) -> bool:
+    """A program pattern that can take very long on one command line (ORCH-3995): a repeat inside a repeat
+    ((a+)+, ((a*))*), a choice or an optional part inside a repeat ((a|aa)+, (a?)+), a back reference, or more
+    than REPEATS_MAX repeats. Read from the tree Python's own parser builds (flags such as (?x) included), so
+    the check sees what the matcher runs."""
+    from re import _constants as c
+    from re import _parser
+
+    try:
+        tree = _parser.parse(p)
+    except (re.error, RecursionError):
+        return True
+    repeat_ops = {c.MAX_REPEAT, c.MIN_REPEAT} | ({c.POSSESSIVE_REPEAT} if hasattr(c, "POSSESSIVE_REPEAT") else set())
+    count = 0
+
+    def slow(items, in_repeat: bool) -> bool:
+        nonlocal count
+        for op, av in items:
+            if op in (c.GROUPREF, c.GROUPREF_EXISTS):
+                return True
+            if op in repeat_ops:
+                _lo, hi, sub = av
+                if in_repeat:
+                    return True
+                if hi != 1:  # an optional part (?) alone is cheap; any other repeat counts
+                    count += 1
+                    if count > REPEATS_MAX:
+                        return True
+                if slow(sub, hi != 1):
+                    return True
+            elif op == c.BRANCH:
+                if in_repeat or any(slow(b, in_repeat) for b in av[1]):
+                    return True
+            elif op == c.SUBPATTERN:
+                if slow(av[-1], in_repeat):
+                    return True
+            elif op in (c.ASSERT, c.ASSERT_NOT):
+                if slow(av[1], in_repeat):
+                    return True
+            elif op == getattr(c, "ATOMIC_GROUP", None) and slow(av, in_repeat):
+                return True
+        return False
+
+    return slow(tree, False)
+
+
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
 DURATION_RE = re.compile(r"^(\d{1,5})(s|m|h|d)$")
 PER_HOUR_DEFAULT = 3
@@ -139,6 +188,12 @@ def validate(raw: object) -> dict:
             re.compile(target)
         except re.error as e:
             raise RuleError(f"The program pattern '{target}' is not valid: {e}.") from e
+        if slow_pattern(target):
+            # ORCH-3995: it runs on every program's command line each tick; (a+)+ could stall the loop
+            raise RuleError(
+                f"The program pattern '{target}' could be slow (a repeat inside a repeat, a back reference or more "
+                f"than {REPEATS_MAX} repeats); use plain names, e.g. node|python."
+            )
         sb = watch.get("started_by", "orch")
         if sb not in ("orch", "anyone"):
             raise RuleError('started_by is "orch" (programs helpers started) or "anyone".')
@@ -157,7 +212,7 @@ def validate(raw: object) -> dict:
     if not isinstance(when, dict):
         raise RuleError('Say when the rule counts in "when", e.g. {"metric": "count", "over": 2, "for": "10m"}.')
     metric = when.get("metric")
-    if metric not in METRICS[kind]:
+    if not isinstance(metric, str) or metric not in METRICS[kind]:
         names = ", ".join(METRICS[kind])
         raise RuleError(f"A {kind} rule measures one of: {names}.")
     has_over, has_under = "over" in when, "under" in when
@@ -193,7 +248,7 @@ def validate(raw: object) -> dict:
         from . import catalogue
 
         entry = then.get("entry") or (target if kind == "folders" else None)
-        if entry not in catalogue.ENTRIES:
+        if not isinstance(entry, str) or entry not in catalogue.ENTRIES:
             raise RuleError(
                 f"clean takes one of Monitor's known entries ({', '.join(catalogue.ENTRIES)}), never a path."
             )
@@ -213,6 +268,8 @@ def validate(raw: object) -> dict:
         raise RuleError('tell is "starter" (the ticket whose helper started it), "home" or a ticket id.')
     r["tell"] = tell
     lim = r.get("limits") or {}
+    if not isinstance(lim, dict):
+        raise RuleError('limits is an object, e.g. {"per_hour": 2}.')
     per = lim.get("per_hour", PER_HOUR_DEFAULT)
     if not isinstance(per, int) or isinstance(per, bool) or not 1 <= per <= PER_HOUR_MAX:
         raise RuleError(f"A rule acts at most {PER_HOUR_MAX} times an hour (limits.per_hour 1 to {PER_HOUR_MAX}).")
@@ -429,8 +486,9 @@ BUILTIN_IDS = {r["id"] for r in BUILTIN}
 OVERRIDABLE = ("state", "when", "then", "limits", "tell")
 
 
-def builtins(overrides: dict | None = None) -> list[dict]:
-    """The built-in rules with a person's changes (on/off, numbers) applied; a bad change is ignored."""
+def builtins(overrides: dict | None = None, bad: list | None = None) -> list[dict]:
+    """The built-in rules with a person's changes (on/off, numbers) applied; a bad change is ignored (and, when
+    `bad` is given, listed there as {file, error}), so one wrong value never stops the built-ins."""
     out = []
     for b in BUILTIN:
         r = deepcopy(b)
@@ -442,7 +500,10 @@ def builtins(overrides: dict | None = None) -> list[dict]:
                     cand[k] = {**cand.get(k, {}), **ov[k]} if isinstance(ov[k], dict) else ov[k]
             try:
                 r = validate(cand)
-            except RuleError:
+            except Exception as e:  # noqa: BLE001 - any wrong type in a person's change: keep the default
+                if bad is not None:
+                    why = str(e) if isinstance(e, RuleError) else "a value has the wrong type"
+                    bad.append({"file": f"builtin.json ({r['id']})", "error": f"{why} The default is used."})
                 r = validate(r)
         else:
             r = validate(r)

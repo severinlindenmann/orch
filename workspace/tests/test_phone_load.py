@@ -77,6 +77,30 @@ def test_open_tickets_reach_the_phone_as_light_rows_first(proj, new_ticket, conn
     assert_valid(tv)
 
 
+def test_a_ticket_with_a_stored_value_never_keeps_older_ones_off_the_phone(
+    proj, new_ticket, conn, monkeypatch
+):
+    """ORCH-3993: a stored key value in its text refuses its light row; it waits, the older one is listed."""
+    from orch.errors import Refused
+
+    older = new_ticket("Plan the spring fair")
+    newer = new_ticket("Token in the title")
+    t = tickets.load(proj, older)
+    t["created_at"] = "2026-12-01T09:00:00Z"  # clearly older: the newer one is tried first
+    tickets.save(proj, t)
+    real = phone_view.light_view
+
+    def light(root, t):
+        if t["id"] == newer:
+            raise Refused("A stored key value is in this ticket's text, so no light update was sent.")
+        return real(root, t)
+
+    monkeypatch.setattr(phone_view, "light_view", light)
+    sent = phone_view.sync_open(proj)
+    assert older in sent and newer not in sent
+    assert views_for(conn, older) and not views_for(conn, newer)
+
+
 def jpeg_with_exif() -> bytes:
     """A structurally plain JPEG with an APP1 Exif segment holding a location (what a phone camera writes)."""
 
@@ -223,3 +247,48 @@ def test_away_rows_go_before_the_page_when_it_is_too_big(proj, new_ticket, monke
     assert phone_view.size_of(view) <= phone_view.BUDGET
     assert view["files_total"] == 50 and len(view["away"]) < 50
     assert_valid(view)
+
+
+def test_a_load_whose_blob_the_relay_lost_uploads_again_and_never_blocks_the_next(proj, new_ticket, conn):
+    """ORCH-3994: a 404 for a missing blob forgot nothing and broke the loop, so the same load was refused
+    every pull and the loads behind it waited; now the blob goes up again, and a clear refusal is answered."""
+    tid = new_ticket("Chart")
+    artifact(proj, tid, "chart.png", CHART)
+    other = new_ticket("Other")
+    phone_view.sync_open(proj)
+    phone_view.view_for(proj, tid, full=True)  # the blob is cached
+    conn.blobs.clear()  # the relay expired it
+    post = next(fn for m, rx, fn in conn.routes if rx == "/v1/messages")
+
+    def strict(m, q, body):
+        b = json.loads(body)
+        view = b["body"].get("ticket_view") or {}
+        if b.get("ticket") == other and not view.get("light"):
+            return 400, {"error": "bad_request", "message": "Not accepted."}
+        if any(a.get("blob_id") and a["blob_id"] not in conn.blobs for a in view.get("attachments", [])):
+            return 404, {"error": "not_found", "message": "Upload the attachment first (POST /v1/blobs)"}
+        return post(m, q, body)
+
+    conn.routes.insert(0, ("POST", "/v1/messages", strict))
+    phone_view.queue_load(proj, other, PHONE, "m_1")  # refused for good: the next load still goes
+    phone_view.queue_load(proj, tid, PHONE, "m_2")
+    assert phone_view.sync_loads(proj) == [tid]
+    tv = [v for v in views_for(conn, tid) if not v.get("light")][-1]
+    assert [a["blob_id"] for a in tv["attachments"] if a.get("blob_id")] == list(conn.blobs)
+    assert phone_view.load_state(proj)["loads"] == [], "both answered"
+
+
+def test_light_updates_read_only_open_and_recent_tickets(proj, new_ticket, conn, monkeypatch):
+    """ORCH-3994: `synced` keeps every ticket ever listed; a pull read each of them (and its run record)."""
+    old = new_ticket("Long done")
+    live = new_ticket("Open")
+    phone_view.sync_open(proj)
+    t = tickets.load(proj, old)
+    t["status"] = "done"
+    tickets.save(proj, t)
+    read = []
+    real = phone_view.ticketindex.load
+    monkeypatch.setattr(phone_view.ticketindex, "load", lambda root, ids: read.extend(ids) or real(root, ids))
+    phone_view.sync_light(proj, now=time.time() + 3 * 86400)  # done 3 days ago
+    assert live in read and old not in read
+    assert phone_view._loadable(proj, phone_view.load_state(proj), old, PHONE), "an old one still loads"

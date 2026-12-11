@@ -170,6 +170,34 @@ def test_a_second_send_while_starting_only_queues(proj, new_ticket, started, spa
     assert len(spawned) == 2
 
 
+def test_a_slow_start_never_removes_the_next_starts_marker(proj, new_ticket, started, monkeypatch):
+    """ORCH-3992: start A outlived STARTING_FOR, a Send spawned B; A's end removed B's marker, so a third Send
+    spawned C next to B. The marker is A's or B's own; a killed start frees the next Send at once."""
+    import subprocess
+    import sys
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    pids = iter([dead.pid, os.getpid(), os.getpid()])
+    spawned = []
+    monkeypatch.setattr(runcontinue, "_spawn_start", lambda *a: spawned.append(a) or next(pids))
+    tid = new_ticket()
+    _with_session(proj, tid)
+    runcontinue.run(proj, tid, ME, "Go on", "c-aaaaaaaa", background=True)
+    # its process is gone (killed): the next Send starts again, without waiting 90 s
+    runcontinue.run(proj, tid, ME, "Still there?", "c-bbbbbbbb", background=True)
+    assert len(spawned) == 2
+    assert runcontinue._read_mark(proj, tid) == ("c-bbbbbbbb", os.getpid())
+    # the first start ends late: B's marker stays, so the next Send only queues
+    runcontinue.start_later(proj, tid, "c-aaaaaaaa", "claude", ME)
+    assert runcontinue._marker(proj, tid).exists()
+    os.utime(runcontinue._marker(proj, tid), (time.time() - 120,) * 2)  # B is slow but its process lives
+    runcontinue.run(proj, tid, ME, "Hello?", "c-cccccccc", background=True)
+    assert len(spawned) == 2
+    runcontinue.start_later(proj, tid, "c-bbbbbbbb", "claude", ME)
+    assert not runcontinue._marker(proj, tid).exists()
+
+
 def test_a_background_start_that_is_refused_keeps_the_message_and_says_why(
     proj, new_ticket, started, spawned
 ):
@@ -269,11 +297,14 @@ def test_the_detached_start_runs_isolated_with_the_callers_environment(proj, mon
     seen = {}
 
     class P:
+        pid = 4242
+
         def __init__(self, argv, **kw):
             seen.update(argv=argv, **kw)
 
     monkeypatch.setattr(runcontinue.subprocess, "Popen", P)
-    runcontinue._spawn_start(proj, "t_abcdef", ME, "c-12345678", "claude")
+    pid = runcontinue._spawn_start(proj, "t_abcdef", ME, "c-12345678", "claude")
+    assert pid == 4242  # kept in the marker
     assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.runcontinue"]
     assert seen["argv"][5:] == [str(proj), "t_abcdef", "c-12345678", "claude", ME]
     assert seen["start_new_session"] is True and "env" not in seen

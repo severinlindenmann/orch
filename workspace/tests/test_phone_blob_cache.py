@@ -101,3 +101,23 @@ def test_a_404_that_is_not_about_a_blob_does_not_reupload(proj, run, new_ticket,
     code, _, err = run("relay", "send", "phones", "Done", "--ticket", tid, "--update", "result")
     assert code == 0, err
     assert len(seen) == 2 and len(conn.blobs) == 1, "one try with the view, one plain: no second upload"
+
+
+def test_the_blob_retry_of_a_fan_out_send_keeps_the_file_keys(proj, monkeypatch):
+    """ORCH-3994: send_text keys a fan-out send to `phones` (whole=False); its retry after a blob 404 did not,
+    so shared file links on the phones did not open. The retry now keys the fresh view the same way."""
+    from orch import onesend, relay
+
+    keyed, sent = [], []
+    monkeypatch.setattr(onesend, "serves", lambda root: True)
+    monkeypatch.setattr(phone_view, "forget_blobs", lambda root, blob_ids=(): None)
+    monkeypatch.setattr(phone_view, "view_for", lambda root, tid: {"attachments": [{"blob_id": "b_new"}]})
+    monkeypatch.setattr(
+        phone_view, "with_link_keys", lambda root, v, whole=True: keyed.append(whole) or {**v, "keyed": True}
+    )
+    monkeypatch.setattr(
+        relay, "_message", lambda root, to, typ, body, *a: sent.append(body) or {"sent": True}
+    )
+    old = {"attachments": [{"blob_id": "b_old"}]}
+    assert relay._retry_with_fresh_blobs(proj, "phones", {"text": "Done"}, old, "t_abcdef", None, "m_1")
+    assert keyed == [False] and sent[-1]["ticket_view"]["keyed"] is True

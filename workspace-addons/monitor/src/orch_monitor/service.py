@@ -95,42 +95,53 @@ def forget(root: Path, nonce: str | None) -> None:
         runfiles.remove(p)
 
 
+START_WAIT_S = 15  # a start waits this long for the loop to say it runs
+
+
 def start(root: Path) -> int:
     root = root.resolve()  # --dir, cwd and ORCH_ROOT name one folder
     pid = running_pid(root)
     if pid:
         return pid
-    d = _dir(root)
-    root = root.resolve()
-    nonce = secrets.token_hex(16)
-    # -P: the workspace folder is never on the import path (a planted orch_monitor.py there is not run)
-    from orch.procs import (
-        background_popen_kwargs,
-        service_start,  # ORCH-2409: the one door for a long-running start
-    )
+    from orch.procs import file_lock
 
-    with runfiles.open_append(d / "monitor.log") as out:
-        proc = service_start(
-            root,
-            [sys.executable, "-P", "-m", "orch_monitor", "--dir", str(root), "run"],
-            start=subprocess.Popen,
-            cwd=root,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "ORCH_ROOT": str(root.resolve()), NONCE_ENV: nonce},
-            **background_popen_kwargs(),
+    d = _dir(root)
+    # ORCH-3995: one start at a time; a second one waits for the first and takes its loop (never two loops)
+    with file_lock(d / "start.lock", START_WAIT_S + 5) as got:
+        pid = running_pid(root)
+        if pid:
+            return pid
+        if not got:
+            raise RuntimeError("Another start of Monitor is under way. Try again in a moment.")
+        nonce = secrets.token_hex(16)
+        # -P: the workspace folder is never on the import path (a planted orch_monitor.py there is not run)
+        from orch.procs import (
+            background_popen_kwargs,
+            service_start,  # ORCH-2409: the one door for a long-running start
         )
-    end = time.time() + 15
-    while time.time() < end:
-        rec = runfiles.read_json(d / "monitor.json")
-        if rec and rec.get("nonce") == nonce and _verified(root, rec):
-            return rec["pid"]
-        if proc.poll() is not None:
-            break
-        time.sleep(0.1)
-    if proc.poll() is None:
-        proc.terminate()  # our own child (never a pid read from a file)
-    raise RuntimeError("Monitor did not start. See .orch/run/monitor/monitor.log")
+
+        with runfiles.open_append(d / "monitor.log") as out:
+            proc = service_start(
+                root,
+                [sys.executable, "-P", "-m", "orch_monitor", "--dir", str(root), "run"],
+                start=subprocess.Popen,
+                cwd=root,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, "ORCH_ROOT": str(root.resolve()), NONCE_ENV: nonce},
+                **background_popen_kwargs(),
+            )
+        end = time.time() + START_WAIT_S
+        while time.time() < end:
+            rec = runfiles.read_json(d / "monitor.json")
+            if rec and rec.get("nonce") == nonce and _verified(root, rec):
+                return rec["pid"]
+            if proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        if proc.poll() is None:
+            proc.terminate()  # our own child (never a pid read from a file)
+        raise RuntimeError("Monitor did not start. See .orch/run/monitor/monitor.log")
 
 
 def stop(root: Path) -> str:

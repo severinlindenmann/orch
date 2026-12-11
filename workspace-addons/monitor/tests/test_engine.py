@@ -82,6 +82,29 @@ def test_pause_never_lifts_a_disk_hold(env, monkeypatch):
     assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
 
 
+def test_a_rule_file_or_override_with_a_wrong_type_never_stops_the_tick(env):
+    """ORCH-3989: limits as a number or metric as a list raised a plain Python error in every tick."""
+    root = env["root"]
+    good = {"title": "x", "watch": {"computer": "this"}, "then": {"do": "tell"}}
+    for rid, extra in (
+        ("r_badlim01", {"when": {"metric": "cpu_pct", "over": 90}, "limits": 5}),
+        ("r_badmet01", {"when": {"metric": ["count"], "over": 2}}),
+    ):
+        (store.rules_dir(root) / f"{rid}.json").write_text(json.dumps({**good, "id": rid, **extra}))
+    (store.base(root) / "builtin.json").write_text(
+        json.dumps({"b-disk-reserve": {"limits": 5}, "b-disk-low": {"when": {"metric": ["free_gb"]}}})
+    )
+    tick(env, T0, free=5.0)
+    doc = tick(env, T0 + 61, free=5.0)  # the built-ins still run: the disk reserve holds new helpers
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+    problems = store.state(root)["problems"]
+    assert any(p.startswith("r_badlim01.json: limits is an object") for p in problems)
+    assert any(p.startswith("r_badmet01.json: A computer rule measures one of") for p in problems)
+    assert any(p.startswith("builtin.json (b-disk-reserve)") for p in problems)
+    assert any(p.startswith("builtin.json (b-disk-low)") for p in problems)
+    assert (store.base(root) / "now.json").is_file()
+
+
 def _sim_rule(root, tid, state="trying", **kw):
     r = rules.validate(
         {

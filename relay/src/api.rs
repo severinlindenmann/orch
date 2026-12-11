@@ -682,7 +682,7 @@ async fn post_blob(
     let sha = hex::encode(hasher.finalize());
     let id = rand_id("b_", 16);
     crypto::seal_in_place(&app.key, &id, &mut buf);
-    tokio::fs::write(app.blob_path(&id), &buf)
+    store_blob(&app.blob_path(&id), &buf)
         .await
         .map_err(internal)?;
     drop(buf);
@@ -699,6 +699,20 @@ async fn post_blob(
         StatusCode::CREATED,
         Json(json!({"blob_id": id, "size": size, "sha256": sha})),
     ))
+}
+
+/// Write a blob whole or not at all (ORCH-3988): into a `.part` file first, then renamed. A write that fails part-way
+/// (a full disk) removes its part file, since the purge lists blobs from the database and would never find it.
+async fn store_blob(path: &std::path::Path, buf: &[u8]) -> std::io::Result<()> {
+    let part = path.with_extension("part");
+    let r = match tokio::fs::write(&part, buf).await {
+        Ok(()) => tokio::fs::rename(&part, path).await,
+        Err(e) => Err(e),
+    };
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    r
 }
 
 async fn get_blob(
@@ -744,4 +758,33 @@ async fn refresh(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
     let c = app.db.lock().unwrap();
     let me = auth::workspace(&c, &h)?;
     Ok(Json(crate::shared::snapshot(&c, &app.key, &me)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::store_blob;
+
+    /// ORCH-3988: a blob write that fails leaves no file behind (no part file, no blob).
+    #[tokio::test]
+    async fn a_failed_blob_write_leaves_no_file() {
+        let d = tempfile::tempdir().unwrap();
+        let ok = d.path().join("b_ok");
+        store_blob(&ok, b"sealed").await.unwrap();
+        assert_eq!(std::fs::read(&ok).unwrap(), b"sealed");
+        // the last step fails (a folder sits at the blob's name): the written part is removed again
+        let taken = d.path().join("b_taken");
+        std::fs::create_dir(&taken).unwrap();
+        std::fs::write(taken.join("x"), b"").unwrap();
+        assert!(store_blob(&taken, b"sealed").await.is_err());
+        assert!(!d.path().join("b_taken.part").exists());
+        // the write itself fails (no folder): nothing is left
+        let gone = d.path().join("missing").join("b_x");
+        assert!(store_blob(&gone, b"sealed").await.is_err());
+        let mut names: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["b_ok", "b_taken"]);
+    }
 }

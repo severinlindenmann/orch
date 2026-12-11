@@ -36,6 +36,8 @@ IDS_KEPT = 50
 LOCK_WAIT = 10.0
 # a start handed to the background counts as under way this long (then a Send starts again)
 STARTING_FOR = 90.0
+# ORCH-3992: a start whose process still runs is under way longer (a slow start under load), not for ever
+STARTING_MAX = 600.0
 
 
 def last_session(root: Path, tid: str, t: dict) -> dict | None:
@@ -167,24 +169,53 @@ def _marker(root: Path, tid: str) -> Path:
     return _dir(root) / f"{tid}.starting"
 
 
-def _mark(root: Path, tid: str, cid: str) -> None:
+def _mark(root: Path, tid: str, cid: str, pid: int | None = None) -> None:
     """The marker, made new (O_EXCL after removing what was there): a link planted in its place is never
-    followed. Under .orch/run/, which _lock already created as a folder of this computer's state."""
+    followed. Under .orch/run/, which _lock already created as a folder of this computer's state. It holds
+    the client id of the start and, once spawned, the pid of its process (ORCH-3992)."""
     p = _marker(root, tid)
     with contextlib.suppress(FileNotFoundError):
         p.unlink()
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        os.write(fd, cid.encode())
+        os.write(fd, (cid if pid is None else f"{cid} {pid}").encode())
     finally:
         os.close(fd)
 
 
+def _read_mark(root: Path, tid: str) -> tuple[str, int | None] | None:
+    """(client id, pid or None) of the marker, None when there is none."""
+    try:
+        words = _marker(root, tid).read_text(encoding="utf-8", errors="replace").split()
+    except OSError:
+        return None
+    if not words:
+        return ("", None)
+    return (words[0], int(words[1]) if len(words) > 1 and words[1].isdigit() else None)
+
+
+def _unmark(root: Path, tid: str, cid: str) -> None:
+    """Remove the marker only when it is this start's own: a later Send's start keeps it (ORCH-3992)."""
+    m = _read_mark(root, tid)
+    if m is not None and m[0] == cid:
+        with contextlib.suppress(OSError):
+            _marker(root, tid).unlink()
+
+
 def _under_way(root: Path, tid: str) -> bool:
-    """A start handed to the background for this ticket, younger than STARTING_FOR."""
-    with contextlib.suppress(OSError):
-        return time.time() - _marker(root, tid).lstat().st_mtime < STARTING_FOR
-    return False
+    """A start handed to the background for this ticket: while its process lives (at most STARTING_MAX), or,
+    before its pid is known, younger than STARTING_FOR. A killed start frees the next Send at once."""
+    try:
+        age = time.time() - _marker(root, tid).lstat().st_mtime
+    except OSError:
+        return False
+    m = _read_mark(root, tid)
+    pid = m[1] if m else None
+    if pid is None:
+        return age < STARTING_FOR
+    from orch import services
+
+    return age < STARTING_MAX and services.pid_alive(pid)
 
 
 def _hand_over(root: Path, tid: str, by: str, cid: str, item: dict, agent: str) -> dict:
@@ -194,7 +225,7 @@ def _hand_over(root: Path, tid: str, by: str, cid: str, item: dict, agent: str) 
     if not _under_way(root, tid):
         try:
             _mark(root, tid, cid)  # before the start: it removes the marker at its end
-            _spawn_start(root, tid, by, cid, agent)
+            _mark(root, tid, cid, _spawn_start(root, tid, by, cid, agent))
         except OSError as e:  # nothing started: the words go back to the box
             from orch import runs
 
@@ -210,7 +241,7 @@ def _hand_over(root: Path, tid: str, by: str, cid: str, item: dict, agent: str) 
     return answer
 
 
-def _spawn_start(root: Path, tid: str, by: str, cid: str, agent: str) -> None:
+def _spawn_start(root: Path, tid: str, by: str, cid: str, agent: str) -> int:
     """`python -I -P -m orch.runcontinue` (no code from the workspace folder), its own session, no input or
     output of ours; the environment is the caller's, so the helper gets what a start here would give it."""
     extra = (
@@ -218,11 +249,11 @@ def _spawn_start(root: Path, tid: str, by: str, cid: str, agent: str) -> None:
         if os.name == "nt"
         else {"start_new_session": True}
     )
-    subprocess.Popen(
+    return subprocess.Popen(
         [sys.executable, "-I", "-P", "-m", "orch.runcontinue", str(root), tid, cid, agent, by],
         cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True, **extra,
-    )  # fmt: skip
+    ).pid  # fmt: skip
 
 
 def start_later(root: Path, tid: str, cid: str, agent: str, by: str) -> dict:
@@ -251,8 +282,7 @@ def start_later(root: Path, tid: str, cid: str, agent: str, by: str) -> dict:
             with contextlib.suppress(Exception):
                 tickets.wait_for_start(root, tid, why, "orch")
     finally:
-        with contextlib.suppress(OSError):
-            _marker(root, tid).unlink()
+        _unmark(root, tid, cid)  # only its own (ORCH-3992)
     with contextlib.suppress(Refused), _lock(root, tid):
         _remember(root, tid, cid, answer)
     return answer
