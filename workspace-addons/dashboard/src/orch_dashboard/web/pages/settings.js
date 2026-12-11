@@ -2784,9 +2784,10 @@ function pwInvite() {
     e.preventDefault();
     const n = name.value.trim(); if (!n) { name.focus(); return; }
     ok.disabled = true;
-    await window.orch.close(d);
+    // ORCH-3709: the dialog stays open until the invite is made, so a refusal or a cancelled code keeps the name
     const got = await pwPost('/signin/invite', {name:n, admin:admin.checked});
-    if (got) { pwShowLink('Invite link for ' + n, 'Send this link to ' + n + '. It sets up their sign-in with a password and an authenticator app.', got.fragment, '24 hours'); pwLoad(true); }
+    ok.disabled = false;
+    if (got) { await window.orch.close(d); pwShowLink('Invite link for ' + n, 'Send this link to ' + n + '. It sets up their sign-in with a password and an authenticator app.', got.fragment, '24 hours'); pwLoad(true); }
   });
   d.append(form);
   window.orch.open(d);

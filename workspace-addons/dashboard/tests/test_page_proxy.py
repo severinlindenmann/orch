@@ -163,10 +163,11 @@ def test_get_from_another_site_or_host_is_refused(stack):
     assert not SEEN
 
 
-def test_post_passes_dashboard_fence_then_gets_the_addons_origin(stack):
+def test_post_passes_dashboard_fence_then_gets_the_addons_origin(stack, monkeypatch):
     base, port = stack
     host = base.split("//")[1]
-    j = {"Content-Type": "application/json"}
+    _with_person(monkeypatch)
+    j = {"Content-Type": "application/json", "X-Orch-Page": "secret"}
     ok = call(base + "/addon/viewer/api/act", "POST", {**j, "Origin": base}, b'{"op":"x"}')
     assert ok[0] == 200
     _, _, hd = SEEN[-1]
@@ -498,6 +499,22 @@ def test_fb22_an_action_clears_every_remembered_port(stack):
     assert ("x", "y") not in srvmod._PORTS
 
 
+def test_orch_3700_an_unsigned_or_view_only_post_never_reaches_the_addon(stack, monkeypatch):
+    """ORCH-3700: the add-on acts on a proxied POST with only its own Origin fence, so the dashboard checks that the
+    caller may act before it forwards: no cookie, or a cookie without the page key (view only), gets 403."""
+    base, _ = stack
+    j = {"Content-Type": "application/json", "Origin": base}
+    body = b'{"op":"new","args":{}}'
+    n = len(SEEN)
+    assert call(base + "/addon/viewer/api/act", "POST", j, body)[0] == 403  # no page session at all
+    _with_person(monkeypatch)
+    assert call(base + "/addon/viewer/api/act", "POST", j, body)[0] == 403  # no cookie
+    code, text, _ = call(base + "/addon/viewer/api/act", "POST", {**j, "Cookie": "orch_page_x=1"}, body)
+    assert code == 403 and text.decode().startswith("Sign in")  # view only: reads, never acts
+    assert len(SEEN) == n  # nothing reached the add-on
+    assert call(base + "/addon/viewer/api/act", "POST", {**j, "X-Orch-Page": "secret"}, body)[0] == 200
+
+
 class _Person:
     """A page session stand-in: the person when the page secret is sent (the real rule: PageSession.can_act)."""
 
@@ -660,8 +677,11 @@ def test_a_read_only_pass_reads_but_never_acts_or_vouches(stack, monkeypatch):
     # the add-on page server needs the sign-in for reads too: the dashboard passes on the read-only word
     assert SEEN[-1][2].get(pagesession.READ_VOUCH_HEADER) == pagesession.read_vouch_key(None)
     j = {**FRAME, "Content-Type": "application/json", "X-Orch-Frame": p}
-    call(base + "/addon/focus/api/act", "POST", j, b"{}")
-    assert pagesession.VOUCH_HEADER not in SEEN[-1][2]
+    n = len(SEEN)
+    assert (
+        call(base + "/addon/focus/api/act", "POST", j, b"{}")[0] == 403
+    )  # ORCH-3700: a read pass never acts
+    assert len(SEEN) == n
     code, body, _ = call(
         base + "/api/term/keys", "POST", j, json.dumps({"ticket": "t_abcdef", "items": []}).encode()
     )
@@ -973,3 +993,21 @@ def test_orch1055_an_addon_not_answering_yet_gets_the_page_that_loads_again(stac
     monkeypatch.setattr(srvmod.Handler, "_upstream_port", lambda self, name: dead)
     assert call(base + "/addon/viewer/", headers=IN_FRAME)[0] == 503
     assert call(base + "/addon/viewer/")[0] == 502
+
+
+def test_orch_3709_an_addon_redirect_keeps_its_place_under_the_dashboard():
+    from orch_dashboard.server import _proxy_location as loc
+
+    assert loc("/files/x", "sheets", 9000) == "/addon/sheets/files/x"
+    assert loc("/addon/sheets/files/x", "sheets", 9000) == "/addon/sheets/files/x"  # it knew its prefix
+    assert loc("http://127.0.0.1:9000/s?a=1", "sheets", 9000) == "/addon/sheets/s?a=1"
+    for bad in (
+        None,
+        "",
+        "//evil.example/x",
+        "https://evil.example/",
+        "http://127.0.0.1:9001/x",
+        "/a\r\nX: y",
+        "/\\evil",
+    ):
+        assert loc(bad, "sheets", 9000) is None, bad

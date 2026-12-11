@@ -61,7 +61,7 @@ def _val(kind: type, v):
 
 def clean_event(raw) -> tuple[str, dict, int] | None:
     """(name, kv, ago_ms) of one acceptable event, else None. Unknown names and keys are dropped."""
-    if not isinstance(raw, dict) or raw.get("ev") not in FIELDS:
+    if not isinstance(raw, dict) or not isinstance(raw.get("ev"), str) or raw["ev"] not in FIELDS:
         return None
     ev, kv = raw["ev"], {}
     src = raw.get("kv") if isinstance(raw.get("kv"), dict) else {}
