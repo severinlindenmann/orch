@@ -49,6 +49,9 @@ PAGES_ADDONS = ("dashboard", "focus", "factory", "insights")
 # R8.3: fail only on a regression of more than 30% against develop. Below the floor a difference is runner noise.
 REGRESSION = 1.3
 FLOOR_SECONDS = 0.2
+# ORCH-3673 (owner 11 Dec): a page must also be 0.4 s slower. Page times swing about 2x between GitHub's machines;
+# with 0.2 s, 8 of 8 queue groups were red one night on pages none of them changed. Commands stay at 0.2 s.
+FLOOR_PAGE_SECONDS = 0.4
 FLOOR_BYTES = 20 * 1024
 DASH_SAMPLES = 3
 
@@ -275,7 +278,7 @@ def regressions(cmds: dict[str, float], dash: dict | None, develop: dict) -> tup
         lines.append(f"| {name} | {_shown(v, unit)} | {_shown(b, unit)} | {change} |")
         if b is None:
             continue
-        floor = FLOOR_SECONDS if unit == "s" else FLOOR_BYTES
+        floor = FLOOR_BYTES if unit != "s" else FLOOR_SECONDS if name.startswith("orch ") else FLOOR_PAGE_SECONDS
         if v is None:
             bad.append(f"{name} fails here but works on develop ({_shown(b, unit)})")
         elif v > b * REGRESSION and v - b > floor:
