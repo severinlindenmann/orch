@@ -219,13 +219,37 @@ def _deleted_group(root, items):
     ]
 
 
+def _since(value, now):
+    """A pause's start time as an aware ISO time; a missing or unreadable one (an old or edited pause) is now,
+    so one odd field never breaks the whole list."""
+    try:
+        when = datetime.fromisoformat(value)
+    except (AttributeError, TypeError, ValueError):
+        return now
+    return value if when.tzinfo else now
+
+
 def rows(root):
     state = cli.read(root, "state")
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     out = []
     paused = pause.verified_pause(root, state)  # an edited or planted pause shows nothing
     if paused:
-        if paused.get("kind") == "history":
+        paused = {**paused, "since": _since(paused.get("since"), now)}
+        if paused.get("kind") == "history" and paused["reason"] == pause.EMPTY_REMOTE:
+            out.append(
+                row(
+                    "history",
+                    "state",
+                    "Sync paused: the other copy of your tickets is empty or was made again. Your files stay as "
+                    "they are. Send your copy there, or wait for its next change.",
+                    paused["since"],
+                    "orch sync send-mine",
+                    ["Send my copy", "Wait"],
+                    tone="warn",
+                )
+            )
+        elif paused.get("kind") == "history":
             # no file to choose: take the other computer's history, or it clears by itself
             out.append(
                 row(

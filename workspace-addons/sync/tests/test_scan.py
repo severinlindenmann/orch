@@ -36,10 +36,33 @@ def test_clean_ticket_and_text_artifact_pass():
         (b"sk-" + b"a1" * 15, "api-key"),
         (b"AKIA" + b"ABCDEFGHIJKLMNOP", "aws-key"),
         (b"xoxb-1234567890-abcdef", "slack-token"),
+        (b"key=sk_live_" + b"a1B2" * 6, "stripe-key"),
+        (b"rk_live_" + b"x" * 24, "stripe-key"),
+        (b"whsec_" + b"q" * 32, "stripe-key"),
+        (b"AIza" + b"Sy" + b"A1b2_c3D4-" * 3 + b"xyz", "google-key"),
+        (b"glpat-" + b"abcDEF123_-" * 2, "gitlab-token"),
+        (
+            b"Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+            "jwt",
+        ),
     ],
 )
 def test_token_forms(data, rule):
     assert ("secret", rule) in codes("tickets/t_abc123/artifacts/n.txt", data)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"sk_test_" + b"a" * 24,
+        b"AIza short",
+        b"glpat-short",
+        b"eyJhbGciOi.notajwt",
+        b"version 1.2.3 eyJ" + b"-" * 5000,
+    ],
+)
+def test_near_misses_of_the_new_forms_pass(data):
+    assert not [f for f in scan_blob("tickets/t_abc123/artifacts/n.txt", data) if f.code == "secret"]
 
 
 def test_full_bytes_not_only_the_start_or_text_lines():

@@ -8,6 +8,7 @@ from orch import syncgate, tickets
 
 from . import cli, incoming, paths, records, repo, scan
 
+EMPTY_REMOTE = "The other copy is empty or was made again"  # a HISTORY pause; the way out is send-mine
 HISTORY = "history"  # the pause kind of two histories git cannot combine (no file to choose)
 JUMP = "Ticket numbers jumped far ahead on the other computer"  # a person checks the counter (Fable A9)
 
@@ -477,6 +478,24 @@ def take_remote(root, args, *, now=None):
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
     return step._run(root, "took the other computer's history", now, cli.remote_allowed())
+
+
+def send_mine(root, args, *, now=None):
+    """A person's way out of an EMPTY_REMOTE pause: the remote copy was emptied or made again, so this machine's
+    copy is sent as if it joined the address for the first time (the normal first-join merge and every check
+    still run)."""
+    from . import step
+
+    now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    with step.step_lock(root):
+        state = cli.read(root, "state")
+        paused = verified_pause(root, state)
+        if not paused or paused.get("kind") != HISTORY or paused.get("reason") != EMPTY_REMOTE:
+            raise repo.Refused("Sync is not waiting for this choice")
+        for key in ("paused", "remote_sha", "remote_url"):
+            state.pop(key, None)
+        step.write(root, "run/sync/state.json", step.encoded(state))
+    return step.run_once(root, "sent my copy", now=now)
 
 
 def resolve_case(root, path, args, *, rename=None, now=None):

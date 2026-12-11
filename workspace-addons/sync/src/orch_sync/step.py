@@ -3,8 +3,10 @@
 import contextlib
 import json
 import os
+import shutil
 import stat
 import tempfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from orch import procs, syncgate, tickets
 from orch.errors import Refused as CoreRefused
 
-from . import cli, history, incoming, merge, paths, pause, records, repo
+from . import cli, history, incoming, merge, paths, pause, records, repo, scan
 
 MB = 1_000_000
 
@@ -162,6 +164,52 @@ def document(path, data):
     return doc
 
 
+_CLEAN = {}  # {(path, blob id): True} for blobs whose full bytes the scan found nothing in (pure, per process)
+_CLEAN_MAX = 50_000
+BATCH_BYTES = 64 * MB  # one `cat-file --batch` reads at most about this much
+
+
+def sizes(root, oids):
+    """{blob id: size} with one `cat-file --batch-check` (was one `cat-file -s` per blob)."""
+    oids = list(dict.fromkeys(oids))
+    if not oids:
+        return {}
+    out = repo.git(root, "cat-file", "--batch-check", input="".join(o + "\n" for o in oids).encode()).stdout
+    found = {}
+    for line in out.decode().splitlines():
+        parts = line.split()
+        if len(parts) != 3 or parts[1] != "blob":
+            raise repo.Refused("Tree contains a refused path or file mode")
+        found[parts[0]] = int(parts[2])
+    if set(found) != set(oids):
+        raise repo.Refused("Tree contains a refused path or file mode")
+    return found
+
+
+def blobs(root, oids, size_of):
+    """Yield (blob id, bytes) for `oids`, a few `cat-file --batch` calls of at most BATCH_BYTES each."""
+    chunk, used = [], 0
+    for o in list(dict.fromkeys(oids)) + [None]:
+        if o is not None and (not chunk or used + size_of[o] <= BATCH_BYTES):
+            chunk.append(o)
+            used += size_of[o]
+            continue
+        if chunk:
+            out = repo.git(
+                root, "cat-file", "--batch", input="".join(c + "\n" for c in chunk).encode()
+            ).stdout
+            at = 0
+            for c in chunk:
+                end = out.index(b"\n", at)
+                header = out[at:end].split()
+                if len(header) != 3 or header[0].decode() != c or int(header[2]) != size_of[c]:
+                    raise repo.Refused("Tree contains a refused path or file mode")
+                at = end + 1 + size_of[c]
+                yield c, out[end + 1 : at]
+                at += 1  # the newline after each object
+        chunk, used = ([o], size_of[o]) if o is not None else ([], 0)
+
+
 def validate_tree(root, tree):
     seen, total, folders = {}, 0, {}
     rows = entries(root, tree)
@@ -174,7 +222,9 @@ def validate_tree(root, tree):
             prefix = "/".join(path.split("/")[:i])
             if seen.setdefault(prefix.casefold(), prefix) != prefix:
                 raise repo.Refused("Case-fold collision")
-        size = int(repo.git(root, "cat-file", "-s", entry[1]).stdout)
+    size_of = sizes(root, [e[1] for e in rows.values()])
+    for path, entry in rows.items():
+        size = size_of[entry[1]]
         if size > (MB if paths.TICKET.fullmatch(path) else 25 * MB):
             raise repo.Refused(f"File exceeds sync limit: {path}")
         total += size
@@ -182,21 +232,33 @@ def validate_tree(root, tree):
             folder = "/".join(path.split("/")[:3])
             count, used = folders.get(folder, (0, 0))
             folders[folder] = count + 1, used + size
-        data = blob(root, entry)
-        findings = pause.findings(root, path, data)
-        if findings:
-            raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
-        if paths.TICKET.fullmatch(path) or path == "ticket-counter.json":
-            doc = document(path, data)
-            if doc.get("general") is True:
-                raise repo.Refused("General ticket stays local")
+    # every byte of every blob is scanned, once per (path, blob) for each process; documents every time
+    is_doc = lambda p: bool(paths.TICKET.fullmatch(p)) or p == "ticket-counter.json"
+    wanted = [p for p, e in rows.items() if is_doc(p) or (p, e[1]) not in _CLEAN]
+    by_oid = {}
+    for p in wanted:
+        by_oid.setdefault(rows[p][1], []).append(p)
+    docs = {}
+    for oid_, data in blobs(root, by_oid, size_of):
+        for path in by_oid[oid_]:
+            if (path, oid_) not in _CLEAN:
+                findings = pause.findings(root, path, data)
+                if findings:
+                    raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
+                if not scan.scan_blob(path, data):  # nothing at all: no later choice can change that
+                    if len(_CLEAN) >= _CLEAN_MAX:
+                        _CLEAN.clear()
+                    _CLEAN[(path, oid_)] = True
+            if is_doc(path):
+                docs[path] = document(path, data)
+                if docs[path].get("general") is True:
+                    raise repo.Refused("General ticket stays local")
     for path in rows:
         if paths.ARTIFACT.fullmatch(path):
             owner = "/".join(path.split("/")[:2]) + ".json"
             if owner not in rows:
                 raise repo.Refused(f"Artifact has no ticket: {path}")
-            doc = document(owner, blob(root, rows[owner]))
-            if doc.get("general") is True:
+            if docs[owner].get("general") is True:
                 raise repo.Refused("General ticket stays local")
     if total > 500 * MB or any(n > 200 or size > 200 * MB for n, size in folders.values()):
         raise repo.Refused("Too much to sync")
@@ -223,10 +285,55 @@ def deletions(old, new, root=None):
         raise pause.Pause(f"Many files were removed ({len(gone)}). Apply?", gone)
 
 
+STAT_CACHE = "run/sync/stage.index"  # the last pass's staging index: git's own lstat cache, never synced
+
+
+def _read_tree_cached(root, head, index):
+    """The staging index at `head`, keeping the stat info of the last pass for paths whose content still
+    matches (`read-tree -m`): `update-index` then hashes only files that changed. Any problem with the cache:
+    a plain read-tree, as before."""
+    cache = repo.safe(root, STAT_CACHE)
+    if head and cache.is_file() and not repo.is_link(cache):
+        try:
+            shutil.copy2(cache, index)  # keeps its time: git's racy-clean check stays exact
+            repo.git(root, "read-tree", "-m", head, index=index)
+            return
+        except (ValueError, OSError):
+            Path(index).unlink(missing_ok=True)
+    repo.git(root, "read-tree", head or "--empty", index=index)
+
+
+def _save_stat_cache(root, index):
+    try:
+        target = repo.safe(root, STAT_CACHE)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(target.name + ".part")
+        shutil.copy2(index, part)
+        os.replace(part, target)
+    except (ValueError, OSError):
+        pass  # only a cache: the next pass hashes every file again
+
+
+def _add_all(root, index, paths_to_add):
+    """One `update-index --add` for every checked path (was one `git add` each): files whose stat info still
+    matches the cached index are not read again."""
+    if paths_to_add:
+        repo.git(
+            root,
+            "update-index",
+            "--add",
+            "-z",
+            "--stdin",
+            input=b"".join(os.fsencode(p) + b"\0" for p in paths_to_add),
+            index=index,
+        )
+
+
 def stage(root, head, index, state, now):
     old = entries(root, head)
     repo.git(root, "read-tree", head or "--empty")
-    repo.git(root, "read-tree", head or "--empty", index=index)
+    _read_tree_cached(root, head, index)
+    to_add = []
     names = set(old)
     work = repo.safe(root, "")
     for parent, dirs, files in os.walk(repo.safe(root, "tickets"), followlinks=False):
@@ -279,7 +386,7 @@ def stage(root, head, index, state, now):
                         continue
                 if path in left and pause.left_out(root, path, p.read_bytes()):
                     continue  # a person left exactly these bytes out: they stay here (the index keeps HEAD's)
-                repo.git(root, "add", "-f", "--", ":(literal)" + path, index=index)
+                to_add.append(path)
             except FileNotFoundError:
                 if paths.TICKET.fullmatch(path):
                     (preserved if path in old else generals).add(Path(path).stem)
@@ -311,6 +418,7 @@ def stage(root, head, index, state, now):
                     raise
                 else:
                     state["skipped"].append(f"{path}: {e}")
+    _add_all(root, index, to_add)
     # Purge only excluded folders whose ticket JSON was never tracked in HEAD.
     excluded = {
         p
@@ -347,7 +455,9 @@ def stage(root, head, index, state, now):
         for tid in spent:
             allowed_deletes.pop(tid, None)
         write(root, "run/sync/allow-delete.json", encoded(allowed_deletes))
-    return repo.git(root, "write-tree", index=index).stdout.decode().strip()
+    tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
+    _save_stat_cache(root, index)
+    return tree
 
 
 def commit(root, tree, parents, now):
@@ -734,9 +844,9 @@ def step_lock(root):
         try:
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
-            if not procs.owner_dead(p.read_text()):
+            if not _lock_stale(p):
                 raise repo.Refused("Sync is already running") from None
-            p.unlink()
+            p.unlink(missing_ok=True)
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(procs.own_token())
@@ -747,7 +857,41 @@ def step_lock(root):
         yield
     finally:
         manifest_cache.reset(token)
-        p.unlink()
+        p.unlink(missing_ok=True)
+
+
+LOCK_EMPTY_AFTER = 10  # seconds: a holder writes its token right after creating the file
+
+
+def _lock_stale(p):
+    """True when the step lock's holder is verifiably gone, or the file holds no readable holder (a kill between
+    creating it and writing the token) and is older than a holder needs to write one."""
+    try:
+        text = p.read_text()
+        age = time.time() - p.stat().st_mtime
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    parts = text.split()
+    if not parts or not parts[0].isdigit():
+        return age > LOCK_EMPTY_AFTER
+    return procs.owner_dead(text)
+
+
+KEPT_HISTORY = "refs/orch-sync/before-remote/"  # this machine's history before its first join of an address
+
+
+def _first_root(root, head, tree, now):
+    """The first join of an address starts a new history (the address never gets this machine's older commits).
+    The older history stays reachable under KEPT_HISTORY, not only in the reflog; a pass that failed before its
+    push left HEAD at such a start already, and the next pass reuses it instead of starting yet another one."""
+    if head:
+        parents = repo.git(root, "rev-list", "--parents", "-n", "1", head).stdout.split()
+        if len(parents) == 1 and oid(root, head + "^{tree}") == tree:
+            return head
+        repo.git(root, "update-ref", KEPT_HISTORY + head, head)
+    return commit(root, tree, [], now)
 
 
 def _remote_moved(root, paused, remote_allowed):
@@ -819,6 +963,9 @@ def _run(root, reason, now, remote_allowed):
                             ).returncode
                         )
                     ):
+                        if not remote or not entries(root, remote):
+                            # emptied or made again: no file to choose; the way out is sending this copy
+                            raise pause.Pause(pause.EMPTY_REMOTE, [], kind=pause.HISTORY)
                         raise pause.Pause("The remote history was rewritten", sorted(entries(root, remote)))
                     if remote:
                         common = (
@@ -887,7 +1034,7 @@ def _run(root, reason, now, remote_allowed):
                     repo.git(root, "read-tree", head)
                 if network and not offline:
                     first = state.get("remote_url") != url
-                    parent = commit(root, tree, [], now) if first else head
+                    parent = _first_root(root, head, tree, now) if first else head
                     merges = {}
                     new = parent
                     if (

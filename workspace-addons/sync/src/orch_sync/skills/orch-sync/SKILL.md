@@ -28,6 +28,7 @@ metadata:
 - A held add-on change waits for the person: `orch sync approve <ticket> <addon>` lets its value in. Never write the files in `.orch/run/sync/` yourself.
 - Use `orch sync approve <ticket> <addon> --ignore` to dismiss the held change. A changed value asks again.
 - "The histories of the two computers cannot be combined": this computer's files stay as they are, and a new commit from the other computer clears this pause by itself. Only if the person wants the other computer's copy now: `orch sync take-remote` (the same checks as every merge: ticket numbers and add-on changes are still decided here, files only this computer has stay).
+- "The other copy is empty or was made again": the address's copy was emptied or started over. This computer's files stay as they are, and a new commit there clears this pause by itself. Only if the person wants to send this computer's copy there: `orch sync send-mine` (the same checks as a first sync to an address).
 - Leave a missing ticket deleted (on every computer): `orch sync deleted <ticket>`. Acknowledge a restored ticket: `orch sync deleted <ticket> --keep`.
 - Never write or edit anything in `.orch/run/sync/` (choices, ignored rows, checked files, allowed deletions, held changes, the state): sync keeps these itself.
 - Turn it on for this computer only: `orch sync set --mode local`. It prints what is copied, where and how often; tell the person.
@@ -41,7 +42,7 @@ metadata:
 
 - After a hostile rewrite of a known ticket key, each computer keeps its own key until a person runs `keep-key` on both.
 - Change the setting, start or stop sync only when the person asks for it.
-- Resolve, approve, take-remote, keep-key, deleted, Move, choosing the remote address and its Undo or Keep are the person's choices. Ask the person; do not run them on your own.
+- Resolve, approve, take-remote, send-mine, keep-key, deleted, Move, choosing the remote address and its Undo or Keep are the person's choices. Ask the person; do not run them on your own.
 - How often and where sync runs come only from the local settings of the machine orch runs on; nothing in the synced tickets changes them.
 - Copying to another computer or server is a preview and stays off unless the person set it up themselves.
 - Team sharing is not available yet; say so instead of trying.

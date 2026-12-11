@@ -163,8 +163,10 @@ def test_move_and_adopt(root):
         repo.ensure(root)
     repo.git(root, "init", "-b", "orch-state", "--template=")
     assert repo.state(root) == "needs-adoption"
-    with pytest.raises(repo.Refused, match="needs-adoption"):
+    with pytest.raises(repo.Refused, match="needs-adoption") as refused:
         repo.ensure(root)
+    assert "not available yet" not in str(refused.value)
+    assert "Move that folder out of .orch" in str(refused.value) and "orch sync now" in str(refused.value)
 
 
 def test_interrupted_init_recovers(root, monkeypatch):
