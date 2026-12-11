@@ -350,6 +350,7 @@ def test_warm_up_waits_and_gives_way(ws, monkeypatch):
     ticketpages._POOL.clear()
     pauses = []
     real_sleep = time.sleep
+
     def fake_sleep(s):
         # time.sleep is patched for the whole process: count only the warm-up's own pauses, not those of a
         # thread an earlier test left running (the dashboard's update ticker sleeps 60)
