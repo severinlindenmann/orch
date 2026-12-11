@@ -68,9 +68,16 @@ final class VoiceInput {
 
     /// Leaving the screen: drop the recording and any running upload.
     func stop() {
+        let leftover = Self.leftoverAudio(mode: mode, recording: isRecording, file: fileURL)
         job?.cancel(); job = nil
         stopRecorder()
         isTranscribing = false
+        if let leftover { try? FileManager.default.removeItem(at: leftover); fileURL = nil }
+    }
+    /// The recording to delete when a dictation is dropped while it records (ORCH-3698): only this app's own temp file
+    /// (`live`), never a file that stands in for the mic. A dictation being written down deletes its file in `finish`.
+    nonisolated static func leftoverAudio(mode: Mode, recording: Bool, file: URL?) -> URL? {
+        recording && mode == .live ? file : nil
     }
 
     // MARK: Recording

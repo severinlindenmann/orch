@@ -11,11 +11,13 @@ The page (ORCH-3172) uses list_sheets, overview, read_sheet, set_cell and change
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 from . import book, runfiles, safety
@@ -58,9 +60,20 @@ def _state(root: Path) -> Path:
     return d
 
 
+def _mark(name: str) -> str:
+    """Six letters that tell two names apart (the same for a name typed here and one a Mac stored decomposed)."""
+    return hashlib.sha256(unicodedata.normalize("NFC", name).encode("utf-8")).hexdigest()[:6]
+
+
 def slug(name: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64]
-    return s or "sheet"
+    """The id of a sheet name: Latin letters without their accents ('Müller' -> 'muller', R1.6). A name with no
+    such letter ('Бюджет', '预算') gets 'sheet-' and a mark of the name, so two of them never share one id."""
+    plain = unicodedata.normalize("NFKD", name.replace("ß", "ss").replace("ẞ", "SS"))
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    s = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:64].strip("-")
+    if s:
+        return s
+    return f"sheet-{_mark(name)}" if name.strip() else "sheet"
 
 
 def _title_from(stem: str) -> str:
@@ -100,12 +113,22 @@ def list_sheets(root: Path) -> list[dict]:
     reg = _registry(root)
     found: dict[str, dict] = {}
     folder = root / FOLDER
+    known = {
+        sid: meta["path"]
+        for sid, meta in reg.items()
+        if ID_RE.match(sid) and isinstance(meta, dict) and _inside(root, meta.get("path", ""))
+    }
     if folder.is_dir() and not folder.is_symlink():
         for f in sorted(folder.glob("*.xlsx")):
             if f.name.startswith((".", "~$")) or f.is_symlink():
                 continue
+            rel = f"{FOLDER}/{f.name}"
+            if rel in known.values():
+                continue  # it has its id already
             sid = slug(f.stem)
-            found.setdefault(sid, {"path": f"{FOLDER}/{f.name}"})
+            if sid in found or sid in known:  # ORCH-3847: another file has that id: this one gets its own
+                sid = f"{sid[:57].rstrip('-')}-{_mark(f.name)}"
+            found.setdefault(sid, {"path": rel})
     for sid, meta in reg.items():
         if ID_RE.match(sid) and isinstance(meta, dict) and _inside(root, meta.get("path", "")):
             found[sid] = {**found.get(sid, {}), **meta}

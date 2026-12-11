@@ -156,3 +156,23 @@ def test_a_git_folder_outside_the_workspace_is_not_read(ws, repo, tmp_path):
     (ws / "pointer").mkdir()
     (ws / "pointer" / ".git").write_text(f"gitdir: {other / '.git'}\n")
     assert change_mark(ws, "pointer@main") is None
+
+
+def test_a_failed_start_is_tried_again_at_the_next_planned_time(ws, repo, monkeypatch):
+    """ORCH-3788: a start that failed (no helper, sync not allowed, core refused) does not mark the change as seen."""
+    gated(ws, "t_chg00006")
+    s = Scheduler(ws)
+    results = iter(["failed", "started"])
+    calls = []
+
+    def fake_start(tid, reason, now):
+        calls.append(tid)
+        return next(results)
+
+    monkeypatch.setattr(s, "start_due", fake_start)
+    assert s.tick(T(6, 1)) == []  # due, the start failed
+    assert s.tick(T(6, 30)) == []  # not due again before its next planned time
+    assert s.tick(T(12, 1)) == ["t_chg00006"]  # nothing changed, but the change was never handled: runs now
+    assert calls == ["t_chg00006", "t_chg00006"]
+    assert s.tick(T(18, 1)) == []  # handled now: waits for the next change
+    assert calls == ["t_chg00006", "t_chg00006"]
