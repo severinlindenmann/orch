@@ -62,6 +62,16 @@ def test_next_reset_week_then_5h_then_the_first_of_the_month():
     assert when.next_reset({"use": {}, "rule": {"limits": []}}, NOW, ZURICH) is None
 
 
+def test_next_reset_of_a_monthly_limit_with_its_own_reset_day():
+    """ORCH-3852: '--end reset' on a credit that starts again on the 17th ended on the 1st."""
+    lim = {"period": "month", "value": 100, "unit": "$", "since": "2026-10-17T00:00:00Z"}
+    credit = {"use": {}, "rule": {"limits": [lim]}}
+    got = when.next_reset(credit, NOW, ZURICH)
+    assert got == when.stamp(store.month_window(lim, NOW)[1])
+    assert when.to_utc(got).astimezone().day == datetime(2026, 10, 17, tzinfo=UTC).astimezone().day
+    assert when.to_utc(got) > NOW
+
+
 def test_local_and_words():
     assert when.local("2026-11-19T07:00:00Z", ZURICH) == "2026-11-19T08:00"
     assert (
