@@ -378,7 +378,7 @@ def local_refs(root: Path, tid: str) -> list[dict]:
         path = local_path(root, tid)
         if not stat.S_ISREG(path.lstat().st_mode):
             return []
-        values = json.loads(path.read_text())
+        values = json.loads(path.read_text(encoding="utf-8-sig"))  # written as UTF-8 (Windows: not cp1252)
         return [ref for ref in values if valid_reference(ref, root)] if isinstance(values, list) else []
     except (Refused, OSError, ValueError):
         return []

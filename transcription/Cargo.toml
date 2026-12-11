@@ -34,8 +34,9 @@ rand = "0.8"
 base64 = "0.22"
 aes-gcm = "0.10"
 hkdf = "0.12"
+http-body-util = "0.1"
 
 [dev-dependencies]
 tower = { version = "0.4", features = ["util"] }
-http-body-util = "0.1"
+http-body = "1"
 tempfile = "3"

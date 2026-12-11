@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import authority, orchcli
 from .render import clean
-from .store import Refused, handover_file_ok, now
+from .store import Refused, factory_ext, handover_file_ok, now
 
 FILE = "handover.json"
 DIRECTORY = (".agents", "skills", "orch-relay", "workspaces.json")
@@ -139,7 +139,7 @@ def lines(root, proposal):
 
 
 def cached(ticket):
-    h = ticket.get("ext", {}).get("factory", {}).get("handover")
+    h = factory_ext(ticket).get("handover")
     return h if isinstance(h, dict) else None
 
 
@@ -267,7 +267,9 @@ SCAN_MAX = 1024 * 1024  # `orch secret scan` takes at most 1 MB; core's group sh
 
 def _read_file(root, rel):
     """The text of a hand-over file for the scanner (final path part opened without following a link)."""
-    fd = os.open(Path(root).absolute() / rel, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(
+        Path(root).absolute() / rel, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    )
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise Refused(f"{clean(rel, None)} is not a file in this workspace. Nothing was sent.", "refused")

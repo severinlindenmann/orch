@@ -144,6 +144,20 @@ def test_slow_or_busy_run_is_not_a_failure(ws):
     assert tk(ws, "t_fail0002").get("questions") == []
 
 
+def test_a_live_run_without_a_log_is_not_a_fast_fail(ws):
+    """ORCH-3792: a live session's start answer has no log; one that ran an hour and wrote nothing on the ticket
+    (the person answered in the terminal) is not 'stopped within 10 seconds'."""
+    add_ticket(ws, "t_fail0005", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"})
+    s = Scheduler(ws)
+    s.tick(T(8))
+    s.watch["t_fail0005"].update(log=None, t0=time.time() - 3600)  # as core answers for a live session
+    (ws / "ended-t_fail0005").write_text("")
+    s.tick(T(9, 1))
+    assert tk(ws, "t_fail0005").get("questions") == []
+    row = json.loads((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()[0])
+    assert row["exit"] == 0 and row["took"] >= 3600
+
+
 def test_try_again_runs_once_even_after_restart(ws):
     q = {
         "id": "q1",

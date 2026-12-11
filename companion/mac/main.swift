@@ -1633,6 +1633,7 @@ if args.contains("--headless") {
     if let v = env["ORCH_COMPANION_PIECE_SECONDS"].flatMap(Double.init), v >= 1 { watcher.transcriber.pieceSeconds = v }
     if let v = env["ORCH_COMPANION_RETRY_SECONDS"].flatMap(Double.init), v >= 0.1 { watcher.transcriber.testRetry = v }
     if let v = env["ORCH_COMPANION_POLL_SECONDS"].flatMap(Double.init), v >= 0.05 { watcher.transcriber.poll = (v, v) }
+    if let v = env["ORCH_COMPANION_PIECE_WAIT_SECONDS"].flatMap(Double.init), v >= 1 { watcher.transcriber.pieceWait = v }
     signal(SIGTERM, SIG_IGN)
     let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
     term.setEventHandler {
