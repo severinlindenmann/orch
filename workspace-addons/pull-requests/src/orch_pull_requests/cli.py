@@ -235,7 +235,7 @@ def _round(root: Path) -> None:
 
     try:
         got = poll.once(root)
-        if got["refreshed"] or got["errors"]:
+        if got["refreshed"] or got["errors"] or got.get("skipped"):
             print(f"Pull requests: {json.dumps(got)}", flush=True)
     except Exception as e:  # noqa: BLE001 - one bad read never ends the round
         print(f"Pull requests: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
@@ -254,13 +254,18 @@ def _page_cmd(args, root: Path) -> int:
     if args.cmd == "poll":
         got = poll.once(root)
         text = f"Read {len(got['repos'])} repositories; {len(got['refreshed'])} tickets updated."
+        if got.get("skipped"):
+            text = got["skipped"]
         for repo, why in got["errors"].items():
             text += f"\n{repo}: {why}"
         print(json.dumps(got) if args.json else text)
         return 0
     want = args.target.upper()
+    ts = poll.tickets(root)
+    if ts is None:
+        raise Refused("Could not read the ticket list. Try again in a minute.")
     t = next(
-        (x for x in poll.tickets(root) if x["id"] == args.target or str(x.get("key") or "").upper() == want),
+        (x for x in ts if x["id"] == args.target or str(x.get("key") or "").upper() == want),
         None,
     )
     if t is None:

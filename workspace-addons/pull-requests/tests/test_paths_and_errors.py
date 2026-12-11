@@ -150,7 +150,8 @@ def test_an_audit_of_no_hours_is_refused(ws, capsys):
     assert "--hours" in capsys.readouterr().err
 
 
-def test_refresh_of_an_unknown_ticket_is_refused(ws, capsys):
+def test_refresh_of_an_unknown_ticket_is_refused(prws, capsys, monkeypatch):
+    monkeypatch.chdir(prws)
     assert cli.main(["act", "refresh", "NOPE-1"]) == 2
     assert "There is no ticket NOPE-1" in capsys.readouterr().err
 
