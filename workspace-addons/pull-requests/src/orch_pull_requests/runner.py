@@ -94,6 +94,7 @@ MAX_GROUP = settings.DEFAULT_MAX_GROUP  # the setting max_group wins (settings.m
 MAX_TRIES = 3
 LEAD_WAIT_SECS = 3 * 3600  # how long a green group built on top of another waits for that one to end
 PAUSE_SECS = 120  # before a group that hit trouble is tried again
+ROUND_FAILS = 5  # rounds in a row that end in an error before the runner stops (ORCH-3817)
 SHADOW_LOOK_SECS = 20  # an idle runner looks this often whether its side-by-side local check has ended
 MARK_SECS = 60  # how long GitHub may take to mark the members of a merged group merged
 RED_PAUSE_SECS = 300  # an entry that waits for the fix of a red base branch is looked at again after this
@@ -182,6 +183,7 @@ class Runner:
 
         self.root, self.gh, self.make_git, self.log = root, gh, make_git, log
         self.stamp, self.started_stamp, self.new_code = stamp, stamp(), False
+        self.gave_up = False  # stopped after ROUND_FAILS rounds in a row ended in an error
         self.clock, self.sleep = clock, sleep
         self.waiter = waiter or (
             lambda url, before_merge, merge=True, stop=None: prwait.run_one(
@@ -246,7 +248,7 @@ class Runner:
         if not self.sign_in():
             return 0
         self.recover()
-        rounds, silent, idle = 0, 0, False
+        rounds, silent, idle, failed = 0, 0, False, 0
         while True:
             if rounds or idle:  # the login is checked again before every round
                 now = self.gh.login()
@@ -266,39 +268,61 @@ class Runner:
                     self.log(f"gh now uses the login {now}, not {self.me}; the merge queue stops.")
                     self.me = None
                     return rounds
-            seen = self.stamp()
-            if seen != self.started_stamp:  # between rounds: nothing is held, a fresh runner goes on
-                self.sleep(SETTLE_SECS)  # an update writes its files one by one: hand over once they stay put
-                if self.stamp() != seen:
+            try:  # a whole round: store writes, settling, retries and tidying too, not only process() (ORCH-3817)
+                seen = self.stamp()
+                if seen != self.started_stamp:  # between rounds: nothing is held, a fresh runner goes on
+                    self.sleep(
+                        SETTLE_SECS
+                    )  # an update writes its files one by one: hand over once they stay put
+                    if self.stamp() != seen:
+                        continue
+                    self.log(
+                        "New orch code is installed; this merge queue runner stops so a fresh one uses it."
+                    )
+                    self.new_code = True
+                    return rounds
+                batch = self.next_batch()
+                if batch is None:
+                    if self._shadow is not None and self._shadow.running():
+                        # nothing waits, so nothing is held up: the runner stays until the side-by-side check of
+                        # the last group ends (its verdict is the point of it), and takes what is added meanwhile
+                        self.sleep(SHADOW_LOOK_SECS)
+                        idle = True
+                        continue
+                    return rounds
+                idle = not batch
+                if not batch:
+                    rest = self.mine()
+                    later = [float(r.get("not_before") or 0) for r in rest]
+                    if rest and min(later) > self.clock():  # only paused entries left
+                        self.sleep(min(min(later) - self.clock(), PAUSE_SECS) + 1)
+                    failed = 0
                     continue
-                self.log("New orch code is installed; this merge queue runner stops so a fresh one uses it.")
-                self.new_code = True
-                return rounds
-            batch = self.next_batch()
-            if batch is None:
-                if self._shadow is not None and self._shadow.running():
-                    # nothing waits, so nothing is held up: the runner stays until the side-by-side check of
-                    # the last group ends (its verdict is the point of it), and takes what is added meanwhile
-                    self.sleep(SHADOW_LOOK_SECS)
-                    idle = True
-                    continue
-                return rounds
-            idle = not batch
-            if not batch:
-                rest = self.mine()
-                later = [float(r.get("not_before") or 0) for r in rest]
-                if rest and min(later) > self.clock():  # only paused entries left
-                    self.sleep(min(min(later) - self.clock(), PAUSE_SECS) + 1)
-                continue
-            rounds += 1
-            self._since_lone = 0 if batch[0].get("lone") else self._since_lone + 1
-            try:
-                self.process(batch)
-            except Exception as e:  # noqa: BLE001 - never leave entries 'running' behind a crash
-                left = [b for b in batch if _state(self.root, b["url"]) == RUNNING]
-                self.retry(left, f"the merge queue hit an error ({e.__class__.__name__}: {str(e)[:120]})")
-            finally:
-                self.tidy()
+                rounds += 1
+                self._since_lone = 0 if batch[0].get("lone") else self._since_lone + 1
+                try:
+                    self.process(batch)
+                except Exception as e:  # noqa: BLE001 - never leave entries 'running' behind a crash
+                    left = [b for b in batch if _state(self.root, b["url"]) == RUNNING]
+                    self.retry(left, f"the merge queue hit an error ({e.__class__.__name__}: {str(e)[:120]})")
+                finally:
+                    self.tidy()
+                failed = 0
+            except Exception as e:  # noqa: BLE001 - a locked or damaged queue file must not end the runner
+                failed += 1
+                why = f"{e.__class__.__name__}: {str(e)[:120]}"
+                if failed >= ROUND_FAILS:  # no endless loop on a fault that stays (ORCH-2372): a person looks
+                    self.log(
+                        f"The merge queue hit an error {failed} rounds in a row ({why}); the runner stops. "
+                        "The next queue add or watcher pass starts a fresh one."
+                    )
+                    self.gave_up = True
+                    return rounds
+                self.log(
+                    f"The merge queue hit an error ({why}); it tries again in {PAUSE_SECS // 60} minutes."
+                )
+                self.sleep(PAUSE_SECS)
+                idle = True
 
     def sign_in(self) -> bool:
         """Which login gh uses; False (and the runner does not run) when unknown or not the set one."""
