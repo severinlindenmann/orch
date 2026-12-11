@@ -193,8 +193,10 @@ function needsRows(){
  if(old.length)rows.push([old.length+(old.length===1?' workspace needs':' workspaces need')+' an orch update for the phones',few(old),go('Show','#workspaces?f=update')]);
  const noAddr=workspaces.filter(w=>!w.dashboard_url);
  if(peopleCount&&noAddr.length)rows.push([noAddr.length+(noAddr.length===1?' workspace has':' workspaces have')+' no dashboard address','People cannot sign in to '+(noAddr.length===1?'it':'them')+' through the relay',go('Show','#workspaces?f=noaddr')]);
- const waiting=workspaces.filter(w=>!w.online&&Number(w.unread)>0).sort((a,b)=>Number(b.unread)-Number(a.unread)),n=waiting.reduce((s,w)=>s+Number(w.unread),0);
- if(n)rows.push([n.toLocaleString()+(n===1?' message waits':' messages wait')+' for '+waiting.length+' offline '+(waiting.length===1?'workspace':'workspaces'),'Most: '+waiting.slice(0,2).map(w=>w.name+' ('+Number(w.unread)+')').join(', '),go('Show','#workspaces?f=offline')]);
+ // ORCH-3747: counted with the Offline tab's own rule, so Show lists every one of them (their Waiting column adds up
+ // to n). No count of workspaces here: the Offline tab also lists those with nothing waiting.
+ const waiting=workspaces.filter(w=>WS_STATE.offline(w)&&WS_STATE.waiting(w)).sort((a,b)=>Number(b.unread)-Number(a.unread)),n=waiting.reduce((s,w)=>s+Number(w.unread),0);
+ if(n)rows.push([n.toLocaleString()+(n===1?' message waits':' messages wait')+' for '+(waiting.length===1?'a workspace that is offline':'workspaces that are offline'),'Most: '+waiting.slice(0,2).map(w=>w.name+' ('+Number(w.unread)+')').join(', '),go('Show','#workspaces?f=offline')]);
  return rows;
 }
 function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows();
@@ -214,13 +216,17 @@ async function overview(v){
  networkRules=r.rules||[];const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  if(!reviewSheet)reviewNotes={};
- const num=n=>Number(n).toLocaleString(),on=workspaces.filter(w=>w.online).length,never=workspaces.filter(w=>!w.online&&!w.last_seen).length;
- const pOn=phoneList.filter(p=>p.online).length,pNew=phoneList.filter(p=>p.paired===false).length,waitWs=workspaces.filter(w=>Number(w.unread)>0),waiting=waitWs.reduce((s,w)=>s+Number(w.unread),0);
- const tile=(label,value,note,href)=>el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},note));
- const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),on+' online'+(never?' · '+never+' not connected yet':''),'#workspaces'),
-  tile('Phones and browsers',num(phoneList.length),pOn+' online'+(pNew?' · '+pNew+' not set up':''),'#phones'),
-  ppl?tile('People',num(ppl.counts.all),num(ppl.counts.set_up)+' set up','#people'):null,
-  tile('Messages waiting',num(waiting),waitWs.length?'for '+waitWs.length+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits','#workspaces'));
+ // ORCH-3747: every number here opens the tab filter that shows the same count (same rule: WS_STATE, phoneKey).
+ const num=n=>Number(n).toLocaleString(),on=workspaces.filter(WS_STATE.online).length,never=workspaces.filter(WS_STATE.never).length;
+ const pOn=phoneList.filter(p=>phoneKey(p)==='online').length,pNew=phoneList.filter(p=>phoneKey(p)==='waiting').length,waitWs=workspaces.filter(WS_STATE.waiting),waiting=waitWs.reduce((s,w)=>s+Number(w.unread),0);
+ // A tile with one number is one link; a tile whose note has numbers of its own links each number to its filter.
+ const tile=(label,value,href,...notes)=>{const parts=notes.filter(Boolean);
+  if(parts.every(x=>typeof x==='string'))return el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},parts.join(' · ')));
+  return el('div',{class:'stat-tile'},el('span',{class:'stat-label'},label),el('a',{class:'stat-value',href,'aria-label':label+': '+value},value),el('span',{class:'stat-delta'},...parts.flatMap((x,i)=>[i?' · ':null,typeof x==='string'?x:link(x[0],x[1])]).filter(Boolean)))};
+ const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),'#workspaces',[num(on)+' online','#workspaces?f=online'],never?[num(never)+' not connected yet','#workspaces?f=never']:null),
+  tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up','#phones?f=waiting']:null),
+  ppl?tile('People',num(ppl.counts.all),'#people',[num(ppl.counts.set_up)+' set up','#people?f=set_up']):null,
+  tile('Messages waiting',num(waiting),waitWs.length?'#workspaces?f=waiting':'#workspaces',waitWs.length?'for '+num(waitWs.length)+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits'));
  const busiest=panel('Busiest connections',...((top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
  if(busiest.childElementCount<2)busiest.append(el('div',{class:'card-row'},el('p',{class:'meta muted'},'No messages this week.')));
  busiest.append(el('div',{class:'form-body'},link('Who can do what →','#rules')));
@@ -821,7 +827,10 @@ function daysWord(n){return n===1?'1 day':n+' days'}
 function idleLine(x,gone){if(x.unlinked_at)return el('div',{class:'sub'},el('span',{class:'chip warning'},'Unlinked'),' No contact for a long time. Replace its access key to link it again.');if(x.days_left==null)return null;const t='Last contact '+(x.last_contact?ago(x.last_contact):'never')+' · '+gone+' in '+daysWord(x.days_left)+' without contact';return x.idle_warning?el('div',{class:'sub'},el('span',{class:'chip warning'},gone+' soon'),' '+t):sub(t)}
 // ORCH-3440 (phones A): a table the relay fills a page at a time, with filters, kind, search and pages; a row opens
 // the phone's panel. New code or link is the top button.
-const PHONE_FILTERS=[['','All'],['online','Online'],['waiting','Not set up'],['away','Seen long ago']];
+// ORCH-3747: Online, Offline and Not set up hold every phone once; Seen long ago is the part of Offline the relay
+// removes first. The relay counts the same way (state in admin.rs list_phones).
+const PHONE_FILTERS=[['','All'],['online','Online'],['offline','Offline'],['waiting','Not set up'],['away','Seen long ago']];
+function phoneKey(p){return p.paired===false?'waiting':p.online?'online':'offline'}
 function phoneStatus(p){if(p.paired===false)return 'Not set up yet';if(p.online)return 'Online';return p.last_seen?'Last seen '+ago(p.last_seen):'Not online'}
 function reachText(ids){const k=(ids||[]).filter(id=>workspaces.some(w=>w.id===id));return k.length===1?wsName(k[0]):k.length?k.length+' workspaces':'No workspace'}
 function newPhoneSheet(){const reach=accessPicker([],false,'Can reach'),result=el('div',{class:'stack'});let d;
@@ -965,7 +974,10 @@ function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.
 // The master widgets sheet (data-table, list-tools) is on only for list pages that use it, so no other page changes look.
 // Every page but these four is a list page (ORCH-3440).
 const WIDGET_PAGES=screens.map(([k])=>k).filter(k=>!['messages','config','webhooks','add'].includes(k)),WS_PAGE=15;
-const WS_FILTERS=[['','All',()=>true],['offline','Offline',w=>!w.online],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated]];
+// ORCH-3747: one rule per state, used by these tabs and by the Overview. Online, Offline and Not connected yet hold
+// every workspace once.
+const WS_STATE={online:w=>!!w.online,offline:w=>!w.online&&!!w.last_seen,never:w=>!w.online&&!w.last_seen,waiting:w=>Number(w.unread)>0};
+const WS_FILTERS=[['','All',()=>true],['online','Online',WS_STATE.online],['offline','Offline',WS_STATE.offline],['never','Not connected yet',WS_STATE.never],['waiting','Messages waiting',WS_STATE.waiting],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated]];
 function wsCells(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
  return [el('span',{class:'row'},el('span',{class:'dot '+(on?'live':w.unlinked_at||w.idle_warning?'needs':'idle'),'aria-hidden':'true'}),el('strong',{},w.name)),
   groupById(w.group)?.name||'No group',networkStatus(w),w.phone_outdated?el('span',{class:'chip attn'},'Needs update'):(w.orch_version||'–'),
