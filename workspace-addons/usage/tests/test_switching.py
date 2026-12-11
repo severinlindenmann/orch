@@ -690,3 +690,30 @@ def test_each_look_writes_the_budget_of_the_accounts_that_are_on(cli, switcher, 
     # ORCH-2878: the 5-hour reset too, so orch's held starts go on by themselves at that reset
     assert all(isinstance(r.get("short_resets_at"), str) for r in rows)
     assert "example.test" not in switching.budget_path(ws).read_text()
+
+
+def test_state_files_go_through_the_shared_helper(ws, monkeypatch):
+    """ORCH-3851 A: Usage's small state files read a byte order mark and other letters on every OS, and a write
+    waits out a Windows reader holding the file (a fake: os.replace refuses twice) and leaves no temp file."""
+    import os
+
+    from orch import procs
+
+    p = switching.memory_path(ws)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"\xef\xbb\xbf" + json.dumps({"last": {"who": "Íris"}}, ensure_ascii=False).encode())
+    assert switching._read(p) == {"last": {"who": "Íris"}}
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    real, calls = os.replace, []
+
+    def busy(src, dst):
+        calls.append(dst)
+        if len(calls) < 3:
+            raise PermissionError(13, "in use")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", busy)
+    switching._write(p, {"last": {"who": "Ánna"}})
+    assert len(calls) == 3 and switching._read(p) == {"last": {"who": "Ánna"}}
+    assert not [x for x in p.parent.iterdir() if x.name.startswith(".tmp-")]
