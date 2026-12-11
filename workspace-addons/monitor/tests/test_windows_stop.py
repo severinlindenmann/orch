@@ -91,3 +91,16 @@ def test_windows_refused_polite_stop_of_a_gone_program_is_not_counted(monkeypatc
 def test_windows_pid_reused_after_the_snapshot_has_no_age(monkeypatch):
     _fake_windows(monkeypatch, [(600, 500, "node.exe")], {600: T0 + 30})
     assert sample.processes_windows(now=T0)[0].age_s is None
+
+
+def test_windows_child_of_a_reused_parent_pid_is_not_linked(monkeypatch):
+    # 600's parent 500 ended; a new program got pid 500 later under the helper run (pid 400)
+    _fake_windows(
+        monkeypatch,
+        [(400, 4, "claude.exe"), (500, 400, "node.exe"), (600, 500, "notepad.exe")],
+        {400: T0 - 100, 500: T0 - 10, 600: T0 - 50},
+    )
+    table = {p.pid: p for p in sample.processes_windows(now=T0)}
+    assert table[500].ppid == 400 and table[600].ppid == 0
+    rec = owned.update({}, [{"ticket": "t_1", "run": "r1", "roots": [400]}], list(table.values()), now=T0)
+    assert [r["pid"] for r in rec.values()] == [500]

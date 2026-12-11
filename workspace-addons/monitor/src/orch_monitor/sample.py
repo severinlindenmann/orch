@@ -476,14 +476,22 @@ def processes_windows(now: float | None = None) -> list[Proc]:
         table = _win_table()
     except (ImportError, OSError, ValueError, AttributeError):
         return []
-    out = []
-    for pid, ppid, name in table:
+    starts: dict[int, float | None] = {}
+    for pid, _ppid, _name in table:
         try:
             st = _win_started(pid) if pid > 4 else None  # 0 idle, 4 System: never opened
         except (OSError, ValueError, AttributeError):
             st = None
         if st is not None and st > now + 1:  # started after the snapshot: the pid was reused in between
             st = None
+        starts[pid] = st
+    out = []
+    for pid, ppid, name in table:
+        st, pst = starts[pid], starts.get(ppid)
+        # Windows keeps a child's parent pid after the parent ended, and that pid may be reused: a link counts only
+        # when the parent's start is known and not after the child's, else a stranger could look like orch's child.
+        if pst is None or st is None or pst > st + 1:
+            ppid = 0
         age = max(0.0, now - st) if st is not None else None
         out.append(Proc(pid, ppid, None, 0.0, 0.0, age, name[:80], name))
     return out
