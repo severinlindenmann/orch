@@ -95,6 +95,10 @@ def own_ticket() -> str | None:
     return t if t and rules.TID_RE.match(t) else None
 
 
+# The cleans a helper may run itself (by hand or through its own rule); every other entry is the person's.
+HELPER_CLEANS = ("test-homes", "pytest-temp", "vm-run-logs")
+
+
 def helpers_own(r: dict) -> bool:
     """The rule belongs to the ticket of the helper run calling (never true without a ticket on both sides)."""
     mine = own_ticket()
@@ -321,6 +325,14 @@ def rule_on(args, root: Path, r: dict, who: str) -> int:
         # option C (owner q10): a helper may turn on its own run's rule, after it saw a try run; nothing wider
         if r.get("builtin") or not helpers_own(r) or r.get("wide") or r["watch"].get("started_by", "orch") != "orch":
             raise Refused(WHO_PERSON)
+        # ORCH-3990: its own run's programs only, and only the cleans a helper may run by hand
+        if r["then"]["do"] == "stop" and r["watch"].get("ticket") != own_ticket():
+            raise Refused(
+                f"Rule {r['id']} would stop other tickets' programs too. Add one with --only-ticket, "
+                "or ask the person to turn this one on."
+            )
+        if r["then"]["do"] == "clean" and r["then"].get("entry") not in HELPER_CLEANS:
+            raise Refused(WHO_PERSON)
         if r["then"]["do"] in ("stop", "clean") and not rs.get("tries"):
             raise Refused(
                 f"Rule {r['id']} has not had a try run yet. See what it would do first: orch monitor dry-run {r['id']}"
@@ -347,8 +359,6 @@ def rule_add(args, root: Path, who: str) -> int:
         raise Refused(str(e)) from None
     if args.started_by and "programs" in watch:
         watch["started_by"] = args.started_by
-    if args.ticket and "programs" in watch and args.only_ticket:
-        watch["ticket"] = args.ticket
     then: dict = {"do": args.then}
     if args.pick:
         then["pick"] = args.pick
@@ -364,6 +374,9 @@ def rule_add(args, root: Path, who: str) -> int:
             ticket = tickets.resolve(root, ticket)
         except Exception:  # noqa: BLE001
             raise Refused(f"There is no ticket {ticket}. See your tickets: orch ticket list") from None
+    # ORCH-3990: the resolved id (t_...), also for the own ticket a helper gets by default
+    if ticket and "programs" in watch and args.only_ticket:
+        watch["ticket"] = ticket
     raw = {
         "schema": rules.SCHEMA,
         "id": rules.new_id(),
@@ -511,7 +524,7 @@ def cmd_history(args, root: Path) -> int:
 def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int:
     st = store.state(root)
     if verb == "clean" and target in catalogue.ENTRIES:
-        if not is_person(who) and target not in ("test-homes", "pytest-temp", "vm-run-logs"):
+        if not is_person(who) and target not in HELPER_CLEANS:
             raise Refused(WHO_PERSON)
         if act.paused(root):
             raise Refused("Automation is paused here (orch pause); nothing is cleaned. Turn it back on: orch resume")
