@@ -981,6 +981,14 @@ a.short-title{color:var(--text);text-decoration:none}a.short-title:hover{text-de
    outside the two-line clip */
 .short-row a.short-title{border-block:var(--s3) solid transparent;margin-block:calc(-1 * var(--s3))}
 .short-more{display:flex;justify-content:center;border-top:1px solid var(--border);padding:var(--s1) var(--s4)}
+/* ORCH-3902 (Home A): a short row may lead with a round icon (r.icon of UI.shortRow): what the row is at a glance
+   (a question, a result, a helper at work). On a phone the row's buttons go under its words, in line with them. */
+.short-row>.short-ic{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--surface-3);color:var(--text-muted)}
+.short-row>.short-ic svg{width:16px;height:16px}
+.short-ic[data-tone=attn]{background:var(--warning-soft);color:var(--warning)}
+.short-ic[data-tone=info]{background:var(--info-soft);color:var(--info)}
+.short-ic[data-tone=ok]{background:var(--success-soft);color:var(--success)}
+@media(max-width:720px){.short-row.short-wrap{flex-wrap:wrap}.short-row.short-wrap>.short-side{flex-basis:100%;padding-left:calc(28px + var(--s3));flex-wrap:wrap}}
 /* A switch's own words (an add-on view's toggle `text`) sit just before it. */
 .switch-text{color:var(--text-muted);font-size:var(--fs-meta);margin-right:var(--s2);align-self:center;flex:none;white-space:nowrap}
 /* phone width (ORCH-136): a table block row is a card: first cell is the name line, the other cells show "label: value" below, the buttons sit in one row at the end */
@@ -3669,3 +3677,24 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 @keyframes orch-status-ok{50%{box-shadow:0 0 0 2px var(--success)}}
 @media (prefers-reduced-motion:reduce){.subagent .st.working .arc,.subagent .progress.subagent-line>span,.subagent.subagent-just{animation:none}}
 @media (max-width:480px){.subagent-teaser{margin-left:12px}.subagent-sub{white-space:normal}}
+/* Search palette (ORCH-3699 A, UI.palette): one window from the menu's Search row or Ctrl/Cmd K. The field on top, groups
+   (Needs you, Helpers working, Go to, Do, Tickets) as one list, the chosen row raised; one quiet line of keys below.
+   Near the top of the window on a computer, full width on a phone. */
+dialog.dialog.palette{width:min(640px,calc(100% - 32px));padding:0;margin:12vh auto auto;max-height:min(560px,76dvh);overflow:hidden}
+dialog.dialog.palette[open]{display:flex;flex-direction:column}
+.palette-top{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
+.palette-ic{display:inline-grid;place-items:center;width:20px;flex:none;color:var(--text-muted)}
+.palette-q{flex:1;min-width:0;min-height:40px;border:0;background:transparent;color:var(--text);font-size:var(--fs-body);outline:none}
+.palette-q::placeholder{color:var(--text-faint)}
+.palette-esc{flex:none;border:0;background:transparent;padding:var(--s1);cursor:pointer;border-radius:var(--radius)}
+.palette-esc:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.palette-list{flex:1 1 auto;min-height:0;overflow:hidden auto;padding:var(--s1) var(--s2) var(--s2)}
+.palette-head{margin:var(--s2) var(--s2) var(--s1);font-size:var(--fs-meta);color:var(--text-muted)}
+.palette-row{display:flex;align-items:center;gap:var(--s2);min-height:36px;padding:var(--s1) var(--s2);border-radius:var(--radius);cursor:pointer;color:var(--text)}
+.palette-row.is-on{background:var(--surface-2)}
+.palette-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.palette-key{font-family:var(--font-mono);font-size:var(--fs-meta);color:var(--text-muted)}
+.palette-hint{flex:none;font-size:var(--fs-meta);color:var(--text-muted)}
+.palette-none{padding:var(--s3) var(--s2)}
+.palette-foot{margin:0;padding:var(--s2) var(--s3);border-top:1px solid var(--border)}
+@media (max-width:720px){.nav-search .nav-kbd{display:none}dialog.dialog.palette{width:calc(100% - 16px);margin-top:8px;max-height:calc(100dvh - 16px)}.palette-row{min-height:var(--touch)}.palette-foot{display:none}}

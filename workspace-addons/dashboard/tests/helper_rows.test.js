@@ -142,7 +142,7 @@ test('a ticket the Reviewer left for you is a card of the Review page, never a r
   c.heading = (t, s) => node('header', {}, [t, s]); c.card = (key, title, suffix, kids) => node('section', {'data-key':key}, [title, kids]); c.emptyRow = t => node('p', {}, [t]);
   const page = c.home(), said = text(page);
   assert.doesNotMatch(said, /Reviewer|Invoice export/);
-  assert.match(said, /Nothing is blocked\./);
+  assert.doesNotMatch(said, /Blocked now/);
   assert.match(said, /1 thing waits in Review/);
   assert.equal(ticket.status, 'review');
 });

@@ -588,6 +588,16 @@ function followAddress(hash) {
   history.replaceState(null, '', hash);
   renderedRoute = route().hash;
 }
+// ORCH-3699 (owner picked A, 11 Dec): Live sits in the main menu right under Review while an add-on with live sessions is
+// on, with "2 working" while helpers work (the Live bar's list, pages/search.js searchWorking); it leaves the Add-ons list.
+function liveWorkingTail() {
+  const n = window.DashSearch?.working?.() || 0;
+  return h('span', {className:'meta nav-tail', 'data-key':'nav-live-working'}, n ? n + ' working' : '');
+}
+function liveNav(navLink) {
+  const live = menuPages().find(a => a.page?.live_session === true);
+  return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+}
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
 // the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).
 // The page that is open stays in the menu even when it is under More and More is closed.
@@ -675,13 +685,16 @@ function render(arrived = new Set()) {
   const needsWords = window.DashHelpers.needsYou(needCount), contactsAddon = addons().find(a => a.dashboard?.panel === 'phone' && a.dashboard);
   // The needs-you number sits on Review (the page that lists exactly those questions and results), not on Home (ORCH-63)
   document.getElementById('side-menu')?.removeAttribute('aria-busy');
+  const searchRow = document.getElementById('side-search');
+  if (searchRow && searchRow.hidden !== !!snapshot) searchRow.hidden = !!snapshot;
   reconcile(nav, fragment(navLink('#home', 'Home', 'home'), navLink('#tickets', 'Tickets', 'tickets'),
     snapshot ? null : navLink('#review', 'Review', 'review', needCount ? h('span', {className:'count', title:needsWords, 'aria-label':needsWords}, String(needCount)) : null),
+    liveNav(navLink),
     state.chat || state.general ? navLink('#chat', 'Chat', 'chat', chatBadge()) : null,
     // Relay (the phone and workspaces add-on) is a top-level entry, not inside the Add-ons fold-out
     contactsAddon ? navLink('#addon/' + encodeURIComponent(contactsAddon.name), addonLabel(contactsAddon), contactsAddon.dashboard.icon || contactsAddon.icon) : null));
   paintTabbar(here, needCount, needsWords);
-  const pages = menuPages();  // Contacts is above; a place=settings page waits under More
+  const pages = menuPages().filter(a => a.page?.live_session !== true);  // Contacts and Live are above; a place=settings page waits under More
   const sideAddons = document.getElementById('side-addons');
   if (sideAddons) reconcile(sideAddons, fragment(pages.length ? navAddons(pages, here, navLink) : null));
   showMarkedRow();
@@ -720,9 +733,13 @@ function render(arrived = new Set()) {
     if (!mounts.has(host)) {
       const t = ticketOf(host.dataset.ticket), q = array(t?.questions).find(q => q.id === host.dataset.question);
       // ORCH-2140 W3: on the ticket page the question already stands above its card, so the card is the plain one
-      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:true, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))}, {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question')});
+      // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end, 5 s Undo, never at once)
+      const compact = host.dataset.compact === '1';
+      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))},
+        {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });
+  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => { if (!mounts.has(host)) mountHomeResult(host); });
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
@@ -1103,6 +1120,22 @@ function dialog(title, cls = 'dialog', lock = '') {
 }
 document.getElementById('new-ticket').hidden = snapshot;
 document.getElementById('new-ticket').addEventListener('click', () => openNewTicket());
+// The Live bar's list changes every few seconds: only the number of the Live row is drawn again, never the menu.
+window.addEventListener('orch:live-sessions', () => {
+  const tail = document.querySelector('#side-nav [data-key="nav-live-working"]');
+  if (!tail) return;
+  const n = window.DashSearch?.working?.() || 0, text = n ? n + ' working' : '';
+  if (tail.textContent === text) return;
+  tail.textContent = text;
+  const link = tail.closest('a');
+  if (link) link.setAttribute('aria-label', (link.querySelector('.nav-label')?.textContent || 'Live') + (text ? ', ' + text : ''));
+});
+// Search (ORCH-3699 A): the row on top of the menu opens the palette (pages/search.js); its keys say Cmd on a Mac.
+{
+  const row = document.getElementById('side-search'), keys = document.getElementById('side-search-keys');
+  if (keys && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) keys.textContent = '⌘ K';
+  row?.addEventListener('click', () => window.DashSearch?.open());
+}
 // Keyboard shortcuts (persona test F6): "/" goes to the ticket search, "n" opens New ticket. Never while typing or with a window open.
 function shortcutFor(e, typing, windowOpen) {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || typing || windowOpen) return '';

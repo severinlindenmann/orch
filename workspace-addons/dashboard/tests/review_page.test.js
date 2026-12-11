@@ -236,24 +236,23 @@ function home(state, tickets = [], rows = []) {
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); // Home's "stuck" number (O-16) asks the list's own rule
   return c;
 }
-// O-01 D (28 Nov): Home has no review cards; what waits is one line with "Open Review".
+// Home A (ORCH-3902): Needs you lists the core's items; a question that is not one tap opens on its Review card.
 const homePage = c => { Object.assign(c, {titleTag:() => null, shown:t => t, parse:v => new Date(v), now:() => new Date('2026-11-15T12:00:00Z'), heading:(t, s) => h('header', {}, t, s),
   card:(key, title, suffix, kids) => h('section', {'data-key':key}, title, kids), emptyRow:t => h('p', {}, t), fragment:(...k) => h('fragment', {}, k)}); return c.home(); };
-test('"Open Review" on Home is a link to #review beside the count, and the cards never change the Home total', () => {
+test('Home A: Needs you counts what Review counts; a question that is not one tap opens its card on Review; the cards never change the Home total', () => {
   const rows = [{id:'n1', ticket:'t_abcdef', since:'2026-11-15T09:00:00Z', title:'Home block', answer:{question:'q3', digest:ID, options:[]}}];
   const base = {settings:{}, runs:{}, services:[]};
   const tickets = [{id:'t_abcdef', title:'Newsletter', status:'waiting', questions:[{id:'q3', text:'Home block'}]}];
   const withCards = home({...base, review:{cards:[CARD], answered:[]}}, tickets, rows), without = home({...base}, tickets, rows);
-  const line = nodes(homePage(withCards)).find(n => n.attrs?.['data-key'] === 'review-line');
-  assert.match(text(line), /^1 question waits in Review/);
-  const a = nodes(line).find(n => n.attrs?.['data-key'] === 'review-all');
-  assert.equal(a.tag, 'a'); assert.equal(a.attrs.href, '#review'); assert.match(text(a), /^Open Review$/);
-  assert.doesNotMatch(text(homePage(withCards)), /Home block/, 'the question itself is on Review, never a card on Home');
+  const page = nodes(homePage(withCards)), at = k => page.find(n => n.attrs?.['data-key'] === k);
+  assert.equal(text(at('needs-count')), '1');
+  const open = at('need-open-core:q:t_abcdef:q3');
+  assert.equal(open.tag, 'a'); assert.equal(open.attrs.href, '#review?card=' + encodeURIComponent('core:q:t_abcdef:q3')); assert.equal(text(open), 'Open to decide');
   assert.equal(withCards.reviewCount(), 1);
   assert.equal(withCards.needsToday().count, without.needsToday().count, 'cards are the questions and results Home already counts');
-  // a shared read-only copy keeps the line and the way to Review
+  // a shared read-only copy keeps the row and the way to the ticket
   const copy = home({...base, review:{cards:[CARD], answered:[]}}, tickets, rows); copy.snapshot = true;
-  assert.ok(nodes(homePage(copy)).some(n => n.attrs?.['data-key'] === 'review-all'));
+  assert.equal(nodes(homePage(copy)).find(n => n.attrs?.['data-key'] === 'need-open-core:q:t_abcdef:q3').attrs.href, '#ticket/t_abcdef');
 });
 test('ORCH-63: the Review subtitle, the top bar and the Review menu entry say one number: the cards (questions + results)', () => {
   const base = {settings:{}, runs:{}, services:[]};
@@ -329,13 +328,13 @@ test('"What the Reviewer did": hidden when empty, a link and the why line per ro
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts[0])), ['ticket.changes', {ticket:'t_aaaa11', text:'Keep the old name'}]);
   assert.equal(nodes(c.reviewAcceptedCard()).filter(n => n.tag === 'button').length, 0);
 });
-test('ORCH-288: Home’s Review line, the Needs you pill and the subtitle say one number', () => {
+test('ORCH-288: Home’s Needs you card, the Needs you pill and the subtitle say one number', () => {
   const base = {settings:{}, runs:{}, services:[], review:{cards:[CARD, CARD], answered:[]}};
   const rows = [{id:'n1', ticket:'t_abcdef', since:'2026-11-15T09:00:00Z', title:'A', answer:{question:'q1', digest:ID, options:[]}}];
   const tickets = [{id:'t_abcdef', title:'News', status:'waiting', questions:[{id:'q1', text:'A'}]}, {id:'t_ghijkl', title:'Done work', status:'review'}];
   const c = home(base, tickets, rows), total = c.needsYouTotal();
   assert.equal(total, 2);  // one question + one result to check, not the two cards
-  assert.equal(text(nodes(homePage(c)).find(n => n.attrs?.['data-key'] === 'review-line')), '1 question and 1 result wait in ReviewOpen Review');
+  assert.equal(text(nodes(homePage(c)).find(n => n.attrs?.['data-key'] === 'needs-count')), '2', 'Needs you says the one number');
 });
 test('ORCH-422: Add note and Send back on Review carry screenshots, files and voice notes onto the ticket', async () => {
   const attached = [];
