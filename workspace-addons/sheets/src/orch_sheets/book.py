@@ -54,10 +54,25 @@ def create():
     return _engine().create("Sheet1", LOCALE, TZ)
 
 
+class Unreadable(ValueError):
+    """The engine could not open a file (not a zip, broken xml, a part it cannot parse). A ValueError, so the page
+    answers it as a refusal in these words instead of dropping the connection (ORCH-3854)."""
+
+
 def load(path: Path):
-    """Load and recalculate: some writers (xlsxwriter, scripts) store 0 as the cached value of every formula."""
-    model = _engine().load_from_xlsx(str(path), LOCALE, TZ)
-    model.evaluate()
+    """Load and recalculate: some writers (xlsxwriter, scripts) store 0 as the cached value of every formula.
+    A file the engine cannot open is refused with Unreadable."""
+    engine = _engine()
+    try:
+        model = engine.load_from_xlsx(str(path), LOCALE, TZ)
+        model.evaluate()
+    except BaseException as e:  # the engine's WorkbookError, or a Rust panic (a BaseException) on an odd file
+        if isinstance(e, (KeyboardInterrupt, SystemExit, GeneratorExit, MemoryError)):
+            raise
+        raise Unreadable(
+            "orch cannot open this file: it is not an Excel workbook orch can read "
+            f"({str(e)[:160]}). Open it in Excel, save it as .xlsx and try again."
+        ) from None
     return model
 
 

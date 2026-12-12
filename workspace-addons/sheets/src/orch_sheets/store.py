@@ -81,14 +81,45 @@ def _title_from(stem: str) -> str:
     return words[:1].upper() + words[1:] if words else stem
 
 
-def _registry(root: Path) -> dict:
+MAX_LIST_BYTES = 4 * 1024 * 1024  # sheets.json and shares.json are read up to this size
+
+
+class Unreadable(ValueError):
+    """A list file of the add-on (sheets.json, shares.json) is there but cannot be read: writing over it would drop
+    every other entry, so writes are refused in plain words (a ValueError: the page answers it as a refusal)."""
+
+
+def read_list(path: Path, strict: bool = False) -> dict:
+    """One of the add-on's JSON list files as a dict; {} when it is not there. A file that is there but broken,
+    not a list of entries or larger than MAX_LIST_BYTES is {} for reading and refused (Unreadable) when
+    `strict`: a writer must not write a new file with only its own entry (ORCH-3854)."""
     try:
-        fd = os.open(root / STATE / "sheets.json", os.O_RDONLY | runfiles.NOFOLLOW)
-        with os.fdopen(fd, "rb") as f:
-            data = json.loads(f.read(4 * 1024 * 1024) or b"null")
-    except (OSError, ValueError):
+        fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW)
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except OSError:
+        data = None
+    else:
+        try:
+            with os.fdopen(fd, "rb") as f:
+                raw = f.read(MAX_LIST_BYTES + 1)
+            data = json.loads(raw or b"{}") if len(raw) <= MAX_LIST_BYTES else None
+        except (OSError, ValueError):
+            data = None
+    if isinstance(data, dict):
+        return data
+    if strict:
+        raise Unreadable(
+            f"orch cannot read {path.name} in {path.parent.as_posix()} (it is broken or too large), so nothing "
+            "was changed: writing now would lose what it lists. Restore it from a backup or remove it, then try "
+            "again."
+        )
+    return {}
+
+
+def _registry(root: Path, strict: bool = False) -> dict:
+    """sheets.json. Every writer passes strict=True (see read_list)."""
+    return read_list(Path(root) / STATE / "sheets.json", strict)
 
 
 def _write_registry(root: Path, data: dict) -> None:
@@ -279,7 +310,7 @@ def set_cells(
         data = path.read_bytes()
         safety.check_writable(path, data)
         before = safety.fingerprint(data)
-        reg = _registry(root)
+        reg = _registry(root, strict=True)
         cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
         revision = int(cur.get("rev") or 0)
         note, saved = None, None
@@ -369,6 +400,7 @@ def new_sheet(
     from the start (an edit in Excel later counts as an outside change)."""
     root = Path(root)
     with writing(root):
+        reg = _registry(root, strict=True)  # before any file is made
         folder = root / FOLDER
         if folder.is_symlink():
             raise RuntimeError("The sheets folder is a link; orch does not write there.")
@@ -387,7 +419,6 @@ def new_sheet(
             model.rename_sheet(0, tab[:31])
         data = bytes(model.to_xlsx())
         book.write_bytes(data, path)
-        reg = _registry(root)
         entry = {"path": f"{FOLDER}/{sid}.xlsx", "rev": 0, "fingerprint": safety.fingerprint(data)}
         if title:
             entry["title"] = title[:120]
@@ -419,6 +450,7 @@ def link_ticket(root: Path, sid: str, ticket: str, call=None) -> dict:
     meta = get(root, sid)
     if meta is None:
         raise FileNotFoundError(sid)
+    _registry(root, strict=True)  # a broken list refuses before the ticket is changed (read again below)
     t = call(root, "ticket", "show", ticket, by=None)
     if not isinstance(t, dict) or not isinstance(t.get("id"), str):
         raise ValueError("That ticket is not here.")  # noqa: TRY004 - the caller shows the words
@@ -426,8 +458,8 @@ def link_ticket(root: Path, sid: str, ticket: str, call=None) -> dict:
     ids = [s for s in ext.get("sheets") or [] if isinstance(s, str) and ID_RE.match(s) and s != sid]
     ext.update(sheet=f"sheet/{sid}", sheets=[*ids, sid][-50:])
     call(root, "ext", "set", t["id"], "sheets", json.dumps(ext))
-    with _lock:
-        reg = _registry(root)
+    with writing(root):  # the lock across processes too: a page save at the same time keeps its revision
+        reg = _registry(root, strict=True)
         cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
         cur.update(ticket=t["id"], ticket_key=t.get("key") or t["id"], ticket_title=t.get("title") or "")
         reg[sid] = cur

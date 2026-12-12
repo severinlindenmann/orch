@@ -696,3 +696,32 @@ def test_bar_chart_refuses_line_at_instead_of_dropping_it(workspace):
     assert c.load_charts(workspace / "sheets" / "travel-budget.xlsx") == []
     code, out = _cmd(workspace, *args, "--line-at", "none")  # dropping it is fine
     assert code == 0 and out["kind"] == "bar"
+
+
+def test_command_finds_a_sheet_by_its_title_like_range_does(workspace):
+    """ORCH-3854: orch sheets chart 'Travel Budget' said there was no sheet, while orch sheets range found it."""
+    code, out = _cmd(
+        workspace, "Travel Budget", "--kind", "bar", "--labels", "A2:A5", "--values", "B2:B5", "--json"
+    )
+    assert code == 0 and out["kind"] == "bar"
+
+
+@pytest.mark.parametrize("by", ["somebody else", "human:", "agent:x;rm -rf"])
+def test_command_refuses_a_wrong_by(workspace, by):
+    """ORCH-3854: --by was stored on the chart and in the change list unchecked; the other commands check it."""
+    with pytest.raises(c.ChartError, match="not a valid name"):
+        _cmd(
+            workspace, "travel-budget", "--kind", "bar", "--labels", "A2:A5", "--values", "B2:B5", "--by", by
+        )
+    _cmd(
+        workspace,
+        "travel-budget",
+        "--kind",
+        "bar",
+        "--labels",
+        "A2:A5",
+        "--values",
+        "B2:B5",
+        "--by",
+        "human:mara",
+    )

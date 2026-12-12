@@ -187,3 +187,65 @@ def test_names_with_umlauts_or_other_letters_each_keep_their_own_sheet(ws):
     for s in sheets:
         assert store.get(ws, s["id"])["path"] == s["path"]  # each one can be read
     assert store.new_sheet(ws, title="预算 2027")["id"] not in ids  # another non-Latin title is no clash
+
+
+def test_link_ticket_waits_for_a_write_of_another_process(ws):
+    """ORCH-3854: link_ticket took only this process's lock; a page save in the server process at the same time
+    lost its revision and fingerprint. Now it waits for the lock across processes."""
+    import threading
+
+    from orch_sheets import safety
+
+    def fake(root, *args, by="agent:sheets"):
+        if args[:2] == ("ticket", "show"):
+            return {"id": "t_abc123", "key": "DM1-14", "title": "Plan", "ext": {}}
+        return {}
+
+    store.get(ws, SID)  # registered
+    held, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def other_process():
+        with safety.write_lock(store._state(ws)):
+            held.set()
+            release.wait(10)
+
+    t = threading.Thread(target=other_process)
+    t.start()
+    assert held.wait(5)
+    linker = threading.Thread(target=lambda: (store.link_ticket(ws, SID, "DM1-14", call=fake), done.set()))
+    linker.start()
+    try:
+        assert not done.wait(0.6), "link_ticket wrote while another process held the sheets lock"
+    finally:
+        release.set()
+        t.join(10)
+    linker.join(10)
+    assert done.is_set() and store.get(ws, SID)["ticket_key"] == "DM1-14"
+
+
+@pytest.mark.parametrize("broken", [b"{not json", b"[1, 2]", b"{}" + b" " * (4 * 1024 * 1024)])
+def test_a_broken_sheet_list_is_refused_not_written_over(ws, broken):
+    """ORCH-3854: a broken or too large sheets.json was read as empty, and the next write kept only its own sheet
+    (a shared sheet then took local writes). Writes are refused now; reading still lists the files."""
+    f = store._state(ws) / "sheets.json"
+    f.write_bytes(broken)
+    with pytest.raises(store.Unreadable, match="nothing was changed"):
+        store.set_cell(ws, SID, 0, "E3", "1", by="human:t")
+    with pytest.raises(store.Unreadable):
+        store.new_sheet(ws, title="Another")
+    assert f.read_bytes() == broken
+    assert [s["id"] for s in store.list_sheets(ws)] == [SID]
+
+
+def test_a_missing_sheet_list_is_still_fine(ws):
+    assert not (ws / store.STATE / "sheets.json").exists()
+    store.set_cell(ws, SID, 0, "E3", "1", by="human:t")
+    assert store.get(ws, SID)["rev"] >= 1
+
+
+def test_link_ticket_with_a_broken_list_changes_no_ticket(ws):
+    calls = []
+    (store._state(ws) / "sheets.json").write_bytes(b"{broken")
+    with pytest.raises(store.Unreadable):
+        store.link_ticket(ws, SID, "DM1-14", call=lambda root, *a, by=None: calls.append(a) or {})
+    assert calls == []

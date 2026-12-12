@@ -58,8 +58,10 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
 
 
 def find_sheet(root: Path, sid: str) -> tuple[Path, dict]:
-    """The sheet's .xlsx and its store entry (id, title, rev, ticket). Refused in plain words when unknown."""
-    meta = store.get(root, sid)
+    """The sheet's .xlsx and its store entry (id, title, rev, ticket). A name is found the way the other sheet
+    commands find it (its id, or the id of a title: 'Travel Budget' -> travel-budget). Refused in plain words when
+    unknown."""
+    meta = store.get(root, sid if store.ID_RE.match(sid or "") else store.slug(sid or ""))
     path = store._inside(root, meta["path"]) if meta else None
     if meta is None or path is None:
         known = ", ".join(s["id"] for s in store.list_sheets(root)) or "none yet"
@@ -154,6 +156,13 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
     """Returns (exit code, answer). Raises c.ChartError for a refusal (exit 2, plain words)."""
     name = args.sheet
     path, meta = find_sheet(root, name)
+    if args.by:  # stored on the chart and in the change list: the same check as every other sheet command
+        from . import commands
+
+        try:
+            args.by = commands._actor(args.by)
+        except commands.Refused as e:
+            raise c.ChartError(str(e)) from None
 
     if args.remove:
         if not args.chart:

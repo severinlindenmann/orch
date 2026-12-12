@@ -251,11 +251,20 @@ def _sites(root: Path, tid: str | None, rest: list[str], as_json: bool) -> tuple
         more = f" (and {len(read['refused']) - 1} more)" if len(read["refused"]) > 1 else ""
         return 2, f"Not {'added' if action == 'add' else 'removed'}: {bad['why']}{more}."
     names = read["sites"]
-    new = sorted(set(current) | set(names)) if action == "add" else [s for s in current if s not in names]
     try:
-        paths.save_sites(root, tid, new) if tid else paths.save_workspace_sites(root, new)
-    except ValueError as e:
-        return 2, f"Not added: {e}."
+        with paths.sites_lock(root):  # read again under the lock: a change on the dashboard meanwhile stays
+            try:
+                current = load()
+            except ValueError:
+                current = []  # a damaged list is replaced by this change, as before
+            new = (
+                sorted(set(current) | set(names))
+                if action == "add"
+                else [s for s in current if s not in names]
+            )
+            paths.save_sites(root, tid, new) if tid else paths.save_workspace_sites(root, new)
+    except (ValueError, TimeoutError) as e:
+        return 2, f"Not {'added' if action == 'add' else 'removed'}: {e}."
     verb = "Added" if action == "add" else "Removed"
     shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
     scope = "" if tid else " for every ticket"
