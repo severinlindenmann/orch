@@ -27,6 +27,7 @@ import sys
 import time
 from pathlib import Path
 
+from orch import procs
 from orch.errors import Refused
 
 CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
@@ -66,26 +67,12 @@ def _ids_file(root: Path, tid: str) -> Path:
 
 @contextlib.contextmanager
 def _lock(root: Path, tid: str):
-    p = _dir(root) / f"{tid}.continue.lock"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    end = time.monotonic() + LOCK_WAIT
-    while True:
-        with contextlib.suppress(OSError):
-            if time.time() - p.stat().st_mtime > 300:  # left by a crash
-                p.unlink()
-        try:
-            fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            break
-        except FileExistsError:
-            if time.monotonic() > end:
-                raise Refused("Already continuing this helper. Wait a moment.") from None
-            time.sleep(0.1)
-    os.close(fd)
-    try:
+    """One Continue at a time per ticket. An OS file lock (procs.file_lock): it ends with its process, so a
+    Continue that was cut off never refuses the next one for 5 minutes (ORCH-3725)."""
+    with procs.file_lock(_dir(root) / f"{tid}.continue.lock", wait=LOCK_WAIT) as got:
+        if not got:
+            raise Refused("Already continuing this helper. Wait a moment.")
         yield
-    finally:
-        with contextlib.suppress(OSError):
-            p.unlink()
 
 
 def _seen(root: Path, tid: str) -> dict:

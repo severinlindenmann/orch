@@ -168,3 +168,150 @@ def test_refuses_a_linked_state_folder(ws, tmp_path):
     with pytest.raises(RuntimeError):
         store.record(ws, {"sheet": SID, "what": "cell"})
     assert not any(elsewhere.iterdir())
+
+
+def test_names_with_umlauts_or_other_letters_each_keep_their_own_sheet(ws):
+    """ORCH-3847: 'Müller' and 'Mäller', 'Бюджет' and '预算' each have an id; no file vanishes from the list."""
+    folder = ws / store.FOLDER
+    folder.mkdir(exist_ok=True)
+    names = ["Müller", "Mäller", "Bюджет", "Бюджет", "预算", "Straße", "Muller"]
+    for name in names:
+        book.write_bytes(bytes(book.create().to_xlsx()), folder / f"{name}.xlsx")
+    paths = {f"{store.FOLDER}/{n}.xlsx" for n in names}
+    sheets = [s for s in store.list_sheets(ws) if s["path"] in paths]
+    ids = [s["id"] for s in sheets]
+    assert len(ids) == len(set(ids)) == len(names)
+    assert all(store.ID_RE.match(i) for i in ids)
+    assert store.slug("Müller") == "muller" and store.slug("Straße") == "strasse"
+    assert store.slug("Бюджет") != store.slug("预算") and store.slug("Бюджет").startswith("sheet-")
+    for s in sheets:
+        assert store.get(ws, s["id"])["path"] == s["path"]  # each one can be read
+    assert store.new_sheet(ws, title="预算 2027")["id"] not in ids  # another non-Latin title is no clash
+
+
+def test_link_ticket_waits_for_a_write_of_another_process(ws):
+    """ORCH-3854: link_ticket took only this process's lock; a page save in the server process at the same time
+    lost its revision and fingerprint. Now it waits for the lock across processes."""
+    import threading
+
+    from orch_sheets import safety
+
+    def fake(root, *args, by="agent:sheets"):
+        if args[:2] == ("ticket", "show"):
+            return {"id": "t_abc123", "key": "DM1-14", "title": "Plan", "ext": {}}
+        return {}
+
+    store.get(ws, SID)  # registered
+    held, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def other_process():
+        with safety.write_lock(store._state(ws)):
+            held.set()
+            release.wait(10)
+
+    t = threading.Thread(target=other_process)
+    t.start()
+    assert held.wait(5)
+    linker = threading.Thread(target=lambda: (store.link_ticket(ws, SID, "DM1-14", call=fake), done.set()))
+    linker.start()
+    try:
+        assert not done.wait(0.6), "link_ticket wrote while another process held the sheets lock"
+    finally:
+        release.set()
+        t.join(10)
+    linker.join(10)
+    assert done.is_set() and store.get(ws, SID)["ticket_key"] == "DM1-14"
+
+
+@pytest.mark.parametrize("broken", [b"{not json", b"[1, 2]", b"{}" + b" " * (4 * 1024 * 1024)])
+def test_a_broken_sheet_list_is_refused_not_written_over(ws, broken):
+    """ORCH-3854: a broken or too large sheets.json was read as empty, and the next write kept only its own sheet
+    (a shared sheet then took local writes). Writes are refused now; reading still lists the files."""
+    f = store._state(ws) / "sheets.json"
+    f.write_bytes(broken)
+    with pytest.raises(store.Unreadable, match="nothing was changed"):
+        store.set_cell(ws, SID, 0, "E3", "1", by="human:t")
+    with pytest.raises(store.Unreadable):
+        store.new_sheet(ws, title="Another")
+    assert f.read_bytes() == broken
+    assert [s["id"] for s in store.list_sheets(ws)] == [SID]
+
+
+def test_a_missing_sheet_list_is_still_fine(ws):
+    assert not (ws / store.STATE / "sheets.json").exists()
+    store.set_cell(ws, SID, 0, "E3", "1", by="human:t")
+    assert store.get(ws, SID)["rev"] >= 1
+
+
+def test_link_ticket_with_a_broken_list_changes_no_ticket(ws):
+    calls = []
+    (store._state(ws) / "sheets.json").write_bytes(b"{broken")
+    with pytest.raises(store.Unreadable):
+        store.link_ticket(ws, SID, "DM1-14", call=lambda root, *a, by=None: calls.append(a) or {})
+    assert calls == []
+
+
+def test_a_big_write_is_one_log_line_in_one_write(ws, monkeypatch):
+    """ORCH-3849: a set of many cells logged one line (and one open) per cell held the write lock for long."""
+    opened = []
+    real = store.runfiles.open_append
+    monkeypatch.setattr(store.runfiles, "open_append", lambda p: opened.append(p) or real(p))
+    cells = {f"{book.col_name(c)}{r}": str(r * c) for r in range(20, 40) for c in range(1, 11)}
+    out = store.set_cells(ws, SID, 0, cells, by="agent:claude")
+    assert len(out["changed"]) == 200 and len(opened) == 1
+    [c] = store.changes(ws, SID)
+    assert (c["what"], c["ref"], c["count"], c["rev"]) == ("cells", "A20:J39", 200, 1)
+    assert c["text"] == "changed 200 cells in A20:J39" and c["who"]["kind"] == "helper"
+    # a few cells still get a line each, from one write
+    opened.clear()
+    store.set_cells(ws, SID, 0, {"A20": "x", "B20": "y"}, by="agent:claude")
+    assert len(opened) == 1
+    assert [(c["what"], c["ref"]) for c in store.changes(ws, SID)][:2] == [("cell", "B20"), ("cell", "A20")]
+
+
+def test_the_log_is_read_from_its_end_and_kept_small(ws, monkeypatch):
+    """ORCH-3849: every poll read the whole log and the log never shrank."""
+    state = ws / store.STATE
+    state.mkdir(parents=True)
+    log = state / "changes.jsonl"
+    line = json.dumps({"at": 1, "sheet": SID, "by": "agent:claude", "what": "cell", "ref": "A1", "new": "x"})
+    log.write_text((line + "\n") * 100_000, encoding="utf-8")  # an old, very long log
+    read = []
+    real = store._tail
+    monkeypatch.setattr(store, "_tail", lambda p, limit: read.append(limit) or real(p, limit))
+    store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "newest"})
+    assert len(store._all_changes(ws)) == store.KEEP_CHANGES
+    assert store.overview(ws)["recent"][0]["text"] == "newest"
+    assert read and max(read) <= store.LOG_BYTES // 2 + store.TAIL_BYTES
+    # past LOG_BYTES the next write cuts the log back to its newest lines
+    monkeypatch.setattr(store, "LOG_BYTES", 200_000)
+    store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "no lock, no cut"})
+    assert log.stat().st_size > 200_000  # a writer without the lock never cuts (it could lose another's line)
+    with store.writing(ws):
+        store.record(ws, {"sheet": SID, "by": "agent:claude", "what": "new", "text": "after the cut"})
+    assert log.stat().st_size <= 100_000
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[-1])["text"] == "after the cut" and json.loads(lines[-3])["text"] == "newest"
+    assert all(json.loads(x) for x in lines)  # no half line at the start
+    assert not [p for p in state.iterdir() if p.name.startswith(".tmp-")]
+
+
+def test_a_long_typed_text_is_kept_short_in_the_log(ws):
+    store.set_cell(ws, SID, 0, "A20", "x" * 5000, by="agent:claude")
+    [c] = store.changes(ws, SID)
+    assert c["new"] == "x" * store.LOG_TEXT + "…"
+    assert store.read_sheet(ws, SID)["rows"][19][0]["v"] == "x" * 5000
+
+
+def test_a_line_break_inside_a_typed_text_keeps_its_entry(ws):
+    store.set_cell(ws, SID, 0, "A20", "one\u2028two\u0085three", by="agent:claude")
+    [c] = store.changes(ws, SID)
+    assert c["new"] == "one\u2028two\u0085three"
+
+
+def test_the_tail_keeps_a_line_that_starts_right_at_the_cut(tmp_path):
+    log = tmp_path / "changes.jsonl"
+    log.write_bytes(b"aaaa\nbbbb\ncccc\n")
+    assert store._tail(log, 10) == ["bbbb", "cccc"]  # bbbb starts exactly 10 bytes from the end
+    assert store._tail(log, 9) == ["cccc"]  # a cut line is dropped
+    assert store._tail(log, 100) == ["aaaa", "bbbb", "cccc"]

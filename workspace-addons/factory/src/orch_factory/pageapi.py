@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import ask, authority, autopilot, flow, handover, measure, orchcli, render, service, watch
 from .render import clean
-from .store import Refused, Store, clock, no_links
+from .store import Refused, Store, clock, factory_ext, no_links
 
 MAX_DRAFT = 256 * 1024
 MAX_IMAGE = 10 * 1024 * 1024
@@ -51,7 +51,7 @@ def _text(value, cap=120):
 
 
 def _order_tickets(tickets):
-    return [t for t in tickets if t.get("ext", {}).get("factory", {}).get("role") == "order"]
+    return [t for t in tickets if factory_ext(t).get("role") == "order"]
 
 
 def _lead(d):
@@ -946,8 +946,8 @@ def result_file(root, order_id, ticket_id, name):
             for t in tickets
             if t.get("id") == ticket_id
             and t.get("parent") == order_id
-            and (t.get("ext") or {}).get("factory", {}).get("role") == "crew"
-            and (t.get("ext") or {}).get("factory", {}).get("order") == order_id
+            and factory_ext(t).get("role") == "crew"
+            and factory_ext(t).get("order") == order_id
         ),
         None,
     )

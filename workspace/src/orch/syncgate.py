@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 
 from orch import procs
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 
 WAIT_SECONDS = 30.0  # a writer waits this long, then says "busy" (it never breaks a live gate)
 POLL_SECONDS = 0.02
@@ -195,7 +195,7 @@ def wait_clear(root: Path, what: str = "this", *, wait: float | None = None) -> 
 
 
 def busy(what: str) -> Refused:
-    return Refused(f"orch is syncing, so {what} is busy. Try again in a moment.")
+    return LockBusy(f"orch is syncing, so {what} is busy. Try again in a moment.")
 
 
 def _write_whole(p: Path, text: str) -> None:

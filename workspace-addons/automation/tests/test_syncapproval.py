@@ -206,3 +206,27 @@ def test_the_refusal_names_the_command_and_a_person_allows_it_here(root, monkeyp
     block["script"] = "other"  # a later change asks again, with a new key
     assert not syncapproval.allowed(root, ticket)
     assert syncapproval.allow_key(ticket) != key
+
+
+def test_writers_in_parallel_lose_no_allowed_block(root):
+    """ORCH-3796: the loop and the dashboard both write local-blocks.json; a lost entry turned an allowed repeat
+    back to 'not allowed on this computer'."""
+    import threading
+
+    def writer(n):
+        for i in range(40):
+            syncapproval._write_blocks(root, f"t_par{n:03d}{i:03d}", {"cron": "0 7 * * *"})
+
+    threads = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    record = json.loads((root / ".orch/addons/automation/local-blocks.json").read_text())
+    assert len(record["tickets"]) == 160
+
+
+def test_a_time_that_is_not_text_is_no_time():
+    from orch_automation.cron import parse
+
+    assert parse(1234) is None and parse(["2026"]) is None  # ORCH-3796: TypeError ended the pass

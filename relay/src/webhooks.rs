@@ -245,6 +245,16 @@ fn deliver(
         wh_body["integration"] = kind.into();
         mark = Some(m);
     }
+    // ORCH-3731: a `once` webhook already used answers 410 before it is counted (a retry loop sees "used", never
+    // the rate limit, and a used one eats no budget).
+    if mode != "permanent" {
+        let used: bool = c.query_row("SELECT used=1 FROM webhooks WHERE id=?1", [&id], |r| {
+            r.get(0)
+        })?;
+        if used {
+            return Err(gone("This webhook was already used."));
+        }
+    }
     // Counted only after the token check and before anything is stored or a `once` webhook is used up.
     if let Err(limit) = app.webhook_admit(&id, body.len() as u64, now()) {
         return Ok(Err(limit));
