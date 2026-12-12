@@ -499,8 +499,7 @@ def test_a_signed_message_whose_save_failed_is_saved_on_the_next_pull(ws, run, r
         return real(path, data, *a, **k)
 
     monkeypatch.setattr(net, "write_json", fail_inbox)
-    with pytest.raises(OSError):
-        run("relay", "inbox", "--json")
+    run("relay", "inbox", "--json")  # ORCH-3981: the pull goes on; only this message waits
     assert m["id"] not in handled_ids(ws) and m["id"] not in rel.acked  # left on the relay
     monkeypatch.setattr(net, "write_json", real)
     items = inbox(run)
@@ -513,8 +512,8 @@ def test_a_signed_message_whose_save_failed_is_saved_on_the_next_pull(ws, run, r
 def test_a_message_saved_before_a_later_save_failed_still_reaches_the_arrival_journal(
     ws, run, rel, person, monkeypatch
 ):
-    """R3.1: A is saved, B's save fails, the pull stops before its journal. On the next pull A is a duplicate
-    already on disk: it is not saved twice, but it still gets its arrival entry (watchers wait on it)."""
+    """R3.1: A is saved, B's save fails: B alone stays on the relay (not acked, ORCH-3981), A is journaled.
+    On the next pull B is saved and journaled once, and A is never journaled twice."""
     from orch import relay
 
     accept(ws, PEER)
@@ -528,14 +527,13 @@ def test_a_message_saved_before_a_later_save_failed_still_reaches_the_arrival_jo
         return real(path, data, *args, **k)
 
     monkeypatch.setattr(net, "write_json", fail_b)
-    with pytest.raises(OSError):
-        run("relay", "inbox", "--json")
-    assert a["id"] not in {e["id"] for e in relay._read_arrivals(ws)}
+    run("relay", "inbox", "--json")
+    assert b["id"] not in rel.acked and b["id"] not in {e["id"] for e in relay._read_arrivals(ws)}
     monkeypatch.setattr(net, "write_json", real)
     items = inbox(run)
     journal = [e["id"] for e in relay._read_arrivals(ws)]
     assert journal.count(a["id"]) == 1 and journal.count(b["id"]) == 1
-    assert sorted(i["id"] for i in items if i["id"] in (a["id"], b["id"])) == sorted([a["id"], b["id"]])
+    assert [i["id"] for i in items if i["id"] in (a["id"], b["id"])] == [b["id"]]  # A came first
 
 
 def test_replay_list_lives_in_the_guarded_home(ws, run, rel, person, homes):
