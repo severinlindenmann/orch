@@ -77,6 +77,7 @@ class Sample:
     swap_used_gb: float | None
     disks: list[Disk]
     procs: list[Proc]
+    procs_ok: bool = True  # False: the program list could not be read (ps failed or took too long), not "none run"
 
     @property
     def memory_pct(self) -> float | None:
@@ -498,11 +499,17 @@ def processes_windows(now: float | None = None) -> list[Proc]:
 
 
 def processes() -> list[Proc]:
+    return read_processes() or []
+
+
+def read_processes() -> list[Proc] | None:
+    """The program list, or None when it could not be read. A real list is never empty (it holds this program
+    itself), so an empty one means the tool failed or took too long: unknown, not "nothing runs"."""
     if WINDOWS:
-        return processes_windows()
+        return processes_windows() or None
     # -ww: Linux ps cuts args at 80 columns when piped, so a pattern late in a long line was never seen
     exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
-    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
+    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15)) or None
 
 
 # ---------------------------------------------------------------- one sample
@@ -514,7 +521,7 @@ def cores() -> int:
 
 def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
     meter = meter or CpuMeter()
-    procs = processes() if with_procs else []
+    procs = read_processes() if with_procs else []
     n = cores()
     total, avail, level, swap = memory()
     return Sample(
@@ -527,5 +534,6 @@ def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
         pressure_level=level,
         swap_used_gb=swap,
         disks=disks(),
-        procs=procs,
+        procs=procs or [],
+        procs_ok=procs is not None,
     )
