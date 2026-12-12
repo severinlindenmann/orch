@@ -28,6 +28,14 @@ const LIVEBAR_NEW = [
   {kind:'terminal', title:'Plain terminal', say:'Open a terminal', what:'An empty terminal in this workspace'},
   {kind:'manager', title:'Manager', say:'Start the manager', what:'Looks after all helpers'},
 ];
+// ORCH-3738 (UX audit 10 Dec, finding 7): a start is one menu, never four equal buttons, and each row says what it
+// costs. The plain terminal is a shell on this computer: it is offered only where the owner let people type into it
+// (Settings > People, "Let me type into the plain terminal"); without that it could only be watched.
+const LIVEBAR_PAID = 'uses paid helper time';
+function liveBarNewKinds(settings) {
+  return LIVEBAR_NEW.filter(n => n.kind !== 'terminal' || settings?.terminal_typing_on === true);
+}
+const liveBarNewCost = kind => kind === 'terminal' ? 'no helper time' : LIVEBAR_PAID;
 
 // Runs on (draft D features 4 and 12; ORCH-710, ORCH-1660, ORCH-1617): one row in the New menu and on the wall, the tool
 // and the model a new helper without a ticket starts on, the usual ones preselected so it stays one click, like the Start
@@ -137,10 +145,10 @@ function liveBarHelpersName(need) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {liveBarNeedCount, liveBarGroup, liveBarGroups, liveBarHelpersName, liveBarMenuAt, liveBarRunsOn, liveBarNewArgs, LIVEBAR_MODELS, LIVEBAR_EMPTY_MODEL, liveBarModel, liveFocusVerb, liveBarNewOpen, liveBarNewMade, LIVEBAR_GROUPS, LIVEBAR_NEW, liveBarNewEnded};
+  module.exports = {liveBarNewKinds, liveBarNewCost, LIVEBAR_PAID, liveBarNeedCount, liveBarGroup, liveBarGroups, liveBarHelpersName, liveBarMenuAt, liveBarRunsOn, liveBarNewArgs, LIVEBAR_MODELS, LIVEBAR_EMPTY_MODEL, liveBarModel, liveFocusVerb, liveBarNewOpen, liveBarNewMade, LIVEBAR_GROUPS, LIVEBAR_NEW, liveBarNewEnded};
 } else {
   (() => {
-    const bar = {el:null, host:null, docked:false, end:null, panes:[], shown:null, list:'', q:'', sig:'', fold:0, menu:false, pick:{tool:'', model:''}, busy:'', perm:'', fail:null};  // fail: {kind, text, again} a start that did not work, shown under its row (W-047)
+    const bar = {el:null, host:null, docked:false, end:null, panes:[], shown:null, list:'', q:'', sig:'', fold:0, menu:false, at:'bar', pick:{tool:'', model:''}, busy:'', perm:'', fail:null};  // fail: {kind, text, again} a start that did not work, shown under its row (W-047)
     // ORCH-818: the Permissions row of the New menu (pages/live-perm.js): the tool's modes for the next start
     const permRow = kind => typeof livePermRow === 'function' ? livePermRow(state?.session_modes, kind, bar.perm) : null;
     const liveAddon = () => array(state?.addons).find(a => a.page?.live_session === true) || null;
@@ -224,13 +232,13 @@ if (typeof module === 'object' && module.exports) {
       r.choices.some(c => !c.allowed) ? h('p', {className:'meta', 'data-key':'lbar-perm-off'}, r.choices.filter(c => !c.allowed).map(c => c.label).join(', ') + ': ' + LIVE_PERM_OFF.charAt(0).toLowerCase() + LIVE_PERM_OFF.slice(1)) : null,
       r.warn ? h('p', {className:'meta', 'data-key':'lbar-perm-warn'}, r.warn) : null];
     }
-    // Runs on (ORCH-1660): the tool and the model of the next helper started here, the usual ones preselected; the same
-    // row on the wall (window.LiveNew.runsOn). A tool picker only when there are two or more tools (kit .start-run).
+    // Runs on (ORCH-1660): the tool and the model of the next helper started here, the usual ones preselected; the wall's
+    // Start menu is this menu (ORCH-3738). A tool picker only when there are two or more tools (kit .start-run).
     const runsOnNow = () => liveBarRunsOn(state.sessions, state?.settings?.agents, bar.pick);
-    function runsOn(where) {
+    function runsOn() {
       const r = runsOnNow();
       if (!r) return null;
-      const k = where === 'wall' ? 'wall-runs' : 'lbar-runs';
+      const k = 'lbar-runs';
       const opt = (v, word, on, usual) => h('option', {value:v, selected:on ? '' : null}, word + (usual ? ' (usual)' : ''));
       const tool = r.tools.length > 1
         ? h('label', {className:'start-pick'}, h('span', {className:'meta'}, 'Tool'), h('select', {'aria-label':'Tool', 'data-lnew-pick':'tool', 'data-key':k + '-tool', disabled:!!bar.busy},
@@ -240,7 +248,7 @@ if (typeof module === 'object' && module.exports) {
         ? h('label', {className:'start-pick'}, h('span', {className:'meta'}, 'Model'), h('select', {'aria-label':'Model', 'data-lnew-pick':'model', 'data-key':k + '-model', disabled:!!bar.busy},
           LIVEBAR_MODELS.map(([v, word]) => opt(v, word, v === r.model, v === r.usualModel))))
         : h('span', {className:'meta', 'data-key':k + '-model'}, 'This tool uses its own model.');
-      return h('div', {className:where === 'wall' ? 'live-prow wall-runs' : 'live-prow', role:'group', 'aria-label':'Runs on', 'data-key':k},
+      return h('div', {className:'live-prow', role:'group', 'aria-label':'Runs on', 'data-key':k},
         h('span', {className:'meta'}, 'Runs on'), h('span', {className:'start-run'}, tool, model));
     }
     // The helpers working (of how many may), under the choices (draft D): a new helper takes one, or waits in line when all are taken.
@@ -249,18 +257,19 @@ if (typeof module === 'object' && module.exports) {
       if (!p || typeof liveWallPlaces !== 'function') return null;
       return h('p', {className:'meta', 'data-key':'lbar-new-places'}, liveWallPlaces(p));
     }
-    function newMenu() {
-      return h('div', {className:'live-pop', role:'group', 'aria-label':'New session without a ticket', 'data-key':'lbar-new-menu'},
+    // where: 'bar' (the bar's New) or 'wall' (the Live page's one Start menu, ORCH-3738): the same rows in both
+    function newMenu(where) {
+      return h('div', {className:'live-pop', role:'group', 'aria-label':'New session without a ticket', 'data-key':where === 'wall' ? 'wall-start-menu' : 'lbar-new-menu'},
         h('p', {className:'live-pop-h'}, 'New session without a ticket'),
-        runsOn('bar'),
+        runsOn(),
         permSegs(),
-        LIVEBAR_NEW.map(n => {
+        liveBarNewKinds(state?.settings).map(n => {
           const open = liveBarNewOpen(state.sessions, n.kind), r = permRow(n.kind), ended = open ? null : liveBarNewEnded(state.sessions, n.kind);
           const moved = open && r && bar.perm && r.running && r.cur !== r.running;  // goes on in the picked mode
           // W-047: the row says "Starting…" while orch starts it (every row is off meanwhile, so a second click starts
           // nothing); a start that did not work stays under its row with "Try again" until the next try or the menu closes
           const starting = bar.busy === n.kind, failed = !bar.busy && bar.fail?.kind === n.kind ? bar.fail : null;
-          const what = starting ? 'Starting…' : moved ? 'Open: goes on in ' + r.label : open ? 'Already open: go to it' : ended ? 'Ended: start it again' : n.what + (r ? ' · ' + r.label : '');
+          const what = starting ? 'Starting…' : moved ? 'Open: goes on in ' + r.label : open ? 'Already open: go to it' : ended ? 'Ended: start it again' : n.what + (r ? ' · ' + r.label : '') + ' · ' + liveBarNewCost(n.kind);
           const start = h('button', {type:'button', className:'live-opt', 'data-lbar-kind':n.kind, 'data-key':'lbar-new-' + n.kind,
             'aria-busy':starting ? 'true' : null, disabled:!!bar.busy},
           h('span', {className:'live-opt-t'}, h('strong', {}, n.title), h('span', {className:'meta', role:starting ? 'status' : null, 'data-key':starting ? 'lbar-new-starting' : null}, what)),
@@ -277,12 +286,24 @@ if (typeof module === 'object' && module.exports) {
       const tiny = fold >= 3;
       // W-047: while a start runs New shows the spinner in place of its plus (same width, no jump) and says so
       return h('span', {className:'live-end', 'data-key':'lbar-new-wrap'},
-        h('button', {type:'button', className:'btn sm ghost', 'data-lbar-new':'1', 'data-key':'lbar-new', 'aria-expanded':String(bar.menu),
+        h('button', {type:'button', className:'btn sm ghost', 'data-lbar-new':'1', 'data-key':'lbar-new', 'aria-expanded':String(bar.menu && bar.at === 'bar'),
           'aria-haspopup':'true', 'aria-busy':bar.busy ? 'true' : null, 'aria-label':bar.busy ? (tiny ? 'Starting a session' : 'New: starting a session') : tiny ? 'New session without a ticket' : null,
           title:bar.busy ? 'Starting…' : 'New session without a ticket'},
         bar.busy ? h('span', {className:'spinner', 'aria-hidden':'true', 'data-key':'lbar-new-spinner'}) : iconEl('plus'), tiny ? null : h('span', {className:'live-word'}, 'New')),
-        bar.menu ? newMenu() : null);
+        bar.menu && bar.at === 'bar' ? newMenu('bar') : null);
     }
+    // The Live page's one Start menu (ORCH-3738): a secondary button under what needs the person; its menu opens under it.
+    function wallStart() {
+      const busy = !!bar.busy, open = bar.menu && bar.at === 'wall';
+      return h('div', {className:'actions live-end', 'data-key':'wall-start'},
+        h('button', {type:'button', className:'btn outline sm', 'data-lbar-new':'wall', 'data-key':'wall-start-btn', 'aria-expanded':String(open),
+          'aria-haspopup':'true', 'aria-busy':busy ? 'true' : null, title:'Start a helper or a chat without a ticket; a helper ' + LIVEBAR_PAID},
+        busy ? h('span', {className:'spinner', 'aria-hidden':'true'}) : iconEl('plus'), h('span', {}, 'Start…'), iconEl('chevron-down')),
+        open ? newMenu('wall') : null);
+    }
+    // The open New menu's place: the bar's New, or the wall's Start (one menu at a time).
+    const menuWrap = () => bar.at === 'wall' ? document.querySelector('main [data-key="wall-start"]') : bar.el?.querySelector('[data-key="lbar-new-wrap"]');
+    const mine = el => !!el && (!!bar.el?.contains(el) || !!el.closest?.('main [data-key="wall-start"]'));
     function build(a, all, fold) {
       return h('div', {id:'live-bar', className:bar.docked ? 'lbar lbar-docked' : 'lbar', role:'group', 'aria-label':addonLabel(a) + ' bar', 'data-fold':String(fold), 'data-toast-clear':''},
         h('a', {className:'lbar-home', href:'#addon/' + encodeURIComponent(a.name), 'data-key':'lbar-home', title:addonLabel(a) + ' start page'}, addonLabel(a)),
@@ -346,11 +367,11 @@ if (typeof module === 'object' && module.exports) {
       paint(true);
       if (layer) { if (made) layer.started(kind, made.id); else layer.failed(kind, title, fail.text, fail.again ? again : null); }
       else if (made) openSession(a, made.id);
-      else bar.el?.querySelector('[data-key="lbar-new-again-' + kind + '"]')?.focus();
+      else menuWrap()?.querySelector('[data-key="lbar-new-again-' + kind + '"]')?.focus();
     }
-    // the wall shows the same Runs on row (pages/livewall.js): it is drawn again when the pick changes
+    // the wall's Start menu (pages/livewall.js) is drawn again when the pick changes
     const wallPaint = () => { if (typeof liveWallRepaint === 'function') liveWallRepaint(); };
-    window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, runsOn: () => runsOn('wall')};
+    window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, startMenu: wallStart};
     function place() {
       const el = bar.el; if (!el) return;
       const tab = document.getElementById('tabbar');
@@ -368,7 +389,13 @@ if (typeof module === 'object' && module.exports) {
         if (m.classList.contains('lbar-pop')) m.style.maxHeight = at.max + 'px';
       }
     }
+    let wallSig = '';
     function paint(force) {
+      // the wall's Start menu is drawn by the wall (pages/livewall.js): draw its head again when the menu changed
+      // (its button spins for a start made from the bar too; the open menu follows what it shows)
+      const ws = JSON.stringify([bar.busy, bar.menu && bar.at === 'wall' ? [bar.fail, bar.pick, bar.perm, state?.sessions, state?.session_modes, state?.settings?.agents,
+        state?.settings?.terminal_typing_on, state?.runs, state?.settings?.live_max, state?.start_line] : 0]);
+      if (ws !== wallSig) { wallSig = ws; if (typeof liveWallRepaintHead === 'function') liveWallRepaintHead(); }
       const a = liveAddon(), on = typeof liveFocusOn === 'function' && liveFocusOn() && !!a;
       // the place that outlives a page change when the dashboard has one ([data-keep]), else the end of .shell-body
       const host = bar.host?.isConnected ? bar.host : document.querySelector('.shell-body [data-keep]') || document.querySelector('.shell-body');
@@ -417,39 +444,40 @@ if (typeof module === 'object' && module.exports) {
       const sel = e.target.closest?.('[data-lnew-pick]');
       if (!sel) return;
       bar.pick = {...bar.pick, [sel.dataset.lnewPick]:sel.value};
-      const key = sel.dataset.key, inBar = !!bar.el?.contains(sel);
+      const key = sel.dataset.key, inBar = mine(sel);
       // after the kit's picker closed: the bar is drawn new, so the keyboard goes back to the same picker
       setTimeout(() => {
-        paint(true); wallPaint();
+        paint(true);  // draws the wall's Start menu again too
         if (inBar) requestAnimationFrame(() => {
-          const n = bar.el?.querySelector('[data-key="' + key + '"]');
+          const n = menuWrap()?.querySelector('[data-key="' + key + '"]');
           (n?.closest('.ui-select')?.querySelector('.ui-select-trigger') || n)?.focus();
         });
       });
     });
     document.addEventListener('click', e => {
       const nb = e.target.closest?.('[data-lbar-new]');
-      if (nb && bar.el?.contains(nb)) {
+      if (nb && mine(nb)) {
         if (bar.busy) return;  // a start is running: the menu stays open and says "Starting…" (W-047)
-        bar.menu = !bar.menu; bar.list = ''; bar.q = ''; bar.fail = null; paint(true);
-        if (bar.menu) bar.el?.querySelector('[data-lbar-kind]')?.focus();
+        const at = nb.dataset.lbarNew === 'wall' ? 'wall' : 'bar';
+        bar.menu = !(bar.menu && bar.at === at); bar.at = at; bar.list = ''; bar.q = ''; bar.fail = null; paint(true);
+        if (bar.menu) menuWrap()?.querySelector('[data-lbar-kind]')?.focus();
         return;
       }
       const hb = e.target.closest?.('[data-lbar-hist]');
-      if (hb && bar.el?.contains(hb)) {
+      if (hb && mine(hb)) {
         bar.menu = false; paint(true);
         window.LiveLayer?.open?.(hb.dataset.lbarHist);  // its pane: Start again and the earlier conversations
         return;
       }
       const k = e.target.closest?.('[data-lbar-kind]');
-      if (k && bar.el?.contains(k)) { startNew(k.dataset.lbarKind); return; }
+      if (k && mine(k)) { startNew(k.dataset.lbarKind); return; }
       const pm = e.target.closest?.('[data-lbar-perm]');
-      if (pm && bar.el?.contains(pm)) {  // pick (or unpick) the mode of the next start; nothing starts yet
+      if (pm && mine(pm)) {  // pick (or unpick) the mode of the next start; nothing starts yet
         bar.perm = bar.perm === pm.dataset.lbarPerm ? '' : pm.dataset.lbarPerm;
-        paint(true); bar.el?.querySelector('[data-lbar-perm="' + pm.dataset.lbarPerm + '"]')?.focus();
+        paint(true); menuWrap()?.querySelector('[data-lbar-perm="' + pm.dataset.lbarPerm + '"]')?.focus();
         return;
       }
-      if (bar.menu && !bar.busy && !bar.el?.querySelector('[data-key="lbar-new-wrap"]')?.contains(e.target)) { bar.menu = false; bar.fail = null; paint(true); }
+      if (bar.menu && !bar.busy && !menuWrap()?.contains(e.target)) { bar.menu = false; bar.fail = null; paint(true); }
       const b = e.target.closest?.('[data-lbar-list]');
       if (b && bar.el?.contains(b)) { toggle(b.dataset.lbarList); return; }
       // with the layer there, a chip or row opens its session in the layer instead of changing page
@@ -466,10 +494,12 @@ if (typeof module === 'object' && module.exports) {
       if (a && box) box.replaceChildren(...rows(a, liveBarModel(sessions(), pins(), groups())));
     });
     document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape' || !bar.el?.contains(document.activeElement)) return;
-      if (bar.menu) { e.stopPropagation(); if (bar.busy) return; bar.menu = false; bar.fail = null; paint(true); bar.el?.querySelector('[data-lbar-new]')?.focus(); }
+      if (e.key !== 'Escape' || !mine(document.activeElement)) return;
+      if (bar.menu) { e.stopPropagation(); if (bar.busy) return; bar.menu = false; bar.fail = null; paint(true); menuWrap()?.querySelector('[data-lbar-new]')?.focus(); }
       else if (bar.list) { e.stopPropagation(); close(true); }
     }, true);
+    // a page change (also Back) closes the Start menu, so it never reopens by itself on the way back to Live
+    window.addEventListener('hashchange', () => { if (bar.menu && !bar.busy) { bar.menu = false; bar.fail = null; paint(true); } });
     // the layer says which sessions are open ({mode, panes, shown: ticket ids}); the ones in sight are marked current
     window.addEventListener('orch:live-sessions', () => paint());
     // a Stop and End menu opened or closed (ORCH-817): the bar's own menu opens in place of a list
