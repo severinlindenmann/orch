@@ -8,6 +8,7 @@ from orch import syncgate, tickets
 
 from . import cli, incoming, paths, records, repo, scan
 
+EMPTY_REMOTE = "The other copy is empty or was made again"  # a HISTORY pause; the way out is send-mine
 HISTORY = "history"  # the pause kind of two histories git cannot combine (no file to choose)
 JUMP = "Ticket numbers jumped far ahead on the other computer"  # a person checks the counter (Fable A9)
 
@@ -353,6 +354,58 @@ def resolve(root, path, keep, args=None, *, now=None):
         return step._run(root, "resolved", now, cli.remote_allowed())
 
 
+MANY = "Many files were removed"  # the pause for many removed files (step.deletions, incoming.check)
+
+
+def deletable(root, prune=None):
+    """The removals a person allowed with Delete them: "path:blob" of each record (records "delete-file"), bound
+    to the synced copy they saw, and used up by the next pass that goes through (step._run). `prune` (this
+    machine's synced files): a record that no longer names one of them is out of date and is dropped."""
+    from . import step
+
+    store = cli.read(root, "delete-files")
+    good = {
+        p: e
+        for p, e in store.items()
+        if isinstance(p, str)
+        and isinstance(e, dict)
+        and isinstance(e.get("blob"), str)
+        and records.ok(root, "delete-file", f"{p}:{e['blob']}", e)
+    }
+    if prune is not None:
+        kept = {p: e for p, e in good.items() if p in prune and prune[p][1] == e["blob"]}
+        if kept != store:
+            step.write(root, "run/sync/delete-files.json", step.encoded(kept))
+        good = kept
+    return frozenset(f"{p}:{e['blob']}" for p, e in good.items())
+
+
+def delete_them(root, path, args=None, *, now=None):
+    """Delete them, on a "Many files were removed" pause: the person confirms the removal of every file the
+    pause still lists. Each is recorded bound to its synced copy (records "delete-file"), the pause ends and
+    sync looks again; a file that changed since asks again. Keep mine on a file before still keeps that one."""
+    from . import step
+
+    now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    with step.step_lock(root):
+        state = cli.read(root, "state")
+        paused = state["paused"] = verified_pause(root, state)
+        if not paused or path not in paused["files"] or not paused["reason"].startswith(MANY):
+            raise repo.Refused("These files are not waiting for a choice")
+        head = step.entries(root, step.oid(root, "HEAD"))
+        store = {p: e for p, e in cli.read(root, "delete-files").items() if p in head}
+        for p in paused["files"]:
+            if paths.ARTIFACT.fullmatch(p) and p in head:
+                blob = head[p][1]
+                store[p] = records.make(
+                    root, "delete-file", f"{p}:{blob}", {"path": p, "blob": blob, "at": now}
+                )
+        step.write(root, "run/sync/delete-files.json", step.encoded(store))
+        state["paused"] = None
+        step.write(root, "run/sync/state.json", step.encoded(state))
+    return step._run(root, "resolved", now, cli.remote_allowed())
+
+
 def left_bytes(root, path):
     """The file on this computer a person may leave out: an artifact only (a ticket is edited instead)."""
     if not paths.ARTIFACT.fullmatch(path):
@@ -477,6 +530,24 @@ def take_remote(root, args, *, now=None):
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
     return step._run(root, "took the other computer's history", now, cli.remote_allowed())
+
+
+def send_mine(root, args, *, now=None):
+    """A person's way out of an EMPTY_REMOTE pause: the remote copy was emptied or made again, so this machine's
+    copy is sent as if it joined the address for the first time (the normal first-join merge and every check
+    still run)."""
+    from . import step
+
+    now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    with step.step_lock(root):
+        state = cli.read(root, "state")
+        paused = verified_pause(root, state)
+        if not paused or paused.get("kind") != HISTORY or paused.get("reason") != EMPTY_REMOTE:
+            raise repo.Refused("Sync is not waiting for this choice")
+        for key in ("paused", "remote_sha", "remote_url"):
+            state.pop(key, None)
+        step.write(root, "run/sync/state.json", step.encoded(state))
+    return step.run_once(root, "sent my copy", now=now)
 
 
 def resolve_case(root, path, args, *, rename=None, now=None):

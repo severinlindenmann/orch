@@ -24,7 +24,9 @@ IDLE = "run/sync/idle"  # "off is what the person chose here": core shows no "no
 LOG_CAP = 1_000_000  # bytes: a longer loop.log starts empty on the next `orch sync start`
 NONCE = re.compile(r"[0-9a-f]{32}")
 TAKE = 2.0  # seconds a new loop tries for the lock (a status check holds it for a moment)
-STOP_WAIT = 120.0  # seconds stop waits for the pass to finish (a fetch and a push may take 60 s each)
+# seconds stop waits for the pass to finish: a fetch and a push of a usual size. A big transfer may take longer
+# (repo.transfer_timeout); then stop answers "still running" and the loop ends right after that pass.
+STOP_WAIT = 2.0 * repo.NET_TIMEOUT
 
 
 def read(root, relative):
