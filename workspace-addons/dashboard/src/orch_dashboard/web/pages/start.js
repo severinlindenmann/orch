@@ -9,7 +9,10 @@ const startOpts = new Map();  // host key -> {label, continueLabel, style, align
 const startSess = new Map();  // ticket id -> {at, data}
 // The page's act() without its own "Could not start" notice: the kit says what went wrong (or nothing, for a double click).
 const startSend = (op, args) => act(op, args, {quiet:true});
-function startSessions(id) {
+// A ticket that never ran has no earlier sessions: no read for it (ORCH-3673: the Tickets list asked one per row).
+const NO_SESSIONS = Object.freeze({available:true, sessions:[]});
+function startSessions(id, ran = true) {
+  if (!ran) return NO_SESSIONS;
   const hit = startSess.get(id);
   if (hit && Date.now() - hit.at < 15000) return hit.data;
   startSess.set(id, {at:Date.now(), data:hit?.data || null});
@@ -22,7 +25,7 @@ function startSessions(id) {
 // What the button needs from the page state, read fresh on every render.
 function startFacts(t, o = {}) {
   const run = state?.runs?.[t.id];
-  return {name:window.DashHelpers.ticketKey(t) || clean(t.title), sessions:startSessions(t.id), runs:state?.runs || {}, settings:state?.settings || {},
+  return {name:window.DashHelpers.ticketKey(t) || clean(t.title), sessions:startSessions(t.id, array(t.sessions).length > 0 || state?.runs?.[t.id]?.running === true), runs:state?.runs || {}, settings:state?.settings || {},
     unavailable:Object.fromEntries(window.DashHelpers.needItems(state?.logins).filter(i => i.helper).map(i => [i.helper, window.DashHelpers.helperStartReason(state?.logins, i.helper)])),
     line:state?.start_line || {}, agents:state?.settings?.agents || [], model:t.model || null, hasSessions:array(t.sessions).length > 0,
     running:o.running !== undefined ? o.running : run?.running === true};
