@@ -137,6 +137,32 @@ test('a filter without a search keeps only its rows and hides an empty group', (
   click(host.cls('segmented')[0].kids[0]);
 });
 
+test('after a refresh merged into the page, Files / Apps and search still change the list on screen (ORCH-4019)', () => {
+  const live = draw();                          // what the person sees
+  const shown = live.cls('blk-menus')[0];
+  const fresh = draw();                         // the refresh: the page copies its attributes onto the shown nodes only
+  fresh.cls('blk-menus')[0].isConnected = false;
+  global.document.querySelector = sel => (sel === '[data-menus]' ? shown : null);
+  global.document.querySelectorAll = sel => (sel === '[data-menus]' ? [shown] : []);
+  try {
+    const seg = live.cls('segmented')[0].kids;
+    click(seg[2]);                              // Apps, its click handler from the first draw
+    assert.deepEqual(sections(live).map(title), ['Pinned', 'Everything else'], 'only groups with apps are on screen');
+    assert.deepEqual(sections(live).map(s => words(s.cls('blk-count')[0])), ['1', '1'], 'one app in each');
+    assert.equal(seg[2].attrs['aria-pressed'], 'true');
+    assert.equal(seg[0].attrs['aria-pressed'], 'false');
+    const input = live.cls('find-box')[0].kids.find(k => k.tagName === 'INPUT');
+    input.value = 'zebra'; input.oninput();
+    assert.equal(title(sections(live)[0]), 'Found');
+    assert.equal(words(seg[2].kids[1]), '1', 'the count on screen follows the search');
+    input.value = ''; input.oninput();
+    click(seg[0]);
+    assert.equal(sections(live).length, 3, 'All brings every group back');
+  } finally {
+    delete global.document.querySelector; delete global.document.querySelectorAll;
+  }
+});
+
 test('a view without find, menu or fold is drawn as before', () => {
   const host = new El('div');
   host.append(B.render([{type: 'list', title: 'Plain', items: [{title: 'a'}]}], {}));

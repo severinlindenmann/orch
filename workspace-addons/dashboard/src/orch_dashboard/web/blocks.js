@@ -1158,11 +1158,15 @@ const OrchBlocks = (() => {
       }
       bar.append(seg);
     }
-    const update = all => {
-      if (input.value !== found.q) input.value = found.q;   // Clear search
+    // `live`: the bar on screen when it is not this one (the page merged a newer draw into the nodes it shows)
+    const update = (all, live) => {
+      const own = !live || live === bar, nodes = own ? [] : [...live.querySelectorAll('[data-fkey]')];
+      const box = own ? input : nodes.find(n => n.dataset.fkey === 'find') || input;
+      if (box.value !== found.q) box.value = found.q;   // Clear search
       const hit = all.filter(it => matches(it, found.q, ''));
-      for (const [tag, b, n] of counts) {
-        n.textContent = String(tag ? hit.filter(it => it.tag === tag).length : hit.length);
+      const shown = own ? counts : nodes.filter(n => /^tag:/.test(String(n.dataset.fkey))).map(b => [b.dataset.fkey.slice(4), b, [...b.childNodes].find(k => k.className === 'meta')]);
+      for (const [tag, b, n] of shown) {
+        if (n) n.textContent = String(tag ? hit.filter(it => it.tag === tag).length : hit.length);
         b.setAttribute('aria-pressed', String(found.tag === tag));
       }
     };
@@ -1287,14 +1291,26 @@ const OrchBlocks = (() => {
       const host = el('div', 'blk-menus'); host.dataset.menus = '';
       const body = el('div', 'blk-menus-body');
       const fb = find ? findBar(find) : null;
-      const fill = () => { const f = drawMenus(blocks, find); if (fb) fb.update(f.every || []); body.replaceChildren(f); };
+      // ORCH-4019: the page merges each new draw into the nodes it already shows (settings.js reconcile), so after a
+      // refresh this host may never be on screen. A filter, search, fold or sort then draws into the host that is.
+      const onScreen = () => {
+        if (host.isConnected !== false || typeof document === 'undefined' || typeof document.querySelector !== 'function') return host;
+        const all = typeof document.querySelectorAll === 'function' ? [...document.querySelectorAll('[data-menus]')] : [document.querySelector('[data-menus]')];
+        return all.length === 1 && all[0] ? all[0] : host;   // one menus page on screen, else none to guess
+      };
+      const fill = (at = host) => {
+        const f = drawMenus(blocks, find), live = at === host ? body : [...at.childNodes].find(n => n.className === 'blk-menus-body') || body;
+        if (fb) fb.update(f.every || [], at === host ? null : [...at.childNodes].find(n => n.className === 'find-bar'));
+        live.replaceChildren(f);
+        return live;
+      };
       fill();
       if (fb) host.append(fb.bar);
       host.append(body);
       repaintNow = () => {
-        fill();
-        if (opts.bind) opts.bind(body);
-        refocus(host);
+        const at = onScreen(), live = fill(at);
+        if (opts.bind) opts.bind(live);
+        refocus(at);
       };
       if (focusKey && typeof setTimeout === 'function') setTimeout(() => refocus(typeof document !== 'undefined' && typeof document.querySelectorAll === 'function' ? document : null), 0);
       const root = document.createDocumentFragment(); root.append(host);

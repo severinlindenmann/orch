@@ -2572,6 +2572,19 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
     return out
 
 
+def _own_host_link(link, auth: bool, public: bool, url) -> bool:
+    """ORCH-4019: a public app the publish server gives a host of its own (travel.example.com) has that host as its
+    address, with no /a/<name> path. It is the app's link: only https, a plain host name and nothing after it but the
+    server's own view token when the app needs one (the server made that token, as it made the host)."""
+    if not public or not isinstance(link, str):
+        return False
+    m = re.fullmatch(r"https://([a-z0-9.-]{1,253})(/\?token=[A-Za-z0-9_-]{16,128})?", link)
+    # the host the server named as this app's address, never another one
+    return bool(
+        m and _HOST.fullmatch(m.group(1)) and url == f"https://{m.group(1)}" and bool(m.group(2)) == auth
+    )
+
+
 def _links_from(root: Path, raw: dict) -> dict:
     files = raw.get("files", [])
     # The server's file list carries no link: rebuild it here from the saved publish address, the file id and
@@ -2637,7 +2650,7 @@ def _links_from(root: Path, raw: dict) -> dict:
                 + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
                 link,
             )
-        )
+        ) or _own_host_link(link, auth, public, a.get("url"))
         stable = a.get("stable_url")
         # ORCH-2638: an open private-network app's stable address (phones and scripts need it: the plain one only
         # redirects a page visit); only this app's checked address plus its ~<cap>/ part
