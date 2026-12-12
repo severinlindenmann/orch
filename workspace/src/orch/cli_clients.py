@@ -755,10 +755,9 @@ def _run_publish(args, root: Path, out) -> None:
             )
             st = a.get("storage")
             if isinstance(st, dict) and (st.get("s3_files") or st.get("local_files")):
-                lines.append(
-                    f"      files: {st.get('local_files', 0)} on publish ({_size(st.get('local_bytes', 0))}), "
-                    f"{st.get('s3_files', 0)} in S3 ({_size(st.get('s3_bytes', 0))})"
-                )
+                local = f"{st.get('local_files', 0)} on publish ({_size(st.get('local_bytes', 0))})"
+                in_s3 = f"{st.get('s3_files', 0)} in S3 ({_size(st.get('s3_bytes', 0))})"
+                lines.append(f"      files: {local}, {in_s3}")
         out(args, r, "\n".join(lines) or "Nothing shared yet. Try: orch publish file <path>")
     elif sub == "settings":
         r = publish.app_settings(
@@ -886,6 +885,8 @@ _STATE_WORDS = {
 
 # an old peer's unsigned message (ORCH-2764): plain words, and what to do
 _UNSIGNED = "unsigned refused: it needs an orch update"
+# a message from a newer orch with a field this one does not know (ORCH-3713): this computer needs the update
+_NEWER = "from a newer orch: update orch on this computer"
 
 
 def run_contacts(args, root: Path, out) -> None:
@@ -931,6 +932,7 @@ def run_contacts(args, root: Path, out) -> None:
             f"{_STATE_WORDS[c['state']]}"
             + (f"  ({c['held']} held)" if c["held"] else "")
             + (f"  ({c['unsigned']} {_UNSIGNED})" if c.get("unsigned") else "")
+            + (f"  ({c['newer']} {_NEWER})" if c.get("newer") else "")
             for c in items
         ]
         out(args, {"items": items}, "\n".join(lines) or "No workspaces yet. Run: orch relay refresh")

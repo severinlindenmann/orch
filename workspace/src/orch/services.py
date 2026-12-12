@@ -591,6 +591,23 @@ def _idle(root: Path, name: str) -> bool:
         return False
 
 
+HEARTBEAT_MAX_S = 120  # an add-on loop that touched its heartbeat file this recently is alive
+
+
+def _heartbeat(root: Path, name: str) -> bool:
+    """ORCH-3906: a background loop started another way than `orch start` (by hand) is not in the list of
+    running services. An add-on loop may touch `.orch/run/<add-on>/alive` while it works: younger than
+    HEARTBEAT_MAX_S means alive. A few seconds "in the
+    future" count as now (Windows: a file's time can be a little ahead of time.time())."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
+        return False
+    try:
+        age = time.time() - root.joinpath(".orch", "run", name, "alive").stat().st_mtime
+    except OSError:
+        return False
+    return -5 <= age <= HEARTBEAT_MAX_S
+
+
 def workspace_rows(root: Path) -> list[dict]:
     """One row per active background add-on here: {addon, name, running, since, last_seen, pid?, url?}.
     `last_seen` is the last time it was seen running (kept in .orch/run/last-seen.json)."""
@@ -603,13 +620,14 @@ def workspace_rows(root: Path) -> list[dict]:
     rows, changed = [], False
     for name in svc:
         e = mine.get(name)
-        if e is not None:
+        alive = e is not None or _heartbeat(root, name)
+        if alive:
             seen[name] = _now()
             changed = True
         row = {
             "addon": name,
             "name": name,
-            "running": e is not None,
+            "running": alive,
             "since": e.get("started_at") if e else None,
             "last_seen": seen.get(name),
         }

@@ -208,13 +208,75 @@ fn choose_port(st: &State) -> ApiResult<u16> {
 
 /// The lock of one app name: a deploy holds it from start to end, a delete takes it before the global
 /// `app_lock` (always in this order), the hourly sweep skips an app whose lock is taken.
-pub fn name_lock(st: &State, name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-    st.app_names
+/// The map entry goes when its last user drops the returned handle (ORCH-4008: a deploy of every
+/// random name no longer grows the map until restart).
+pub fn name_lock(st: &State, name: &str) -> NameLock {
+    let lock = st
+        .app_names
         .lock()
         .unwrap()
         .entry(name.to_string())
         .or_default()
-        .clone()
+        .clone();
+    NameLock {
+        st: st.clone(),
+        name: name.to_string(),
+        lock: Some(lock),
+    }
+}
+
+/// A handle on one app name's lock (see `name_lock`); `lock()` / `try_lock()` through Deref.
+pub struct NameLock {
+    st: State,
+    name: String,
+    lock: Option<std::sync::Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl std::ops::Deref for NameLock {
+    type Target = tokio::sync::Mutex<()>;
+    fn deref(&self) -> &Self::Target {
+        self.lock.as_ref().expect("name lock")
+    }
+}
+
+impl Drop for NameLock {
+    fn drop(&mut self) {
+        // every clone and every drop of a handle happens under the map lock, so the count is exact here
+        let mut m = self.st.app_names.lock().unwrap();
+        if let Some(l) = self.lock.take() {
+            // 2 = the map's own and this one: nobody else holds or waits for the name
+            if std::sync::Arc::strong_count(&l) == 2
+                && m.get(&self.name)
+                    .is_some_and(|e| std::sync::Arc::ptr_eq(e, &l))
+            {
+                m.remove(&self.name);
+            }
+            drop(l);
+        }
+    }
+}
+
+/// The workspace's app count (ORCH-4008): a new app name past `workspace_max_apps` is refused. Checked
+/// before the bundle is read and again in the deploy under the app lock.
+pub fn app_quota(st: &State, w: &Workspace, name: &str) -> ApiResult<()> {
+    let max = st.cfg.workspace_max_apps;
+    if max <= 0 {
+        return Ok(());
+    }
+    let c = st.db.lock().unwrap();
+    if db::get_app(&c, name)?.is_some_and(|a| a.workspace == w.id) {
+        return Ok(());
+    }
+    if db::app_count(&c, &w.id)? >= max {
+        return Err(ApiError::new(
+            507,
+            "quota_exceeded",
+            format!(
+                "This workspace already has {max} apps, the most it may keep. Delete one first."
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A free app port, kept out of `choose_port` until the returned guard is dropped. Chosen under the global
@@ -364,11 +426,12 @@ async fn start_and_check(
     })
 }
 
-/// One workspace's place in `State::deploys`, given back when its deploy task ends.
-struct DeploySlot(State, String);
+/// One workspace's place in `State::deploys`, given back when its deploy task ends. Taken before the
+/// bundle is read (ORCH-4008).
+pub struct DeploySlot(State, String);
 
 impl DeploySlot {
-    fn take(st: &State, ws: &str) -> ApiResult<Self> {
+    pub fn take(st: &State, ws: &str) -> ApiResult<Self> {
         if !st.deploys.lock().unwrap().insert(ws.to_string()) {
             return Err(ApiError::new(
                 429,
@@ -392,13 +455,13 @@ impl Drop for DeploySlot {
 /// and uploads again cannot pile up builds behind the app lock.
 pub async fn deploy(
     st: &State,
+    slot: DeploySlot,
     w: &Workspace,
     name: &str,
     bytes: Bytes,
     expires_at: Option<String>,
     new_token: bool,
 ) -> ApiResult<Value> {
-    let slot = DeploySlot::take(st, &w.id)?;
     let (st, w, name) = (st.clone(), w.clone(), name.to_string());
     tokio::spawn(async move {
         let _slot = slot;
@@ -428,6 +491,7 @@ async fn deploy_now(
             return Err(ApiError::conflict("This app name is already taken."));
         }
         if existing.is_none() {
+            app_quota(st, w, name)?;
             // a new app never inherits the variables of an older app with the same name (fail closed)
             crate::appenv::remove(&st.cfg, name).map_err(|_| {
                 ApiError::internal("The old variables of this name could not be cleared.")

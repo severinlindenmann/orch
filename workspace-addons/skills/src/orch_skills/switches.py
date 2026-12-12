@@ -67,12 +67,33 @@ def _read(root: Path, rel: Path) -> tuple[dict, bytes | None]:
         if path.stat().st_size > MAX_BYTES:
             raise Refused(f"{rel} is too big to change safely. Nothing was changed.")
         raw = path.read_bytes()
-        doc = json.loads(raw.decode("utf-8"))
+        doc = json.loads(raw.decode("utf-8-sig"))  # a file saved by Windows Notepad starts with a byte order mark
     except (OSError, UnicodeDecodeError, ValueError):
         raise Refused(f"{rel} is not readable JSON. Fix it first; nothing was changed.") from None
     if not isinstance(doc, dict):
         raise Refused(f"{rel} is not a settings object. Fix it first; nothing was changed.")
     return doc, raw
+
+
+def _json_text(doc: dict, like: bytes | None = None) -> str:
+    """doc as JSON in the style of the file it replaces (indent, line ends, byte order mark, newline at the end), so
+    one switch is a one-line change in a team's settings file, not a whole-file diff (R1.4). A new file: 2 spaces."""
+    indent: int | str | None = 2
+    nl, bom, end = "\n", "", "\n"
+    if like:
+        text = like.decode("utf-8", errors="replace")
+        bom = "\ufeff" if text.startswith("\ufeff") else ""
+        text = text.removeprefix("\ufeff")
+        nl = "\r\n" if "\r\n" in text else "\n"
+        end = nl if text.endswith("\n") else ""
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        if len(lines) == 1 and lines[0].replace(" ", "") != "{}":
+            indent = None  # all on one line (an empty {} gets the usual 2 spaces)
+        elif len(lines) > 1:
+            ws = lines[1][: len(lines[1]) - len(lines[1].lstrip())]
+            indent = "\t" if ws.startswith("\t") else len(ws)
+    out = json.dumps(doc, indent=indent, ensure_ascii=False)
+    return bom + (out.replace("\n", nl) if nl != "\n" else out) + end
 
 
 def _write(root: Path, rel: Path, doc: dict | str, expect: bytes | None | bool = True) -> None:
@@ -84,8 +105,8 @@ def _write(root: Path, rel: Path, doc: dict | str, expect: bytes | None | bool =
     safe_path(root, rel)  # the folders just made are real folders too
     fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="" if isinstance(doc, str) else None) as f:
-            f.write(doc if isinstance(doc, str) else json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(doc if isinstance(doc, str) else _json_text(doc, expect if isinstance(expect, bytes) else None))
         if expect is not True:
             now = path.read_bytes() if path.exists() else None
             if now != expect:

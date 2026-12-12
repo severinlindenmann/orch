@@ -652,6 +652,7 @@ function render(arrived = new Set()) {
   else crumb.textContent = pageName;
   document.title = title + ' · orch';
   paintUpdated();
+  paintSlowNote();  // a page's own slow word stays with that page
   // On a narrow screen the header is one row: workspace icon, page name, New ticket, "Menu · N".
   const needCount = needsYouTotal(), menuToggle = document.getElementById('menu-toggle');
   // ORCH-1616 (owner, less noise): the needs-you number shows in ONE place, the Review badge (the side menu, or the
@@ -783,6 +784,14 @@ window.orchActId = () => newActId();  // one id a form keeps for its retries (OR
 let restartHold = 0, restartWaits = 0;  // two changes at once: the page stays quiet until the last wait ends
 // ORCH-1739: an add-on run restarts orch at its end; pages/addon-add.js says when (it keeps reading only the run).
 window.orchQuiet = () => (restartWaits > 0 && Date.now() < restartHold) || !!window.addonJobQuiet?.();
+// Restart dashboard in Settings (ORCH-3781): the page stays quiet while the server restarts, and knows which run it
+// talks to, so it opens again only on the new one.
+window.orchQuietFor = ms => {
+  restartWaits++;
+  restartHold = Math.max(restartHold, Date.now() + ms);
+  return () => { if (--restartWaits <= 0) { restartWaits = 0; restartHold = 0; } };
+};
+window.orchBoot = () => serverBoot;
 async function afterRestart(boot, tries = 24, pause = 1500, head = 2500) {
   const wait = ms => new Promise(done => setTimeout(done, ms));
   restartWaits++;  // never longer than the waits, even if one is cut short
@@ -1015,6 +1024,7 @@ function toSignIn() {
   signedOut = true;
   const connection = document.getElementById('connection');
   if (connection) connection.hidden = true;
+  slowNote('state', null);
   if (!state) main.replaceChildren();
   document.getElementById('side-menu')?.removeAttribute('aria-busy');  // settled: the login covers the page
   window.orchLogin?.showLogin?.();
@@ -1072,8 +1082,8 @@ async function refresh() {
     connectionNotice(connection, !!state, failKind);
   } finally {
     clearTimeout(late);
-    if (connection.dataset.kind === 'slow' && !connection.hidden) { connection.hidden = true; holdChanges(); paintUpdated(); }
-    else if (connection.hidden) holdChanges();
+    slowNote('state', null);  // an answer (or a failure, which has its own words) ends the slow word
+    if (connection.hidden) holdChanges();
     fetching = false;
     if (refreshAgain && !writing) refresh();
   }

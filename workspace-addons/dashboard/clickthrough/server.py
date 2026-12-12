@@ -11,6 +11,7 @@ reload shows what really happened.
 
 Prints `ready <base url>` once it listens. Every line `token` on stdin prints `token <one-time sign-in token>`
 (a browser context signs in with <base>/#launch=<token>); `forget-update-info` drops the cached newest version. Writes only under <dir>.
+The server ends when its stdin ends (the runner that holds the pipe is gone).
 """
 
 import json
@@ -374,6 +375,17 @@ print(f"ready http://127.0.0.1:{PORT} {json.dumps(IDS)}", flush=True)
 
 
 def tokens() -> None:
+    try:
+        read_lines()
+    except Exception as e:  # noqa: BLE001 - a bad line ends the reading, never the server
+        print(f"stdin: {e.__class__.__name__}", file=sys.stderr, flush=True)
+        return
+    # stdin ended: the runner that started this server is gone (killed, or it closed the pipe). Stop serving, so a
+    # runner that died without its stop() leaves no server running for days (ORCH-4025: 20 such servers, 4 days).
+    srv.shutdown()
+
+
+def read_lines() -> None:
     for line in sys.stdin:
         if line.strip() == "token":
             print(f"token {pagelaunch.write_launch_token(WS, 'dashboard')}", flush=True)

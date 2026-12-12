@@ -77,6 +77,24 @@ def save_state(root: Path, s: dict) -> None:
 
 def save_now(root: Path, doc: dict) -> None:
     write_json(base(root) / "now.json", doc)
+    touch_alive(root)
+
+
+def touch_alive(root: Path) -> None:
+    """ORCH-3906: the core counts the Monitor as running while .orch/run/monitor/alive is fresh, also a loop that
+    `orch start` did not register (started by hand)."""
+    from . import runfiles
+
+    with contextlib.suppress(OSError, RuntimeError):
+        p = runfiles.run_dir(Path(root), "monitor") / "alive"
+        p.touch()
+        os.utime(p)
+
+
+def drop_alive(root: Path) -> None:
+    """The loop ends: no longer alive at once (not after the core's wait)."""
+    with contextlib.suppress(OSError):
+        (Path(root) / ".orch" / "run" / "monitor" / "alive").unlink()
 
 
 def now_doc(root: Path) -> dict | None:

@@ -78,3 +78,34 @@ def test_no_merge_base_is_a_history_pause_not_a_silent_merge(machines):
     step.write(b, "run/sync/state.json", step.encoded(data))
     result = run(b)
     assert result["paused"]["kind"] == pause.HISTORY, result
+
+
+def _emptied(machines):
+    a, b, bare = both(machines)
+    import subprocess
+
+    subprocess.run(["git", "--git-dir", str(bare), "update-ref", "-d", "refs/heads/orch-state"], check=True)
+    return a, b, bare
+
+
+def test_an_emptied_remote_is_one_history_pause_never_a_row_per_file(machines):
+    from orch_sync import needs
+
+    _a, b, bare = _emptied(machines)
+    mine = load(b)
+    state = run(b)
+    assert state["paused"]["kind"] == pause.HISTORY and state["paused"]["files"] == []
+    assert state["paused"]["reason"] == pause.EMPTY_REMOTE
+    rows = [r for r in needs.rows(b) if r["kind"].startswith("sync:")]
+    assert len(rows) == 1 and "send-mine" in rows[0]["cli"], rows
+    assert load(b) == mine
+    result = pause.send_mine(b, plain_args(), now=NOW)
+    assert not result.get("paused") and not result.get("last_error"), result
+    assert remote_sha(bare).decode() == step.oid(b, "HEAD")  # this copy is there again
+    assert load(b) == mine
+
+
+def test_send_mine_only_answers_an_emptied_remote(machines):
+    _a, b, _bare = both(machines)
+    with pytest.raises(repo.Refused, match="not waiting"):
+        pause.send_mine(b, plain_args(), now=NOW)

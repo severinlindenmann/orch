@@ -120,15 +120,23 @@
     // the page address before the token stays (a live page address of one ticket, then #launch=...)
     history.replaceState(null, "", location.pathname + location.search + (location.hash || "").replace(/[#&]launch=[A-Za-z0-9_-]+$/, ""));
     var failed = "This sign-in link did not work. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.";
+    // the page secret this browser already holds goes along: the server then knows it is this browser's own link
+    // opened again and keeps the session instead of ending it (ORCH-3773)
+    var head = { "Content-Type": "application/json" }, have = stored();
+    if (have) head[HEADER] = have;
     var done = realFetch("/session", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: head,
       body: JSON.stringify({ token: m[1] }),
     }).then(function (r) {
       if (!r.ok) {  // a used or ended link: say so (the page would stay on empty boxes with no word why)
         return r.text().then(function (t) { return refused(t || failed); });
       }
       return r.json().then(function (j) {
+        if (j && j.kept) {  // signed in already: keep the secret; only the sign-in page has no dashboard to show
+          if (document.documentElement.hasAttribute("data-signin-only")) location.reload();
+          return;
+        }
         try { localStorage.setItem(KEY, j.secret || ""); } catch (e) { /* no storage: the page stays watch-only */ }
         try { sessionStorage.removeItem(KEY); } catch (e) { /* none */ }
         // the sign-in page (signin.html, ORCH-3438) has no dashboard to start: reload, the server now sends it
