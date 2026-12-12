@@ -373,7 +373,12 @@ UI.docBox=(p,hTag)=>{p=p||{};const d=el('div','doc');const st=p.status;
 /* diff lines (ORCH-429): a file's name above its lines, a risky line marked red with why (l.risk) */
  if(Array.isArray(p.diff)&&p.diff.length){const r=el('div','doc-diff');let last=null;p.diff.forEach(l=>{if(l.file&&l.file!==last)r.append(el('div','doc-diff-file',l.file));last=l.file||last;
    const row=el('div','doc-line '+(l.op==='+'?'add':'del')+(l.risk?' risk':''),l.op+' '+l.text);if(l.risk)row.append(el('span','doc-risk',l.risk));r.append(row)});d.append(r)}
- if(p.heading)d.append(el(hTag||'h4','',p.heading));(p.paras||[]).forEach(x=>d.append(el('p','',x)));
+ if(p.heading)d.append(el(hTag||'h4','',p.heading));
+/* ORCH-3934: a Markdown file on a card (orch ask --file notes.md) reads formatted: headings, lists, code blocks,
+   through the one safe Markdown renderer of the file viewer (text only via textContent). The card keeps the file's
+   blank-line paragraphs, so joined again they are the file's text. Without the file viewer: plain paragraphs. */
+ const md=Array.isArray(p.paras)&&p.paras.length&&(p.md===true||/\.(md|markdown)$/i.test(String(p.heading||'')))&&window.FileViewer&&window.FileViewer.renderMd;
+ if(md)d.append(md(p.paras.join('\n\n')));else(p.paras||[]).forEach(x=>d.append(el('p','',x)));
  if(Array.isArray(p.rows)&&p.rows.length){const ul=el('ul','doc-rows');p.rows.forEach(r=>{if(!r||!r.title)return;const li=el('li','doc-row');li.append(el('span','doc-row-title',r.title));
    if(r.key)li.append(el('span','chip doc-row-key',r.key));if(r.n)li.append(el('span','doc-row-n','#'+r.n));ul.append(li)});d.append(ul)}
  if(p.steps){const ol=el('ol');p.steps.forEach(x=>ol.append(el('li','',x)));d.append(ol)}

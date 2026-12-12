@@ -310,7 +310,7 @@ enum ConversationBuilder {
         }
         for c in d.commands { p.commands[V2Place.conversation(c, workspaces: p.known), default: []].append(c) }
         for r in d.requests { p.requests[V2Place.conversation(r.message, workspaces: p.known), default: []].append(r) }
-        for n in d.notes { p.notes[V2Place.conversation(n, workspaces: p.known), default: []].append(n) }
+        for n in d.notes where !n.isQuietUpdate { p.notes[V2Place.conversation(n, workspaces: p.known), default: []].append(n) }
         return p
     }
 
@@ -341,6 +341,12 @@ enum ConversationBuilder {
             }
             if m.createdAt > (ix.startedAt[r] ?? "") { ix.startedAt[r] = m.createdAt }
             if let t = m.ticket, m.body.update?.kind == "ack" { ix.ticketOfPhoneText[r] = t }
+        }
+        // the same receipts from the feed (ORCH-3999): they mark the phone text started, they never show as a bubble
+        for n in d.notes where n.isQuietUpdate {
+            guard let r = n.replyTo, let k = n.updateKind, k == "ack" || k == "working" else { continue }
+            if n.createdAt > (ix.startedAt[r] ?? "") { ix.startedAt[r] = n.createdAt }
+            if k == "ack", let t = n.ticketId, ix.ticketOfPhoneText[r] == nil { ix.ticketOfPhoneText[r] = t }
         }
         // a question on the ticket: the work waits for the owner ("Needs you"), so the text is no longer "Working"
         for q in d.questions {
@@ -650,7 +656,7 @@ struct WorkspaceSummaryKey: Equatable {
         for o in d.outbox where keys[o.workspace] != nil { keys[o.workspace]!.outbox.append(o) }
         for c in d.commands { let ws = V2Place.conversation(c, workspaces: knownSet).workspace; keys[ws]?.commands.append(c) }
         for r in d.requests { let ws = V2Place.conversation(r.message, workspaces: knownSet).workspace; keys[ws]?.requests.append(r) }
-        for n in d.notes { let ws = V2Place.conversation(n, workspaces: knownSet).workspace; keys[ws]?.notes.append(n) }
+        for n in d.notes { let ws = V2Place.conversation(n, workspaces: knownSet).workspace; keys[ws]?.notes.append(n) }   // receipts too: they move the ticks
         for (k, v) in read.seen { if let w = workspace(ofChatKey: k) { keys[w]?.read[k] = v } }
         for (k, v) in d.erased { if let w = workspace(ofChatKey: k) { keys[w]?.erased[k] = v } }
         return keys

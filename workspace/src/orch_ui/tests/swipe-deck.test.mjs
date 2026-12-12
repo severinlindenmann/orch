@@ -447,6 +447,27 @@ test('a diff box names each file once above its lines and marks a risky line red
   assert.equal(diff.querySelectorAll('.doc-line').length, 4);
 });
 
+// ORCH-3934: a Markdown file on a card (orch ask --plan --file steps.md) is shown formatted, through the file viewer's
+// Markdown renderer with the file's text (its blank-line paragraphs joined again); other text stays plain paragraphs.
+test('a .md file on a card is rendered as Markdown; a .txt file and a page without the file viewer stay paragraphs', () => {
+  const load = FileViewer => { const UI = {statusIcon: () => new N('span')};
+    vm.runInNewContext(readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8'), {window: {UI, FileViewer}, document: doc, setTimeout, clearTimeout, performance, console, Promise});
+    return UI; };
+  const got = [], FileViewer = {renderMd: src => { got.push(src); return Object.assign(new N('article'), {className: 'fv-md'}); }};
+  const paras = ['# Setup steps', '## 1. In Proton\n1. Settings\n2. Filters', '```sh\nsudo sh setup.sh\n```'];
+  const box = load(FileViewer).docBox({type: 'doc', heading: 'setup-steps-2026-12-11.md', paras}, 'h3');
+  assert.deepEqual(got, [paras.join('\n\n')], 'the file text goes to the renderer once, paragraphs joined by a blank line');
+  assert.deepEqual(box.children.map(c => c.tag), ['h3', 'article'], 'the file name, then the rendered note');
+  assert.equal(box.children[0].textContent, 'setup-steps-2026-12-11.md');
+  assert.ok(box.querySelector('.fv-md'));
+  assert.equal(box.querySelectorAll('p').length, 0, 'no raw paragraphs next to the rendered note');
+  const txt = load(FileViewer).docBox({type: 'doc', heading: 'log.txt', paras: ['# not a heading']}, 'h3');
+  assert.equal(txt.querySelectorAll('p').length, 1);
+  assert.equal(got.length, 1, 'a .txt file is never rendered as Markdown');
+  const bare = load(undefined).docBox({type: 'doc', heading: 'notes.md', paras: ['a', 'b']}, 'h4');
+  assert.deepEqual(bare.querySelectorAll('p').map(n => n.textContent), ['a', 'b'], 'without the file viewer: plain paragraphs');
+});
+
 // ORCH-1847: a plain, reversible question (orch marks it one_tap) is answered with one tap on its named answer, as on
 // Home; a deck of one card drops the count, bar, All and "1 of 1" row; many cards keep them.
 const supplier = (id = 's', extra = {}) => ({id, kind: 'choice', kindLabel: 'Choose', ticket: 'PIL-2', ticketTitle: 'Answer the supplier about the delivery date', oneTap: true, title: 'The supplier can deliver on Tuesday or Thursday. Which day?',
