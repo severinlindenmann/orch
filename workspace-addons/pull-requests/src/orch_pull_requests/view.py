@@ -197,7 +197,7 @@ def _tickets(root, data: dict, qrows: list[dict]) -> tuple[dict, dict, dict]:
         ids = {t["id"]: t["id"] for t in owner.values()} | {t["key"]: t["id"] for t in owner.values()}
         if all(str(q.get("ticket") or "") in ids for q in qrows if q.get("ticket")):
             return owner, ids, {t["id"]: t["key"] for t in owner.values()}
-    ts = poll.tickets(root)
+    ts = poll.tickets(root) or []
     ids = {t["id"]: t["id"] for t in ts} | {str(t["key"]): t["id"] for t in ts if t.get("key")}
     return poll.ticket_of(ts), ids, {t["id"]: t.get("key") or t["id"] for t in ts}
 

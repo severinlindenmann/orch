@@ -151,6 +151,9 @@ def save(root: Path, data: dict) -> None:
 # ---------------------------------------------------------------- the orch CLI
 
 
+SKIPPED = "Could not read the ticket list; kept the last read."
+
+
 def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
     """`$ORCH_BIN <args> --json` → parsed JSON, or None on any failure."""
     head, tail = list(args), []
@@ -180,11 +183,13 @@ def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
         return None
 
 
-def tickets(root: Path) -> list[dict]:
+def tickets(root: Path) -> list[dict] | None:
+    """Every ticket, or None when `orch ticket list` failed (a timeout on a busy machine): never read as "no
+    tickets", or the pass would drop every repository and pull request it keeps (ORCH-3813)."""
     data = orch(root, "ticket", "list", "--all")
-    items = data.get("tickets", []) if isinstance(data, dict) else data
+    items = data.get("tickets") if isinstance(data, dict) else data
     if not isinstance(items, list):
-        return []
+        return None
     return [t for t in items if isinstance(t, dict) and isinstance(t.get("id"), str) and ID_RE.match(t["id"])]
 
 
@@ -412,9 +417,12 @@ def forget(data: dict, want: dict[str, list[int]]) -> None:
 
 
 def once(root: Path, fetch=gh.fetch) -> dict:
-    """One pass of the background job: {"repos", "prs", "refreshed", "errors"}."""
+    """One pass of the background job: {"repos", "prs", "refreshed", "errors"}, plus "skipped" when the tickets
+    could not be read: then the pass changes nothing and the page keeps the last good read (ORCH-3813)."""
     ts = tickets(root)
     data = load(root)
+    if ts is None:
+        return {"repos": [], "prs": len(data["prs"]), "refreshed": [], "errors": {}, "skipped": SKIPPED}
     want = plan(ts)
     read(root, want, data, fetch)
     forget(data, want)
