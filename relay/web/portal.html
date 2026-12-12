@@ -253,15 +253,24 @@ async function add(v){
 const COLOURS=['teal','violet','amber','blue','pink'];
 // ORCH-3440 (groups A): one line per group; a click opens the group panel with its members on demand.
 function membersGet(g){if(!g)return '–';const on=['skills','credentials','mcp'].filter(k=>g.defaults?.[k]);if(on.length===3)return 'All skills, secrets and connections';if(!on.length)return 'Only what you give them';const t='All '+on.map(k=>KIND_WORDS[k][1]).join(' and ');return t}
+// ORCH-3777: the group switch and a workspace's own connections add up: with the switch off, members still message
+// where an own connection allows it. Groups names those connections and links to them; Who can do what filters by group.
+const inGroup=(gid,id)=>workspaces.some(w=>w.id===id&&w.group===gid);
+// Counts the same lines as Who can do what filtered to the group (its All tab). null = the connections did not load.
+let rulesLoaded=false;
+const groupMsgLines=gid=>rulesLoaded?networkRules.filter(x=>ruleOn(x)&&x.from!==x.to&&inGroup(gid,x.from)&&inGroup(gid,x.to)).length:null;
+function groupTalk(g,stop){if(!g)return '–';if(g.talk)return 'All members';const n=groupMsgLines(g.id);if(n===null)return 'No';if(!n)return 'None';
+ return el('a',{href:'#rules?group='+enc(g.id),onclick:stop?e=>e.stopPropagation():null},'Only '+plural(n,'connection','connections'))}
 async function groupsPage(v){
+ rulesLoaded=false;try{const r=await api('/rules');if(v!==epoch)return;networkRules=r.rules||[];rulesLoaded=true}catch{}
  const loose=workspaces.filter(w=>!groupById(w.group)),host=el('div');
  const lines=()=>[...groupList.map(g=>({id:g.id,g,n:workspaces.filter(w=>w.group===g.id).length})),...(workspaces.some(w=>!groupById(w.group))?[{id:'none',g:null,n:workspaces.filter(w=>!groupById(w.group)).length}]:[])];
  const open=id=>setParams({open:id},true);
  function drawTable(){const rows=lines();host.replaceChildren(rows.length?el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':'Groups'},
-  el('thead',{},el('tr',{},[['Group','title-cell'],['Workspaces','numeric'],['May message each other'],['Members get']].map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
+  el('thead',{},el('tr',{},[['Group','title-cell'],['Workspaces','numeric'],['Messages inside the group'],['Members get']].map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
   el('tbody',{},rows.map(x=>el('tr',{'data-list-row':x.id,tabindex:'0',title:'Open '+(x.g?x.g.name:'No group'),onclick:()=>open(x.id),onkeydown:e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();open(x.id)}}},
    el('td',{class:'title-cell'},el('span',{class:'row'},el('span',{class:'gdot '+gClass(x.g),'aria-hidden':'true'}),x.g?el('strong',{},x.g.name):el('span',{class:'muted'},'No group'))),
-   el('td',{class:'numeric','data-label':'Workspaces'},String(x.n)),el('td',{'data-label':'May message each other'},x.g?(x.g.talk?'Yes':'No'):'–'),el('td',{'data-label':'Members get'},membersGet(x.g)))))))
+   el('td',{class:'numeric','data-label':'Workspaces'},String(x.n)),el('td',{'data-label':'Messages inside the group'},groupTalk(x.g,true)),el('td',{'data-label':'Members get'},membersGet(x.g)))))))
   :empty('No groups yet','A new workspace always goes into a group. Create one here or when you add a workspace.',button('New group',()=>newGroupSheet(),'primary')))}
  drawTable();
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Groups'),el('p',{class:'meta muted'},plural(groupList.length,'group','groups')+' · '+plural(workspaces.length,'workspace','workspaces'))),
@@ -282,7 +291,7 @@ function groupSheet(g){
  const talk=input('talk','',{type:'checkbox',class:'toggle',role:'switch','aria-label':'Workspaces in this group may message each other'});
  talk.onchange=sw(talk,on=>save({talk:on},on?'Workspaces in '+cur().name+' may now message each other.':'Workspaces in '+cur().name+' no longer message each other through the group.',{talk:!on}));
  const kinds=[['skills','All skills'],['credentials','All secrets'],['mcp','All connections']].map(([k,l])=>{const c=input('def-'+k,'',{type:'checkbox'});c.onchange=sw(c,on=>save({defaults:{[k]:on}},on?'Members now get '+l.toLowerCase()+'.':'New members no longer get '+l.slice(4).toLowerCase()+'. Nobody loses anything.',{defaults:{[k]:!on}}));return [k,c,el('label',{class:'check'},c,l)]});
- const now=el('p',{class:'meta muted'}),head=el('h3',{}),list=el('div',{class:'member-list'}),q=input('memberFind','',{type:'search',autocomplete:'off',placeholder:'Find a member','aria-label':'Find a member'}),qField=field('Find a member',q);
+ const talkNote=el('p',{class:'meta muted'}),now=el('p',{class:'meta muted'}),head=el('h3',{}),list=el('div',{class:'member-list'}),q=input('memberFind','',{type:'search',autocomplete:'off',placeholder:'Find a member','aria-label':'Find a member'}),qField=field('Find a member',q);
  const count=el('span',{class:'meta'}),moveSel=el('select',{'aria-label':'Move the ticked workspaces to'}),moveBar=el('div',{class:'row move-bar'},count,moveSel,button('Move',moveTicked,'outline'));
  q.oninput=()=>{shown=8;drawList()};
  async function moveTicked(){const to=moveSel.value;if(!to)throw Error('Choose the group to move them to.');const ids=[...ticked];for(const id of ids)await api('/workspaces/'+enc(id),'PATCH',{group:to});ticked.clear();const back=gid;await reload();
@@ -300,10 +309,11 @@ function groupSheet(g){
  const nameIn=input('rename','',{maxLength:40,'aria-label':'Group name'});let colour=null;
  const swatches=COLOURS.map(c=>{const b=el('button',{type:'button',class:'swatch g-'+c,'aria-label':c,onclick:()=>{colour=c;swatches.forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}});b.classList.remove('btn','sm');return b});
  const rename=el('div',{class:'rename-row',hidden:true},nameIn,el('div',{class:'swatches',role:'group','aria-label':'Colour'},swatches),button('Save',async()=>{const n=nameIn.value.trim();if(!n)throw Error('Give the group a name.');await save({name:n,colour});rename.hidden=true;toast('Saved');const h=d.querySelector('h2');if(h)h.textContent=cur().name},'primary'),button('Cancel',()=>{rename.hidden=true},'ghost'));
- function fill(){const x=cur();if(x){talk.checked=!!x.talk;for(const [k,c] of kinds)c.checked=!!x.defaults?.[k];now.textContent=Object.values(x.gives||{}).some(n=>Number(n)>0)?'Now: '+givesText(x.gives):'';nameIn.value=x.name;colour=x.colour;swatches.forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('g-'+x.colour))))}drawList();drawHits()}
+ function fill(){const x=cur();if(x){talk.checked=!!x.talk;const n=groupMsgLines(x.id);talkNote.replaceChildren(...(n?[x.talk?'Its own connections add tasks and Start work. ':'Off: only its own connections may message. ',el('a',{href:'#rules?group='+enc(x.id),onclick:e=>{e.preventDefault();location.hash=e.currentTarget.getAttribute('href');orch.close(d)}},'See '+plural(n,'connection','connections'))]:[]));talkNote.hidden=!n;for(const [k,c] of kinds)c.checked=!!x.defaults?.[k];now.textContent=Object.values(x.gives||{}).some(n=>Number(n)>0)?'Now: '+givesText(x.gives):'';nameIn.value=x.name;colour=x.colour;swatches.forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('g-'+x.colour))))}drawList();drawHits()}
  const del=async()=>{const n=members().length;if(!await confirmDialog('Delete the group '+cur().name+'?',n?'Its '+n+(n===1?' workspace stays':' workspaces stay')+' and keeps the tools it has. Only the group goes.':'It has no workspaces.','Delete group'))return;await api('/groups/'+enc(gid),'DELETE');await orch.close(d);toast('Group deleted');await route();focusMain()};
  d=sheet(g?g.name:'No group',
   g?el('label',{class:'talk-row'},talk,el('span',{},'Workspaces in this group may message each other',el('small',{},'Messages and files, both ways.'))):sub('These workspaces are in no group. Tick some and move them to a group.'),
+  g?talkNote:null,
   g?el('section',{},el('h3',{},'Members get'),el('div',{class:'defaults'},kinds.map(x=>x[2])),now):null,
   el('section',{class:'stack'},head,qField,moveBar,list),
   g&&workspaces.length?el('section',{class:'stack'},field('Add a workspace',addFind),addHits):null,
@@ -315,7 +325,7 @@ function groupSheet(g){
 const RULE_FILTERS=[['','All'],['tasks','Give tasks'],['start','Start work'],['oneway','One way only']],RULE_WORD={mf:'Messages and files',delegate:'Give tasks',start:'Start work'};
 const ruleOn=x=>!!(x.text||x.files||x.delegate||x.start);
 async function rules(v){
- const [r,allows]=await Promise.all([api('/rules'),all('/allows')]);if(v!==epoch)return;networkRules=r.rules||[];
+ const [r,allows]=await Promise.all([api('/rules'),all('/allows')]);if(v!==epoch)return;networkRules=r.rules||[];rulesLoaded=true;
  const known=new Set(workspaces.map(w=>w.id)),kept=new Map();// a line switched off on this visit stays until the page is left
  const lines=()=>{const m=new Map();for(const x of networkRules)if(ruleOn(x)&&known.has(x.from)&&known.has(x.to)&&x.from!==x.to)m.set(x.from+' '+x.to,x);for(const [k,x] of kept)if(!m.has(k))m.set(k,{from:x.from,to:x.to,text:false,files:false,delegate:false,start:false});return [...m.values()]};
  const back=x=>networkRules.some(y=>y.from===x.to&&y.to===x.from&&ruleOn(y)),FN={'':()=>true,tasks:x=>!!x.delegate,start:x=>!!x.start,oneway:x=>ruleOn(x)&&!back(x)};
@@ -329,15 +339,18 @@ async function rules(v){
      return setPair(x.from,x.to,{from:x.from,to:x.to,text:!!old.text,files:!!old.files,delegate:!!old.delegate,start:!!old.start,...(k==='mf'?{text:on,files:on}:{[k]:on})})});
     toastUndo(name(x.from)+' → '+name(x.to)+': '+RULE_WORD[k]+(on?' on.':' off.'),()=>queue(()=>setPair(x.from,x.to,prev)))}catch(e){c.checked=!on;showError(null,e)}finally{c.disabled=false}};
   return el('label',{class:'switch-label list-switch'},c)}
- const lv=listView({label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
+ const groupSel=el('select',{'aria-label':'Filter by group'},el('option',{value:''},'All groups'),groupList.map(g=>el('option',{value:g.id},g.name))),groupNote=el('p',{class:'meta muted'});
+ const lv=listView({label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'group',node:groupSel},{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
   cols:[['From','title-cell'],['To'],['Messages and files','cell-toggle'],['Give tasks','cell-toggle'],['Start work','cell-toggle']],id:x=>x.from+' '+x.to,open:id=>{const [a,b]=id.split(' ');edgeSheet(a,b)},
-  load:s=>{const t=s.q.toLowerCase(),base=lines().filter(x=>(!s.ws||x.from===s.ws||x.to===s.ws)&&(!t||(name(x.from)+' '+name(x.to)).toLowerCase().includes(t))).sort((a,b)=>byName(nm(a.from),nm(b.from))||byName(nm(a.to),nm(b.to)));return localPage(base,RULE_FILTERS.map(([k])=>[k,FN[k]]),s)},
+  load:s=>{if(!groupById(s.group))s.group='';drawGroupNote(s.group);const t=s.q.toLowerCase(),base=lines().filter(x=>(!s.group||inGroup(s.group,x.from)&&inGroup(s.group,x.to))&&(!s.ws||x.from===s.ws||x.to===s.ws)&&(!t||(name(x.from)+' '+name(x.to)).toLowerCase().includes(t))).sort((a,b)=>byName(nm(a.from),nm(b.from))||byName(nm(a.to),nm(b.to)));return localPage(base,RULE_FILTERS.map(([k])=>[k,FN[k]]),s)},
   cells:x=>[el('strong',{},name(x.from)),'→ '+name(x.to),ruleSwitch(x,'mf'),ruleSwitch(x,'delegate'),ruleSwitch(x,'start')],
   none:()=>workspaces.length>1?empty('No connections yet','Two workspaces work together only when you allow it.',button('Add connection',()=>edgeSheet(),'primary')):empty('Add at least two workspaces','Permissions are set for each direction.',el('a',{class:'button primary',href:'#add'},'Add workspace'))});
+ function drawGroupNote(gid){const g=groupById(gid);groupNote.hidden=!g;if(!g)return;
+  groupNote.replaceChildren(g.talk?g.name+' lets all its members message each other. These connections add tasks and Start work.':g.name+' does not let all its members message each other. Only these connections with Messages and files on may.',' ',el('a',{href:'#groups?open='+enc(g.id)},'Change it under Groups'))}
  await lv.draw();if(v!==epoch)return;
  const seen=new Set(),clean=allows.filter(a=>isKnown(a.from)&&isKnown(a.to)).filter(a=>{const k=[a.from,a.to,a.kind,a.key,a.mode].join('|');if(seen.has(k))return false;seen.add(k);return true});
  const kindText={start:'start work',delegate:'give a task',files:'send files'},n=lines().length;
- show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Who can do what'),el('p',{class:'meta muted'},plural(n,'connection','connections')+' between '+plural(workspaces.length,'workspace','workspaces'))),lv.node,
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Who can do what'),el('p',{class:'meta muted'},plural(n,'connection','connections')+' between '+plural(workspaces.length,'workspace','workspaces'))),groupNote,lv.node,
   panel('Permissions workspaces gave',...(clean.length?clean.map(a=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(a.to)+' lets '+name(a.from)+' '+(kindText[a.kind]||a.kind||'act')+(a.key?': '+a.key:''))),el('span',{class:'badge'},a.mode==='permanent'?'Always':'Once'))):[empty('None yet','When a workspace asks to start a task, the workspace receiving it can allow it. Nothing to do now.')])));
  pageParams(()=>lv.draw());
 }
