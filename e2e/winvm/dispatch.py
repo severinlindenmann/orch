@@ -62,12 +62,19 @@ def runner_mode() -> str:
     return r.stdout.strip() if r.returncode == 0 else "github"
 
 
-def release_heads() -> list[str]:
+def release_heads() -> list[str] | None:
     """Heads of open release pull requests: develop -> main of THIS repository only. The repository is public: a
-    pull request from a fork (or any other branch) never reaches this Mac."""
+    pull request from a fork (or any other branch) never reaches this Mac. None when GitHub did not answer (a short
+    network or GitHub failure): the loop then waits and asks again, it never ends the service (ORCH-3864)."""
     r = gh("pr", "list", "--repo", REPO, "--base", "main", "--head", "develop", "--state", "open", "--json",
-           "headRefOid,headRefName,isDraft,isCrossRepository")
-    return [p["headRefOid"] for p in json.loads(r.stdout or "[]") if trusted_release(p)]
+           "headRefOid,headRefName,isDraft,isCrossRepository", check=False)
+    try:
+        prs = json.loads(r.stdout or "[]") if r.returncode == 0 else None
+    except json.JSONDecodeError:
+        prs = None
+    if prs is None:
+        return None
+    return [p["headRefOid"] for p in prs if trusted_release(p)]
 
 
 def trusted_release(p: dict) -> bool:
@@ -135,6 +142,12 @@ def main() -> int:
         st = json.loads(state_file.read_text()) if state_file.exists() else {}
         mode = runner_mode()
         heads = release_heads() if mode == "winvm" else []
+        if heads is None:  # GitHub did not answer: no pick without the release pull requests, ask again next minute
+            print("GitHub did not answer the release pull request list; trying again in a minute", flush=True)
+            if a.once or a.dry_run:
+                return 1
+            time.sleep(60)
+            continue
         dev = develop_head() if mode == "winvm" else None
         statuses = {s: v for s in {*heads, *([dev] if dev else [])} if (v := status_of(s))}
         nxt = pick(mode, heads, dev, statuses, st.get("nightly_done"), dt.datetime.now(dt.timezone.utc))
