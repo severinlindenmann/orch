@@ -641,7 +641,20 @@ def test_outside_machine_without_connection_exits_3(monkeypatch, tmp_path, capsy
         "other site 1.1.1.1 reached, other site 9.9.9.9 reached"
     )
     said = capsys.readouterr().out
-    assert "tried once more on another one" in said and "192.0.2.1 timed out" in said
+    assert "runs once more on another machine" in said and "192.0.2.1 timed out" in said
+
+
+def test_server_that_takes_the_connection_and_hangs_stays_exit_1(monkeypatch, tmp_path):
+    # a read timeout after the server accepted is the server, not the GitHub machine
+    monkeypatch.setattr(lc, "reach", lambda h, port=443, timeout=8: "reached")
+    for f in ("health", "tls", "hsts", "admin_closed_on_site"):
+        monkeypatch.setattr(lc, f, lambda b: (_ for _ in ()).throw(TimeoutError("read timed out")))
+    monkeypatch.setattr(lc, "public_addresses", lambda *b: ["192.0.2.1"])
+    monkeypatch.setattr(lc, "admin_ports_closed", lambda hosts: "closed")
+    out = tmp_path / "r.json"
+    assert lc.main(["--where", "outside", "--out", str(out)]) == 1
+    res = json.loads(out.read_text())
+    assert res["unreachable"] is False and "192.0.2.1 reached" in res["network"]
 
 
 def test_outside_real_failure_stays_exit_1(monkeypatch, tmp_path):

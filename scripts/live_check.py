@@ -90,7 +90,7 @@ class Skip(Exception):
 
 def unreachable_error(e: BaseException) -> bool:
     """The connection itself failed (timed out, refused, no route, name not found): this machine did not get
-    an answer at all. A TLS fault (an expired or wrong one too), an HTTP answer or a wrong body is a real failure."""
+    an answer at all. A TLS fault, an HTTP answer or a wrong body is a real failure."""
     if isinstance(e, urllib.error.HTTPError):
         return False
     if isinstance(e, urllib.error.URLError) and isinstance(e.reason, BaseException):
@@ -241,17 +241,20 @@ def reach(host: str, port: int = 443, timeout: float = TIMEOUT) -> str:
         return "no route" if e.errno in NO_ROUTE else (e.strerror or type(e).__name__).lower()
 
 
-def network_line(bases: list[str]) -> str:
+def network_line(bases: list[str]) -> tuple[str, bool]:
     """Which address timed out and whether other sites answer, since a connection error names only the
-    last address tried (on GitHub's machines: 'Network is unreachable' from IPv6, which they lack, 12 Dec)."""
+    last address tried (on GitHub's machines: 'Network is unreachable' from IPv6, which they lack, 12 Dec).
+    Second value: some server address took a connection, so the failures were the servers, not this machine
+    (one that accepts and then hangs or resets is a real fault)."""
     try:
         addrs = public_addresses(*bases)
     except (OSError, AssertionError) as e:
         addrs, parts = [], [f"name lookup failed ({e})"]
-    else:
-        parts = [f"{a} {reach(a)}" for a in addrs]
+    states = {a: reach(a) for a in addrs}
+    if addrs:
+        parts = [f"{a} {st}" for a, st in states.items()]
     parts += [f"other site {c} {reach(c)}" for c in CONTROL]
-    return "port 443 from here: " + ", ".join(parts)
+    return "port 443 from here: " + ", ".join(parts), "reached" in states.values()
 
 
 def admin_ports_closed(hosts: str | list[str]) -> str:
@@ -561,7 +564,8 @@ def run(a: argparse.Namespace) -> dict:
     extra = {}
     if a.where == "outside" and failed and all(c.get("unreachable") for c in failed):
         # every failure is no connection at all: the GitHub machine, not relay or publish (4 and 12 Dec)
-        extra = {"unreachable": True, "network": network_line([a.relay, a.publish])}
+        line, server_answered = network_line([a.relay, a.publish])
+        extra = {"unreachable": not server_answered, "network": line}
     return {
         "schema": "orch.livecheck/1",
         "source": "orch",
@@ -582,8 +586,8 @@ def text(res: dict) -> str:
     head = [res["summary"]]
     if res.get("unreachable"):
         head.append(
-            "No connection to the servers at all from this machine, so it is tried once more on another "
-            f"one. {res['network']}"
+            "No connection to the servers at all from this machine (exit 3: on GitHub the check runs once "
+            f"more on another machine and that result counts). {res['network']}"
         )
     return "\n".join([*head, *(f"{mark[c['ok']]} {c['name']}: {c['detail']}" for c in res["checks"])])
 
