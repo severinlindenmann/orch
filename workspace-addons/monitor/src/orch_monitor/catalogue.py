@@ -153,7 +153,9 @@ def _own(p: Path) -> bool:
 
 def _in_use(path: Path, cwds: list[str] | None) -> bool:
     if cwds is None:
-        return False  # cwd list unknown (Windows): age and pattern still hold; Windows refuses open folders
+        # The list could not be read. Windows never gives one (it refuses to remove an open folder itself);
+        # elsewhere lsof is missing or took too long, often under load: unknown counts as in use, never as free.
+        return os.name != "nt"
     p = os.path.normcase(os.path.normpath(str(path)))
     for c in cwds:
         c = os.path.normcase(os.path.normpath(c))
@@ -228,7 +230,7 @@ def measure(entry: str, root: Path | None = None) -> dict:
     """{size_gb, count, can_go_gb} of one entry (time-capped)."""
     if entry in FOLDERS:
         base, _ = _folder_rules()[entry]
-        cands = find(entry, root, cwds=None)
+        cands = find(entry, root, cwds=[])  # a size estimate only: nothing is removed here
         size = _size(base) if base.is_dir() and not _is_link(base) else 0
         return {
             "size_gb": round(size / GB, 2),
