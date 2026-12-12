@@ -458,7 +458,7 @@ OUTBOUND = {
     ("relay.py", "_flush_outbox"): {"scan_outgoing"},  # an old outbox entry is scanned again before it posts
     ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
     ("relay.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
-    ("publish.py", "scan_files"): {"find"},  # every publish upload runs this on the plain bytes
+    ("publish.py", "scan_files"): {"scan_file"},  # every publish upload runs this on the plain bytes
     ("publish.py", "scan_names"): {"find"},  # the shared name and every path inside (ORCH-2076)
     ("publish.py", "bundle"): {"scan_files"},
     ("publish.py", "pack"): {"scan_files"},
@@ -468,7 +468,8 @@ OUTBOUND = {
     ("net.py", "profile"): {"refuse_if_secret_in"},  # relay and publish profile description and tags
     # refuse_if_secret runs it on the file and every unpacked member
     ("secretscan.py", "_scan_bytes"): {"find"},
-    ("secretscan.py", "refuse_if_secret"): {"_scan_bytes"},
+    ("secretscan.py", "refuse_if_secret"): {"scan_file"},
+    ("secretscan.py", "scan_file"): {"_scan_bytes", "_unpacked"},  # one scan of file bytes (ORCH-3718)
     ("secretscan.py", "refuse_if_secret_in"): {"find"},
 }
 # functions that put bytes on the wire without scanning themselves, because their caller did (the scanned

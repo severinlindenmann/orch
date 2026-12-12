@@ -28,7 +28,8 @@
    "can_off": false,
    "edit_why": "Comes with orch; orch keeps it up to date",
    "actions": [],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "skill:orch:orch-dashboard",
@@ -51,7 +52,8 @@
    "can_off": true,
    "edit_why": "Comes with orch; orch keeps it up to date",
    "actions": [],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "skill:orch:orch-focus",
@@ -74,7 +76,8 @@
    "can_off": true,
    "edit_why": "Comes with orch; orch keeps it up to date",
    "actions": [],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "skill:orch:orch-hello",
@@ -96,7 +99,14 @@
    "can_off": true,
    "edit_why": "Comes with orch; orch keeps it up to date",
    "actions": [],
-   "can_delete": false
+   "can_delete": false,
+   "looks": [
+    {
+     "say": "It has no description, so helpers do not know when to use it.",
+     "fix": "It comes with orch, so an orch update fixes it. Until then, turn it off here if it gets in the way.",
+     "detail": "Has no real description"
+    }
+   ]
   },
   {
    "id": "skill:workspace:invoice-export",
@@ -125,7 +135,8 @@
    },
    "actions": [],
    "tool_limit": "Codex has no switch for one folder's skills (only for every folder at once), so Codex still sees it",
-   "can_delete": true
+   "can_delete": true,
+   "looks": []
   },
   {
    "id": "skill:workspace:weekly-report",
@@ -154,7 +165,8 @@
    "tool_limit": "Codex has no switch for one folder's skills (only for every folder at once), so Codex still sees it",
    "can_delete": true,
    "copy": "A different copy is also on your computer",
-   "copy_hint": "Helpers can get both copies. Keep one, so every helper gets the same."
+   "copy_hint": "Helpers can get both copies. Keep one, so every helper gets the same.",
+   "looks": []
   },
   {
    "id": "skill:workspace:release-check",
@@ -184,7 +196,14 @@
    },
    "actions": [],
    "tool_limit": "Codex has no switch for one folder's skills (only for every folder at once), so Codex still sees it",
-   "can_delete": true
+   "can_delete": true,
+   "looks": [
+    {
+     "say": "It needs a program that is not installed on this computer.",
+     "fix": "Install playwright on this computer (or ask whoever looks after it), or turn it off here if you do not use it.",
+     "detail": "Not ready here: a program it needs is not installed (playwright)"
+    }
+   ]
   },
   {
    "id": "skill:workspace:docs-page",
@@ -206,7 +225,14 @@
    "can_off": true,
    "actions": [],
    "tool_limit": "Codex has no switch for one folder's skills (only for every folder at once), so Codex still sees it",
-   "can_delete": true
+   "can_delete": true,
+   "looks": [
+    {
+     "say": "orch cannot read the top of its file, so helpers may not find it.",
+     "fix": "In its file, fix the lines at the top (what orch saw is under Details), or turn it off here if you do not use it.",
+     "detail": "orch cannot read its header. Line 3: a value with a colon must be in quotes, or YAML reads it as a map. Put it in quotes."
+    }
+   ]
   },
   {
    "id": "skill:admin:github",
@@ -235,7 +261,8 @@
    "actions": [
     "remove"
    ],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "skill:admin:crm-notes",
@@ -258,7 +285,8 @@
    "actions": [
     "remove"
    ],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "skill:mine:status-page",
@@ -283,7 +311,14 @@
    "can_off": true,
    "edit_why": "Editing your computer's own files comes in a later version",
    "actions": [],
-   "can_delete": true
+   "can_delete": true,
+   "looks": [
+    {
+     "say": "It is marked as no longer used, but helpers still get it.",
+     "fix": "Turn it off, or delete it if nobody needs it any more.",
+     "detail": "Retired, but helpers still see it"
+    }
+   ]
   },
   {
    "id": "skill:mine:weekly-report",
@@ -305,7 +340,8 @@
    "actions": [],
    "can_delete": true,
    "copy": "A different copy is also in this workspace",
-   "copy_hint": "Helpers can get both copies. Keep one, so every helper gets the same."
+   "copy_hint": "Helpers can get both copies. Keep one, so every helper gets the same.",
+   "looks": []
   },
   {
    "id": "skill:mine:spreadsheets",
@@ -328,7 +364,8 @@
    "can_off": true,
    "edit_why": "Editing your computer's own files comes in a later version",
    "actions": [],
-   "can_delete": true
+   "can_delete": true,
+   "looks": []
   },
   {
    "id": "skill:mine:translate",
@@ -349,7 +386,8 @@
    "note": "Codex still sees it",
    "edit_why": "Editing your computer's own files comes in a later version",
    "actions": [],
-   "can_delete": true
+   "can_delete": true,
+   "looks": []
   },
   {
    "id": "skill:admin:sql-style",
@@ -368,7 +406,8 @@
    ],
    "can_off": false,
    "newer": "Your admin has a newer version than the one you removed",
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   }
  ],
  "instructions": [
@@ -389,7 +428,8 @@
    "switch": "claude",
    "can_off": true,
    "edit_why": "Editing your computer's own files comes in a later version",
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "instructions:workspace:AGENTS.md",
@@ -411,7 +451,8 @@
     "id": "e_22f3f65bf967ee525015cf3c",
     "mode": "text"
    },
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "instructions:workspace:CLAUDE.md",
@@ -433,7 +474,8 @@
     "id": "e_f58abecc49d5b1af9250e645",
     "mode": "text"
    },
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "instructions:orch:AGENTS.orch.md",
@@ -452,7 +494,8 @@
    "locked": "Written by orch: one block for each add-on that is on. Turn the add-on off to remove its block",
    "can_off": false,
    "edit_why": "Comes with orch; orch keeps it up to date",
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   }
  ],
  "services": [
@@ -477,7 +520,8 @@
    "signin_state": "connected",
    "signin": "Signed in and working (checked 2026-11-19 09:12)",
    "can_delete": false,
-   "check_hint": "Also finds the services in your Claude account. This may take a moment"
+   "check_hint": "Also finds the services in your Claude account. This may take a moment",
+   "looks": []
   },
   {
    "id": "service:mine:context7",
@@ -502,7 +546,8 @@
    "signin": "Needs a sign-in. Open Claude Code, type /mcp and sign in to context7 again (checked 2026-11-19 09:12)",
    "tool_limit": "Codex ignores this folder's own settings until you trust this folder in Codex",
    "can_delete": false,
-   "check_hint": "Also finds the services in your Claude account. This may take a moment"
+   "check_hint": "Also finds the services in your Claude account. This may take a moment",
+   "looks": []
   },
   {
    "id": "service:admin:crm",
@@ -527,7 +572,14 @@
    "signin": "Its login is stored here",
    "signin_state": "connected",
    "can_delete": false,
-   "check_hint": "Also finds the services in your Claude account. This may take a moment"
+   "check_hint": "Also finds the services in your Claude account. This may take a moment",
+   "looks": [
+    {
+     "say": "Its login is not stored here.",
+     "fix": "Store its login with orch on this computer (or ask whoever looks after it), or turn it off here if you do not use it.",
+     "detail": "Its login is not stored here"
+    }
+   ]
   },
   {
    "kind": "service",
@@ -548,7 +600,8 @@
    "manage_in": "Claude",
    "description": "Web service at mcp.linear.app",
    "signin_state": "connected",
-   "signin": "Signed in and working (checked 2026-11-19 09:12)"
+   "signin": "Signed in and working (checked 2026-11-19 09:12)",
+   "looks": []
   },
   {
    "kind": "service",
@@ -565,7 +618,8 @@
    "where": "mine",
    "manage_in": "Copilot CLI",
    "description": "Program on this computer: npx",
-   "signin": "Not checked yet. The sign-in itself happens in your helper tool, not in orch"
+   "signin": "Not checked yet. The sign-in itself happens in your helper tool, not in orch",
+   "looks": []
   },
   {
    "kind": "service",
@@ -589,7 +643,14 @@
    "manage_in": "Claude",
    "description": "In your Claude account",
    "signin_state": "needs-sign-in",
-   "signin": "Needs a sign-in. Open Claude Code, type /mcp and sign in to Gmail again (checked 2026-11-19 09:12)"
+   "signin": "Needs a sign-in. Open Claude Code, type /mcp and sign in to Gmail again (checked 2026-11-19 09:12)",
+   "looks": [
+    {
+     "say": "It needs a sign-in before helpers can use it.",
+     "fix": "Open Claude Code, type /mcp and sign in to Gmail again",
+     "detail": "Needs a sign-in. Open Claude Code, type /mcp and sign in to Gmail again"
+    }
+   ]
   }
  ],
  "logins": [
@@ -608,7 +669,8 @@
    "tools": {},
    "problems": [],
    "actions": [],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "login:workspace:crm",
@@ -625,7 +687,8 @@
    "tools": {},
    "problems": [],
    "actions": [],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   },
   {
    "id": "login:admin:key-deploy-token",
@@ -639,7 +702,8 @@
    "tools": {},
    "problems": [],
    "actions": [],
-   "can_delete": false
+   "can_delete": false,
+   "looks": []
   }
  ],
  "bin": [
