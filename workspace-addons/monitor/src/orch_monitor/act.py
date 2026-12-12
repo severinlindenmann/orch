@@ -227,6 +227,12 @@ def _proposal(st: dict, rule: dict, target: dict, now: float) -> dict | None:
     return {"id": pid, **prop}
 
 
+def drop_proposal(st: dict, alert: dict | None) -> None:
+    """An alert's proposal goes with the alert: when it is replaced by a newer one or the rule clears."""
+    if alert and alert.get("proposal"):
+        st.get("proposals", {}).pop(alert["proposal"], None)
+
+
 def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st: dict, ctx, now: float) -> list:
     """Do what the rule says for this event. Returns audit-style records of what happened (also written)."""
     out: list[dict] = []
@@ -242,6 +248,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
 
     if event == "clear":
         had_alert, had_hold = alerts.pop(key, None), holds.pop(key, None)  # both always go
+        drop_proposal(st, had_alert)  # and the button that came with it (ORCH-3809)
         if had_alert is not None or had_hold is not None:
             out.append({"rule": rule["id"], "target": target["key"], "do": "clear", "value": value})
         ep.pop("limit_counted", None)
@@ -266,6 +273,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             }
         if not speak:
             return _write(root, out)
+        ep["spoke_value"] = value  # the next "worse" compares with this, not with the value at firing (ORCH-3809)
         alert = {
             "rule": rule["id"],
             "title": rule["title"],
@@ -279,6 +287,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "computer": target.get("computer", "this"),
         }
         if do == "suggest":
+            drop_proposal(st, alerts.get(key))  # one proposal per alert: the newer one replaces it
             prop = _proposal(st, rule, target, now)
             if prop:
                 alert["proposal"] = prop["id"]
