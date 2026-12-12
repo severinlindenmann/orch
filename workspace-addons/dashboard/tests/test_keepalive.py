@@ -117,18 +117,12 @@ def test_100_continue_does_not_end_the_connection(server):
     try:
         s.sendall(b"GET /style.css HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: 100-continue\r\n\r\n")
         out = b""
-        while b"text/css" not in out or not out.rstrip().endswith(b"}") and len(out) < 200000:
+        while out.count(b"\r\n\r\n") < 2:  # the interim answer's head and the real answer's head
             got = s.recv(65536)
-            if not got:
-                break
+            assert got, "the connection closed"
             out += got
-            if b"\r\n\r\n" in out.split(b"100 Continue", 1)[-1]:
-                break
-        interim, rest = out.split(b"\r\n\r\n", 1)
-        assert b"100 Continue" in interim and b"connection: close" not in interim.lower()
-        assert (
-            b" 200 " in rest.split(b"\r\n", 1)[0]
-            and b"connection: close" not in rest.split(b"\r\n\r\n")[0].lower()
-        )
+        interim, head = out.split(b"\r\n\r\n")[:2]
+        assert b" 100 " in interim.split(b"\r\n", 1)[0] and b"connection: close" not in interim.lower()
+        assert b" 200 " in head.split(b"\r\n", 1)[0] and b"connection: close" not in head.lower()
     finally:
         s.close()
