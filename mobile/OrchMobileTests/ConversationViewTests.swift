@@ -20,6 +20,18 @@ final class ConversationViewTests: XCTestCase {
             if ConversationRules.leftEnd(d) { XCTAssertFalse(ConversationRules.reachedEnd(d - jumpRow), "row shown at \(d)") }
         }
     }
+    /// ORCH-3999 (owner 11 Dec): an empty band between the last message and the message box closes by itself. At the
+    /// true end the list sits the message box's height (its bottom inset) past its content: that is no band.
+    func testAnEmptyBandBelowTheEndIsSeenOnlyPastTheTrueEnd() {
+        let inset: CGFloat = 120   // message box and "is working…" line
+        func blank(_ offset: CGFloat) -> Bool { ConversationRules.blankBelowEnd(contentHeight: 983, offset: offset, containerHeight: 576, bottomInset: inset) }
+        XCTAssertFalse(blank(983 - 576 + inset), "at the end")
+        XCTAssertFalse(blank(983 - 576 + inset + 20), "a small pull is no band")
+        XCTAssertTrue(blank(983 - 576 + inset + 130), "the band of the owner's picture")
+        XCTAssertFalse(blank(200), "scrolled up")
+        XCTAssertFalse(ConversationRules.blankBelowEnd(contentHeight: 300, offset: 400, containerHeight: 576, bottomInset: inset),
+                       "a short chat sits at the bottom of its window: nothing to close")
+    }
     /// ORCH-3544: a new last message while the list is at its end never starts an animated scroll (it chased the end
     /// without stopping under the Add sheet and the app never went idle); away from the end only the person's own glides.
     func testANewLastMessageAtTheEndJumpsAndNeverGlides() {

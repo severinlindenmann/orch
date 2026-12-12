@@ -21,6 +21,12 @@ PATTERNS = {
     "api-key": rb"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
     "aws-key": rb"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
     "slack-token": rb"(?<![A-Za-z0-9])xox[abprs]-[A-Za-z0-9-]{10,}",
+    # R5.2, the same forms as the core's secret scan (orch.secretscan): Stripe live and webhook keys, Google API
+    # keys, GitLab personal tokens, JWTs (one start per run of their characters, possessive parts)
+    "stripe-key": rb"(?<![A-Za-z0-9])(?:sk|rk)_live_[A-Za-z0-9]{16,}|(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{24,}",
+    "google-key": rb"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}",
+    "gitlab-token": rb"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}",
+    "jwt": rb"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{5,}",
 }
 TICKET_PATTERNS = {"token-field": rb'"token"\s*:\s*"'}  # any ticket JSON
 

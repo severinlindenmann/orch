@@ -68,7 +68,7 @@ Hosting it on our machine (sleep, start at boot, private network only, encrypted
 
 One transcription at a time (the model uses all its threads); 4 more may wait, then `busy`. Long recordings run in
 pieces of about 5 minutes cut at a quiet moment, and a short voice memo goes between two pieces. Per token: a
-per-minute limit (default 30) and at most 4 open jobs. All stored recordings together: 2 GB.
+per-minute limit on uploads (default 30; polling a job does not count) and at most 4 open jobs. All stored recordings together: 2 GB.
 
 ## Memory when idle
 

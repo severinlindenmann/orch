@@ -1525,3 +1525,39 @@ async fn workspaces_say_who_each_one_talks_with() {
     assert_eq!(talks(&b.id), Some(json!([a.id])), "{v}");
     assert_eq!(talks(&c.id), Some(json!([])), "one way is not enough: {v}");
 }
+
+/// ORCH-3727: a push to Apple that stalls never holds up the workspace's send; the message is stored and the
+/// reply comes at once. Two phones are pushed at the same time, not one after the other.
+#[tokio::test]
+async fn a_stalled_push_does_not_hold_up_the_send() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    for (i, p) in [t.pair_phone(&[&a]).await, t.pair_phone(&[&a]).await]
+        .iter()
+        .enumerate()
+    {
+        let tok = format!("abcdef012{i}{}", "0".repeat(54));
+        let (s, v) = t
+            .phone(
+                p,
+                "POST",
+                "/v1/phone/push",
+                Some(json!({"apns_token": tok, "sandbox": true})),
+            )
+            .await;
+        assert_eq!(s, 204, "{v}");
+    }
+    *t.push.delay.lock().unwrap() = Some(std::time::Duration::from_secs(60));
+    let started = std::time::Instant::now();
+    question(&t, &a, "still there?", "q1").await; // stored: 201
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "the send waited {:?} for the push",
+        started.elapsed()
+    );
+    assert_eq!(
+        t.push.sent.lock().unwrap().len(),
+        2,
+        "both phones pushed at once"
+    );
+}

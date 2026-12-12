@@ -22,16 +22,30 @@ _RX = [
     re.compile(
         r"\b(?:orn|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"
     ),  # ors_: a signing key (signkey.py); odt_: dashboard login token (ORCH-1035)
-    re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    # Stripe webhook secret, Twilio API key SID (ORCH-3724). A distinctive prefix also counts glued after `_`
+    # (MY_ghp_..., ORCH-3724): `(?<![A-Za-z0-9])` instead of \b, which `_` defeats
+    re.compile(
+        r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"
+        r"|(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{24,}|(?<![A-Za-z0-9])SK[0-9a-f]{32}(?![A-Za-z0-9])"
+    ),
+    re.compile(
+        r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"
+    ),
+    # Slack: bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens
+    re.compile(
+        r"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}"
+        r"|(?<![A-Za-z0-9])(?:xox[abceprs]|xoxe\.xox[bp]|xapp)-[A-Za-z0-9-]{10,}"
+    ),
+    re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     # JWT: one start per run of its characters (`-` is one of them but no word character: a \b start after
     # every `-` made "eyJ-eyJ-..." quadratic), the parts possessive
     re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{5,}"),
     re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}"),
     # Google API key, Hugging Face, npm, PyPI, SendGrid, DigitalOcean
-    re.compile(r"\bAIza[0-9A-Za-z_-]{35}|\bhf_[A-Za-z0-9]{30,}|\bnpm_[A-Za-z0-9]{36}"),
+    re.compile(
+        r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}|(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}"
+        r"|(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}"
+    ),
     re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{50,}|\bSG\.[\w-]{22}\.[\w-]{43}|\bdop_v1_[a-f0-9]{64}"),
     re.compile(r"\bdapi[a-f0-9]{32}(?:-\d+)?\b"),  # Databricks personal access token (ORCH-2795)
     # user:password@ in any URL (postgres://u:p@db, https://bob:pw@git...): one start per scheme run, the user
@@ -1328,8 +1342,12 @@ def find(
 
     found: dict[tuple[int, str], None] = {}
 
+    starts = [
+        m.start() for m in re.finditer("\n", text)
+    ]  # once: counting per match was quadratic (ORCH-3724)
+
     def line_of(pos: int) -> int:
-        return text.count("\n", 0, pos) + 1
+        return bisect.bisect_left(starts, pos) + 1
 
     for kind, rx in PATTERNS:
         for m in rx.finditer(text):
@@ -1554,6 +1572,8 @@ def _views(window: bytes):
     """Every reading of a window of bytes that could show a secret: UTF-8, Latin-1, and UTF-16 (either byte
     order, either alignment). No guessing which one the file "really" is: all of them are scanned."""
     yield window.decode("utf-8", "replace")
+    if b"\0" in window:  # NULs dropped: ASCII inside UTF-32 at any alignment, NUL-padded database fields
+        yield window.replace(b"\0", b"").decode("utf-8", "replace")
     yield window.decode("latin-1")
     for off in (0, 1):
         part = window[off : len(window) - ((len(window) - off) % 2)]
@@ -1647,6 +1667,7 @@ def _scan_bytes(
     code: bool = False,
     markup: bool = False,
     style: bool = False,
+    test: bool = False,
 ) -> list[dict]:
     """The hits of the first window and reading that has any, lines counted from the file's start."""
     from orch import pngpixels
@@ -1671,6 +1692,7 @@ def _scan_bytes(
                         labels=labels,
                         code=code,
                         shape=True,
+                        test=test,
                         markup=markup and not start,
                         style=style and not start,
                     )
@@ -1680,6 +1702,36 @@ def _scan_bytes(
             if start + step >= len(blob):
                 break
     return []
+
+
+def scan_file(
+    data: bytes,
+    root: Path | None = None,
+    *,
+    name: str | None = None,
+    strict: bool = False,
+    test: bool = False,
+) -> tuple[list[dict], bool]:
+    """(hits, inside) for one file: the one scan every door uses for file bytes (relay sends, publish uploads,
+    `orch secret scan`; R4.3, ORCH-3718). The file itself, then what is packed inside it (zip, docx and the
+    like, gzip, tar; nested, within one unpack budget), each in overlapping windows read in every encoding
+    (_views). name picks the code, page, style sheet and test-file readings for the file itself, never for
+    what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan cannot run
+    (a container over the budget too): callers refuse, never pass."""
+    for blob in _unpacked(data, [_UNPACK_LIMIT]):
+        own = blob is data
+        found = _scan_bytes(
+            blob,
+            root,
+            strict,
+            code=is_code(name) and own,
+            markup=is_markup(name) and own,
+            style=is_style(name) and own,
+            test=test and own,
+        )
+        if found:
+            return found, not own
+    return [], False
 
 
 def refuse_if_secret(
@@ -1700,22 +1752,8 @@ def refuse_if_secret(
     unpacked from it. Every file is read with the
     value-shape rule (find(shape=True)). The refusal names the file and the line (ORCH-2511), never the
     value."""
-    found: list[dict] = []
-    inside = False
     try:
-        for blob in _unpacked(data, [_UNPACK_LIMIT]):
-            own = blob is data
-            found = _scan_bytes(
-                blob,
-                root,
-                strict,
-                code=is_code(name) and own,
-                markup=is_markup(name) and own,
-                style=is_style(name) and own,
-            )
-            if found:
-                inside = not own
-                break
+        found, inside = scan_file(data, root, name=name, strict=strict)
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
         raise Refused(
             f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."

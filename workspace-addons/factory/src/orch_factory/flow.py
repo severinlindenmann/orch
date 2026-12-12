@@ -6,7 +6,7 @@ from datetime import datetime
 
 from . import ask, authority, autopilot, commands, handover, irreversible, measure, orchcli
 from .render import clean
-from .store import Refused, Store, clock, digest, validate
+from .store import Refused, Store, clock, digest, factory_ext, validate
 
 TINY_COUNT, TINY_MINUTES = 3, 30
 
@@ -190,7 +190,7 @@ def derive(root, store, ticket, tickets=None):
         "tasks": {},
         "crew": {},
         "cap": 0,
-        "used": ticket.get("ext", {}).get("factory", {}).get("budget", {}).get("active_min_used", 0),
+        "used": factory_ext(ticket).get("budget", {}).get("active_min_used", 0),
         "edit": None,
         "last_answer": None,
         "last_stop": None,
@@ -223,7 +223,7 @@ def derive(root, store, ticket, tickets=None):
         t["agent"] = agents.get(t["role"])
     crew = {}
     for t in tickets:
-        x = t.get("ext", {}).get("factory", {})
+        x = factory_ext(t)
         if (
             x.get("role") == "crew"
             and x.get("order") == tid
@@ -757,7 +757,7 @@ def reconcile(root):
         tickets = orchcli.tickets(root)
         ask.resume(root, tickets)
         for t in tickets:
-            ext = t.get("ext", {}).get("factory", {})
+            ext = factory_ext(t)
             if ext.get("role") != "order":
                 continue
             item = {"order": t["id"], "problems": [], "consumed": [], "unconsumed": [], "orphans": []}

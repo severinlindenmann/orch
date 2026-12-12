@@ -263,3 +263,13 @@ def test_a_wrong_kind_in_a_builtin_change_keeps_the_builtin():
         )
     }
     assert rs["b-disk-low"] == good["b-disk-low"] and rs["b-uv-cache"] == good["b-uv-cache"]
+
+
+def test_worse_compares_with_the_value_monitor_last_spoke_at():
+    _events, ep = _run(MEM, [95] * 6)
+    assert judge.worse(MEM, ep, 120)
+    ep["spoke_value"] = 120  # spoke at 120: 120 again is not worse, only clearly further is (ORCH-3809)
+    assert not judge.worse(MEM, ep, 120)
+    assert judge.worse(MEM, ep, 150)
+    ev, ep2 = judge.step(MEM, 70, ep, 10_000)  # cleared: the next episode starts without it
+    assert ev == "clear" and "spoke_value" not in ep2

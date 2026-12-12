@@ -163,3 +163,31 @@ def test_the_secret_scan_still_finds_an_old_login_token(tws):
 
     token = legacy_token_session(tws)["token"]
     assert secretscan.find(f"here is the token {token} for you", strict=False)
+
+
+def test_a_request_checks_only_its_own_session(tws, monkeypatch):
+    """ORCH-3724: a request used to check every stored session (each password session re-reads the people
+    file, a relay session may ask the relay); now only its own sid is looked at."""
+    s = legacy_token_session(tws, "Anna")
+    others = [legacy_token_session(tws, "Bo") for _ in range(3)]
+    checked = []
+    real = dashlogin._door
+    monkeypatch.setattr(dashlogin, "_door", lambda x: checked.append(x.get("sid")) or real(x))
+    assert dashlogin.session(tws, s["cookie"], s["page"])
+    assert dashlogin.alive(tws, s["sid"])
+    assert not {o["sid"] for o in others} & set(checked)
+
+
+def test_sign_out_everywhere_ends_sessions_even_when_the_insights_note_fails(tws, monkeypatch):
+    """ORCH-3724: end_all wrote the Insights end note first; a failed write left every browser signed in."""
+    from orch import pagesession
+
+    s = legacy_token_session(tws)
+
+    def boom(root):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pagesession, "end_insights_session", boom)
+    with pytest.raises(OSError):
+        dashlogin.end_all(tws)
+    assert dashlogin.session(tws, s["cookie"], s["page"]) is None

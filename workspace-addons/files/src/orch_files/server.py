@@ -309,7 +309,10 @@ class Handler(BaseHTTPRequestHandler):
             p = args.get("path")
             if not isinstance(p, str) or index.one(self.root, p) is None:
                 return self._send(404, b"That file is not here any more.")
-            stars = state.star(self.root, p, op == "star")
+            try:
+                stars = state.star(self.root, p, op == "star")
+            except OSError:  # like show_ignored: an answer, never a dropped request (ORCH-3796)
+                return self._send(500, b"That could not be saved. Try again in a moment.")
             return self._json({"result": {"stars": len(stars)}})
         if op == "show_ignored":
             on = args.get("on")

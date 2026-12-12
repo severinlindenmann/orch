@@ -45,7 +45,7 @@ from orch import (
     sessionmode,
     tickets,
 )
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 from orch.procs import pid_started, same_start
 
 LEASE_SECONDS = 30 * 60
@@ -205,7 +205,7 @@ def locked(root: Path, tid: str, wait: float = 10.0):
             PermissionError,
         ):  # Windows: a lock being deleted refuses with PermissionError
             if time.monotonic() > end:
-                raise Refused(f"Ticket {tid} is busy (retried for 10 s). Try again.") from None
+                raise LockBusy(f"Ticket {tid} is busy (retried for 10 s). Try again.") from None
             if _break_dead(lock):
                 continue
             try:
@@ -216,7 +216,7 @@ def locked(root: Path, tid: str, wait: float = 10.0):
             if stale and not _lock_text(lock) and tickets._break_stale(lock):
                 continue  # nobody is named in it (its writer died before writing): the age rule
             if time.monotonic() > end:
-                raise Refused(f"Ticket {tid} is busy (retried for 10 s). Try again.") from None
+                raise LockBusy(f"Ticket {tid} is busy (retried for 10 s). Try again.") from None
             time.sleep(0.01)
     _held.add(lock)
     try:
@@ -295,6 +295,14 @@ def state(rec: dict, at: float | None = None) -> str:
     except (KeyError, ValueError):
         idle = 0
     return "maybe-stale" if idle > lease_seconds() else "alive"
+
+
+def held(root: Path, tid: str) -> bool:
+    """A run record that still counts: its helper is alive or may be (not "dead"). A record left by a helper
+    that was killed (kill -9, power loss) never blocks the waiting line or the dispatcher (ORCH-3720); the
+    next start replaces it."""
+    rec = read(root, tid)
+    return rec is not None and state(rec) != "dead"
 
 
 _Popen = (
@@ -654,8 +662,23 @@ def _pending_add_locked(
     item["human"] = not tool and _human_author(by, via, kind, item.get("phone"))
     if via:
         item["via"] = via
+    if via == "slots":
+        # ORCH-4023: "at" has whole seconds and a file's mtime can be equal too (coarse clock), so two starts
+        # queued in the same moment stood in line by their random ticket ids; seq keeps the order they came in
+        item["seq"] = _next_seq()
     _pending_write(root, tid, items + [item])
     return item
+
+
+_SEQ = [0]
+_SEQ_LOCK = threading.Lock()
+
+
+def _next_seq() -> int:
+    """A wall-clock number in nanoseconds that only grows inside this process (a waiting line tie-breaker)."""
+    with _SEQ_LOCK:
+        _SEQ[0] = max(time.time_ns(), _SEQ[0] + 1)
+        return _SEQ[0]
 
 
 def pending_add(
@@ -856,6 +879,8 @@ def claim(
                     _write(root, cur)
                 raise _busy(cur, why, queued)
             # dead pid, or maybe-stale with --take-over: the old claim is replaced
+            if st == "dead":  # its files go with it (the env file may hold key values; ORCH-3725)
+                _drop_run_files(root, cur["run"])
         if prepare and (ticket.get("status") != "open" or ticket.get("started")):
             raise Refused("Only a ticket in Backlog that no helper started yet can be prepared.")
         _drop_start_prompts_locked(root, tid)
@@ -878,13 +903,19 @@ def claim(
         label = adapters.load(agent, root)["label"]
     except Refused:
         label = agent
-    if prepare:  # not Working: Prepare only fills the ticket, it stays in Backlog
-        # one write with its history line, keeping the revision: the person can edit the ticket meanwhile
-        tickets.set_prepare(
-            root, tid, "preparing", by, run=rec["run"], line=f"{label} is preparing the ticket"
-        )
-    else:
-        tickets.mark_working(root, tid, by, label)
+    try:
+        if prepare:  # not Working: Prepare only fills the ticket, it stays in Backlog
+            # one write with its history line, keeping the revision: the person can edit the ticket meanwhile
+            tickets.set_prepare(
+                root, tid, "preparing", by, run=rec["run"], line=f"{label} is preparing the ticket"
+            )
+        else:
+            tickets.mark_working(root, tid, by, label)
+    except BaseException:
+        # the ticket could not be marked: no claim stays behind it until its lease ends (ORCH-3725)
+        with contextlib.suppress(Exception):
+            release(root, tid, rec["run"])
+        raise
     notify_working(root)
     return rec
 
@@ -962,7 +993,11 @@ def _release_locked(root: Path, tid: str, rec: dict) -> None:
     """Delete the claim and the files made for this run (the caller holds the run lock)."""
     _drop_start_prompts_locked(root, tid)
     _delete(root, tid)
-    for leftover in (f"env-{rec['run']}.json", f"prompt-{rec['run']}.txt", f"hooks-{rec['run']}.json"):
+    _drop_run_files(root, rec["run"])
+
+
+def _drop_run_files(root: Path, run: str) -> None:
+    for leftover in (f"env-{run}.json", f"prompt-{run}.txt", f"hooks-{run}.json"):
         (run_dir(root) / leftover).unlink(missing_ok=True)  # files made for this run only
 
 
@@ -2507,6 +2542,11 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         if p.get("state") == "waiting":  # it waited in line and the guard said no meanwhile: not stuck there
             tickets.set_prepare(root, tid, "not_prepared", "orch", why=why)
         return {"ticket": tid, "prepare": True, "skipped": why}
+    out = health_signed_out(root, agent)
+    if out:  # ORCH-3774: a prepare run that can only fail never starts; it is prepared after the sign-in
+        _drop_prepare_slot(root, tid)
+        tickets.set_prepare(root, tid, "waiting", "orch", why=out["line"], line=out["line"], signin=True)
+        return {"ticket": tid, "prepare": True, "skipped": out["line"], "signin": True}
     if prepare.used(root)["used"] >= prepare.used(root)["limit"]:  # also before it waits in line
         _drop_prepare_slot(root, tid)
         tickets.set_prepare(root, tid, "not_prepared", "orch", why=prepare.LIMIT_WHY)
@@ -2550,6 +2590,12 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         raise
     r["prepare"] = True
     return r
+
+
+def health_signed_out(root: Path, agent: str | None = None) -> dict | None:
+    from orch import health
+
+    return health.signed_out(root, agent)
 
 
 def _drop_prepare_slot(root: Path, tid: str) -> None:

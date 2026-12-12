@@ -368,6 +368,71 @@ def _attach_log(root: Path, tid: str, name: str, log: Path) -> str | None:
 # A repeat every 5 minutes writes 288 logs a day: the run folder of one workspace held 7,700 script logs after
 # three weeks, and everything that lists the folder paid for them (ORCH-2687).
 LOGS_KEPT = 20
+SCRIPT_MINUTES = 60  # a script runs at most this long unless its repeat has a time limit (ORCH-3791)
+TIMED_OUT = 124  # the exit code recorded for a script stopped at its time limit (as `timeout` does)
+
+
+def _limit_minutes(root: Path, tid: str) -> float:
+    """The repeat's own time limit (ext.automation.time_limit), else SCRIPT_MINUTES."""
+    from . import orchcli
+    from .loop import time_limit
+
+    return time_limit(orchcli.ticket(root, tid)) or SCRIPT_MINUTES  # an unreadable ticket: the default
+
+
+def _stop_script(p: subprocess.Popen) -> None:
+    """End a script that went past its time limit, with everything it started (it runs in its own group)."""
+    import signal
+
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=30, check=False
+            )
+        else:
+            os.killpg(p.pid, signal.SIGTERM)
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        p.kill()
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_script(argv: list[str], root: Path, tid: str, out, minutes: float) -> int:
+    """The script in the foreground, in its own process group, stopped at its time limit (exit TIMED_OUT)."""
+    group = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
+    p = subprocess.Popen(
+        argv,
+        cwd=root,
+        stdin=subprocess.DEVNULL,
+        stdout=out,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_TICKET": tid},
+        **group,
+    )
+    try:
+        return p.wait(timeout=minutes * 60)
+    except subprocess.TimeoutExpired:
+        _stop_script(p)
+        return TIMED_OUT
+    except BaseException:
+        _stop_script(p)
+        raise
+
+
 _SCRIPT_LOG = re.compile(r"(t_[a-z0-9]{6,16}-script(?:-[a-z][a-z0-9-]{0,31})?)-\d{8}T\d{6}Z\.log")
 
 
@@ -425,17 +490,14 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
             from . import roles
 
             roles.begin(root, tid, at)
+        minutes = _limit_minutes(root, tid)
+        timed_out = False
         with runfiles.open_append(root / rel) as out:
             try:
-                code = subprocess.run(
-                    argv,
-                    cwd=root,
-                    stdin=subprocess.DEVNULL,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                    env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_TICKET": tid},
-                    check=False,
-                ).returncode
+                code = _run_script(argv, root, tid, out, minutes)
+                if code == TIMED_OUT and time.time() - t0 >= minutes * 60:
+                    timed_out = True
+                    out.write(f"\norch: the script was stopped after {minutes:g} minutes (its time limit).\n")
             except OSError as e:
                 out.write(f"orch: the script could not be started: {e}\n")
                 code = 127
@@ -443,7 +505,13 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
         if code != 0:
             kept = _attach_log(root, tid, name, root / rel)
             where = f" Open {kept} under the ticket's files to read what it printed." if kept else ""
-            on_fail(f"the script {name} stopped with exit code {code}.{where}")
+            if timed_out:
+                on_fail(
+                    f"the script {name} was still running after {minutes:g} minutes and was stopped. "
+                    f"Check what it waits for, or give the repeat a longer time limit.{where}"
+                )
+            else:
+                on_fail(f"the script {name} stopped with exit code {code}.{where}")
         trim_logs(logs)
         return code
     finally:
