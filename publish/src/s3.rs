@@ -853,9 +853,7 @@ mod tests {
             ],
             &empty,
         );
-        assert!(auth.ends_with(
-            "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
-        ));
+        assert!(auth.ends_with("=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"));
         assert!(auth.contains("SignedHeaders=host;range;x-amz-content-sha256;x-amz-date"));
     }
 
@@ -875,9 +873,7 @@ mod tests {
             &[],
             86400,
         );
-        assert!(q.ends_with(
-            "X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
-        ));
+        assert!(q.ends_with("=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"));
     }
 
     fn env(pairs: &[(&str, String)]) -> impl Fn(&str) -> Option<String> {

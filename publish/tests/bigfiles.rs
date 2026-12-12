@@ -1,5 +1,5 @@
-//! Big files in S3 (ORCH-4026), against an in-process fake S3 store that checks every body against the
-//! SHA-256, does multipart uploads, ranges and listings, and can be switched off.
+//! Big files in S3 (ORCH-4026), against an in-process fake S3 store that checks every body against the SHA-256 in its
+//! header, does multipart uploads, ranges and listings, and can be switched off.
 mod common;
 use common::*;
 use orch_publish::bigfiles;
