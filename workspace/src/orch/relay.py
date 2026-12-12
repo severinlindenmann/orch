@@ -772,7 +772,9 @@ def _replace_outbox(p: Path, raw: bytes) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
-        os.replace(tmp, p)
+        from orch import procs
+
+        procs.replace(tmp, p)  # waits out a reader holding it on Windows (ORCH-3981)
     except OSError:
         with contextlib.suppress(OSError):
             tmp.unlink()
@@ -1245,7 +1247,7 @@ def speak_hint(root: Path, ticket: str | None, text: str, summary: str | None = 
     """body.speak = {lang, summary?}; lang: the ticket's last voice message (de-CH is de), else guessed"""
     lang = None
     if ticket:
-        last = str(_v3_state(root).get("lang", {}).get(ticket, ""))[:2]
+        last = str(_v3_state(root, strict=False).get("lang", {}).get(ticket, ""))[:2]
         lang = last if last in ("de", "en") else None
     hint = {"lang": lang or guess_lang(f"{text} {summary or ''}")}
     if summary is not None:
@@ -3219,7 +3221,12 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         m = v.message
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
-        net.write_json(d / f"{m['id']}.json", m)
+        try:
+            net.write_json(d / f"{m['id']}.json", m)
+        except OSError as e:  # ORCH-3981: a Windows lock; not acked, the relay delivers it again next pull
+            log_send_failure(root, "saving a received message", e)
+            acked.remove(m["id"])
+            continue
         arrival[m["id"]] = n
         ok.append(m)
     if ok or rejournal:
@@ -3392,8 +3399,19 @@ def _v3_path(root: Path) -> Path:
     return net.secrets_dir(root) / "phone-v3.json"
 
 
-def _v3_state(root: Path) -> dict:
-    s = net.read_json(_v3_path(root), {})
+def _v3_state(root: Path, strict: bool = True) -> dict:
+    """The phone state. A file that is there but cannot be read right now raises Transient (ORCH-3981): read
+    as empty, the next save dropped the acks, the saved files and the tries, so a phone text ran twice.
+    strict=False (only reads it): empty instead."""
+    try:
+        s = net.read_json_for_write(_v3_path(root), {})
+    except OSError as e:
+        if strict:
+            raise Transient(
+                f"orch could not read the phone state just now ({e.strerror or e}); it tries again on the "
+                "next pull."
+            ) from None
+        s = {}
     s = s if isinstance(s, dict) else {}
     for k, v in (
         ("acked", []),
@@ -3449,8 +3467,12 @@ def _phone_final(root: Path, mid: str) -> bool:
 
 
 def _phone_try_again(root: Path, mid: str) -> None:
-    """Count one more try of a phone message (not marked seen, so the next pull takes it again)."""
-    st = _v3_state(root)
+    """Count one more try of a phone message (not marked seen, so the next pull takes it again). A state that
+    cannot be read right now counts nothing: it is never saved over."""
+    try:
+        st = _v3_state(root)
+    except Transient:
+        return
     tr = st["tries"].get(mid)
     tr = tr if isinstance(tr, dict) else {"n": 0, "first": time.time()}
     st["tries"][mid] = {"n": int(tr.get("n", 0)) + 1, "first": tr.get("first")}
@@ -4766,6 +4788,11 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 and is_peer_status(root, m)
             ):
                 continue  # another reader handled it meanwhile
+        except OSError as e:
+            # ORCH-3981: a file it needs is locked right now (inbox-seen.json, a ticket): not marked seen, the
+            # next pull handles it (every step is idempotent by id); the messages behind it still go
+            log_send_failure(root, "handling a received message", e)
+            continue
         except (KeyError, TypeError, StopIteration, ValueError) as e:
             # one bad message never blocks the queue: it is marked seen with a note, not handled again
             note, auto = f"could not read this message: {clean_untrusted(str(e), 200)}", True
@@ -5369,7 +5396,7 @@ def pickups(root: Path, waiting: bool = False) -> list[dict]:
 
 def _pickups_edit(root: Path, fn) -> None:
     p = _pickups_path(root)
-    data = net.read_json(p, {})
+    data = net.read_json_for_write(p, {})  # unreadable right now: OSError, never saved over (ORCH-3981)
     data = data if isinstance(data, dict) else {}
     fn(data)
     taken = [
@@ -5401,7 +5428,12 @@ def pickup_started(root: Path, mid: str, run: str | None, note: str | None = Non
         out.update({"id": mid, **rec})
 
     with locked(root):
-        _pickups_edit(root, fn)
+        try:
+            _pickups_edit(root, fn)
+        except OSError as e:
+            raise Refused(
+                f"orch could not read the pickup list just now ({e.strerror or e}). Try again in a moment."
+            ) from None
     return out
 
 
@@ -6418,6 +6450,9 @@ def _admin_keys(root: Path, cred: dict, skipped: list[str]) -> None:
         legacy.unlink(missing_ok=True)
 
 
+_OLD_SKILL = ".orch-old"
+
+
 def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str]) -> None:
     agents = root / ".agents" / "skills"
     for n in names:  # refuse before changing anything
@@ -6449,12 +6484,29 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
     gone = skills.removed_shared(root)  # read again: a person may have removed one while this refresh ran
     names[:] = [n for n in names if n not in gone]
     for n in names:
-        dest = agents / n
+        # ORCH-3981: the old copy is moved aside whole and put back when the new one can't go in (a Windows
+        # lock); deleting it first left a skill missing or half there
+        dest, old = agents / n, agents / f".{n}{_OLD_SKILL}"
+        if old.exists() and not dest.exists():
+            os.replace(old, dest)  # last time neither copy went back in: the old one is the only one
+        elif old.exists():
+            shutil.rmtree(old, ignore_errors=True)
         if dest.exists():
-            shutil.rmtree(dest)
-        os.replace(stage / "skills" / n, dest)
+            os.replace(dest, old)
+        try:
+            os.replace(stage / "skills" / n, dest)
+        except OSError:
+            if old.exists() and not dest.exists():
+                os.replace(old, dest)
+            raise
+        shutil.rmtree(old, ignore_errors=True)  # a lock here only leaves a hidden copy, removed next time
     if agents.is_dir():  # shared skills that are no longer assigned
         for d in sorted(agents.iterdir()):
+            if d.name.startswith(".") and d.name.endswith(_OLD_SKILL):
+                base = d.name[1 : -len(_OLD_SKILL)]
+                if (agents / base).exists() or base not in names:  # else the only copy: the next refresh
+                    shutil.rmtree(d, ignore_errors=True)  # an old copy a lock kept last time
+                continue
             if d.is_dir() and not skills._is_link(d) and (d / SHARED_MARK).exists() and d.name not in names:
                 shutil.rmtree(d)
                 skills.unlink_skill(root, d.name)
