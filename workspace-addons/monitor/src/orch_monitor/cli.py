@@ -715,7 +715,9 @@ def before_start(root: Path, now: float | None = None, load_now=None, restart=No
         (restart or _restart_loop)(root, now)
         return {"go": True}
     holds = [
-        h for h in (st.get("holds") or {}).values() if now - busy <= stale or now - (h.get("seen") or h.get("since") or 0) <= stale
+        h
+        for h in (st.get("holds") or {}).values()
+        if now - busy <= stale or now - (h.get("seen") or h.get("since") or 0) <= stale
     ]
     holds = [h for h in holds if not _load_cleared(root, h, load_now)]
     if not holds:
