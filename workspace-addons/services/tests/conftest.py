@@ -51,6 +51,16 @@ def quick_settle(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fresh_lock_token(monkeypatch):
+    """A lock names its holder by pid and start time, cached once per process (procs.own_token). test_found puts a
+    fake `ps` on PATH: a token cached under it names a start time the real `ps` denies later, so a live lock of this
+    process would look like a dead one. Each test starts with an empty cache (ORCH-3846)."""
+    from orch import procs
+
+    monkeypatch.setattr(procs, "_tokens", {})
+
+
+@pytest.fixture(autouse=True)
 def neutral_platform(monkeypatch):
     """Logs stay in the workspace unless a test pretends to be a Mac (the tests run on macOS, Linux and Windows)."""
     from orch_services import store
