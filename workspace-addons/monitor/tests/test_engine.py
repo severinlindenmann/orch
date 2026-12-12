@@ -37,6 +37,11 @@ def smp(t, mem_avail=8.0, free=100.0, procs=()):
 
 @pytest.fixture
 def env(ws, monkeypatch):
+    return make_env(ws, monkeypatch)
+
+
+def make_env(ws, monkeypatch):
+    """The loop with its outside world faked (signals, notices, runs, the orch disk); test_leftovers_spikes too."""
     root, ticket = ws
     tid = ticket["id"]
     notices, signals, runs = [], [], []
@@ -300,6 +305,7 @@ def test_never_a_program_without_a_launch_record_unless_wide(env):
 
 def test_suggest_makes_a_card_and_a_person_presses_it(env, monkeypatch):
     root, tid = env["root"], env["tid"]
+    store.set_builtin(root, "b-leftover-programs", {"then": {"do": "suggest"}})  # it stops by itself by default
     env["runs"][:] = []
     sim = P(12, 1, "Simulator", age=2000)
     st = store.state(root)
