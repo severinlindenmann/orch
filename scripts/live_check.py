@@ -90,7 +90,7 @@ class Skip(Exception):
 
 def unreachable_error(e: BaseException) -> bool:
     """The connection itself failed (timed out, refused, no route, name not found): this machine did not get
-    an answer at all. A TLS or certificate fault, an HTTP answer or a wrong body is a real failure."""
+    an answer at all. A TLS fault (an expired or wrong one too), an HTTP answer or a wrong body is a real failure."""
     if isinstance(e, urllib.error.HTTPError):
         return False
     if isinstance(e, urllib.error.URLError) and isinstance(e.reason, BaseException):
