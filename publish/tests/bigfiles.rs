@@ -1,4 +1,4 @@
-//! Big files in S3 (ORCH-4026), against an in-process fake S3 store that checks every body against its signed
+//! Big files in S3 (ORCH-4026), against an in-process fake S3 store that checks every body against the
 //! SHA-256, does multipart uploads, ranges and listings, and can be switched off.
 mod common;
 use common::*;
@@ -64,12 +64,12 @@ async fn fake_handler(
         )
             .into_response();
     }
-    let signed = parts
+    let claimed = parts
         .headers
         .get("x-amz-content-sha256")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if signed != hexs(&Sha256::digest(&body)) {
+    if claimed != hexs(&Sha256::digest(&body)) {
         return (
             StatusCode::BAD_REQUEST,
             "<Error><Code>XAmzContentSHA256Mismatch</Code></Error>",
@@ -404,7 +404,7 @@ async fn static_app_files_move_and_are_served_under_the_same_address() {
     assert_eq!(r.status, 302);
     let loc = r.headers["location"].to_str().unwrap();
     assert!(loc.starts_with("https://files.test/bkt/"), "{loc}");
-    assert!(loc.contains("X-Amz-Expires=60") && loc.contains("X-Amz-Signature="));
+    assert!(loc.contains("X-Amz-Expires=60") && loc.contains("X-Amz-Credential=testkey"));
     assert_eq!(r.headers["cache-control"], "no-store");
     // the page and small files stay where they were
     assert!(call(&t.public, "GET", "/a/site/", &[], vec![])
