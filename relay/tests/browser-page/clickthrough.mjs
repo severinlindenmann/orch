@@ -57,7 +57,43 @@ async function devFeed(dev) { return (await (await fetch(PUB + '/v1/feed?limit=2
 async function inboxOf(ws) { const x = await wsCall(ws, 'GET', '/v1/inbox'); return (x.items || x).map((i) => i.message || i); }
 const view = (title, status, done, total) => ({ title, status, running: status === 'active', checklist: Array.from({ length: total }, (_, i) => ({ text: 'Step ' + (i + 1), done: i < done })), done, total, history_tail: [], attachments: [] });
 
+// B2 (ORCH-3776): one filled button per relay admin page, counting the top bar, at 1280 and 390, empty and with data.
+// A filled button is any visible control painted in the brand colour (the .btn.primary look). Pages that only show
+// what happened (no main action of their own) have none.
+const NO_MAIN_ACTION = ['messages', 'problems', 'webhooks', 'signatures'];
+async function oneFilledPerPage(browser, stage) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await ctx.addInitScript((t) => { try { sessionStorage.setItem('orch_admin', t); } catch {} }, TOK);
+  const p = await ctx.newPage();
+  await p.goto(ADM + '/admin#overview');
+  await p.locator('#nav a').first().waitFor({ timeout: 15000 });
+  const pages = await p.$$eval('#nav a', (as) => as.map((a) => [a.hash.slice(1), a.textContent.trim()]));
+  const bad = [];
+  for (const [w, h] of [[1280, 800], [390, 844]]) {
+    await p.setViewportSize({ width: w, height: h });
+    for (const [k, title] of pages) {
+      await p.goto(ADM + '/admin#' + k);
+      await p.waitForFunction((t) => document.querySelector('#crumb').textContent === t && !pageLoading && document.querySelector('#app h1'), title, { timeout: 15000 });
+      await p.waitForTimeout(250);
+      const filled = await p.evaluate(() => {
+        const probe = document.createElement('button'); probe.className = 'btn primary'; document.body.append(probe);
+        const brand = getComputedStyle(probe).backgroundColor; probe.remove();
+        return [...document.querySelectorAll('button,a,input[type=submit]')].filter((b) => {
+          if (b.closest('dialog:not([open])') || !b.checkVisibility()) return false;
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.right > 0 && r.bottom > 0 && getComputedStyle(b).backgroundColor === brand;
+        }).map((b) => b.textContent.trim());
+      });
+      if (filled.length !== (NO_MAIN_ACTION.includes(k) ? 0 : 1)) bad.push(`${k}@${w}: ${filled.length} [${filled.join(', ')}]`);
+      if (OUT) await p.screenshot({ path: `${OUT}/admin-${stage}-${k}-${w}.png` });
+    }
+  }
+  await ctx.close();
+  must(bad.length === 0, `relay admin (${stage}): one filled button on each of ${pages.length} pages at 1280 and 390 (none on the ${NO_MAIN_ACTION.length} without a main action)` + (bad.length ? ': ' + bad.join(' | ') : ''));
+}
+
 (async () => {
+  { const b0 = await headless.launch(chromium, {}); await oneFilledPerPage(b0, 'empty'); await b0.close(); }
   const a = await admin('POST', '/admin/api/workspaces', { name: "Severin's workspace", description: 'd', tags: ['x'] });
   must(a.s === 201, 'workspace made');
   const ws = { id: a.j.id || a.j.workspace?.id, token: a.j.token };
@@ -475,5 +511,6 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   must(true, 'used link shows no longer works');
   await p3.screenshot({ path: OUT + '/used-1280.png' });
   const real = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|410|422|500|503)/.test(e)); must(real.length === 0, 'no script or content-rule errors (expected 401/410 of the cut and used steps and the faked 422/500/503 aside): ' + real.join(' | '));
+  await oneFilledPerPage(browser, 'data');
   await browser.close();
 })().catch(async (e) => { console.error('FAIL', e); if (globalThis.PG) { await globalThis.PG.screenshot({ path: OUT + '/fail.png' }); console.error('TEXT', (await globalThis.PG.locator('.toasts').innerText().catch(() => ''))); } process.exit(1); });
