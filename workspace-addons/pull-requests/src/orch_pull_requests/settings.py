@@ -147,3 +147,12 @@ def only_flaky(root: Path, failed) -> bool:
     summary = summary_checks(root)
     real = [n for n in failed if n and not hit(n, summary)]
     return bool(real) and all(hit(n, flaky) for n in real)
+
+
+def blocking_checks(root: Path, failed) -> frozenset[str]:
+    """The failed checks that can block the queue (ORCH-3947): neither a summary check (CI's roll-up only says
+    that something failed) nor a known flaky one."""
+    from fnmatch import fnmatchcase
+
+    pats = summary_checks(root) + flaky_checks(root)
+    return frozenset(n for n in failed if n and not any(fnmatchcase(n.lower(), p.lower()) for p in pats))

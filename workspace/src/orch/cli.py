@@ -1946,20 +1946,29 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ticket" and sub == "attach":
         data = sys.stdin.buffer.read(tickets.ATTACH_MAX + 1)
         folder = tickets.FEEDBACK_DIR if args.feedback else None
-        # ORCH-2437: the command line keeps the original a helper made (pptx, docx, xlsx, pdf), not only
-        # pictures of it; ORCH-2742: a person's request or feedback file from the page may be a PDF or an
-        # Office document too (the dashboard attaches through this command)
-        r = tickets.attach(
-            root,
-            args.id,
-            args.name,
-            data,
-            by(),
-            folder=folder,
-            request=args.request,
-            originals=True,
-        )
-        _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
+        hit = None if folder or args.request else tickets.already_in_results(root, args.id, args.name, data)
+        if hit:  # ORCH-3940: a file in the artifacts folder is on the ticket already, any type
+            _out(
+                args,
+                {**hit, "already": True},
+                f"Already on the ticket under Files: {hit['name']}. Every file in the artifacts folder shows "
+                "there by itself; nothing to attach.",
+            )
+        else:
+            # ORCH-2437: the command line keeps the original a helper made (pptx, docx, xlsx, pdf), not only
+            # pictures of it; ORCH-2742: a person's request or feedback file from the page may be a PDF or an
+            # Office document too (the dashboard attaches through this command)
+            r = tickets.attach(
+                root,
+                args.id,
+                args.name,
+                data,
+                by(),
+                folder=folder,
+                request=args.request,
+                originals=True,
+            )
+            _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
         d = tickets.artifacts_dir(root, args.id)
         # the short form only where it resolves: a helper in its ticket copy (or a sub-folder) gets the full

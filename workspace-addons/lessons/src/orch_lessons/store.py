@@ -129,6 +129,9 @@ def _parse(path: Path) -> dict | None:
     text = "\n".join(lines[end + 1 :]).strip()
     if not text or len(text) > MAX_TEXT or _CONTROL.search(text):
         return None
+    # as clean_text: a hand edit with < or > would blank the whole dashboard page (ORCH-3807)
+    if "<" in text or ">" in text:
+        return None
     if not (stored_actor(meta.get("by", "")) and _TIME.fullmatch(meta.get("at", ""))):
         return None
     if "ticket" in meta and not _TICKET.fullmatch(meta["ticket"]):
@@ -306,7 +309,9 @@ def _make_newest(d: Path, name: str) -> None:
 
 @contextlib.contextmanager
 def _locked(root: Path, wait: float = 10.0):
-    """One add at a time (O_EXCL file, any OS), so two helpers saving the same text store it once."""
+    """One write at a time (O_EXCL file, any OS): add, edit, review and remove each read, change and write under it,
+    so two helpers saving the same text store it once and a review never writes an edit's old text back (ORCH-3807).
+    Not re-entrant: the public writers take it, the _-functions run inside it."""
     lock = _guard_dir(root) / LOCK
     lock.parent.mkdir(parents=True, exist_ok=True)
     end = time.monotonic() + wait
@@ -361,32 +366,36 @@ def get(root: Path, lid: str) -> dict:
 
 def edit(root: Path, lid: str, text: str, by: str) -> dict:
     text = clean_text(text)
-    row = get(root, lid)
-    for r in load(root)["lessons"]:
-        if r["id"] != lid and same_text(r["text"], text):
-            raise Refused(f"Already saved as {r['id']}. Remove one of them: orch lessons rm {lid}")
-    row["text"] = text
-    row["_meta"]["changed_by"] = by
-    row["_meta"]["changed_at"] = now()
-    _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
-    sync_agents_text(root)
-    return next(r for r in load(root)["lessons"] if r["id"] == lid)
+    with _locked(root):
+        row = get(root, lid)
+        for r in load(root)["lessons"]:
+            if r["id"] != lid and same_text(r["text"], text):
+                raise Refused(f"Already saved as {r['id']}. Remove one of them: orch lessons rm {lid}")
+        row["text"] = text
+        row["_meta"]["changed_by"] = by
+        row["_meta"]["changed_at"] = now()
+        _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
+        sync_agents_text(root)
+        return next(r for r in load(root)["lessons"] if r["id"] == lid)
 
 
 def review(root: Path, lid: str, by: str) -> dict:
     """The person or helper looked at this lesson and it still holds: the outdated flag starts over."""
-    row = get(root, lid)
-    row["_meta"]["reviewed_by"] = by
-    row["_meta"]["reviewed_at"] = now()
-    _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
-    return next(r for r in load(root)["lessons"] if r["id"] == lid)
+    with _locked(root):
+        row = get(root, lid)
+        row["_meta"]["reviewed_by"] = by
+        row["_meta"]["reviewed_at"] = now()
+        _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
+        return next(r for r in load(root)["lessons"] if r["id"] == lid)
 
 
 def remove(root: Path, lid: str) -> str:
     p = lessons_dir(root) / f"{lid}.md"
     if not _ID.fullmatch(lid or "") or not (p.is_file() or p.is_symlink()):
         raise Refused(f"No lesson {lid}. See them: orch lessons list")
-    _guard_dir(root)
-    p.unlink()  # a file that cannot be read is removed by its id too (the only way orch deletes it)
-    sync_agents_text(root)
+    with _locked(root):
+        if not (p.is_file() or p.is_symlink()):
+            raise Refused(f"No lesson {lid}. See them: orch lessons list")
+        p.unlink()  # a file that cannot be read is removed by its id too (the only way orch deletes it)
+        sync_agents_text(root)
     return lid

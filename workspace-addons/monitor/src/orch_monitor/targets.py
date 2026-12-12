@@ -33,6 +33,7 @@ class Ctx:
     computers: list = field(default_factory=list)  # other computers (remote.load), in their order
     looks: dict = field(default_factory=dict)  # name -> their last look (remote.Board / remote.saved)
     copy_roots: list = field(default_factory=list)  # folders of throwaway copies (owned.copy_roots)
+    cache: dict = field(default_factory=dict)  # asked once per look and shared by the rules (act._cwds)
 
 
 def slope(points: list[tuple[float, float]]) -> tuple[float, float] | None:

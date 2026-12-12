@@ -1187,6 +1187,7 @@ function aboutPanel() {
       ...(buildLine(info, phase) || []).slice(1))),
     line(phase === 'idle' || phase === 'failed' ? 'Newest' : 'Update', h('div', {className:'stack'}, body))),
     autoUpdateCard(info),
+    dashRestartCard(),
     toolsCard(),
     snapshot || !meetingsOn() ? null : companionCard(),
     // About sits with the version (ORCH-89: it was under General)
@@ -1289,6 +1290,63 @@ function autoUpdateCard(info) {
       settingsText('p', {}, 'orch installs it by itself at a quiet moment, never while a helper is working, and shows on Home what changed.'),
       auto.branch ? settingsText('p', {className:'meta', 'data-key':'settings-auto-update-branch'}, 'This is a test version: it gets every new change as soon as it is ready, not only releases.') : null),
     h('span', {className:'switch-text', 'aria-hidden':'true'}, auto.on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':auto.on, 'aria-label':'Update automatically when a new release is out', 'data-key':'settings-switch-auto-update', 'data-action':'auto-update-set', disabled:snapshot || settingsBusy.has('auto-update')})));
+}
+// Restart dashboard (ORCH-3781): one click runs `orch dashboard restart` detached (it also ends an old dashboard of
+// this workspace that still holds the address). The page waits for a NEW run of the server (X-Orch-Boot) and opens
+// again; after about a minute it says so, with Try again and the terminal command as the fallback.
+const dashUi = {phase:'idle', reason:''};
+const DASH_WAIT = {head:2500, pause:1500, tries:40};
+function dashRestartCard() {
+  if (snapshot) return null;
+  const p = dashUi.phase;
+  const started = typeof state.dashboard_started === 'number' ? state.dashboard_started * 1000 : null;
+  const body = p === 'running'
+    ? [h('p', {className:'row', 'data-key':'dashboard-restarting'}, h('span', {className:'spinner', 'aria-hidden':'true'}), settingsText('strong', {}, 'Restarting…')),
+      settingsText('p', {className:'meta'}, 'About 10 seconds. This page opens again by itself. Your helpers keep their work.')]
+    : p === 'failed'
+      ? [h('div', {className:'banner attn', role:'alert', 'data-key':'dashboard-restart-failed'}, h('div', {className:'grow'},
+        h('p', {}, settingsText('strong', {}, dashUi.reason || 'The dashboard did not start again.')),
+        dashUi.reason ? null : settingsText('p', {}, 'An old copy of it is still running. Your helpers keep their work.'),
+        h('p', {className:'meta'}, 'Try again. If it stays like this, the command ', h('code', {}, 'orch dashboard restart'), ' in a terminal on this computer fixes it.')))]
+      : [h('p', {}, settingsText('strong', {}, 'Running'), started ? settingsText('span', {className:'meta', 'data-key':'dashboard-started'}, ' since ' + window.UI.stamp(started)) : null),
+        settingsText('p', {}, 'Restart it when a page does not load or shows old things. Your helpers keep their work; people on this dashboard are away for a few seconds.')];
+  // h(), not app.js's button(): the page tests load this file without app.js
+  const b = h('button', {type:'button', className:'btn outline sm', 'data-key':'dashboard-restart', disabled:p === 'running'},
+    p === 'running' ? 'Restarting…' : p === 'failed' ? 'Try again' : 'Restart dashboard');
+  b.onclick = dashRestart;
+  return h('div', {className:'card', 'data-key':'settings-dashboard-restart'}, h('div', {className:'card-row name-row'},
+    h('span', {className:'set-label'}, 'Dashboard'), h('div', {className:'grow set-ctl', 'aria-live':'polite'}, body), b));
+}
+async function dashBack(boot) {
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  await wait(DASH_WAIT.head);
+  for (let i = 0; i < DASH_WAIT.tries; i++) {
+    if (i) await wait(DASH_WAIT.pause);
+    try {
+      const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
+      const now = res.headers?.get?.('X-Orch-Boot');  // any answer: a new run may ask for the sign-in first
+      if (boot && now && now !== boot) return true;  // a new run answers; the old one answering means it did not stop yet
+      if (!boot && i >= 3) return true;  // the page never knew its run: open again once the server answers
+    } catch (_) { /* still restarting */ }
+  }
+  return false;
+}
+async function dashRestart() {
+  if (dashUi.phase === 'running') return;
+  const boot = window.orchBoot?.() || null;
+  dashUi.phase = 'running'; dashUi.reason = ''; render();
+  const loud = window.orchQuietFor ? window.orchQuietFor(DASH_WAIT.head + (DASH_WAIT.tries + 2) * DASH_WAIT.pause) : () => {};
+  try {
+    let res = null;
+    try { res = await fetch('/api/act', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({op:'dashboard.restart', args:{}})}); } catch (_) { /* the server may already be stopping */ }
+    if (res && res.status !== 202 && res.status !== 409) {  // 409: it already restarts (another tab): wait for it too
+      dashUi.phase = 'failed';
+      dashUi.reason = window.DashHelpers.answerText(res.status, await res.text(), 'It did not start.').slice(0, 200);
+      render(); return;
+    }
+    if (await dashBack(boot)) { location.reload(); return; }
+    dashUi.phase = 'failed'; render();
+  } finally { loud(); }
 }
 async function autoUpdateSwitch() {
   if (settingsBusy.has('auto-update')) return;
