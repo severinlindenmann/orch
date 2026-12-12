@@ -63,6 +63,10 @@ function liveTermSay(r) {
   else if (r.status === 409) window.orch?.toast?.('The helper’s screen has closed; that was not sent. Start the helper again from its pane, then type again.', 'error');
   else window.orch?.toast?.(r.text.slice(0, 160) || 'The screen did not take that. Try again.', 'error');
 }
+// ORCH-3959: typing found no open stream of this page on the server (409, not another page typing) while the screen
+// looked live: open the stream again at once, so the screen shows what the helper shows now. Only the stream the request
+// went out on: a late answer to an earlier key never closes the stream opened again since.
+function liveTermGone(t, r, es) { if (r.status === 409 && !/Another page/.test(r.text) && t.es && t.es === es) liveTermClose(t, 0); }
 const liveTermJSON = s => { try { return JSON.parse(s); } catch (e) { return null; } };
 // ORCH-1695: the one next step when there is no screen: a ticket's pane goes back to its chat (the same Chat | Terminal
 // switch, pages/livechat.js); a session without a ticket closes its pane (the layer's Close; the bar keeps it).
@@ -78,7 +82,9 @@ function liveTermFor(id, label, plain, ticket) {
     label, plain, toolsOut:true, next:liveTermNext(id, ticket),
     // ORCH-1600: the typing switch is there; the plain terminal's is the owner's, in People (ORCH-1684)
     settingsHref: page ? (plain ? '#settings/people' : '#settings/addons/' + encodeURIComponent(page)) : null,
-    onInput: async data => { const r = await liveTermPost('/api/term/input', {ticket:id, data, page:t.page}); if (!r.ok) liveTermSay(r); return r; },
+    onInput: async data => { const es = t.es; const r = await liveTermPost('/api/term/input', {ticket:id, data, page:t.page}); if (!r.ok) { liveTermSay(r); liveTermGone(t, r, es); } return r; },
+    // ORCH-3959: the terminal could not keep its screen (the browser took its drawing back): the whole screen again now
+    onStale: () => liveTermClose(t, 0),
     onSize: size => liveTermPost('/api/term/size', {ticket:id, cols:size.cols, rows:size.rows, page:t.page}),
     onTyping: async (on, byOther) => {
       liveTermTold();

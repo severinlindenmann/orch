@@ -40,6 +40,7 @@ class FakeTerminal {
   onData(f) { this.data = f; }
   attachCustomKeyEventHandler(f) { this.keys = f; }
   reset() { this.written = []; }
+  refresh(a, b) { this.refreshed = [a, b]; }
   resize(c, r) { this.sizes.push([c, r]); this.cols = c; this.rows = r; }
   write(b) { this.written.push(Buffer.from(b).toString('utf8')); }
   focus() { this.textarea.focus(); }
@@ -54,7 +55,7 @@ class FakeTerminal {
 globalThis.window = globalThis;
 globalThis.document = {createElement: t => new Node_(t), activeElement: null};
 globalThis.Terminal = FakeTerminal;
-globalThis.WebglAddon = {WebglAddon: class { onContextLoss(f) { this.lost = f; } }};
+globalThis.WebglAddon = {WebglAddon: class { onContextLoss(f) { this.lost = f; } dispose() { this.disposed = true; } }};
 // fitSize: a size, or a function of the terminal (a box of a set width: fewer columns at a larger font)
 globalThis.FitAddon = {FitAddon: class { proposeDimensions() { const z = globalThis.fitSize; return (typeof z === 'function' ? z(this.term) : z) || {cols: 120, rows: 30}; } }};
 const copied = [];
@@ -258,11 +259,33 @@ test('a WebGL addon that fails opens the normal renderer instead', () => {
   globalThis.WebglAddon = Saved;
 });
 
-test('a lost WebGL context draws the next screen with the normal renderer', () => {
+// ORCH-3959: the browser takes a WebGL drawing back (16 per page, sleep/wake, a graphics switch). The terminal kept
+// waiting for a new screen that never came: an empty box for good. Now it keeps its screen and draws on with the
+// normal renderer at once, and the helper's later output still reaches it.
+test('a lost WebGL context keeps the screen and draws on with the normal renderer', () => {
   const {ui, xt} = live();
   assert.equal(ui.el.dataset.renderer, undefined);
   const gl = xt.addons.find(a => a.lost);
   gl.lost();
+  assert.equal(gl.disposed, true, 'the WebGL renderer is let go');
+  assert.notEqual(xt.disposed, true, 'the terminal and its screen stay');
+  assert.equal(ui.el.dataset.state, 'live');
+  assert.equal(ui.el.dataset.renderer, 'dom');
+  assert.deepEqual(xt.refreshed, [0, xt.rows - 1], 'the screen is drawn again at once');
+  ui.write(b64('more from the helper'));
+  assert.match(xt.written.join(''), /hello[\s\S]*more from the helper/);
+});
+
+test('a lost WebGL context that cannot switch renderer asks for the whole screen again', () => {
+  let stale = 0;
+  const ui = T({label: 'ORCH-1', onStale: () => { stale++; }});
+  ui.hello({typing_allowed: true});
+  ui.screen(SCREEN);
+  const xt = terms[terms.length - 1];
+  const gl = xt.addons.find(a => a.lost);
+  gl.dispose = () => { throw new Error('gone'); };
+  gl.lost();
+  assert.equal(stale, 1, 'the page is asked for a new screen');
   assert.equal(xt.disposed, true);
   ui.screen(SCREEN);
   assert.equal(ui.el.dataset.state, 'live');
