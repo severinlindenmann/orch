@@ -291,6 +291,16 @@ async fn group_members_may_message_each_other_when_talk_is_on() {
     let (s, _) = t.send(&a, &b.id, "text", json!({"text": "x"})).await;
     assert_eq!(s, 404);
     assert_eq!(snap(&t, &a).await["workspaces"]["workspaces"], json!([]));
+    // ORCH-3777: with talk off an own connection still lets its pair message (the two rules add up), which is what
+    // Groups ("Only n connections") and Who can do what filtered by the group show.
+    t.rules(json!([rule(&a, &b, [true, true, false, false])]))
+        .await;
+    let (s, v) = t
+        .send(&a, &b.id, "text", json!({"text": "own connection"}))
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let (s, _) = t.send(&b, &a.id, "text", json!({"text": "x"})).await;
+    assert_eq!(s, 403, "only the direction of the connection");
 }
 
 #[tokio::test]
