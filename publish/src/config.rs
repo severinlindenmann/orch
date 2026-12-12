@@ -64,6 +64,10 @@ pub struct Config {
     pub domain_error: Option<String>,
     /// The note the server's once-a-day look for a newer version leaves (`update`); read only.
     pub update_note: PathBuf,
+    /// Big files in an S3 store (ORCH_PUBLISH_S3_*, ORCH-4026). None: everything stays on this disk.
+    pub s3: Option<crate::s3::S3Config>,
+    /// A refused ORCH_PUBLISH_S3_* setting: `validate` stops the start with it (fail closed).
+    pub s3_error: Option<String>,
 }
 
 /// One app served on its own host name: its own origin, so it runs without the shared-origin sandbox.
@@ -224,6 +228,8 @@ impl Config {
             domain_reserved: Vec::new(),
             domain_error: None,
             update_note: crate::update::NOTE_FILE.into(),
+            s3: None,
+            s3_error: None,
         }
     }
 
@@ -304,6 +310,10 @@ impl Config {
             Ok(r) => c.domain_reserved = r,
             Err(e) => c.domain_error = Some(e),
         }
+        match crate::s3::from_env(var) {
+            Ok(s) => c.s3 = s,
+            Err(e) => c.s3_error = Some(e),
+        }
         if let Some(r) = var("APP_PORTS") {
             if let Some((a, b)) = r.split_once('-') {
                 if let (Ok(a), Ok(b)) = (a.parse(), b.parse()) {
@@ -321,6 +331,9 @@ impl Config {
             return Err(e.clone());
         }
         if let Some(e) = &self.domain_error {
+            return Err(e.clone());
+        }
+        if let Some(e) = &self.s3_error {
             return Err(e.clone());
         }
         if self.private_listen.is_some() != self.private_url.is_some() {
