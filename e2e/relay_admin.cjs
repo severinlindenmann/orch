@@ -16,6 +16,9 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   const p = await ctx.newPage();
   p.on('pageerror', e => out.errors.push(e.message));
   p.on('console', m => { if (m.type() === 'error') out.errors.push(m.text()); });
+  // A page's main action: the top bar's link, or the empty state's own button while the page is empty (one filled
+  // button per screen, ORCH-3776).
+  const mainAction = name => p.getByRole('link', { name, exact: true }).or(p.getByRole('button', { name, exact: true })).locator('visible=true').first();
   const shot = async n => { if (shots) await p.screenshot({ path: `${shots}/r18-${n}-1440.png`, fullPage: true }); };
 
   // sign in the way a person does: paste the admin token into the form
@@ -31,7 +34,7 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   await p.goto(admin + '/admin#groups');
   // (ORCH-3440 layout A: New group in the top bar opens a panel; after Create the group's own panel opens, where a
   // workspace is found by name and added with its Add button)
-  await p.getByRole('link', { name: 'New group' }).first().click();  // the top bar's main action is a link
+  await mainAction('New group').click();
   const ng = p.locator('dialog.sheet[aria-label="New group"]');
   await ng.locator('input[name=groupName]').fill(group);
   await ng.getByRole('button', { name: 'Create group' }).click();
@@ -51,7 +54,7 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   await p.goto(admin + '/admin#rules');
   // The top bar's Add connection link is always there; the empty-state button shows only while no connection exists,
   // and in the full run earlier scenarios have left connections on the relay (ORCH-3514)
-  await p.locator('#top-add').filter({ hasText: 'Add connection' }).click();
+  await mainAction('Add connection').click();
   const sheet = p.locator('dialog.sheet');
   await sheet.getByLabel('From', { exact: true }).selectOption({ label: A });
   await sheet.getByLabel('To', { exact: true }).selectOption({ label: B });
@@ -67,7 +70,7 @@ const token = fs.readFileSync(tokenFile, 'utf8').trim();
   // Phones: a code that can reach A
   await p.goto(admin + '/admin#phones');
   // (ORCH-3440: New code or link in the top bar opens a panel; a workspace it can reach is found by name and added)
-  await p.getByRole('link', { name: 'New code or link' }).first().click();
+  await mainAction('New code or link').click();
   const ph = p.locator('dialog.sheet[aria-label="New code or link"]');
   await ph.getByLabel('Name', { exact: true }).fill('E2E phone');
   await ph.getByRole('searchbox', { name: 'Add a workspace' }).fill(A);
