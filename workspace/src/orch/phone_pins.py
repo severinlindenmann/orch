@@ -118,14 +118,22 @@ def _read_state(root: Path) -> dict:
     return d if isinstance(d, dict) else {}
 
 
-def _held(state: dict) -> bool:
+def _held(root: Path, state: dict) -> bool:
     """May the relay hold pins from an earlier send? Not when nothing was ever sent: then an empty list has
-    nothing to clear, and sending it on every inbox pull only adds failure lines (ORCH-3973)."""
+    nothing to clear, and sending it on every inbox pull only adds failure lines (ORCH-3973). Fails closed:
+    a lost or unreadable state counts as held once this computer ever had a pins file."""
     if state.get("relay") == "sent":
         return True
     if "held" in state:
         return state["held"] is True
-    return bool(state) and "tried" not in state  # an older orch's 'not yet sent': maybe a failed unpin
+    if state and "tried" not in state:
+        return True  # an older orch's 'not yet sent': maybe a failed unpin
+    try:
+        from orch import publish
+
+        return publish._pins_path(root).exists()
+    except Exception:
+        return True
 
 
 def _send(root: Path, items_: list[dict]) -> bool:
@@ -153,7 +161,7 @@ def _send(root: Path, items_: list[dict]) -> bool:
             except Exception:
                 pass
     now = time.time()
-    held = _held(_read_state(root))
+    held = _held(root, _read_state(root))
     if ok:
         _tried.pop(str(root), None)
     else:
@@ -179,7 +187,7 @@ def push(root: Path) -> bool:
         items_ = items(root)
     except Exception:
         return False
-    if not items_ and not _held(_read_state(root)):
+    if not items_ and not _held(root, _read_state(root)):
         return True  # nothing pinned and nothing ever sent: the relay already has this (empty) list
     return _send(root, items_)
 
@@ -201,7 +209,7 @@ def sync(root: Path) -> bool | None:
         items_ = items(root)
         if state.get("relay") == "sent" and state.get("sha") == _sha(items_):
             return None
-        if not items_ and not _held(state):
+        if not items_ and not _held(root, state):
             return None
 
         return _send(root, items_)

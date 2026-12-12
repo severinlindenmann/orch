@@ -75,7 +75,7 @@ def test_ended_unknown_and_tokened_pins_are_left_out(ws, calls):
     publish.pin(ws, "f_gone001")  # ended
     publish.pin(ws, "f_nokey01")  # no key on this computer: it would not open
     publish.pin(ws, "nosuchapp")  # not in the record
-    assert calls == [], "no usable pin and nothing ever sent: no empty list goes out"
+    assert calls[-1][2] == {"items": []}, "a pin was made: the (empty) list goes out, fail closed"
     led = net.read_json(publish._ledger_path(ws), {})
     led["apps"][0]["url"] = f"{PUB}/a/board/?token=apv_abc"
     net.write_json(publish._ledger_path(ws), led, True)
@@ -263,3 +263,9 @@ def test_nothing_pinned_and_nothing_sent_sends_nothing(ws, calls):
     assert phone_pins.sync(ws) is True
     net.write_json(publish._pins_path(ws), {"pins": []}, True)
     assert phone_pins.sync(ws) is True and calls[-1][2]["items"] == [], "an unpin after a send still clears"
+
+
+def test_a_lost_state_still_clears_the_last_unpin(ws, calls):
+    net.write_json(publish._pins_path(ws), {"pins": []}, True)  # pinned once; the state file is gone
+    relay_on(ws)
+    assert phone_pins.sync(ws) is True and calls[-1][2] == {"items": []}
