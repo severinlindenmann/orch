@@ -5,6 +5,7 @@
 // the stand-in helper ends by itself within seconds, so it is not waited for here). The session is closed again at the end.
 // The demo's stand-in tools take no model: first the menu says so; then the page's state marks them as taking one
 // (as orch says for a tool it passes the model to), so the picker shows.
+// The Focus wall's Start menu (ORCH-3738) holds the same rows, with the cost and without the terminal while typing is off.
 // EMPTY_SHOTS=<folder> keeps pictures of the open menu and the pane at 1280 and 390 (for the UX checklist).
 const path = require('node:path');
 const LIVE = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
@@ -64,13 +65,19 @@ module.exports = {
     // By the session, not by its title: the stand-in helper may already have ended (the pane then says so).
     await page.locator(`#live-dock .live-pane[data-session="${empty.id}"]`).waitFor({ timeout: 20000 });
     await shoot('empty-pane');
-    // The Focus wall shows the same Runs on row right of its counts (ORCH-1617).
+    // The Focus wall: what needs you first, then one Start menu with the same Runs on row and the cost (ORCH-3738).
     await open('#addon/focus');
-    const runs = page.locator('.wall-sum [data-key="wall-runs"]');
-    await runs.waitFor();
-    must((await runs.innerText()).includes('Runs on'), 'the wall does not say what a new session runs on');
-    must(await runs.locator('[data-lnew-pick="model"]').count() === 1, 'the wall has no model picker');
-    await shoot('wall-runs');
+    const start = page.locator('.wall-sum [data-key="wall-start"] [data-lbar-new="wall"]');
+    await start.waitFor();
+    must(!(await page.locator('.wall-sum [data-key="lbar-runs"]').count()), 'Runs on shows on the wall before the Start menu is opened');
+    await start.click();
+    const wmenu = page.locator('.wall-sum [data-key="wall-start-menu"]');
+    await wmenu.waitFor();
+    must((await wmenu.innerText()).includes('Runs on'), 'the Start menu does not say what a new session runs on');
+    must(/uses paid helper time/.test(await wmenu.innerText()), 'the Start menu does not say a start costs helper time');
+    must(await wmenu.locator('[data-lnew-pick="model"]').count() === 1, 'the Start menu has no model picker');
+    must(!(await wmenu.locator('[data-lbar-kind="terminal"]').count()), 'the Start menu offers a terminal while typing into it is off');
+    await shoot('wall-start');
     orch('session', 'close', 'empty');
   },
 };
