@@ -258,9 +258,10 @@ def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run,
     """The same list orch status reads (services.workspace_rows): on here, nothing in the running list."""
     assert run("init")[0] == 0
     monkeypatch.setattr(addons, "active_manifests", lambda root: {"dashboard": {"background": True}})
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
     r = _only(proj, "background of dashboard")
     assert r["next"] == "Run: orch start"
     here = str(proj.resolve())
-    monkeypatch.setattr(services, "running", lambda: [{"addon": "dashboard", "workspace": here, "pid": 1}])
+    rows = [{"addon": "dashboard", "workspace": here, "pid": 1}]
+    monkeypatch.setattr(services, "running", lambda **_: rows)
     assert not _problems(proj)
