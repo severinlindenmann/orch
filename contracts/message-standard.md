@@ -225,8 +225,8 @@ own sender wider rights and never answers a command card. The first decision win
 
 ### 5.6 Money
 No grant covers spending money: `command.limits.money` is always `false` and a helper that needs to spend asks the
-person inside its ticket (the ask list, `.orch/ask-when.md`). Chat info shows the row "Spending money: always asks
-you".
+person inside its ticket (the ask list, `.orch/ask-when.md`). No screen says so (owner 11 Dec, ORCH-3999: the line
+was noise on every chat and command card).
 
 ### 5.7 Phones
 A phone acts for its person. It may send message, request answers, decisions, and the commands `open_chat`,
@@ -482,7 +482,7 @@ phone + v1 workspace, group with both).
   and states its scope. After the decision the buttons go and the item's label shows (§6.2).
 - One fold label: **Details**. One provenance line per item. Reply on long-press.
 - Ticket keys and pull request numbers are chips in the dashboard; on the phone they sit in the item's footer only.
-- Chat info: members, "Who may do what here" with Take back, "Spending money: always asks you", then Media, Files and
+- Chat info: members, "Who may do what here" with Take back, then Media, Files and
   Links from `attachments`.
 
 ## 10. Challenge points and where they are taken in

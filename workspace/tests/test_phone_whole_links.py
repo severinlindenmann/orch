@@ -167,6 +167,63 @@ def test_a_task_text_cut_by_the_budget_never_carries_part_of_a_token(proj, monke
     assert got.endswith("\u2026") and "apv_" not in got and got.startswith("x x")
 
 
+PRIV = "https://publish.internal.example"
+
+
+def _private_app(proj, reach="private", url=f"{PRIV}/a/board"):
+    """`board` is only on the private network: publish gave it the private-network address (ORCH-3999)."""
+    from orch import net
+
+    _shared(proj)
+    led = {
+        "synced_at": None,
+        "files": {},
+        "apps": [{"name": "board", "reach": reach, "auth": True, "url": url}],
+    }
+    net.write_json(net.secrets_dir(proj) / "files" / "shares.json", led, True)
+
+
+def test_private_network_app_link_reaches_own_phone_with_its_token(proj, run, conn):
+    """Owner 11 Dec (ORCH-3999): the family tree link on the private address came without its token."""
+    _private_app(proj)
+    code, _, err = run("relay", "send", PHONE, f"Family tree: {PRIV}/a/board/ and {PRIV}/a/other/")
+    assert code == 0, err
+    sent = [m for m in conn.sent if m.get("to") == PHONE][-1]
+    assert sent["body"]["text"] == f"Family tree: {PRIV}/a/board/?token={APP_TOKEN} and {PRIV}/a/other/"
+    # the whole link the helper wrote itself is no secret for the own phone either
+    code, _, err = run("relay", "send", PHONE, f"Again: {PRIV}/a/board/?token={APP_TOKEN}")
+    assert code == 0, err
+    # another workspace never gets it
+    run("relay", "send", "ws_reports001", f"Family tree: {PRIV}/a/board/")
+    assert not any(APP_TOKEN in json.dumps(m) for m in conn.sent if m.get("to") == "ws_reports001")
+
+
+@pytest.mark.parametrize(
+    "reach,url",
+    [
+        ("public", f"{PRIV}/a/board"),  # only a private app's own address counts
+        ("private", f"{PRIV}/a/other"),  # the address of another app
+        ("private", "https://user@publish.internal.example/a/board"),
+        ("private", f"{PRIV}/a/board?x=1"),
+    ],
+)
+def test_private_address_only_from_the_apps_own_entry(proj, reach, url):
+    _private_app(proj, reach, url)
+    assert phone_view.whole_links(proj, f"see {PRIV}/a/board/") == f"see {PRIV}/a/board/"
+
+
+def test_deploy_keeps_the_apps_address_for_the_phone(proj):
+    from orch import publish
+
+    _shared(proj)
+    publish._remember_app(
+        proj, {"name": "board", "reach": "private", "url": f"{PRIV}/a/board", "view_token": APP_TOKEN}
+    )
+    led = json.loads((proj / ".orch" / "secrets" / "files" / "shares.json").read_text())
+    assert led["apps"] == [{"name": "board", "reach": "private", "url": f"{PRIV}/a/board"}]
+    assert phone_view.whole_links(proj, f"{PRIV}/a/board/") == f"{PRIV}/a/board/?token={APP_TOKEN}"
+
+
 # ORCH-3770: in CommonMark an address inside angle brackets may hold a space or a tab, so an own link after
 # one sits INSIDE another address: `[x](<https://evil.example/c? https://pub/a/board/>)` renders as ONE
 # link to evil.example. The token or key never goes back on such an inner link.

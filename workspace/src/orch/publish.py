@@ -368,6 +368,21 @@ def _mark_pinned(root: Path, r: dict) -> dict:
 APP_KEEP = ("name", "stack", "reach", "auth", "public", "url", "stable_url", "expires_at", "updated_at")
 
 
+def _remember_app(root: Path, app: dict) -> None:
+    """A deployed app goes on the Publish list kept on this computer at once (no key in it), so its address is
+    known before the next list: the own phones get its private-network link whole (ORCH-3999). Best effort."""
+    if not isinstance(app, dict) or not NAME_RE.match(str(app.get("name", ""))):
+        return
+    try:
+        raw = net.read_json(_ledger_path(root), {})
+        raw = raw if isinstance(raw, dict) else {}  # every other key of the list stays as it is
+        row = {k: app[k] for k in APP_KEEP if k in app}
+        raw["apps"] = [a for a in _ledger(root)["apps"] if a.get("name") != row["name"]] + [row]
+        net.write_json(_ledger_path(root), raw, True)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
     """The server's list is the truth: the record follows it (new files in, stopped or ended files out)."""
     import datetime as dt
@@ -1679,6 +1694,7 @@ def deploy(
     if res.get("view_token"):
         tokens[m["name"]] = res["view_token"]
         net.write_json(_tokens_path(root), tokens, True)
+    _remember_app(root, {**res, "name": res.get("name") or m["name"]})
     if not needs_link:
         res["link"] = res.get("stable_url") or res["url"]
     elif tokens.get(m["name"]):
