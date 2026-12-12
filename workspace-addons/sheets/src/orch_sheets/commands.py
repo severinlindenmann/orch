@@ -226,7 +226,7 @@ def cmd_new(root: Path, args) -> tuple[dict, str]:
                 note = safety.refusal(src, found).replace(
                     "Nothing was changed. ", "orch can read it but will not write it. "
                 )
-            reg = store._registry(root)
+            reg = store._registry(root, strict=True)
             entry = {
                 "path": rel,
                 "rev": 0,
@@ -465,6 +465,17 @@ def cmd_share(root: Path, args) -> tuple[dict, str]:
     return out, text
 
 
+def _made_plain(out: dict) -> str:
+    cells = out.get("made_plain") or []
+    if not cells:
+        return ""
+    more = f" and {len(cells) - 10} more" if len(cells) > 10 else ""
+    return (
+        f"\nSafety: {len(cells)} formula(s) typed on the link reach outside the sheet (links, web or other programs); "
+        f"orch made them plain text so they never run when you open the file: {', '.join(cells[:10])}{more}."
+    )
+
+
 def cmd_unshare(root: Path, args) -> tuple[dict, str]:
     meta = _sid(root, args.sheet)
     out = share.unshare(root, meta["id"], args.discard)
@@ -472,6 +483,7 @@ def cmd_unshare(root: Path, args) -> tuple[dict, str]:
     return (
         out,
         f"Stopped sharing {meta['id']}; every link to it stopped. The sheet is only here now{rev}."
+        + _made_plain(out)
         + (f"\nNext: orch sheets range {meta['id']} A1:J20"),
     )
 
@@ -481,7 +493,8 @@ def cmd_pull(root: Path, args) -> tuple[dict, str]:
     out = share.pull(root, meta["id"])
     return out, (
         f"Brought the shared copy of {meta['id']} here (revision {out['revision']}, {out['changes']} new change(s))."
-        f"\nNext: orch sheets history {meta['id']}"
+        + _made_plain(out)
+        + f"\nNext: orch sheets history {meta['id']}"
     )
 
 

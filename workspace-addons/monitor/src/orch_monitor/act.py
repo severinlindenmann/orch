@@ -225,10 +225,22 @@ def _starter(rule: dict, target: dict) -> str | None:
     return t
 
 
-def _words(rule: dict, target: dict, value) -> str:
+UNITS = {  # what a metric's number is counted in (ORCH-3906: "Main disk: 1.6" said no unit)
+    "cpu_pct": "%", "memory_pct": "%", "free_pct": "%",
+    "free_gb": " GB", "swap_gb": " GB", "size_gb": " GB", "can_go_gb": " GB",
+    "days_to_full": " days",
+}  # fmt: skip
+
+
+def value_text(metric: str, value) -> str:
+    """The number with its unit, e.g. '1.6 days'; a metric without a unit stays a plain number."""
     v = value if not isinstance(value, float) else round(value, 1)
+    return f"{v}{UNITS.get(metric, '')}"
+
+
+def _words(rule: dict, target: dict, value) -> str:
     metric = rule["when"]["metric"]
-    return f"{rule['title']}: {target['label']} {metric} {v}"
+    return f"{rule['title']}: {target['label']} {metric} {value_text(metric, value)}"
 
 
 def _proposal(st: dict, rule: dict, target: dict, now: float) -> dict | None:
@@ -300,6 +312,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
                 "rule": rule["id"],
                 "why": _words(rule, target, value),
                 "since": holds.get(key, {}).get("since", now),
+                "seen": now,  # confirmed by this look (cli.before_start ignores an unconfirmed hold)
             }
         if not speak:
             return _write(root, out)
@@ -311,6 +324,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "label": target["label"],
             "do": do,
             "value": value,
+            "text": f"{target['label']}: {value_text(rule['when']['metric'], value)}",
             "since": alerts.get(key, {}).get("since", now),
             "ticket": starter,
             "phone": do == "hold_starts",
@@ -355,7 +369,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         left = [m for m in target.get("members") or [] if f"{m['pid']}:{m['start']}" not in going]
         victims = pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0))
         if not rule.get("wide"):
-            victims = [m for m in victims if m.get("ticket")]  # only programs with a launch record
+            victims = [m for m in victims if m.get("ticket") or m.get("gone")]  # a launch record or a deleted copy
         what = {
             "names": sorted({m["name"] for m in victims}),
             "count": len(victims),
