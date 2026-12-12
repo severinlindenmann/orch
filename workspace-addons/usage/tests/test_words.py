@@ -192,3 +192,16 @@ def test_limits_are_compared_by_period_not_place():
     assert _limit_pairs([week], [week, five]) == [["week", "week", 0], [None, "5h", 1]]  # added
     assert _limit_pairs([week], [five]) == [["week", "5h", 0]]  # its period changed in the form
     assert _limit_pairs([five, week], [week]) == [["week", "week", 0], ["5h", None, -1]]  # removed
+
+
+def test_the_page_opens_with_the_status_line_and_no_unread_pills():
+    """ORCH-3740 (UX audit 10 Dec): the page opens with one plain status line; no 'Nothing to do for you' card, no
+    switcher sentence under the title, no 'use not read yet' pill, and kinds of account with nothing in them are only
+    Add buttons at the end of the page."""
+    js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
+    view = js[js.index("  function overview(m) {") :]
+    assert view.index("parts.push(statusLine(m.status))") < view.index("group('Subscriptions'")
+    assert "Nothing to do for you" not in js
+    assert "Switching needs the account switcher on this computer" not in js
+    assert "r.state === 'unknown' ? null" in js
+    assert view.index("parts.push(today(m.spread))") < view.index("group('Add an account'")
