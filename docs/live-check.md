@@ -68,7 +68,12 @@ ticket's files and exits 1 on a failure, so the alert is always the failed scrip
 
 `ok` on a check is `true` (passed), `false` (failed) or `null` (skipped). `ms` (optional) is how long the check
 took, in milliseconds. Readers ignore fields they do not know, so a writer may add more. The run's `ok` is `false` when any check
-failed. The program exits 0 when `ok` is `true` and 1 otherwise.
+failed. The program exits 0 when `ok` is `true` and 1 otherwise, with one exception for `--where outside`:
+when every failed check is no connection at all (timed out, refused, no route, name not found; never an HTTP
+answer or a TLS fault), the result also has `"unreachable": true` and a `network` line (each server address and
+two other sites, each `reached`, `timed out` or `no route`), and the program exits 3. `live-check.yml` then
+runs the check once more on a fresh GitHub machine and only that run counts: on 12 Dec (18:01, 21:01, 22:20)
+single GitHub machines got no IPv4 connection to the server for minutes while relay and publish were fine.
 
 ## Admin pages stay private
 

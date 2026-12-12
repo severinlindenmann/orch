@@ -18,7 +18,9 @@ is paused (orch pause), stops after RUNS_PER_DAY runs in 24 hours, and with --ou
 outside job itself when GitHub's own hourly plan dropped it (issue #2657).
 
 Writes one result (format orch.livecheck/1, see docs/live-check.md) to --out and a short text to stdout.
-Exit 0 = every check passed (skipped parts are not failures), 1 = at least one failed.
+Exit 0 = every check passed (skipped parts are not failures), 1 = at least one failed, 3 (--where outside
+only) = every failure was this machine not reaching the servers at all, so live-check.yml tries once more on a
+fresh GitHub machine and only that run counts.
 """
 
 from __future__ import annotations
@@ -59,6 +61,9 @@ OUTSIDE_POLL_S = 30  # GitHub allows 60 calls an hour without a login: at most 9
 RUNS_PER_DAY = 30  # automatic runs in a rolling 24 h: the hourly plan plus a few Try again (R8.6)
 TIMEOUT = 8
 RETRY_S = 5
+# addresses of other sites, no name lookup: does this machine reach the internet at all (said in the result)
+CONTROL = ["1.1.1.1", "9.9.9.9"]
+EXIT_UNREACHABLE = 3
 # `orch` refuses every command for a few minutes while it updates itself (4 Dec 18:00): wait that out
 UPDATING_WAIT_S = 300
 UPDATING_POLL_S = 30
@@ -74,11 +79,27 @@ def check(name: str, fn: Callable[[], str]) -> dict:
         r = {"name": name, "ok": None, "detail": str(e)}
     except Exception as e:  # noqa: BLE001 - every failure becomes a red line, never a crash
         r = {"name": name, "ok": False, "detail": f"{type(e).__name__}: {e}"[:300]}
+        if unreachable_error(e):
+            r["unreachable"] = True
     return {**r, "ms": round((time.monotonic() - t) * 1000)}
 
 
 class Skip(Exception):
     pass
+
+
+def unreachable_error(e: BaseException) -> bool:
+    """The connection itself failed (timed out, refused, no route, name not found): this machine did not get
+    an answer at all. A TLS or certificate fault, an HTTP answer or a wrong body is a real failure."""
+    if isinstance(e, urllib.error.HTTPError):
+        return False
+    if isinstance(e, urllib.error.URLError) and isinstance(e.reason, BaseException):
+        e = e.reason
+    if isinstance(e, ssl.SSLError):
+        return False
+    return isinstance(e, (TimeoutError, ConnectionError, socket.gaierror)) or (
+        isinstance(e, OSError) and e.errno in NO_ROUTE | {errno.ETIMEDOUT}
+    )
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -209,6 +230,30 @@ def public_addresses(*bases: str) -> list[str]:
     return out
 
 
+def reach(host: str, port: int = 443, timeout: float = TIMEOUT) -> str:
+    """One plain connection, for the result's network line: 'reached', 'timed out', 'no route', ..."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return "reached"
+    except TimeoutError:
+        return "timed out"
+    except OSError as e:
+        return "no route" if e.errno in NO_ROUTE else (e.strerror or type(e).__name__).lower()
+
+
+def network_line(bases: list[str]) -> str:
+    """Which address timed out and whether other sites answer, since a connection error names only the
+    last address tried (on GitHub's machines: 'Network is unreachable' from IPv6, which they lack, 12 Dec)."""
+    try:
+        addrs = public_addresses(*bases)
+    except (OSError, AssertionError) as e:
+        addrs, parts = [], [f"name lookup failed ({e})"]
+    else:
+        parts = [f"{a} {reach(a)}" for a in addrs]
+    parts += [f"other site {c} {reach(c)}" for c in CONTROL]
+    return "port 443 from here: " + ", ".join(parts)
+
+
 def admin_ports_closed(hosts: str | list[str]) -> str:
     hosts = [hosts] if isinstance(hosts, str) else hosts
     open_, unreachable = [], []
@@ -220,7 +265,7 @@ def admin_ports_closed(hosts: str | list[str]) -> str:
     if open_:
         raise AssertionError(f"open on the public address: {', '.join(open_)}")
     if len(unreachable) == len(hosts):
-        raise AssertionError(f"no public address reachable from here ({', '.join(hosts)})")
+        raise ConnectionError(f"no public address reachable from here ({', '.join(hosts)})")
     ports = ", ".join(str(p) for p in ADMIN_PORTS.values())
     checked = [h for h in hosts if h not in unreachable]
     tail = f" ({', '.join(unreachable)} not reachable from here)" if unreachable else ""
@@ -513,6 +558,10 @@ def run(a: argparse.Namespace) -> dict:
         checks.append(check("relay message round trip", lambda: relay_round_trip(a.relay_a, a.relay_b)))
         checks.append(check("publish file round trip", lambda: publish_round_trip(a.publish_ws, a.publish)))
     failed = [c for c in checks if c["ok"] is False]
+    extra = {}
+    if a.where == "outside" and failed and all(c.get("unreachable") for c in failed):
+        # every failure is no connection at all: the GitHub machine, not relay or publish (4 and 12 Dec)
+        extra = {"unreachable": True, "network": network_line([a.relay, a.publish])}
     return {
         "schema": "orch.livecheck/1",
         "source": "orch",
@@ -524,14 +573,19 @@ def run(a: argparse.Namespace) -> dict:
         if not failed
         else f"{len(failed)} failed: " + ", ".join(c["name"] for c in failed),
         "checks": checks,
+        **extra,
     }
 
 
 def text(res: dict) -> str:
     mark = {True: "ok  ", False: "FAIL", None: "skip"}
-    return "\n".join(
-        [res["summary"], *(f"{mark[c['ok']]} {c['name']}: {c['detail']}" for c in res["checks"])]
-    )
+    head = [res["summary"]]
+    if res.get("unreachable"):
+        head.append(
+            "No connection to the servers at all from this machine, so it is tried once more on another "
+            f"one. {res['network']}"
+        )
+    return "\n".join([*head, *(f"{mark[c['ok']]} {c['name']}: {c['detail']}" for c in res["checks"])])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -571,7 +625,9 @@ def main(argv: list[str] | None = None) -> int:
         tmp.write_text(json.dumps(res, indent=2) + "\n")
         tmp.replace(a.out)
     print(text(res))
-    return 0 if res["ok"] else 1
+    if res["ok"]:
+        return 0
+    return EXIT_UNREACHABLE if res.get("unreachable") else 1
 
 
 if __name__ == "__main__":
