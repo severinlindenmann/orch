@@ -7,8 +7,8 @@ def test_alert_value_shows_its_unit():
 
 
 def test_now_json_touches_the_heartbeat_the_core_reads(tmp_path):
-    """ORCH-3906: every now.json also touches .orch/run/monitor/alive (the core's sign that the loop runs, also one
-    `orch start` did not register); the loop's end removes it."""
+    """ORCH-3906: every now.json also touches .orch/run/monitor/alive (how the core sees that the loop runs,
+    also one `orch start` did not register); the loop's end removes it."""
     from orch_monitor import store
 
     (tmp_path / ".orch").mkdir()
