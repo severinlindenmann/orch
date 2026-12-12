@@ -290,6 +290,38 @@ def test_refusals_in_plain_words(budget, sheets):
     assert code == 2 and "not JSON" in out["error"]
 
 
+def test_a_file_open_in_another_program_is_refused_in_plain_words(budget, sheets, ws, monkeypatch, capsys):
+    """Excel or OneDrive holding the xlsx makes the replace fail (PermissionError on Windows): a refusal, no traceback."""
+    from orch_sheets import book
+    from orch_sheets.cli import main
+
+    def locked(data, path):
+        raise PermissionError(13, "Access is denied", str(path))
+
+    monkeypatch.setattr(book, "write_bytes", locked)
+    code, out = sheets("set", "travel-budget", "Plan!B2", "5")
+    assert code == 2 and out["code"] == "busy"
+    assert out["error"] == "The file may be open in another program: close it and try again."
+    assert main(["set", "travel-budget", "Plan!B2", "5"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Refused: The file may be open") and "Traceback" not in err
+
+
+def test_a_linked_state_folder_is_refused_in_plain_words(budget, sheets, ws, tmp_path):
+    """store._state refuses a .orch/addons link with a RuntimeError: the command line says it, no traceback."""
+    addons = ws / ".orch" / "addons"
+    if addons.exists():
+        import shutil
+
+        shutil.rmtree(addons)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    addons.symlink_to(elsewhere, target_is_directory=True)
+    code, out = sheets("set", "travel-budget", "Plan!B2", "5")
+    assert code == 2 and out["code"] == "refused"
+    assert "is a symbolic link" in out["error"]
+
+
 def test_history_and_cli_text(budget, sheets, ws, capsys):
     sheets("set", "travel-budget", "Plan!B2", "1")
     _code, out = sheets("history")

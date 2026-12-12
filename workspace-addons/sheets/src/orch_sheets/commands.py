@@ -578,6 +578,12 @@ def run(root: Path, args) -> int:
             raise Refused(str(e).strip("'\""), "not_found") from None
         except ValueError as e:
             raise Refused(str(e), "invalid") from None
+        except RuntimeError as e:  # a state folder is a link or not a folder: store says it in plain words
+            raise Refused(str(e), "refused") from None
+        except OSError:  # Windows: Excel or OneDrive holds the file, the replace is denied
+            raise Refused(
+                "The file may be open in another program: close it and try again.", "busy"
+            ) from None
     except Refused as e:
         msg = str(e)
         if args.json:
