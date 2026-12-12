@@ -240,6 +240,14 @@ struct V2Message: Codable, Equatable, Sendable, Identifiable {
     var createdAt: String { raw["created_at"]?.string ?? "" }
     var summary: String { raw["summary"]?.string ?? "" }
     var replyTo: String? { raw["reply_to"]?.string }
+    /// The update a workspace message carries (`body.update.kind`: ack, working, note, result, ...); a receipt is an ack.
+    var updateKind: String? { raw["body"]?["update"]?["kind"]?.string ?? (subtype == "receipt" ? "ack" : nil) }
+    /// An automatic receipt ("Got it", "Working on it") or a quiet status note: the chat shows it as the ticks under the
+    /// person's text and the "is working…" line, never as a bubble, the same as its older copy (owner 11 Dec, ORCH-3999).
+    var isQuietUpdate: Bool {
+        guard subtype == "receipt" || subtype == "update", let k = updateKind else { return false }
+        return ["ack", "working", "note", "question"].contains(k)   // a kind the phone does not know yet still shows
+    }
     var ticketId: String? { raw["ticket"]?["id"]?.string }
     var ticketOwner: String? { raw["ticket"]?["owner"]?.string }
     var ticketKey: String? { raw["ticket"]?["key"]?.string }

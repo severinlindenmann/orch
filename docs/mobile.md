@@ -22,7 +22,7 @@ mobile/
 |---|---|
 | Pairing (open `orch://pair?…` or scan QR) → workspaces → allow notifications | `POST /v1/phone/pair`, `POST /v1/phone/push` |
 | Home: workspaces (name, description, tags behind a tap) with open-question badges | `GET /v1/phone/workspaces` |
-| Start (bottom bar Chats / Start, ORCH-3542): each workspace's Publish pins as tiles (a shared file opens in the app's viewer, an app in the in-app browser) and Open dashboard at the address the relay admin set, signed in the normal way there; a dot says if the dashboard answers from the phone (only that address, no sign-in data, no redirect followed) | `GET /v1/phone/workspaces` (`pins`, `dashboard_url`) |
+| Start (bottom bar Chats / Start, ORCH-3542): only workspaces with a dashboard or pins (ORCH-3999); each one's Publish pins as tiles, two to a row (a shared file opens in the app's viewer, an app in the in-app browser) and a Dashboard button beside its name at the address the relay admin set, signed in the normal way there; a dot says if the dashboard answers from the phone (only that address, no sign-in data, no redirect followed, tried twice; checked again when Start shows, the app comes back or the network changes) | `GET /v1/phone/workspaces` (`pins`, `dashboard_url`) |
 | Questions: cards with options, recommended marked, one tap | `GET /v1/phone/questions`, `POST /v1/phone/answer` |
 | Send: pick workspace, type or hold the mic, send | `POST /v1/phone/send` |
 | Settings: relay, workspaces, sign out (deletes the token) | – |

@@ -39,7 +39,6 @@ struct CommandCardView: View {
                     .themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("command-sent")
             } else if card.isOpen {
                 buttons
-                Text("Spending money always asks you.").themeFont(13).foregroundStyle(Theme.muted)
             } else {
                 Text("Waiting for \(targetName)").themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("command-waiting")
             }

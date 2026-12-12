@@ -872,7 +872,7 @@ function mayRows(c) {
       ? { ask: 'may tag workspaces here. They ask you first.', always: `may give the workspaces tasks here · Always · given by you on ${a && a.when}`, never: 'may write here, but not give tasks' }[mode]
       : { ask: 'asks you before it starts something here', always: `may start tickets here · Always · given by you on ${a && a.when}`, never: 'may only send messages here' }[mode];
     return `<div class="w-may" data-act="mayopen" data-m="${x}" role="button" tabindex="0">${av(o, 'xs')}<span><b>${esc(o.name)}</b> ${line}</span>${mode === 'always' ? `<button data-act="takeback" data-k="${c.id}:${x}">Take back</button>` : ic('next', 'w-chev')}</div>`;
-  }).join('') + `<div class="w-may w-mayfix"><span class="w-mayic">${ic('lock')}</span><span><b>Spending money</b> always asks you</span></div>`;
+  }).join('');
 }
 const maySection = c => `<h3 class="w-glabel">Who may do what here</h3><div class="w-card w-maycard">${mayRows(c)}</div>`;
 function updatePicker() {

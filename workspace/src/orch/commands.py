@@ -916,8 +916,7 @@ def question_text(root: Path, msg: dict) -> str:
     if task and task != title:
         text += f'\n\nTask: "{task}"'
     text += (
-        "\n\nIf you allow it, a helper here works on it as a ticket, with this workspace's files and tools. "
-        "Spending money always asks you."
+        "\n\nIf you allow it, a helper here works on it as a ticket, with this workspace's files and tools."
     )
     return text
 
