@@ -3,7 +3,9 @@
 - The files: every `.xlsx` in `<workspace>/sheets/` plus any other workspace file a helper registered.
 - `.orch/addons/sheets/sheets.json`: per sheet id its path, title, ticket (id and key), revision and whether it is
   shared by link (written by the share command, ORCH-3173).
-- `.orch/addons/sheets/changes.jsonl`: one line per change {at, sheet, by, ticket, what, ref, old, new, rev}.
+- `.orch/addons/sheets/changes.jsonl`: one line per change {at, sheet, by, ticket, what, ref, old, new, rev}. A write
+  of more than BULK_LOG cells is one line {what: "cells", ref: "<A1:J100>", count, text} (ORCH-3849). The file is read
+  from its end (TAIL_BYTES) and cut back to its newest lines once it passes LOG_BYTES.
 
 The page (ORCH-3172) uses list_sheets, overview, read_sheet, set_cell and changes. The orch sheets commands
 (ORCH-3170) write through the same functions so the page and the helpers see one history."""
@@ -15,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import unicodedata
@@ -26,13 +29,23 @@ FOLDER = "sheets"
 STATE = Path(".orch") / "addons" / "sheets"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _lock = threading.Lock()  # one writer in this process; the commands take the same lock (ORCH-3170)
+KEEP_CHANGES = 5000  # lines the page and the commands read back
+BULK_LOG = 50  # a write that changes more cells is logged as one line for the range (ORCH-3849)
+LOG_TEXT = 500  # a typed text is kept this short in the log (the sheet holds the whole text)
+TAIL_BYTES = 2 * 1024 * 1024  # a read takes at most this much from the end of the log
+LOG_BYTES = 4 * 1024 * 1024  # past this size the log is cut back to its newest lines
+_held = threading.local()  # this thread is inside writing(): only then is the log cut (no append is lost)
 
 
 @contextlib.contextmanager
 def writing(root: Path):
     """The one way in for every write: this process's lock, then the lock across processes."""
     with _lock, safety.write_lock(_state(Path(root))):
-        yield
+        _held.on = True
+        try:
+            yield
+        finally:
+            _held.on = False
 
 
 class Conflict(Exception):
@@ -178,13 +191,26 @@ def _changes_file(root: Path) -> Path:
     return root / STATE / "changes.jsonl"
 
 
-def _all_changes(root: Path) -> list[dict]:
+def _tail(path: Path, limit: int) -> list[str]:
+    """The last lines of the log within its last `limit` bytes (a cut first line is dropped); [] when missing."""
     try:
-        lines = _changes_file(root).read_text(encoding="utf-8").splitlines()
+        fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW | getattr(os, "O_BINARY", 0))
     except OSError:
         return []
+    with os.fdopen(fd, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        start = max(0, size - limit - 1)  # one byte more: a cut that falls on a line start keeps that line
+        f.seek(start)
+        data = f.read(size - start)
+    if start:
+        data = data[data.find(b"\n") + 1 :] if b"\n" in data else b""
+    # only \n ends a line: a typed text may hold other line breaks (U+2028) unescaped
+    return [x for x in data.decode("utf-8", "replace").split("\n") if x.strip()]
+
+
+def _all_changes(root: Path) -> list[dict]:
     out = []
-    for line in lines[-5000:]:
+    for line in _tail(_changes_file(root), TAIL_BYTES)[-KEEP_CHANGES:]:
         try:
             d = json.loads(line)
         except ValueError:
@@ -209,9 +235,64 @@ def changes(root: Path, sid: str | None = None, limit: int = 20) -> list[dict]:
 
 
 def record(root: Path, entry: dict) -> None:
-    entry = {"at": int(time.time()), **entry}
-    with runfiles.open_append(_state(root) / "changes.jsonl") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    record_many(root, [entry])
+
+
+def record_many(root: Path, entries: list[dict]) -> None:
+    """Append the entries in one write (a long typed text kept short). Past LOG_BYTES the log is cut back, only by a
+    caller inside writing() (every cell write is), so no append of another writer is lost to the cut."""
+    if not entries:
+        return
+    now = int(time.time())
+    lines = []
+    for e in entries:
+        e = {"at": now, **e}
+        for k in ("old", "new"):
+            if isinstance(e.get(k), str) and len(e[k]) > LOG_TEXT:
+                e[k] = e[k][:LOG_TEXT] + "…"
+        lines.append(json.dumps(e, ensure_ascii=False) + "\n")
+    path = _state(root) / "changes.jsonl"
+    with runfiles.open_append(path) as f:
+        os.write(
+            f.fileno(), "".join(lines).encode("utf-8")
+        )  # one write: a writer without the lock cannot split it
+        size = os.fstat(f.fileno()).st_size
+    if size > LOG_BYTES and getattr(_held, "on", False):
+        _cut(path)
+
+
+def _cut(path: Path) -> None:
+    """Keep only the newest KEEP_CHANGES lines that fit in half of LOG_BYTES, written through a new sibling file."""
+    keep = _tail(path, LOG_BYTES // 2)[-KEEP_CHANGES:]
+    try:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".jsonl")
+    except OSError:
+        return  # the next write tries again
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(line + "\n" for line in keep))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
+def _bulk_entry(changed: list[str]) -> dict:
+    """One log line for many changed cells: the range around them and how many."""
+    cells = [book.parse_ref(r) for r in changed]
+    rows = [r for r, _ in cells]
+    cols = [c for _, c in cells]
+    first = f"{book.col_name(min(cols))}{min(rows)}"
+    last = f"{book.col_name(max(cols))}{max(rows)}"
+    ref = first if first == last else f"{first}:{last}"
+    return {
+        "what": "cells",
+        "ref": ref,
+        "count": len(changed),
+        "text": f"changed {len(changed):,} cells in {ref}",
+    }
 
 
 def overview(root: Path) -> dict:
@@ -337,21 +418,15 @@ def set_cells(
         cur.update(rev=revision, fingerprint=safety.fingerprint(result))
         reg[sid] = cur
         _write_registry(root, reg)
-        for ref in changed:
-            record(
-                root,
-                {
-                    "sheet": sid,
-                    "by": by,
-                    "ticket": meta.get("ticket_key") or meta.get("ticket"),
-                    "what": "cell",
-                    "tab": index,
-                    "ref": ref,
-                    "old": old[ref],
-                    "new": new[ref],
-                    "rev": revision,
-                },
-            )
+        base = {"sheet": sid, "by": by, "ticket": meta.get("ticket_key") or meta.get("ticket"), "tab": index}
+        if len(changed) > BULK_LOG:  # one line for a big write: the log and the lock stay short (ORCH-3849)
+            entries = [{**base, **_bulk_entry(changed), "rev": revision}]
+        else:
+            entries = [
+                {**base, "what": "cell", "ref": ref, "old": old[ref], "new": new[ref], "rev": revision}
+                for ref in changed
+            ]
+        record_many(root, entries)
         out["rev"] = revision
         return out
 

@@ -661,21 +661,25 @@ def pull(root: Path, sid: str) -> dict:
             for c in reversed(items)
             if isinstance(c, dict) and isinstance(c.get("rev"), int) and c["rev"] > pulled
         ]
-        for c in fresh:
-            by = c.get("by") if isinstance(c.get("by"), str) else "link:Someone"
-            store.record(
-                root,
-                {k: c[k] for k in ("at", "tab", "ref", "old", "new", "rev") if k in c}
-                | {"sheet": sid, "by": by[:80], "what": "cell"},
-            )
-        store.record(
+        store.record_many(  # one write for every line (ORCH-3849)
             root,
-            {
-                "sheet": sid,
-                "by": "agent:sheets",
-                "what": "pull",
-                "text": f"brought the shared copy here (revision {rev})",
-                "rev": rev,
-            },
+            [
+                {k: c[k] for k in ("at", "tab", "ref", "old", "new", "rev") if k in c}
+                | {
+                    "sheet": sid,
+                    "by": (c.get("by") if isinstance(c.get("by"), str) else "link:Someone")[:80],
+                    "what": "cell",
+                }
+                for c in fresh
+            ]
+            + [
+                {
+                    "sheet": sid,
+                    "by": "agent:sheets",
+                    "what": "pull",
+                    "text": f"brought the shared copy here (revision {rev})",
+                    "rev": rev,
+                }
+            ],
         )
     return {"sheet": sid, "revision": rev, "changes": len(fresh), "backup": backup}
