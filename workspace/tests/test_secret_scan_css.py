@@ -70,12 +70,11 @@ PLANTED = [
 
 @pytest.mark.parametrize("name", ["site.css", "theme.scss", "theme.sass", "theme.less"])
 @pytest.mark.parametrize("line", PLANTED, ids=[str(i) for i in range(len(PLANTED))])
-def test_a_planted_secret_in_a_style_sheet_is_still_refused(proj, tmp_path, name, line):
+def test_a_planted_secret_in_a_style_sheet_is_still_refused(proj, name, line):
     master = (STATIC / "components.css").read_text(encoding="utf-8")
-    app = _app(tmp_path, {name: master + "\n" + line + "\n"})
-    with pytest.raises(Refused) as e:
-        publish.pack(app, root=proj, name="styled")
-    assert name in str(e.value)
+    data = (master + "\n" + line + "\n").encode()
+    with pytest.raises(Refused) as e:  # ORCH-4021: publish no longer reads contents; the relay file door does
+        secretscan.refuse_if_secret(data, "file", proj, name=name)
     assert LIT not in str(e.value)
 
 

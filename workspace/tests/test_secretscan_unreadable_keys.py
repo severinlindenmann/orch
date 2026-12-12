@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from orch import phone_results, publish, secretscan
+from orch import phone_results, secretscan
 from orch.errors import Refused
 
 TOKEN = "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0"  # built at run time
@@ -21,7 +21,7 @@ def unreadable(monkeypatch):
 def test_send_goes_through_with_a_note(unreadable, tmp_path, capsys):
     secretscan.refuse_if_secret_in(tmp_path, {"text": "hello there"})
     secretscan.refuse_if_secret(b"plain file", "file", tmp_path)
-    publish.scan_files(tmp_path, [("report.pdf", b"%PDF plain")])
+    secretscan.refuse_if_secret(b"%PDF plain", "file", tmp_path, name="report.pdf")
     assert secretscan.NOTE_SKIPPED in capsys.readouterr().err
 
 
@@ -39,8 +39,6 @@ def test_real_token_still_blocks_when_keys_unreadable(unreadable, tmp_path):
         secretscan.refuse_if_secret_in(tmp_path, {"text": f"use {TOKEN}"})
     with pytest.raises(Refused, match="GitHub token"):
         secretscan.refuse_if_secret(f"x\n{TOKEN}".encode(), "file", tmp_path)
-    with pytest.raises(Refused, match="GitHub token"):
-        publish.scan_files(tmp_path, [("a.txt", TOKEN.encode())])
 
 
 def test_find_strict_default_still_fails_closed(unreadable, tmp_path):

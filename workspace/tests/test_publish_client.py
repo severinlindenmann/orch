@@ -292,13 +292,14 @@ def test_folder_share_leaves_out_secret_looking_files_and_lists_names(proj, run,
         "credentials-prod.json",
         "api.key",
         "secrets.toml",
+        "key.pem",
     ):
         (site / n).write_text("SECRET")
     code, out, _ = run("publish", "file", "site")
     assert code == 0, out
     assert "Files: index.html" in out and "Left out (look like secrets):" in out and "keys/server.pem" in out
     res = json.loads(run("publish", "file", "site", "--json")[1])
-    assert res["files"] == ["index.html"] and len(res["skipped"]) == 6
+    assert res["files"] == ["index.html"] and len(res["skipped"]) == 7
     _, content = publish.decrypt(pub.files[res["id"]], publish.b64u_decode(res["link"].split("#k=")[1]))
     assert b"SECRET" not in content
 
@@ -1085,54 +1086,71 @@ def _no_echo(*texts):
     assert all(PLANT not in t and PLANT[4:] not in t for t in texts)
 
 
-def test_file_with_a_secret_is_refused_and_nothing_is_uploaded(proj, run, pub):
+MP4_LIKE = b"\x00\x00\x00\x18ftypmp42" + bytes(range(256)) * 400  # a binary blob with a video header
+
+
+def test_a_file_with_a_secret_inside_is_shared_since_contents_are_not_scanned(proj, run, pub):
+    """ORCH-4021 (owner, 12 Dec 2026): publish scans names and the note, never what is inside a file."""
     connect(run, pub)
     (proj / "settings.env").write_text(f"A=1\nTOKEN={PLANT}\n")
-    n = len(pub.calls)
     code, out, err = run("publish", "file", "settings.env")
-    assert code != 0 and "settings.env" in err and "line" in err and "Nothing was shared" in err
-    _no_echo(out, err)
-    assert not pub.files and len(pub.calls) == n
-    code, out, err = run("publish", "file", "settings.env", "--json")
+    assert code == 0, (out, err)
+    assert len(pub.files) == 1
+    (proj / "clip.mp4").write_bytes(MP4_LIKE)  # compressed video was always refused before
+    pub.files.clear()
+    code, out, err = run("publish", "file", "clip.mp4")
+    assert code == 0, (out, err)
+    assert len(pub.files) == 1
+
+
+def test_a_file_with_a_secret_in_the_note_is_still_refused(proj, run, pub):
+    connect(run, pub)
+    (proj / "a.txt").write_text("fine")
+    n = len(pub.calls)
+    code, out, err = run("publish", "file", "a.txt", "--note", f"the key is {PLANT}")
     assert code != 0
     _no_echo(out, err)
+    assert not pub.files and len(pub.calls) == n
 
 
-def test_folder_with_a_secret_is_refused_and_a_clean_binary_passes(proj, run, pub):
+def test_folder_with_a_secret_inside_is_shared_and_a_binary_passes(proj, run, pub):
     connect(run, pub)
     site = proj / "site"
     (site / "js").mkdir(parents=True)
     (site / "index.html").write_text("<h1>hi</h1>")
-    (site / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + bytes(range(256)) * 20)  # clean binary
+    (site / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + bytes(range(256)) * 20)
+    (site / "clip.mp4").write_bytes(MP4_LIKE)
     code, out, _ = run("publish", "file", "site")
     assert code == 0, out
     (site / "js" / "app.js").write_text(f"x = 1;\nconst k = '{PLANT}';\n")
     pub.files.clear()
     code, out, err = run("publish", "file", "site")
-    assert code != 0 and "js/app.js" in err and "line 2" in err
-    _no_echo(out, err)
-    assert not pub.files
+    assert code == 0, (out, err)
+    assert len(pub.files) == 1
 
 
-def test_app_deploy_with_a_secret_is_refused_before_upload(proj, run, pub):
+def test_app_deploy_with_a_secret_inside_goes_up(proj, run, pub):
     connect(run, pub)
     app = make_app(proj)
     (app / "config.py").write_text(f"X = 1\nKEY = '{PLANT}'\n")
-    n = len(pub.calls)
     code, out, err = run("publish", "app", str(app))
-    assert code != 0 and "config.py" in err and "line 2" in err
-    _no_echo(out, err)
-    assert len(pub.calls) == n
+    assert code == 0, (out, err)
+    assert pub.apps
 
 
-def test_replace_with_a_secret_is_refused(proj, run, pub):
+def test_replace_with_a_secret_inside_goes_through(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("fine")
     res = json.loads(run("publish", "file", "a.txt", "--json")[1])
     (proj / "a.txt").write_text(f"token {PLANT}")
+
+    def put(m, q, body):
+        pub.files[m.group(1)] = body
+        return 200, {"id": m.group(1), "url": f"{pub.url}/f/{m.group(1)}", "size": 1, "expires_at": None}
+
+    pub.route("PUT", r"/v1/files/(f_[a-z0-9]+)", put)
     code, out, err = run("publish", "file", "a.txt", "--replace", res["id"])
-    assert code != 0 and "a.txt" in err
-    _no_echo(out, err)
+    assert code == 0, (out, err)
 
 
 NAME_TOKEN = "sk-live-" + "zq8wm2rt5yp1xk7nb4vc"  # a made-up key shape that also fits an app name
@@ -1177,12 +1195,11 @@ def test_folder_and_member_names_are_scanned_and_never_quoted(proj, run, pub):
     code, out, err = run("publish", "file", PLANT)
     assert code != 0 and "folder's name" in err
     _no_echo(out, err)
-    (outer / "quarter" / "agenda.txt").write_text(f"TOKEN={PLANT}")  # a content hit still names a clean file
+    assert len(pub.calls) == n
+    (outer / "quarter" / "agenda.txt").write_text(f"TOKEN={PLANT}")  # contents are not scanned (ORCH-4021)
     outer.rename(site)
     code, out, err = run("publish", "file", "site")
-    assert code != 0 and "quarter/agenda.txt" in err and "line 1" in err
-    _no_echo(out, err)
-    assert len(pub.calls) == n
+    assert code == 0, (out, err)
 
 
 def test_app_name_and_member_paths_are_scanned_before_upload(proj, run, pub):
@@ -1245,53 +1262,6 @@ def test_app_archive_carries_nothing_about_this_computers_account(proj):
         assert all((m.uname, m.gname, m.uid, m.gid) == ("", "", 0, 0) for m in members)
 
 
-def test_large_text_file_is_scanned_past_the_first_megabyte(tmp_path):
-    big = b"x" * 99 + b"\n"
-    data = big * 11000 + f"TOKEN={PLANT}\n".encode()  # > 1 MB, secret at the end
-    with pytest.raises(Refused) as e:
-        publish.scan_files(None, [("big.log", data)])
-    assert "line 11001" in str(e.value) and PLANT not in str(e.value)
-
-
-def test_utf16_file_with_a_secret_is_scanned_not_skipped():
-    for text in (f"A=1\nTOKEN={PLANT}\n",):
-        for codec in ("utf-16", "utf-16-le", "utf-16-be", "utf-32"):
-            with pytest.raises(Refused) as e:
-                publish.scan_files(None, [("w.env", text.encode(codec))])
-            assert "line 2" in str(e.value) and PLANT not in str(e.value)
-
-
-def test_token_on_a_chunk_boundary_is_found():
-    line = ("y" * 99 + "\n") * 5000  # 500 KB per chunk of text
-    pad = "z" * (publish.CHUNK - 10)  # one long line: the token straddles the first cut
-    data = (pad + f" {PLANT}\n" + line).encode()
-    with pytest.raises(Refused):
-        publish.scan_files(None, [("min.js", data)])
-
-
-def test_fake_bom_before_a_utf8_token_does_not_hide_it():
-    for bom in (b"\xff\xfe", b"\xfe\xff", b"\xff\xfe\0\0", b"\0\0\xfe\xff"):
-        with pytest.raises(Refused) as e:
-            publish.scan_files(None, [("x.env", bom + f"A=1\nTOKEN={PLANT}\n".encode())])
-        assert PLANT not in str(e.value)
-
-
-def test_misaligned_bom_nul_padded_and_binary_files_do_not_hide_a_token():
-    tok = f"TOKEN={PLANT}\n"
-    cases = {
-        "shifted-bom": b"\xff\xfeX" + tok.encode("utf-16-le"),
-        "utf32-bom-utf16-body": b"\xff\xfe\0\0" + tok.encode("utf-16-le"),
-        "wrong-endian-bom": b"\xfe\xff" + tok.encode("utf-16-le"),
-        "one-nul": b"\0" + tok.encode(),
-        "tar-like": b"a.env" + b"\0" * 100 + tok.encode() + b"\0" * 400,
-        "utf32-no-bom": tok.encode("utf-32-le"),
-    }
-    for name, data in cases.items():
-        with pytest.raises(Refused) as e:
-            publish.scan_files(None, [(name, data)])
-        assert PLANT not in str(e.value), name
-
-
 def test_generated_app_templates_pass_the_scan(tmp_path):
     from orch import templates
 
@@ -1299,43 +1269,6 @@ def test_generated_app_templates_pass_the_scan(tmp_path):
         d = tmp_path / stack
         templates.create(stack, "none", d)
         publish.pack(d, None, None, None)
-
-
-def test_a_token_after_a_manifest_comment_or_flag_is_refused(tmp_path):
-    d = tmp_path / "app"
-    d.mkdir()
-    for tail in (
-        "# auth: true " + PLANT,
-        "# auth: true = needs the app's private link, false = open to everyone who can reach it " + PLANT,
-        "auth = true # " + PLANT,
-        "# reach: public " + f"TOKEN={PLANT}",
-    ):
-        (d / "app.toml").write_text(f'name = "x"\n{tail}\n')
-        (d / "index.html").write_text("hi")
-        with pytest.raises(Refused) as e:
-            publish.pack(d, None, None, None)
-        assert PLANT not in str(e.value), tail
-
-
-def test_an_app_refusal_points_to_the_apps_variables(tmp_path):
-    """ORCH-2590: a key found in an app folder: the refusal says where a real key belongs
-    (orch publish env set), names the app, and never quotes the value.
-    A plain file share keeps its short advice."""
-    d = tmp_path / "app"
-    d.mkdir()
-    (d / "app.toml").write_text('name = "shop"\n')
-    (d / "config.js").write_text(f'const TOKEN = "{PLANT}";\n')
-    with pytest.raises(Refused) as e:
-        publish.pack(d, None, None, None, name="shop")
-    msg = str(e.value)
-    assert "orch publish env set shop NAME" in msg and "encrypted on the server" in msg, msg
-    assert PLANT not in msg
-    with pytest.raises(Refused) as e:
-        publish.pack(d, None, None, None)
-    assert "orch publish env set <app> NAME" in str(e.value)
-    with pytest.raises(Refused) as e:
-        publish.scan_files(None, [("notes.txt", f"TOKEN={PLANT}\n".encode())])
-    assert "env set" not in str(e.value) and "Remove it from the file" in str(e.value)
 
 
 # ---- an app's own variables (ORCH-2484) ---------------------------------------------------------------

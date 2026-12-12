@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from orch import phone_view, publish, secretscan
+from orch import phone_view, secretscan
 from orch.errors import Refused
 
 PW = "hunter2" + "xyz9"  # a made-up password
@@ -64,7 +64,6 @@ def test_harmless_shapes_pass_every_door(tmp_path, line):
     secretscan.refuse_if_secret_in(tmp_path, {"text": line}, "message")  # a relay text
     secretscan.refuse_if_secret_in(tmp_path, {"note": line}, "ticket", verb="saved", strict=True)
     secretscan.refuse_if_secret(line.encode(), "file steps.md", tmp_path, name="steps.md")
-    publish.scan_files(tmp_path, [("steps.md", (line + "\n").encode())])
 
 
 # ---------------------------------------------------------------- still a secret, right next to them
@@ -184,8 +183,6 @@ def test_a_token_after_a_scheme_and_before_more_words_is_refused(tmp_path, line)
         secretscan.refuse_if_secret_in(tmp_path, {"text": line}, "message")
     with pytest.raises(Refused):
         secretscan.refuse_if_secret(line.encode(), "file notes.md", tmp_path, name="notes.md")
-    with pytest.raises(Refused):
-        publish.scan_files(tmp_path, [("notes.md", (line + "\n").encode())])
 
 
 @pytest.mark.parametrize("line", SCHEME_PROSE)

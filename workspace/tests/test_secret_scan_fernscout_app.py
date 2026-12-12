@@ -13,15 +13,32 @@ from pathlib import Path
 import pytest
 
 from orch import publish, secretscan
-from orch.errors import Refused
 
 APP = Path(__file__).parent / "fixtures" / "fsmini"
 LIT = "x9fK2" + "mQ7pL4vR8sT1wZ3"  # a random-looking literal
 
 
+def _hits(proj, rel: str, text: str) -> list[dict]:
+    """The scanner with every file-kind rule the old publish content scan set (ORCH-4021: publish no longer
+    reads contents, so the rules are kept covered by calling the one scanner directly)."""
+    return secretscan.find(
+        text,
+        proj,
+        strict=False,
+        shape=True,
+        code=secretscan.is_code(rel),
+        test=secretscan.is_test(rel),
+        markup=secretscan.is_markup(rel),
+        style=secretscan.is_style(rel),
+    )
+
+
 @pytest.mark.parametrize("folder", [".", "server", "web", "demo-content", "ios"])
 def test_every_folder_of_the_app_passes(proj, folder):
     assert publish.pack(APP / folder, root=proj, name="travel")
+    for p in sorted(q for q in (APP / folder).rglob("*") if q.is_file()):
+        rel = p.relative_to(APP).as_posix()
+        assert not _hits(proj, rel, p.read_text("utf-8", "replace")), rel
 
 
 def test_the_fixture_is_the_app_as_it_is():
@@ -92,11 +109,8 @@ def test_a_real_literal_in_the_app_is_still_refused(proj, tmp_path, rel, line):
     before = f.read_text("utf-8")
     sep = "" if before.endswith("\n") else "\n"
     f.write_text(before + sep + line + "\n", "utf-8")
-    with pytest.raises(Refused) as e:
-        publish.pack(app, root=proj, name="travel")
-    msg = str(e.value)
-    assert rel.split("/")[-1] in msg and f"line {(before + sep).count(chr(10)) + 1}" in msg
-    assert LIT not in msg and "hunter2" not in msg
+    hits = _hits(proj, rel, f.read_text("utf-8"))
+    assert (before + sep).count(chr(10)) + 1 in {h["line"] for h in hits}
 
 
 @pytest.mark.parametrize(

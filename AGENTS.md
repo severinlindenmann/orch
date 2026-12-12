@@ -115,7 +115,9 @@ again.
   - publish files are end-to-end encrypted (the key lives only in the link fragment and is never stored);
   - the relay is encrypted at rest, and the admin can read messages (an owner decision).
 - **R5.2 No leaks:** orch scans every evidence write, relay send and publish upload for secrets. A hit blocks the send
-  and tells the user what was found. Secrets never go into tickets, logs, git or screenshots.
+  and tells the user what was found. Secrets never go into tickets, logs, git or screenshots. A publish upload is
+  scanned by its names (the shared name and every path inside) and its note, not by what is inside its files; secret
+  files (`.env`, keys) stay left out of a shared folder (owner, 12 Dec 2026, ORCH-4021).
 - **R5.3 Not a goal now:** protecting the workspace from its own agent or from other people on the same machine. Such
   findings go to the Hardening epic as issues.
 
