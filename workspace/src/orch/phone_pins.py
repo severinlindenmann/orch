@@ -11,6 +11,9 @@ the phone until whole links reach the own phones (ORCH-3539, A1)."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 import unicodedata
 import urllib.parse
 from pathlib import Path
@@ -19,6 +22,7 @@ from orch import net
 
 MAX = 50  # the relay keeps at most 50 (relay-api.md)
 TITLE_MAX = 80
+RETRY_S = 600  # after a failed send, `sync` waits this long before it tries again (one log line per try)
 
 
 def _state_path(root: Path) -> Path:
@@ -99,11 +103,23 @@ def items(root: Path) -> list[dict]:
     return out
 
 
-def push(root: Path) -> bool:
-    """PUT the list to the relay. False (and remembered as 'not yet sent') when the relay is off or the send
-    failed; never raises."""
-    if not _relay_on(root):
-        return False
+def _sha(items_: list[dict]) -> str:
+    return hashlib.sha256(json.dumps(items_, sort_keys=True).encode()).hexdigest()
+
+
+_tried: dict[str, float] = {}  # last failed try per workspace, for when the state file cannot be written
+
+
+def _read_state(root: Path) -> dict:
+    try:
+        d = net.read_json(_state_path(root), {})
+    except Exception:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _send(root: Path, items_: list[dict]) -> bool:
+    """PUT one list; the state file remembers what the relay took (its hash) or when the send failed."""
     ok = False
     try:
         cfg = net.load_service(root, "relay")
@@ -111,15 +127,63 @@ def push(root: Path) -> bool:
             "PUT",
             cfg["url"] + "/v1/me/pins",
             net.auth_headers(cfg),
-            {"items": items(root)},
+            {"items": items_},
             timeout=3,  # a pin waits at most this long for a relay that does not answer
             retry=False,
         )
         ok = True
-    except Exception:  # the Start tab never breaks a pin or a connect (Refused, network, odd files)
-        ok = False
+    except Exception as e:  # the Start tab never breaks a pin or a connect (Refused, network, odd files)
+        # ORCH-3973: the first failure of a streak leaves a line in the debug log (a report shows it); the
+        # tries after it stay quiet, so a relay that is down a while never turns pins into an incident
+        if _read_state(root).get("relay") != "not yet sent":
+            try:
+                from orch import relay
+
+                relay.log_send_failure(root, "pins to the phones", e)
+            except Exception:
+                pass
+    now = time.time()
+    if ok:
+        _tried.pop(str(root), None)
+    else:
+        _tried[str(root)] = now
+    state = {"relay": "sent", "sha": _sha(items_)} if ok else {"relay": "not yet sent", "tried": int(now)}
     try:
-        net.write_json(_state_path(root), {"relay": "sent" if ok else "not yet sent"})
+        net.write_json(_state_path(root), state)
     except OSError:
         pass
     return ok
+
+
+def push(root: Path) -> bool:
+    """PUT the list to the relay. False (and remembered as 'not yet sent') when the relay is off or the send
+    failed; never raises. A list that cannot be read is not sent (an empty one would clear the phones)."""
+    if not _relay_on(root):
+        return False
+    try:
+        items_ = items(root)
+    except Exception:
+        return False
+    return _send(root, items_)
+
+
+def sync(root: Path) -> bool | None:
+    """From each inbox pull (ORCH-3973): send the list when it differs from the last one the relay took,
+    or was never sent (pins made before this code, a relay that was down). After a failure it waits
+    RETRY_S. None when nothing had to go; never raises."""
+    try:
+        if not _relay_on(root):
+            return None
+        state = _read_state(root)
+        tried = state.get("tried")
+        last = _tried.get(str(root))
+        if state.get("relay") != "sent" and isinstance(tried, int) and not isinstance(tried, bool):
+            last = max(last or 0, tried)
+        if last is not None and 0 <= time.time() - last < RETRY_S:
+            return None
+        items_ = items(root)
+        if state.get("relay") == "sent" and state.get("sha") == _sha(items_):
+            return None
+        return _send(root, items_)
+    except Exception:
+        return None

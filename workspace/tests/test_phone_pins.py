@@ -120,7 +120,7 @@ def test_a_failed_send_never_fails_the_pin(ws, monkeypatch):
     monkeypatch.setattr(net, "call_json", down)
     r = publish.pin(ws, "board")
     assert r["changed"] and r["pinned"]
-    assert net.read_json(phone_pins._state_path(ws), {}) == {"relay": "not yet sent"}
+    assert net.read_json(phone_pins._state_path(ws), {})["relay"] == "not yet sent"
 
 
 def test_a_delete_that_unpins_sends_the_new_list(ws, calls):
@@ -140,3 +140,116 @@ def test_relay_connect_sends_the_pins(ws, calls, monkeypatch):
     net.connect_service(ws, "relay", "orch-relay", "https://relay.example", "ws_reports001", "orn_x", "orn_")
     assert calls[-1][:2] == ("PUT", "https://relay.example/v1/me/pins")
     assert calls[-1][2]["items"][0]["title"] == "board"
+
+
+# ORCH-3973 (report r-1211-1443-publish): pins made before the update that brought the Start tab never
+# reached the phone, because the list went out only on a pin change or a relay connect.
+
+
+def test_pins_made_before_the_update_go_out_on_the_next_inbox_pull(ws, calls):
+    net.write_json(publish._pins_path(ws), {"pins": [{"kind": "app", "id": "board", "at": iso(-3)}]}, True)
+    relay_on(ws)  # an older orch: pins on disk, no pins-push.json
+    assert phone_pins.sync(ws) is True
+    assert calls[-1][:2] == ("PUT", "https://relay.example/v1/me/pins")
+    assert calls[-1][2]["items"][0]["title"] == "board"
+    n = len(calls)
+    assert phone_pins.sync(ws) is None, "an unchanged list is not sent again"
+    assert len(calls) == n
+
+
+def test_an_old_state_without_hash_is_sent_once_more(ws, calls):
+    relay_on(ws)
+    publish.pin(ws, "board")
+    net.write_json(phone_pins._state_path(ws), {"relay": "sent"})  # written by the first version
+    n = len(calls)
+    assert phone_pins.sync(ws) is True and len(calls) == n + 1
+
+
+def test_a_changed_list_goes_out_without_a_pin_change(ws, calls):
+    relay_on(ws)
+    publish.pin(ws, "board")
+    led = net.read_json(publish._ledger_path(ws), {})
+    led["apps"][0]["expires_at"] = iso(-1)  # the app ended: the phone should drop its tile
+    net.write_json(publish._ledger_path(ws), led, True)
+    assert phone_pins.sync(ws) is True
+    assert calls[-1][2] == {"items": []}
+
+
+def test_a_failed_send_is_logged_and_tried_again_later(ws, calls, monkeypatch):
+    relay_on(ws)
+    net.write_json(publish._pins_path(ws), {"pins": [{"kind": "app", "id": "board", "at": iso(-3)}]}, True)
+    logged = []
+    monkeypatch.setattr(
+        "orch.relay.log_send_failure", lambda root, what, why: logged.append((what, str(why)))
+    )
+
+    def down(*a, **k):
+        raise Refused("relay down")
+
+    monkeypatch.setattr(net, "call_json", down)
+    assert phone_pins.sync(ws) is False
+    assert logged == [("pins to the phones", "relay down")]
+    assert phone_pins.sync(ws) is None, "it waits before the next try"
+    assert len(logged) == 1
+    state = net.read_json(phone_pins._state_path(ws), {})
+    state["tried"] -= phone_pins.RETRY_S + 1
+    net.write_json(phone_pins._state_path(ws), state)
+    phone_pins._tried.clear()
+    assert phone_pins.sync(ws) is False, "the relay is still down: tried again"
+    assert len(logged) == 1, "only the first failure of a streak is logged"
+    state = net.read_json(phone_pins._state_path(ws), {})
+    state["tried"] -= phone_pins.RETRY_S + 1
+    net.write_json(phone_pins._state_path(ws), state)
+    phone_pins._tried.clear()
+    seen = []
+    monkeypatch.setattr(net, "call_json", lambda m, u, h=None, b=None, **k: seen.append(b) or (200, {}))
+    assert phone_pins.sync(ws) is True
+    assert seen[-1]["items"][0]["title"] == "board"
+
+
+def test_sync_does_nothing_while_the_relay_is_off(ws, calls):
+    net.write_json(publish._pins_path(ws), {"pins": [{"kind": "app", "id": "board", "at": iso(-3)}]}, True)
+    assert phone_pins.sync(ws) is None and calls == []
+
+
+def test_the_inbox_pull_runs_the_pin_sync(ws, monkeypatch):
+    from orch import relay
+
+    ran = []
+    monkeypatch.setattr(phone_pins, "sync", lambda root: ran.append(root))
+    for name in ("sync_loads", "sync_open", "sync", "sync_light", "sync_reviews", "sync_cards"):
+        monkeypatch.setattr(f"orch.phone_view.{name}", lambda *a, **k: None)
+    for name in ("sync_closed", "send_working", "send_sorted"):
+        monkeypatch.setattr(relay, name, lambda *a, **k: None)
+    monkeypatch.setattr("orch.chatstate.sync", lambda *a, **k: None)
+    monkeypatch.setattr("orch.commands.sync", lambda *a, **k: None)
+    relay.sync_phone_views(ws)
+    assert ran == [ws]
+
+
+def test_a_list_that_cannot_be_read_is_not_sent(ws, calls, monkeypatch):
+    relay_on(ws)
+
+    def broken(root):
+        raise ValueError("odd file")
+
+    monkeypatch.setattr(phone_pins, "items", broken)
+    assert phone_pins.push(ws) is False
+    assert phone_pins.sync(ws) is None
+    assert calls == [], "an empty list would clear every tile on the phones"
+
+
+def test_without_a_state_file_it_still_waits_after_a_failure(ws, monkeypatch):
+    relay_on(ws)
+    tries = []
+
+    def down(*a, **k):
+        tries.append(1)
+        raise Refused("relay down")
+
+    monkeypatch.setattr(net, "call_json", down)
+    monkeypatch.setattr(phone_pins, "_state_path", lambda root: root / "no-such-dir" / "x" / "pins-push.json")
+    monkeypatch.setattr(net, "write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    phone_pins._tried.clear()
+    assert phone_pins.sync(ws) is False
+    assert phone_pins.sync(ws) is None and len(tries) == 1
