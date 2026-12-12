@@ -176,6 +176,120 @@ def test_three_actions_an_hour_then_the_rule_goes_back_to_trying(env):
     assert store.find_rule(root, "r_sim00001")["state"] == "trying"  # limit hit in two episodes in a row
 
 
+def test_a_stop_acts_once_then_waits_before_the_next_one(env):
+    """ORCH-3810: pick oldest took one program per 10 s look (3 in 30 s, limit used up). Now one stop, a post-check,
+    and the next stop only after the gap."""
+    root = env["root"]
+    env["runs"][:] = [{"ticket": env["tid"], "run": "r1", "roots": [10]}]
+    procs = [P(10, 1, "claude")] + [P(11 + i, 10, "Simulator", age=900 - i * 100) for i in range(4)]
+    _sim_rule(root, env["tid"], state="on")
+    for i in range(12):  # two minutes of looks, every 10 s
+        live = [p for p in procs if p.pid not in {s[0] for s in env["signals"]}]
+        tick(env, T0 + i * 10, procs=live)
+    polite = [s for s in env["signals"] if not s[1]]
+    assert polite == [(11, False)]  # one program, not one per look
+    assert [a["do"] for a in store.actions(root) if a.get("do") == "post-check"] == ["post-check"]
+    live = [p for p in procs if p.pid not in {s[0] for s in env["signals"]}]
+    tick(env, T0 + act.ACT_GAP_S + 1, procs=live)  # still too many after the gap: the next one
+    assert [s for s in env["signals"] if not s[1]] == [(11, False), (12, False)]
+    assert store.find_rule(root, "r_sim00001")["state"] == "on"  # never pushed back to trying by itself
+
+
+def _clean_rule(root, state="on"):
+    r = rules.validate(
+        {
+            "id": "r_npm00001",
+            "title": "Tidy the npm cache",
+            "watch": {"folders": "npm-cache"},
+            "when": {"metric": "size_gb", "over": 3, "for": "0s"},
+            "then": {"do": "clean", "entry": "npm-cache"},
+            "made_by": "agent:claude",
+        }
+    )
+    r["state"] = state
+    if state == "on":
+        r["allowed_by"] = "human:test"
+        r["allowed_hash"] = rules.content_hash(r)
+    store.save_rule(root, r)
+    return r
+
+
+@pytest.fixture
+def fake_clean(env, monkeypatch):
+    calls = {"find": 0, "dirs": 0, "clean": 0}
+    cat = loop.catalogue
+
+    def find(entry, root=None, now=None, cwds=None):
+        calls["find"] += 1
+        return [cat.Candidate(entry, 5 * cat.GB, 0.0, None)]
+
+    def clean(entry, cands, root):
+        calls["clean"] += 1
+        return [{"path": entry, "ok": True, "freed_gb": 0.5}]  # the cache stays above the limit
+
+    def dirs():
+        calls["dirs"] += 1
+        return []
+
+    monkeypatch.setattr(cat, "find", find)
+    monkeypatch.setattr(cat, "clean", clean)
+    monkeypatch.setattr(cat, "process_dirs", dirs)
+    env["mem"].folders["npm-cache"]["size_gb"] = 5.0
+    return calls
+
+
+def test_a_clean_that_leaves_the_cache_big_runs_once_not_on_every_look(env, fake_clean):
+    _clean_rule(env["root"])
+    for i in range(12):
+        tick(env, T0 + i * 10)
+    assert fake_clean["clean"] == 1  # was 3 in 30 s
+    assert fake_clean["find"] == 1 and fake_clean["dirs"] == 1  # no lsof on every look
+    tick(env, T0 + act.ACT_GAP_S + 5)
+    assert fake_clean["clean"] == 2
+
+
+def test_a_try_run_clean_looks_for_candidates_only_when_it_fires(env, fake_clean):
+    _clean_rule(env["root"], state="trying")
+    for i in range(12):
+        tick(env, T0 + i * 10)
+    assert fake_clean == {"find": 1, "dirs": 1, "clean": 0}
+
+
+def test_the_folders_in_use_are_asked_once_per_look_for_all_clean_rules(env, fake_clean):
+    _clean_rule(env["root"])
+    r2 = _clean_rule(env["root"])
+    r2.update(id="r_npm00002")
+    r2["allowed_hash"] = rules.content_hash(r2)
+    store.save_rule(env["root"], r2)
+    tick(env, T0)
+    assert fake_clean["find"] == 2 and fake_clean["dirs"] == 1
+
+
+def test_a_long_clean_keeps_every_hold_on(env, fake_clean, monkeypatch):
+    """ORCH-3810: a cache prune ran up to 10 minutes inside the look; checked_at went stale and before-start lifted
+    every hold, also the full-disk one. While an action runs, Monitor says it is alive."""
+    import time as _time
+
+    root = env["root"]
+    t = _time.time() - 1000  # the last finished look is long ago when the clean is half way
+    env["mem"].folders["npm-cache"]["size_gb"] = 0.0
+    tick(env, t, free=5.0)
+    tick(env, t + 61, free=5.0)  # the disk is nearly full: new helpers wait
+    seen = []
+
+    def slow_clean(entry, cands, root_):
+        seen.append(cli.before_start(root))  # half way through a long prune
+        return [{"path": entry, "ok": True, "freed_gb": 0.5}]
+
+    monkeypatch.setattr(loop.catalogue, "clean", slow_clean)
+    _clean_rule(root)
+    env["mem"].folders["npm-cache"]["size_gb"] = 5.0
+    tick(env, t + 71, free=5.0)
+    assert seen and seen[0]["go"] is False and "Monitor:" in seen[0]["why"]
+    assert store.busy_at(root) == 0.0  # gone once the action ended
+    assert cli.before_start(root) == {"go": True}  # and a loop that really stopped still never blocks
+
+
 def test_never_a_program_without_a_launch_record_unless_wide(env):
     env["runs"][:] = []
     procs = [P(30, 1, "Simulator", age=5000), P(31, 1, "Simulator", age=100)]
