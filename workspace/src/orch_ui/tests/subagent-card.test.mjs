@@ -110,3 +110,11 @@ test('clock and length words', () => {
   assert.equal(UI.subagentLong(20), 'under a minute');
   assert.equal(UI.subagentLong(95 * 60), '1 h 35 min');
 });
+
+test('every gallery sample with a start time passes the time formatter (no raw ISO time, FERN-50 nit)', () => {
+  const src = read('gallery-results.js');
+  const calls = src.split('UI.subagent(').slice(1).map(s => s.split(/UI\.subagent\(|\n  \}/)[0]);
+  const timed = calls.filter(c => /\bat: '/.test(c));
+  assert.ok(timed.length >= 2);
+  timed.forEach(c => assert.match(c, /\{key: '[^']+'[^}]*\btime\b/));
+});
