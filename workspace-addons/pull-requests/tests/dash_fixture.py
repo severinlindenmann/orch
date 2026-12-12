@@ -154,13 +154,17 @@ def build() -> dict:
             empty = view.build(Path(tmp), running=True, now=_ts(AT), tz=UTC)
         finally:
             poll.tickets = orig_tickets
-    with tempfile.TemporaryDirectory() as tmp:  # GitHub not signed in yet (ORCH-3736: one filled button, Ask in Chat)
+    with (
+        tempfile.TemporaryDirectory() as tmp
+    ):  # GitHub not signed in yet (ORCH-3736: one filled button, Ask in Chat)
         root = Path(tmp) / "billing"
         (root / ".orch" / "tickets").mkdir(parents=True)
         poll.tickets = lambda _root: []
         try:
             data = poll.load(root)
-            poll.read(root, {"acme/billing": []}, data, FakeGitHub({}, fail={"acme/billing": gh.NOT_SIGNED_IN}))
+            poll.read(
+                root, {"acme/billing": []}, data, FakeGitHub({}, fail={"acme/billing": gh.NOT_SIGNED_IN})
+            )
             data["polled_at"] = AT
             poll.save(root, data)
             not_connected = view.build(root, running=True, queue_alive=True, now=_ts(AT), tz=UTC)

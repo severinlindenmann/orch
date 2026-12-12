@@ -11,11 +11,11 @@ from . import poll, service, settings, store
 from . import prread as gh
 
 # D5: the notice when GitHub is not set up or not signed in (no command, nothing about "this computer")
-NOT_CONNECTED = (
-    "GitHub is not connected yet. Ask a helper in Chat to connect it. This page fills in within a minute after that."
-)
+NOT_CONNECTED = "GitHub is not connected yet. Ask a helper in Chat to connect it. This page fills in within a minute after that."
 EMPTY_TEXT = "Add a pull request link to a ticket and it shows up here with its checks."
-NOT_CONNECTED_EMPTY = "Once GitHub is connected, pull requests linked from tickets show up here with their checks."
+NOT_CONNECTED_EMPTY = (
+    "Once GitHub is connected, pull requests linked from tickets show up here with their checks."
+)
 # ORCH-3736 (B2): the not-connected page's one filled button starts the connection: Chat, where a helper connects it
 ASK_HELPER = {"label": "Ask in Chat", "to": "app:chat"}
 
