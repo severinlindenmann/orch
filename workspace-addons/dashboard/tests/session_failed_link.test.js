@@ -17,9 +17,10 @@ function run(status, text, opts = {}, made = []) {
   const window = {
     stop() { stopped.push(true); },
     addEventListener(n, f) { listeners[n] = f; },
-    fetch: (u, i) => { posted.push(i && i.body); sent.push({ u, h: i && i.headers && i.headers.got }); return Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(text), json: () => Promise.resolve({ secret: 's3' }), clone() { return this; } }); },
+    fetch: (u, i) => { posted.push(i && i.body); sent.push({ u, h: i && i.headers && (i.headers.got || i.headers) }); return Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(text), json: () => Promise.resolve(opts.json || { secret: 's3' }), clone() { return this; } }); },
   };
   const loc = { hash: opts.hash !== undefined ? opts.hash : '#launch=' + 'a'.repeat(30), pathname: '/', search: '', reloaded: 0, reload() { this.reloaded++; }, href: 'http://127.0.0.1:1/', origin: 'http://127.0.0.1:1' };
+  if (opts.have) saved.orch_page_secret = opts.have;
   const ctx = {
     window, document, localStorage: { getItem: (k) => saved[k] || '', setItem: (k, v) => { saved[k] = v; } }, sessionStorage: { getItem: () => '', removeItem() {} },
     location: loc,
@@ -154,4 +155,21 @@ test('a refused sign-in link on the sign-in page does not reload', async () => {
   const shown = [];
   const out = await run(403, 'Someone else tried to use this sign-in link.', { signinOnly: true, full: true, login: true, shown });
   assert.strictEqual(out.loc.reloaded, 0);
+});
+
+// ORCH-3773: the same browser opens its own sign-in link again. It sends the page secret it holds; the server keeps
+// the session ("kept"), the page keeps its secret, shows no notice and does not reload.
+test('a sign-in link opened again in the browser that holds its session keeps it signed in', async () => {
+  const out = await run(200, '{}', { full: true, have: 'mine', json: { kept: true } });
+  assert.strictEqual(out.sent[0].u, '/session');
+  assert.strictEqual(out.sent[0].h['X-Orch-Page'], 'mine');  // the held secret goes along
+  assert.strictEqual(out.saved.orch_page_secret, 'mine');    // never overwritten
+  assert.strictEqual(out.added.length, 0);
+  assert.strictEqual(out.loc.reloaded, 0);
+});
+
+test('a browser with no session sends no page secret with the sign-in link', async () => {
+  const out = await run(200, '{}', { full: true });
+  assert.strictEqual(out.sent[0].h['X-Orch-Page'], undefined);
+  assert.strictEqual(out.saved.orch_page_secret, 's3');
 });
