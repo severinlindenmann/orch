@@ -709,7 +709,9 @@ def _write_private(path: Path, text: str, *, private: bool = True) -> None:
             if private:
                 winacl.set_private(tmp, False)  # before any secret is written (Windows)
             f.write(text)
-        os.replace(tmp, path)
+        from orch import procs
+
+        procs.replace(tmp, path)  # waits out a reader holding it on Windows (ORCH-3981)
     finally:
         with contextlib.suppress(OSError):
             tmp.unlink()

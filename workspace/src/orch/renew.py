@@ -171,7 +171,9 @@ def _mac(root: Path, stamp: str) -> str:
             os.link(tmp, kf)  # whole or not there: a reader never sees a half-written key
         except FileExistsError:
             if kf.stat().st_size != 32:
-                os.replace(tmp, kf)
+                from orch import procs
+
+                procs.replace(tmp, kf)  # waits out a reader holding it on Windows (ORCH-3981)
         finally:
             with contextlib.suppress(OSError):
                 tmp.unlink()

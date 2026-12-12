@@ -256,3 +256,55 @@ def test_none_of_the_new_texts_reads_as_a_secret():
         texts += [f"[{c['verdict']}] {c['name']}: {c['fact']}", *c["evidence"]]
     for t in texts:
         assert secretscan.find(t.removeprefix("Refused: ")) == [], t
+
+
+def _h(p: str) -> str:
+    return hashlib.sha256(p.encode()).hexdigest()[:32]
+
+
+@pytest.mark.parametrize(
+    "kept_as, old",
+    [
+        ("C:\\Users\\ana\\ws", "c:\\Users\\ana\\ws"),  # drive letter case
+        ("c:\\Users\\ana\\ws", "C:\\Users\\ana\\ws"),
+        ("\\\\?\\C:\\Users\\ana\\ws", "C:\\Users\\ana\\ws"),  # long-path form
+        ("\\\\files\\team\\ws", "\\\\?\\UNC\\files\\team\\ws"),  # a network folder
+        ("\\\\?\\UNC\\files\\team\\ws", "\\\\files\\team\\ws"),
+    ],
+)
+def test_windows_spellings_of_the_old_folder_still_move_permissions_and_ports(tmp_path, kept_as, old):
+    """ORCH-3981: on Windows the records may spell the old folder differently from the binding (c:\\ and C:\\,
+    the \\\\?\\ long-path form, a UNC network folder): the permissions and ports keys did not follow the
+    move, so the workspace fell back to the default permissions and lost its sticky ports."""
+    new = "D:\\work\\ws"
+    (tmp_path / "permissions.json").write_text(json.dumps({_h(kept_as): "full", "other": "ask"}))
+    (tmp_path / "copies.json").write_text(json.dumps({_h(kept_as): {"n": 1}}))
+    (tmp_path / "ports.json").write_text(
+        json.dumps({f"{kept_as}\tdashboard": 8790, "E:\\x\tdashboard": 8791})
+    )
+    (tmp_path / "consent.json").write_text(json.dumps([{"workspace_id": "w1", "workspace": kept_as}]))
+    done, failed = workspace_move.move_records(tmp_path, old, new, "w1")
+    assert failed == [] and set(done) == {"permissions.json", "copies.json", "ports.json", "consent.json"}
+    assert json.loads((tmp_path / "permissions.json").read_text()) == {_h(new): "full", "other": "ask"}
+    assert json.loads((tmp_path / "copies.json").read_text()) == {_h(new): {"n": 1}}
+    assert json.loads((tmp_path / "ports.json").read_text()) == {
+        f"{new}\tdashboard": 8790,
+        "E:\\x\tdashboard": 8791,
+    }
+    assert json.loads((tmp_path / "consent.json").read_text())[0]["workspace"] == new
+
+
+def test_a_windows_case_only_ports_key_follows_but_posix_paths_stay_exact(tmp_path):
+    """Windows ignores case in a whole path (ports and consent hold the path itself); on macOS and Linux
+    /Users/ana/WS is another folder than /Users/ana/ws and is never moved."""
+    (tmp_path / "ports.json").write_text(
+        json.dumps({"C:\\USERS\\ANA\\WS\tdashboard": 1, "/Users/ana/WS\tdashboard": 2})
+    )
+    done, _ = workspace_move.move_records(tmp_path, "c:\\users\\ana\\ws", "D:\\ws", "w1")
+    assert done == ["ports.json"]
+    assert json.loads((tmp_path / "ports.json").read_text()) == {
+        "D:\\ws\tdashboard": 1,
+        "/Users/ana/WS\tdashboard": 2,
+    }
+    done, _ = workspace_move.move_records(tmp_path, "/Users/ana/ws", "/Users/ana/new", "w1")
+    assert done == []  # another folder: nothing moves

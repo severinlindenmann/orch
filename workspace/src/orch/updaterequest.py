@@ -69,7 +69,9 @@ def _save(items: list[dict]) -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(json.dumps({"items": items}).encode("utf-8"))
-        os.replace(tmp, p)
+        from orch import procs
+
+        procs.replace(tmp, p)  # waits out a reader holding it on Windows (ORCH-3981)
     finally:
         tmp.unlink(missing_ok=True)
 

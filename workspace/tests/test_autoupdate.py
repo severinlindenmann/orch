@@ -485,3 +485,58 @@ def test_the_behind_line_goes_when_the_update_runs(ws, monkeypatch):
     (ws.root / ".orch" / "run" / "tickets" / "t_abc123.json").unlink()
     assert autoupdate.tick(ws.root, Starter(), now=NOW + autoupdate.RETRY_BUSY + 1) == "started"
     assert autoupdate.note(now=NOW + autoupdate.RETRY_BUSY + 2) is None
+
+
+def _state_file():
+    from orch import addons
+
+    return addons.home() / "auto-update-state.json"
+
+
+def test_an_unreadable_state_never_starts_a_second_update(ws, monkeypatch):
+    """ORCH-3981: the state was read as {} on a sharing violation, so a live attempt was forgotten and a
+    second `orch update` started; the next write then dropped failed_sha too. Now the tick waits and the file
+    stays as it was."""
+    from pathlib import Path
+
+    autoupdate.set_enabled(True)
+    first = Starter(pid=os.getpid())
+    assert autoupdate.tick(ws.root, first, now=NOW) == "started"
+    p = _state_file()
+    before = p.read_bytes()
+    real = Path.read_text
+
+    def locked(self, *a, **kw):
+        if self == p:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    again = Starter()
+    out = autoupdate.tick(ws.root, again, now=NOW + 60)
+    assert out.startswith("waiting:") and again.calls == 0
+    autoupdate.set_enabled(True)  # turning it on again does not save over it either
+    assert p.read_bytes() == before
+    monkeypatch.setattr(Path, "read_text", real)
+    assert autoupdate.tick(ws.root, again, now=NOW + 120) == "updating" and again.calls == 0
+
+
+def test_a_state_that_cannot_be_replaced_is_handled(ws, monkeypatch):
+    """ORCH-3981: a Windows lock on the state file made os.replace raise PermissionError out of the tick
+    (the dashboard's loop). Now the tick says it waits, starts nothing, and the next look goes on."""
+    from orch import procs
+
+    autoupdate.set_enabled(True)
+    real = procs.replace
+
+    def locked(src, dst):
+        if str(dst).endswith("auto-update-state.json"):
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst)
+
+    monkeypatch.setattr(procs, "replace", locked)
+    start = Starter(pid=os.getpid())
+    assert autoupdate.tick(ws.root, start, now=NOW).startswith("waiting:")
+    assert start.calls == 0  # the attempt could not be noted: nothing was started
+    monkeypatch.setattr(procs, "replace", real)
+    assert autoupdate.tick(ws.root, start, now=NOW + 60) == "started" and start.calls == 1
