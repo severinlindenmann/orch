@@ -28,7 +28,7 @@ def fake(monkeypatch):
         "_services",
         lambda root: {"dashboard": {"background": True}, "automation": {"background": True}},
     )
-    monkeypatch.setattr(services, "running", lambda: list(state["running"]))
+    monkeypatch.setattr(services, "running", lambda **_: list(state["running"]))
 
     def start(root, only=None, envs=None, retire=True):
         state["starts"].append((str(root), sorted(only or []), retire))
