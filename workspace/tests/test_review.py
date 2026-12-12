@@ -502,7 +502,13 @@ def test_stack_and_needs_carry_the_helpers_reason_for_its_suggested_answer(tk):
 
 def _wont_q(root, tid, cid):
     _, q = tickets.ask(
-        root, tid, f"Mark step {cid} as won't do?", ["yes", "No, run it in CI"], None, "agent:claude", check=cid
+        root,
+        tid,
+        f"Mark step {cid} as won't do?",
+        ["yes", "No, run it in CI"],
+        None,
+        "agent:claude",
+        check=cid,
     )
     return q
 

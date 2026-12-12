@@ -1530,9 +1530,9 @@ WONT_Q = "Mark step {cid} as won't do?"  # the one question the orch skill tells
 
 
 def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
-    """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch skill
-    says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in the
-    history, never silently dropped."""
+    """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch
+    skill says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in
+    the history, never silently dropped."""
     cid, picked = q.get("check"), d.get("picked")
     if not (cid and d.get("action") == "use" and picked == "yes" and q.get("text") == WONT_Q.format(cid=cid)):
         return
