@@ -36,7 +36,9 @@ def block(spec: dict, name: str, nl: str = "\n") -> str:
 def _strict(text: str) -> dict | None:
     """The parsed file, or None when it is not valid TOML (never mistaken for an empty file)."""
     try:
-        doc = tomllib.loads(text)
+        doc = tomllib.loads(
+            text.removeprefix("\ufeff")
+        )  # a file saved by Windows Notepad starts with a byte order mark
     except (tomllib.TOMLDecodeError, ValueError):
         return None
     return doc if isinstance(doc, dict) else None
