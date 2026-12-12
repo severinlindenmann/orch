@@ -16,6 +16,8 @@ def tree(tmp_path, monkeypatch):
     tmp.mkdir()
     monkeypatch.setattr(catalogue, "_tmp", lambda: tmp)
     monkeypatch.setattr(catalogue, "_user", lambda: "me")
+    # no running program works in these folders; not the runner's own lsof (missing on slim Linux = unknown = in use)
+    monkeypatch.setattr(catalogue, "process_dirs", list)
     test = home / ".orch-test"
     test.mkdir(exist_ok=True)
     return home, test, tmp
@@ -46,7 +48,7 @@ def test_only_matching_old_folders_can_go(tree):
     _mk(test / "pr124", 2)  # pr* needs a day
     _mk(test / "demo-home", 500)  # not a known throwaway name: never
     (test / "loose-file").write_text("x")
-    found = sorted(Path(c.path).name for c in catalogue.find("test-homes"))
+    found = sorted(Path(c.path).name for c in catalogue.find("test-homes", cwds=[]))
     assert found == ["e2e-old", "orch-check-1", "pr123"]
 
 
@@ -57,7 +59,7 @@ def test_links_are_never_followed_or_removed(tree, tmp_path):
         os.symlink(outside, test / "e2e-link")
     except OSError:  # Windows without the right to make links
         pytest.skip("this account can not make symbolic links")
-    assert catalogue.find("test-homes") == []
+    assert catalogue.find("test-homes", cwds=[]) == []
     res = catalogue.clean("test-homes", [catalogue.Candidate(str(test / "e2e-link"), 0, 100, None)])
     assert not res[0]["ok"] and (outside / "f0.txt").exists()
 
@@ -76,7 +78,7 @@ def test_a_path_outside_the_root_or_with_another_name_is_refused(tree, tmp_path)
 def test_a_folder_that_changed_since_it_was_found_stays(tree):
     _, test, _ = tree
     _mk(test / "e2e-a", 5)
-    cands = catalogue.find("test-homes")
+    cands = catalogue.find("test-homes", cwds=[])
     (test / "e2e-a" / "new.txt").write_text("fresh")  # changes the folder's mtime
     res = catalogue.clean("test-homes", cands)
     assert not res[0]["ok"] and res[0]["why"] == "changed since it was found"
@@ -91,7 +93,7 @@ def test_clean_removes_read_only_pytest_leftovers(tree):
     (g / "f").write_text("x")
     os.chmod(g, 0o500)  # pytest's garbage-* folders end up read-only
     _old(d, 2)
-    cands = catalogue.find("pytest-temp")
+    cands = catalogue.find("pytest-temp", cwds=[])
     assert [Path(c.path).name for c in cands] == ["pytest-12"]
     res = catalogue.clean("pytest-temp", cands)
     assert res[0]["ok"] and not d.exists()
@@ -127,4 +129,17 @@ def test_measure_counts_what_can_go(tree):
     _, test, _ = tree
     _mk(test / "e2e-1", 5, files=3)
     m = catalogue.measure("test-homes")
-    assert m["count"] == 1 and catalogue.find("test-homes")[0].size_bytes == 3000
+    assert m["count"] == 1 and catalogue.find("test-homes", cwds=[])[0].size_bytes == 3000
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows gives no folder list and refuses to remove open folders")
+def test_an_unknown_folder_list_cleans_nothing(tree, monkeypatch):
+    """lsof missing or too slow (None): every folder counts as in use, never as free."""
+    _, test, _ = tree
+    p = _mk(test / "e2e-old", 5)
+    assert catalogue.find("test-homes", cwds=None) == []
+    cands = catalogue.find("test-homes", cwds=[])
+    assert [Path(c.path).name for c in cands] == ["e2e-old"]
+    monkeypatch.setattr(catalogue, "process_dirs", lambda: None)
+    res = catalogue.clean("test-homes", cands)
+    assert not res[0]["ok"] and res[0]["why"] == "in use by a running program" and p.exists()
