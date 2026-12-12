@@ -373,10 +373,10 @@ def _typing_allowed(root, plain: bool = False) -> bool:
 
 
 def _link_msg(session, name: str) -> bytes:
-    from orch.pagesession import REVOKED_MSG, WATCH_ONLY_MSG
+    """The words for the browser whose sign-in link was refused. Never that someone else used it: this browser
+    is the one that opened it again (ORCH-3773); only a browser whose session that ended hears so (_refused_text)."""
+    from orch.pagesession import WATCH_ONLY_MSG
 
-    if session.revoked:
-        return REVOKED_MSG.encode()
     if getattr(session, "active", True) is False:  # a helper started this server: watch-only
         return WATCH_ONLY_MSG.encode()
     from orch.pagesession import LOGIN_LINE
@@ -2110,19 +2110,6 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
-    def _link_cookie(self):
-        """The sign-in link cookie this browser already sends, or None: a browser that is signed in keeps its
-        session record when it opens the dashboard again (ORCH-3715)."""
-        from http.cookies import SimpleCookie
-
-        try:
-            c = SimpleCookie(self.headers.get("Cookie") or "").get(
-                self.session.cookie_name(self._page_port())
-            )
-        except Exception:  # noqa: BLE001 - a broken cookie header: none
-            return None
-        return c.value if c is not None else None
-
     def _session_post(self):
         """POST /session: the page hands over the one-time sign-in token it got in the URL fragment; the server
         spends it and sets the session cookie (H1). Same fence as an action, from any computer."""
@@ -2141,9 +2128,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self.session is None:
             return self._send(403, b"forbidden", "text/plain")
         token = body.get("token") if isinstance(body, dict) else None
-        cookie = self.session.launch(token, tokenlogin.device(self), self._link_cookie())
+        from orch.pagesession import KEPT
+
+        cookie = self.session.launch(token, tokenlogin.device(self), self.headers, self._page_port())
         if not cookie:
             return self._send(403, _link_msg(self.session, "dashboard"), "text/plain; charset=utf-8")
+        if cookie == KEPT:  # this browser is signed in already (its own link opened again): it stays as it is
+            return self._send(
+                200, json.dumps({"kept": True}).encode(), "application/json", {"Cache-Control": "no-store"}
+            )
         # the cookie plus the page secret (PAGE_HEADER); the page keeps the secret in its localStorage
         from orch.pagesession import set_cookie_header
 
