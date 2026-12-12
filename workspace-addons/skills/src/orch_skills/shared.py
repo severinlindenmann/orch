@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
+import stat
 from pathlib import Path
 
 from . import switches
@@ -73,23 +75,76 @@ def _save(root: Path, names: dict[str, int]) -> None:
     switches._write(root, skills.REMOVED_FILE, {"schema": SCHEMA, "skills": dict(sorted(names.items()))})
 
 
+def _again(func, path, _exc) -> None:  # a read-only file (Windows, OneDrive): make it writable, try once more
+    with contextlib.suppress(OSError):
+        mode = os.lstat(path).st_mode
+        os.chmod(path, mode | (stat.S_IRWXU if stat.S_ISDIR(mode) else stat.S_IWRITE))  # add the bits, keep the rest
+        func(path)
+
+
+def _delete(folder: Path) -> bool:
+    """Delete a shared skill's folder, its mark last: a delete that stops halfway leaves the mark, so the next
+    remove still knows the folder is the admin's and finishes it. True when the folder is gone."""
+    if switches._is_link(folder):
+        with contextlib.suppress(OSError):
+            folder.unlink()
+        return not os.path.lexists(folder)
+    with contextlib.suppress(OSError):
+        for entry in list(folder.iterdir()):
+            if entry.name == MARK:
+                continue
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, onerror=_again)
+            else:
+                with contextlib.suppress(OSError):
+                    entry.unlink()
+                if os.path.lexists(entry):
+                    _again(os.unlink, entry, None)
+    with contextlib.suppress(OSError):
+        if [e.name for e in folder.iterdir()] == [MARK]:
+            mark = folder / MARK
+            with contextlib.suppress(OSError):
+                mark.unlink()
+            if os.path.lexists(mark):
+                _again(os.unlink, mark, None)
+        folder.rmdir()
+    return not os.path.lexists(folder)
+
+
+def unfinished(folder: Path) -> bool:
+    """A removed skill whose folder is still here: its mark is left, or only an empty folder."""
+    try:
+        return (folder / MARK).is_file() or (folder.is_dir() and not any(folder.iterdir()))
+    except OSError:
+        return False
+
+
 def remove(root: Path, name: str) -> bool:
-    """Take a shared skill out of this workspace for good (until Get it back). True when it changed."""
+    """Take a shared skill out of this workspace for good (until Get it back). True when it changed.
+    A remove whose delete stopped halfway (a file in use or read-only) keeps the name on the list and is finished
+    by the next remove."""
     from orch import skills
 
     folder = switches.safe_path(root, Path(".agents") / "skills" / name)
     with switches._locked(root):
         names = removed(root)
         if name in names:
-            return False
-        if not (folder / MARK).is_file():
+            if not unfinished(folder):
+                return False
+        elif not (folder / MARK).is_file():
             raise Refused(f"{name} is not a skill your admin shares here. Nothing was changed.")
-        names[name] = offered(root).get(name, 0)
-        _save(root, names)  # the list first: a refresh that runs now already skips it
-        shutil.rmtree(folder)
-    with contextlib.suppress(Refused, OSError):
+        else:
+            names[name] = offered(root).get(name, 0)
+            _save(root, names)  # the list first: a refresh that runs now already skips it
+        gone = _delete(folder)
+    with contextlib.suppress(Refused, OSError):  # the helpers stop seeing it even when some files stay
         skills.unlink_skill(root, name)
     skills.apply_agent_files(root)
+    if not gone:
+        raise Refused(
+            f"{name} is removed, but some of its files could not be deleted (a program may be using them, "
+            f"or they are read-only). Close the program that uses them, then remove {name} again."
+        )
     return True
 
 
