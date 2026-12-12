@@ -9,7 +9,9 @@ const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
 const block = src.slice(src.indexOf('// Restart dashboard (ORCH-3781)'), src.indexOf('async function autoUpdateSwitch() {'));
 function node(tag, attrs = {}, children = []) {
-  return {tag, attrs, children:children.flat(Infinity).filter(c => c != null && c !== false), dataset:{}, listeners:{}};
+  // like the page's h(): data-* into dataset, disabled as a property
+  const dataset = Object.fromEntries(Object.entries(attrs).filter(([k]) => k.startsWith('data-')).map(([k, v]) => [k.slice(5), v]));
+  return {tag, attrs, children:children.flat(Infinity).filter(c => c != null && c !== false), dataset, disabled:attrs.disabled === true};
 }
 const text = n => n == null ? '' : typeof n === 'string' ? n : (n.children || []).map(text).join(' ').replace(/\s+/g, ' ').trim();
 const find = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => find(x, f))];
@@ -20,7 +22,6 @@ function context({answer = 202, boots = [], snapshot = false, notOk = false} = {
   const c = vm.createContext({
     state:{dashboard_started:1765350720}, snapshot, h:(tag, attrs, ...kids) => node(tag, attrs || {}, kids),
     settingsText:(tag, attrs, v) => node(tag, attrs || {}, [v]), render() {},
-    button:(t, cls, fn) => { const b = node('button', {className:'btn ' + cls}, [t]); b.listeners.click = [fn]; return b; },
     setTimeout:fn => setImmediate(fn), location:{reload:() => reloads.push(1)},
     window:{UI:{stamp:v => 'stamp:' + v}, orchBoot:() => 'old', orchQuietFor:() => { quiet++; return () => { quiet--; }; },
       DashHelpers:{answerText:(code, body) => body}},
@@ -34,7 +35,7 @@ function context({answer = 202, boots = [], snapshot = false, notOk = false} = {
   vm.runInContext(block, c);
   return {c, posts, reloads, quiet:() => quiet};
 }
-const press = async c => { const card = c.dashRestartCard(); await find(card, n => n.tag === 'button')[0].listeners.click[0](); };
+const press = async c => { const card = c.dashRestartCard(); await find(card, n => n.tag === 'button')[0].onclick(); };
 
 test('shows the running dashboard, its start and one Restart dashboard button', () => {
   const {c} = context();

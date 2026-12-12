@@ -1310,9 +1310,10 @@ function dashRestartCard() {
         h('p', {className:'meta'}, 'Try again. If it stays like this, the command ', h('code', {}, 'orch dashboard restart'), ' in a terminal on this computer fixes it.')))]
       : [h('p', {}, settingsText('strong', {}, 'Running'), started ? settingsText('span', {className:'meta', 'data-key':'dashboard-started'}, ' since ' + window.UI.stamp(started)) : null),
         settingsText('p', {}, 'Restart it when a page does not load or shows old things. Your helpers keep their work; people on this dashboard are away for a few seconds.')];
-  const b = button(p === 'running' ? 'Restarting…' : p === 'failed' ? 'Try again' : 'Restart dashboard', 'outline sm', dashRestart);
-  b.dataset.key = 'dashboard-restart';
-  b.disabled = p === 'running';
+  // h(), not app.js's button(): the page tests load this file without app.js
+  const b = h('button', {type:'button', className:'btn outline sm', 'data-key':'dashboard-restart', disabled:p === 'running'},
+    p === 'running' ? 'Restarting…' : p === 'failed' ? 'Try again' : 'Restart dashboard');
+  b.onclick = dashRestart;
   return h('div', {className:'card', 'data-key':'settings-dashboard-restart'}, h('div', {className:'card-row name-row'},
     h('span', {className:'set-label'}, 'Dashboard'), h('div', {className:'grow set-ctl', 'aria-live':'polite'}, body), b));
 }
