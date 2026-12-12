@@ -333,8 +333,8 @@ class PageSession:
                 current = self._link_cookie(headers, port) if held() is not None else None
                 rec = _records().open_link_session(self.root, device, current)
                 if rec:
-                    for old in [k for k, v in self._from.items() if v == rec["sid"]]:
-                        del self._from[old]  # a kept record answers only to its newest link's reuse
+                    # every link spent into a kept record stays its tripwire: another browser reusing any of
+                    # them ends it
                     self._from[digest] = rec["sid"]
                     self._minted[rec["cookie"]] = rec["page"]
                     return rec["cookie"]

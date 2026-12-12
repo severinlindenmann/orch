@@ -183,3 +183,17 @@ def test_opening_the_dashboard_again_keeps_one_row_for_the_browser(live):
     # a browser with no cookie still gets its own row
     other = sign_in(root, port, ua=PHONE)
     assert other["cookie"] != first["cookie"]
+
+
+def test_another_browser_reusing_an_older_link_of_a_kept_session_still_ends_it(live):
+    """ORCH-3715 + ORCH-3773: a session kept across two links still ends when another browser opens the first."""
+    root, port = live
+    tok1 = pagelaunch.write_launch_token(root, "dashboard", life=pagelaunch.PRINTED_LIFE)
+    st, headers, body = req(port, "POST", "/session", {"token": tok1})
+    assert st == 200, body
+    first = {"cookie": next(v for k, v in headers if k.lower() == "set-cookie").split(";")[0]}
+    first["page"] = json.loads(body)["secret"]
+    kept = sign_in(root, port, **first)
+    assert kept["cookie"].split(".")[0] == first["cookie"].split(".")[0]
+    assert req(port, "POST", "/session", {"token": tok1}, ua=PHONE)[0] == 403  # another browser, old link
+    assert req(port, "GET", "/session/list", **kept)[0] in (401, 403)
