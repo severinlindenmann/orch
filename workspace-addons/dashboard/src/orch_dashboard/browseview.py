@@ -17,6 +17,7 @@ is passed on, never logged or kept.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -373,6 +374,17 @@ def sites_change(root: Path, body: dict) -> tuple[int, str]:
         tid = d
     elif ticket is not None:
         return 400, "That request could not be read."
+    lock = getattr(paths, "sites_lock", None)  # an older browse add-on has no lock
+    try:
+        with lock(root) if lock else contextlib.nullcontext():  # read and save as one step (ORCH-3854)
+            return _sites_save(paths, netcheck, root, tid, add, remove, body["check"])
+    except OSError as e:  # the lock waited too long (TimeoutError) or its file could not be opened
+        return 409, f"The list could not be saved ({str(e)[:120]}). Try again."
+
+
+def _sites_save(
+    paths, netcheck, root: Path, tid: str | None, add, remove: list, check: bool
+) -> tuple[int, str]:
     try:
         current = paths.load_ticket_sites(root, tid) if tid else paths.load_workspace_sites(root)
     except (ValueError, OSError):
@@ -389,7 +401,7 @@ def sites_change(root: Path, body: dict) -> tuple[int, str]:
         "repeats": read["repeats"],
         "saved": False,
     }
-    if not body["check"] and not read["refused"]:
+    if not check and not read["refused"]:
         gone = set(remove)
         after = sorted((set(current) | set(new)) - gone)
         if len(after) > paths.MAX_SITES:
