@@ -391,7 +391,7 @@ links stay the same. All settings empty = everything stays on this disk (today's
 | `ORCH_PUBLISH_S3_PUBLIC_URL` | optional https address in front of the bucket (`https://files.example`); only pictures, audio and video of apps open to everyone are sent there by a presigned link (60 s). It must pass the Host header on unchanged |
 | `ORCH_PUBLISH_S3_PREFIX` | optional start of every object name; the leftover check looks only below it |
 | `ORCH_PUBLISH_S3_APPS` | per app: `travel=off, big=50MB` (`off` = no new moves for that app) |
-| `ORCH_PUBLISH_S3_CA_FILE` | optional PEM certificate for a store with a private certificate |
+| `ORCH_PUBLISH_S3_CA_FILE` | optional PEM file of a private CA, for a store whose TLS is not from a public CA |
 
 Half-set or invalid settings stop the start (fail closed). With files in S3, clearing the settings stops the start too
 and says how many files are there (they could not be served).
@@ -400,7 +400,7 @@ What moves: shared files (`/f/`, ciphertext only; the key stays in the link) and
 (`.html`, `.htm`, `.md`), `app.toml`, files of python, node and docker apps, an app's data folder.
 
 How: everything lands on the disk first. A mover (every minute, and right after an upload or deploy) uploads each big
-file (one PUT up to 16 MB, parts above; every body signed with its SHA-256 so the store refuses a changed body),
+file (one PUT up to 16 MB, parts above; the SHA-256 of every body goes with the request, so the store refuses a changed body),
 checks its size, writes a pointer (`s3_objects` in `publish.db`), and only then removes the local copy. Object
 names: `<workspace>/files/<file id>/<random>` and `<workspace>/<app>/<version folder>/<path>`; a replace or a new app
 version gets new names, so a queued delete never hits a live object. A request reads the local copy first, then the
