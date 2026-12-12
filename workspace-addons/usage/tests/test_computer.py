@@ -455,3 +455,25 @@ def test_work_that_waits_belongs_to_its_own_workspace(two):
     assert [r["id"] for r in routing.needs_rows(two["a"])] == ["usage:no-room-code"]
     routing._room_again(two["a"], "code", at)
     assert routing.needs_rows(two["a"]) == []
+
+
+def test_the_lease_line_says_switches_only_while_switching_is_on(two):
+    """ORCH-3740: 'Pilatus switches the accounts now' while Switch by itself was off. With it off the loop only looks."""
+    a = computer.Switcher(two["a"], shared(two["a"]))
+    b = computer.Switcher(two["b"], shared(two["b"]))
+    try:
+        assert switching.switching_on(two["a"]) is False
+        assert a.hold() is True
+        lines = [r["what"] for r in store.history(two["a"])]
+        assert f"{two['a'].name} watches the accounts now" in lines
+        assert not any("switches the accounts now" in w for w in lines)
+        a.release()
+        switching.set_switching(two["b"], "human:owner", True)
+        assert b.hold() is True
+        assert any(
+            r["what"].startswith(f"{two['b'].name} switches the accounts now")
+            for r in store.history(two["b"])
+        )
+    finally:
+        a.release()
+        b.release()
