@@ -136,15 +136,16 @@ def _run(root: Path) -> int:
             r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True))
             r.run()
             new_code = r.new_code
-            more = (
-                not new_code and r.has_work()
-            )  # an add that came while the lock was still ours started no runner
         finally:
             store._drop_lock(_runner_lock(root))
         if new_code:  # this process still has the old code loaded: a new process takes over the line
             start_runner(root)
             return 0
-        if not more:
+        if getattr(r, "gave_up", False):  # a fault that stays: never taken up again by itself (ORCH-2372)
+            return 1
+        # looked at only once the lock is free (ORCH-3817): an add that came while the lock was still ours saw a
+        # runner and started none, so the line is read again here and this process takes the lock back for it
+        if not r.has_work():
             other = len(store.waiting(root))
             print(
                 f"Nothing waits for this runner; {other} wait for a runner on the GitHub login that added them."
