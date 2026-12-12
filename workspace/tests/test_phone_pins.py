@@ -75,7 +75,7 @@ def test_ended_unknown_and_tokened_pins_are_left_out(ws, calls):
     publish.pin(ws, "f_gone001")  # ended
     publish.pin(ws, "f_nokey01")  # no key on this computer: it would not open
     publish.pin(ws, "nosuchapp")  # not in the record
-    assert calls[-1][2] == {"items": []}
+    assert calls == [], "no usable pin and nothing ever sent: no empty list goes out"
     led = net.read_json(publish._ledger_path(ws), {})
     led["apps"][0]["url"] = f"{PUB}/a/board/?token=apv_abc"
     net.write_json(publish._ledger_path(ws), led, True)
@@ -240,6 +240,7 @@ def test_a_list_that_cannot_be_read_is_not_sent(ws, calls, monkeypatch):
 
 
 def test_without_a_state_file_it_still_waits_after_a_failure(ws, monkeypatch):
+    net.write_json(publish._pins_path(ws), {"pins": [{"kind": "app", "id": "board", "at": iso(-3)}]}, True)
     relay_on(ws)
     tries = []
 
@@ -253,3 +254,12 @@ def test_without_a_state_file_it_still_waits_after_a_failure(ws, monkeypatch):
     phone_pins._tried.clear()
     assert phone_pins.sync(ws) is False
     assert phone_pins.sync(ws) is None and len(tries) == 1
+
+
+def test_nothing_pinned_and_nothing_sent_sends_nothing(ws, calls):
+    relay_on(ws)  # a workspace that never pinned: no empty list on every inbox pull, no failure lines
+    assert phone_pins.sync(ws) is None and calls == []
+    net.write_json(publish._pins_path(ws), {"pins": [{"kind": "app", "id": "board", "at": iso(-3)}]}, True)
+    assert phone_pins.sync(ws) is True
+    net.write_json(publish._pins_path(ws), {"pins": []}, True)
+    assert phone_pins.sync(ws) is True and calls[-1][2]["items"] == [], "an unpin after a send still clears"
