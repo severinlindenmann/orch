@@ -743,7 +743,9 @@ def _run_publish(args, root: Path, out) -> None:
         for f in r["files"]:
             nm = f.get("name") or "(unnamed file)"
             pin = "  (pinned)" if f.get("pinned") else ""
-            lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{pin}")
+            # only when the server keeps big files in S3 (ORCH-4026)
+            where = "  in S3" if f.get("stored") == "s3" else ""
+            lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
         for a in r["apps"]:
             vis = publish.describe(a)
             link = a.get("link") or a["url"]
@@ -751,6 +753,12 @@ def _run_publish(args, root: Path, out) -> None:
             lines.append(
                 f"app   {a['name']}  {a['status']}, {vis}, {_exp(a['expires_at'])}{pin}\n      {link}"
             )
+            st = a.get("storage")
+            if isinstance(st, dict) and (st.get("s3_files") or st.get("local_files")):
+                lines.append(
+                    f"      files: {st.get('local_files', 0)} on publish ({_size(st.get('local_bytes', 0))}), "
+                    f"{st.get('s3_files', 0)} in S3 ({_size(st.get('s3_bytes', 0))})"
+                )
         out(args, r, "\n".join(lines) or "Nothing shared yet. Try: orch publish file <path>")
     elif sub == "settings":
         r = publish.app_settings(

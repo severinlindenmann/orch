@@ -107,7 +107,12 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
          CREATE TABLE IF NOT EXISTS app_domains(
             app TEXT PRIMARY KEY, host TEXT NOT NULL, workspace TEXT NOT NULL,
             added_at TEXT NOT NULL, verified_at TEXT, checked_at TEXT, problem TEXT);
-         CREATE INDEX IF NOT EXISTS app_domains_host ON app_domains(host);",
+         CREATE INDEX IF NOT EXISTS app_domains_host ON app_domains(host);
+         CREATE TABLE IF NOT EXISTS s3_objects(
+            key TEXT PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, version TEXT NOT NULL,
+            path TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, moved_at TEXT NOT NULL,
+            UNIQUE(kind, owner, version, path));
+         CREATE TABLE IF NOT EXISTS s3_deletes(key TEXT PRIMARY KEY, since TEXT NOT NULL);",
     )?;
     // Older databases: add the profile columns (ignore "duplicate column"). Existing rows count as written by the workspace.
     for col in [
@@ -388,6 +393,15 @@ pub fn expired_files(c: &Connection, now: &str) -> rusqlite::Result<Vec<String>>
     Ok(v)
 }
 
+/// Every file row (the big-files mover walks them).
+pub fn all_files(c: &Connection) -> rusqlite::Result<Vec<FileRow>> {
+    let mut st = c.prepare("SELECT id,workspace,size,created_at,expires_at FROM files")?;
+    let v = st
+        .query_map([], file_from)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
 pub fn file_ids_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<String>> {
     let mut st = c.prepare("SELECT id FROM files WHERE workspace=?1")?;
     let v = st
@@ -609,4 +623,145 @@ pub fn decode_cursor(after: Option<&str>) -> Result<Option<i64>, ()> {
             .map(Some)
             .ok_or(()),
     }
+}
+
+// ---- big files in S3 (ORCH-4026)
+
+/// One file that lives in S3: a shared file (`kind` "file", `owner` = file id, version and path empty) or a file
+/// of a static app (`kind` "app", `owner` = app name, `version` = the app's code folder, `path` below it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3Object {
+    pub key: String,
+    pub kind: String,
+    pub owner: String,
+    pub version: String,
+    pub path: String,
+    pub size: i64,
+    pub sha256: String,
+    pub moved_at: String,
+}
+
+fn s3_from(r: &Row) -> rusqlite::Result<S3Object> {
+    Ok(S3Object {
+        key: r.get(0)?,
+        kind: r.get(1)?,
+        owner: r.get(2)?,
+        version: r.get(3)?,
+        path: r.get(4)?,
+        size: r.get(5)?,
+        sha256: r.get(6)?,
+        moved_at: r.get(7)?,
+    })
+}
+
+const S3_COLS: &str = "key,kind,owner,version,path,size,sha256,moved_at";
+
+pub fn s3_insert(c: &Connection, o: &S3Object) -> rusqlite::Result<()> {
+    c.execute(
+        &format!("INSERT INTO s3_objects({S3_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)"),
+        params![o.key, o.kind, o.owner, o.version, o.path, o.size, o.sha256, o.moved_at],
+    )?;
+    // a key that was queued for deletion and is written again is no longer to delete
+    c.execute("DELETE FROM s3_deletes WHERE key=?1", [&o.key])?;
+    Ok(())
+}
+
+pub fn s3_get(
+    c: &Connection,
+    kind: &str,
+    owner: &str,
+    version: &str,
+    path: &str,
+) -> rusqlite::Result<Option<S3Object>> {
+    c.query_row(
+        &format!(
+            "SELECT {S3_COLS} FROM s3_objects WHERE kind=?1 AND owner=?2 AND version=?3 AND path=?4"
+        ),
+        params![kind, owner, version, path],
+        s3_from,
+    )
+    .optional()
+}
+
+/// Every object of one owner (a file id or an app name).
+pub fn s3_of(c: &Connection, kind: &str, owner: &str) -> rusqlite::Result<Vec<S3Object>> {
+    let mut st = c.prepare(&format!(
+        "SELECT {S3_COLS} FROM s3_objects WHERE kind=?1 AND owner=?2"
+    ))?;
+    let v = st
+        .query_map(params![kind, owner], s3_from)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+pub fn s3_all_keys(c: &Connection) -> rusqlite::Result<std::collections::HashSet<String>> {
+    let mut st = c.prepare("SELECT key FROM s3_objects UNION SELECT key FROM s3_deletes")?;
+    let v = st
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<std::collections::HashSet<String>, _>>()?;
+    Ok(v)
+}
+
+/// Objects in S3, their bytes, and keys waiting for deletion.
+pub fn s3_totals(c: &Connection) -> rusqlite::Result<(i64, i64, i64)> {
+    c.query_row(
+        "SELECT (SELECT COUNT(*) FROM s3_objects), (SELECT COALESCE(SUM(size),0) FROM s3_objects),
+                (SELECT COUNT(*) FROM s3_deletes)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+}
+
+pub fn s3_count(c: &Connection) -> rusqlite::Result<i64> {
+    c.query_row("SELECT COUNT(*) FROM s3_objects", [], |r| r.get(0))
+}
+
+/// Drops the pointers and queues their objects for deletion (same connection, so it can run inside the caller's
+/// lock). `keep_version`: for apps, the code folder whose objects stay (the live version).
+pub fn s3_drop(
+    c: &Connection,
+    kind: &str,
+    owner: &str,
+    keep_version: Option<&str>,
+) -> rusqlite::Result<usize> {
+    let gone: Vec<S3Object> = s3_of(c, kind, owner)?
+        .into_iter()
+        .filter(|o| keep_version.is_none_or(|k| o.version != k))
+        .collect();
+    let now = crate::util::now();
+    for o in &gone {
+        c.execute("DELETE FROM s3_objects WHERE key=?1", [&o.key])?;
+        s3_queue_delete(c, &o.key, &now)?;
+    }
+    Ok(gone.len())
+}
+
+pub fn s3_queue_delete(c: &Connection, key: &str, now: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR IGNORE INTO s3_deletes(key,since) VALUES(?1,?2)",
+        params![key, now],
+    )?;
+    Ok(())
+}
+
+pub fn s3_deletes(c: &Connection, limit: usize) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT key FROM s3_deletes ORDER BY since LIMIT ?1")?;
+    let v = st
+        .query_map([limit as i64], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+pub fn s3_delete_done(c: &Connection, key: &str) -> rusqlite::Result<()> {
+    // a key written again meanwhile (a pointer exists) is never deleted: the pointer wins
+    c.execute("DELETE FROM s3_deletes WHERE key=?1", [key])?;
+    Ok(())
+}
+
+pub fn s3_is_pointer(c: &Connection, key: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM s3_objects WHERE key=?1)",
+        [key],
+        |r| r.get(0),
+    )
 }

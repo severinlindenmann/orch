@@ -3,6 +3,7 @@ pub mod admin;
 pub mod api;
 pub mod appenv;
 pub mod apps;
+pub mod bigfiles;
 pub mod cli;
 pub mod config;
 pub mod db;
@@ -13,6 +14,7 @@ pub mod files;
 pub mod listen;
 pub mod look;
 pub mod runner;
+pub mod s3;
 pub mod sweep;
 pub mod update;
 pub mod util;
@@ -77,6 +79,12 @@ pub struct Inner {
     /// Tests only: the DNS answers `domains` gets instead of asking the system's resolvers (a name not in
     /// the table has no entry). None in a running server.
     pub dns_fixed: Mutex<Option<domains::FixedDns>>,
+    /// The S3 store for big files (ORCH-4026); None = everything stays on the publish disk (today's behaviour).
+    pub s3: Option<s3::Store>,
+    /// Wakes the big-files mover (`bigfiles::nudge`).
+    pub s3_nudge: tokio::sync::Notify,
+    /// The last leftover check of the store (objects publish no longer knows), for the admin page.
+    pub s3_leftovers: Mutex<Option<serde_json::Value>>,
 }
 
 pub type State = Arc<Inner>;
@@ -93,6 +101,17 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
     let http = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http();
     let app_key = util::load_or_create_key(&cfg.data_dir.join("app-cap.key"))?;
+    // files already in S3 need the store: without its settings they could not be served (fail closed)
+    let in_s3 = db::s3_count(&conn).unwrap_or(0);
+    if cfg.s3.is_none() && in_s3 > 0 {
+        return Err(std::io::Error::other(format!(
+            "{in_s3} files are stored in S3, but the S3 settings (ORCH_PUBLISH_S3_*) are empty. Set them again."
+        )));
+    }
+    let s3 = match &cfg.s3 {
+        Some(c) => Some(s3::Store::new(c.clone()).map_err(std::io::Error::other)?),
+        None => None,
+    };
     Ok(Arc::new(Inner {
         cfg,
         db: Mutex::new(conn),
@@ -105,6 +124,9 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         app_key,
         sleep: SleepState::new(),
         dns_fixed: Mutex::new(None),
+        s3,
+        s3_nudge: tokio::sync::Notify::new(),
+        s3_leftovers: Mutex::new(None),
     }))
 }
 
@@ -254,6 +276,9 @@ pub fn start_background(st: State) {
                 apps::sleep_sweep(&s).await;
             }
         });
+    }
+    if st.s3.is_some() {
+        tokio::spawn(bigfiles::run(st.clone()));
     }
     tokio::spawn(async move {
         loop {
