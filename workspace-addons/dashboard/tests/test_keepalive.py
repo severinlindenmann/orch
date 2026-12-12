@@ -126,3 +126,15 @@ def test_100_continue_does_not_end_the_connection(server):
         assert b" 200 " in head.split(b"\r\n", 1)[0] and b"connection: close" not in head.lower()
     finally:
         s.close()
+
+
+def test_a_request_that_gets_no_answer_ends_the_connection(server, monkeypatch):
+    """A path that returns without an answer: the connection ends at once (as with HTTP/1.0); on a kept connection
+    the page would otherwise wait for an answer that never comes."""
+    monkeypatch.setattr(srv_mod.Handler, "do_GET", lambda self: None)
+    s = socket.create_connection(("127.0.0.1", int(server.rsplit(":", 1)[1])), timeout=5)
+    try:
+        s.sendall(b"GET /app.js HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        assert s.recv(100) == b""  # closed, not held open (a timeout here fails the test)
+    finally:
+        s.close()

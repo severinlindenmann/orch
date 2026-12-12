@@ -601,11 +601,19 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 
     def handle(self):
         self.close_connection = True
-        self.handle_one_request()
+        self._one_request()
         while not self.close_connection:
             with contextlib.suppress(OSError):
                 self.connection.settimeout(self.keep_idle)
-            self.handle_one_request()
+            self._one_request()
+
+    def _one_request(self):
+        self._answered = None  # None: no request came; False (parse_request): one came, not answered yet
+        self.handle_one_request()
+        if self._answered is False:
+            # a request that got no answer (a path that returned without one): the page must see the connection
+            # end, as with HTTP/1.0, instead of waiting for an answer on a kept connection
+            self.close_connection = True
 
     def parse_request(self):
         self._sized = self._answered = False
