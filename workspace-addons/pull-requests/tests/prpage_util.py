@@ -21,7 +21,9 @@ args = [a for a in sys.argv[1:] if a != "--json"]
 with open(root / "calls.jsonl", "a") as f:
     f.write(json.dumps({{"args": args, "cached": os.environ.get("ORCH_PULL_REQUESTS_CACHED")}}) + "\\n")
 tdir = root / ".orch" / "tickets"
-if args[:2] == ["ticket", "list"]:
+if args[:2] == ["ticket", "list"]:  # ticket-list-fails: the list times out or errors (a busy machine)
+    if (root / "ticket-list-fails").exists():
+        sys.exit(1)
     print(json.dumps([json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]))
 elif args[:2] == ["addon", "list"]:
     print(json.dumps([{{"name": "pull-requests", "active": not (root / "inactive").exists()}}]))

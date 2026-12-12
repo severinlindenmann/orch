@@ -245,6 +245,24 @@ def test_a_repository_no_open_ticket_names_is_forgotten(prws):
     assert list(data["repos"]) == ["acme/app"] and sorted(data["prs"]) == [PR.format(1)]
 
 
+def test_a_failed_ticket_list_keeps_the_last_read(prws):
+    """ORCH-3813: `orch ticket list` timed out on a busy machine. The pass read that as "no tickets" and wrote an
+    empty prs.json: the page went blank until the next good pass. Now the pass is skipped and the file kept."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}, {"url": PR.format(3)}])
+    fake = FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2), gql_pr(3, "MERGED")]})
+    poll.once(prws, fetch=fake)
+    before, asked = poll.state_file(prws).read_text(), len(refreshes(prws))
+    assert sorted(poll.load(prws)["prs"]) == [PR.format(1), PR.format(2), PR.format(3)]
+    (prws / "ticket-list-fails").write_text("")
+    fake.calls.clear()
+    res = poll.once(prws, fetch=fake)
+    assert res["skipped"] and res["repos"] == [] and res["refreshed"] == [] and res["prs"] == 3
+    assert fake.calls == [] and poll.state_file(prws).read_text() == before
+    assert len(refreshes(prws)) == asked
+    (prws / "ticket-list-fails").unlink()
+    assert sorted(poll.once(prws, fetch=fake)["repos"]) == ["acme/app"]
+
+
 def test_a_look_for_one_ticket_keeps_the_other_tickets_rows_of_another_project(prws):
     """ORCH-2633: two tickets link pull requests of another project's repository. A person's refresh of one ticket
     asks GitHub only about that ticket's link; the other ticket's row stays on the page until the next pass."""
