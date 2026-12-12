@@ -357,6 +357,12 @@ def test_artifact_list_comes_from_orch_and_drops_bad_rows(art):
     assert code == 200 and json.loads(body) == {
         "available": True,
         "files": [{"name": "notes.md", "size": 7, "mtime": "2026-11-06T16:05:00Z"}],
+        # ORCH-3603: what the phone sent, with sizes, for the chat's file rows
+        "phone": [
+            {"name": "evil.exe", "size": 2},
+            {"name": "roof.jpg", "size": 5},
+            {"name": "voice.m4a", "size": 10},
+        ],
     }
     assert _get(art, "/api/artifacts/..%2fx")[0] == 404 and _get(art, "/api/artifacts/t_x")[0] == 404
 
@@ -367,8 +373,35 @@ def test_artifact_list_says_unavailable_when_orch_cannot_list(ws, act_orch):
     assert ticketfiles.listing(ws, str(act_orch), "t_other000x") == {
         "available": False,
         "files": [],
+        "phone": [],
     }  # the fake exits 0 with no list
     assert ticketfiles.listing(ws, None, "t_other000x")["available"] is False
+
+
+def test_phone_files_list_names_and_sizes_but_no_links_dot_files_or_folders(tmp_path):
+    """ORCH-3603: the chat shows the size of what a phone sent; a link (file or folder) is never followed."""
+    from orch_dashboard import ticketfiles
+
+    d = tmp_path / ".orch" / "tickets" / "t_phone0001" / "files"
+    d.mkdir(parents=True)
+    (d / "roof.jpg").write_bytes(b"x" * 2048)
+    (d / "plan.pdf").write_bytes(b"%PDF")
+    (d / ".hidden").write_text("no")
+    (d / "sub").mkdir()
+    (tmp_path / "secret.txt").write_text("outside")
+    (d / "link.txt").symlink_to(tmp_path / "secret.txt")
+    assert ticketfiles.phone_files(tmp_path, "t_phone0001") == [
+        {"name": "plan.pdf", "size": 4},
+        {"name": "roof.jpg", "size": 2048},
+    ]
+    assert (
+        ticketfiles.phone_files(tmp_path, "../x") == []
+        and ticketfiles.phone_files(tmp_path, "t_none00001") == []
+    )
+    other = tmp_path / ".orch" / "tickets" / "t_phone0002"
+    other.mkdir()
+    (other / "files").symlink_to(d)  # a linked folder is not listed
+    assert ticketfiles.phone_files(tmp_path, "t_phone0002") == []
 
 
 def test_artifact_list_from_the_real_core_for_a_ticket_with_only_artifacts(tmp_path):
