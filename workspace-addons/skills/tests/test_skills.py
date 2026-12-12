@@ -65,6 +65,35 @@ def test_an_unreadable_header_says_why(ws):
     assert any(p.startswith("orch cannot read its header.") and "colon" in p for p in problems)
 
 
+def test_every_problem_has_a_plain_sentence_and_a_fix(ws):
+    """ORCH-3741: the row said 'Line 3: a value with a colon ...' and '(pass-cli)' with nothing to do. Each problem now
+    has a plain sentence for the row, how to fix it, and orch's own words for the panel's Details."""
+    pytest.importorskip("orch.skillmeta")
+    folder = ws / ".agents/skills/docs-page"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        "---\nname: docs-page\ndescription: Write a page of the docs: how orch works, in pictures.\n---\n# Docs\n"
+    )
+    data = model.build(ws)
+    broken = [i for k in ("skills", "services") for i in data[k] if i["problems"]]
+    assert {i["name"] for i in broken} >= {"docs-page", "release-walk", "status-page", "orch-hello"}
+    for it in broken:
+        assert [x["detail"] for x in it["looks"]] == it["problems"]
+        for look in it["looks"]:
+            assert look["say"].endswith(".") and look["fix"]
+            assert not any(w in look["say"] for w in (":", "(", "YAML", "header"))  # no parser words, no program
+    walk = _item(data, "skills", "release-walk")["looks"][0]
+    assert walk["say"] == "It needs a program that is not installed on this computer."
+    assert "no-such-program-834" in walk["fix"] and "turn it off here" in walk["fix"]
+    assert _item(data, "skills", "docs-page")["looks"][0]["say"].startswith("orch cannot read the top of its file")
+    assert _item(data, "skills", "github")["looks"] == []
+    # the fix fits who can change the file: this workspace's skill opens in Edit, orch's own comes with an update
+    docs, hello = _item(data, "skills", "docs-page"), _item(data, "skills", "orch-hello")
+    assert (docs["where"], hello["where"]) == ("workspace", "orch")
+    assert docs["looks"][0]["fix"].startswith("Open Edit and fix the lines at the top")
+    assert "orch update" in hello["looks"][0]["fix"] and "its file" not in hello["looks"][0]["fix"]
+
+
 def test_a_skill_in_the_workspace_and_on_this_computer_says_it_has_a_second_copy(ws, tmp_path):
     from conftest import _skill
 
