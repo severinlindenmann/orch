@@ -198,6 +198,12 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(r(pending: true, V2ItemState(value: "read", rev: 1)), .queued, "read is no answer yet")
         XCTAssertEqual(r(failed: true), .failed(NotSentNote.generic))
         XCTAssertNil(r(pending: true, V2ItemState(value: "expired", rev: 2)), "the card's own words say it")
+        // the relay settles the card at once and the fold clears the pending choice: the taken answer stays in sight
+        XCTAssertEqual(RequestAnswerRules.chosen(pending: nil, accepted: "start", failed: nil, isOpen: false), "start")
+        XCTAssertEqual(RequestAnswerRules.chosen(pending: "wait", accepted: nil, failed: nil, isOpen: true), "wait")
+        XCTAssertEqual(RequestAnswerRules.chosen(pending: nil, accepted: nil, failed: "wait", isOpen: true), "wait")
+        XCTAssertNil(RequestAnswerRules.chosen(pending: nil, accepted: nil, failed: "wait", isOpen: false), "answered elsewhere")
+        XCTAssertNil(RequestAnswerRules.chosen(pending: nil, accepted: nil, failed: nil, isOpen: false))
     }
 
     func testGeneralNotesNeedAHostSequenceToCountAsUnread() {

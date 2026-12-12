@@ -287,7 +287,7 @@ extension AppModel {
     func answerRequest(_ card: RequestCard, option: RequestCard.Option) async {
         guard v2Pending[card.id] == nil, card.isOpen else { return }
         guard let phone = phoneId, signsWrites else { showProblem("Pair this phone again to answer here."); return }
-        setV2Answer(card.id, accepted: false, failed: .some(nil))
+        setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
         setV2Pending(card.id, option.id); haptic(.light)
         let key = "answer|" + card.id + "|" + option.id
         let cid = v2ClientIds[key] ?? UUID().uuidString.lowercased()
@@ -295,7 +295,7 @@ extension AppModel {
         UserDefaults.standard.set(v2ClientIds, forKey: "v2ClientIds")
         do {
             try await sendDevice(V2Build.answer(card, option: option, phone: phone, clientId: cid))
-            setV2Answer(card.id, accepted: true)
+            setV2Answer(card.id, accepted: .some(option.id))
             announceV2("Answered. \(senderName(card.owner)) is told.")
             await loadItems()
         } catch {

@@ -133,12 +133,13 @@ final class AppModel {
     var v2ReadApplied: [String: Int] = [:]
     func setV2(_ f: V2Fold) { if v2 != f { v2 = f } }
     func setV2Pending(_ id: String, _ v: String?) { v2Pending[id] = v }
-    /// ORCH-3999: a request answer the relay took (card id), and one that did not go (card id -> option id). The card
-    /// keeps the chosen answer in sight with its ticks or "Not sent" instead of showing its buttons again as if nothing happened.
-    private(set) var v2Accepted: Set<String> = [] { didSet { revision &+= 1 } }
+    /// ORCH-3999: a request answer the relay took (card id -> option id), and one that did not go (card id -> option id).
+    /// The card keeps the chosen answer in sight with its ticks or "Not sent" instead of showing its buttons again as if
+    /// nothing happened. The taken one outlives `v2Pending`, which a settled fold clears (the relay settles at once).
+    private(set) var v2Accepted: [String: String] = [:] { didSet { revision &+= 1 } }
     private(set) var v2Failed: [String: String] = [:] { didSet { revision &+= 1 } }
-    func setV2Answer(_ id: String, accepted: Bool? = nil, failed: String?? = nil) {
-        if let accepted { if accepted { v2Accepted.insert(id) } else { v2Accepted.remove(id) } }
+    func setV2Answer(_ id: String, accepted: String?? = nil, failed: String?? = nil) {
+        if let accepted { v2Accepted[id] = accepted }
         if let failed { v2Failed[id] = failed }
     }
     func setReadState(_ r: ReadState) {
@@ -1643,7 +1644,7 @@ final class AppModel {
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = []; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ClientIds = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
         UserDefaults.standard.removeObject(forKey: "chatOutbox"); UserDefaults.standard.removeObject(forKey: "chatRead")

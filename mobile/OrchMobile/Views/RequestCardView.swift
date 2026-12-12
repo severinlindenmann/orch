@@ -13,11 +13,12 @@ struct RequestCardView: View {
 
     /// The option this phone chose (on its way, taken, or not sent); nil when it was answered elsewhere or not yet.
     private var chosen: RequestCard.Option? {
-        guard let id = pending ?? (card.isOpen ? model.v2Failed[card.id] : nil) else { return nil }
+        guard let id = RequestAnswerRules.chosen(pending: pending, accepted: model.v2Accepted[card.id],
+                                                 failed: model.v2Failed[card.id], isOpen: card.isOpen) else { return nil }
         return card.options.first { $0.id == id }
     }
     private var receipt: Receipt? {
-        RequestAnswerRules.receipt(pending: pending != nil, accepted: model.v2Accepted.contains(card.id),
+        RequestAnswerRules.receipt(pending: pending != nil, accepted: model.v2Accepted[card.id] != nil,
                                   failed: card.isOpen && model.v2Failed[card.id] != nil, state: card.state)
     }
 
@@ -72,6 +73,12 @@ struct RequestCardView: View {
 
 /// ORCH-3999: the ticks under the answer a person tapped on a request card.
 enum RequestAnswerRules {
+    /// The option this phone chose: on its way, taken by the relay (kept after the fold settles the card and clears the
+    /// pending one), or not sent while the card is still open.
+    static func chosen(pending: String?, accepted: String?, failed: String?, isOpen: Bool) -> String? {
+        pending ?? accepted ?? (isOpen ? failed : nil)
+    }
+
     static func receipt(pending: Bool, accepted: Bool, failed: Bool, state: V2ItemState?) -> Receipt? {
         if failed { return .failed(NotSentNote.generic) }
         if let s = state, s.value != "open", s.value != "read" {
