@@ -22,7 +22,7 @@ const OrchBlocks = (() => {
   const openLogs = new Set();   // ids whose whole log is open: kept when the page refreshes (ORCH-1130)
   const VERB = /^[a-z][a-z-]{0,20}$/;
   const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
-  const ITEM = /^[a-z]_[a-z0-9]{6,16}$/;   // the id of one thing an add-on keeps (a ticket t_…, a lesson l_…)
+  const ITEM = /^[a-z]{1,2}_[a-z0-9]{6,16}$/;   // the id of one thing an add-on keeps (a ticket t_…, a lesson l_…, a context item cx_…)
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);

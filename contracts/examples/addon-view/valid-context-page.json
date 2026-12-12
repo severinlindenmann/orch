@@ -1,0 +1,176 @@
+{
+ "schema": "orch.addon-view/1",
+ "generated_at": "2026-12-11T09:00:00Z",
+ "blocks": [
+  {
+   "type": "list",
+   "title": "Where does this go?",
+   "count": 1,
+   "meta": "Only you decide",
+   "items": [
+    {
+     "title": "Re: Theobald escalation, next steps",
+     "subtitle": "Mail · Anna Muster anna.muster@example.com · 10 Dec 16:42",
+     "icon": "inbox",
+     "tone": "needs-you",
+     "tag": "open",
+     "chips": [
+      {
+       "label": "Proposed: ALTY-12",
+       "tone": "warn"
+      }
+     ],
+     "detail": [
+      {
+       "label": "From",
+       "value": "Anna Muster anna.muster@example.com"
+      },
+      {
+       "label": "Source",
+       "value": "Mail app"
+      },
+      {
+       "label": "Sent",
+       "value": "10 Dec 16:42"
+      },
+      {
+       "label": "Added",
+       "value": "11 Dec 09:12 by Claude"
+      },
+      {
+       "label": "Text",
+       "lines": [
+        "Hi Severin,",
+        "the vendor confirmed the fix for Friday."
+       ]
+      },
+      {
+       "label": "Helpers read it with",
+       "value": "orch context show cx_7k3f9q2m4a",
+       "copy": true
+      }
+     ],
+     "actions": [
+      {
+       "label": "New ticket",
+       "action": {
+        "op": "addon.act",
+        "args": {
+         "verb": "new-ticket",
+         "target": "cx_7k3f9q2m4a"
+        }
+       }
+      },
+      {
+       "label": "Add to ticket…",
+       "action": {
+        "op": "addon.prompt",
+        "args": {
+         "verb": "link",
+         "target": "cx_7k3f9q2m4a",
+         "value": "ALTY-12",
+         "label": "Ticket key, e.g. ALTY-12"
+        }
+       }
+      },
+      {
+       "label": "Keep as context",
+       "action": {
+        "op": "addon.act",
+        "args": {
+         "verb": "keep",
+         "target": "cx_7k3f9q2m4a"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "list",
+   "title": "Context items",
+   "count": 1,
+   "items": [
+    {
+     "title": "Call points: offer 2027",
+     "subtitle": "Note · 9 Dec 11:00",
+     "icon": "inbox",
+     "tag": "linked",
+     "chips": [
+      {
+       "label": "On 1 ticket",
+       "tone": "good"
+      }
+     ],
+     "detail": [
+      {
+       "label": "Added",
+       "value": "9 Dec 11:00 by Severin"
+      },
+      {
+       "label": "Decided",
+       "value": "Added to a ticket by Severin"
+      },
+      {
+       "label": "Text",
+       "lines": [
+        "- price holds until March",
+        "- they want a demo in January"
+       ]
+      },
+      {
+       "label": "Helpers read it with",
+       "value": "orch context show cx_n0te5x1b2c",
+       "copy": true
+      }
+     ],
+     "tickets": [
+      {
+       "id": "t_k3m9q2",
+       "title": "Theobald escalation",
+       "key": "ALTY-12"
+      }
+     ],
+     "actions": [
+      {
+       "label": "Add to ticket…",
+       "action": {
+        "op": "addon.prompt",
+        "args": {
+         "verb": "link",
+         "target": "cx_n0te5x1b2c",
+         "value": "",
+         "label": "Ticket key, e.g. ALTY-12"
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "find": {
+  "placeholder": "Find in context items",
+  "filters": [
+   {
+    "label": "Waiting for you",
+    "tag": "open"
+   },
+   {
+    "label": "On a ticket",
+    "tag": "linked"
+   },
+   {
+    "label": "Kept",
+    "tag": "kept"
+   }
+  ]
+ },
+ "header": {
+  "status": {
+   "label": "1 waiting for you",
+   "tone": "needs-you"
+  }
+ }
+}

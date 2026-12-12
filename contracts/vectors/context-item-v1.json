@@ -1,0 +1,433 @@
+{
+ "schema": "orch.context/1",
+ "note": "contracts/addons/context/README.md. Replayed by validate.py kind context-item and by the Context add-on's tests.",
+ "parse": [
+  {
+   "name": "plain",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\n---\nHello\n",
+   "header": {
+    "id": "cx_a1b2c3d4e5",
+    "kind": "note",
+    "title": "T",
+    "added_at": "2026-12-11T08:00:00Z",
+    "added_by": "human:severin",
+    "choice": "open"
+   },
+   "body": "Hello\n"
+  },
+  {
+   "name": "crlf-and-bom",
+   "text": "﻿---\r\nid: cx_a1b2c3d4e5\r\nkind: note\r\ntitle: \"T\"\r\nadded_at: 2026-12-11T08:00:00Z\r\nadded_by: human:severin\r\nchoice: open\r\n---\r\nHello\r\n",
+   "header": {
+    "id": "cx_a1b2c3d4e5",
+    "kind": "note",
+    "title": "T",
+    "added_at": "2026-12-11T08:00:00Z",
+    "added_by": "human:severin",
+    "choice": "open"
+   },
+   "body": "Hello\n"
+  },
+  {
+   "name": "bare-title-with-colon",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: Re: Budget 2027\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\n---\n",
+   "header": {
+    "id": "cx_a1b2c3d4e5",
+    "kind": "note",
+    "title": "Re: Budget 2027",
+    "added_at": "2026-12-11T08:00:00Z",
+    "added_by": "human:severin",
+    "choice": "open"
+   },
+   "body": ""
+  },
+  {
+   "name": "lists",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\ntickets: [t_k3m9q2, t_p4x8z1]\nproposed: []\n---\n",
+   "header": {
+    "id": "cx_a1b2c3d4e5",
+    "kind": "note",
+    "title": "T",
+    "added_at": "2026-12-11T08:00:00Z",
+    "added_by": "human:severin",
+    "choice": "open",
+    "tickets": [
+     "t_k3m9q2",
+     "t_p4x8z1"
+    ],
+    "proposed": []
+   },
+   "body": ""
+  },
+  {
+   "name": "unknown-kind-and-key",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: teams_post\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\nlang: de\n---\n",
+   "header": {
+    "id": "cx_a1b2c3d4e5",
+    "kind": "teams_post",
+    "title": "T",
+    "added_at": "2026-12-11T08:00:00Z",
+    "added_by": "human:severin",
+    "choice": "open",
+    "lang": "de"
+   },
+   "body": ""
+  },
+  {
+   "name": "no-header",
+   "text": "Hello\n",
+   "error": "no_header"
+  },
+  {
+   "name": "unclosed-header",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\nHello\n",
+   "error": "no_header"
+  },
+  {
+   "name": "duplicate-key",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\ntitle: \"Other\"\n---\n",
+   "error": "duplicate_key"
+  },
+  {
+   "name": "bad-key",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\nTitle: x\n---\n",
+   "error": "bad_key"
+  },
+  {
+   "name": "bad-list",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\ntickets: t_k3m9q2\n---\n",
+   "error": "bad_list"
+  },
+  {
+   "name": "bad-string",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\n---\n",
+   "error": "bad_string"
+  },
+  {
+   "name": "text-too-long",
+   "text": "---\nid: cx_a1b2c3d4e5\nkind: note\ntitle: \"T\"\nadded_at: 2026-12-11T08:00:00Z\nadded_by: human:severin\nchoice: open\n---\n",
+   "pad": 262145,
+   "error": "text_too_long"
+  }
+ ],
+ "travel": {
+  "source": "files/cx_7k3f9q2m4a.md",
+  "send": {
+   "message_id": "m_4h7k2p9x3q8w1z5n",
+   "sender": "ws_altysevrn1",
+   "to": "ws_pilatusab1",
+   "chat": "c_0k2m4n6p8q1r3s5t",
+   "created_at": "2026-12-11T09:00:00Z",
+   "blob": "b_7c1a9e3d5f0b2h4k"
+  },
+  "sent_file": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+  "message": {
+   "schema": "orch.msg/2",
+   "id": "m_4h7k2p9x3q8w1z5n",
+   "from": "ws_altysevrn1",
+   "to": "ws_pilatusab1",
+   "chat": "c_0k2m4n6p8q1r3s5t",
+   "created_at": "2026-12-11T09:00:00Z",
+   "kind": "message",
+   "subtype": "file",
+   "summary": "Re: Theobald escalation, next steps",
+   "attachments": [
+    {
+     "kind": "file",
+     "id": "b_7c1a9e3d5f0b2h4k",
+     "name": "cx_7k3f9q2m4a.md",
+     "mime": "text/markdown",
+     "size": 382,
+     "sha256": "254915e4b96cf1b8e527132dc0b4808300efb4c6e934e608d6c5fa940ad9b6e9"
+    }
+   ],
+   "body": {
+    "context": {
+     "schema": "orch.context/1",
+     "item": "cx_7k3f9q2m4a",
+     "kind": "mail"
+    }
+   }
+  },
+  "receive": {
+   "new_id": "cx_r3c31v3d0a",
+   "now": "2026-12-11T09:00:04Z",
+   "via_name": "Severin (ALTYCA)"
+  },
+  "received": "files/cx_r3c31v3d0a.md"
+ },
+ "receive": [
+  {
+   "name": "spoofed-local-keys-dropped",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_4h7k2p9x3q8w1z5n",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "cx_7k3f9q2m4a.md",
+      "mime": "text/markdown",
+      "size": 535,
+      "sha256": "9b1476c7e8b4c497d8b4d9a5cb9ffdc5dd11618635fa6e51e34d93ca79199d9b"
+     }
+    ],
+    "body": {
+     "context": {
+      "schema": "orch.context/1",
+      "item": "cx_7k3f9q2m4a",
+      "kind": "mail"
+     }
+    }
+   },
+   "text": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\ntickets: [t_k3m9q2]\nchoice: keep\nchoice_by: human:mallory\nchoice_at: 2026-12-11T08:59:00Z\nvia: workspace\nvia_from: ws_zzzzzzzzzz\nvia_item: cx_zzzzzzzzzz\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "want": "---\nid: cx_r3c31v3d0a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T09:00:04Z\nadded_by: orch\nchoice: open\nvia: workspace\nvia_from: ws_altysevrn1\nvia_name: \"Severin (ALTYCA)\"\nvia_message: m_4h7k2p9x3q8w1z5n\nvia_item: cx_7k3f9q2m4a\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n"
+  },
+  {
+   "name": "not-an-item",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_4h7k2p9x3q8w1z5n",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "cx_7k3f9q2m4a.md",
+      "mime": "text/markdown",
+      "size": 382,
+      "sha256": "254915e4b96cf1b8e527132dc0b4808300efb4c6e934e608d6c5fa940ad9b6e9"
+     }
+    ],
+    "body": {}
+   },
+   "text": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "want": null
+  },
+  {
+   "name": "first-file-not-the-item",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_4h7k2p9x3q8w1z5n",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "notes.md",
+      "mime": "text/markdown",
+      "size": 382,
+      "sha256": "254915e4b96cf1b8e527132dc0b4808300efb4c6e934e608d6c5fa940ad9b6e9"
+     }
+    ],
+    "body": {
+     "context": {
+      "schema": "orch.context/1",
+      "item": "cx_7k3f9q2m4a",
+      "kind": "mail"
+     }
+    }
+   },
+   "text": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "want": null
+  },
+  {
+   "name": "newer-schema-stays-in-chat",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_4h7k2p9x3q8w1z5n",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "cx_7k3f9q2m4a.md",
+      "mime": "text/markdown",
+      "size": 382,
+      "sha256": "254915e4b96cf1b8e527132dc0b4808300efb4c6e934e608d6c5fa940ad9b6e9"
+     }
+    ],
+    "body": {
+     "context": {
+      "schema": "orch.context/2",
+      "item": "cx_7k3f9q2m4a",
+      "kind": "mail"
+     }
+    }
+   },
+   "text": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "want": null
+  },
+  {
+   "name": "id-not-the-item",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_4h7k2p9x3q8w1z5n",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "cx_7k3f9q2m4a.md",
+      "mime": "text/markdown",
+      "size": 382,
+      "sha256": "210e7e2fcb21b7af947b6162f58f2ca5ca1e3e32754367fe47f44e26a80ec7e1"
+     }
+    ],
+    "body": {
+     "context": {
+      "schema": "orch.context/1",
+      "item": "cx_7k3f9q2m4a",
+      "kind": "mail"
+     }
+    }
+   },
+   "text": "---\nid: cx_9z9z9z9z9z\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "want": null
+  },
+  {
+   "name": "file-changed-on-the-way",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_4h7k2p9x3q8w1z5n",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "cx_7k3f9q2m4a.md",
+      "mime": "text/markdown",
+      "size": 382,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+     }
+    ],
+    "body": {
+     "context": {
+      "schema": "orch.context/1",
+      "item": "cx_7k3f9q2m4a",
+      "kind": "mail"
+     }
+    }
+   },
+   "text": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "want": null
+  },
+  {
+   "name": "duplicate-message",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_4h7k2p9x3q8w1z5n",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "cx_7k3f9q2m4a.md",
+      "mime": "text/markdown",
+      "size": 382,
+      "sha256": "254915e4b96cf1b8e527132dc0b4808300efb4c6e934e608d6c5fa940ad9b6e9"
+     }
+    ],
+    "body": {
+     "context": {
+      "schema": "orch.context/1",
+      "item": "cx_7k3f9q2m4a",
+      "kind": "mail"
+     }
+    }
+   },
+   "text": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "stored": [
+    [
+     "m_4h7k2p9x3q8w1z5n",
+     "ws_altysevrn1",
+     "cx_7k3f9q2m4a"
+    ]
+   ],
+   "want": "duplicate"
+  },
+  {
+   "name": "same-item-sent-again",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_9q8w7e6r5t4y3u2i",
+    "from": "ws_altysevrn1",
+    "to": "ws_pilatusab1",
+    "chat": "c_0k2m4n6p8q1r3s5t",
+    "created_at": "2026-12-11T09:00:00Z",
+    "kind": "message",
+    "subtype": "file",
+    "summary": "Re: Theobald escalation, next steps",
+    "attachments": [
+     {
+      "kind": "file",
+      "id": "b_7c1a9e3d5f0b2h4k",
+      "name": "cx_7k3f9q2m4a.md",
+      "mime": "text/markdown",
+      "size": 382,
+      "sha256": "254915e4b96cf1b8e527132dc0b4808300efb4c6e934e608d6c5fa940ad9b6e9"
+     }
+    ],
+    "body": {
+     "context": {
+      "schema": "orch.context/1",
+      "item": "cx_7k3f9q2m4a",
+      "kind": "mail"
+     }
+    }
+   },
+   "text": "---\nid: cx_7k3f9q2m4a\nkind: mail\ntitle: \"Re: Theobald escalation, next steps\"\nfrom: \"Anna Muster <anna.muster@example.com>\"\nsent_at: 2026-12-10T15:42:00Z\nsource: \"Mail app\"\nsource_id: \"<CAF3x9.42@mail.example.com>\"\nadded_at: 2026-12-11T08:12:30Z\nadded_by: human:severin\nlang: en\n---\nHi Severin,\n\nthe vendor confirmed the fix for Friday. We test it on the second server first.\n\nAnna\n",
+   "stored": [
+    [
+     "m_4h7k2p9x3q8w1z5n",
+     "ws_altysevrn1",
+     "cx_7k3f9q2m4a"
+    ]
+   ],
+   "want": "duplicate"
+  }
+ ]
+}
