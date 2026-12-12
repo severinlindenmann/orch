@@ -222,7 +222,7 @@ def _credit(root: Path | None, a: dict, at: datetime) -> _Credit:
     def dollar_limits(acc: dict) -> list:
         out = []
         for lim in acc["rule"]["limits"]:
-            if lim.get("unit") != "$":
+            if lim.get("unit") != "$" or store.limit_over(lim, at):
                 continue
             spent = left.credit_use(root, a, _period_start(lim["period"], lim, at)).spent or 0.0
             end = store.month_window(lim, at)[1].astimezone(UTC) if lim["period"] == "month" else None

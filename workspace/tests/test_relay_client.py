@@ -1767,6 +1767,29 @@ def test_workspace_text_naming_a_ticket_continues_it_once(proj, run, rel, new_ti
     assert [(r["id"], r["ticket"], r["general"]) for r in rows] == [(m["id"], tid, False)]
 
 
+def test_a_busy_ticket_keeps_the_peer_text_for_the_next_pull(proj, run, rel, new_ticket, monkeypatch):
+    """ORCH-3710: a ticket a helper holds right now (its lock busy past the wait) is no bad message: the text
+    is not marked seen, and the next pull passes it on (at-least-once, R3.1)."""
+    from orch import procs, relay, tickets
+
+    connect(run, rel)
+    tid = new_ticket("Move the server")
+    _link(run, tid)
+    monkeypatch.setattr(tickets._locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
+    lock = tickets.tickets_dir(proj) / f".lock-{tid}"
+    lock.write_text(procs.own_token(), encoding="utf-8")  # a live holder: this very process
+    m = msg("m_text000000000031", "text", {"text": "DNS is switched"}, ticket=tid)
+    rel.inbox.append(m)
+    out = run("relay", "inbox")[1]
+    assert "could not pass on" not in out
+    assert m["id"] not in relay.seen(proj) and relay.pickups(proj) == []
+    lock.unlink()
+    out = run("relay", "inbox")[1]
+    assert "DNS is switched" in out and "added to" in out
+    assert m["id"] in relay.seen(proj)
+    assert [r["id"] for r in relay.pickups(proj)] == [m["id"]]
+
+
 def test_workspace_text_naming_no_ticket_lands_in_general(proj, run, rel):
     """ORCH-2575: a message that names no ticket here is a new request: a ticket of its own (never Chat),
     which waits for the person's OK unless that workspace may give tasks here."""
@@ -3839,3 +3862,50 @@ def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
         assert "cannot answer yet" in rows[0]["text"]
         assert "Relay, Contacts" in rows[0]["text"]
         assert rows[0]["actions"] == [{"label": "Later", "later": True}]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="chmod 000 does not stop this reader")
+def test_an_unreadable_seen_list_is_never_reset(proj, run, rel):
+    """ORCH-3722: inbox-seen.json that can't be read right now (antivirus, OneDrive) or is half written was
+    read as empty, and the next handled message wrote one id over the whole list: every saved message ran
+    again. Now the pass refuses with a next step, and the list stays as it was."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.inbox.append(msg("m_seen000000000001", "text", {"text": "First"}))
+    run("relay", "inbox")
+    p = relay._seen_path(proj)
+    before = p.read_bytes()
+    assert "m_seen000000000001" in relay.seen(proj)
+    rel.inbox.append(msg("m_seen000000000002", "text", {"text": "Second"}))
+    p.chmod(0)
+    try:
+        code, _, err = run("relay", "inbox")
+        assert code == 2 and "could not read" in err and "try again" in err
+        assert relay.seen(proj, strict=False) == {}  # a view only shows less
+    finally:
+        p.chmod(0o600)
+    assert p.read_bytes() == before
+    p.write_bytes(before[: len(before) // 2])  # a half-synced copy
+    assert run("relay", "inbox")[0] == 2
+    p.write_bytes(before)
+    assert run("relay", "inbox")[0] == 0
+    assert {"m_seen000000000001", "m_seen000000000002"} <= set(relay.seen(proj))
+
+
+def test_a_resend_of_an_id_that_waits_in_the_outbox_is_no_error(proj, run, rel, monkeypatch):
+    """ORCH-3724: a result text has a fixed id; sent again while its first copy still waits in the outbox,
+    the O_EXCL write raised FileExistsError and stopped the result loop for every other ticket."""
+    from orch import relay
+    from orch.errors import Refused
+
+    connect(run, rel)
+
+    def down(root, raw):
+        raise Refused("Can't reach relay.example right now. Check your internet and try again.")
+
+    monkeypatch.setattr(relay, "_post_message", down)
+    first = relay.send_text(proj, PEER, "Finished: X", view=False)
+    again = relay.send_text(proj, PEER, "Finished: X", view=False, mid=first["id"])
+    assert first["sent"] is False and again["sent"] is False and again["id"] == first["id"]
+    assert [f.stem for f in (proj / ".orch/outbox").glob("m_*.json")] == [first["id"]]

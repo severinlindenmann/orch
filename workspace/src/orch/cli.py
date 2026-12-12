@@ -324,7 +324,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         names_ = people.names(root)
         out.append("New answer:" if len(new) == 1 else "New answers:")
         for q in new:
-            who = people.line_who(names_, q["answered_by"])
+            who = people.line_who(names_, q.get("answered_by") or "")
             out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
         out.append(f"Next step: {nextstep.work_on(t, t['id'])}\n")
     out.append(head)
@@ -426,7 +426,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         if (gone := tickets.taken_back_text(q)) is not None:
             out.append(f"  Taken back {q['id']}: {q['text']} - {gone[len(tickets.TAKEN_BACK) :]}")
         else:
-            who = people.line_who(names_, q["answered_by"])
+            who = people.line_who(names_, q.get("answered_by") or "")
             out.append(f"  Answered {q['id']}: {q['text']} - {q['answer']} ({who})")
     rows = refs.all_refs(root, t)
     if rows:

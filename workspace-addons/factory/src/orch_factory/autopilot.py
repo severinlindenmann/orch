@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from . import authority, commands, irreversible, measure, orchcli
 from .render import clean
-from .store import Refused, Store, clock, validate
+from .store import Refused, Store, clock, factory_ext, validate
 
 ALWAYS = "Only routine and taste stop items inside a valid grant can be decided by Factory."
 
@@ -40,7 +40,7 @@ def grants(store, tickets, journal=None):
     journal = store.journal_read() if journal is None else journal
     result = []
     for t in tickets:
-        if t.get("ext", {}).get("factory", {}).get("role") != "order":
+        if factory_ext(t).get("role") != "order":
             continue
         try:
             result += grants_of(store, t, journal)
@@ -63,7 +63,7 @@ def day_status(root, store, tickets, journal=None, minutes=None):
         return None
     ids = []
     for t in tickets:
-        ext = t.get("ext", {}).get("factory", {})
+        ext = factory_ext(t)
         if ext.get("role") == "order" and ext.get("stage") not in ("shipped", "cancelled"):
             ids += [t["id"], *[c for c in ext.get("crew", []) if isinstance(c, str)]]
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -184,6 +184,11 @@ def decide(root, order, qid, answer, why):
         done = next((r for r in rows if r["order"] == ticket["id"] and r["q"] == qid), None)
         if done:
             if done["answer"] == answer:
+                # ORCH-3790: the history line is what makes the decision count (flow.decided_ok). When writing it
+                # failed last time, the retry writes it now instead of answering "done" with the stop still open.
+                line = f"Decided by agent:factory · {done.get('why', '')}"
+                if not any(h.get("text") == line for h in authority.history(ticket)):
+                    orchcli.call(root, "log", ticket["id"], line, write=True)
                 return {"order": ticket["id"], "q": qid, "answer": answer, "by": "agent:factory"}
             raise Refused("This was already decided differently.", "not_allowed")
         d = flow.derive(root, store, ticket, tickets)

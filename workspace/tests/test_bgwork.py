@@ -230,3 +230,19 @@ def test_the_idle_close_keeps_a_session_whose_own_helpers_still_run(proj, new_ti
     assert runs_live.cleanup(proj) == []
     convo([*_launch(ago=2 * 3600), _finished(ago=90 * 60)])
     assert runs_live.cleanup(proj) == [tid]
+
+
+def test_a_session_idle_for_seconds_is_not_read_by_every_run_command(
+    proj, new_ticket, child, convo, monkeypatch
+):
+    """ORCH-3723: cleanup runs on nearly every `orch run` command. A session idle for a few seconds is not due
+    to close, so its saved conversation (up to 16 MB) is not read; one past the limit still is."""
+    reads = []
+    real = bgwork.subagents
+    monkeypatch.setattr(bgwork, "subagents", lambda root, rec: reads.append(rec["ticket"]) or real(root, rec))
+    tid = new_ticket()
+    _live(proj, tid, child(), idle_for=5)
+    convo(_launch(ago=5))
+    assert runs_live.cleanup(proj) == [] and reads == []
+    _live(proj, tid, child(), idle_for=2 * 3600)
+    assert runs_live.cleanup(proj) == [] and reads == [tid]  # due: its own helper still runs, it stays

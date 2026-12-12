@@ -154,13 +154,14 @@ def device_label(user_agent) -> str:
     return (browser or device or "A browser")[:DEVICE_MAX]
 
 
-def _alive_sessions(d: Path, now: int) -> list[dict]:
+def _alive_sessions(d: Path, now: int, sid: str | None = None) -> list[dict]:
     """The session records that still work. A token session (retired, ORCH-3034) also needs its token and the
-    profile it picked before the retirement."""
+    profile it picked before the retirement. `sid`: only that session is checked (a request looks up its own;
+    checking every other one re-read the people file per session, ORCH-3724)."""
     tokens = {t.get("id"): t for t in _load(d, _TOKENS, "tokens")}
     out = []
     for s in _load(d, _SESSIONS, "sessions"):
-        if until(s) <= now:
+        if until(s) <= now or (sid is not None and s.get("sid") != sid):
             continue
         if _door(s) == "token":
             t = tokens.get(s.get("token"))
@@ -423,7 +424,7 @@ def session(
         return None
     now = _now()
     _relay_recheck(root, d, sid, cookie, now)
-    for s in _alive_sessions(d, now):
+    for s in _alive_sessions(d, now, sid):
         if s.get("sid") != sid or _door(s) not in ((door,) if isinstance(door, str) else door):
             continue
         if not hmac.compare_digest(str(s.get("cookie_sha256", "")).encode(), _sha(cookie).encode()):
@@ -465,7 +466,7 @@ def alive(root: Path, sid) -> dict | None:
         d = _dir(root, create=False)
     except (Refused, OSError):
         return None
-    s = next((s for s in _alive_sessions(d, _now()) if s.get("sid") == sid), None)
+    s = next((s for s in _alive_sessions(d, _now(), sid) if s.get("sid") == sid), None)
     return _public_session(s) if s else None
 
 
@@ -488,9 +489,9 @@ def end_all(root: Path) -> int:
     from orch.pagesession import end_insights_session
 
     with orch_home._key_lock(d):
-        end_insights_session(root)
         n = len(_load(d, _SESSIONS, "sessions"))
-        _save(d, _SESSIONS, "sessions", [])
+        _save(d, _SESSIONS, "sessions", [])  # first: a failed insights write never keeps a browser in
+        end_insights_session(root)
     return n
 
 
