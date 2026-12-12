@@ -453,35 +453,6 @@ def _bundle_path(rel: str) -> str:
     return rel
 
 
-def _texts_of(data: bytes) -> list[str]:
-    """Every reading of a file that is scanned; always the plain UTF-8 text, so never empty (binary files
-    are scanned too). Extra readings: the text with its NUL bytes dropped (ASCII inside UTF-16/32 at any
-    alignment, tar and database files with NUL padding) and the byte-order-mark or NUL-parity decode."""
-    views = [data.decode("utf-8", "replace")]
-    if b"\0" in data:
-        views.append(data.replace(b"\0", b"").decode("utf-8", "replace"))
-    for bom, codec in (
-        (b"\xff\xfe\0\0", "utf-32"),
-        (b"\0\0\xfe\xff", "utf-32"),
-        (b"\xff\xfe", "utf-16"),
-        (b"\xfe\xff", "utf-16"),
-    ):
-        if data.startswith(bom):
-            views.append(data.decode(codec, "replace"))
-    head = data[:8192]
-    n = len(head) // 2
-    if n >= 8:  # BOM-less UTF-16: NULs sit at one parity only (ASCII text)
-        even, odd = head[0 : 2 * n : 2].count(0), head[1 : 2 * n : 2].count(0)
-        if max(even, odd) >= 0.4 * n and min(even, odd) <= 0.02 * n:
-            views.append(data.decode("utf-16-le" if odd > even else "utf-16-be", "replace"))
-    return views
-
-
-LIST_FILES = 20  # a refusal names up to this many files with a secret, then counts the rest
-CHUNK = secretscan.MAX_BYTES // 2
-OVERLAP = 16384  # longer than any token pattern; a PEM block over this is still caught by its header line
-
-
 def scan_names(root: Path | None, names: list[str], outer: str | None = None, what: str = "file") -> None:
     """R5.2: the names a recipient sees (the shared file, folder or app name and every path inside) go through
     the one scanner before upload. A hit names the kind and where, never the name itself."""
@@ -506,73 +477,6 @@ def scan_names(root: Path | None, names: list[str], outer: str | None = None, wh
     more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
     where = f"The {what}'s name" if outer is not None and idx == 0 else f"A file or folder name in the {what}"
     raise Refused(f"Nothing was shared: {where} has {kind}{more}. Rename it and share again.")
-
-
-def scan_files(
-    root: Path | None, items: list[tuple[str, bytes]], outer: str | None = None, what: str = "file"
-) -> None:
-    """Refuse the upload when any name or text file holds a secret (secretscan, the one scanner). Runs on the
-    names and plain bytes that are about to be encrypted and sent. Names are checked first, so a content
-    refusal only ever quotes a clean name; it names the kind, the file and the line, never the value, for
-    every file with a hit (ORCH-3210), so one run shows all there is to fix."""
-    scan_names(root, [n for n, _ in items], outer, what)
-    hits: dict[tuple[str, int, str], None] = {}
-    for name, data in items:
-        code = secretscan.is_code(name)  # program code: a secret name counts only with a literal (ORCH-2499)
-        test = secretscan.is_test(name)  # a test file: its test values are no secrets (ORCH-2573)
-        markup = secretscan.is_markup(name)  # a web page: its script code is read as code (ORCH-3206)
-        style = secretscan.is_style(name)  # a style sheet: its selectors are read as code (ORCH-3452)
-        for blob, labels in secretscan.passes(data):  # a picture's proven data runs skip only the label rules
-            for text in _texts_of(blob):
-                # chunks with an overlap, so a big file is scanned in full and no token is cut in two
-                pos = 0
-                while True:
-                    end = min(pos + CHUNK, len(text))
-                    line0 = text.count("\n", 0, pos)
-                    for f in secretscan.find(
-                        text[pos:end],
-                        root,
-                        strict=False,
-                        labels=labels,
-                        code=code,
-                        shape=True,
-                        test=test,
-                        markup=markup and not pos,  # a later chunk may start inside a comment
-                        style=style and not pos,
-                    ):
-                        hits[(name, f["line"] + line0, f["kind"])] = None
-                    if end >= len(text):
-                        break
-                    pos = end - OVERLAP
-    if not hits:
-        return
-    by_file: dict[str, list[tuple[int, str]]] = {}  # ORCH-3210: one refusal names every file, not the first
-    for name, line, kind in sorted(hits, key=lambda h: (h[0], h[1])):
-        by_file.setdefault(name, []).append((line, kind))
-
-    def one(name: str) -> str:
-        (line, kind), rest = by_file[name][0], len(by_file[name]) - 1
-        more = f" (and {rest} more)" if rest else ""
-        return f"{secretscan.WORDS.get(kind, 'a secret')} on line {line}{more}"
-
-    many = len(by_file) > 1
-    remove = "remove them from the files" if many else "remove it from the file"
-    fix = f"{remove[0].upper()}{remove[1:]} and share again."
-    if what == "app":  # ORCH-2590: a real key belongs in the app's own variables (encrypted on the server)
-        app = outer if outer and NAME_RE.match(outer) else "<app>"
-        fix = (
-            "Put real keys in the app's variables instead (orch publish env set "
-            f"{app} NAME): the app reads them as environment variables, encrypted on the server and never "
-            f"in its files. Then {remove} and share again."
-        )
-    if not many:
-        name = next(iter(by_file))
-        raise Refused(f"Nothing was shared: {name!r} has {one(name)}. {fix}")
-    names = list(by_file)
-    shown = "; ".join(f"{n!r}: {one(n)}" for n in names[:LIST_FILES])
-    if len(names) > LIST_FILES:
-        shown += f"; and {len(names) - LIST_FILES} more files"
-    raise Refused(f"Nothing was shared: {len(names)} files have a secret. {shown}. {fix}")
 
 
 NAME_HIDDEN = "(a name that is not shown: it has a secret in it)"
@@ -621,8 +525,8 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
         raise Refused("The folder has more than 2000 files.")
     if sum(p.stat().st_size for _, p in files) > MAX_FILE:
         raise Refused("The folder is bigger than 100 MB.")
+    # ORCH-4021 (owner, R5.2): what is inside the files is not scanned; the names were, above
     datas = [p.read_bytes() for _, p in files]
-    scan_files(root, [(r, d) for (r, _), d in zip(files, datas, strict=True)], outer, "folder")
     index = {
         "v": 1,
         "entry": "index.html" if "index.html" in pages else pages[0],
@@ -667,7 +571,7 @@ def _file_id(ident: str) -> str:
 
 
 def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
-    """Prepare and scan the same bytes for checking and sharing."""
+    """Prepare the same bytes for checking and sharing (the name is scanned, the contents not: ORCH-4021)."""
     if path.is_dir():
         content, mime = bundle(path, shown, root), BUNDLE_TYPE
         if len(content) > MAX_FILE:
@@ -678,7 +582,7 @@ def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
         raise Refused("The file is bigger than 100 MB.")
     else:
         content = path.read_bytes()
-        scan_files(root, [(path.name, content)], path.name)
+        scan_names(root, [], path.name)  # the name only: contents are not scanned (ORCH-4021, R5.2)
         mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return content, mime
 
@@ -892,10 +796,7 @@ def _ticket_label(root: Path, tid) -> str | None:
 
 
 CANT_REACH = "Publish can't be reached. People may not be able to open your links until it is back."
-LINK_NOTE_WORDS = (
-    "Stop sharing to close the link. Your original file stays. "
-    "Files with passwords or secret keys cannot be shared."
-)
+LINK_NOTE_WORDS = "Stop sharing to close the link. Your original file stays."
 
 
 def view(root: Path) -> dict:
@@ -1563,16 +1464,6 @@ def _override(text: str, reach: str | None, auth: bool | None) -> str:
     return text
 
 
-# the manifest's own switches (`auth = true`) are settings, not secrets: blanked before the scan
-_MANIFEST_FLAGS = re.compile(
-    rb'(?m)^[ \t]*(?:(?:auth|public|reach)[ \t]*=[ \t]*(?:true|false|"public"|"private")'
-    # the two comment lines of the app templates, word for word: nothing may follow them
-    rb"|# reach: public = on the internet, private = only on the private network"
-    rb"|# auth: true = needs the app's private link, false = open to everyone who can reach it)"
-    rb"[ \t]*(?=\r?$)"
-)
-
-
 def pack(
     folder: Path,
     reach: str | None = None,
@@ -1581,11 +1472,11 @@ def pack(
     name: str | None = None,
 ) -> bytes:
     """tar.gz of the folder. `reach` ("public" | "private") and `auth` override app.toml (None keeps it).
-    `name`: the app name, scanned with the paths inside."""
+    `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
     buf = io.BytesIO()
-    scanned: list[tuple[str, bytes]] = []
+    scanned: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
@@ -1594,10 +1485,12 @@ def pack(
                 rel = p.relative_to(folder).as_posix()
                 if p.is_symlink() or f in SKIP_DIRS or f.startswith(".") or not p.is_file():
                     continue
+                if SECRET_NAMES.match(f):  # key files stay out of an app, as of a folder (ORCH-4021, R5.2)
+                    continue
                 if rel == "app.toml" and (reach is not None or auth is not None):
                     raw = _override(p.read_text(encoding="utf-8"), reach, auth).encode("utf-8")
                     info = tarfile.TarInfo(rel)
-                else:  # read once: the bytes that are scanned are the bytes that are sent
+                else:
                     raw = p.read_bytes()
                     info = tar.gettarinfo(str(p), arcname=rel)
                 info.size = len(raw)
@@ -1605,9 +1498,9 @@ def pack(
                 # login name, group and ids by default); the server gives the files its own owner anyway
                 info.uname = info.gname = ""
                 info.uid = info.gid = 0
-                scanned.append((rel, _MANIFEST_FLAGS.sub(b"", raw) if rel == "app.toml" else raw))
+                scanned.append(rel)
                 tar.addfile(info, io.BytesIO(raw))
-    scan_files(root, scanned, name, "app")
+    scan_names(root, scanned, name, "app")  # the names only: contents are not scanned (ORCH-4021, R5.2)
     data = buf.getvalue()
     if len(data) > MAX_APP:
         raise Refused("The app folder is bigger than 100 MB.")

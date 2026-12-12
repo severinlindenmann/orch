@@ -91,7 +91,11 @@ def _app(tmp_path):
 
 
 def test_the_mini_gps_app_packs(proj, tmp_path):
-    assert publish.pack(_app(tmp_path), root=proj, name="mini-gps")
+    app = _app(tmp_path)
+    assert publish.pack(app, root=proj, name="mini-gps")
+    # ORCH-4021: publish reads names only; the relay file door keeps the rule for the contents
+    for p in sorted(q for q in app.rglob("*") if q.is_file()):
+        secretscan.refuse_if_secret(p.read_bytes(), "file", proj, name=p.relative_to(app).as_posix())
 
 
 def test_each_file_finds_nothing():
@@ -124,10 +128,10 @@ def test_a_real_literal_is_still_refused_and_named_by_line(proj, tmp_path, rel, 
     f = app / rel
     before = f.read_text()
     f.write_text(before + line + "\n")
-    with pytest.raises(Refused) as e:
-        publish.pack(app, root=proj, name="mini-gps")
+    with pytest.raises(Refused) as e:  # ORCH-4021: the relay file door, not publish, reads contents
+        secretscan.refuse_if_secret(f.read_bytes(), "file", proj, name=rel)
     msg = str(e.value)
-    assert rel.split("/")[-1] in msg and f"line {before.count(chr(10)) + 1}" in msg
+    assert f"line {before.count(chr(10)) + 1}" in msg
     assert LIT not in msg and "hunter2" not in msg
 
 

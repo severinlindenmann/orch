@@ -95,11 +95,14 @@ def _docker_app(tmp_path):
 
 
 def test_the_docker_app_folder_packs(proj, tmp_path):
-    assert publish.pack(_docker_app(tmp_path), root=proj, name="fernscout-mini")
+    app = _docker_app(tmp_path)
+    assert publish.pack(app, root=proj, name="fernscout-mini")
+    # ORCH-4021: publish reads names only; the relay file door keeps the rule for the contents
+    for p in sorted(q for q in app.rglob("*") if q.is_file()):
+        secretscan.refuse_if_secret(p.read_bytes(), "file", proj, name=p.relative_to(app).as_posix())
 
 
 def test_env_example_with_empty_and_placeholder_values_passes(proj):
-    publish.scan_files(proj, [(".env.example", ENV_EXAMPLE.encode())], "fernscout-mini", "folder")
     secretscan.refuse_if_secret(ENV_EXAMPLE.encode(), "file", proj, name=".env.example")
 
 
@@ -134,10 +137,10 @@ def test_a_real_literal_secret_in_the_docker_app_is_refused_with_file_and_line(p
     f = app / rel
     f.write_text(f.read_text() + line + "\n")
     assert f.read_text().count("\n") == n
-    with pytest.raises(Refused) as e:
-        publish.pack(app, root=proj, name="fernscout-mini")
+    with pytest.raises(Refused) as e:  # ORCH-4021: the relay file door, not publish, reads contents
+        secretscan.refuse_if_secret(f.read_bytes(), "file", proj, name=rel)
     msg = str(e.value)
-    assert f"{rel!r}" in msg and f"on line {n}" in msg
+    assert f"on line {n}" in msg
     assert LIT not in msg and "hunter2" not in msg
 
 
