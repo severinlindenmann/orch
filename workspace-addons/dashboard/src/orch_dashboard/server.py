@@ -1372,6 +1372,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )  # the question card: the ticket as it is now, not a cached copy
             if fresh:
                 forget_static()  # the add-on list too: a catalogue opened after a change made in the terminal
+            if "have" not in parse_qs(query):
+                # ORCH-3671: a page that opens (or reloads) asks without a revision; an open tab's poll sends the
+                # one it holds. An open counts as a person on the page like a click, so the idle budget (5% of the
+                # time for builds) is only for tabs nobody looks at: opens counted as idle waited for the slow
+                # builds and made every warm page two to three times slower in the perf check.
+                self.server.state_cache.active()
             state, age = self.server.state_cache.fresh() if fresh else self.server.state_cache.get()
             rev = str(state.get("rev") or "")
             # X-Orch-Boot: which run of the dashboard this is (a lost click's "unknown" from another run = forgotten)
@@ -2325,6 +2331,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 
     def _act_run(self, body, op_name, session: bool):
         self._act_log(f"{op_name} start")
+        if getattr(self.server, "state_cache", None) is not None:
+            self.server.state_cache.active()  # ORCH-3671: somebody works on the page, builds are prompt again
         try:
             if body.get("op") == "update.start":  # the Update button in Settings
                 from . import update

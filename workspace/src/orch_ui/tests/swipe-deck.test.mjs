@@ -880,3 +880,29 @@ test('ORCH-3597: two cards the Reviewer marked ready give two different rows, an
   assert.equal(l2.querySelectorAll('.review-row-title')[0].textContent, 'The banner is drawn.');
   assert.equal(one.host.querySelector('.swipe-ticket').textContent, 'Banner');
 });
+
+// ORCH-3775 (UX audit 10 Dec r2): the finish card counts each answer by what it was, never "approved" (L2); a question
+// you answered counts as answered; a line with 0 is not shown
+const tallyLines = host => host.querySelector('.tally').children.map(s => s.textContent);
+test('ORCH-3775: one plain question answered: the finish card says 1 answered and nothing else', async () => {
+  const {host} = deck([supplier()]);
+  tap(host, 'Thursday'); await wait(160);
+  assert.ok(host.querySelector('.swipe-done'), 'the finish card shows');
+  assert.deepEqual(tallyLines(host), ['1 answered']);
+  assert.doesNotMatch(host.querySelector('.swipe-done').textContent, /approv|\b0 /i);
+});
+test('ORCH-3775: results count in plain words (no yes-word), one line per kind of answer, no zero lines', async () => {
+  const {host, okBtn, noBtn} = deck([draft('a'), draft('b'), draft('c')]);
+  okBtn.click(); await wait(160);
+  host.querySelector('.swipe-act.ok').click(); await wait(160);
+  host.querySelector('.swipe-act.no').click(); await wait(160);
+  assert.deepEqual(tallyLines(host), ['2 look good', '1 not done']);
+  assert.doesNotMatch(host.querySelector('.swipe-done').textContent, /approv/i);
+  assert.ok(noBtn);
+});
+test('ORCH-3775: the finish card words of widgets.js hold no yes-word', () => {
+  const src = readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8');
+  const start = src.indexOf(' const TALLY='), end = src.indexOf(' /* drag */', start);
+  assert.ok(start > 0 && end > start);
+  assert.doesNotMatch(src.slice(start, end), /approv/i);
+});

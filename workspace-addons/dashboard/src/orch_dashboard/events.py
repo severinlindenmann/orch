@@ -50,6 +50,10 @@ class Revisions:
         # set by the state cache: a file change starts its background build, and the pages are told by publish()
         # when the new copy is ready (told at the change itself, every page asked while the copy was old)
         self.on_change = None
+        # set by the state cache too: True when nobody acted on a page for a while (ORCH-3671). The watcher then
+        # rests QUIET_FACTOR times a look even while files change: helpers at work change some file every few
+        # seconds, and looks at REST_FACTOR alone were a tenth of a processor for a tab nobody used.
+        self.idle = None
 
     def fingerprint(self, ticket_files=None):
         rows = []
@@ -241,7 +245,10 @@ class Revisions:
                 name = next(iter(names)) if len(names) == 1 else ""
                 with contextlib.suppress(Exception):  # the watcher keeps running whatever the cache does
                     changed(name[:-5] if re.fullmatch(r"t_[a-z0-9]{6,16}\.json", name) else None)
-            rest = max(0.25, (QUIET_FACTOR if quiet >= QUIET_LOOKS else REST_FACTOR) * took)
+            idle = False
+            with contextlib.suppress(Exception):
+                idle = bool(self.idle and self.idle())
+            rest = max(0.25, (QUIET_FACTOR if quiet >= QUIET_LOOKS or idle else REST_FACTOR) * took)
             with self.condition:
                 if not self.clients or self.closed:
                     self.thread = None
