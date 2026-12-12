@@ -17,14 +17,15 @@ function node(tag) {
     }};
 }
 
-async function run(status, body = null) {
+async function run(status, body = null, errBody = null) {
   const ids = {};
   const document = {
     documentElement: {dataset: {prefix: ''}},
     getElementById: id => ids[id] || (ids[id] = node(id)),
     createElement: node,
   };
-  const fetch = async () => body ? {ok: true, status: 200, json: async () => body} : {ok: false, status, json: async () => { throw new Error('not json'); }};
+  const fetch = async () => body ? {ok: true, status: 200, json: async () => body}
+    : {ok: false, status, json: async () => { if (errBody) return errBody; throw new Error('not json'); }};
   const ctx = vm.createContext({document, fetch, addEventListener() {}, location: {pathname: '/', hash: ''},
     AbortSignal: {timeout: () => undefined}, Node: Object, window: {}, decodeURIComponent});
   vm.runInContext(SRC, ctx);
@@ -40,6 +41,19 @@ for (const status of [401, 403]) {
     assert.doesNotMatch(text, /Reload the page/);
   });
 }
+
+// ORCH-3948: signed in to the dashboard as someone who is not the owner: say whose Personal it is, no sign-in notice
+test('403 with an owner says whose Personal it is', async () => {
+  const text = await run(403, null, {error: 'Only Sev can open Personal here. You are signed in as someone else.', owner: 'Sev'});
+  assert.match(text, /This is Sev’s Personal/);
+  assert.match(text, /Only Sev can open Personal here/);
+  assert.doesNotMatch(text, /Sign in to see Personal|Reload the page/);
+});
+test('403 with no owner name still does not ask for a sign-in', async () => {
+  const text = await run(403, null, {error: 'Only the person who runs this workspace can open Personal here. You are signed in as someone else.', owner: ''});
+  assert.match(text, /This Personal is not yours/);
+  assert.doesNotMatch(text, /Sign in to see Personal/);
+});
 
 test('a server error keeps the reload error', async () => {
   const text = await run(500);
