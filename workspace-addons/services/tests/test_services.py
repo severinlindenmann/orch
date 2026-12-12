@@ -987,7 +987,7 @@ def test_remove_says_so_when_the_record_cannot_be_deleted(cli, ws, fake, monkeyp
     monkeypatch.setattr(store, "delete", deny)
     code, out = jrun(cli, "remove", "web")
     assert code == 2
-    assert "Removed Web preview from this computer" in out["error"] and "web.json" in out["error"]
+    assert "Stopped and removed the job of Web preview" in out["error"] and "web.json" in out["error"]
 
 
 def test_a_file_orch_may_not_change_is_one_sentence_not_a_traceback(cli, ws, fake, monkeypatch):

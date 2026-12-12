@@ -693,7 +693,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
             store.delete(root, sid)
         except OSError as e:  # the job is gone, its record is not: say so instead of a silent half-remove
             raise Refused(
-                f"Removed {rec['name']} from this computer, but orch could not delete its record"
+                f"Stopped and removed the job of {rec['name']}, but orch could not delete its record"
                 f" .orch/addons/services/services/{sid}.json ({e.strerror or type(e).__name__}). Delete that file,"
                 " then it no longer shows in orch services list."
             ) from None
