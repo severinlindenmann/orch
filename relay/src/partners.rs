@@ -253,7 +253,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS fed_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             partner TEXT, link TEXT, dir TEXT NOT NULL, from_addr TEXT, to_addr TEXT, type TEXT NOT NULL,
             size INTEGER, result TEXT NOT NULL, why TEXT);
-         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);",
+         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);
+         CREATE INDEX IF NOT EXISTS fed_log_dir ON fed_log(dir, seq);
+         CREATE INDEX IF NOT EXISTS fed_log_at ON fed_log(at);",
     )?;
     // ORCH-3728: a Remove note their relay did not get yet (sent again by `retry_notes`)
     let _ = c.execute("ALTER TABLE partners ADD COLUMN pending_note TEXT", []);
@@ -275,6 +277,41 @@ pub fn log(c: &Connection, partner: Option<&str>, dir: &str, typ: &str, result: 
     );
 }
 
+/// A refusal before the signature is checked can come from anyone who knows a partner's public relay id, so it
+/// writes at most one line a minute per partner; the next line says how many were left out in between.
+pub const UNSIGNED_LOG_EVERY: i64 = 60;
+
+fn log_unsigned(c: &Connection, partner: &str, typ: &str, why: &str) {
+    static LAST: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (i64, u64)>>,
+    > = std::sync::OnceLock::new();
+    let t = now();
+    let skipped = {
+        // Only ids of partner rows reach this (never a stranger's claim), so the map stays as small as that list.
+        let mut m = LAST
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let e = m.entry(partner.to_string()).or_insert((0, 0));
+        // A clock that stepped back writes again at once rather than staying silent until it catches up.
+        if (0..UNSIGNED_LOG_EVERY).contains(&(t - e.0)) {
+            e.1 += 1;
+            return;
+        }
+        e.0 = t;
+        std::mem::take(&mut e.1)
+    };
+    let why = if skipped > 0 {
+        format!("{why} (and {skipped} more not written)")
+    } else {
+        why.to_string()
+    };
+    log(c, Some(partner), "in", typ, "refused", &why);
+}
+
+/// The most lines from outside (`in`) the partner log keeps; the oldest go first (on top of the 90 days).
+pub const FED_LOG_MAX_ROWS: i64 = 100_000;
+
 fn key_hash(k: &[u8]) -> String {
     sha256_hex(k)
 }
@@ -291,8 +328,35 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 
 /// Drop what ran out: waiting partners after 24 h become `removed` ("Not accepted"); log lines after 90 days.
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
+    clean_log(c)?;
+    expire_waiting(c)
+}
+
+/// Log lines older than 90 days, and past the row cap the oldest lines from outside.
+fn clean_log(c: &Connection) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM fed_log WHERE at < ?1", [now() - 90 * 86400])?;
+    // Only lines from outside (`in`) count against the cap, so they never push out what admins did or what we sent;
+    // the cheap test on the key comes first, the walk only when the log is past the cap.
+    let (lo, hi): (Option<i64>, Option<i64>) =
+        c.query_row("SELECT MIN(seq), MAX(seq) FROM fed_log", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        if hi - lo >= FED_LOG_MAX_ROWS {
+            c.execute(
+                "DELETE FROM fed_log WHERE dir='in' AND seq <= (SELECT seq FROM fed_log WHERE dir='in'
+                 ORDER BY seq DESC LIMIT 1 OFFSET ?1)",
+                [FED_LOG_MAX_ROWS],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Waiting partners after 24 h become `removed` ("Not accepted"). Cheap (a few partner rows), so it runs on every
+/// `/fed/v1/*` call under the cap: an expired partner never gets a minute more.
+fn expire_waiting(c: &Connection) -> rusqlite::Result<()> {
     let t = now();
-    c.execute("DELETE FROM fed_log WHERE at < ?1", [t - 90 * 86400])?;
     let gone: Vec<String> = c
         .prepare("SELECT id FROM partners WHERE state='waiting' AND created_at < ?1")?
         .query_map([t - WAITING_TTL], |r| r.get(0))?
@@ -799,22 +863,70 @@ fn fed_admit(relay: &str) -> bool {
     w.1 <= FED_CALLS_PER_MINUTE
 }
 
-/// In front of every `/fed/v1/*` route, before the body is read and before the method is checked: closed (no
-/// open invite, no partner) answers exactly like a route that does not exist; then the rate cap.
+/// The `/fed/v1/*` calls clean the partner log at most this often (seconds); the admin pages still clean it on
+/// every load. A clean that failed is tried again on the next call.
+pub const FED_SWEEP_EVERY: i64 = 60;
+
+/// Per relay (keyed like `fed_admit`): when the gate last cleaned the log, and whether the last look at the
+/// database found the routes open. A call over the cap is answered from this alone, with no database work.
+#[derive(Default)]
+struct GateMemo {
+    swept_at: Option<i64>,
+    open: bool,
+}
+
+fn gate_memo<T>(relay: &str, f: impl FnOnce(&mut GateMemo) -> T) -> T {
+    static MEMO: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, GateMemo>>,
+    > = std::sync::OnceLock::new();
+    let mut m = MEMO
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    f(m.entry(relay.to_string()).or_default())
+}
+
+/// Is a sweep due for this relay; if so it counts as done now. A clock that stepped back sweeps again at once.
+fn fed_sweep_due(relay: &str, t: i64) -> bool {
+    gate_memo(relay, |g| {
+        let due = g
+            .swept_at
+            .is_none_or(|at| !(0..FED_SWEEP_EVERY).contains(&(t - at)));
+        if due {
+            g.swept_at = Some(t);
+        }
+        due
+    })
+}
+
+/// In front of every `/fed/v1/*` route, before the body is read and before the method is checked. The rate cap
+/// comes first and needs no database: over it, a relay whose routes were open at the last look answers 429, a
+/// closed one answers exactly like a route that does not exist. Under it: the log is cleaned at most once a
+/// minute, waiting partners past 24 h expire, then closed (no open invite, no partner) answers like a route that
+/// does not exist.
 async fn fed_gate(
     State(app): State<AppState>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    let relay = app.cfg.public_url.as_str();
+    if !fed_admit(relay) {
+        if gate_memo(relay, |g| g.open) {
+            return rate_limited().into_response();
+        }
+        return crate::api::not_found_page(req.uri().clone()).await;
+    }
     let open = {
         let c = app.db.lock().unwrap();
-        sweep(&c).is_ok() && fed_open(&c).unwrap_or(false)
+        if fed_sweep_due(relay, now()) && clean_log(&c).is_err() {
+            gate_memo(relay, |g| g.swept_at = None);
+        }
+        let open = expire_waiting(&c).is_ok() && fed_open(&c).unwrap_or(false);
+        gate_memo(relay, |g| g.open = open);
+        open
     };
     if !open {
         return crate::api::not_found_page(req.uri().clone()).await;
-    }
-    if !fed_admit(&app.cfg.public_url) {
-        return rate_limited().into_response();
     }
     next.run(req).await
 }
@@ -1228,7 +1340,8 @@ fn partner_statement(
         })
         .unwrap_or_default();
     // Unknown sender, blocked key, unreadable stored card or wrong signature: one and the same answer, so a
-    // stranger cannot learn who our partners are or whom we blocked. Only known partners get a log line.
+    // stranger cannot learn who our partners are or whom we blocked. Only known partners get a log line, and as
+    // nothing is signed yet, at most one a minute (log_unsigned).
     let unknown = || {
         refuse(
             StatusCode::UNAUTHORIZED,
@@ -1240,18 +1353,11 @@ fn partner_statement(
         return Err(unknown());
     };
     if row.card.is_none() {
-        log(
-            c,
-            Some(&row.id),
-            "in",
-            typ,
-            "refused",
-            "their stored card cannot be read",
-        );
+        log_unsigned(c, &row.id, typ, "their stored card cannot be read");
         return Err(unknown());
     }
     if blocked_at(c, &row.sign_key)?.is_some() {
-        log(c, Some(&row.id), "in", typ, "refused", "blocked key");
+        log_unsigned(c, &row.id, typ, "blocked key");
         return Err(unknown());
     }
     let s = match read_statement(&bytes, &sig, &row.sign_key, typ, typ, fields) {
@@ -1262,7 +1368,7 @@ fn partner_statement(
             } else {
                 e.code().to_string()
             };
-            log(c, Some(&row.id), "in", typ, "refused", &why);
+            log_unsigned(c, &row.id, typ, &why);
             return Err(unknown());
         }
     };

@@ -1203,3 +1203,211 @@ async fn a_row_replaced_by_an_invite_their_relay_refuses_comes_back() {
     assert_eq!(after["state"], "waiting");
     assert_eq!(after["end_why"], Value::Null);
 }
+
+#[tokio::test]
+async fn unsigned_or_badly_signed_notes_naming_a_partner_write_at_most_one_log_line_a_minute() {
+    // A relay id is public, so anyone can name a partner; nothing is signed yet, so the log must not grow per call.
+    let (a, b, c) = (relay().await, relay().await, relay().await);
+    connect(&a, &b).await;
+    let conn: String = b
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT conn_id FROM partners", [], |r| r.get(0))
+        .unwrap();
+    let count = |q: &str| -> i64 {
+        b.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row(q, [], |r| r.get(0))
+            .unwrap()
+    };
+    let refused = "SELECT COUNT(*) FROM fed_log WHERE dir='in' AND result='refused'";
+    let before = count(refused);
+    let t = now_ms();
+    for i in 0..100 {
+        let v = json!({"v": 1, "type": "relay-state", "conn_id": conn, "from_relay": a.relay_id(),
+            "to_relay": b.relay_id(), "state": "removed", "created_ms": t + i});
+        let bytes = partners::compact(&partners::STATE_FIELDS, &v);
+        // half with no real signature at all, half signed by a stranger (C) in A's name
+        let sig = if i % 2 == 0 {
+            vec![7u8; 64]
+        } else {
+            c.signer()
+                .sign(&relaycard::signature_input("relay-state", &bytes))
+                .to_bytes()
+                .to_vec()
+        };
+        let (s, r) = b
+            .fed("/fed/v1/state", &json!({"note": URL_SAFE_NO_PAD.encode(&bytes), "sig": URL_SAFE_NO_PAD.encode(&sig)}))
+            .await;
+        assert_eq!((s, r["error"].as_str()), (401, Some("unknown_key")), "{r}");
+    }
+    assert_eq!(count(refused) - before, 1, "100 bad notes, one log line");
+    assert_eq!(b.only().await["state"], "active");
+    // the partner itself still gets through, and its notes are logged as before
+    assert_eq!(note(&a, &b, &conn, "paused", now_ms()).await.0, 200);
+    assert_eq!(b.only().await["paused_them"], true);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM fed_log WHERE dir='in' AND type='paused' AND result='ok'"),
+        1
+    );
+}
+
+#[tokio::test]
+async fn the_partner_log_keeps_at_most_its_row_cap() {
+    let (a, b) = (relay().await, relay().await);
+    connect(&a, &b).await;
+    {
+        let mut db = b.app.db.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        for _ in 0..partners::FED_LOG_MAX_ROWS + 50 {
+            tx.execute(
+                "INSERT INTO fed_log(at, dir, type, result) VALUES(?1, 'in', 'state', 'refused')",
+                [now],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let one = |q: &str| -> i64 {
+        b.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row(q, [], |r| r.get(0))
+            .unwrap()
+    };
+    let admin_before = one("SELECT COUNT(*) FROM fed_log WHERE dir!='in'");
+    assert!(admin_before > 0);
+    let newest = one("SELECT MAX(seq) FROM fed_log");
+    // any partner call runs the sweep first
+    b.list().await;
+    assert_eq!(
+        one("SELECT COUNT(*) FROM fed_log WHERE dir='in'"),
+        partners::FED_LOG_MAX_ROWS
+    );
+    // the newest stayed, and what admins did or we sent is never pushed out
+    assert_eq!(one("SELECT MAX(seq) FROM fed_log"), newest);
+    assert_eq!(
+        one("SELECT COUNT(*) FROM fed_log WHERE dir!='in'"),
+        admin_before
+    );
+}
+
+fn old_log_line(r: &Relay) {
+    r.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO fed_log(at, dir, type, result) VALUES(1, 'in', 'hello', 'refused')",
+            [],
+        )
+        .unwrap();
+}
+
+fn old_log_lines(r: &Relay) -> i64 {
+    r.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM fed_log WHERE at=1", [], |x| x.get(0))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn calls_over_the_cap_are_refused_without_waiting_for_the_database() {
+    // ORCH-3686: a flood must not queue on the one database lock the workspace API, inbox and admin share.
+    let a = relay().await;
+    a.invite("Flood").await;
+    let mut n = 0;
+    while a.fed("/fed/v1/hello", &json!({})).await.0 != 429 {
+        n += 1;
+        assert!(n <= 2 * partners::FED_CALLS_PER_MINUTE, "never capped");
+    }
+    // Hold the database lock in another thread: the next call over the cap must not wait for it.
+    let db = a.app.clone();
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let holder = std::thread::spawn(move || {
+        let _c = db.db.lock().unwrap();
+        held_tx.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    });
+    held_rx.recv().unwrap();
+    let t0 = std::time::Instant::now();
+    let s = a.fed("/fed/v1/hello", &json!({})).await.0;
+    let waited = t0.elapsed();
+    holder.join().unwrap();
+    assert_eq!(s, 429);
+    assert!(
+        waited < std::time::Duration::from_secs(2),
+        "waited {waited:?}"
+    );
+}
+
+#[tokio::test]
+async fn outside_calls_clean_the_partner_log_at_most_once_a_minute() {
+    let a = relay().await;
+    a.invite("Sweep").await;
+    old_log_line(&a);
+    a.fed("/fed/v1/hello", &json!({})).await;
+    assert_eq!(old_log_lines(&a), 0, "the first call cleans");
+    old_log_line(&a);
+    for _ in 0..5 {
+        a.fed("/fed/v1/hello", &json!({})).await;
+    }
+    assert_eq!(old_log_lines(&a), 1, "no second clean within the minute");
+    // the admin page still cleans on every load
+    a.list().await;
+    assert_eq!(old_log_lines(&a), 0);
+}
+
+#[tokio::test]
+async fn the_partner_log_is_cleaned_by_time_through_an_index() {
+    let a = relay().await;
+    let plan: Vec<String> = a
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .prepare("EXPLAIN QUERY PLAN DELETE FROM fed_log WHERE at < ?1")
+        .unwrap()
+        .query_map([0], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(plan.iter().any(|p| p.contains("fed_log_at")), "{plan:?}");
+}
+
+#[tokio::test]
+async fn a_waiting_partner_past_24_hours_closes_the_routes_at_once_between_log_cleans() {
+    // The log is cleaned at most once a minute; expiring a waiting partner must not wait for that.
+    let (c, d) = (relay().await, relay().await);
+    invite_and_accept(&c, &d).await;
+    assert_ne!(
+        d.fed("/fed/v1/hello", &json!({})).await.0,
+        404,
+        "open while waiting"
+    );
+    d.sql("UPDATE partners SET created_at = created_at - 86401");
+    assert_eq!(d.fed("/fed/v1/hello", &json!({})).await.0, 404);
+    let n: i64 = d
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM partners WHERE state='removed' AND end_why='expired'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 1);
+}
