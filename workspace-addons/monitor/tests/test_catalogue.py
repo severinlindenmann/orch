@@ -16,6 +16,8 @@ def tree(tmp_path, monkeypatch):
     tmp.mkdir()
     monkeypatch.setattr(catalogue, "_tmp", lambda: tmp)
     monkeypatch.setattr(catalogue, "_user", lambda: "me")
+    # no running program works in these folders; not the runner's own lsof (missing on slim Linux = unknown = in use)
+    monkeypatch.setattr(catalogue, "process_dirs", list)
     test = home / ".orch-test"
     test.mkdir(exist_ok=True)
     return home, test, tmp
