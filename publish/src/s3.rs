@@ -124,6 +124,9 @@ pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<S3Config>
             "S3_PUBLIC_URL",
             "S3_THRESHOLD",
             "S3_APPS",
+            "S3_REGION",
+            "S3_PREFIX",
+            "S3_CA_FILE",
         ] {
             if get(k).is_some() {
                 return Err(format!(

@@ -112,7 +112,9 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
             key TEXT PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, version TEXT NOT NULL,
             path TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, moved_at TEXT NOT NULL,
             UNIQUE(kind, owner, version, path));
-         CREATE TABLE IF NOT EXISTS s3_deletes(key TEXT PRIMARY KEY, since TEXT NOT NULL);",
+         CREATE TABLE IF NOT EXISTS s3_deletes(
+            key TEXT PRIMARY KEY, since TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS s3_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
     )?;
     // Older databases: add the profile columns (ignore "duplicate column"). Existing rows count as written by the workspace.
     for col in [
@@ -755,6 +757,41 @@ pub fn s3_deletes(c: &Connection, limit: usize) -> rusqlite::Result<Vec<String>>
 pub fn s3_delete_done(c: &Connection, key: &str) -> rusqlite::Result<()> {
     // a key written again meanwhile (a pointer exists) is never deleted: the pointer wins
     c.execute("DELETE FROM s3_deletes WHERE key=?1", [key])?;
+    Ok(())
+}
+
+/// A refused delete goes to the back of the queue; after 10 tries it leaves the queue (the leftover check then
+/// counts the object). True when it left.
+pub fn s3_delete_failed(c: &Connection, key: &str, now: &str) -> rusqlite::Result<bool> {
+    c.execute(
+        "UPDATE s3_deletes SET tries=tries+1, since=?2 WHERE key=?1",
+        params![key, now],
+    )?;
+    let n = c.execute("DELETE FROM s3_deletes WHERE key=?1 AND tries>=10", [key])?;
+    Ok(n > 0)
+}
+
+/// Every pointer as (kind, owner, version, path): the mover reads them once per pass.
+pub fn s3_pointer_set(
+    c: &Connection,
+) -> rusqlite::Result<std::collections::HashSet<(String, String, String, String)>> {
+    let mut st = c.prepare("SELECT kind,owner,version,path FROM s3_objects")?;
+    let v = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(v)
+}
+
+pub fn s3_meta_get(c: &Connection, k: &str) -> rusqlite::Result<Option<String>> {
+    c.query_row("SELECT v FROM s3_meta WHERE k=?1", [k], |r| r.get(0))
+        .optional()
+}
+
+pub fn s3_meta_set(c: &Connection, k: &str, v: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO s3_meta(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+        params![k, v],
+    )?;
     Ok(())
 }
 

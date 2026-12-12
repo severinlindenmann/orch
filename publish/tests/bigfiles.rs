@@ -543,9 +543,35 @@ async fn files_in_s3_need_the_settings_to_start() {
         assert_eq!(r.status, 201);
         assert_eq!(bigfiles::pass(&st).await.moved, 1);
     }
+    // another bucket or prefix would leave the moved file without its object
+    let mut other = cfg.clone();
+    other.s3.as_mut().unwrap().prefix = "elsewhere".into();
+    let e = orch_publish::new_state(other).err().unwrap().to_string();
+    assert!(
+        e.contains("under 'bkt/'") && e.contains("'bkt/elsewhere'"),
+        "{e}"
+    );
+    // the same place starts
+    assert!(orch_publish::new_state(cfg.clone()).is_ok());
     cfg.s3 = None;
     let e = orch_publish::new_state(cfg).err().unwrap().to_string();
     assert!(e.contains("1 files are stored in S3"), "{e}");
+}
+
+#[tokio::test]
+async fn a_refused_delete_goes_to_the_back_and_leaves_after_ten_tries() {
+    use orch_publish::db;
+    let (t, _f) = with_s3().await;
+    let c = t.st.db.lock().unwrap();
+    db::s3_queue_delete(&c, "a", "2026-01-01T00:00:00Z").unwrap();
+    db::s3_queue_delete(&c, "b", "2026-01-02T00:00:00Z").unwrap();
+    assert!(!db::s3_delete_failed(&c, "a", "2026-01-03T00:00:00Z").unwrap());
+    assert_eq!(db::s3_deletes(&c, 1).unwrap(), vec!["b".to_string()]);
+    for _ in 0..8 {
+        assert!(!db::s3_delete_failed(&c, "a", "2026-01-03T00:00:00Z").unwrap());
+    }
+    assert!(db::s3_delete_failed(&c, "a", "2026-01-03T00:00:00Z").unwrap());
+    assert_eq!(db::s3_deletes(&c, 10).unwrap(), vec!["b".to_string()]);
 }
 
 /// Against a real S3-compatible store (Garage, MinIO): run by hand with ORCH_TEST_S3_ENDPOINT, _BUCKET, _KEY_ID

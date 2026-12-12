@@ -2262,15 +2262,6 @@ pub(crate) fn content_type(p: &FsPath) -> &'static str {
         "pdf" => "application/pdf",
         "woff2" => "font/woff2",
         "wasm" => "application/wasm",
-        "mp4" | "m4v" => "video/mp4",
-        "webm" => "video/webm",
-        "mov" => "video/quicktime",
-        "ogv" => "video/ogg",
-        "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
-        "ogg" | "oga" => "audio/ogg",
-        "wav" => "audio/wav",
-        "avif" => "image/avif",
         _ => "application/octet-stream",
     }
 }
@@ -2310,7 +2301,7 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
                 return crate::bigfiles::serve_object(
                     st,
                     &o,
-                    content_type(&p),
+                    crate::bigfiles::media_type(&p),
                     range.as_deref(),
                     open,
                     false,

@@ -61,6 +61,27 @@ fn snap(p: &Path) -> Option<Snap> {
     Some(Snap(m.len(), ino, t))
 }
 
+/// The content type of a file served from S3: the local table, plus audio and video (a file in S3 is often one).
+pub fn media_type(p: &Path) -> &'static str {
+    match p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("ogv") => "video/ogg",
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
+        Some("ogg" | "oga") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("avif") => "image/avif",
+        _ => crate::apps::content_type(p),
+    }
+}
+
 pub fn is_video(p: &Path) -> bool {
     matches!(
         p.extension()
@@ -155,7 +176,10 @@ pub async fn pass(st: &State) -> Pass {
                     return out;
                 }
                 Err(e) => {
-                    tracing::warn!(key = %k, "s3 delete refused: {e}");
+                    // to the back of the queue, so one refused key never blocks the others
+                    let gave_up = db::s3_delete_failed(&st.db.lock().unwrap(), &k, &util::now())
+                        .unwrap_or(false);
+                    tracing::warn!(key = %k, gave_up, "s3 delete refused: {e}");
                     out.failed += 1;
                 }
             }
@@ -164,7 +188,14 @@ pub async fn pass(st: &State) -> Pass {
             break;
         }
     }
-    for c in candidates(st) {
+    // the scan reads the disk and the database: off the async workers
+    let scan = {
+        let st = st.clone();
+        tokio::task::spawn_blocking(move || candidates(&st))
+            .await
+            .unwrap_or_default()
+    };
+    for c in scan {
         match move_one(st, s, &c).await {
             Some(true) => out.moved += 1,
             Some(false) => out.kept += 1,
@@ -195,13 +226,18 @@ fn candidates(st: &State) -> Vec<Candidate> {
     let Some(s) = store(st) else {
         return vec![];
     };
-    let (files, apps) = {
+    let (files, apps, have) = {
         let c = st.db.lock().unwrap();
         (
             db::all_files(&c).unwrap_or_default(),
             db::all_apps(&c).unwrap_or_default(),
+            db::s3_pointer_set(&c).unwrap_or_default(),
         )
     };
+    let has = |kind: &str, owner: &str, version: &str, path: &str| {
+        have.contains(&(kind.into(), owner.into(), version.into(), path.into()))
+    };
+    let mut local = std::collections::HashMap::new();
     let now = util::now();
     let mut out = Vec::new();
     for f in files {
@@ -210,11 +246,7 @@ fn candidates(st: &State) -> Vec<Candidate> {
         }
         let p = st.cfg.blobs_dir().join(&f.id);
         let Some(sn) = snap(&p) else { continue };
-        let has = db::s3_get(&st.db.lock().unwrap(), "file", &f.id, "", "")
-            .ok()
-            .flatten()
-            .is_some();
-        if has {
+        if has("file", &f.id, "", "") {
             drop_local_copy(st, "file", &f.id, "", "", &p);
             continue;
         }
@@ -233,34 +265,29 @@ fn candidates(st: &State) -> Vec<Candidate> {
         });
     }
     for a in apps.iter().filter(|a| a.stack == "static") {
-        let Some(threshold) = s.cfg.app_threshold(&a.name) else {
-            continue;
-        };
-        let root = PathBuf::from(&a.code_dir);
         let version = a.code_dir.clone();
         let vkey = Path::new(&a.code_dir)
             .strip_prefix(st.cfg.app_root(&a.name))
             .ok()
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
-        if vkey.is_empty() {
-            continue;
-        }
-        for (rel, p, size) in walk(&root) {
-            if !movable_app_file(&rel) {
-                continue;
-            }
-            let has = db::s3_get(&st.db.lock().unwrap(), "app", &a.name, &version, &rel)
-                .ok()
-                .flatten()
-                .is_some();
-            if has {
+        let threshold = s.cfg.app_threshold(&a.name);
+        // what stays on the disk after this pass (files in S3 and files about to move are not counted)
+        let (mut n, mut bytes) = (0u64, 0u64);
+        for (rel, p, size) in walk(Path::new(&a.code_dir)) {
+            if movable_app_file(&rel) && has("app", &a.name, &version, &rel) {
                 drop_local_copy(st, "app", &a.name, &version, &rel, &p);
                 continue;
             }
-            let big = size >= threshold || (is_video(&p) && size >= VIDEO_MIN_BYTES);
             let key = format!("{}/{}/{}/{}", a.workspace, a.name, vkey, rel);
-            if !big || key.len() > MAX_KEY {
+            let moves = threshold
+                .is_some_and(|t| size >= t || (is_video(&p) && size >= VIDEO_MIN_BYTES))
+                && movable_app_file(&rel)
+                && !vkey.is_empty()
+                && key.len() <= MAX_KEY;
+            if !moves {
+                n += 1;
+                bytes += size;
                 continue;
             }
             out.push(Candidate {
@@ -268,13 +295,15 @@ fn candidates(st: &State) -> Vec<Candidate> {
                 owner: a.name.clone(),
                 workspace: a.workspace.clone(),
                 version: version.clone(),
-                ctype: crate::apps::content_type(&p),
+                ctype: media_type(&p),
                 rel,
                 path: p,
                 key,
             });
         }
+        local.insert(a.name.clone(), (n, bytes));
     }
+    *st.s3_local.lock().unwrap() = local;
     out
 }
 
@@ -567,13 +596,14 @@ pub fn app_storage(st: &State, a: &AppRow) -> Option<Value> {
     st.s3.as_ref()?;
     let objs = db::s3_of(&st.db.lock().unwrap(), "app", &a.name).unwrap_or_default();
     let live: Vec<&S3Object> = objs.iter().filter(|o| o.version == a.code_dir).collect();
-    let (local_files, local_bytes) = if a.stack == "static" {
-        walk(Path::new(&a.code_dir))
-            .iter()
-            .fold((0u64, 0u64), |(n, b), f| (n + 1, b + f.2))
-    } else {
-        (0, 0)
-    };
+    // counted by the mover's last pass (it runs at start and after every deploy), never per request
+    let (local_files, local_bytes) = st
+        .s3_local
+        .lock()
+        .unwrap()
+        .get(&a.name)
+        .copied()
+        .unwrap_or((0, 0));
     Some(json!({
         "local_files": local_files,
         "local_bytes": local_bytes,

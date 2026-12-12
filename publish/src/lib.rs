@@ -85,6 +85,8 @@ pub struct Inner {
     pub s3_nudge: tokio::sync::Notify,
     /// The last leftover check of the store (objects publish no longer knows), for the admin page.
     pub s3_leftovers: Mutex<Option<serde_json::Value>>,
+    /// Per static app: (files, bytes) in its code folder, counted by the mover's last pass (for `storage`).
+    pub s3_local: Mutex<std::collections::HashMap<String, (u64, u64)>>,
 }
 
 pub type State = Arc<Inner>;
@@ -108,6 +110,20 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
             "{in_s3} files are stored in S3, but the S3 settings (ORCH_PUBLISH_S3_*) are empty. Set them again."
         )));
     }
+    // the pointers name objects below one bucket and prefix: another place would leave every moved file without
+    // its object, so the start stops while files are there (an empty table takes the new place)
+    if let Some(c) = &cfg.s3 {
+        let place = format!("{}/{}", c.bucket, c.prefix);
+        match db::s3_meta_get(&conn, "place").map_err(std::io::Error::other)? {
+            Some(p) if p != place && in_s3 > 0 => {
+                return Err(std::io::Error::other(format!(
+                    "{in_s3} files are stored in S3 under '{p}', but ORCH_PUBLISH_S3_BUCKET and ORCH_PUBLISH_S3_PREFIX now name '{place}'. Set them back, or move the objects first."
+                )));
+            }
+            Some(p) if p == place => {}
+            _ => db::s3_meta_set(&conn, "place", &place).map_err(std::io::Error::other)?,
+        }
+    }
     let s3 = match &cfg.s3 {
         Some(c) => Some(s3::Store::new(c.clone()).map_err(std::io::Error::other)?),
         None => None,
@@ -127,6 +143,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         s3,
         s3_nudge: tokio::sync::Notify::new(),
         s3_leftovers: Mutex::new(None),
+        s3_local: Mutex::new(Default::default()),
     }))
 }
 

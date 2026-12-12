@@ -393,8 +393,12 @@ links stay the same. All settings empty = everything stays on this disk (today's
 | `ORCH_PUBLISH_S3_APPS` | per app: `travel=off, big=50MB` (`off` = no new moves for that app) |
 | `ORCH_PUBLISH_S3_CA_FILE` | optional PEM file of a private CA, for a store whose TLS is not from a public CA |
 
-Half-set or invalid settings stop the start (fail closed). With files in S3, clearing the settings stops the start too
-and says how many files are there (they could not be served).
+Half-set or invalid settings stop the start (fail closed). With files in S3, clearing the settings, or naming another
+bucket or prefix, stops the start too and says how many files are there (they could not be served). The endpoint and
+the key may change (the same bucket on a new address).
+
+The store side: a bucket and a key with read, write, list and delete on it; no CORS needed. Set a lifecycle rule that
+aborts unfinished multipart uploads after a day: publish aborts its own on failure, but not while the store is off.
 
 What moves: shared files (`/f/`, ciphertext only; the key stays in the link) and files of static apps. Never: pages
 (`.html`, `.htm`, `.md`), `app.toml`, files of python, node and docker apps, an app's data folder.
