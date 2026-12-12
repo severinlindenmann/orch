@@ -863,7 +863,7 @@ def run(args) -> int:
     credit_end = cmd == "end" and result["type"] in store.MONEY_TYPES
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
-        nxt = SAVED + " The rule falls back to the one before it when it ends."
+        nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result)}."
     ends = f", ends {_local(result['credit_ends'], root)}" if result.get("credit_ends") else ""
     if credit_end and changed:
         nxt = SAVED + (" From then on it is not used." if ends else "")

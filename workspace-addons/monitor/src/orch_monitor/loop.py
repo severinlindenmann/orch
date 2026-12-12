@@ -118,7 +118,7 @@ def tick(
     for key in [k for k in episodes if k not in seen_keys]:
         ep = episodes.pop(key)
         if ep.get("firing"):
-            st.get("alerts", {}).pop(key, None)
+            act.drop_proposal(st, st.get("alerts", {}).pop(key, None))
             st.get("holds", {}).pop(key, None)
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:

@@ -437,7 +437,7 @@ fn str_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     m.get(k).and_then(|v| v.as_str())
 }
 
-const TOP_FIELDS: [&str; 14] = [
+const TOP_FIELDS: [&str; 15] = [
     "v",
     "id",
     "from",
@@ -452,6 +452,8 @@ const TOP_FIELDS: [&str; 14] = [
     "question_sha256",
     "expires_ms",
     "files",
+    // what a newer orch adds, signed, ignored where unknown (contracts/msgsig.md, ORCH-3713)
+    "ext",
 ];
 
 /// Field rules of a `msg` signed object.
@@ -541,6 +543,9 @@ pub fn check_fields(m: &Map<String, Value>) -> Result<(), SigError> {
     }
     if !m["body"].is_object() {
         return Err(B("body"));
+    }
+    if m.get("ext").is_some_and(|v| !v.is_object()) {
+        return Err(B("ext"));
     }
     if m.contains_key("ticket")
         && !str_of(m, "ticket").is_some_and(|s| re_id(s, "t_", 6, 16, false))

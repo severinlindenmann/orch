@@ -728,34 +728,40 @@ def pull(root: Path, sid: str) -> dict:
             for c in reversed(items)
             if isinstance(c, dict) and isinstance(c.get("rev"), int) and c["rev"] > pulled
         ]
-        for c in fresh:
-            by = c.get("by") if isinstance(c.get("by"), str) else "link:Someone"
-            store.record(
-                root,
+        store.record_many(  # one write for every line (ORCH-3849)
+            root,
+            [
                 {k: c[k] for k in ("at", "tab", "ref", "old", "new", "rev") if k in c}
-                | {"sheet": sid, "by": by[:80], "what": "cell"},
+                | {
+                    "sheet": sid,
+                    "by": (c.get("by") if isinstance(c.get("by"), str) else "link:Someone")[:80],
+                    "what": "cell",
+                }
+                for c in fresh
+            ]
+            + (
+                [
+                    {
+                        "sheet": sid,
+                        "by": "agent:sheets",
+                        "what": "safety",
+                        "text": f"made {len(made_plain)} formula(s) typed on the link plain text, because they reach "
+                        f"outside the sheet (links, web or other programs): {', '.join(made_plain[:20])}",
+                        "rev": rev,
+                    }
+                ]
+                if made_plain
+                else []
             )
-        if made_plain:
-            store.record(
-                root,
+            + [
                 {
                     "sheet": sid,
                     "by": "agent:sheets",
-                    "what": "safety",
-                    "text": f"made {len(made_plain)} formula(s) typed on the link plain text, because they reach "
-                    f"outside the sheet (links, web or other programs): {', '.join(made_plain[:20])}",
+                    "what": "pull",
+                    "text": f"brought the shared copy here (revision {rev})",
                     "rev": rev,
-                },
-            )
-        store.record(
-            root,
-            {
-                "sheet": sid,
-                "by": "agent:sheets",
-                "what": "pull",
-                "text": f"brought the shared copy here (revision {rev})",
-                "rev": rev,
-            },
+                }
+            ],
         )
     out = {"sheet": sid, "revision": rev, "changes": len(fresh), "backup": backup}
     if made_plain:

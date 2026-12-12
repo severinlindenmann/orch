@@ -792,3 +792,16 @@ def test_describe_shows_a_stored_status_for_any_web_reference():
     assert (plain["label"], plain["status"]) == ("Reference", "open")
     assert refs.describe({"kind": "url", "url": ISSUE, "status": "Bad!"}, [])["status"] is None
     assert refs.describe({"kind": "url", "url": ISSUE}, [])["status"] is None
+
+
+@pytest.mark.parametrize("bad", ["{bad", '{"kind": "file"}'], ids=["not-json", "not-a-list"])
+def test_local_reference_never_writes_over_a_broken_private_file(proj, run, tid, bad):  # noqa: F811
+    """ORCH-3978: a private references file that cannot be read as a list is refused, never replaced."""
+    (proj.parent / "private.txt").write_text("x")
+    path = refs.local_path(proj, tid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(bad, encoding="utf-8")
+    code, out, err = run("ref", "add", tid, str(proj.parent / "private.txt"))
+    assert code == 2 and "Traceback" not in out + err, err
+    assert "broken" in err and f"{tid}.json" in err, err
+    assert path.read_text(encoding="utf-8") == bad
