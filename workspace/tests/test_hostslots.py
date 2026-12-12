@@ -315,7 +315,8 @@ def test_hold_gives_up_its_place_when_the_caller_goes(slots):
     p = _holder(slots)
     env = {**os.environ, hostslots.ENV_DIR: str(slots), "PYTHONPATH": SRC}
     cmd = [sys.executable, "-m", "orch.hostslots", "hold", "tests", "ct"]
-    h = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    pipe = subprocess.PIPE
+    h = subprocess.Popen(cmd, stdin=pipe, stdout=pipe, stderr=subprocess.DEVNULL, env=env)
     try:
         for _ in range(100):
             if hostslots.status(slots)["waiting"]["tests"]:
