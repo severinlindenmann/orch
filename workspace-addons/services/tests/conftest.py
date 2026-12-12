@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from datetime import UTC, timedelta
 from pathlib import Path
@@ -50,14 +51,26 @@ def quick_settle(request, monkeypatch):
         monkeypatch.setattr(cli, "SETTLE_HOLD", 0.0)
 
 
-@pytest.fixture(autouse=True)
-def fresh_lock_token(monkeypatch):
-    """A lock names its holder by pid and start time, cached once per process (procs.own_token). test_found puts a
-    fake `ps` on PATH: a token cached under it names a start time the real `ps` denies later, so a live lock of this
-    process would look like a dead one. Each test starts with an empty cache (ORCH-3846)."""
+def _real_lock_token() -> tuple[int, str]:
     from orch import procs
 
-    monkeypatch.setattr(procs, "_tokens", {})
+    return os.getpid(), procs.own_token()
+
+
+# read once here, with the real `ps` and the real clock: no test has put its fakes in place yet
+REAL_LOCK_TOKEN = _real_lock_token()
+
+
+@pytest.fixture(autouse=True)
+def real_lock_token(monkeypatch):
+    """A lock names its holder by pid and start time, cached once per process (procs.own_token). test_found puts a
+    fake `ps` on PATH and the settle tests fake time.sleep: a token made under either names a start time the real
+    `ps` denies later (a live lock of this process looks dead) or spends the fake clock. Each test starts with the
+    real token (ORCH-3846)."""
+    from orch import procs
+
+    pid, token = REAL_LOCK_TOKEN
+    monkeypatch.setattr(procs, "_tokens", {pid: token} if pid == os.getpid() else {})
 
 
 @pytest.fixture(autouse=True)
