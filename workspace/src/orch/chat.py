@@ -1264,7 +1264,9 @@ def _dm_unread(data: dict, taken: frozenset | set = frozenset()) -> int:
     rows = data["messages"]
     at = next((i for i, m in enumerate(rows) if m.get("id") == data["read"]), -1) if data["read"] else -1
     return sum(
-        1 for m in rows[at + 1 :] if m.get("by") == data["ws"] and not m.get("taken") and m.get("id") not in taken
+        1
+        for m in rows[at + 1 :]
+        if m.get("by") == data["ws"] and not m.get("taken") and m.get("id") not in taken
     )
 
 

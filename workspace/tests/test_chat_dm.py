@@ -913,7 +913,9 @@ def _taken(root, mid, run="r_abcdefgh"):
     """The pickup list says a helper run took this passed-on text (relay.pickup_started)."""
     p = relay._pickups_path(root)
     data = net.read_json(p, {}) if p.exists() else {}
-    data[mid] = {"from": WS, "ticket": "t_abcdef", "at": "2026-11-09T10:00:00Z", **({"run": run} if run else {})}
+    data[mid] = {"from": WS, "ticket": "t_abcdef", "at": "2026-11-09T10:00:00Z"}
+    if run:
+        data[mid]["run"] = run
     p.parent.mkdir(parents=True, exist_ok=True)
     net.write_json(p, data, True)
 
