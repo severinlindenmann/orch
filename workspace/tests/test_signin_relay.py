@@ -127,13 +127,14 @@ def tws(tmp_path, monkeypatch):
     relay = FakeRelay()
     monkeypatch.setattr(net, "call_json", relay.call_json)
     signin_relay.turn_on(ws)
+    signin_relay.reset_memory()
     _FAKES[str(ws)] = relay
     yield ws
     _FAKES.pop(str(ws), None)
 
 
 def _begin(ws, origin=ORIGIN, pid="rp_anna1"):
-    url, binding = signin_relay.start(ws, origin)
+    url, binding = signin_relay.start(ws, origin, "")
     code, state = fake(ws).sign_in(url, pid)
     return code, state, binding
 
@@ -145,7 +146,7 @@ def _sign_in(ws, **kw):
 
 def test_happy_path_signs_in_and_pins_the_key(tws):
     assert signin_relay.status(tws)["on"] and not signin_relay.status(tws)["key_pinned"]
-    url, binding = signin_relay.start(tws, ORIGIN)
+    url, binding = signin_relay.start(tws, ORIGIN, "")
     assert url.startswith(RELAY + "/signin/sf_") and len(binding) >= 40
     flow = fake(tws).flows[url.rsplit("/", 1)[1]]
     assert flow["return_to"] == ORIGIN + "/signin/relay/back"
@@ -209,8 +210,8 @@ def test_an_old_flow_has_ended(tws, monkeypatch):
 
 
 def test_pending_flows_are_capped(tws):
-    for _ in range(signin_relay.MAX_FLOWS + 5):
-        signin_relay.start(tws, ORIGIN)
+    for i in range(signin_relay.MAX_FLOWS + 5):
+        signin_relay.start(tws, ORIGIN, f"203.0.113.{i}")  # many browsers (one address has a small budget)
     d = home_mod.key_dir(tws, create=False)
     assert len(json.loads((d / signin_relay.FLOWS).read_text())["flows"]) == signin_relay.MAX_FLOWS
 
@@ -309,7 +310,7 @@ def test_connect_turns_the_door_off_ends_relay_sessions_and_says_the_next_step(t
     assert not signin_relay.door_on(tws) and not signin_relay.status(tws)["key_pinned"]
     assert dashlogin.session(tws, s["cookie"], s["page"]) is None
     with pytest.raises(Refused, match="does not sign in through the relay"):
-        signin_relay.start(tws, ORIGIN)
+        signin_relay.start(tws, ORIGIN, "")
     # connecting again while the door is off says nothing about sign-in
     _, line = relay.connect(tws, RELAY, WS, "orn_x")
     assert "Sign in with the relay" not in line
@@ -428,14 +429,14 @@ def test_door_off_refuses_start_and_ends_relay_sessions(tws):
     signin_relay.turn_off(tws)
     assert not signin_relay.door_on(tws)
     with pytest.raises(Refused, match="does not sign in through the relay"):
-        signin_relay.start(tws, ORIGIN)
+        signin_relay.start(tws, ORIGIN, "")
     assert dashlogin.session(tws, s["cookie"], s["page"]) is None
 
 
 def test_unreachable_relay_at_start_says_so(tws):
     fake(tws).down = True
     with pytest.raises(signin_relay.Unreachable, match="cannot be reached"):
-        signin_relay.start(tws, ORIGIN)
+        signin_relay.start(tws, ORIGIN, "")
 
 
 def test_an_address_the_relay_refuses_points_to_the_workspaces_tab(tws, monkeypatch):
@@ -452,7 +453,7 @@ def test_an_address_the_relay_refuses_points_to_the_workspaces_tab(tws, monkeypa
 
     monkeypatch.setattr(net, "call_json", refuse)
     with pytest.raises(Refused) as got:
-        signin_relay.start(tws, ORIGIN)
+        signin_relay.start(tws, ORIGIN, "")
     msg = str(got.value)
     assert "open Workspaces on the relay admin page" in msg and "Dashboard address to " + ORIGIN in msg
 
@@ -481,7 +482,7 @@ def test_the_door_is_closed_while_the_relay_add_on_is_off(tws, monkeypatch):
     monkeypatch.setattr(addons, "active", lambda root: {})
     assert not signin_relay.door_on(tws)
     with pytest.raises(Refused, match="does not sign in through the relay"):
-        signin_relay.start(tws, ORIGIN)
+        signin_relay.start(tws, ORIGIN, "")
 
 
 def test_the_door_is_off_by_default(tws):
@@ -502,4 +503,70 @@ def test_login_status_names_the_relay_door_only_while_the_relay_is_on(tws, monke
 
 def test_start_refuses_an_address_with_a_path(tws):
     with pytest.raises(Refused, match="cannot be used"):
-        signin_relay.start(tws, ORIGIN + "/x")
+        signin_relay.start(tws, ORIGIN + "/x", "")
+
+
+# ---- a budget of starts per client address (ORCH-3684) ------------------------------------------------
+
+
+def test_one_address_gets_its_budget_and_another_still_starts(tws):
+    most = signin_relay.ADDR_STARTS[0][1]
+    for _ in range(most):
+        signin_relay.start(tws, ORIGIN, "203.0.113.9")
+    with pytest.raises(signin_relay.TooMany) as e:
+        signin_relay.start(tws, ORIGIN, "203.0.113.9")
+    assert 0 < e.value.wait <= signin_relay.ADDR_STARTS[0][0] + 1
+    url, _ = signin_relay.start(tws, ORIGIN, "198.51.100.7")
+    assert url.startswith(RELAY + "/signin/")
+
+
+def test_the_budget_frees_up_after_its_window(tws, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(signin_relay.time, "monotonic", lambda: clock[0])
+    (short, few), (long, most) = signin_relay.ADDR_STARTS
+    for i in range(most):
+        if i and i % few == 0:
+            clock[0] += short  # the short window is over: the next few may start
+        signin_relay.start(tws, ORIGIN, "203.0.113.9")
+    clock[0] += short
+    with pytest.raises(signin_relay.TooMany):  # the hour's budget is used up
+        signin_relay.start(tws, ORIGIN, "203.0.113.9")
+    clock[0] = 1000.0 + long + 1
+    signin_relay.start(tws, ORIGIN, "203.0.113.9")
+
+
+def test_an_ipv6_network_shares_one_budget():
+    k = signin_relay.addr_key
+    assert k("2001:db8:1:2::1") == k("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert k("2001:db8:1:3::1") != k("2001:db8:1:2::1")
+    assert k("::ffff:203.0.113.9") == k("203.0.113.9") == "203.0.113.9"
+    assert k("fe80::1%en0") == "fe80::/64"
+
+
+def test_a_refused_origin_does_not_spend_the_budget(tws):
+    for _ in range(10):
+        with pytest.raises(Refused, match="cannot be used"):
+            signin_relay.start(tws, ORIGIN + "/x", "203.0.113.9")
+    signin_relay.start(tws, ORIGIN, "203.0.113.9")
+
+
+def test_a_start_the_relay_did_not_take_does_not_count(tws):
+    fake(tws).down = True
+    for _ in range(10):
+        with pytest.raises(signin_relay.Unreachable):
+            signin_relay.start(tws, ORIGIN, "203.0.113.9")
+    fake(tws).down = False
+    signin_relay.start(tws, ORIGIN, "203.0.113.9")
+
+
+def test_an_unknown_address_is_not_counted(tws):
+    for _ in range(signin_relay.ADDR_STARTS[1][1] + 2):
+        signin_relay.start(tws, ORIGIN, "")
+
+
+def test_callers_with_no_known_address_share_one_budget(tws):
+    for _ in range(signin_relay.UNKNOWN_STARTS[0][1]):
+        signin_relay.start(tws, ORIGIN, signin_relay.UNKNOWN)
+    with pytest.raises(signin_relay.TooMany):
+        signin_relay.start(tws, ORIGIN, signin_relay.UNKNOWN)
+    signin_relay.start(tws, ORIGIN, "198.51.100.7")

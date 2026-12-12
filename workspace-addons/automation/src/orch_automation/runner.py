@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
 from . import runfiles
 
-GITIGNORE = "state.json\nruns.jsonl\nlisten.json\noutcomes.jsonl\nfindings.jsonl\n"
+GITIGNORE = "state.json\nstate.lock\nruns.jsonl\nlisten.json\noutcomes.jsonl\nfindings.jsonl\n"
 
 
 def sdir(root: Path) -> Path:
@@ -58,18 +60,108 @@ def load_state(root: Path) -> dict:
         return {}
 
 
+def _read_for_update(d: Path) -> dict:
+    """The state for a change: a missing file is empty; a file that cannot be read now is never taken for an empty
+    one (writing then would drop every other ticket's state, ORCH-3789). A file that is no JSON object is kept
+    next to it as state.json.broken (to fix by hand) and the state starts again."""
+    p = d / "state.json"
+    for attempt in range(50):
+        try:
+            text = p.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            return {}
+        except PermissionError:  # Windows: another process is replacing it right now
+            if os.name != "nt" or attempt == 49:
+                raise
+            time.sleep(0.02)
+    try:
+        st = json.loads(text)
+    except ValueError:
+        st = None
+    if isinstance(st, dict):
+        return st
+    _replace(p, d / "state.json.broken")
+    return {}
+
+
+def _replace(src, dst) -> None:
+    """os.replace; on Windows a reader holding the target open makes it fail for a moment: try again briefly."""
+    for attempt in range(50):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 49:
+                raise
+            time.sleep(0.02)
+
+
 def save_state(root: Path, state: dict) -> None:
     d = sdir(root)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".state-")
-    with os.fdopen(fd, "w") as f:
-        json.dump(state, f, indent=2)
-    os.replace(tmp, d / "state.json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+        _replace(tmp, d / "state.json")
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def file_lock(path: Path, wait: float = 10.0):
+    """Core's one file lock (orch.procs.file_lock: Windows, macOS, Linux); the same lock of our own when the add-on
+    runs without the core installed next to it. Yields False when it could not be had within `wait` seconds."""
+    try:
+        from orch.procs import file_lock as core_lock
+    except ImportError:
+        return _own_lock(path, wait)
+    return core_lock(path, wait=wait)
+
+
+@contextlib.contextmanager
+def _own_lock(path: Path, wait: float):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as f:
+        end = time.monotonic() + wait
+        got = False
+        while not got:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                got = True
+            except OSError:
+                if time.monotonic() > end:
+                    break
+                time.sleep(0.01)
+        try:
+            yield got
+        finally:
+            if got and os.name == "nt":
+                import msvcrt
+
+                with contextlib.suppress(OSError):
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def update_state(root: Path, tid: str, **kw) -> None:
-    st = load_state(root)
-    st.setdefault(tid, {}).update(kw)
-    save_state(root, st)
+    """Change one ticket's keys. The loop, `script run` and the dashboard all write state.json: one lock around
+    read, change and replace, so no process drops another one's change (ORCH-3789)."""
+    d = sdir(root)
+    with file_lock(d / "state.lock") as got:
+        if not got:
+            raise RuntimeError("The automation state is busy in another process. Try again in a moment.")
+        st = _read_for_update(d)
+        st.setdefault(tid, {}).update(kw)
+        save_state(root, st)
 
 
 def history(

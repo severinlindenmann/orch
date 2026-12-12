@@ -251,7 +251,7 @@ Must be seen:
 
 Do:
 
-1. Open a ticket that has no session and press Start.
+1. Open a ticket whose helper ran and stopped, and press Fresh start.
 2. Look at the three choices and the earlier sessions list.
 3. Pick tool and model and start fresh.
 

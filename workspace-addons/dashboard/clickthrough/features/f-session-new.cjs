@@ -20,6 +20,8 @@ module.exports = {
       const into = st.delta ? st.set : st;
       if (!st.unchanged && into) {
         if (!st.delta || 'addons' in into) into.addons = [...(into.addons || []).filter(a => a.name !== LIVE.name), LIVE];
+        // the plain terminal is offered only where the owner lets people type into it (ORCH-3738)
+        if (!st.delta || 'settings' in into) into.settings = { ...(into.settings || {}), terminal_typing_on: true };
       }
       route.fulfill({ response: res, json: st });
     });

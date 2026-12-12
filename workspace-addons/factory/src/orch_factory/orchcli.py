@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .store import Refused
+from .store import Refused, factory_ext
 
 
 def _orch_cmd() -> list[str]:
@@ -108,7 +108,7 @@ def own_tickets(root):
 
 
 def set_ext(root, ticket, by=None, **changes):
-    ext = dict(ticket.get("ext", {}).get("factory", {}))
+    ext = dict(factory_ext(ticket))
     ext.update(changes)
     return call(
         root,

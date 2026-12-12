@@ -75,6 +75,42 @@ def test_the_list_says_plain_names_hides_a_broken_switch_and_counts_once():
     assert "Needs a look (1)" in got["filters"]
 
 
+def test_a_row_that_needs_a_look_says_it_plainly_and_has_one_action():
+    """ORCH-3741: the row showed orch's own words ('orch cannot read its header. Line 3: ...', '(pass-cli)') and
+    nothing to click. It shows the plain sentence (and how many more), one 'Show how to fix' button, no raw text."""
+    raw = "Not ready here: a program it needs is not installed (pass-cli)"
+    pass_tool = _skill("pass-tool", "Read a password.", [raw, "Review date passed (2026-01-01)"])
+    pass_tool["looks"] = [
+        {
+            "say": "It needs a program that is not installed on this computer.",
+            "fix": "Install pass-cli.",
+            "detail": raw,
+        },
+        {"say": "Its look-again date has passed.", "fix": "Read it.", "detail": "Review date passed (2026-01-01)"},
+    ]
+    old = _skill("old-server", "An older server.", ["Has no real description"])  # no looks: the raw words stand in
+    js = str(resources.files("orch_skills").joinpath("web", "skills.js"))
+    out = subprocess.run(
+        ["node", "-e", DOM.replace("switch: r.all()", "buttons: r.all().filter(n => n.tag === 'button').map(n => n.textContent), switch: r.all()"),
+         json.dumps({"skills": [pass_tool, old]}), js],
+        check=False, capture_output=True, text=True, timeout=30,
+    )  # fmt: skip
+    assert out.returncode == 0, out.stderr
+    by = {r["name"]: r for r in json.loads(out.stdout)["rows"]}
+    row = by["Pass tool"]
+    assert "It needs a program that is not installed on this computer. (+1 more)" in row["text"]
+    assert "pass-cli" not in row["text"] and "Not ready here" not in row["text"]
+    assert row["buttons"] == ["Show how to fix"] and row["badges"] == ["Needs a look"]
+    assert by["Old server"]["buttons"] == ["Show how to fix"] and "Has no real description" in by["Old server"]["text"]
+
+
+def test_the_preview_tag_looks_like_on_other_pages():
+    """ORCH-3741: Skills had a blue Preview badge (badge info), every other page a grey page tag."""
+    page = resources.files("orch_skills").joinpath("web", "index.html").read_text()
+    assert '<span class="badge page-tag" title="Not finished yet">Preview</span>' in page
+    assert "badge info" not in page
+
+
 def _run(page):
     js = str(resources.files("orch_skills").joinpath("web", "skills.js"))
     out = subprocess.run(
@@ -171,7 +207,7 @@ def test_beside_the_focus_panel_from_sits_under_the_name_and_state_keeps_its_wid
     per_line = (width - (130 if cards else 300)) / 6.5
     assert len(text["text"]) <= 2 * per_line and (len(text["text"]) > per_line or width > 720)  # at most two lines
     assert state["cls"] == "nowrap" and state["lines"] == []
-    assert by["Pass tool"][-1]["lines"][0]["text"] == "Needs a look"
+    assert by["Pass tool"][-1]["lines"][0]["text"] == "Needs a lookShow how to fix"  # the pill and its one action
 
 
 @pytest.mark.parametrize("width", [1208, 1440, 900])

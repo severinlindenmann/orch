@@ -256,6 +256,10 @@ test('waitWords: a date with a reason, another ticket, the outside, nothing', ()
   // ORCH-2523: a passed time reads as due now
   assert.equal(w({kind:'time', until:'2020-01-01T09:00:00Z'}), 'Due now, set for at 2020-01-01T09:00:00Z');
   assert.equal(w({kind:'time', until:'2999-01-01T09:00:00Z'}), 'Waits until at 2999-01-01T09:00:00Z');
+  // ORCH-3774: no helper started because it is signed out: the core's one line, never "could not start"
+  const signin = 'Waits for the sign-in: Codex is not signed in yet';
+  assert.equal(w({kind:'external', ref:signin, signin:true}), signin);
+  assert.equal(helpers.startFailure({status:'waiting', waiting_on:{kind:'external', ref:signin, signin:true}}, null, {}), null);
 });
 test('ORCH-255/475: a start (Continue, or Start helper with no earlier session) is on the ticket page in every state but Review while no helper runs', () => {
   const label = (patch, st) => { const cc = st ? ctx({state:st}) : ctx(); const strip = nodes(cc.detail({...base, ...patch})).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')); return nodes(strip).filter(n => n.tag === 'button').map(text); };
@@ -295,6 +299,14 @@ test('Prepare: Prepared mark, Not prepared yet, In line; none of it once the tic
   assert.equal(text(sentenceOf(c.detail({...base, status:'open', prepare:{state:'waiting', at:'x'}}))), 'In line to be prepared. Start still works.');
   assert.doesNotMatch(text(sentenceOf(c.detail({...base, status:'review', prepare:{state:'prepared', at:'x'}}))), /Prepared/);
   assert.match(text(sentenceOf(c.detail({...base, status:'open', prepare:{state:'odd'}}))), /^Your helper begins when you press Start helper\.$/);  // 'Not started' is the word above the title (ORCH-2149)
+});
+test('Prepare waiting for the helper sign-in (ORCH-3774): one plain line, no Start still works, no spinner', () => {
+  const c = ctx();
+  const why = 'Waits for the sign-in: Codex is not signed in yet';
+  const s = sentenceOf(c.detail({...base, status:'open', prepare:{state:'waiting', at:'x', signin:true, why}}));
+  assert.equal(text(s), why + '.');
+  assert.ok(!nodes(s).some(n => n.attrs.className === 'spinner'));
+  assert.equal(text(sentenceOf(c.detail({...base, status:'open', prepare:{state:'waiting', at:'x', why}}))), 'In line to be prepared. Start still works.', 'only the sign-in flag changes the line');
 });
 test('What I found: folded line with counts, sources with web links only, Could not open in sight with one action', () => {
   const c = ctx();

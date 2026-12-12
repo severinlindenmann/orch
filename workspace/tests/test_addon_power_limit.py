@@ -43,6 +43,10 @@ OWN_RULE = {
         "a person's own script on a ticket: one at a time per ticket and group member (its lock), under "
         "automation's run cap and `orch pause`; held back it would lose a planned run"
     ),
+    ("automation/src/orch_automation/scripts.py", "_run_script"): (
+        "a person's own script, waited for (not detached) by `script run`, with the repeat's time limit that "
+        "stops its whole process group (ORCH-3791)"
+    ),
     ("browse/src/orch_browse/cli.py", "_start_broker"): (
         "one browser broker per ticket (its state file), started by a browse command on that ticket and "
         "waited for until it answers; it ends by itself when idle"

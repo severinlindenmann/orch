@@ -112,9 +112,13 @@ elif a == "show":
         print(json.dumps({"from": i["from"], "to": ["me@example.ch"], "subject": i["subject"], "when": i["when"],
                           "text": "Guten Tag\n\n" + i["preview"]}))
 elif a == "draft":
-    mode = pathlib.Path("draft-mode.txt").read_text().strip() if pathlib.Path("draft-mode.txt").exists() else "ok"
+    # the mode file in the way in's own data folder can change without the way in counting as changed
+    f = next((x for x in (data / "draft-mode.txt", pathlib.Path("draft-mode.txt")) if x.exists()), None)
+    mode = f.read_text().strip() if f else "ok"
     if mode == "unclear":
         print(json.dumps({"saved": "maybe"}))
+    elif mode == "closed":
+        print(json.dumps({"error": "Mail is not open"}))
     else:
         print(json.dumps({"saved": True, "draft": "dr-" + v["ref"]}))
 """
@@ -366,6 +370,25 @@ def test_unclear_draft_answer_is_never_tried_again(cli, ws, monkeypatch):
     d = jrun(cli, "mail", "draft", "outlook~m1", "--text", "Hallo", "--request", "r2")[1]
     assert d["state"] == "unsure" and d["again"] is True
     assert [c["action"] for c in calls(ws, "outlook")].count("draft") == 1
+
+
+def test_draft_the_source_refused_is_failed_and_tried_again(cli, ws):
+    make_source(ws, "outlook", "mail", MAILS, "Outlook")
+    jrun(cli, "add", "mail")
+    jrun(cli, "ways", "on", "outlook")
+    mode = ws / ".orch" / "addons" / "personal" / "ways-data" / "outlook" / "draft-mode.txt"
+    mode.parent.mkdir(parents=True, exist_ok=True)
+    mode.write_text("closed", encoding="utf-8")  # Mail is not open
+    d = jrun(cli, "mail", "draft", "outlook~m1", "--text", "Hallo")[1]
+    assert d["state"] == "failed" and "Mail is not open" in d["words"] and "look in Drafts" not in d["words"]
+    mode.write_text("ok", encoding="utf-8")  # the person opens Mail
+    again = jrun(cli, "mail", "draft", "outlook~m1", "--text", "Hallo")[1]
+    assert again["state"] == "saved" and again["id"] == d["id"] and not again.get("again")
+    assert [c["action"] for c in calls(ws, "outlook")].count("draft") == 2
+    once_more = jrun(cli, "mail", "draft", "outlook~m1", "--text", "Hallo")[1]
+    # saved stays saved: the same request never makes a second draft
+    assert once_more["again"] is True and once_more["state"] == "saved"
+    assert [c["action"] for c in calls(ws, "outlook")].count("draft") == 2
 
 
 def test_helper_cannot_draft_when_the_rule_says_never(cli, outlook, monkeypatch, fake_orch):

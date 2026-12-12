@@ -613,6 +613,23 @@ fn portal_blur_validation_skips_submit_button() {
 }
 
 #[test]
+fn portal_groups_and_who_can_do_what_agree() {
+    // ORCH-3777: a group's switch and its members' own connections add up. Groups names the own connections and
+    // links to Who can do what filtered to the group, which says how the two combine.
+    let page = include_str!("../web/portal.html");
+    assert!(!page.contains("['May message each other']"));
+    assert!(
+        page.contains("['Messages inside the group']")
+            && page.contains("'Only '+plural(n,'connection','connections')")
+    );
+    assert!(
+        page.contains("href:'#rules?group='+enc(g.id)")
+            && page.contains("extras:[{param:'group',node:groupSel}")
+    );
+    assert!(page.contains("' does not let all its members message each other. Only these connections with Messages and files on may.'"));
+}
+
+#[test]
 fn portal_overview_is_counts_and_to_dos() {
     // ORCH-3440 (owner 8 Dec, overview A): four counts, one Needs you list, busiest connections and recent activity.
     // The 100 x 100 table of O-32 is gone; every connection is a line under Who can do what.
@@ -664,6 +681,19 @@ fn portal_workspaces_tab_has_add_workspace_top_button() {
 fn portal_has_no_inline_styles() {
     let page = include_str!("../web/portal.html");
     assert!(!page.to_lowercase().contains("style="));
+}
+
+#[test]
+fn portal_turn_on_card_counts_who_it_cuts_off() {
+    // ORCH-3759: with 0 of N valid, the card says how many would be cut off before Turn on, and Turn on asks
+    // once with that count. The behaviour itself: relay/tests/portal-polish.cjs (0 of N valid).
+    let page = include_str!("../web/portal.html");
+    assert!(page.contains("'data-cut-off':unsigned"));
+    assert!(page.contains("unsigned+' of '+rows.length+' not valid'"));
+    assert!(page.contains("would stop reaching others."));
+    assert!(page.contains("It stops"));
+    assert!(page.contains("if(unsigned&&!await confirmDialog("));
+    assert!(!page.contains("Turn this on once every workspace shows"));
 }
 
 #[test]

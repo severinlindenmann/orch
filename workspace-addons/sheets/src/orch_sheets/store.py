@@ -3,7 +3,9 @@
 - The files: every `.xlsx` in `<workspace>/sheets/` plus any other workspace file a helper registered.
 - `.orch/addons/sheets/sheets.json`: per sheet id its path, title, ticket (id and key), revision and whether it is
   shared by link (written by the share command, ORCH-3173).
-- `.orch/addons/sheets/changes.jsonl`: one line per change {at, sheet, by, ticket, what, ref, old, new, rev}.
+- `.orch/addons/sheets/changes.jsonl`: one line per change {at, sheet, by, ticket, what, ref, old, new, rev}. A write
+  of more than BULK_LOG cells is one line {what: "cells", ref: "<A1:J100>", count, text} (ORCH-3849). The file is read
+  from its end (TAIL_BYTES) and cut back to its newest lines once it passes LOG_BYTES.
 
 The page (ORCH-3172) uses list_sheets, overview, read_sheet, set_cell and changes. The orch sheets commands
 (ORCH-3170) write through the same functions so the page and the helpers see one history."""
@@ -11,11 +13,14 @@ The page (ORCH-3172) uses list_sheets, overview, read_sheet, set_cell and change
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 from . import book, runfiles, safety
@@ -24,13 +29,23 @@ FOLDER = "sheets"
 STATE = Path(".orch") / "addons" / "sheets"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _lock = threading.Lock()  # one writer in this process; the commands take the same lock (ORCH-3170)
+KEEP_CHANGES = 5000  # lines the page and the commands read back
+BULK_LOG = 50  # a write that changes more cells is logged as one line for the range (ORCH-3849)
+LOG_TEXT = 500  # a typed text is kept this short in the log (the sheet holds the whole text)
+TAIL_BYTES = 2 * 1024 * 1024  # a read takes at most this much from the end of the log
+LOG_BYTES = 4 * 1024 * 1024  # past this size the log is cut back to its newest lines
+_held = threading.local()  # this thread is inside writing(): only then is the log cut (no append is lost)
 
 
 @contextlib.contextmanager
 def writing(root: Path):
     """The one way in for every write: this process's lock, then the lock across processes."""
     with _lock, safety.write_lock(_state(Path(root))):
-        yield
+        _held.on = True
+        try:
+            yield
+        finally:
+            _held.on = False
 
 
 class Conflict(Exception):
@@ -58,9 +73,20 @@ def _state(root: Path) -> Path:
     return d
 
 
+def _mark(name: str) -> str:
+    """Six letters that tell two names apart (the same for a name typed here and one a Mac stored decomposed)."""
+    return hashlib.sha256(unicodedata.normalize("NFC", name).encode("utf-8")).hexdigest()[:6]
+
+
 def slug(name: str) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:64]
-    return s or "sheet"
+    """The id of a sheet name: Latin letters without their accents ('Müller' -> 'muller', R1.6). A name with no
+    such letter ('Бюджет', '预算') gets 'sheet-' and a mark of the name, so two of them never share one id."""
+    plain = unicodedata.normalize("NFKD", name.replace("ß", "ss").replace("ẞ", "SS"))
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    s = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:64].strip("-")
+    if s:
+        return s
+    return f"sheet-{_mark(name)}" if name.strip() else "sheet"
 
 
 def _title_from(stem: str) -> str:
@@ -68,14 +94,45 @@ def _title_from(stem: str) -> str:
     return words[:1].upper() + words[1:] if words else stem
 
 
-def _registry(root: Path) -> dict:
+MAX_LIST_BYTES = 4 * 1024 * 1024  # sheets.json and shares.json are read up to this size
+
+
+class Unreadable(ValueError):
+    """A list file of the add-on (sheets.json, shares.json) is there but cannot be read: writing over it would drop
+    every other entry, so writes are refused in plain words (a ValueError: the page answers it as a refusal)."""
+
+
+def read_list(path: Path, strict: bool = False) -> dict:
+    """One of the add-on's JSON list files as a dict; {} when it is not there. A file that is there but broken,
+    not a list of entries or larger than MAX_LIST_BYTES is {} for reading and refused (Unreadable) when
+    `strict`: a writer must not write a new file with only its own entry (ORCH-3854)."""
     try:
-        fd = os.open(root / STATE / "sheets.json", os.O_RDONLY | runfiles.NOFOLLOW)
-        with os.fdopen(fd, "rb") as f:
-            data = json.loads(f.read(4 * 1024 * 1024) or b"null")
-    except (OSError, ValueError):
+        fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW)
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except OSError:
+        data = None
+    else:
+        try:
+            with os.fdopen(fd, "rb") as f:
+                raw = f.read(MAX_LIST_BYTES + 1)
+            data = json.loads(raw or b"{}") if len(raw) <= MAX_LIST_BYTES else None
+        except (OSError, ValueError):
+            data = None
+    if isinstance(data, dict):
+        return data
+    if strict:
+        raise Unreadable(
+            f"orch cannot read {path.name} in {path.parent.as_posix()} (it is broken or too large), so nothing "
+            "was changed: writing now would lose what it lists. Restore it from a backup or remove it, then try "
+            "again."
+        )
+    return {}
+
+
+def _registry(root: Path, strict: bool = False) -> dict:
+    """sheets.json. Every writer passes strict=True (see read_list)."""
+    return read_list(Path(root) / STATE / "sheets.json", strict)
 
 
 def _write_registry(root: Path, data: dict) -> None:
@@ -100,12 +157,22 @@ def list_sheets(root: Path) -> list[dict]:
     reg = _registry(root)
     found: dict[str, dict] = {}
     folder = root / FOLDER
+    known = {
+        sid: meta["path"]
+        for sid, meta in reg.items()
+        if ID_RE.match(sid) and isinstance(meta, dict) and _inside(root, meta.get("path", ""))
+    }
     if folder.is_dir() and not folder.is_symlink():
         for f in sorted(folder.glob("*.xlsx")):
             if f.name.startswith((".", "~$")) or f.is_symlink():
                 continue
+            rel = f"{FOLDER}/{f.name}"
+            if rel in known.values():
+                continue  # it has its id already
             sid = slug(f.stem)
-            found.setdefault(sid, {"path": f"{FOLDER}/{f.name}"})
+            if sid in found or sid in known:  # ORCH-3847: another file has that id: this one gets its own
+                sid = f"{sid[:57].rstrip('-')}-{_mark(f.name)}"
+            found.setdefault(sid, {"path": rel})
     for sid, meta in reg.items():
         if ID_RE.match(sid) and isinstance(meta, dict) and _inside(root, meta.get("path", "")):
             found[sid] = {**found.get(sid, {}), **meta}
@@ -155,13 +222,26 @@ def _changes_file(root: Path) -> Path:
     return root / STATE / "changes.jsonl"
 
 
-def _all_changes(root: Path) -> list[dict]:
+def _tail(path: Path, limit: int) -> list[str]:
+    """The last lines of the log within its last `limit` bytes (a cut first line is dropped); [] when missing."""
     try:
-        lines = _changes_file(root).read_text(encoding="utf-8").splitlines()
+        fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW | getattr(os, "O_BINARY", 0))
     except OSError:
         return []
+    with os.fdopen(fd, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        start = max(0, size - limit - 1)  # one byte more: a cut that falls on a line start keeps that line
+        f.seek(start)
+        data = f.read(size - start)
+    if start:
+        data = data[data.find(b"\n") + 1 :] if b"\n" in data else b""
+    # only \n ends a line: a typed text may hold other line breaks (U+2028) unescaped
+    return [x for x in data.decode("utf-8", "replace").split("\n") if x.strip()]
+
+
+def _all_changes(root: Path) -> list[dict]:
     out = []
-    for line in lines[-5000:]:
+    for line in _tail(_changes_file(root), TAIL_BYTES)[-KEEP_CHANGES:]:
         try:
             d = json.loads(line)
         except ValueError:
@@ -186,9 +266,64 @@ def changes(root: Path, sid: str | None = None, limit: int = 20) -> list[dict]:
 
 
 def record(root: Path, entry: dict) -> None:
-    entry = {"at": int(time.time()), **entry}
-    with runfiles.open_append(_state(root) / "changes.jsonl") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    record_many(root, [entry])
+
+
+def record_many(root: Path, entries: list[dict]) -> None:
+    """Append the entries in one write (a long typed text kept short). Past LOG_BYTES the log is cut back, only by a
+    caller inside writing() (every cell write is), so no append of another writer is lost to the cut."""
+    if not entries:
+        return
+    now = int(time.time())
+    lines = []
+    for e in entries:
+        e = {"at": now, **e}
+        for k in ("old", "new"):
+            if isinstance(e.get(k), str) and len(e[k]) > LOG_TEXT:
+                e[k] = e[k][:LOG_TEXT] + "…"
+        lines.append(json.dumps(e, ensure_ascii=False) + "\n")
+    path = _state(root) / "changes.jsonl"
+    with runfiles.open_append(path) as f:
+        os.write(
+            f.fileno(), "".join(lines).encode("utf-8")
+        )  # one write: a writer without the lock cannot split it
+        size = os.fstat(f.fileno()).st_size
+    if size > LOG_BYTES and getattr(_held, "on", False):
+        _cut(path)
+
+
+def _cut(path: Path) -> None:
+    """Keep only the newest KEEP_CHANGES lines that fit in half of LOG_BYTES, written through a new sibling file."""
+    keep = _tail(path, LOG_BYTES // 2)[-KEEP_CHANGES:]
+    try:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".jsonl")
+    except OSError:
+        return  # the next write tries again
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("".join(line + "\n" for line in keep))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+
+
+def _bulk_entry(changed: list[str]) -> dict:
+    """One log line for many changed cells: the range around them and how many."""
+    cells = [book.parse_ref(r) for r in changed]
+    rows = [r for r, _ in cells]
+    cols = [c for _, c in cells]
+    first = f"{book.col_name(min(cols))}{min(rows)}"
+    last = f"{book.col_name(max(cols))}{max(rows)}"
+    ref = first if first == last else f"{first}:{last}"
+    return {
+        "what": "cells",
+        "ref": ref,
+        "count": len(changed),
+        "text": f"changed {len(changed):,} cells in {ref}",
+    }
 
 
 def overview(root: Path) -> dict:
@@ -256,7 +391,7 @@ def set_cells(
         data = path.read_bytes()
         safety.check_writable(path, data)
         before = safety.fingerprint(data)
-        reg = _registry(root)
+        reg = _registry(root, strict=True)
         cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
         revision = int(cur.get("rev") or 0)
         note, saved = None, None
@@ -314,21 +449,15 @@ def set_cells(
         cur.update(rev=revision, fingerprint=safety.fingerprint(result))
         reg[sid] = cur
         _write_registry(root, reg)
-        for ref in changed:
-            record(
-                root,
-                {
-                    "sheet": sid,
-                    "by": by,
-                    "ticket": meta.get("ticket_key") or meta.get("ticket"),
-                    "what": "cell",
-                    "tab": index,
-                    "ref": ref,
-                    "old": old[ref],
-                    "new": new[ref],
-                    "rev": revision,
-                },
-            )
+        base = {"sheet": sid, "by": by, "ticket": meta.get("ticket_key") or meta.get("ticket"), "tab": index}
+        if len(changed) > BULK_LOG:  # one line for a big write: the log and the lock stay short (ORCH-3849)
+            entries = [{**base, **_bulk_entry(changed), "rev": revision}]
+        else:
+            entries = [
+                {**base, "what": "cell", "ref": ref, "old": old[ref], "new": new[ref], "rev": revision}
+                for ref in changed
+            ]
+        record_many(root, entries)
         out["rev"] = revision
         return out
 
@@ -346,6 +475,7 @@ def new_sheet(
     from the start (an edit in Excel later counts as an outside change)."""
     root = Path(root)
     with writing(root):
+        reg = _registry(root, strict=True)  # before any file is made
         folder = root / FOLDER
         if folder.is_symlink():
             raise RuntimeError("The sheets folder is a link; orch does not write there.")
@@ -364,7 +494,6 @@ def new_sheet(
             model.rename_sheet(0, tab[:31])
         data = bytes(model.to_xlsx())
         book.write_bytes(data, path)
-        reg = _registry(root)
         entry = {"path": f"{FOLDER}/{sid}.xlsx", "rev": 0, "fingerprint": safety.fingerprint(data)}
         if title:
             entry["title"] = title[:120]
@@ -396,6 +525,7 @@ def link_ticket(root: Path, sid: str, ticket: str, call=None) -> dict:
     meta = get(root, sid)
     if meta is None:
         raise FileNotFoundError(sid)
+    _registry(root, strict=True)  # a broken list refuses before the ticket is changed (read again below)
     t = call(root, "ticket", "show", ticket, by=None)
     if not isinstance(t, dict) or not isinstance(t.get("id"), str):
         raise ValueError("That ticket is not here.")  # noqa: TRY004 - the caller shows the words
@@ -403,8 +533,8 @@ def link_ticket(root: Path, sid: str, ticket: str, call=None) -> dict:
     ids = [s for s in ext.get("sheets") or [] if isinstance(s, str) and ID_RE.match(s) and s != sid]
     ext.update(sheet=f"sheet/{sid}", sheets=[*ids, sid][-50:])
     call(root, "ext", "set", t["id"], "sheets", json.dumps(ext))
-    with _lock:
-        reg = _registry(root)
+    with writing(root):  # the lock across processes too: a page save at the same time keeps its revision
+        reg = _registry(root, strict=True)
         cur = reg.get(sid) if isinstance(reg.get(sid), dict) else {"path": meta["path"]}
         cur.update(ticket=t["id"], ticket_key=t.get("key") or t["id"], ticket_title=t.get("title") or "")
         reg[sid] = cur

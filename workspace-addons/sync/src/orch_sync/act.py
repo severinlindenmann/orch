@@ -64,7 +64,7 @@ def _syncing(root):
 
     p = repo.safe(root, "run/sync/step.lock")
     try:
-        return p.is_file() and not procs.owner_dead(p.read_text())
+        return p.is_file() and not procs.owner_dead(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
 
@@ -127,7 +127,9 @@ def status(root, settings):
         else "paused"
         if result["paused"]
         else "offline"
-        if result["last_error"] == "offline"
+        if result["last_error"] in ("offline", "timeout")
+        else "problem"  # ORCH-3834: sign-in, address or a rule on the storage: waiting does not fix it
+        if result["last_error"] in repo.REMOTE_PROBLEMS
         else "synced"
         if result["last_ok"]
         else "never"
@@ -145,6 +147,8 @@ def status(root, settings):
         "last_ok": result["last_ok"],
         "last_try": result["last_try"],
         "last_error": result["last_error"],
+        # only while the status shows it: a pause, a running sync or off keeps its own line
+        "problem": repo.problem(result["last_error"]) if shown in ("offline", "problem") else None,
         "paused_needs": _paused_needs(root) if result["paused"] else 0,
         "not_synced": _not_synced(root, state),
         "public": cli.safe_address(public["remote"]) if public else None,
@@ -340,6 +344,11 @@ def act(root, settings, args):
 
         result = leave_out(root, target, args)
         return {"paused": bool(result.get("paused")), "text": "Left out. It stays on this computer."}
+    if verb == "delete-them":
+        from .pause import delete_them
+
+        result = delete_them(root, target, args)
+        return {"paused": bool(result.get("paused")), "text": "Deleted."}
     if verb in ("allow", "ignore"):
         from .approval import approve
 
