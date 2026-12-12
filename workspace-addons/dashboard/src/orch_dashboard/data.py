@@ -2375,6 +2375,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "update_check": _update_check() if with_settings else None,
         # Where this orch came from ('release' / 'development'): the top bar marks a development build; live page only
         "build": _build() if with_settings else None,
+        # Settings > About & updates: when this run of the dashboard started (Restart dashboard, ORCH-3781)
+        "dashboard_started": int(_STARTED) if with_settings else None,
         # Home and Settings > Helper: what helpers need (tool logins, connections, keys); live page only
         "logins": logins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
@@ -2476,6 +2478,9 @@ def start_line(root: Path) -> dict | None:
         return runs_live.line_status(root)
     except Exception:  # noqa: BLE001 - an older orch or an unreadable line: Home simply shows no line
         return None
+
+
+_STARTED = time.time()  # this process: the live server imports data.py when it starts
 
 
 def _auto_update_note() -> dict | None:

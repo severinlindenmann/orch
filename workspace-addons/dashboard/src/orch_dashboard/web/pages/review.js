@@ -901,7 +901,7 @@ function reviewTabsNav(id, tab) {
 function reviewPanelChat(t) {
   if (typeof tcItems !== 'function') return h('p', {className:'meta'}, 'The chat is not here.');
   const items = tcItems(t), g = typeof tcGroupOf === 'function' ? tcGroupOf(t) : null;
-  const row = (item, prev) => item.kind === 'line' ? tcLine(item, prev, g) : item.kind === 'answer' ? tcAnswer(item, prev, g)
+  const row = (item, prev) => item.kind === 'line' ? tcLine(item, prev, g, t) : item.kind === 'answer' ? tcAnswer(item, prev, g)
     : item.kind === 'event' ? h('div', {className:'chat-system', 'data-key':'review-chat-' + item.key}, item.text)
     : tcLineShell(item, prev, g, h('div', {className:'thread-line-text'}, clean(item.q.text)));
   const closed = ['done', 'dropped'].includes(t.status);

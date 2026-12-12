@@ -192,6 +192,21 @@ def test_a_hold_that_never_started_goes_back(tmp_path):
     assert picker.pick(tmp_path, req(2, "reviews"), SHARE, src, late).source == "a_key001"
 
 
+def test_a_start_whose_helper_crashed_gives_its_hold_back(tmp_path):
+    """ORCH-3852: a started hold that never got finished or failed kept its dollars for days ('only $0 left')."""
+    src = sources(a_key001={"left": 1.5, "day_limit": None})
+    assert picker.pick(tmp_path, req(1, "reviews"), SHARE, src, TUE).source == "a_key001"
+    assert picker.started(tmp_path, "s1", at=TUE)
+    assert picker.pick(tmp_path, req(2, "reviews"), SHARE, src, TUE + timedelta(hours=1)).source != "a_key001"
+    late = TUE + timedelta(hours=picker.STARTED_HOURS, minutes=1)
+    assert picker.pick(tmp_path, req(3, "reviews"), SHARE, src, late).source == "a_key001"
+    e = picker._load(tmp_path)["s1"]
+    assert e["state"] == "failed" and e["note"] == "never finished"
+    assert not picker.finished(
+        tmp_path, "s1", 0.5
+    )  # final: the real spend comes from the credit's own numbers
+
+
 def test_finished_uses_the_real_spend(tmp_path):
     src = sources(a_key001={"day_limit": 2.0, "spent_today": None})
     picker.pick(tmp_path, req(1, "reviews"), SHARE, src, TUE)

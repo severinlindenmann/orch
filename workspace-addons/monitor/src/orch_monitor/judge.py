@@ -6,7 +6,8 @@ clear level (hysteresis: fire at 90, clear at 80), so it never flaps. A missing 
 fires nor clears.
 
 Episode state per rule x target (kept by the loop in state.json):
-    {"since": t | None, "firing": bool, "fired_at": t | None, "vals": [[t, v], ...]}
+    {"since": t | None, "firing": bool, "fired_at": t | None, "vals": [[t, v], ...],
+     "spoke_value": v (set by act.handle when a tell or suggest spoke)}
 """
 
 from __future__ import annotations
@@ -68,6 +69,7 @@ def step(rule: dict, value: float | None, ep: dict | None, now: float) -> tuple[
     if ep["firing"]:
         if cleared(when, value):
             ep.update(firing=False, since=None, cleared_at=now)
+            ep.pop("spoke_value", None)
             return "clear", ep
         return "still", ep
     if met(when, value) and trending(when, ep["vals"], now):
@@ -75,6 +77,7 @@ def step(rule: dict, value: float | None, ep: dict | None, now: float) -> tuple[
             ep["since"] = now
         if now - ep["since"] >= when.get("for", 0):
             ep.update(firing=True, fired_at=now)
+            ep.pop("spoke_value", None)
             return "fire", ep
         return None, ep
     ep["since"] = None
@@ -82,9 +85,13 @@ def step(rule: dict, value: float | None, ep: dict | None, now: float) -> tuple[
 
 
 def worse(rule: dict, ep: dict, value: float) -> bool:
-    """Noticeably worse than when it fired (20% further past the threshold): a tell or suggest may speak again."""
+    """Noticeably worse than when Monitor last spoke (20% further past the threshold): a tell or suggest may speak
+    again. The caller keeps ep["spoke_value"] at each speak; without it (state from before) the value at firing counts.
+    Comparing with the first value only would stay true on every tick once it was passed (ORCH-3809)."""
     op, lim = threshold(rule["when"])
-    first = next((v for t, v in reversed(ep.get("vals", [])) if t <= (ep.get("fired_at") or 0)), None)
+    first = ep.get("spoke_value")
+    if not isinstance(first, (int, float)):
+        first = next((v for t, v in reversed(ep.get("vals", [])) if t <= (ep.get("fired_at") or 0)), None)
     if first is None:
         return False
     gap0 = (first - lim) if op == "over" else (lim - first)

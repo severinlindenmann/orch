@@ -111,8 +111,8 @@ def _a_helper_runs_this() -> bool:
 
 def _history(root: Path) -> list[dict]:
     try:
-        lines = (root / HISTORY).read_text(encoding="utf-8").splitlines()[-200:]
-    except OSError:
+        lines = (root / HISTORY).read_text(encoding="utf-8-sig", errors="replace").splitlines()[-200:]
+    except (OSError, ValueError):  # a damaged line is skipped below, never a crash
         return []
     out = []
     for line in lines:
@@ -128,6 +128,16 @@ def _history(root: Path) -> list[dict]:
 def _emit(args, data, text: str) -> int:
     print(json.dumps(data, ensure_ascii=False) if args.json else text)
     return 0
+
+
+def _file_trouble(e: OSError) -> str:
+    """One plain sentence for a file orch could not read or change."""
+    what = f" {Path(str(e.filename)).name}" if e.filename else ""
+    why = e.strerror or type(e).__name__
+    return (
+        f"orch could not read or change the file{what} ({why}). Close any program that has it open, check that"
+        " you may change it, then try again."
+    )
 
 
 def _fail(args, msg: str) -> int:
@@ -436,3 +446,7 @@ def main(argv=None) -> int:
         return run(args)
     except Refused as e:
         return _fail(args, str(e))
+    except BrokenPipeError:  # the reader went away (orch ... | head): as before
+        raise
+    except OSError as e:  # a file another program holds, or one orch may not change: one sentence, no traceback (R8.4)
+        return _fail(args, _file_trouble(e))

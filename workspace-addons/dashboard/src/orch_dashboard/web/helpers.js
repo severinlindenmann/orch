@@ -56,6 +56,8 @@
     if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     if (w.kind === 'time' && w.until) return 'Waits until ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
     // ORCH-1688: a helper that could not start says so in plain words, never the tool's own text ("Please run /login")
+    // ORCH-3774: no helper started because it is signed out: the core's one plain line, as it is
+    if (w.signin === true && ref) return ref;
     if (w.start === true) return 'Waits: the helper could not start, ' + plainStartReason(ref);
     if (w.kind === 'external' && ref) return 'Waits: ' + ref;
     return '';
