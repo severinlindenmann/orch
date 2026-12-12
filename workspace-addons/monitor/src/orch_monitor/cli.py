@@ -695,7 +695,7 @@ def before_start(root: Path) -> dict:
     from . import config
 
     cfg, _ = config.read(root)
-    checked = st.get("checked_at") or 0
+    checked = max(st.get("checked_at") or 0, store.busy_at(root))  # a long clean keeps the holds on
     if time.time() - checked > cfg["every_s"] * 3 + 30:
         return {"go": True}  # the loop does not run: nothing holds (a missing Monitor never blocks work, R1.1)
     holds = list((st.get("holds") or {}).values())
