@@ -76,7 +76,8 @@ def tick(
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]}
     helper_pids |= owned.ancestors(os.getpid(), smp.procs)  # never Monitor's own parents
-    st["owned"] = owned.update(st["owned"], runs_now, smp.procs, now)
+    if smp.procs_ok:  # an unread program list keeps the launch records: the programs did not end
+        st["owned"] = owned.update(st["owned"], runs_now, smp.procs, now)
 
     folders = measure_folders(root, mem, now)
     services = {s["name"]: targets.service_up(s, smp.procs) for s in cfg["services"]}
@@ -114,8 +115,9 @@ def tick(
             event, ep = judge.step(rule, tg["values"].get(rule["when"]["metric"]), episodes.get(key), now)
             act.handle(root, rule, tg, event, ep, st, ctx, now)
             episodes[key] = ep
-    # targets that went away (a program group whose programs ended): their episode and alert end too
-    for key in [k for k in episodes if k not in seen_keys]:
+    # targets that went away (a program group whose programs ended): their episode and alert end too. Not when
+    # the program list could not be read: its targets are unknown this look, not gone
+    for key in [k for k in episodes if k not in seen_keys and smp.procs_ok]:
         ep = episodes.pop(key)
         if ep.get("firing"):
             act.drop_proposal(st, st.get("alerts", {}).pop(key, None))

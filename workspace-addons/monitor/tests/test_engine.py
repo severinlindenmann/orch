@@ -20,7 +20,7 @@ def P(pid, ppid, name, age=1000.0, rss=1024.0):
     return Proc(pid, ppid, UID, rss, 5.0, age, name, name)
 
 
-def smp(t, mem_avail=8.0, free=100.0, procs=()):
+def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True):
     return Sample(
         t=t,
         cores=4,
@@ -32,6 +32,7 @@ def smp(t, mem_avail=8.0, free=100.0, procs=()):
         swap_used_gb=0.0,
         disks=[Disk("main", "/", "Main disk", False, 400.0, free)],
         procs=list(procs),
+        procs_ok=procs_ok,
     )
 
 
@@ -112,6 +113,24 @@ def _sims(env):
         P(12, 10, "Simulator", age=300),
         P(30, 1, "Simulator", age=5000),
     ]
+
+
+def test_an_unread_program_list_keeps_launch_records_episodes_and_alerts(env):
+    """ps failed or took too long (an empty list): the programs did not end, so nothing about them is dropped."""
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"])
+    tick(env, T0, procs=procs)
+    before = store.state(env["root"])
+    assert before["owned"] and any(k.startswith("r_sim00001|") for k in before["episodes"])
+    env["runs"][:] = []  # the helper finished: its programs keep their ticket only through the launch records
+    tick(env, T0 + 60, procs=(), procs_ok=False)
+    after = store.state(env["root"])
+    assert set(after["owned"]) == set(before["owned"])
+    assert set(after["episodes"]) == set(before["episodes"])
+    assert after.get("alerts", {}) == before.get("alerts", {})
+    tick(env, T0 + 120, procs=())  # a list that WAS read and holds none of them: now they are gone
+    gone = store.state(env["root"])
+    assert gone["owned"] == {} and not any(k.startswith("r_sim00001|") for k in gone["episodes"])
 
 
 def test_try_run_records_and_stops_nothing(env):
