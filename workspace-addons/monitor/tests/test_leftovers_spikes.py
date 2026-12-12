@@ -34,7 +34,10 @@ def test_gone_copy_names_only_a_deleted_folder_under_a_copy_root(tmp_path):
     (base / "here").mkdir(parents=True)
     roots = [base, tmp_path / "no-such-root"]
     assert owned.gone_copy(f"uv run -q --project {base}/gone/workspace python x", roots) == f"{base}/gone"
-    assert owned.gone_copy(f"tool --dir={base}/gone2/x", roots) == f"{base}/gone2"
+    assert owned.gone_copy(f"{base}/gone2/bin/tool --x", roots) == f"{base}/gone2"  # its program file
+    assert owned.gone_copy(f"uv run --project={base}/gone3/workspace x", roots) == f"{base}/gone3"
+    assert owned.gone_copy(f"/Applications/Editor --open {base}/gone4/notes.md", roots) is None  # data, not code
+    assert owned.gone_copy(f"/usr/bin/python3 -u {base}/gone5/s.py", roots) == f"{base}/gone5"  # the script
     assert owned.gone_copy(f"python {base}/here/server.py", roots) is None
     assert owned.gone_copy(f"python {tmp_path}/no-such-root/a/b.py", roots) is None  # the root itself is missing
     assert owned.gone_copy("python /usr/lib/x.py relative/orch-wt/a", roots) is None
@@ -143,3 +146,13 @@ def test_spikes_file_keeps_names_only(env, monkeypatch):
     spikes.maybe_record(root, s, {}, T0, 0.0)
     text = spikes.path(root).read_text()
     assert "secret-value" not in text and json.loads(text.splitlines()[0])["by_name"] == [["python", 1]]
+
+
+def test_a_loop_stopped_on_purpose_is_never_started_by_before_start(env, monkeypatch):
+    from orch_monitor import service
+
+    root = env["root"]
+    started = []
+    monkeypatch.setattr(service, "start", lambda r: started.append(r) or 1)
+    service.mark_stopped(root)
+    assert cli.before_start(root, now=T0 + 9999) == {"go": True} and started == []

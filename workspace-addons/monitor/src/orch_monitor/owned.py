@@ -197,10 +197,32 @@ def copy_roots(root: Path | None = None) -> list[Path]:
     return out
 
 
+INTERPRETER = re.compile(r"^(python[0-9.]*|Python|node|bash|sh|zsh|ruby|perl|deno|bun)$")
+
+
+def _program_paths(args: str) -> list[str]:
+    """The paths a command line runs from: the program file, the script an interpreter runs (its first argument
+    that is not an option) and uv's --project folder. A file named only as data (an editor opening a file) is
+    not one of them."""
+    toks = (args or "").split()
+    if not toks:
+        return []
+    out = [toks[0]]
+    if INTERPRETER.match(os.path.basename(toks[0])):
+        nxt = next((t for t in toks[1:] if not t.startswith("-")), None)
+        if nxt:
+            out.append(nxt)
+    for i, t in enumerate(toks):
+        if t == "--project" and i + 1 < len(toks):
+            out.append(toks[i + 1])
+        elif t.startswith("--project="):
+            out.append(t.split("=", 1)[1])
+    return out
+
+
 def gone_copy(args: str, roots: list[Path], exists=os.path.exists) -> str | None:
-    """The deleted copy folder a program's command line names (root/<name> no longer there), else None."""
-    for tok in (args or "").split():
-        tok = tok.split("=", 1)[1] if tok.startswith("-") and "=" in tok else tok
+    """The deleted copy folder a program runs from (root/<name> no longer there), else None."""
+    for tok in _program_paths(args):
         if not tok.startswith(os.sep):
             continue
         for r in roots:

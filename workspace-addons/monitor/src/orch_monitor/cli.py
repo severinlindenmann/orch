@@ -706,7 +706,9 @@ def before_start(root: Path, now: float | None = None, load_now=None, restart=No
     now = time.time() if now is None else now
     st = store.state(root)
     cfg, _ = config.read(root)
-    stale = cfg["every_s"] * 3 + 30
+    from .loop import HEARTBEAT_S
+
+    stale = max(cfg["every_s"] * 3 + 30, 2 * HEARTBEAT_S + cfg["every_s"])  # state.json is saved every 30 s
     if now - (st.get("checked_at") or 0) > stale:
         (restart or _restart_loop)(root, now)
         return {"go": True}
@@ -739,12 +741,19 @@ def _restart_loop(root: Path, now: float) -> None:
     with contextlib.suppress(Exception):  # the start goes on either way
         from . import runfiles, service
 
-        mark = runfiles.run_dir(root, "monitor") / "restart-tried"
-        with contextlib.suppress(OSError, ValueError):
-            if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:
-                return
-        mark.write_text(str(now), encoding="utf-8")
-        service.start(root)
+        if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
+            return
+        d = runfiles.run_dir(root, "monitor")
+        with open(d / "restart.lock", "a+", encoding="utf-8") as lk:
+            import fcntl
+
+            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # two starts at once: only one tries
+            mark = d / "restart-tried"
+            with contextlib.suppress(OSError, ValueError):
+                if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:
+                    return
+            mark.write_text(str(now), encoding="utf-8")
+            service.start(root)
 
 
 def cmd_act(args, root: Path) -> int:
