@@ -254,8 +254,9 @@ impl Config {
         c.upload_wait_ms = env_or("UPLOAD_WAIT_MS", c.upload_wait_ms);
         c.upload_secs = env_or("UPLOAD_SECS", c.upload_secs).max(1);
         c.upload_idle_secs = env_or("UPLOAD_IDLE_SECS", c.upload_idle_secs).max(1);
-        c.upload_min_kbps = env_or("UPLOAD_MIN_KBPS", c.upload_min_kbps);
-        c.upload_grace_secs = env_or("UPLOAD_GRACE_SECS", c.upload_grace_secs);
+        c.upload_min_kbps = env_or("UPLOAD_MIN_KBPS", c.upload_min_kbps).min(1 << 30);
+        // at least 1 s: with no grace time an upload whose first bytes are not already there would get 408
+        c.upload_grace_secs = env_or("UPLOAD_GRACE_SECS", c.upload_grace_secs).clamp(1, 3600);
         c.uploads_per_workspace = env_or("UPLOADS_PER_WORKSPACE", c.uploads_per_workspace)
             .clamp(1, (c.uploads_at_once / 4).max(1));
         c.workspace_max_files = env_or("WORKSPACE_MAX_FILES", c.workspace_max_files);

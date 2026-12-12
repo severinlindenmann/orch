@@ -705,7 +705,7 @@ async fn post_blob(
     let timeout = || ApiError {
         status: StatusCode::REQUEST_TIMEOUT,
         code: "request_timeout",
-        message: "The upload took too long. Try again.".into(),
+        message: "The upload was too slow or took too long. Try again.".into(),
     };
     // Stream the body; the cap is enforced while streaming. The buffer is sealed in place.
     let mut buf: Vec<u8> = Vec::new();

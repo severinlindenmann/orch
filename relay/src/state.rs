@@ -95,7 +95,8 @@ pub fn upload_limits(get: impl Fn(&str) -> Option<String>) -> UploadLimits {
         per_workspace: (num("ORCH_RELAY_UPLOADS_PER_WORKSPACE", 2) as usize)
             .clamp(1, crate::api::UPLOADS_AT_ONCE / 2),
         min_bps: num("ORCH_RELAY_UPLOAD_MIN_KBPS", 32).min(1 << 30) * 1024,
-        grace_ms: num("ORCH_RELAY_UPLOAD_GRACE_SECS", 30).min(3600) * 1000,
+        // at least 1 s: with no grace time an upload whose first bytes are not already there would get 408
+        grace_ms: num("ORCH_RELAY_UPLOAD_GRACE_SECS", 30).clamp(1, 3600) * 1000,
     }
 }
 

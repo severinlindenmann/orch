@@ -218,9 +218,35 @@ async fn a_slow_sender_under_the_idle_limit_is_dropped_after_the_grace_time() {
 }
 
 #[tokio::test]
+async fn a_fast_sender_with_a_pause_passes_the_speed_floor() {
+    let t = setup_with(|c| {
+        c.upload_grace_secs = 1;
+        c.upload_min_kbps = 32;
+    });
+    let a = t.workspace("A", basic_rights()).await;
+    let (mut w, r) = tokio::io::duplex(64 * 1024);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/files")
+        .header("x-orch-workspace", &a.0)
+        .header("authorization", format!("Bearer {}", a.1))
+        .body(Body::from_stream(tokio_util::io::ReaderStream::new(r)))
+        .unwrap();
+    let h = tokio::spawn(t.public.clone().oneshot(req));
+    // a burst of 256 KB, a pause past the grace time (still above 32 KB/s on average), then the rest
+    let data = blob(320 * 1024);
+    w.write_all(&data[..256 * 1024]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    w.write_all(&data[256 * 1024..]).await.unwrap();
+    drop(w);
+    let r = h.await.unwrap().unwrap();
+    assert_eq!(r.status(), 201);
+}
+
+#[tokio::test]
 async fn the_speed_floor_can_be_turned_off_for_slow_uplinks() {
     let t = setup_with(|c| {
-        c.upload_grace_secs = 0;
+        c.upload_grace_secs = 1;
         c.upload_min_kbps = 0;
         c.upload_idle_secs = 5;
     });

@@ -244,12 +244,12 @@ pub async fn read_body(
     let idle = std::time::Duration::from_secs(st.cfg.upload_idle_secs);
     let grace = std::time::Duration::from_secs(st.cfg.upload_grace_secs);
     // bytes per second; 0 = no floor
-    let min_bps = (st.cfg.upload_min_kbps * 1024) as f64;
+    let min_bps = st.cfg.upload_min_kbps.saturating_mul(1024) as f64;
     let slow = || {
         ApiError::new(
             408,
             "request_timeout",
-            "The upload took too long. Try again.",
+            "The upload was too slow or took too long. Try again.",
         )
     };
     let mut body = body;
