@@ -78,6 +78,22 @@ def _why(stderr: str) -> str:
     return "GitHub could not be read just now; orch tries again in a minute."
 
 
+def _only_linked(errs) -> bool:
+    """True when every GraphQL error says one linked number does not exist (NOT_FOUND on repository > pN itself).
+    An error on the open list, inside a pull request that exists, or of another kind (a time-out, a limit) is not."""
+    if not isinstance(errs, list) or not errs:
+        return False
+    for e in errs:
+        if not isinstance(e, dict) or e.get("type") != "NOT_FOUND":
+            return False
+        path = e.get("path")
+        if not (isinstance(path, list) and len(path) == 2 and path[0] == "repository"):
+            return False
+        if not (isinstance(path[1], str) and re.fullmatch(r"p[0-9]+", path[1])):
+            return False
+    return True
+
+
 def fetch(repo: str, numbers: list[int] | None = None, run=_gh) -> dict:
     """{"open": [row], "linked": {number: row}, "own": bool} for one repository. Raises GhError.
 
@@ -88,16 +104,21 @@ def fetch(repo: str, numbers: list[int] | None = None, run=_gh) -> dict:
     owner, name = repo.split("/", 1)
     # newest first: past LINKED_MAX the oldest links are left out, never the pull requests just opened (#2662)
     nums = sorted({int(n) for n in numbers or [] if isinstance(n, int) and 0 < n < 10**9}, reverse=True)
-    got = run(["api", "graphql", "-f", f"query={query(nums)}", "-F", f"owner={owner}", "-F", f"name={name}"])
-    if got.returncode != 0:
-        raise GhError(_why(got.stderr))
+    # -f, never -F: -F would turn an owner or name such as 1234, true or null into a number or a JSON value
+    got = run(["api", "graphql", "-f", f"query={query(nums)}", "-f", f"owner={owner}", "-f", f"name={name}"])
     try:
         data = json.loads(got.stdout)
     except ValueError:
-        raise GhError("GitHub answered something orch cannot read.") from None
+        data = None
     repo_data = ((data or {}).get("data") or {}).get("repository") if isinstance(data, dict) else None
+    errs = data.get("errors") if isinstance(data, dict) else None
+    if got.returncode != 0 and not (isinstance(repo_data, dict) and _only_linked(errs)):
+        # gh exits 1 on any GraphQL error, even with the rest of the answer printed. Only errors on a linked
+        # number (deleted, a typo, an issue's number) leave the answer whole: that number is just gone (ORCH-3814)
+        raise GhError(_why(got.stderr or (json.dumps(errs) if errs else "")))
+    if data is None:
+        raise GhError("GitHub answered something orch cannot read.")
     if not isinstance(repo_data, dict):
-        errs = data.get("errors") if isinstance(data, dict) else None
         raise GhError(_why(json.dumps(errs) if errs else ""))
     rows = [prstate.row(repo, pr) for pr in ((repo_data.get("open") or {}).get("nodes") or [])]
     linked = {}
