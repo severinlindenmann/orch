@@ -248,3 +248,14 @@ def test_still_same_holds_when_the_clock_is_moved(monkeypatch):
     start = owned.started_at(me, shifted)
     assert owned.still_same(os.getpid(), start)
     assert not owned.still_same(os.getpid(), start - 3600)
+
+
+def test_a_failed_program_list_is_unknown_not_empty(monkeypatch):
+    """ps failing or taking too long gives no output: the sample says the list is unknown."""
+    if sample.WINDOWS:
+        pytest.skip("ps is not used on Windows")
+    monkeypatch.setattr(sample, "_out", lambda argv, timeout=10: "")
+    assert sample.read_processes() is None and sample.processes() == []
+    smp = sample.take()
+    assert smp.procs == [] and smp.procs_ok is False
+    assert sample.take(with_procs=False).procs_ok is True  # not asked for is not a failure
