@@ -933,3 +933,23 @@ def test_a_missing_folder_on_a_tool_that_cannot_say_loaded_is_stopped_and_said_o
         did.append(_check(cli).get("did"))
     assert [c for c in fake.calls if c[0] == "stop"] == [("stop", "budget")]
     assert len([d for d in did if d]) == 1 and not orch.asks()
+
+
+def test_the_page_reuses_the_checks_answer_on_who_owns_the_port(cli, fake, ws, clock, orch, monkeypatch):
+    """ORCH-3853: a page poll does not run lsof and ps per port service while the last check still fits."""
+    from orch_services import watch
+
+    monkeypatch.setattr(watch, "port_answers", lambda port: True)
+    monkeypatch.setattr(watch, "listeners", lambda port: {9999})
+    monkeypatch.setattr(watch, "parents", lambda: {9999: 1, 4242: 1})
+    _add(cli, "--port", "5173")
+    clock["t"] = T0 + 60
+    _check(cli)
+    asked = []
+    monkeypatch.setattr(watch, "listeners", lambda port: asked.append(port) or set())
+    code, out = jrun(cli, "list")
+    assert code == 0 and asked == []  # the checker's answer was used
+    assert out["services"][0]["health"]["text"] == "Alive, but another program answers on its address"
+    clock["t"] = T0 + 60 + watch.STALE + 1  # the check is out of date: look again
+    code, out = jrun(cli, "list")
+    assert asked == [5173]

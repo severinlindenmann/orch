@@ -1377,12 +1377,20 @@ async def _main(b: Broker) -> None:
         b.closed.set()
 
 
+BUSY = 3  # serve's exit code when another broker of the ticket holds the lock (cli waits for that one)
+
+
 def serve(root: Path, tid: str) -> int:
     import faulthandler
 
     faulthandler.enable()
     if hasattr(faulthandler, "register") and hasattr(__import__("signal"), "SIGUSR1"):
         faulthandler.register(__import__("signal").SIGUSR1)  # a stuck broker shows its stack in broker.log
+    held = paths.broker_lock(paths.run_dir(root, tid))  # kept open for the broker's whole life
+    if held is None:
+        # another broker serves this ticket or is starting: going on would delete its profile and take its socket
+        print("A browser already runs for this ticket; this start stops.", file=sys.stderr, flush=True)
+        return BUSY
     asyncio.run(_main(Broker(root, tid)))
     return 0
 

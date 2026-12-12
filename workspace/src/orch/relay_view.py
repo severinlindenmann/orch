@@ -627,7 +627,8 @@ def thread(root: Path, ws: str) -> list[dict]:
     sent log says who wrote it, else "workspace". `text` is all of it, `cut: true` when only
     its start was kept. Local files only, nothing is written."""
     picked = {r["id"]: r for r in relay.pickups(root)}
-    pairs = _peer_items(root, _received(root), _sent(root), picked, relay.seen(root)).get(ws, [])
+    handled = relay.seen(root, strict=False)
+    pairs = _peer_items(root, _received(root), _sent(root), picked, handled).get(ws, [])
     out = []
     for at, it in sorted(pairs, key=lambda x: x[0])[-THREAD_MAX:]:
         row: dict = {
@@ -802,7 +803,7 @@ def view(root: Path) -> dict:
         return at, item, (title, arrow, type_, line, extra)
 
     picked = {r["id"]: r for r in relay.pickups(root)}
-    handled = relay.seen(root)
+    handled = relay.seen(root, strict=False)
     got, gave = _received(root), _sent(root)
     # O-26: the conversations with workspaces are in Chat; this page keeps the connection, who is connected
     # and a short log of what was sent and received

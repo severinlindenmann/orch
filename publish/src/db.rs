@@ -322,12 +322,15 @@ fn file_from(r: &Row) -> rusqlite::Result<FileRow> {
     })
 }
 
-pub fn insert_file(c: &Connection, f: &FileRow) -> rusqlite::Result<()> {
-    c.execute(
-        "INSERT INTO files(id,workspace,size,created_at,expires_at) VALUES(?1,?2,?3,?4,?5)",
+/// Inserts the file only while its workspace exists (a workspace deleted during the upload gets no file):
+/// `false` when the workspace is gone.
+pub fn insert_file(c: &Connection, f: &FileRow) -> rusqlite::Result<bool> {
+    let n = c.execute(
+        "INSERT INTO files(id,workspace,size,created_at,expires_at)
+         SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=?2)",
         params![f.id, f.workspace, f.size, f.created_at, f.expires_at],
     )?;
-    Ok(())
+    Ok(n == 1)
 }
 
 pub fn get_file(c: &Connection, id: &str) -> rusqlite::Result<Option<FileRow>> {

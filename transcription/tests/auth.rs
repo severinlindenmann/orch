@@ -99,3 +99,35 @@ async fn token_file_holds_hashes_only() {
         assert_eq!(m & 0o777, 0o600);
     }
 }
+
+/// ORCH-3829 (7): polling a job does not count against the per-minute limit; only POST calls do.
+#[tokio::test]
+async fn polling_a_job_does_not_use_up_the_per_minute_limit() {
+    let h = harness(Arc::new(FakeEngine::default()));
+    let small = h.app.tokens.add("small", 2).unwrap();
+    for _ in 0..5 {
+        let (s, _) = h
+            .call(
+                "GET",
+                "/v1/jobs/j_aaaaaaaaaaaaaaaa",
+                Some(&small),
+                &[],
+                vec![],
+            )
+            .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+    let ct = [("content-type", "audio/wav")];
+    for _ in 0..2 {
+        let (s, _) = h
+            .call(
+                "POST",
+                "/v1/transcribe",
+                Some(&small),
+                &ct,
+                fixture("jfk.wav"),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+}

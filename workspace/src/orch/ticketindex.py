@@ -301,7 +301,7 @@ def rows(root: Path, include_hidden: bool = False) -> list[dict]:
     left out unless include_hidden. Fresh on every call. The rows are copies the caller may change."""
     found = (f["row"] for f in _fresh(root).values())
     out = [dict(r) for r in found if isinstance(r, dict) and (include_hidden or not r.get("hidden"))]
-    out.sort(key=lambda r: (r.get("created_at") or "", r["id"]))
+    out.sort(key=lambda r: (str(r.get("created_at") or ""), r["id"]))  # a hand-edited number too
     return out
 
 
@@ -309,6 +309,12 @@ def broken(root: Path) -> list[str]:
     """The file names (t_x.json) of the ticket files that hold no valid JSON, sorted: from the same look as
     rows(), so inside reuse() it costs no second pass over the files."""
     return sorted(f"{tid}.json" for tid, f in _fresh(root).items() if f.get("broken"))
+
+
+def without_row(root: Path) -> list[str]:
+    """The file names (t_x.json) of the ticket files that give no row: broken, odd in shape, or not read in
+    this look. From the same look as rows()."""
+    return sorted(f"{tid}.json" for tid, f in _fresh(root).items() if f.get("row") is None)
 
 
 def unread(root: Path) -> list[str]:

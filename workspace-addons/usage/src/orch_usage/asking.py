@@ -38,7 +38,7 @@ def _left(a: dict, at: datetime, root: Path | None = None) -> float | None:
 
     left = None
     for lim in a["rule"]["limits"]:
-        if lim.get("unit") != "$":
+        if lim.get("unit") != "$" or store.limit_over(lim, at):
             continue
         c = credit_use(root, a, _period_start(lim["period"], lim, at))
         if c.spent is None:
@@ -191,7 +191,7 @@ def _go(
         if own is not None:
             left = own if left is None else min(left, own)
         for t in together or []:  # a limit over every account of the provider leaves less
-            if t["provider"] == a.get("provider"):
+            if t["provider"] == a.get("provider") and not store.limit_over(t["limit"], at):
                 spent = routing.together_spent(accounts or [a], t, at, root)
                 if spent is not None:
                     x = round(max(0.0, t["limit"]["value"] - spent), 4)

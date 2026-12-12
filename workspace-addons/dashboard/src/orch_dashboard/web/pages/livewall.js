@@ -322,10 +322,8 @@ function liveWallHead() {
     // no "0 sessions" while the list is still being read
     ready ? h('p', {className:'meta', 'data-key':'wall-total'}, liveWallTotal(liveWallCounts(sessions).total,
       typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line) : null)) : null,
-    // the four start buttons sit right of the counts, as in draft D (ORCH-1568; pages/live.js), with the tool and model
-    // they start on under them (Runs on, ORCH-1617; the same row as the bar's New menu, pages/livebar.js)
-    typeof liveNewButtons === 'function' ? liveNewButtons() : null,
-    typeof liveNewButtons === 'function' ? window.LiveNew?.runsOn?.() || null : null);
+    // ORCH-3738: one Start menu after the counts (pages/live.js); Runs on and the cost are in its menu (pages/livebar.js)
+    typeof liveStartMenu === 'function' ? liveStartMenu() : null);
 }
 // The bands under the filter, or the one state that stands for them (loading, error, empty, no match).
 function liveWallBody() {
@@ -364,6 +362,11 @@ let liveWallMoving = null;
 function liveWallBeforePin() {
   const host = document.querySelector('main [data-key="wall-body"]');
   liveWallMoving = host && window.orch?.flip ? {rects:window.orch.rects(host, '[data-tile]', 'data-tile'), at:Date.now()} : null;
+}
+// Only the summary on top (the Start menu opened, closed or changed: pages/livebar.js); the tiles stay as they are.
+function liveWallRepaintHead() {
+  const head = typeof document === 'object' ? document.querySelector('main [data-key="wall-head"]') : null;
+  if (head && typeof reconcile === 'function') reconcile(head, h('div', {}, liveWallHead()));
 }
 function liveWallRepaint() {
   const host = document.querySelector('main [data-key="wall-body"]');

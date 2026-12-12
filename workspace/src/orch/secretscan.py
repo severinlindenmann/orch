@@ -22,16 +22,30 @@ _RX = [
     re.compile(
         r"\b(?:orn|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"
     ),  # ors_: a signing key (signkey.py); odt_: dashboard login token (ORCH-1035)
-    re.compile(r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}|\bxox[abprs]-[A-Za-z0-9-]{10,}"),
-    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    # Stripe webhook secret, Twilio API key SID (ORCH-3724). A distinctive prefix also counts glued after `_`
+    # (MY_ghp_..., ORCH-3724): `(?<![A-Za-z0-9])` instead of \b, which `_` defeats
+    re.compile(
+        r"\b(?:sk|pk|rk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_-]{16,}"
+        r"|(?<![A-Za-z0-9])whsec_[A-Za-z0-9]{24,}|(?<![A-Za-z0-9])SK[0-9a-f]{32}(?![A-Za-z0-9])"
+    ),
+    re.compile(
+        r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"
+    ),
+    # Slack: bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens
+    re.compile(
+        r"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}"
+        r"|(?<![A-Za-z0-9])(?:xox[abceprs]|xoxe\.xox[bp]|xapp)-[A-Za-z0-9-]{10,}"
+    ),
+    re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     # JWT: one start per run of its characters (`-` is one of them but no word character: a \b start after
     # every `-` made "eyJ-eyJ-..." quadratic), the parts possessive
     re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{10,}+\.[A-Za-z0-9_-]{5,}"),
     re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}"),
     # Google API key, Hugging Face, npm, PyPI, SendGrid, DigitalOcean
-    re.compile(r"\bAIza[0-9A-Za-z_-]{35}|\bhf_[A-Za-z0-9]{30,}|\bnpm_[A-Za-z0-9]{36}"),
+    re.compile(
+        r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}|(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}"
+        r"|(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}"
+    ),
     re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{50,}|\bSG\.[\w-]{22}\.[\w-]{43}|\bdop_v1_[a-f0-9]{64}"),
     re.compile(r"\bdapi[a-f0-9]{32}(?:-\d+)?\b"),  # Databricks personal access token (ORCH-2795)
     # user:password@ in any URL (postgres://u:p@db, https://bob:pw@git...): one start per scheme run, the user
@@ -1328,8 +1342,12 @@ def find(
 
     found: dict[tuple[int, str], None] = {}
 
+    starts = [
+        m.start() for m in re.finditer("\n", text)
+    ]  # once: counting per match was quadratic (ORCH-3724)
+
     def line_of(pos: int) -> int:
-        return text.count("\n", 0, pos) + 1
+        return bisect.bisect_left(starts, pos) + 1
 
     for kind, rx in PATTERNS:
         for m in rx.finditer(text):

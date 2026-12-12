@@ -45,7 +45,9 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   shared carries its key and every link to an app it published (`/a/<name>/…`, same publish server) carries the
   app's view token (`?token=apv_…`, kept since the deploy in `.orch/secrets/apps/view-tokens.json`; nothing is
   minted), in a link's `url` AND inside text (summary, history, question, chat text), with the word-start guard
-  of ORCH-3346 (never inside another address). A chat text to the own phones may carry such an app link with
+  of ORCH-3346 (never inside another address; ORCH-3770: also not inside a markdown or angle-bracket address
+  that holds a space, and the phone opens a link with a token or key only in its own shape, `/a/<app>/…?token=`
+  or `/f/<id>#k=`, with no other address inside it). A chat text to the own phones may carry such an app link with
   its token: the outgoing scan lets exactly that token through, only in a link to that app on this
   workspace's publish server; any other secret in the same message is still refused. Other workspaces,
   groups, subscribers (`phones` without fan-out), the ticket file, the sent log and the Chat history never

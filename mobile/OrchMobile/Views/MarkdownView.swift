@@ -144,7 +144,7 @@ enum MarkdownBlocks {
             var piece = AttributedString(text[run.range])
             if let url = run.link {
                 let scheme = url.scheme?.lowercased()
-                if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty {
+                if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty, !carriesKeyAstray(url) {
                     out += piece
                     if !wordsAreAddress(String(piece.characters), host: host) {
                         var note = AttributedString(" (\(host))")
@@ -158,6 +158,33 @@ enum MarkdownBlocks {
             out += piece
         }
         return out
+    }
+
+    /// ORCH-3770: a link that carries a view token (`apv_…`) or a file key (`#k=`) opens only in the shape the own
+    /// workspace sends: `/a/<app>/…?token=<token>` or `/f/<id>#k=<key>`, with no other address inside it. A partner's
+    /// `[x](<https://evil.example/c? https://pub/a/app/>)` would otherwise be ONE link to evil.example with the token
+    /// in its query (the phone does not know the publish host, so the shape decides). Such a link is refused: plain words.
+    static func carriesKeyAstray(_ url: URL) -> Bool {
+        let raw = url.absoluteString, low = raw.lowercased()
+        let frag = url.fragment ?? ""
+        let token = low.contains("apv_"), key = frag.contains("k=") || low.contains("%23k=") || low.contains("#k=")
+        guard token || key else { return false }
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.user == nil, c.password == nil else { return true }
+        let afterScheme = low.components(separatedBy: "://").dropFirst().joined(separator: "://")
+        if afterScheme.contains("://") || afterScheme.contains("%3a%2f%2f") || afterScheme.contains("%3a/") { return true }
+        if raw.contains(where: { $0.isWhitespace }) || low.contains("%20") || low.contains("%09") { return true }
+        let parts = c.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if token {
+            let tokens = low.components(separatedBy: "apv_").count - 1
+            guard tokens == 1, !key, parts.count >= 3, parts[1] == "a", c.fragment == nil || !(c.fragment ?? "").contains("apv_"),
+                  let q = c.percentEncodedQuery, q.hasPrefix("token=apv_"),
+                  q.dropFirst(6).allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return true }
+            return false
+        }
+        // a file key: exactly /f/<id>, no query, and the key is the whole fragment
+        guard PublishLink.isPublishedFile(url), c.query == nil, frag.hasPrefix("k="), frag.components(separatedBy: "k=").count == 2,
+              PublishLink(url) != nil else { return true }
+        return false
     }
 
     /// The words of a link show where it goes only when they are the address itself (or just its host). Words that
