@@ -261,6 +261,13 @@ restart of the server.
 Built by the `relay` CI job (artifact `orch-relay-linux-x86_64`), copied to the server and `systemctl restart orch-relay`, check `/health`.
 First install: `deploy/install.sh` (user, folders, master key, admin token, service; Caddy site in `deploy/relay.caddy`). Same server as publish.
 
+Workspace upload limits (ORCH-4009): 4 uploads are held at a time over all workspaces. One workspace has at most
+`ORCH_RELAY_UPLOADS_PER_WORKSPACE` (2, at most 2) in flight; a further one gets 429. Past
+`ORCH_RELAY_UPLOAD_GRACE_SECS` (30) an upload must average `ORCH_RELAY_UPLOAD_MIN_KBPS` (32) KB/s, else 408, so a
+trickle of bytes cannot hold a slot. 32 KB/s is about 0.26 Mbit/s: when honest workspaces sit on a weak uplink, lower
+it (0 turns the floor off) or raise the grace time (1 to 3600 s). Two workspaces sending just above the floor can
+still hold all 4 slots for up to 900 s; set the share to 1 when that matters more than parallel uploads.
+
 Public Linux binaries, SHA-256 checksums and the deploy folder are published in
 [relay releases](https://github.com/severinlindenmann/orch/releases) under `relay-v*` tags.
 Follow [Install on a fresh server](../relay/deploy/INSTALL.md) to download without a GitHub
