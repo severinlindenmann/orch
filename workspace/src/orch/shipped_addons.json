@@ -1362,7 +1362,7 @@
    ]
   },
   "name": "pull-requests",
-  "needs": false,
+  "needs": true,
   "orch_api": 1,
   "recommended": false,
   "requires": [],

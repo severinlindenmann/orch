@@ -364,3 +364,39 @@ def change_group(root: Path, repo: str, branch: str, **fields) -> None:
         from orch import procs
 
         procs.replace(tmp, _groups_file(root))
+
+
+# -- a check that blocks the queue (ORCH-3947) ---------------------------------------------------------------
+def _blocks_file(root: Path) -> Path:
+    return folder(root) / "blocked.json"
+
+
+def blocks(root: Path) -> list[dict]:
+    """[{repo, base, checks, groups, since, retry_at}]: one per repository and base branch whose groups stopped
+    after two groups in a row failed on the same check. A damaged file blocks nothing (it only pauses groups)."""
+    try:
+        data = json.loads(_blocks_file(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = data.get("blocks") if isinstance(data, dict) else None
+    return [
+        b for b in rows or [] if isinstance(b, dict) and b.get("repo") and b.get("base") and b.get("checks")
+    ]
+
+
+def set_block(root: Path, repo: str, base: str, block: dict | None) -> None:
+    """Write (block) or clear (None) the block of one repository and base branch."""
+    with locked(root):
+        rows = [b for b in blocks(root) if (b["repo"], b["base"]) != (repo, base)]
+        if block is not None:
+            rows.append({**block, "repo": repo, "base": base})
+        elif not _blocks_file(root).exists():
+            return
+        d = folder(root)
+        d.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".blocked-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"blocks": rows}, f, indent=1)
+        from orch import procs
+
+        procs.replace(tmp, _blocks_file(root))

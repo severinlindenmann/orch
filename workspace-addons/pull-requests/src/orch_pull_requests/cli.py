@@ -1,4 +1,4 @@
-"""orch pull-requests queue add|list|remove|run, tend, failed-checks, helper-stopped, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
+"""orch pull-requests queue add|list|remove|run, needs, tend, failed-checks, helper-stopped, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
 
 from __future__ import annotations
 
@@ -156,6 +156,40 @@ def _run(root: Path) -> int:
     if not ran:
         print("The merge queue runs already.")
     return 0
+
+
+# -- a check that blocks the queue (ORCH-3947) ---------------------------------------------------------------
+def blocking(root: Path, rows: list[dict] | None = None) -> list[dict]:
+    """The blocks that hold groups back now, of repositories and base branches with entries in line."""
+    rows = store.read(root) if rows is None else rows
+    open_at = {(r.get("repo"), r.get("base") or None) for r in rows if r.get("state") not in FINISHED}
+    now = time.time()
+    return [
+        b for b in store.blocks(root)
+        if open_at & {(b["repo"], b["base"]), (b["repo"], None)} and float(b.get("retry_at") or 0) > now
+    ]  # fmt: skip
+
+
+def needs_rows(root: Path) -> list[dict]:
+    """`orch pull-requests needs --json`: one row per check that blocks the queue (contracts/needs.schema.json)."""
+    from .runner import block_text
+
+    out = []
+    for b in blocking(root):
+        key = re.sub(r"[^A-Za-z0-9_.:-]", ".", f"{b['repo']}:{b['base']}")[:180]
+        since = str(b.get("since") or store.now())
+        out.append({
+            "id": f"pull-requests:blocked:{key}",
+            "source": "pull-requests",
+            "kind": "pull-requests:blocked",
+            "ticket": None,
+            "title": f"The merge queue of {b['repo']} is stopped"[:200],
+            "text": (block_text(b)[0].upper() + block_text(b)[1:] + ".")[:500],
+            "tone": "bad",
+            "since": since if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else store.now(),
+            "cli": "orch pull-requests queue add <url of the fix> --first",
+        })  # fmt: skip
+    return out
 
 
 # -- commands ----------------------------------------------------------------------------------------------
@@ -388,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--json", action="store_true")
     ls = q.add_parser("list", help="what waits and what happened lately")
     ls.add_argument("--json", action="store_true")
+    ne = sub.add_parser("needs", help="what needs a person: a check that blocks the merge queue")
+    ne.add_argument("--json", action="store_true")
     q.add_parser("snapshot", help="read the queue and its base branches without contacting GitHub")
     au = q.add_parser(
         "audit",
@@ -445,6 +481,11 @@ def main(argv: list[str] | None = None) -> int:
             return _checks_cmd(args, root)
         if args.cmd == "helper-stopped":
             return _stopped_cmd(args, root)
+        if args.cmd == "needs":
+            got = needs_rows(root)
+            print(json.dumps(got) if args.json else "\n".join(f"{r['title']}: {r['text']}" for r in got)
+                  or "Nothing in the merge queue needs you.")  # fmt: skip
+            return 0
         if args.cmd != "queue":
             return _switch_cmd(args, root)
         if args.sub == "run":
@@ -470,14 +511,21 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.sub == "list":
             rows = store.read(root)
+            stopped = blocking(root, rows)
             if args.json:
-                print(json.dumps({"entries": rows, "running": runner_alive(root)}, indent=1))
+                print(
+                    json.dumps({"entries": rows, "running": runner_alive(root), "blocked": stopped}, indent=1)
+                )
             elif not rows:
                 print("The merge queue is empty.")
             else:  # what waits, and the last 50 that ended (the file keeps more for the audit)
+                from .runner import block_text
+
                 done = [x for x in rows if x.get("state") in FINISHED]
                 shown = done[-50:] + [x for x in rows if x.get("state") not in FINISHED]
                 print("\n".join(_show(x, root) for x in rows if x in shown))
+                for b in stopped:  # last, where it is seen first in a terminal (ORCH-3947)
+                    print(f"{b['repo']}: {block_text(b)[0].upper()}{block_text(b)[1:]}.")
             return 0
         if args.sub == "audit":
             from . import audit
