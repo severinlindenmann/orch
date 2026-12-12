@@ -17,6 +17,14 @@ pub struct Config {
     pub upload_secs: u64,
     /// Seconds an upload may send nothing before it is ended (408).
     pub upload_idle_secs: u64,
+    /// Slowest average upload speed in KB/s once past `upload_grace_secs` (else 408, checked on the clock), so a
+    /// trickle of bytes cannot hold a turn for the whole `upload_secs`; 0 = no floor. Lower it for honest slow
+    /// uplinks (32 KB/s is about 0.26 Mbit/s).
+    pub upload_min_kbps: u64,
+    pub upload_grace_secs: u64,
+    /// Uploads one workspace may read at the same time (a further one gets 429 before its body is read). Kept
+    /// well below `uploads_at_once` so a few workspaces cannot hold every turn: `from_env` caps it at a quarter.
+    pub uploads_per_workspace: usize,
     /// Per workspace: most files, most stored file bytes and most apps (ORCH-4008; 0 = no limit).
     pub workspace_max_files: i64,
     pub workspace_max_mb: u64,
@@ -188,6 +196,9 @@ impl Config {
             upload_wait_ms: 5_000,
             upload_secs: 900,
             upload_idle_secs: 30,
+            upload_min_kbps: 32,
+            upload_grace_secs: 30,
+            uploads_per_workspace: 1,
             workspace_max_files: 2_000,
             workspace_max_mb: 5_120,
             workspace_max_apps: 20,
@@ -243,6 +254,10 @@ impl Config {
         c.upload_wait_ms = env_or("UPLOAD_WAIT_MS", c.upload_wait_ms);
         c.upload_secs = env_or("UPLOAD_SECS", c.upload_secs).max(1);
         c.upload_idle_secs = env_or("UPLOAD_IDLE_SECS", c.upload_idle_secs).max(1);
+        c.upload_min_kbps = env_or("UPLOAD_MIN_KBPS", c.upload_min_kbps);
+        c.upload_grace_secs = env_or("UPLOAD_GRACE_SECS", c.upload_grace_secs);
+        c.uploads_per_workspace = env_or("UPLOADS_PER_WORKSPACE", c.uploads_per_workspace)
+            .clamp(1, (c.uploads_at_once / 4).max(1));
         c.workspace_max_files = env_or("WORKSPACE_MAX_FILES", c.workspace_max_files);
         c.workspace_max_mb = env_or("WORKSPACE_MAX_MB", c.workspace_max_mb).min(1 << 40);
         c.workspace_max_apps = env_or("WORKSPACE_MAX_APPS", c.workspace_max_apps);

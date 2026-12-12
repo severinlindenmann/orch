@@ -70,7 +70,7 @@ pub struct Inner {
     pub deploys: Mutex<std::collections::HashSet<String>>,
     /// upload bodies held in memory now, over all workspaces (`cfg.uploads_at_once` turns; ORCH-4008)
     pub uploads: Arc<tokio::sync::Semaphore>,
-    /// per workspace: uploads being read now (at most `api::UPLOADS_PER_WORKSPACE`)
+    /// per workspace: uploads being read now (at most `cfg.uploads_per_workspace`)
     pub uploading: Mutex<std::collections::HashMap<String, usize>>,
     /// per workspace: when it stored its last new own-domain names (`domains::set`, at most a few an hour)
     pub domain_names: Mutex<std::collections::HashMap<String, Vec<i64>>>,

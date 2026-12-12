@@ -625,10 +625,8 @@ pub const UPLOADS_AT_ONCE: usize = 4;
 /// A whole workspace upload at most this long (100 MB at about 110 KB/s).
 const UPLOAD_TOTAL: std::time::Duration = std::time::Duration::from_secs(900);
 static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
-/// ORCH-4009: uploads one workspace may have in flight; more are refused (429) before the body is read.
-pub const UPLOADS_PER_WORKSPACE: usize = 2;
-/// ORCH-4009: slowest average upload speed (bytes per second) allowed once past the grace time (else 408).
-pub const MIN_UPLOAD_BPS: f64 = 32.0 * 1024.0;
+// ORCH-4009: uploads one workspace may have in flight (more are refused with 429 before the body is read) and
+// the slowest average upload speed once past the grace time (else 408) are settings: `state::upload_limits_from_env`.
 
 /// One of a workspace's uploads in flight; given back when the request ends, however it ends.
 struct WsUpload {
@@ -675,7 +673,12 @@ async fn post_blob(
     let _share = {
         let mut live = app.ws_uploads.lock().unwrap_or_else(|e| e.into_inner());
         let n = live.entry(me.clone()).or_insert(0);
-        if *n >= UPLOADS_PER_WORKSPACE {
+        if *n
+            >= app
+                .ws_uploads_per_workspace
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .max(1)
+        {
             return Err(ApiError {
                 status: StatusCode::TOO_MANY_REQUESTS,
                 code: "rate_limited",
@@ -708,17 +711,25 @@ async fn post_blob(
     let mut buf: Vec<u8> = Vec::new();
     let mut hasher = Sha256::new();
     let mut stream = body.into_data_stream();
+    // bytes per second; 0 = no floor
+    let min_bps = app
+        .ws_upload_min_bps
+        .load(std::sync::atomic::Ordering::Relaxed) as f64;
     loop {
         let left = UPLOAD_TOTAL.saturating_sub(started.elapsed());
-        // ORCH-4009: the next bytes must come before the average falls below the minimum speed (checked on
-        // the clock, not only when a chunk arrives, so a stalled upload cannot keep its slot until the idle limit)
-        let behind = app
-            .upload_grace()
-            .max(std::time::Duration::from_secs_f64(
-                buf.len() as f64 / MIN_UPLOAD_BPS,
-            ))
-            .saturating_sub(started.elapsed());
-        let wait = left.min(app.upload_idle()).min(behind);
+        let mut wait = left.min(app.upload_idle());
+        if min_bps > 0.0 {
+            // ORCH-4009: the next bytes must come before the average falls below the minimum speed (checked on
+            // the clock, not only when a chunk arrives, so a stalled upload cannot keep its slot until the idle
+            // limit)
+            let behind = app
+                .upload_grace()
+                .max(std::time::Duration::from_secs_f64(
+                    buf.len() as f64 / min_bps,
+                ))
+                .saturating_sub(started.elapsed());
+            wait = wait.min(behind);
+        }
         let next = tokio::time::timeout(wait, stream.next())
             .await
             .map_err(|_| timeout())?;
@@ -726,8 +737,9 @@ async fn post_blob(
         let chunk = chunk.map_err(|_| invalid("Upload was interrupted."))?;
         // ORCH-4009: too slow on average once past the grace time (a byte now and then): free the slot
         let age = started.elapsed();
-        if age >= app.upload_grace()
-            && ((buf.len() + chunk.len()) as f64) < MIN_UPLOAD_BPS * age.as_secs_f64()
+        if min_bps > 0.0
+            && age >= app.upload_grace()
+            && ((buf.len() + chunk.len()) as f64) < min_bps * age.as_secs_f64()
         {
             return Err(timeout());
         }

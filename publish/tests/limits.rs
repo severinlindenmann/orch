@@ -143,29 +143,30 @@ async fn upload_turns_are_capped_per_server_and_per_workspace() {
         c.uploads_at_once = 2;
         c.upload_wait_ms = 200;
     });
+    // the default share: one upload per workspace, so one workspace never holds every turn
+    assert_eq!(t.st.cfg.uploads_per_workspace, 1);
     let a = t.workspace("A", basic_rights()).await;
     let b = t.workspace("B", basic_rights()).await;
     let c = t.workspace("C", basic_rights()).await;
-    // A holds one turn, B holds the other
+    // A holds one turn; its second upload is refused at once, before its body is read
     let (ra, wa) = stalled(&a, "POST", "/v1/files").await;
     let ha = tokio::spawn(t.public.clone().oneshot(ra));
+    until(|| reading(&t, &a.0) == 1).await;
+    let r = t.api(&a, "POST", "/v1/files", vector_blob()).await;
+    assert_eq!(r.status, 429, "{}", r.text());
+    assert_eq!(t.st.uploads.available_permits(), 1);
+    // B takes the other turn
     let (rb, wb) = stalled(&b, "POST", "/v1/files").await;
     let hb = tokio::spawn(t.public.clone().oneshot(rb));
-    until(|| reading(&t, &a.0) == 1 && reading(&t, &b.0) == 1).await;
+    until(|| reading(&t, &b.0) == 1).await;
     assert_eq!(t.st.uploads.available_permits(), 0);
     // C waits for a turn, then hears "busy" (nothing of its body held)
     let r = t.api(&c, "POST", "/v1/files", vector_blob()).await;
     assert_eq!(r.status, 503, "{}", r.text());
     assert_eq!(reading(&t, &c.0), 0);
-    // A's second upload waits too; a third is refused at once
-    let (ra2, wa2) = stalled(&a, "POST", "/v1/files").await;
-    let ha2 = tokio::spawn(t.public.clone().oneshot(ra2));
-    until(|| reading(&t, &a.0) == 2).await;
-    let r = t.api(&a, "POST", "/v1/files", vector_blob()).await;
-    assert_eq!(r.status, 429, "{}", r.text());
     // ended uploads give every turn back
-    drop((wa, wb, wa2));
-    for h in [ha, hb, ha2] {
+    drop((wa, wb));
+    for h in [ha, hb] {
         let _ = h.await;
     }
     until(|| t.st.uploading.lock().unwrap().is_empty()).await;
@@ -174,6 +175,66 @@ async fn upload_turns_are_capped_per_server_and_per_workspace() {
         t.api(&c, "POST", "/v1/files", vector_blob()).await.status,
         201
     );
+}
+
+#[tokio::test]
+async fn a_slow_sender_under_the_idle_limit_is_dropped_after_the_grace_time() {
+    // the attack: a byte now and then, always inside the idle limit, to hold a turn for the whole total limit
+    let t = setup_with(|c| {
+        c.uploads_at_once = 1;
+        c.upload_idle_secs = 5;
+        c.upload_grace_secs = 1;
+        c.upload_min_kbps = 32;
+    });
+    let a = t.workspace("A", basic_rights()).await;
+    let b = t.workspace("B", basic_rights()).await;
+    let (req, mut w) = stalled(&a, "POST", "/v1/files").await;
+    let h = tokio::spawn(t.public.clone().oneshot(req));
+    let feeder = tokio::spawn(async move {
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if w.write_all(b"x").await.is_err() {
+                break;
+            }
+        }
+    });
+    let started = std::time::Instant::now();
+    let r = tokio::time::timeout(Duration::from_secs(4), h)
+        .await
+        .expect("a trickling upload kept its turn")
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.status(), 408);
+    // past the 1 s grace time, long before the 5 s idle limit or the total limit
+    assert!(started.elapsed() < Duration::from_secs(4));
+    feeder.abort();
+    until(|| t.st.uploading.lock().unwrap().is_empty()).await;
+    assert_eq!(t.st.uploads.available_permits(), 1);
+    // the turn is free again: another workspace uploads
+    assert_eq!(
+        t.api(&b, "POST", "/v1/files", vector_blob()).await.status,
+        201
+    );
+}
+
+#[tokio::test]
+async fn the_speed_floor_can_be_turned_off_for_slow_uplinks() {
+    let t = setup_with(|c| {
+        c.upload_grace_secs = 0;
+        c.upload_min_kbps = 0;
+        c.upload_idle_secs = 5;
+    });
+    let a = t.workspace("A", basic_rights()).await;
+    let (req, mut w) = stalled(&a, "POST", "/v1/files").await;
+    let h = tokio::spawn(t.public.clone().oneshot(req));
+    // slow but steady for over a second, then done: no 408 (the body is not a valid blob, so 4xx other than 408)
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        w.write_all(b"x").await.unwrap();
+    }
+    drop(w);
+    let r = h.await.unwrap().unwrap();
+    assert_ne!(r.status(), 408);
 }
 
 #[tokio::test]

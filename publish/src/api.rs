@@ -154,9 +154,6 @@ fn content_length(h: &HeaderMap) -> i64 {
         .max(0)
 }
 
-/// Uploads of one workspace read at the same time (files and app bundles together, ORCH-4008).
-pub const UPLOADS_PER_WORKSPACE: usize = 2;
-
 /// A workspace's place among its own uploads, given back when dropped (also when the request is
 /// cancelled while it waits for a server turn).
 struct WsPlace {
@@ -168,11 +165,12 @@ impl WsPlace {
     fn take(st: &State, ws: &str) -> ApiResult<Self> {
         let mut m = st.uploading.lock().unwrap();
         let n = m.entry(ws.to_string()).or_default();
-        if *n >= UPLOADS_PER_WORKSPACE {
+        // files and app bundles together (ORCH-4008), `cfg.uploads_per_workspace` at a time
+        if *n >= st.cfg.uploads_per_workspace.max(1) {
             return Err(ApiError::new(
                 429,
                 "rate_limited",
-                "This workspace is already sending two uploads. Try again when one is done.",
+                "This workspace is already sending an upload. Try again when it is done.",
             ));
         }
         *n += 1;
@@ -196,7 +194,7 @@ impl Drop for WsPlace {
 }
 
 /// One upload's turn to hold its body in memory (ORCH-4008): a place among the workspace's own uploads
-/// (a third answers 429 at once) and one of the server's `uploads_at_once` turns (waited for at most
+/// (one more than `uploads_per_workspace` answers 429 at once) and one of the server's `uploads_at_once` turns (waited for at most
 /// `upload_wait_ms`, then 503). Given back when dropped.
 pub struct UploadTurn {
     _permit: tokio::sync::OwnedSemaphorePermit,
@@ -231,7 +229,8 @@ pub async fn upload_turn(
 }
 
 /// Reads a whole upload body while holding an `UploadTurn`: at most `cap` bytes (413), at most
-/// `upload_secs` in all and `upload_idle_secs` without a byte (408): a stalled upload gives its turn back.
+/// `upload_secs` in all, `upload_idle_secs` without a byte, and past `upload_grace_secs` at least
+/// `upload_min_kbps` on average, checked on the clock (408): a stalled or trickling upload gives its turn back.
 pub async fn read_body(
     st: &State,
     _turn: &UploadTurn,
@@ -243,6 +242,9 @@ pub async fn read_body(
     let started = std::time::Instant::now();
     let total = std::time::Duration::from_secs(st.cfg.upload_secs);
     let idle = std::time::Duration::from_secs(st.cfg.upload_idle_secs);
+    let grace = std::time::Duration::from_secs(st.cfg.upload_grace_secs);
+    // bytes per second; 0 = no floor
+    let min_bps = (st.cfg.upload_min_kbps * 1024) as f64;
     let slow = || {
         ApiError::new(
             408,
@@ -254,12 +256,30 @@ pub async fn read_body(
     let mut buf: Vec<u8> = Vec::new();
     loop {
         let left = total.saturating_sub(started.elapsed());
-        let next = tokio::time::timeout(left.min(idle), body.frame())
+        let mut wait = left.min(idle);
+        if min_bps > 0.0 {
+            // the next bytes must come before the average falls below the floor (not only checked when a
+            // chunk arrives, so a stalled upload cannot keep its turn until the idle limit)
+            let behind = grace
+                .max(std::time::Duration::from_secs_f64(
+                    buf.len() as f64 / min_bps,
+                ))
+                .saturating_sub(started.elapsed());
+            wait = wait.min(behind);
+        }
+        let next = tokio::time::timeout(wait, body.frame())
             .await
             .map_err(|_| slow())?;
         let Some(frame) = next else { break };
         let frame = frame.map_err(|_| ApiError::invalid("The upload was interrupted."))?;
         if let Ok(data) = frame.into_data() {
+            let age = started.elapsed();
+            if min_bps > 0.0
+                && age >= grace
+                && ((buf.len() + data.len()) as f64) < min_bps * age.as_secs_f64()
+            {
+                return Err(slow());
+            }
             if buf.len() + data.len() > cap {
                 return Err(ApiError::too_large(too_big));
             }

@@ -1,5 +1,5 @@
 //! ORCH-4009: one workspace cannot hold every upload slot by trickling bytes. Each workspace gets at most
-//! UPLOADS_PER_WORKSPACE uploads in flight (more: 429 before the body), and an upload that stays below the
+//! `ORCH_RELAY_UPLOADS_PER_WORKSPACE` (2) uploads in flight (more: 429 before the body), and an upload that stays below the
 //! minimum average speed after the grace time is dropped (408), giving its slot back.
 //! One test function: the upload slots are process-wide, so tests in this binary must not run side by side.
 mod common;
@@ -73,7 +73,8 @@ async fn a_trickling_workspace_cannot_block_another_workspace_upload() {
     // shorter waits for the test: 1 s for a slot, the grace time 0.6 s (in production 5 s and 30 s)
     t.app.upload_wait_ms.store(1_000, Relaxed);
     t.app.upload_grace_ms.store(600, Relaxed);
-    assert_eq!(orch_relay::api::UPLOADS_PER_WORKSPACE, 2);
+    assert_eq!(t.app.ws_uploads_per_workspace.load(Relaxed), 2);
+    assert_eq!(t.app.ws_upload_min_bps.load(Relaxed), 32 * 1024);
 
     // A opens its two uploads and sends a byte now and then (the attack: 100 MB announced, 1 byte at a time)
     let (tx1, h1) = trickle(&t, &a, 100 * 1024 * 1024);
