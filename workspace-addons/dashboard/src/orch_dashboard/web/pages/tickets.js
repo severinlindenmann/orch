@@ -353,6 +353,9 @@ function keepOpenItem(t) {
     on ? 'Stop keeping open' : 'Keep open');
 }
 function filteredTickets() { return topOnly(shownBeforeTop()); }
+// ORCH-3737: the Work list with no filter, counted once for Home's "All N tickets" and this list's header.
+function workCount() { return window.DashHelpers.workCount(tickets(), state?.ticket_counts, t => inView(t, 'needs-you')); }
+const unfiltered = () => !String(ticketSearch).trim() && !ticketMine && !ticketPerson && !ticketGroup && !ticketTop && !savedView() && ticketShelf !== 'ongoing';
 // How many shown tickets Top tickets only takes away (the sub-tickets of what the other filters leave).
 function topHidden() { const all = shownBeforeTop(); return all.length - topTickets(all).length; }
 // A native select styled with the kit's input class (the kit has no custom select yet).
@@ -1136,7 +1139,7 @@ function ticketTable(visible) {
     body.push(h('tr', {className:'group-row', 'data-key':'week-total'}, h('th', {colSpan:cols - 4}, h('span', {className:'meta'}, 'This week')),
       h('th', {className:'numeric'}, h('span', {className:'meta'}, window.DashHelpers.spendWords(total) || '–')), h('th', {colSpan:3})));
   }
-  const heads = [[searchHead(visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
+  const heads = [[searchHead(unfiltered() ? workCount() : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
   return h('div', {className:'table-wrap wide-only', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
     h('thead', {}, h('tr', {}, pickAll(visible), heads.map(([label, cls]) => h('th', {scope:'col', className:cls || null}, label)), h('th', {scope:'col'}, h('span', {className:'sr-only'}, 'Actions')))),
     h('tbody', {}, body)));

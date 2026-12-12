@@ -1039,6 +1039,171 @@ async fn an_accept_whose_outcome_is_unknown_keeps_our_row_waiting() {
     assert!(d.list().await.is_empty());
 }
 
+/// B serves, at its own address and under its own key, a card that names C's relay id and a company name.
+fn pose_as(b: &Relay, c: &Relay) -> Value {
+    let card = forged_card(b, &b.signer(), &c.relay_id(), &b.base);
+    *b.app.relay_card.lock().unwrap() = Some(card.to_string());
+    card
+}
+
+fn log_whys(a: &Relay, id: &str) -> String {
+    let c = a.app.db.lock().unwrap();
+    let mut st = c
+        .prepare("SELECT COALESCE(why,'') FROM fed_log WHERE partner=?1")
+        .unwrap();
+    let v: Vec<String> = st
+        .query_map([id], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    v.join("\n")
+}
+
+#[tokio::test]
+async fn a_hello_claiming_a_partners_relay_id_under_another_code_is_refused() {
+    // ORCH-3769: C is A's partner; B holds an invite from A and claims C's relay id under its own key.
+    let (a, b, c) = (relay().await, relay().await, relay().await);
+    let (ia, _) = connect(&a, &c).await;
+    let card = pose_as(&b, &c);
+    let p = partners::parse_invite(a.invite("x").await["text"].as_str().unwrap()).unwrap();
+    let (s, v) = a
+        .fed(
+            "/fed/v1/hello",
+            &hello_body(&card, &p, &a, &b.signer(), now_ms()),
+        )
+        .await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (409, Some("relay_id_taken")),
+        "{v}"
+    );
+    // nothing stored, C still connected, and A's admin sees who claimed C's id
+    let l = a.list().await;
+    assert_eq!(l.len(), 1, "{l:?}");
+    assert_eq!(l[0]["shown"], "connected");
+    assert_eq!(l[0]["their_code"], c.code());
+    assert!(log_whys(&a, &ia).contains(&b.base), "{}", log_whys(&a, &ia));
+}
+
+#[tokio::test]
+async fn a_fake_claim_of_a_relay_id_that_came_first_does_not_keep_the_real_relay_out() {
+    // ORCH-3769: B says hello first under C's relay id; A has a waiting row "C" with B's code.
+    let (a, b, c) = (relay().await, relay().await, relay().await);
+    let card = pose_as(&b, &c);
+    let p = partners::parse_invite(a.invite("x").await["text"].as_str().unwrap()).unwrap();
+    let (s, v) = a
+        .fed(
+            "/fed/v1/hello",
+            &hello_body(&card, &p, &a, &b.signer(), now_ms()),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let fake = a.only().await;
+    assert_eq!(fake["relay_id"], c.relay_id());
+    assert_eq!(fake["their_code"], b.code());
+
+    // C answers a second invite of A: a hello never replaces a row, so it is refused with relay_id_taken and
+    // names what to do
+    let inv2 = a.invite("Real C").await;
+    let (s, v) = c.accept(inv2["text"].as_str().unwrap()).await;
+    assert_eq!(s, 502, "{v}");
+    assert_eq!(v["error"], "refused_by_them", "{v}");
+    assert!(
+        v.to_string()
+            .contains("Send their admin an invite from your relay"),
+        "{v}"
+    );
+    assert!(c.list().await.is_empty());
+
+    // A's admin pastes C's own invite: its code is checked at C's address, so it replaces the unconfirmed fake row
+    let inv_c = c.invite("A").await;
+    let (s, pa) = a.accept(inv_c["text"].as_str().unwrap()).await;
+    assert_eq!(s, 201, "{pa}");
+    assert_eq!(pa["their_code"], c.code());
+    let l = a.list().await;
+    assert_eq!(l.len(), 1, "one line per relay id, the newest: {l:?}");
+    assert_eq!(l[0]["their_code"], c.code());
+    let fake_id = fake["id"].as_str().unwrap();
+    let (st, why): (String, String) = a
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT state, end_why FROM partners WHERE id=?1",
+            [fake_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((st.as_str(), why.as_str()), ("removed", "removed_by_you"));
+    assert!(
+        log_whys(&a, fake_id).contains("replaced"),
+        "{}",
+        log_whys(&a, fake_id)
+    );
+
+    // both admins confirm the codes: A and C are connected
+    let ia = pa["id"].as_str().unwrap();
+    let ic = c.only().await["id"].as_str().unwrap().to_string();
+    a.act(ia, "confirm").await;
+    assert_eq!(c.act(&ic, "confirm").await["shown"], "connected");
+    assert_eq!(a.only().await["shown"], "connected");
+}
+
+#[tokio::test]
+async fn a_pasted_invite_does_not_replace_a_partner_the_admin_confirmed() {
+    // A confirmed B's code under C's relay id (the admin's own choice): C's invite does not push B out.
+    let (a, b, c) = (relay().await, relay().await, relay().await);
+    let card = pose_as(&b, &c);
+    let p = partners::parse_invite(a.invite("x").await["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        a.fed(
+            "/fed/v1/hello",
+            &hello_body(&card, &p, &a, &b.signer(), now_ms())
+        )
+        .await
+        .0,
+        200
+    );
+    let id = a.only().await["id"].as_str().unwrap().to_string();
+    a.act(&id, "confirm").await;
+    let inv_c = c.invite("A").await;
+    let (s, v) = a.accept(inv_c["text"].as_str().unwrap()).await;
+    assert_eq!(s, 409, "{v}");
+    assert_eq!(a.only().await["their_code"], b.code());
+}
+
+#[tokio::test]
+async fn a_row_replaced_by_an_invite_their_relay_refuses_comes_back() {
+    // B claimed C's relay id first; A's admin pastes a C invite that is already used: C refuses it, so A keeps
+    // the row it had (nothing is lost on a failed attempt).
+    let (a, b, c, d) = (relay().await, relay().await, relay().await, relay().await);
+    let card = pose_as(&b, &c);
+    let p = partners::parse_invite(a.invite("x").await["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        a.fed(
+            "/fed/v1/hello",
+            &hello_body(&card, &p, &a, &b.signer(), now_ms())
+        )
+        .await
+        .0,
+        200
+    );
+    let before = a.only().await;
+    let inv_c = c.invite("A").await;
+    assert_eq!(d.accept(inv_c["text"].as_str().unwrap()).await.0, 201);
+    let (s, v) = a.accept(inv_c["text"].as_str().unwrap()).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (502, Some("refused_by_them")),
+        "{v}"
+    );
+    let after = a.only().await;
+    assert_eq!(after["id"], before["id"]);
+    assert_eq!(after["state"], "waiting");
+    assert_eq!(after["end_why"], Value::Null);
+}
+
 #[tokio::test]
 async fn unsigned_or_badly_signed_notes_naming_a_partner_write_at_most_one_log_line_a_minute() {
     // A relay id is public, so anyone can name a partner; nothing is signed yet, so the log must not grow per call.
