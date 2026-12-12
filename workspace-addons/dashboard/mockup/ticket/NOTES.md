@@ -211,6 +211,9 @@ Saved from the real ticket page (draft ORCH-730 section 6, draft folder draft-74
   facts and the sources with Open ↗. The sources it could not open stay in sight in the same box, each with Attach it
   (moves to Add to this ticket).
 - `ticket-not-prepared.html`: "Not prepared yet. Start still works." In line: "In line to be prepared. Start still works."
+  Helper signed out (ORCH-3774): Save starts nothing and the line is the core's "Waits for the sign-in: Codex is not
+  signed in yet." (state word Backlog); an answer starts nothing either and the ticket is Waiting with the same line
+  on its page, in the list and in the CLI.
 - Phone (no static mockup; Simulator `-relayMode mock -seedPaired YES -mockPrepare YES -openChat ws_pilatus001
   -openTicket t_prepspring` or `t_prepsurvey`): Preparing / ☰ Prepared under the title, a What I found row above the
   steps row that opens a sheet with the facts, the sources and Could not open.

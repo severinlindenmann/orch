@@ -11,12 +11,26 @@ struct RequestCardView: View {
     private var pending: String? { model.v2Pending[card.id] }
     private var label: String? { V2Words.label(card) }
 
+    /// The option this phone chose (on its way, taken, or not sent); nil when it was answered elsewhere or not yet.
+    private var chosen: RequestCard.Option? {
+        guard let id = RequestAnswerRules.chosen(pending: pending, accepted: model.v2Accepted[card.id],
+                                                 failed: model.v2Failed[card.id], isOpen: card.isOpen) else { return nil }
+        return card.options.first { $0.id == id }
+    }
+    private var receipt: Receipt? {
+        RequestAnswerRules.receipt(pending: pending != nil, accepted: model.v2Accepted[card.id] != nil,
+                                  failed: card.isOpen && model.v2Failed[card.id] != nil, state: card.state)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: card.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("request-title")
             if !card.details.isEmpty {
                 Text(verbatim: card.details).themeFont(15).foregroundStyle(Theme.text).fixedSize(horizontal: false, vertical: true)
+            }
+            if let chosen, let receipt {
+                answerLine(chosen, receipt)
             }
             if let label {
                 VStack(alignment: .leading, spacing: 2) {
@@ -25,17 +39,27 @@ struct RequestCardView: View {
                         Text(verbatim: reason).themeFont(13).foregroundStyle(Theme.muted)
                     }
                 }
-            } else if let pending {
-                let chosen = card.options.first { $0.id == pending }?.label ?? pending
-                Text("\(chosen). Sending…").themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("request-sent")
-            } else if card.isOpen {
+            } else if card.isOpen && chosen == nil {
                 buttons
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)
-                .stroke(card.isOpen && pending == nil ? Theme.warn.opacity(0.35) : Theme.border))
+                .stroke(card.isOpen && chosen == nil ? Theme.warn.opacity(0.35) : Theme.border))
             .accessibilityElement(children: .contain).accessibilityIdentifier("request-\(card.id)")
+    }
+
+    /// ORCH-3999 (owner 11 Dec): the tapped answer at once, as the person's own line with ticks: a clock while it goes,
+    /// one tick when the relay has it, two when the workspace has it; "Not sent" with Try again when it did not go.
+    private func answerLine(_ option: RequestCard.Option, _ receipt: Receipt) -> some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            Text(verbatim: option.label).themeFont(15, .semibold).foregroundStyle(Theme.text)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Theme.mineFill, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
+            ReceiptView(receipt: receipt, time: "", onRetry: { Task { await model.answerRequest(card, option: option) } },
+                        onDiscard: { model.setV2Answer(card.id, failed: .some(nil)) })
+        }.frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("request-sent")
     }
 
     private var buttons: some View {
@@ -44,5 +68,24 @@ struct RequestCardView: View {
                 .buttonStyle(ChoiceButtonStyle(primary: option.recommended)).accessibilityIdentifier("request-option-\(option.id)")
         }
         return ChoiceRow { row }
+    }
+}
+
+/// ORCH-3999: the ticks under the answer a person tapped on a request card.
+enum RequestAnswerRules {
+    /// The option this phone chose: on its way, taken by the relay (kept after the fold settles the card and clears the
+    /// pending one), or not sent while the card is still open.
+    static func chosen(pending: String?, accepted: String?, failed: String?, isOpen: Bool) -> String? {
+        pending ?? accepted ?? (isOpen ? failed : nil)
+    }
+
+    static func receipt(pending: Bool, accepted: Bool, failed: Bool, state: V2ItemState?) -> Receipt? {
+        if failed { return .failed(NotSentNote.generic) }
+        if let s = state, s.value != "open", s.value != "read" {
+            if ["expired", "taken_back"].contains(s.value) { return nil }   // the card's own label says it
+            return s.fromRelay ? .sent : .delivered                         // the workspace said its word: two ticks
+        }
+        if accepted { return .sent }                                         // the relay took it
+        return pending ? .queued : nil
     }
 }
