@@ -2118,6 +2118,13 @@ def _answer_held(root: Path, tid: str) -> bool:
 
 
 def _start_for_answer(root: Path, tid: str, by: str) -> dict | None:
+    from orch import health
+
+    out = health.signed_out(root)
+    if out:  # ORCH-3774: no run that can only fail; the ticket waits for the sign-in and goes on after it
+        with contextlib.suppress(Exception):
+            tickets.wait_for_signin(root, tid, out["line"], "orch")
+        return None
     try:
         return runs.start(root, tid, by)  # [workspace] agent, never the asker's tool (ORCH-2270)
     except Refused as e:  # no agent set, sessions full (queued), ...: the answer is saved either way

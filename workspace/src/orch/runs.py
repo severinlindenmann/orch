@@ -2527,6 +2527,11 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         if p.get("state") == "waiting":  # it waited in line and the guard said no meanwhile: not stuck there
             tickets.set_prepare(root, tid, "not_prepared", "orch", why=why)
         return {"ticket": tid, "prepare": True, "skipped": why}
+    out = health_signed_out(root, agent)
+    if out:  # ORCH-3774: a prepare run that can only fail never starts; it is prepared after the sign-in
+        _drop_prepare_slot(root, tid)
+        tickets.set_prepare(root, tid, "waiting", "orch", why=out["line"], line=out["line"], signin=True)
+        return {"ticket": tid, "prepare": True, "skipped": out["line"], "signin": True}
     if prepare.used(root)["used"] >= prepare.used(root)["limit"]:  # also before it waits in line
         _drop_prepare_slot(root, tid)
         tickets.set_prepare(root, tid, "not_prepared", "orch", why=prepare.LIMIT_WHY)
@@ -2570,6 +2575,12 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         raise
     r["prepare"] = True
     return r
+
+
+def health_signed_out(root: Path, agent: str | None = None) -> dict | None:
+    from orch import health
+
+    return health.signed_out(root, agent)
 
 
 def _drop_prepare_slot(root: Path, tid: str) -> None:

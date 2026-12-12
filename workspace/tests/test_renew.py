@@ -214,7 +214,7 @@ def test_go_on_starts_only_tickets_that_wait_for_this_login(proj, run, new_ticke
 
 def test_after_checks_again_and_goes_on_only_when_it_works(proj, monkeypatch):
     rows = {"items": [{"name": "claude", "state": "renew", "helper": "claude", "ends_at": None}]}
-    monkeypatch.setattr(health, "check", lambda root: rows)
+    monkeypatch.setattr(health, "check", lambda root, **kw: rows)
     went = []
     monkeypatch.setattr(renew, "go_on", lambda root, helper: went.append(helper) or ["X-1"])
     assert renew.after(proj, "claude")["went_on"] == [] and went == []
