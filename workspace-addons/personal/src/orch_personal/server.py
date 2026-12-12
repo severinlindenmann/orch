@@ -2,7 +2,7 @@
 
 Notes are private, so every /api/ request (read or write) must come through the dashboard, which vouches that the
 person sent it (`X-Orch-Person`, checked against the core's vouch key), and pass the shared UI origin fence. The
-dashboard gives that vouch only for the owner's own sign-ins (ORCH-3948); another signed-in person, vouched only
+dashboard gives that vouch only for the owner's own ways in (ORCH-3948); another signed-in person, vouched only
 to read (`X-Orch-Reader`), is told whose Personal it is. Opened any other way, the page says to open Personal
 from the dashboard. Reads and writes call the same code as the CLI
 (api.py), as the person: helpers never reach Personal through this page.
@@ -184,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_vouched(self) -> bool:
         """The dashboard vouches only that a signed-in person reads (X-Orch-Reader): someone who is not the owner
-        (the owner's own sign-ins get X-Orch-Person, ORCH-3948)."""
+        (the owner's own ways in get X-Orch-Person, ORCH-3948)."""
         sent = self.headers.get("X-Orch-Reader") or ""
         key = self.read_vouch()
         return bool(key and sent) and hmac.compare_digest(sent.encode(), key.encode())

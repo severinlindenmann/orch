@@ -206,7 +206,7 @@ FRAME_DEST = ("script", "style", "font", "image")  # what a sandboxed add-on pag
 FRAME_CODE_DIRS = ("/kit/", "/web/")  # where a page orch ships keeps its program files
 FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src 'self'; media-src 'self'; frame-ancestors 'self'"
 PROXY_BODY = 16384
-# Shipped add-ons whose own page the owner opens with any of their sign-ins (password, relay), not only the sign-in
+# Shipped add-ons whose own page the owner opens with any of their ways in (password, relay), not only the sign-in
 # link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
 OWNER_VOUCH = ("personal",)
 

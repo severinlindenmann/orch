@@ -286,7 +286,7 @@ def test_the_page_hands_some_days_of_a_chat_to_a_ticket(server, ws, fake_orch):
 
 @pytest.mark.parametrize("owner", ["Sev", ""])
 def test_a_signed_in_person_who_is_not_the_owner_is_told_whose_personal_it_is(server, monkeypatch, owner):
-    """ORCH-3948: the dashboard vouches only for the owner's sign-ins (X-Orch-Person); another signed-in person
+    """ORCH-3948: the dashboard vouches only for the owner's ways in (X-Orch-Person); another signed-in person
     comes with the read vouch only and learns whose Personal it is, reading and writing nothing."""
     from orch_personal import server as srv_mod
 
