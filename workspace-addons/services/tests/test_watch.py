@@ -692,7 +692,7 @@ def test_starting_is_not_counted_as_running_fine_again(monkeypatch):
     monkeypatch.setattr(watch, "_act_on_answer", lambda *a: None)
     monkeypatch.setattr(watch, "just_started", lambda *a: True)
     monkeypatch.setattr(watch, "port_answers", lambda port: False)
-    monkeypatch.setattr(watch, "_save_watch", lambda root, sid, state: w.update(state))
+    monkeypatch.setattr(watch, "_save_watch", lambda root, sid, state, seen=None: w.update(state))
     monkeypatch.setattr(watch, "_ticket_for", lambda *a: "T-1")
     monkeypatch.setattr(watch, "orch", lambda *a, **k: {})
     drv = SimpleNamespace(status=lambda spec: watch.drivers.Status(running=True, pid=1))
@@ -933,3 +933,123 @@ def test_a_missing_folder_on_a_tool_that_cannot_say_loaded_is_stopped_and_said_o
         did.append(_check(cli).get("did"))
     assert [c for c in fake.calls if c[0] == "stop"] == [("stop", "budget")]
     assert len([d for d in did if d]) == 1 and not orch.asks()
+
+
+# ---------------------------------------------------------------- a start through orch during a check (ORCH-3846)
+
+
+def test_a_restart_during_a_check_is_kept_and_never_counted_as_a_failure(
+    cli, fake, ws, clock, orch, monkeypatch
+):
+    """The check reads the numbers, then waits on the service tool and orch; a person's restart in that time
+    rebased the restart count. The check used to save its old copy over it, so the restart counted as the
+    computer's own restart: after 3 the service showed failing and a question was raised."""
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    real_status = fake.status
+    restart_now = {"on": False}
+
+    def status(spec):
+        if restart_now["on"]:  # the person runs `orch services restart budget` while the check is under way
+            restart_now["on"] = False
+            fake.run_counts["budget"] += 1  # the service tool counts a restart (launchd kickstart -k)
+            code, out, _err = cli("restart", "budget")
+            assert code == 0, out
+        return real_status(spec)
+
+    monkeypatch.setattr(fake, "status", status)
+    for i in range(4):
+        clock["t"] = T0 + 60 * (i + 1)
+        restart_now["on"] = True
+        res = _check(cli)
+        assert res["failing"] is False, i
+        w = _state(ws)["watch"]
+        assert w["events"] == [] and w["runs"] == fake.run_counts["budget"], (i, w)
+    assert not orch.asks()
+    assert _state(ws)["running"] is True
+
+    # the computer's own restart after that is still counted
+    clock["t"] = T0 + 600
+    _crash(fake)
+    _check(cli)
+    assert len(_state(ws)["watch"]["events"]) == 1
+
+
+def test_a_stop_during_a_check_keeps_the_stop(cli, fake, ws, clock, orch, monkeypatch):
+    """A person's stop while the check waits: the service is not shown failing and stays wanted stopped."""
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    real_down = watch.down_reason
+
+    stop_now = {"on": True}
+
+    def down_reason(root, rec, st):  # after the check decided the service should run
+        if stop_now["on"]:
+            stop_now["on"] = False
+            code, out, _err = cli("stop", "budget")
+            assert code == 0, out
+        return real_down(root, rec, st)
+
+    monkeypatch.setattr(watch, "down_reason", down_reason)
+    clock["t"] = T0 + 60
+    fake.entries["budget"]["running"] = True
+    _crash(fake)  # the check sees one restart by the computer: counted, but the stop came after it
+    _check(cli)
+    st = _state(ws)
+    # a stopped service is never counted failing
+    assert st["running"] is False and st["watch"]["events"] == []
+    monkeypatch.setattr(watch, "down_reason", real_down)
+    clock["t"] = T0 + 120
+    res = _check(cli)
+    assert res["failing"] is False and _state(ws)["watch"]["events"] == []
+
+
+def test_the_state_lock_makes_a_second_writer_wait(ws):
+    """Two writers of one state file (a person's stop and the check) never lose each other's change."""
+    import threading
+    import time
+
+    from orch_services import store
+
+    store.update_state(ws, "web", watch={"runs": 3})
+    done = threading.Event()
+
+    def stop():
+        store.mark(ws, "web", False)
+        done.set()
+
+    with store.state_lock(ws, "web"):
+        t = threading.Thread(target=stop)
+        t.start()
+        time.sleep(0.2)
+        assert not done.is_set()  # waits for the holder
+        d = store.read_state(ws, "web")
+        d["watch"] = {"runs": 4}
+        store.write_json(store.state_path(ws, "web"), d)
+    t.join(30)
+    st = store.read_state(ws, "web")
+    assert st["running"] is False and st["watch"] == {"runs": 4} and st["gen"] == 1
+    assert not (store.state_path(ws, "web").with_name(".web.lock")).exists()
+
+
+def test_a_state_lock_left_by_a_dead_writer_is_taken_over(ws):
+    import os
+    import time
+
+    from orch_services import service, store
+
+    lock = store.state_path(ws, "web").with_name(".web.lock")
+    lock.mkdir(parents=True)  # no owner file: the writer died before it wrote one
+    old = time.time() - service.STALE_SECS - 5
+    os.utime(lock, (old, old))
+    store.mark(ws, "web", True)
+    assert store.read_state(ws, "web")["running"] is True and not lock.exists()
+
+
+def test_a_state_lock_held_by_a_live_writer_is_never_taken_over(ws):
+    from orch_services import store
+
+    with store.state_lock(ws, "web"), pytest.raises(store.Refused), store.state_lock(ws, "web", wait=0.2):
+        pass
+    store.mark(ws, "web", True)
+    assert store.read_state(ws, "web")["running"] is True
