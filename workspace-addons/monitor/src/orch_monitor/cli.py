@@ -709,11 +709,14 @@ def before_start(root: Path, now: float | None = None, load_now=None, restart=No
     from .loop import HEARTBEAT_S
 
     stale = max(cfg["every_s"] * 3 + 30, 2 * HEARTBEAT_S + cfg["every_s"])  # state.json is saved every 30 s
-    checked = max(st.get("checked_at") or 0, store.busy_at(root))  # a long clean keeps the holds on
+    busy = store.busy_at(root)  # a long clean keeps the holds on
+    checked = max(st.get("checked_at") or 0, busy)
     if now - checked > stale:
         (restart or _restart_loop)(root, now)
         return {"go": True}
-    holds = [h for h in (st.get("holds") or {}).values() if now - (h.get("seen") or h.get("since") or 0) <= stale]
+    holds = [
+        h for h in (st.get("holds") or {}).values() if now - busy <= stale or now - (h.get("seen") or h.get("since") or 0) <= stale
+    ]
     holds = [h for h in holds if not _load_cleared(root, h, load_now)]
     if not holds:
         return {"go": True}
