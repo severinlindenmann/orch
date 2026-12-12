@@ -591,19 +591,21 @@ def _idle(root: Path, name: str) -> bool:
         return False
 
 
-HEARTBEATS = {"monitor": (("addons", "monitor", "now.json"), 120)}  # add-on: (file under .orch, max age s)
+HEARTBEAT_MAX_S = 120  # an add-on loop that touched its heartbeat file this recently is alive
 
 
 def _heartbeat(root: Path, name: str) -> bool:
-    """ORCH-3906: a loop started by hand (`python -m orch_monitor run`) is not in the list of running
-    services, but it writes a file every 30 s. A file younger than the limit means it is alive."""
-    hb = HEARTBEATS.get(name)
-    if not hb:
+    """ORCH-3906: a background loop started another way than `orch start` (by hand) is not in the list of
+    running services. An add-on loop may touch `.orch/run/<add-on>/alive` while it works: younger than
+    HEARTBEAT_MAX_S means alive. A few seconds "in the
+    future" count as now (Windows: a file's time can be a little ahead of time.time())."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
         return False
     try:
-        return 0 <= time.time() - root.joinpath(".orch", *hb[0]).stat().st_mtime <= hb[1]
+        age = time.time() - root.joinpath(".orch", "run", name, "alive").stat().st_mtime
     except OSError:
         return False
+    return -5 <= age <= HEARTBEAT_MAX_S
 
 
 def workspace_rows(root: Path) -> list[dict]:

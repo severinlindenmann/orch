@@ -438,8 +438,9 @@ def test_ticket_list_ext_gives_only_tickets_with_that_addon_data(proj, run):
     assert tickets.list_all(proj, ext="relay")[0]["id"] == a
 
 
-def test_monitor_loop_without_a_registry_entry_is_alive_while_it_writes_now_json(proj, monkeypatch):
-    """ORCH-3906: `python -m orch_monitor run` started by hand: not in running.json, now.json fresh."""
+def test_a_loop_without_a_registry_entry_is_alive_while_its_heartbeat_is_fresh(proj, monkeypatch):
+    """ORCH-3906: `python -m orch_monitor run` started by hand: not in running.json, .orch/run/<add-on>/alive
+    fresh (the Monitor touches it with every now.json)."""
     import os
     import time
 
@@ -447,9 +448,9 @@ def test_monitor_loop_without_a_registry_entry_is_alive_while_it_writes_now_json
 
     monkeypatch.setattr(services, "_services", lambda root: {"monitor": {}})
     monkeypatch.setattr(services, "running", lambda: [])
-    now = proj / ".orch" / "addons" / "monitor" / "now.json"
+    now = proj / ".orch" / "run" / "monitor" / "alive"
     now.parent.mkdir(parents=True, exist_ok=True)
-    now.write_text("{}", encoding="utf-8")
+    now.write_text("", encoding="utf-8")
     (row,) = services.workspace_rows(proj)
     assert row["running"] is True and not any(r["id"] == "core:down:monitor" for r in compute(proj))
     old = time.time() - 600  # the loop stopped writing: really not running

@@ -152,6 +152,7 @@ def run_forever(root: Path, stop=None) -> None:
     try:
         _forever(root, mem, stop)
     finally:
+        store.drop_alive(root)
         mem.board.close()
 
 
