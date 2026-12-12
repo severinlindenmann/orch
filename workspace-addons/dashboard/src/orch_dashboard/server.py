@@ -206,7 +206,7 @@ FRAME_DEST = ("script", "style", "font", "image")  # what a sandboxed add-on pag
 FRAME_CODE_DIRS = ("/kit/", "/web/")  # where a page orch ships keeps its program files
 FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src 'self'; media-src 'self'; frame-ancestors 'self'"
 PROXY_BODY = 16384
-# Shipped add-ons whose own page the owner opens with any of their ways in (password, relay), not only the sign-in
+# Shipped add-ons whose own page the owner opens with any of their ways in (password, remote), not only the sign-in
 # link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
 OWNER_VOUCH = ("personal",)
 
@@ -724,7 +724,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return True
 
     def _launch_session(self) -> bool:
-        """The sign-in link's session (not a password or relay sign-in)."""
+        """The sign-in link's session (not a password or remote sign-in)."""
         if getattr(self, "session", None) is None:
             return False
         return self.session.can_act(self.headers, self._page_port())
@@ -732,7 +732,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     def _vouch_person(self, addon: str) -> bool:
         """May the dashboard vouch to an add-on's own page server that the person sent this (VOUCH_HEADER)? The
         sign-in link's session or its frame pass; and for the add-ons in OWNER_VOUCH only (Personal, the owner's
-        own notes and mail), the owner's own password or relay sign-in or its frame pass (ORCH-3948). The vouch
+        own notes and mail), the owner's own password or remote sign-in or its frame pass (ORCH-3948). The vouch
         carries no name, so it speaks only for the owner: another person's sign-in gets the read vouch."""
         frame = getattr(self, "_frame", None)
         if frame is not None:
@@ -990,7 +990,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )
         up = {"Host": f"127.0.0.1:{port}", "X-Forwarded-Prefix": f"/addon/{name}"}
         # the person signed in here: vouch for them to the add-on's own page server (_vouch_person: the sign-in
-        # link, or for Personal the owner's own password or relay sign-in, ORCH-3948)
+        # link, or for Personal the owner's own password or remote sign-in, ORCH-3948)
         if self._vouch_person(name):
             from orch.pagesession import VOUCH_HEADER, vouch_key
 
