@@ -381,6 +381,96 @@
    "expect_relay": "ok"
   },
   {
+   "name": "good_ext",
+   "note": "ext is signed; a receiver ignores the keys it does not know in it.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMGUwMSIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsidGV4dCI6IkhlbGxvIGZyb20gUGlsYXR1cyJ9LCJleHQiOnsibGF0ZXIiOnsiZGVlcCI6WzEsInR3byJdfSwiYl8wMDAwMDAwMDAwMDAwMDAxIjp7IngiOjF9fX0",
+    "sig": "wHtsOJqcc9yv_-QOLvuAD_TxIPNyh_FzIUTubOTs-KcLhO0CDFDVxdRhF1d4roJedSkBOsJukQuQff4hmKT9CA"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "ok",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "ok"
+  },
+  {
+   "name": "good_ext_shadowing_keys",
+   "note": "Keys in ext named like message fields mean nothing: never merged, the signed to and type count.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMGUwMiIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsidGV4dCI6IkhlbGxvIGZyb20gUGlsYXR1cyJ9LCJleHQiOnsidG8iOiJ3c19jY2NjY2NjY2NjIiwidHlwZSI6ImFsbG93IiwiZXhwaXJlc19tcyI6MTc5NTAwMDAwMDAwMSwiZmlsZXMiOltdLCJ2IjoyfX0",
+    "sig": "FhubvpkVbUm5w0U_aeiM13Iw6lP3wfi-V220Ve6rfZfnL36gunC4l7pmf16empvOcbnbIbgaF5JwBb5ItCxiBw"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "ok",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "ok"
+  },
+  {
+   "name": "good_ext_empty",
+   "note": "An empty ext is fine.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMGUwMyIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsidGV4dCI6IkhlbGxvIGZyb20gUGlsYXR1cyJ9LCJleHQiOnt9fQ",
+    "sig": "LWbhe4Cd-K89dRKPtbhVcKzVvtIc77ZnSAAO3hXy9_JmXBjAD7gG3a04Rv1HrukljTvSipf5_sx85LXsX8TVAg"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "ok",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "ok"
+  },
+  {
    "name": "good_with_relay_meta",
    "note": "relay_meta is outside the signature and never read by decisions.",
    "envelope": {
@@ -1814,12 +1904,164 @@
   },
   {
    "name": "field_unknown_top_field",
-   "note": "An unknown field is refused, never ignored.",
+   "note": "An unknown field outside ext is refused, never ignored. Signed and otherwise right: a workspace counts it as from a newer orch (newer_format), never as Not valid.",
    "envelope": {
     "sig_v": 1,
     "key_id": "82cb649ca45a17af",
     "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDBmMSIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsidGV4dCI6IkhlbGxvIGZyb20gUGlsYXR1cyJ9LCJleHRyYSI6IngifQ",
     "sig": "JDrtqYsx1nTYljMPsgLzEUnJJ8o7SLMubxtO19xSmxP46z3NHxgu_g7z3sVpjI8tx181msMSEaWv7ET2ZAtjCg"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_field",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_field",
+   "newer": true
+  },
+  {
+   "name": "field_newer_version",
+   "note": "A whole-number v above 1 is refused; otherwise right, a workspace counts it as newer_format.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoyLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDBmMSIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsidGV4dCI6IkhlbGxvIGZyb20gUGlsYXR1cyJ9fQ",
+    "sig": "w3LaCg81f3GBwLZGWNYe6q2GNSYegG-ykTYC22UBtxY2eFTU-4vLdovG7eq2yqkVljsc9S4B95MnL0T3ZhUyDw"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_field",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_field",
+   "newer": true
+  },
+  {
+   "name": "field_version_as_string",
+   "note": "\"2\" is no version: a plain bad_field.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoiMiIsImlkIjoibV8wMDAwMDAwMDAwMDAwMGYxIiwiZnJvbSI6IndzX2FhYWFhYWFhYWEiLCJ0byI6IndzX2JiYmJiYmJiYmIiLCJ0eXBlIjoidGV4dCIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsIm9yaWdpbiI6InBlcnNvbiIsInRpY2tldCI6InRfYWJjMTIzIiwiYm9keSI6eyJ0ZXh0IjoiSGVsbG8gZnJvbSBQaWxhdHVzIn19",
+    "sig": "j3g1WX7WKPA5fOU7-lIRxCETJD7QjcIPw27WqfuBzd8wAykeX-VAhKCUhEqdYv6c4gdHuQIMEfnTRlT8l6P6AA"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_field",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_field"
+  },
+  {
+   "name": "field_unknown_field_and_bad_origin",
+   "note": "An unknown field with another fault is a plain bad_field (Not valid), never newer_format.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDBmMSIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJyb2JvdCIsInRpY2tldCI6InRfYWJjMTIzIiwiYm9keSI6eyJ0ZXh0IjoiSGVsbG8gZnJvbSBQaWxhdHVzIn0sImV4dHJhIjoieCJ9",
+    "sig": "BLsuEAW_b3Lo513qtZeulhnydq1flNzah06XcVX9xfZsvVVll33gwjmeujzHJzoYkhry17b16DHHXPUWuYB_BA"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_field",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_field"
+  },
+  {
+   "name": "field_ext_not_object",
+   "note": "ext is an object.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDBmMSIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsidGV4dCI6IkhlbGxvIGZyb20gUGlsYXR1cyJ9LCJleHQiOlsieCJdfQ",
+    "sig": "Cz3vxt3TNExTvAdbKL5KEmgv_eB2OY3slVJo6jahURJbtEEO7XSOWg3cbHl0Mstbmo9fYjLFBfKdYMz0XsCVCg"
+   },
+   "receiver": {
+    "me": "ws_bbbbbbbbbb",
+    "accepted": {
+     "ws_aaaaaaaaaa": [
+      "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+     ]
+    },
+    "now_ms": 1795000001000,
+    "seen": [],
+    "groups": []
+   },
+   "expect_receiver": "bad_field",
+   "relay": {
+    "caller": "ws_aaaaaaaaaa",
+    "registered": [
+     "0201f154d2aa00510e43c9c41f17272dbcfc862fbebbd8edccfad295ccebf9b7"
+    ],
+    "seen": {}
+   },
+   "expect_relay": "bad_field"
+  },
+  {
+   "name": "field_ext_null",
+   "note": "ext is an object, never null.",
+   "envelope": {
+    "sig_v": 1,
+    "key_id": "82cb649ca45a17af",
+    "signed": "eyJ2IjoxLCJpZCI6Im1fMDAwMDAwMDAwMDAwMDBmMSIsImZyb20iOiJ3c19hYWFhYWFhYWFhIiwidG8iOiJ3c19iYmJiYmJiYmJiIiwidHlwZSI6InRleHQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJvcmlnaW4iOiJwZXJzb24iLCJ0aWNrZXQiOiJ0X2FiYzEyMyIsImJvZHkiOnsidGV4dCI6IkhlbGxvIGZyb20gUGlsYXR1cyJ9LCJleHQiOm51bGx9",
+    "sig": "uBKVICwfj98FsUwrRPAMyVZ8dXpnICuRHt0ZGRkckRdGTYZAVnLPfjHosCNdrIwl49BDSxRd164vqaA9CIbVBQ"
    },
    "receiver": {
     "me": "ws_bbbbbbbbbb",
@@ -2144,7 +2386,7 @@
   },
   {
    "name": "field_file_extra_field",
-   "note": "File entries have exactly blob_id, size, sha256.",
+   "note": "File entries have exactly blob_id, size, sha256 (a newer orch puts more in ext). Otherwise right: a workspace counts it as newer_format.",
    "envelope": {
     "sig_v": 1,
     "key_id": "82cb649ca45a17af",
@@ -2170,7 +2412,8 @@
     ],
     "seen": {}
    },
-   "expect_relay": "bad_field"
+   "expect_relay": "bad_field",
+   "newer": true
   },
   {
    "name": "field_type_from_relay_list",
