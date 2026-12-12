@@ -604,9 +604,9 @@ def test_unreachable_error_is_no_connection_only():
     assert lc.unreachable_error(ConnectionRefusedError())
     assert lc.unreachable_error(socket.gaierror(-2, "Name or service not known"))
     assert lc.unreachable_error(OSError(errno.ENETUNREACH, "Network is unreachable"))
-    # an answer, a certificate fault or a wrong body is a real failure
+    # an answer, a TLS fault or a wrong body is a real failure
     assert not lc.unreachable_error(urllib.error.HTTPError("u", 502, "bad", None, None))
-    assert not lc.unreachable_error(ssl.SSLCertVerificationError("certificate has expired"))
+    assert not lc.unreachable_error(ssl.SSLCertVerificationError("has expired"))
     assert not lc.unreachable_error(urllib.error.URLError(ssl.SSLCertVerificationError("expired")))
     assert not lc.unreachable_error(AssertionError("/health answered 502"))
     assert lc.check("x", lambda: (_ for _ in ()).throw(TimeoutError()))["unreachable"] is True
