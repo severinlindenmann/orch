@@ -11,6 +11,9 @@ the phone until whole links reach the own phones (ORCH-3539, A1)."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import time
 import unicodedata
 import urllib.parse
 from pathlib import Path
@@ -19,6 +22,7 @@ from orch import net
 
 MAX = 50  # the relay keeps at most 50 (relay-api.md)
 TITLE_MAX = 80
+RETRY_S = 600  # after a failed send, `sync` waits this long before it tries again (one log line per try)
 
 
 def _state_path(root: Path) -> Path:
@@ -99,11 +103,12 @@ def items(root: Path) -> list[dict]:
     return out
 
 
-def push(root: Path) -> bool:
-    """PUT the list to the relay. False (and remembered as 'not yet sent') when the relay is off or the send
-    failed; never raises."""
-    if not _relay_on(root):
-        return False
+def _sha(items_: list[dict]) -> str:
+    return hashlib.sha256(json.dumps(items_, sort_keys=True).encode()).hexdigest()
+
+
+def _send(root: Path, items_: list[dict]) -> bool:
+    """PUT one list; the state file remembers what the relay took (its hash) or when the send failed."""
     ok = False
     try:
         cfg = net.load_service(root, "relay")
@@ -111,15 +116,60 @@ def push(root: Path) -> bool:
             "PUT",
             cfg["url"] + "/v1/me/pins",
             net.auth_headers(cfg),
-            {"items": items(root)},
+            {"items": items_},
             timeout=3,  # a pin waits at most this long for a relay that does not answer
             retry=False,
         )
         ok = True
-    except Exception:  # the Start tab never breaks a pin or a connect (Refused, network, odd files)
-        ok = False
+    except Exception as e:  # the Start tab never breaks a pin or a connect (Refused, network, odd files)
+        try:  # ORCH-3973: a failed send leaves a line in the debug log, so a report shows it
+            from orch import relay
+
+            relay.log_send_failure(root, "pins to the phones", e)
+        except Exception:
+            pass
+    state = (
+        {"relay": "sent", "sha": _sha(items_)} if ok else {"relay": "not yet sent", "tried": int(time.time())}
+    )
     try:
-        net.write_json(_state_path(root), {"relay": "sent" if ok else "not yet sent"})
+        net.write_json(_state_path(root), state)
     except OSError:
         pass
     return ok
+
+
+def push(root: Path) -> bool:
+    """PUT the list to the relay. False (and remembered as 'not yet sent') when the relay is off or the send
+    failed; never raises."""
+    if not _relay_on(root):
+        return False
+    try:
+        items_ = items(root)
+    except Exception:
+        items_ = []
+    return _send(root, items_)
+
+
+def sync(root: Path) -> bool | None:
+    """From each inbox pull (ORCH-3973): send the list when it differs from the last one the relay took,
+    or was never sent (pins made before this code, a relay that was down). After a failure it waits
+    RETRY_S. None when nothing had to go; never raises."""
+    try:
+        if not _relay_on(root):
+            return None
+        state = net.read_json(_state_path(root), {})
+        state = state if isinstance(state, dict) else {}
+        tried = state.get("tried")
+        if (
+            state.get("relay") != "sent"
+            and isinstance(tried, int)
+            and not isinstance(tried, bool)
+            and 0 <= time.time() - tried < RETRY_S
+        ):
+            return None
+        items_ = items(root)
+        if state.get("relay") == "sent" and state.get("sha") == _sha(items_):
+            return None
+        return _send(root, items_)
+    except Exception:
+        return None

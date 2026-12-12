@@ -4308,6 +4308,10 @@ def sync_phone_views(root: Path) -> None:
         from orch import commands
 
         commands.sync(root)  # the state of each v2 command and every Always, to the phones (ORCH-2622)
+    with contextlib.suppress(Exception):
+        from orch import phone_pins
+
+        phone_pins.sync(root)  # ORCH-3973: the Start tab's pins until the relay has the current list
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import phone_alerts
 
