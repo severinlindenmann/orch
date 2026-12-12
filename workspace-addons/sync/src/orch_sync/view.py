@@ -32,7 +32,8 @@ def local_time(iso):
         return "never"
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone().strftime("%-d %b, %H:%M")
+    dt = dt.astimezone()
+    return f"{dt.day} {dt:%b, %H:%M}"  # not the dash-day code: Windows refuses it, the page would never show
 
 
 def size(n):
