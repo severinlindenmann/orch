@@ -11,6 +11,7 @@ reload shows what really happened.
 
 Prints `ready <base url>` once it listens. Every line `token` on stdin prints `token <one-time sign-in token>`
 (a browser context signs in with <base>/#launch=<token>); `forget-update-info` drops the cached newest version. Writes only under <dir>.
+The server ends when its stdin ends (the runner that holds the pipe is gone).
 """
 
 import json
@@ -382,6 +383,9 @@ def tokens() -> None:
 
             updateinfo.forget()
             print("forgot update-info", flush=True)
+    # stdin ended: the runner that started this server is gone (killed, or it closed the pipe). Stop serving, so a
+    # runner that died without its stop() leaves no server running for days (ORCH-4025: 20 such servers, 4 days).
+    srv.shutdown()
 
 
 threading.Thread(target=tokens, daemon=True).start()

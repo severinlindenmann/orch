@@ -1,0 +1,145 @@
+"""ORCH-4025 and ORCH-3888: programs of deleted helper copies are stopped, load spikes are recorded with their
+cause, a start hold never outlives its loop or its load, no "disk full soon" on a roomy disk."""
+
+import json
+import os
+
+import pytest
+
+from orch_monitor import cli, owned, spikes, store, targets
+from orch_monitor.sample import Proc
+
+from .test_engine import T0, UID, make_env, smp, tick
+
+
+@pytest.fixture
+def env(ws, monkeypatch):
+    return make_env(ws, monkeypatch)
+
+
+def proc(pid, ppid, name, args, age=4000.0):
+    return Proc(pid, ppid, UID, 200.0, 0.0, age, name, args)
+
+
+def _copies(env, monkeypatch, tmp_path):
+    base = tmp_path / "orch-wt"
+    (base / "still-here").mkdir(parents=True)
+    monkeypatch.setattr(owned, "copy_roots", lambda root=None: [base])
+    gone = base / "orch-3486-card-links"
+    return base, gone
+
+
+def test_gone_copy_names_only_a_deleted_folder_under_a_copy_root(tmp_path):
+    base = tmp_path / "orch-wt"
+    (base / "here").mkdir(parents=True)
+    roots = [base, tmp_path / "no-such-root"]
+    assert owned.gone_copy(f"uv run -q --project {base}/gone/workspace python x", roots) == f"{base}/gone"
+    assert owned.gone_copy(f"tool --dir={base}/gone2/x", roots) == f"{base}/gone2"
+    assert owned.gone_copy(f"python {base}/here/server.py", roots) is None
+    assert owned.gone_copy(f"python {tmp_path}/no-such-root/a/b.py", roots) is None  # the root itself is missing
+    assert owned.gone_copy("python /usr/lib/x.py relative/orch-wt/a", roots) is None
+
+
+def test_programs_of_a_deleted_copy_are_stopped_with_their_children(env, monkeypatch, tmp_path):
+    base, gone = _copies(env, monkeypatch, tmp_path)
+    env["runs"][:] = []
+    procs = [
+        proc(40, 1, "uv", f"uv run -q --project {gone}/workspace python {gone}/x/server.py"),
+        proc(41, 40, "Python", f"/usr/bin/Python {gone}/workspace-addons/dashboard/clickthrough/server.py"),
+        proc(50, 1, "uv", f"uv run --project {base}/still-here/workspace python s.py"),  # its copy is there
+        proc(60, 1, "orch-relay", f"{gone}/relay/target/debug/orch-relay", age=100),  # too young yet
+        proc(70, 99, "Python", f"/usr/bin/Python {gone}/server.py"),  # not a child of launchd
+        proc(80, 1, "tmux", f"tmux new {gone}"),  # protected: never touched
+    ]
+    tick(env, T0, procs=procs)
+    assert env["signals"] == []  # the rule waits 10 minutes
+    later = [Proc(p.pid, p.ppid, p.uid, p.rss_mb, p.cpu, p.age_s + 601, p.name, p.args) for p in procs]
+    tick(env, T0 + 601, procs=later)
+    assert env["signals"][:2] == [(41, False), (40, False)]  # children first, politely
+    assert {pid for pid, _ in env["signals"]} == {40, 41, 60}  # 60 is old enough now; 50, 70, 80 untouched
+    acts = [a for a in store.actions(env["root"]) if a.get("rule") == "b-leftover-programs" and a.get("stopped")]
+    assert acts and acts[-1]["stopped"] == 3
+
+
+def test_a_load_spike_is_recorded_once_a_minute_with_its_cause(env, monkeypatch):
+    root = env["root"]
+    monkeypatch.setattr(spikes, "_slots", lambda: {"tests": ["pytest orch-wt/orch-3486/workspace"], "browser": []})
+    other = os.getuid() + 1 if hasattr(os, "getuid") else 2
+
+    def hot(t):
+        s = smp(t, procs=[proc(10 + i, 1, "pytest", "pytest") for i in range(5)] + [proc(90, 1, "Runner.Worker", "w")])
+        s.procs[-1] = Proc(90, 1, other, 10.0, 90.0, 5.0, "Runner.Worker", "w")
+        s.load = (40.0, 10.0, 5.0)  # 4 cores: 10 a core
+        return s
+
+    from orch_monitor import loop
+
+    loop.tick(root, env["mem"], now=T0, smp=hot(T0))
+    loop.tick(root, env["mem"], now=T0 + 30, smp=hot(T0 + 30))  # within the minute: no second record
+    loop.tick(root, env["mem"], now=T0 + 70, smp=smp(T0 + 70))  # calm: none
+    rows = spikes.read(root)
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["load"][0] == 40.0 and r["per_core"] == 10.0 and r["by_name"][0] == ["pytest", 5]
+    assert r["other_users"] == 1 and r["by_cpu"][0][0] == "Runner.Worker"
+    line = spikes.words(r)
+    assert "load 40 (10.0 a core)" in line and "pytest x5" in line and "other users (CI runner): 1" in line
+    assert "slots tests: pytest orch-wt/orch-3486/workspace" in line
+    assert cli.main(["--dir", str(root), "spikes", "--json"]) == 0
+
+
+def test_a_hold_the_loop_no_longer_confirms_does_not_hold(env, monkeypatch):
+    root = env["root"]
+    st = store.state(root)
+    st["checked_at"] = T0
+    st["holds"] = {"b-memory-busy|computer:this": {"rule": "b-memory-busy", "why": "memory", "since": T0 - 999,
+                                                    "seen": T0 - 200}}  # fmt: skip
+    store.save_state(root, st)
+    assert cli.before_start(root, now=T0 + 10) == {"go": True}
+    st["holds"]["b-memory-busy|computer:this"]["seen"] = T0
+    store.save_state(root, st)
+    assert cli.before_start(root, now=T0 + 10)["go"] is False
+
+
+def test_a_load_hold_lifts_at_start_once_the_load_is_down(env):
+    root = env["root"]
+    st = store.state(root)
+    st["checked_at"] = T0
+    st["holds"] = {"k": {"rule": "b-load-busy", "why": "Processor overloaded", "since": T0, "seen": T0}}
+    store.save_state(root, st)
+    assert cli.before_start(root, now=T0 + 5, load_now=1.4)["go"] is False
+    assert cli.before_start(root, now=T0 + 5, load_now=0.3) == {"go": True}  # under the clear value 0.5
+
+
+def test_a_dead_loop_holds_nothing_and_is_started_again_at_most_every_ten_minutes(env, monkeypatch):
+    root = env["root"]
+    st = store.state(root)
+    st["checked_at"] = T0
+    st["holds"] = {"k": {"rule": "b-memory-busy", "why": "memory", "since": T0, "seen": T0}}
+    store.save_state(root, st)
+    from orch_monitor import service
+
+    started = []
+    monkeypatch.setattr(service, "start", lambda r: started.append(r) or 1)
+    monkeypatch.setattr("time.time", lambda: T0 + 600)
+    assert cli.before_start(root, now=T0 + 600) == {"go": True}
+    assert cli.before_start(root, now=T0 + 700) == {"go": True}
+    assert len(started) == 1
+    assert cli.before_start(root, now=T0 + 600 + cli.RESTART_EVERY_S + 1) == {"go": True}
+    assert len(started) == 2
+
+
+def test_no_disk_full_soon_while_the_disk_is_roomy():
+    now = 2_000_000_000.0
+    hist = [{"t": now - 3600 * 5 + i * 600, "disks": {"main": 211 - i * 1.5}} for i in range(30)]  # a big build
+    assert targets.days_to_full(hist, "main", 171.0, now, free_pct=43.0) is None
+    assert targets.days_to_full(hist, "main", 171.0, now, free_pct=20.0) is not None
+
+
+def test_spikes_file_keeps_names_only(env, monkeypatch):
+    root = env["root"]
+    s = smp(T0, procs=[proc(10, 1, "python", "python --token=secret-value x.py")])
+    s.load = (99.0, 1.0, 1.0)
+    spikes.maybe_record(root, s, {}, T0, 0.0)
+    text = spikes.path(root).read_text()
+    assert "secret-value" not in text and json.loads(text.splitlines()[0])["by_name"] == [["python", 1]]

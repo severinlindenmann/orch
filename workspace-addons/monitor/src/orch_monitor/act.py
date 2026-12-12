@@ -263,6 +263,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
                 "rule": rule["id"],
                 "why": _words(rule, target, value),
                 "since": holds.get(key, {}).get("since", now),
+                "seen": now,  # confirmed by this look (cli.before_start ignores an unconfirmed hold)
             }
         if not speak:
             return _write(root, out)
@@ -308,7 +309,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         left = [m for m in target.get("members") or [] if f"{m['pid']}:{m['start']}" not in going]
         victims = pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0))
         if not rule.get("wide"):
-            victims = [m for m in victims if m.get("ticket")]  # only programs with a launch record
+            victims = [m for m in victims if m.get("ticket") or m.get("gone")]  # a launch record or a deleted copy
         what = {
             "names": sorted({m["name"] for m in victims}),
             "count": len(victims),
