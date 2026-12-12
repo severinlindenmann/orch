@@ -205,9 +205,16 @@ def _own_agent(note: dict) -> int | None:
 
 
 def forget(root: Path, tid: str) -> None:
-    data = _read(root)
-    if data.pop(tid, None) is not None:
-        _write(root, data)
+    """Drop tid's note, under the same lock as touch (ORCH-3978): another session's note written meanwhile
+    is kept. Not had in time: the note stays, and an ended session's note holds nothing anyway."""
+    try:
+        with procs.file_lock(_path(root).with_suffix(".lock"), 5.0) as got:
+            if got:
+                data = _read(root)
+                if data.pop(tid, None) is not None:
+                    _write(root, data)
+    except OSError:
+        return
 
 
 QUIET_MINUTES = 30  # a holder quiet this long may be a session left open: the page offers Take over first

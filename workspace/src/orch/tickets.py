@@ -318,6 +318,25 @@ def _counter_last(root: Path) -> int:
         return 0
 
 
+_KEY_IN_TEXT_RE = re.compile(r'"key"\s*:\s*"[A-Za-z0-9]{2,4}-([1-9][0-9]{0,8})"')
+
+
+def _highest_in_unlisted(root: Path) -> int:
+    """The highest key number named in the ticket files the index has no row for (broken JSON, an odd
+    shape): with a lost counter their numbers must not be handed out again. Only those files are read."""
+    from orch import ticketindex
+
+    best = 0
+    for name in ticketindex.without_row(root):
+        try:
+            text = (tickets_dir(root) / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in _KEY_IN_TEXT_RE.finditer(text):
+            best = max(best, int(m.group(1)))
+    return best
+
+
 def next_key(root: Path) -> str:
     """<code>-<n> for a new ticket. n is 1 + the highest number handed out (counter file or any ticket's key),
     written to the counter under one workspace lock, so no two tickets share a number and none is reused."""
@@ -331,6 +350,7 @@ def next_key(root: Path) -> str:
             m = _KEY_RE.match(str(t.get("key") or ""))
             if m:
                 last = max(last, int(m.group(2)))
+        last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
         n = last + 1
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:
@@ -736,7 +756,6 @@ def _write(root: Path, ticket: dict) -> None:
     drop_link_keys(ticket, _own_link_secrets(root))
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
-    history.register_written(root, ticket)  # the lines/evidence/refs core made for it (only once sync is on)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:
@@ -747,6 +766,9 @@ def _write(root: Path, ticket: dict) -> None:
             os.fsync(f.fileno())  # a crash right after the replace never leaves an empty ticket file
         try:
             procs.replace(tmp, p)
+            # the lines/evidence/refs core made for it (only once sync is on): recorded only after the file
+            # is in place, so a refused replace leaves no record of a write that never happened (ORCH-3978)
+            history.register_written(root, ticket)
         except PermissionError:
             how = "is read-only" if p.exists() and not os.access(p, os.W_OK) else "is open in another program"
             raise Refused(
@@ -967,10 +989,12 @@ def save(root: Path, ticket: dict) -> None:
     with _locked(root, ticket["id"]):
         p = ticket_path(root, ticket["id"])
         if p.exists():
-            try:
+            try:  # a file that cannot be read or parsed is never written over (ORCH-3978, R8.2)
                 on_disk = revision(json.loads(read_text(p)))
-            except (OSError, ValueError):
-                on_disk = revision(ticket)
+            except ValueError:
+                raise Refused(broken_file(p.name)) from None
+            except OSError:
+                raise Refused(f"Ticket {ticket['id']} can't be read right now. Try again.") from None
             if on_disk != revision(ticket):
                 raise Refused(
                     f"Ticket {ticket['id']} changed while you worked on it. Read it again and retry."
@@ -4570,7 +4594,7 @@ def ref_add(
 
     def op(ticket):
         nonlocal added, result
-        values = refs.local_refs(root, ticket["id"]) if value.get("local") else ticket["refs"]
+        values = refs.local_refs_to_write(root, ticket["id"]) if value.get("local") else ticket["refs"]
         result = next((r for r in values if all(r.get(k) == v for k, v in identity.items())), None)
         if result is not None:
             added = False
@@ -4632,7 +4656,7 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
         if result is None:
             raise Refused(f"{ticket.get('key') or ticket['id']} has no reference {target}.")
         if result.get("local"):
-            local = refs.local_refs(root, ticket["id"])
+            local = refs.local_refs_to_write(root, ticket["id"])
             local.remove(result)
             refs.write_local(root, ticket["id"], local)
             return NO_WRITE

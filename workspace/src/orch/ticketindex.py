@@ -311,6 +311,12 @@ def broken(root: Path) -> list[str]:
     return sorted(f"{tid}.json" for tid, f in _fresh(root).items() if f.get("broken"))
 
 
+def without_row(root: Path) -> list[str]:
+    """The file names (t_x.json) of the ticket files that give no row: broken, odd in shape, or not read in
+    this look. From the same look as rows()."""
+    return sorted(f"{tid}.json" for tid, f in _fresh(root).items() if f.get("row") is None)
+
+
 def unread(root: Path) -> list[str]:
     """Ids of the ticket files that could not be opened in this look (ORCH-3362): the next look reads them
     again, so a caller that keeps rows while no file changes must not keep these."""
