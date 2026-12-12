@@ -404,3 +404,15 @@ def test_a_file_changed_while_orch_works_is_never_overwritten(budget, sheets, ws
     assert code == 2 and out["code"] == "conflict" and "Nothing was written" in out["error"]
     monkeypatch.setattr(book, "load_bytes", real)
     assert sheets("get", "travel-budget", "Plan!B3")[1]["value"] == 280  # Excel's file, untouched
+
+
+def test_a_big_set_is_one_history_line(budget, sheets):
+    """ORCH-3849: 600 cells are one line in the history, with their range."""
+    values = json.dumps([[r * 10 + c for c in range(6)] for r in range(100)])
+    code, out = sheets("set", "travel-budget", "Plan!H1:M100", "--values", values)
+    assert code == 0, out
+    _code, hist = sheets("history", "travel-budget")
+    c = hist["changes"][0]
+    assert (c["what"], c["ref"], c["count"]) == ("cells", "H1:M100", 600)
+    assert c["text"] == "changed 600 cells in H1:M100"
+    assert len([x for x in hist["changes"] if x.get("rev") == c["rev"]]) == 1

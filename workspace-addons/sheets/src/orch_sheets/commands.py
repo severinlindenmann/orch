@@ -425,7 +425,7 @@ def cmd_history(root: Path, args) -> tuple[dict, str]:
                 if c.get("what") == "cell"
                 else "changed outside orch"
                 if c.get("what") == "file"
-                else c.get("what", "")
+                else c.get("text") or c.get("what", "")
             )
             for c in items
         )
