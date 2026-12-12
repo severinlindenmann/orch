@@ -246,7 +246,9 @@ def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, m
     assert "1 thing to fix." in out and "claude auth login" in out, out
     _saved_logins(monkeypatch, [{"name": "codex", "state": "renew", "helper": "codex", "stops": []}])
     (r,) = _problems(proj)
-    assert r["next"] == "Open a terminal and run: codex login" and "No new work" not in r["fact"], r
+    # ORCH-3732: Codex signs in from the dashboard too (login.json renew), so doctor names that first
+    assert r["next"] == "Press Renew on dashboard Home, or open a terminal and run: codex login", r
+    assert "No new work" not in r["fact"], r
     for state in ("works", "soon", "unchecked"):
         _saved_logins(monkeypatch, [{**item, "state": state}])
         assert not _problems(proj), state
