@@ -152,6 +152,55 @@ def test_sessions_are_pruned(tws):
     assert len(json.loads(sessions_file.read_text())["sessions"]) == dashlogin.MAX_SESSIONS
 
 
+def _clock(monkeypatch, t):
+    monkeypatch.setattr(dashlogin.time, "time", lambda: t)
+
+
+def test_a_full_list_drops_the_browser_unused_longest_not_the_first_signed_in(tws, monkeypatch):
+    """ORCH-3715: a phone signed in first and used every day stays when another computer opens the dashboard
+    MAX_SESSIONS times; the browser unused longest goes instead."""
+    t0 = int(time.time())
+    _clock(monkeypatch, t0)
+    phone = dashlogin.open_link_session(tws, "Safari on iPhone")
+    idle = dashlogin.open_link_session(tws, "Firefox on Linux")
+    t = t0 + 10
+    for _ in range(dashlogin.MAX_SESSIONS + 5):
+        t += 2 * dashlogin.TOUCH_EVERY
+        _clock(monkeypatch, t)
+        dashlogin.open_link_session(tws, "Chrome on Mac")
+        assert dashlogin.session(tws, phone["cookie"], phone["page"], door="link")  # used every day
+    _, sessions_file = _files(tws)
+    assert len(json.loads(sessions_file.read_text())["sessions"]) == dashlogin.MAX_SESSIONS
+    assert dashlogin.session(tws, phone["cookie"], phone["page"], door="link")
+    assert dashlogin.alive(tws, idle["sid"]) is None
+
+
+def test_a_signed_in_browser_that_opens_the_dashboard_again_keeps_its_one_row(tws):
+    first = dashlogin.open_link_session(tws, "Chrome on Mac")
+    cookie = first["cookie"]
+    for _ in range(dashlogin.MAX_SESSIONS + 5):
+        again = dashlogin.open_link_session(tws, "Chrome on Mac", cookie)
+        assert again["sid"] == first["sid"] and again["cookie"] != cookie  # a new secret: no fixation
+        cookie = again["cookie"]
+    assert len(dashlogin.list_sessions(tws)) == 1
+    assert dashlogin.session(tws, again["cookie"], again["page"], door="link")
+    assert dashlogin.session(tws, first["cookie"], again["page"], door="link") is None
+    assert dashlogin.session(tws, again["cookie"], first["page"], door="link") is None
+
+
+def test_an_ended_or_forged_cookie_gets_a_new_session(tws):
+    first = dashlogin.open_link_session(tws)
+    forged = first["sid"] + "." + secrets.token_urlsafe(32)
+    other = dashlogin.open_link_session(tws, "", forged)
+    assert other["sid"] != first["sid"]
+    assert dashlogin.session(tws, first["cookie"], first["page"], door="link")  # untouched
+    assert dashlogin.logout(tws, first["sid"])
+    after = dashlogin.open_link_session(tws, "", first["cookie"])
+    assert after["sid"] != first["sid"] and after["cookie"] != first["cookie"]
+    for junk in (None, 5, "nodot", "x" * 300, "BAD!." + "a"):
+        assert dashlogin.open_link_session(tws, "", junk)["sid"] not in (first["sid"], other["sid"])
+
+
 def test_cookie_name_is_per_workspace_not_per_port(tws):
     home_mod.key_dir(tws)
     name = dashlogin.cookie_name(tws)

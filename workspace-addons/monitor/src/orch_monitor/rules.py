@@ -303,11 +303,14 @@ BUILTIN = [
     ),
     _b(
         "b-leftover-programs",
-        "Programs a finished helper left behind",
+        "Stop programs a finished helper left behind",
         {"programs": ".", "started_by": "orch"},
         {"metric": "leftover", "over": 0, "for": "10m"},
-        {"do": "suggest"},
+        {"do": "stop", "pick": "all", "keep": 0},
         tell="starter",
+        state="on",
+        note="Owner 12 Dec (ORCH-4025): stop them gently and log it. Programs of a finished run, and programs "
+        "that run from a deleted helper copy or test folder.",
     ),
     _b(
         "b-test-homes",

@@ -323,7 +323,8 @@ function liveWallHead() {
     ready ? h('p', {className:'meta', 'data-key':'wall-total'}, liveWallTotal(liveWallCounts(sessions).total,
       typeof liveStartPlaces === 'function' ? liveStartPlaces(state?.runs, state?.settings, state?.start_line) : null)) : null,
     // ORCH-3738: one Start menu after the counts (pages/live.js); Runs on and the cost are in its menu (pages/livebar.js)
-    typeof liveStartMenu === 'function' ? liveStartMenu() : null);
+    typeof liveStartMenu === 'function' ? liveStartMenu() : null,
+    typeof liveSignIn === 'function' ? liveSignIn() : null);
 }
 // The bands under the filter, or the one state that stands for them (loading, error, empty, no match).
 function liveWallBody() {

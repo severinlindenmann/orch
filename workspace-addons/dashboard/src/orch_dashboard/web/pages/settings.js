@@ -557,7 +557,7 @@ const SYNC_WHERE = [['off', 'Off', 'No copy is kept.'],
   ['remote', 'Another computer or your own storage', 'A copy in a private place you own, such as a GitHub repository. You give its address next.']];
 const SYNC_EVERY = [['5', '5 min'], ['15', '15 min'], ['60', '1 hour']];
 const SYNC_PUBLIC = 'This sync address is public. Anyone can read your tickets.';
-const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'Offline, will sync when connected'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below']};
+const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'Offline, will sync when connected'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below'], problem:['you', 'Not synced, see below']};
 // card = the add-on's last status answer; draft = the person's unsaved choice (the review line shows while it differs)
 const syncUi = {card:null, loading:false, failed:false, draft:null, check:null, note:'', busy:false, nowBusy:false, details:false, wasOff:false, timer:null};
 const syncSaved = card => ({where:card?.mode === 'remote' ? 'remote' : card?.mode === 'local' ? 'local' : 'off', addr:card?.mode === 'remote' ? card.remote || '' : '', every:String(card?.interval && card.mode === 'remote' ? card.interval : 15)});
@@ -630,7 +630,7 @@ function syncStatusLine(card) {
   const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not synced' : ' files not synced')) : null;
   skipped?.addEventListener('click', () => { syncUi.details = true; render(); });
   return h('span', {className:'sync-status-line', 'data-key':'sync-status-line'},
-    h('span', {className:'sync-status' + (shown === 'paused' ? ' you' : ''), role:'status', 'data-key':'sync-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), label), skipped);
+    h('span', {className:'sync-status' + (shown === 'paused' || shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'sync-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), label), skipped);
 }
 // "Not synced: tickets/t_x.json: secret" in the words a person reads; other texts stay as the add-on wrote them.
 const SYNC_WHY = {secret:'it may contain a password or access key', path:'its name or folder is never synced', 'cannot-check':'it could not be checked'};
@@ -644,7 +644,7 @@ function syncPlainError(text) {
 function syncLastError(card) {
   if (!card.last_error) return 'Last error: none';
   const when = time(card.last_try);
-  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.last_error === 'offline' ? 'could not reach the sync address.' : syncPlainError(card.last_error));
+  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.problem ? card.problem + '.' : card.last_error === 'offline' ? 'could not reach the sync address.' : syncPlainError(card.last_error));
 }
 // Paused: what is wrong in one plain line, and the one button that goes to the place where the person decides.
 function syncPausedHelp(card) {
@@ -679,7 +679,7 @@ function syncInfo(card) {
   const failed = card.shown === 'offline' || (card.last_error && card.shown !== 'paused' && card.shown !== 'syncing');
   const banner = failed ? h('div', {className:'banner error', role:'alert', 'data-key':'sync-error'},
     h('div', {className:'grow'}, h('strong', {}, 'The last sync did not finish.'),
-      h('p', {}, card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
+      h('p', {}, card.problem ? card.problem + '.' : card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
     (() => { const b = button('Try again', 'primary sm', syncNowClick); b.dataset.key = 'sync-error-retry'; return b; })()) : null;
   const history = array(card.history).slice(0, 5);
   return h('div', {className:'stack', 'data-key':'sync-info'}, banner,
@@ -1562,12 +1562,12 @@ function frameSlow(frame, src) {
   }, FRAME_SLOW_MS);
   frame.addEventListener('load', () => { if (framesSlow.delete(src)) render(); }, {once:true});
 }
+// ORCH-3772: said by the calm word in the top bar (click: try again), never a notice that pushes the page down.
 function frameSlowNotice(r, src) {
-  if (!framesSlow.has(src)) return null;
   const label = addonLabel(addons().find(a => a.name === r.id));
-  const again = h('button', {type:'button', className:'btn primary sm', 'data-key':'embed-slow-again'}, 'Try again');
-  again.addEventListener('click', () => { framesSlow.delete(src); frameShown()?.remove(); render(); });
-  return pageNotice({what:label + ' is taking longer than usual.', still:'Your tickets and everything else still work.', action:again, dataKey:'embed-slow'});
+  slowNote('page:' + r.hash, framesSlow.has(src) ? {word:label + ' is slow', title:label + ' is taking longer than usual. Your tickets and everything else still work.',
+    again:() => { framesSlow.delete(src); frameShown()?.remove(); render(); }} : null);
+  return null;
 }
 // The shown shipped add-on page asks to open another of its places (a link, or a fresh pass after a reload or an
 // expired one): the dashboard opens it, so the new page gets a pass. A link to the dashboard's own page moves it.
@@ -1742,8 +1742,10 @@ function addonBody(a, res) {
   const retry = snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-action':'retry-addon'}, 'Try again');
   // D5: one notice under the page name, the same look everywhere; the page keeps what it can still show.
   if (res.state === 'error' || !res.view) return fragment(pageNotice({tone:'error', what:'Can’t show ' + addonLabel(a) + ' right now.', still:clean(res.message || 'It did not answer.') + ' Nothing here was changed.', action:retry, dataKey:'addon-error'}));
-  return fragment(res.state === 'stale' ? pageNotice({what:addonLabel(a) + ' is taking longer than usual.', still:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''), action:retry, dataKey:'addon-stale'}) : addonNotice(res.view),
-    h('div', {id:'addon-blocks'}));
+  // ORCH-3772: late is the calm word in the top bar (click: try again); the page keeps what it shows and does not move.
+  slowNote('page:' + location.hash, res.state === 'stale' && !snapshot ? {word:addonLabel(a) + ' is slow', title:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''),
+    again:() => loadAddon(a.name, true)} : null);
+  return fragment(res.state === 'stale' ? null : addonNotice(res.view), h('div', {id:'addon-blocks'}));
 }
 // D5: a warning notice without a button of its own takes the heading's link (to a page of the dashboard) as its one
 // green button, so what to do sits with what happened (Relay: "Connect Relay").

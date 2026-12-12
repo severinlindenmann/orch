@@ -44,8 +44,10 @@ def test_builtin_defaults_follow_the_owner_answers():
         "b-load-busy",
         "b-disk-reserve",
     }
-    # q3: no built-in stops programs by itself
-    assert not [r for r in by.values() if r["then"]["do"] == "stop"]
+    # q3: no built-in stops programs by itself, but for one the owner asked for on 12 Dec (ORCH-4025): programs a
+    # finished helper left behind (or that run from a deleted helper copy) are stopped gently and logged
+    assert [i for i, r in by.items() if r["then"]["do"] == "stop"] == ["b-leftover-programs"]
+    assert by["b-leftover-programs"]["state"] == "on"
 
 
 def test_stop_and_clean_rules_start_as_a_try_run():

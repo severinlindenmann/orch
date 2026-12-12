@@ -11,7 +11,7 @@ import os
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, config, judge, owned, remote, sample, store, targets
+from . import act, api, catalogue, config, judge, owned, remote, sample, spikes, store, targets
 
 FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
@@ -31,6 +31,7 @@ class Memory:
         self.now_key = ""
         self.now_at = 0.0
         self.board = remote.Board()  # the other computers' looks (ORCH-3578)
+        self.spike_at = 0.0  # the last spike record (spikes.py, ORCH-4025)
 
 
 def _ended(root: Path, rule: dict, now: float) -> bool:
@@ -76,7 +77,9 @@ def tick(
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]}
     helper_pids |= owned.ancestors(os.getpid(), smp.procs)  # never Monitor's own parents
-    st["owned"] = owned.update(st["owned"], runs_now, smp.procs, now)
+    if smp.procs_ok:  # an unread program list keeps the launch records: the programs did not end
+        st["owned"] = owned.update(st["owned"], runs_now, smp.procs, now)
+    mem.spike_at = spikes.maybe_record(root, smp, st["owned"], now, mem.spike_at)
 
     folders = measure_folders(root, mem, now)
     services = {s["name"]: targets.service_up(s, smp.procs) for s in cfg["services"]}
@@ -96,6 +99,7 @@ def tick(
         orch_disk=od.id if od else None,
         computers=computers,
         looks=dict(mem.board.looks),
+        copy_roots=owned.copy_roots(root),
     )
 
     all_rules, bad = store.all_rules(root)
@@ -114,8 +118,9 @@ def tick(
             event, ep = judge.step(rule, tg["values"].get(rule["when"]["metric"]), episodes.get(key), now)
             act.handle(root, rule, tg, event, ep, st, ctx, now)
             episodes[key] = ep
-    # targets that went away (a program group whose programs ended): their episode and alert end too
-    for key in [k for k in episodes if k not in seen_keys]:
+    # targets that went away (a program group whose programs ended): their episode and alert end too. Not when
+    # the program list could not be read: its targets are unknown this look, not gone
+    for key in [k for k in episodes if k not in seen_keys and smp.procs_ok]:
         ep = episodes.pop(key)
         if ep.get("firing"):
             act.drop_proposal(st, st.get("alerts", {}).pop(key, None))
@@ -133,6 +138,7 @@ def tick(
     # before-start), now.json when what a person sees changed (or every 30 s for the numbers).
     calm = {k: v for k, v in st.items() if k not in ("checked_at", "episodes")}  # the live numbers alone do not count
     calm["episodes"] = {k: {x: y for x, y in e.items() if x != "value"} for k, e in st.get("episodes", {}).items()}
+    calm["holds"] = {k: {x: y for x, y in h.items() if x != "seen"} for k, h in st.get("holds", {}).items()}
     text = json.dumps(calm, sort_keys=True, default=str)
     if text != mem.state_text or now - mem.state_at >= HEARTBEAT_S or now < mem.state_at:
         store.save_state(root, st)
@@ -152,6 +158,7 @@ def run_forever(root: Path, stop=None) -> None:
     try:
         _forever(root, mem, stop)
     finally:
+        store.drop_alive(root)
         mem.board.close()
 
 

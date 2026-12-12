@@ -101,6 +101,7 @@ def start(root: Path) -> int:
     if pid:
         return pid
     d = _dir(root)
+    runfiles.remove(d / STOPPED)  # started again: a loop that dies from now on may be started by before-start
     root = root.resolve()
     nonce = secrets.token_hex(16)
     # -P: the workspace folder is never on the import path (a planted orch_monitor.py there is not run)
@@ -147,4 +148,22 @@ def stop(root: Path) -> str:
         runfiles.remove(_dir(root) / "monitor.json")
         return "not verified"
     runfiles.remove(_dir(root) / "monitor.json")
+    mark_stopped(root)
     return "stopped"
+
+
+STOPPED = "stopped-on-purpose"  # `orch monitor stop` / `orch stop`: before-start never starts it again (ORCH-3888)
+
+
+def mark_stopped(root: Path) -> None:
+    try:
+        (_dir(root) / STOPPED).write_text(str(time.time()), encoding="utf-8")
+    except (OSError, RuntimeError):
+        pass
+
+
+def stopped_on_purpose(root: Path) -> bool:
+    try:
+        return (_dir(root) / STOPPED).exists()
+    except RuntimeError:
+        return False

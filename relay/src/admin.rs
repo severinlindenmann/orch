@@ -1295,8 +1295,9 @@ async fn put_idle(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res
 
 /// Phones and browsers. Without `limit` every one (the old answer). With `limit` one page, searched and filtered
 /// by the relay (ORCH-3440): `q` (its name or its person's name), `kind` (`phone` | `browser`), `state` (`online` |
-/// `waiting` = not set up | `away` = set up, last seen more than 7 days ago), `offset`; the answer adds `total`,
-/// `offset`, `limit` and `counts` = `{all, online, waiting, away}` under the same `q` and `kind`.
+/// `offline` = set up, not online | `waiting` = not set up | `away` = set up, last seen more than 7 days ago, a part
+/// of `offline`), `offset`; the answer adds `total`, `offset`, `limit` and `counts` =
+/// `{all, online, offline, waiting, away}` under the same `q` and `kind`. ORCH-3747: online + offline + waiting = all.
 async fn list_phones(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -1345,13 +1346,19 @@ async fn list_phones(
                 ""
             }
         };
-        let n = |s: &str| items.iter().filter(|p| state_of(p) == s).count();
-        let counts = json!({"all": items.len(), "online": n("online"), "waiting": n("waiting"), "away": n("away")});
+        // `away` is a part of `offline`: every phone that is set up and not online.
+        let is = |p: &Value, s: &str| {
+            let k = state_of(p);
+            k == s || (s == "offline" && matches!(k, "away" | ""))
+        };
+        let n = |s: &str| items.iter().filter(|p| is(p, s)).count();
+        let counts = json!({"all": items.len(), "online": n("online"), "offline": n("offline"),
+            "waiting": n("waiting"), "away": n("away")});
         if let Some(s) = q
             .get("state")
-            .filter(|s| matches!(s.as_str(), "online" | "waiting" | "away"))
+            .filter(|s| matches!(s.as_str(), "online" | "offline" | "waiting" | "away"))
         {
-            items.retain(|p| state_of(p) == s);
+            items.retain(|p| is(p, s));
         }
         items.sort_by_cached_key(|p| (low(&p["name"]), p["id"].as_str().unwrap_or("").to_string()));
         let total = items.len();

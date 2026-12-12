@@ -548,7 +548,8 @@ function pageRoute() {
     }
   } catch (_) { /* Malformed links show Page not found. */ }
   // a known page this workspace does not offer (no chat, a shared copy's settings) stays Home, as before
-  const kind = {'#home':'home', '#tickets':'tickets', '#review':'review', '#settings':'home', '#chat':'home', '#general':'home'}[hash] || (hash.startsWith('#chat/') ? 'home' : '');
+  // #sign-in is Home with the helper's sign-in window open (pages/renew.js signInRoute, ORCH-3732)
+  const kind = {'#home':'home', '#sign-in':'home', '#tickets':'tickets', '#review':'review', '#settings':'home', '#chat':'home', '#general':'home'}[hash] || (hash.startsWith('#chat/') ? 'home' : '');
   return kind ? {kind, hash:full} : {kind:'notfound', hash:full};
 }
 // THE needs-you number goes to the shown add-on page orch ships (same origin, that frame only), so a page that shows it says the same
@@ -587,6 +588,16 @@ globalThis.matchMedia?.('(min-width: 721px)').addEventListener?.('change', () =>
 function followAddress(hash) {
   history.replaceState(null, '', hash);
   renderedRoute = route().hash;
+}
+// ORCH-3699 (owner picked A, 11 Dec): Live sits in the main menu right under Review while an add-on with live sessions is
+// on, with "2 working" while helpers work (the Live bar's list, pages/search.js searchWorking); it leaves the Add-ons list.
+function liveWorkingTail() {
+  const n = window.DashSearch?.working?.() || 0;
+  return h('span', {className:'meta nav-tail', 'data-key':'nav-live-working'}, n ? n + ' working' : '');
+}
+function liveNav(navLink) {
+  const live = menuPages().find(a => a.page?.live_session === true);
+  return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
 }
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
 // the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).
@@ -652,6 +663,7 @@ function render(arrived = new Set()) {
   else crumb.textContent = pageName;
   document.title = title + ' · orch';
   paintUpdated();
+  paintSlowNote();  // a page's own slow word stays with that page
   // On a narrow screen the header is one row: workspace icon, page name, New ticket, "Menu · N".
   const needCount = needsYouTotal(), menuToggle = document.getElementById('menu-toggle');
   // ORCH-1616 (owner, less noise): the needs-you number shows in ONE place, the Review badge (the side menu, or the
@@ -675,13 +687,16 @@ function render(arrived = new Set()) {
   const needsWords = window.DashHelpers.needsYou(needCount), contactsAddon = addons().find(a => a.dashboard?.panel === 'phone' && a.dashboard);
   // The needs-you number sits on Review (the page that lists exactly those questions and results), not on Home (ORCH-63)
   document.getElementById('side-menu')?.removeAttribute('aria-busy');
+  const searchRow = document.getElementById('side-search');
+  if (searchRow && searchRow.hidden !== !!snapshot) searchRow.hidden = !!snapshot;
   reconcile(nav, fragment(navLink('#home', 'Home', 'home'), navLink('#tickets', 'Tickets', 'tickets'),
     snapshot ? null : navLink('#review', 'Review', 'review', needCount ? h('span', {className:'count', title:needsWords, 'aria-label':needsWords}, String(needCount)) : null),
+    liveNav(navLink),
     state.chat || state.general ? navLink('#chat', 'Chat', 'chat', chatBadge()) : null,
     // Relay (the phone and workspaces add-on) is a top-level entry, not inside the Add-ons fold-out
     contactsAddon ? navLink('#addon/' + encodeURIComponent(contactsAddon.name), addonLabel(contactsAddon), contactsAddon.dashboard.icon || contactsAddon.icon) : null));
   paintTabbar(here, needCount, needsWords);
-  const pages = menuPages();  // Contacts is above; a place=settings page waits under More
+  const pages = menuPages().filter(a => a.page?.live_session !== true);  // Contacts and Live are above; a place=settings page waits under More
   const sideAddons = document.getElementById('side-addons');
   if (sideAddons) reconcile(sideAddons, fragment(pages.length ? navAddons(pages, here, navLink) : null));
   showMarkedRow();
@@ -1023,6 +1038,7 @@ function toSignIn() {
   signedOut = true;
   const connection = document.getElementById('connection');
   if (connection) connection.hidden = true;
+  slowNote('state', null);
   if (!state) main.replaceChildren();
   document.getElementById('side-menu')?.removeAttribute('aria-busy');  // settled: the login covers the page
   window.orchLogin?.showLogin?.();
@@ -1080,8 +1096,8 @@ async function refresh() {
     connectionNotice(connection, !!state, failKind);
   } finally {
     clearTimeout(late);
-    if (connection.dataset.kind === 'slow' && !connection.hidden) { connection.hidden = true; holdChanges(); paintUpdated(); }
-    else if (connection.hidden) holdChanges();
+    slowNote('state', null);  // an answer (or a failure, which has its own words) ends the slow word
+    if (connection.hidden) holdChanges();
     fetching = false;
     if (refreshAgain && !writing) refresh();
   }
@@ -1110,6 +1126,22 @@ function dialog(title, cls = 'dialog', lock = '') {
 }
 document.getElementById('new-ticket').hidden = snapshot;
 document.getElementById('new-ticket').addEventListener('click', () => openNewTicket());
+// The Live bar's list changes every few seconds: only the number of the Live row is drawn again, never the menu.
+window.addEventListener('orch:live-sessions', () => {
+  const tail = document.querySelector('#side-nav [data-key="nav-live-working"]');
+  if (!tail) return;
+  const n = window.DashSearch?.working?.() || 0, text = n ? n + ' working' : '';
+  if (tail.textContent === text) return;
+  tail.textContent = text;
+  const link = tail.closest('a');
+  if (link) link.setAttribute('aria-label', (link.querySelector('.nav-label')?.textContent || 'Live') + (text ? ', ' + text : ''));
+});
+// Search (ORCH-3699 A): the row on top of the menu opens the palette (pages/search.js); its keys say Cmd on a Mac.
+{
+  const row = document.getElementById('side-search'), keys = document.getElementById('side-search-keys');
+  if (keys && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) keys.textContent = '⌘ K';
+  row?.addEventListener('click', () => window.DashSearch?.open());
+}
 // Keyboard shortcuts (persona test F6): "/" goes to the ticket search, "n" opens New ticket. Never while typing or with a window open.
 function shortcutFor(e, typing, windowOpen) {
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || typing || windowOpen) return '';

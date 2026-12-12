@@ -1503,16 +1503,17 @@ def _inside_other_address(s: str, i: int) -> bool:
 _MD_DEST = re.compile(r"\](?:\(|:)[ \t]*(?:<((?:\\.|[^<>\\\n])*)>|([^\s<>()]+))")
 
 
-def _key_in_outside_address(s: str, origin: tuple[str, str], secrets) -> bool:
+def _key_in_outside_address(s: str, origin: tuple[str, str], secrets, also=()) -> bool:
     """True when a markdown link address in `s` (`](…)` or `]: …`, angle brackets or bare) carries one of
-    `secrets` and does not belong to the publish server `origin`: the second check after keys went back."""
+    `secrets` and does not belong to the publish server `origin` (or one of `also`, the private-network
+    address of a private app, ORCH-3999): the second check after keys went back."""
     for m in _MD_DEST.finditer(s):
         dest = m.group(1) if m.group(1) is not None else m.group(2)
         if not any(x in dest for x in secrets):
             continue
         try:
             p = urllib.parse.urlsplit(dest.strip())
-            ok = (p.scheme, p.netloc.lower()) == origin and not p.username and not p.password
+            ok = (p.scheme, p.netloc.lower()) in (origin, *also) and not p.username and not p.password
         except ValueError:
             ok = False
         if not ok or any(c.isspace() for c in dest) or "://" in dest.split("://", 1)[-1]:
@@ -1532,6 +1533,43 @@ def _app_tokens(root: Path) -> dict:
         for k, v in saved.items()
         if isinstance(k, str) and _APP_NAME.fullmatch(k) and isinstance(v, str) and _APP_TOKEN.fullmatch(v)
     }
+
+
+def _app_origins(root: Path) -> list[tuple[tuple[str, str], dict]]:
+    """[(origin, {app name: view token})]: the publish server's own address with every app this workspace
+    published, then (ORCH-3999) the private-network address publish gave an app that is only on the private
+    network (`reach` private: `https://publish.internal.example/a/<name>`, kept in the Publish list next to
+    the keys, no token in it), with only that app's token. Nothing when not connected or nothing published."""
+    origin = _publish_origin(root)
+    tokens = _app_tokens(root) if origin else {}
+    if not tokens:
+        return []
+    out: dict[tuple[str, str], dict] = {origin: tokens}
+    ledger = _saved(net.secrets_dir(root) / "files" / "shares.json")
+    apps = ledger.get("apps")
+    for a in apps if isinstance(apps, list) else []:
+        if not isinstance(a, dict) or a.get("reach") != "private":
+            continue
+        name = a.get("name")
+        if not isinstance(name, str) or name not in tokens or not isinstance(a.get("url"), str):
+            continue
+        try:
+            u = urllib.parse.urlsplit(a["url"].strip())
+        except ValueError:
+            continue
+        if (
+            u.scheme not in ("http", "https")
+            or not u.hostname
+            or u.username
+            or u.password
+            or u.query
+            or u.fragment
+        ):
+            continue
+        if u.path.rstrip("/") != f"/a/{name}":
+            continue
+        out.setdefault((u.scheme, u.netloc.lower()), {})[name] = tokens[name]
+    return list(out.items())
 
 
 def _with_token(url: str, origin: tuple[str, str], tokens: dict) -> str:
@@ -1583,30 +1621,37 @@ def whole_links(root: Path, obj):
     link string and a link inside text alike (the word-start guard of ORCH-3346 applies). `obj` itself when
     this workspace shared nothing."""
     out = with_own_link_keys(root, obj, in_text=True)
-    origin = _publish_origin(root)
-    tokens = _app_tokens(root) if origin else {}
-    if not tokens:
+    groups = [(origin, tokens, _app_link_rx(origin)) for origin, tokens in _app_origins(root)]
+    if not groups:
         return out
-    rx = _app_link_rx(origin)
 
     def text(o: str) -> str:
         if "/a/" not in o:
             return o
-        if not any(c.isspace() for c in o) and (w := _with_token(o, origin, tokens)) != o:
-            return w
-        return rx.sub(
-            lambda m: (
-                m.group(0) if _inside_other_address(o, m.start()) else _with_token(m.group(0), origin, tokens)
-            ),
-            o,
-        )
+        if not any(c.isspace() for c in o):
+            for origin, tokens, _ in groups:
+                if (w := _with_token(o, origin, tokens)) != o:
+                    return w
+        for origin, tokens, rx in groups:
+            o = rx.sub(
+                lambda m, o=o, origin=origin, tokens=tokens: (
+                    m.group(0)
+                    if _inside_other_address(o, m.start())
+                    else _with_token(m.group(0), origin, tokens)
+                ),
+                o,
+            )
+        return o
 
-    secrets = tuple(tokens.values()) + tuple(_saved(net.secrets_dir(root) / "files" / "keys.json").values())
+    origins = tuple(g[0] for g in groups)
+    secrets = tuple(t for _, tokens, _ in groups for t in tokens.values()) + tuple(
+        _saved(net.secrets_dir(root) / "files" / "keys.json").values()
+    )
 
     def walk(o):
         if isinstance(o, str):
             w = text(o)
-            return o if w != o and _key_in_outside_address(w, origin, secrets) else w
+            return o if w != o and _key_in_outside_address(w, origins[0], secrets, origins[1:]) else w
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):
@@ -1622,13 +1667,13 @@ def mask_own_links(root: Path, obj):
     (ORCH-3539 A1): the view token of an app THIS workspace published is left out (with its `?token=`)
     only where it sits in a link to exactly that app on this workspace's publish server. Every other
     token, key or secret stays and is still refused by the scan."""
-    origin = _publish_origin(root)
-    tokens = _app_tokens(root) if origin else {}
-    if not tokens:
+    groups = [
+        (tokens, _app_link_rx(origin, r"apv_[A-Za-z0-9_-]{16,128}")) for origin, tokens in _app_origins(root)
+    ]
+    if not groups:
         return obj
-    rx = _app_link_rx(origin, r"apv_[A-Za-z0-9_-]{16,128}")
 
-    def hide(m):
+    def hide(m, tokens):
         if m.group("tok") is None or tokens.get(m.group("name")) != m.group("tok"):
             return m.group(0)
         if _inside_other_address(m.string, m.start()):
@@ -1638,9 +1683,14 @@ def mask_own_links(root: Path, obj):
             return g  # an address a browser could move to another app: the token is refused
         return g[: a - len("?token=")] + g[b:]  # only `?token=<that token>` leaves the scanned copy
 
+    def masked(o: str) -> str:
+        for tokens, rx in groups:
+            o = rx.sub(lambda m, tokens=tokens: hide(m, tokens), o)
+        return o
+
     def walk(o):
         if isinstance(o, str):
-            return rx.sub(hide, o) if "apv_" in o else o
+            return masked(o) if "apv_" in o else o
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):
