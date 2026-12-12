@@ -361,6 +361,78 @@ def test_a_review_github_does_not_count_says_what_the_owner_changes(ws):
     assert "base branch policy prohibits" in why and "code owner of these files in .github/CODEOWNERS" in why
 
 
+# -- ORCH-3982: the failure paths of the queue's merge on a person's Merge card (runner.merge_said) ----------
+def _said_run(ws, gh):
+    tid, _ = _said_merge(ws, 1, f"{1:040d}")
+    add(ws, 1, ticket=tid)
+    asked = []
+    r, _ = make(ws, gh, FakeGit(), ask=lambda *a: asked.append(a) or "X")
+    r.run()
+    return r, asked
+
+
+def test_a_review_github_refuses_ends_out_and_never_tries_the_merge(ws):
+    gh = SaidGitHub(
+        {1: {"files": [".github/workflows/ci.yml"]}}, review_err="Can not approve this pull request"
+    )
+    _, asked = _said_run(ws, gh)
+    why = store.find(store.read(ws), url(1))["why"]
+    assert states(ws) == {1: "out"} and len(gh.reviews) == 1 and not gh.merged and not asked
+    assert "GitHub did not take the queue's review (Can not approve" in why and "CODEOWNERS" in why
+    assert gh.prs[1].get("state", "OPEN") == "OPEN"
+
+
+def test_an_approved_pull_request_github_does_not_merge_ends_out_with_one_review(ws):
+    """The queue's review stays on the head (GitHub has it); the entry ends out, the person merges, and the
+    queue approves only once."""
+    gh = SaidGitHub(
+        {1: {"files": [".github/workflows/ci.yml"]}}, merge_err="Required status check is expected"
+    )
+    _, asked = _said_run(ws, gh)
+    why = store.find(store.read(ws), url(1))["why"]
+    assert states(ws) == {1: "out"} and len(gh.reviews) == 1 and not gh.merged and not asked
+    assert "GitHub did not merge it (Required status check is expected)" in why
+
+
+class MergedAnywayGitHub(SaidGitHub):
+    """The merge call fails (a timeout, a 502), yet GitHub merged the pull request."""
+
+    def merge_pr(self, u, head):
+        self.prs[int(u.rsplit("/", 1)[1])]["state"] = "MERGED"
+        return "HTTP 502: Bad Gateway"
+
+
+def test_a_merge_that_failed_but_github_shows_merged_counts_as_merged(ws):
+    gh = MergedAnywayGitHub({1: {"files": [".github/workflows/ci.yml"]}})
+    _said_run(ws, gh)
+    assert states(ws) == {1: "merged"} and len(gh.reviews) == 1
+    assert "the merge queue merged it as bot" in store.find(store.read(ws), url(1))["why"]
+
+
+def test_no_room_for_the_review_waits_again_uses_no_try_and_approves_only_once(ws):
+    """No room in the write limit is no fault of the pull request (like NO_ROOM for a group): before ORCH-3982
+    each refusal used a try and the third left it out of the queue. The review is written only once."""
+    gh = SaidGitHub({1: {"files": [".github/workflows/ci.yml"]}})
+    refused = []
+
+    def take(kind, what):
+        if what.endswith(" review") and len(refused) < runner.MAX_TRIES:
+            refused.append(what)
+            return False
+        return True
+
+    logs = []
+    tid, _ = _said_merge(ws, 1, f"{1:040d}")
+    add(ws, 1, ticket=tid)
+    r, _ = make(ws, gh, FakeGit(), log=logs.append)
+    r._take = take
+    r.run()
+    row = store.find(store.read(ws), url(1))
+    assert len(refused) == runner.MAX_TRIES and row["state"] == "merged" and not row.get("tries")
+    assert len(gh.reviews) == 1 and gh.merged == [(url(1), f"{1:040d}")]
+    assert any("no room for the review" in line for line in logs)
+
+
 @pytest.mark.parametrize(
     "head, action, by",
     [
