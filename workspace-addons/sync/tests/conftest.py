@@ -36,6 +36,11 @@ def isolated_git(tmp_path, monkeypatch):
         monkeypatch.setenv(key, str(value))
     monkeypatch.delenv("ORCH_SYNC_REMOTE_PREVIEW", raising=False)
     monkeypatch.setattr(service, "ensure_running", lambda root: None)  # a set never starts a real loop here
+    from orch_sync import visibility
+
+    # the visibility probe never reaches the network in a test (test_visibility drives its seams itself)
+    monkeypatch.setattr(visibility, "_anonymous_read", lambda address: False)
+    monkeypatch.setattr(visibility, "_github_api", lambda parts: None)
 
 
 @pytest.fixture

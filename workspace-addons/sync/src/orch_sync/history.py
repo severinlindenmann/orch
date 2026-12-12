@@ -31,8 +31,8 @@ def _what(root, before, after):
 
 
 def _why(error):
-    if error == "offline":
-        return "could not reach your storage"
+    if error in repo.REMOTE_PROBLEMS:
+        return repo.REMOTE_PROBLEMS[error][1]
     if str(error).startswith("Sync stopped:") or "paused" in str(error).lower():
         return "stopped, something needs you"
     return "did not finish"
@@ -66,7 +66,7 @@ def note(root, now, text):
 def read(root, all_=False):
     """[{at, ok, text}] newest first (the last SHOWN unless all_, then oldest first); [] when unreadable."""
     try:
-        data = json.loads(repo.safe(root, FILE).read_text())
+        data = json.loads(repo.safe(root, FILE).read_text(encoding="utf-8"))
         rows = [
             {"at": str(e["at"])[:40], "ok": e["ok"] is True, "text": str(e["text"])[:120]}
             for e in data["entries"]

@@ -402,9 +402,20 @@ def test_crafted_deep_ticket_returns_none_and_never_raises():
 
 def test_size_caps():
     base = tk()
-    big = [{"at": T1, "by": "human:A", "text": f"n{i}"} for i in range(5001)]
+    big = [{"at": T1, "by": "human:A", "text": f"n{i}"} for i in range(50_001)]
     assert merge_ticket(base, up(base, T2, history=big), up(base, T3), NOW) is None
     assert merge_ticket(base, up(base, T2, note="x" * 2_100_000), up(base, T3), NOW) is None
+
+
+def test_two_long_copies_of_one_ticket_still_merge_and_merge_again():
+    base = tk()
+    mine = [{"at": T2, "by": "human:A", "text": f"mine {i}"} for i in range(3000)]
+    theirs = [{"at": T3, "by": "human:B", "text": f"theirs {i}"} for i in range(3000)]
+    merged = merge_ticket(base, up(base, T3, history=theirs), up(base, T2, history=mine), NOW)
+    assert merged is not None and len(merged["history"]) >= 6000
+    later = up(merged, T3, history=[*merged["history"], {"at": T3, "by": "human:B", "text": "one more"}])
+    again = merge_ticket(merged, later, up(merged, T2, title="Changed here"), NOW)
+    assert again is not None and len(again["history"]) > len(merged["history"])
 
 
 def test_garbage_types_never_raise():

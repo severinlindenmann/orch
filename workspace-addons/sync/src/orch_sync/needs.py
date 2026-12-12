@@ -219,13 +219,37 @@ def _deleted_group(root, items):
     ]
 
 
+def _since(value, now):
+    """A pause's start time as an aware ISO time; a missing or unreadable one (an old or edited pause) is now,
+    so one odd field never breaks the whole list."""
+    try:
+        when = datetime.fromisoformat(value)
+    except (AttributeError, TypeError, ValueError):
+        return now
+    return value if when.tzinfo else now
+
+
 def rows(root):
     state = cli.read(root, "state")
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     out = []
     paused = pause.verified_pause(root, state)  # an edited or planted pause shows nothing
     if paused:
-        if paused.get("kind") == "history":
+        paused = {**paused, "since": _since(paused.get("since"), now)}
+        if paused.get("kind") == "history" and paused["reason"] == pause.EMPTY_REMOTE:
+            out.append(
+                row(
+                    "history",
+                    "state",
+                    "Sync paused: the other copy of your tickets is empty or was made again. Your files stay as "
+                    "they are. Send your copy there, or wait for its next change.",
+                    paused["since"],
+                    "orch sync send-mine",
+                    ["Send my copy", "Wait"],
+                    tone="warn",
+                )
+            )
+        elif paused.get("kind") == "history":
             # no file to choose: take the other computer's history, or it clears by itself
             out.append(
                 row(
@@ -299,8 +323,9 @@ def rows(root):
                 if secret
                 else f"Sync paused: “{name}” changed here and on another computer."
             )
-            if "Many files" in reason:
-                text = reason + " Keep files to preserve every copy."
+            many = reason.startswith(pause.MANY) and paths.ARTIFACT.fullmatch(path)
+            if many:
+                text = reason + " Delete them removes them on every computer; Keep mine keeps them."
             if reason == pause.JUMP and path == "ticket-counter.json":
                 # LOW-5: either choice lets the far-numbered tickets you reviewed arrive; only the counter differs.
                 text = (
@@ -356,15 +381,35 @@ def rows(root):
                         },
                     ),
                 ]
+                if many:
+                    n = sum(bool(paths.ARTIFACT.fullmatch(p)) for p in paused["files"])
+                    acts.insert(
+                        0,
+                        action(
+                            "Delete them",
+                            "delete-them",
+                            path,
+                            review={
+                                "title": f"Delete {'these ' + str(n) + ' files' if n > 1 else 'this file'}?",
+                                "body": "They are removed on every computer that syncs."
+                                if n > 1
+                                else "It is removed on every computer that syncs.",
+                                "done": "Deleted.",
+                            },
+                        ),
+                    )
             out.append(
                 row(
                     "secret" if secret else "paused",
                     key,
                     text,
                     paused["since"],
-                    f"orch sync resolve {shlex.quote(path)} --keep mine|theirs",
+                    f"orch sync resolve {shlex.quote(path)} "
+                    + ("--delete|--keep mine|theirs" if many else "--keep mine|theirs"),
                     # a secret with no file to leave out has no choice to offer: a notice, not a question
-                    None if secret and not any(acts) else ["Keep mine", "Keep theirs"],
+                    None
+                    if secret and not any(acts)
+                    else (["Delete them"] if many else []) + ["Keep mine", "Keep theirs"],
                     title=Path(path).name,
                     actions=[a for a in acts if a],
                 )
