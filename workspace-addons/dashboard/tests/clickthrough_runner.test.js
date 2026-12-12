@@ -373,3 +373,23 @@ test('a server that comes up only after the start limit is stopped too', async (
   await new Promise(ok => setTimeout(ok, 100));
   assert.equal(late.stopped, 1);
 });
+
+// ORCH-4007: a click-through run takes one host browser slot first; the holder child keeps it until the run ends.
+test('browserSlot waits for the holder child to say "held", and never runs on GitHub\'s machines', async () => {
+  const { browserSlot } = require('../clickthrough/run.cjs');
+  let argv = null;
+  const fake = (cmd, args) => {
+    argv = [cmd, ...args];
+    const c = new EventEmitter();
+    c.stdout = new EventEmitter(); c.stderr = new EventEmitter();
+    setImmediate(() => c.stdout.emit('data', 'held\n'));
+    return c;
+  };
+  const got = await browserSlot({ spawnIt: fake, log: () => {}, env: {} });
+  assert.ok(got, 'the holder child comes back once it holds the slot');
+  assert.deepEqual(argv.slice(3, 5), ['hold', 'browser']);
+  assert.match(argv[2], /workspace[\\/]src[\\/]orch[\\/]hostslots\.py$/);
+  assert.equal(await browserSlot({ spawnIt: () => { throw new Error('must not start'); }, env: { RUNNER_ENVIRONMENT: 'github-hosted' } }), null);
+  const failing = await browserSlot({ spawnIt: () => { throw new Error('no python3'); }, log: () => {}, env: {} });
+  assert.equal(failing, null, 'no python3: the run goes on without a slot');
+});
