@@ -594,9 +594,23 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     # with a core that reads a request's unread body away (ReadsWholeBody): otherwise its rest would be read as
     # the next request.
     protocol_version = "HTTP/1.1" if hasattr(ReadsWholeBody, "_drain") else "HTTP/1.0"
+    # How long a kept connection waits for its next request: longer than a proxy keeps an idle one (Caddy: 2
+    # min), so the proxy always gives it up first and never sends a request (a POST it cannot repeat) into
+    # the moment this side closes it. Reading a request itself keeps the short `timeout`.
+    keep_idle = 130
+
+    def handle(self):
+        self.close_connection = True
+        self.handle_one_request()
+        while not self.close_connection:
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(self.keep_idle)
+            self.handle_one_request()
 
     def parse_request(self):
         self._sized = self._answered = False
+        with contextlib.suppress(OSError):  # the request line came: the rest of it gets the short wait
+            self.connection.settimeout(self.timeout)
         ok = super().parse_request()
         if ok and self.headers.get("Transfer-Encoding"):
             self.close_connection = (
@@ -618,6 +632,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         super().send_header(keyword, value)
 
     def end_headers(self):
+        if not getattr(
+            self, "_answered", False
+        ):  # an interim answer (100 Continue): not the request's answer
+            return super().end_headers()
         if not getattr(self, "_sized", False):
             self.close_connection = True  # no length (an event stream): its end is the close
         if getattr(self.rfile, "left", 0) > 0:

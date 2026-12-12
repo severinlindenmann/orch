@@ -89,3 +89,46 @@ def test_a_body_in_chunks_closes_the_connection(server):
     head = out.split(b"\r\n\r\n", 1)[0].lower()
     if srv_mod.Handler.protocol_version == "HTTP/1.1":
         assert b"connection: close" in head
+
+
+def test_a_kept_connection_waits_longer_than_one_request_may_take(server, monkeypatch):
+    """The idle wait for the next request outlives a proxy's own idle time (keep_idle), while reading a request
+    keeps the short timeout: here 0.3 s per request, and the next one comes after 1 s on the same connection."""
+    if srv_mod.Handler.protocol_version != "HTTP/1.1":
+        pytest.skip("a core without ReadsWholeBody draining keeps HTTP/1.0")
+    monkeypatch.setattr(srv_mod.Handler, "timeout", 0.3)
+    monkeypatch.setattr(srv_mod.Handler, "keep_idle", 5)
+    c = _conn(server)
+    try:
+        assert _one(c, "GET", "/style.css")[0] == 200
+        sock = c.sock
+        import time
+
+        time.sleep(1.0)
+        assert _one(c, "GET", "/app.js")[0] == 200 and c.sock is sock
+    finally:
+        c.close()
+
+
+def test_100_continue_does_not_end_the_connection(server):
+    if srv_mod.Handler.protocol_version != "HTTP/1.1":
+        pytest.skip("a core without ReadsWholeBody draining keeps HTTP/1.0")
+    s = socket.create_connection(("127.0.0.1", int(server.rsplit(":", 1)[1])), timeout=5)
+    try:
+        s.sendall(b"GET /style.css HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: 100-continue\r\n\r\n")
+        out = b""
+        while b"text/css" not in out or not out.rstrip().endswith(b"}") and len(out) < 200000:
+            got = s.recv(65536)
+            if not got:
+                break
+            out += got
+            if b"\r\n\r\n" in out.split(b"100 Continue", 1)[-1]:
+                break
+        interim, rest = out.split(b"\r\n\r\n", 1)
+        assert b"100 Continue" in interim and b"connection: close" not in interim.lower()
+        assert (
+            b" 200 " in rest.split(b"\r\n", 1)[0]
+            and b"connection: close" not in rest.split(b"\r\n\r\n")[0].lower()
+        )
+    finally:
+        s.close()
