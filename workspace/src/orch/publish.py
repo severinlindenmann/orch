@@ -1485,6 +1485,8 @@ def pack(
                 rel = p.relative_to(folder).as_posix()
                 if p.is_symlink() or f in SKIP_DIRS or f.startswith(".") or not p.is_file():
                     continue
+                if SECRET_NAMES.match(f):  # key files stay out of an app, as of a folder (ORCH-4021, R5.2)
+                    continue
                 if rel == "app.toml" and (reach is not None or auth is not None):
                     raw = _override(p.read_text(encoding="utf-8"), reach, auth).encode("utf-8")
                     info = tarfile.TarInfo(rel)

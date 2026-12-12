@@ -588,6 +588,8 @@ def test_pack_skips_dot_entries_and_refuses_workspace_root(tmp_path):
     (app / "index.html").write_text("hi")
     (app / ".env.local").write_text("SECRET=1")
     (app / ".claude/x").write_text("x")
+    for key in ("key.pem", "id_rsa", "credentials.json", "secrets.toml"):  # ORCH-4021: key files stay out
+        (app / key).write_text("x")
     with pytest.raises(Refused, match="workspace root"):
         publish.pack(app, None)
     import shutil

@@ -41,7 +41,7 @@ The file, folder and app names and every path inside are scanned for secrets; wh
 not (owner decision ORCH-4021, R5.2: compressed video and pictures always looked like secrets). Secret-looking
 files (below) are still left out of page bundles.
 
-This checks the local files, not whether a deployed app's pages or pictures load. Publishing scans again
+This checks the local files, not whether a deployed app's pages or pictures load. Publishing checks the names again
 so edits made after checking cannot bypass the check.
 
 ## Keep a link, change what is behind it
@@ -420,6 +420,7 @@ Folder format: `contracts/crypto.md` "Folder bundle" (vector `contracts/vectors/
 leaves out dot files and folders (`.env`, `.git`), `node_modules`, `__pycache__`, symlinks and secret-looking files
 (`*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*.json`, `secrets.*`, ...), refuses
 names the viewer can't read (`\`, over 255 characters, not valid text), and prints the shared and left-out file names.
+An app (`orch publish app`) leaves out the same dot files and secret-looking files.
 
 How HTML stays safe (for security review):
 - The file page itself keeps a strict CSP: `script-src 'self'` (no inline, no eval), `img-src 'self' data: blob: https:` (https for images in markdown),
