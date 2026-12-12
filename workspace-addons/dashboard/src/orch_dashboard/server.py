@@ -586,7 +586,70 @@ BROWSE_OWN = {
 
 
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
-    timeout = 10  # a short body must not hold a thread
+    timeout = 10  # a short body must not hold a thread (and a connection idle this long is closed)
+    # ORCH-3907: a connection carries more than one request. Over the private network every new connection to
+    # this server cost one more round trip (about 40 ms) and a proxy (Caddy) dialled one for each of the ~100
+    # requests of a page: 160-180 ms per request over the proxy, 1-2 ms here. Only an answer that says its length
+    # keeps the connection open (an event stream or any other answer without one closes it, as before), and only
+    # with a core that reads a request's unread body away (ReadsWholeBody): otherwise its rest would be read as
+    # the next request.
+    protocol_version = "HTTP/1.1" if hasattr(ReadsWholeBody, "_drain") else "HTTP/1.0"
+    # How long a kept connection waits for its next request: longer than a proxy keeps an idle one (Caddy: 2
+    # min), so the proxy always gives it up first and never sends a request (a POST it cannot repeat) into
+    # the moment this side closes it. Reading a request itself keeps the short `timeout`.
+    keep_idle = 130
+
+    def handle(self):
+        self.close_connection = True
+        self.handle_one_request()
+        while not self.close_connection:
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(self.keep_idle)
+            self.handle_one_request()
+
+    def parse_request(self):
+        self._sized = self._answered = False
+        with contextlib.suppress(OSError):  # the request line came: the rest of it gets the short wait
+            self.connection.settimeout(self.timeout)
+        ok = super().parse_request()
+        if ok and self.headers.get("Transfer-Encoding"):
+            self.close_connection = (
+                True  # a body in chunks is never read here: its rest must not be a request
+            )
+        return ok
+
+    def send_response(self, code, message=None):
+        if getattr(self, "_answered", False):
+            self.close_connection = True  # a second answer to one request: the connection carries no more
+        self._sized, self._answered = False, True
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-length":
+            self._sized = True
+        elif keyword.lower() == "connection" and value.lower() == "close":
+            self._said_close = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        if not getattr(
+            self, "_answered", False
+        ):  # an interim answer (100 Continue): not the request's answer
+            return super().end_headers()
+        if not getattr(self, "_sized", False):
+            self.close_connection = True  # no length (an event stream): its end is the close
+        if getattr(self.rfile, "left", 0) > 0:
+            self.close_connection = (
+                True  # a body not read (a refusal): ReadsWholeBody closes after it, say so now
+            )
+        if (
+            self.close_connection
+            and self.request_version == "HTTP/1.1"
+            and not getattr(self, "_said_close", False)
+        ):
+            super().send_header("Connection", "close")  # the other side must not send a next request on it
+        self._said_close = False
+        super().end_headers()
 
     def __init__(self, *a, root: Path, orch_bin: str | None, puller: ViewPuller, session=None, **kw):
         self.root, self.orch_bin, self.puller, self.session = root, orch_bin, puller, session

@@ -650,7 +650,7 @@ def idle_notices(root: Path) -> list[dict]:
                 else f'The workspace "{name}" has had no contact for a while: the relay unlinks it '
                 f"{net.when(until)} unless it connects. After that the admin must link it again."
             )
-            out.append({"id": wid, "kind": kind, "name": name, "until": until, "text": text})
+            out.append({"id": wid, "kind": kind, "device": word, "name": name, "until": until, "text": text})
     return out
 
 
