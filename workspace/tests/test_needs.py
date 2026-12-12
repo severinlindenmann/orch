@@ -447,7 +447,7 @@ def test_a_loop_without_a_registry_entry_is_alive_while_its_heartbeat_is_fresh(p
     from orch import services
 
     monkeypatch.setattr(services, "_services", lambda root: {"monitor": {}})
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
     now = proj / ".orch" / "run" / "monitor" / "alive"
     now.parent.mkdir(parents=True, exist_ok=True)
     now.write_text("", encoding="utf-8")
