@@ -188,7 +188,7 @@ def test_command_line_status_and_run(slots):
 
 
 def _config(n: int, dist: str = "load", worker: bool = False):
-    opt = types.SimpleNamespace(numprocesses=n, tx=["popen"] * n, dist=dist)
+    opt = types.SimpleNamespace(numprocesses=n, tx=["popen"] * n, dist=dist, collectonly=False)
     c = types.SimpleNamespace(option=opt)
     if worker:
         c.workerinput = {}
@@ -268,5 +268,64 @@ def test_after_the_longest_wait_a_run_goes_on_without_a_slot(slots, monkeypatch)
         assert s is not None and s.index is None
         assert "going on without one" in said[-1]
     finally:
+        p.kill()
+        p.wait()
+
+
+def test_a_planted_file_at_one_index_does_not_block_the_slot(slots, tmp_path):
+    (slots / "tests.0.lock").symlink_to(tmp_path / "elsewhere")
+    with hostslots.acquire("tests", "me", wait=False, d=slots) as s:
+        assert s is not None and s.index == 1
+
+
+def test_an_unreadable_process_list_never_waits(slots, monkeypatch):
+    p = _holder(slots)
+    monkeypatch.setattr(hostslots, "_table", lambda: {})
+    said = []
+    try:
+        s = hostslots.acquire("tests", "me", d=slots, say=said.append, timeout=5)
+        assert s is not None and s.index is None and "process list" in said[0]
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_a_waiter_whose_place_was_removed_takes_a_new_one(slots, monkeypatch):
+    p = _holder(slots)
+    real = hostslots._waiters
+    calls = []
+
+    def waiters(kind, d):
+        calls.append(1)
+        if len(calls) == 2:
+            for f in d.glob(f"{kind}.wait.*"):
+                f.unlink()  # someone removed our file
+        return real(kind, d)
+
+    monkeypatch.setattr(hostslots, "_waiters", waiters)
+    try:
+        assert hostslots.acquire("tests", "me", d=slots, poll=0.02, timeout=0.3) is None
+        assert len(calls) >= 3 and not list(slots.glob("tests.wait.*"))  # back in line, then gone at the end
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_hold_gives_up_its_place_when_the_caller_goes(slots):
+    p = _holder(slots)
+    env = {**os.environ, hostslots.ENV_DIR: str(slots), "PYTHONPATH": SRC}
+    cmd = [sys.executable, "-m", "orch.hostslots", "hold", "tests", "ct"]
+    h = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    try:
+        for _ in range(100):
+            if hostslots.status(slots)["waiting"]["tests"]:
+                break
+            time.sleep(0.05)
+        assert hostslots.status(slots)["waiting"]["tests"] == [h.pid]
+        h.stdin.close()  # the click-through runner died
+        assert h.wait(timeout=10) == 0
+        assert hostslots.status(slots)["waiting"]["tests"] == []
+    finally:
+        h.kill()
         p.kill()
         p.wait()

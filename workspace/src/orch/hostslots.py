@@ -40,6 +40,7 @@ from pathlib import Path
 
 SHARED = Path("/Users/Shared/orch-locks")
 CI_LOCK = "heavy"  # scripts/mac-runner/lock.sh: the runner's current job
+CI_LOCK_TTL_S = 150 * 60  # lock.sh's ORCH_LOCK_TTL_MIN default
 KINDS = ("tests", "browser")
 DEFAULTS = {"tests": 1, "browser": 2}
 POLL_S = 2.0
@@ -245,6 +246,11 @@ def ci_job() -> dict | None:
         return None
     if not _alive(pid):
         return None
+    with contextlib.suppress(OSError):
+        if (
+            time.time() - h.stat().st_mtime > CI_LOCK_TTL_S
+        ):  # lock.sh's own limit: stale whatever its pid says
+            return None
     return {"pid": pid, "tag": rec.get("tag", "ci"), "since": rec.get("since", "")}
 
 
@@ -310,6 +316,21 @@ def _waiters(kind: str, d: Path) -> list[tuple[int, int, int]]:
     return sorted(out)
 
 
+def _enter_line(kind: str, d: Path, rec: dict) -> tuple[Path, int]:
+    """A locked waiter file with its record, made under a hidden name and renamed into place: other waiters
+    never see it unlocked or empty."""
+    me = rec["pid"]
+    tmp = d / f".{kind}.wait.{me}.{time.time_ns()}"
+    fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o660)
+    if not _try_lock(fd):
+        os.close(fd)
+        raise OSError("a new waiter file could not be locked")
+    _write(fd, rec)
+    path = d / f"{kind}.wait.{me}"
+    os.replace(tmp, path)
+    return path, fd
+
+
 def _busy_words(kind: str, d: Path) -> str:
     now = time.time()
     parts = []
@@ -340,26 +361,36 @@ def acquire(
     if off():
         return Slot(kind, None, None, None)
     d = d or folder()
-    got = inherited(kind, d)
+    table = _table()
+    if not table:  # the process table can not be read: never wait (maybe for our own parent's slot)
+        if say:
+            say(f"orch: the process list can not be read; going on without a {kind} slot")
+        return Slot(kind, None, None, None)
+    got = inherited(kind, d, table)
     if got:
         return Slot(kind, None, None, None, inherited=got)
     me = os.getpid()
-    since_ns = time.time_ns()
-    wpath = d / f"{kind}.wait.{me}"
-    wfd = _open(wpath)
-    _try_lock(wfd)
-    _write(wfd, {"pid": me, "tag": tag, "since_ns": since_ns, "first": first})
+    wpath, wfd = _enter_line(kind, d, {"pid": me, "tag": tag, "since_ns": time.time_ns(), "first": first})
     start = time.monotonic()
     said = -SAY_EVERY_S
     try:
         while True:
+            if os.fstat(wfd).st_nlink == 0:  # our place in line was removed: take a new one (at the end)
+                with contextlib.suppress(OSError):
+                    os.close(wfd)
+                wpath, wfd = _enter_line(
+                    kind, d, {"pid": me, "tag": tag, "since_ns": time.time_ns(), "first": first}
+                )
             lim = limits(d)
             cap = _capacity(kind, lim)
             line = _waiters(kind, d)
             if line and line[0][2] == me and len(holders(kind, d)) < cap:
-                for i in range(cap):
+                for i in range(cap + 4):  # a planted file at one index never blocks the budget
                     path = d / f"{kind}.{i}.lock"
-                    fd = _open(path)
+                    try:
+                        fd = _open(path)
+                    except OSError:  # a planted or foreign file: that slot is skipped, the others still count
+                        continue
                     if _try_lock(fd):
                         _write(fd, {"pid": me, "tag": tag, "since": time.time(), "folder": os.getcwd()})
                         return Slot(kind, i, fd, path)
@@ -439,11 +470,20 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return 0
     if cmd == "hold" and len(a) == 2:
-        s = acquire(a[0], a[1], say=_say)
-        print("held", flush=True)
-        with contextlib.suppress(Exception):
-            sys.stdin.read()  # until the caller's pipe closes (it ended or died)
-        s.release()
+        import threading
+
+        def watch() -> (
+            None
+        ):  # the caller's pipe closed (it ended or died): give up the place in line or the slot
+            with contextlib.suppress(Exception):
+                sys.stdin.read()
+            os._exit(0)
+
+        threading.Thread(target=watch, daemon=True).start()
+        acquire(a[0], a[1], say=_say)
+        with contextlib.suppress(OSError):
+            print("held", flush=True)
+        threading.Event().wait()  # the watcher ends this process
         return 0
     if cmd == "run" and len(a) >= 4 and a[2] == "--":
         with acquire(a[0], a[1], say=_say):

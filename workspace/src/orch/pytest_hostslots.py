@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import sys
 
-_SLOT = None
+_KEY = "_orch_host_slot"  # on the config: a pytest run inside a test (pytester) keeps the outer run's slot
 
 
 def _workers(config) -> int:
@@ -45,11 +45,12 @@ def skip_reason(config) -> str | None:
         return "GitHub's own machine"
     if getattr(config.option, "dist", "no") == "no" or _workers(config) <= 1:
         return "one process"
+    if getattr(config.option, "collectonly", False):
+        return "only collecting"
     return None
 
 
 def pytest_configure(config) -> None:
-    global _SLOT
     try:
         from orch import hostslots
 
@@ -60,17 +61,17 @@ def pytest_configure(config) -> None:
         before = _workers(config)
         if _cap(config, lim["workers"]):
             _say(f"orch: {before} test workers capped to {lim['workers']} (python -m orch.hostslots status)")
-        _SLOT = hostslots.acquire("tests", _tag(), say=_say, d=d)
+        setattr(config, _KEY, hostslots.acquire("tests", _tag(), say=_say, d=d))
         hostslots.lower_priority()
     except Exception as e:  # noqa: BLE001 - never fails a test run
         _say(f"orch: host test slot not used ({e.__class__.__name__}: {e})")
 
 
 def pytest_unconfigure(config) -> None:
-    global _SLOT
-    if _SLOT is not None:
-        _SLOT.release()
-        _SLOT = None
+    slot = getattr(config, _KEY, None)
+    if slot is not None:
+        slot.release()
+        setattr(config, _KEY, None)
 
 
 def _tag() -> str:
