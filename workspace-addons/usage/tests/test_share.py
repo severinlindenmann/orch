@@ -206,6 +206,11 @@ def test_a_broken_share_file_is_reported_not_used(cli, no_switcher, ws):
     (d / "share.json").write_text('{"schema": "orch.usage-share/1", "share": {"week_pct": 7}}')
     code, v = jrun(cli, "share")
     assert code == 0 and v["share"] is None and "could not be read" in v["warnings"][0]
+    # ORCH-3852: a change never replaces the unreadable file (the person's spread is in it): refused, kept as is
+    before = (d / "share.json").read_bytes()
+    code, v = jrun(cli, "share", "--preset", "sub", "--by", ME)
+    assert code == 2 and "could not be read" in v["error"] and (d / "share.json").read_bytes() == before
+    (d / "share.json").rename(d / "share-broken.json")
     assert jrun(cli, "share", "--preset", "sub", "--by", ME)[1]["share"] == share.PRESETS["sub"]["share"]
 
 
