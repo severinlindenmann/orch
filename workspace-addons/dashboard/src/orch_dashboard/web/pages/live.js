@@ -8,20 +8,12 @@ function liveFocusOn() {
 function livePageOf(id) {
   return addons().find(a => a.name === id && a.page?.live_session === true) || null;
 }
-// Sessions without a ticket (ORCH-364): the four New buttons right of the wall's counts (livewall.js, ORCH-1568) (the bar's New menu does the same,
-// pages/livebar.js window.LiveNew), on the tool and model of the Runs on row under them (ORCH-1617); the open ones show
-// on the wall, pinned until unpinned (ORCH-361).
+// Sessions without a ticket (ORCH-364): one Start menu under the wall's counts (ORCH-3738, UX audit 10 Dec: what needs
+// the person comes first, a start is a secondary choice that says its cost). It is the bar's New menu
+// (pages/livebar.js window.LiveNew), opened under this button; the open ones show on the wall, pinned until unpinned (ORCH-361).
 const liveWin = () => (typeof window === 'object' ? window : {});
-const liveSessions = () => (typeof state === 'object' && state && Array.isArray(state.sessions) ? state.sessions : []);
-function liveNewButtons() {
-  const kinds = liveWin().LiveNew?.kinds || [];
-  if (!kinds.length) return null;
-  return h('div', {className:'actions', role:'group', 'aria-label':'New session without a ticket', 'data-key':'live-new'},
-    kinds.map(n => {
-      const open = typeof liveBarNewOpen === 'function' && liveBarNewOpen(liveSessions(), n.kind);
-      return h('button', {type:'button', className:'btn outline sm', 'data-live-new':n.kind, 'data-key':'live-new-' + n.kind,
-        title:open ? 'Already open: go to it' : n.what}, iconEl(open ? 'chevron-right' : 'plus'), h('span', {}, open ? 'Go to ' + n.title : n.say || n.title));  // every button has its icon (ORCH-1695): + starts, > goes to the open one
-    }));
+function liveStartMenu() {
+  return typeof liveWin().LiveNew?.startMenu === 'function' ? liveWin().LiveNew.startMenu() : null;
 }
 function liveNextPage(r) {
   const a = livePageOf(r.id), label = addonLabel(a);
@@ -52,8 +44,6 @@ function liveOpenFromAddress(r, layer = liveWin().LiveLayer, known = typeof live
   return true;
 }
 if (typeof document === 'object') document.addEventListener('click', e => {
-  const b = e.target.closest?.('[data-live-new]');
-  if (b && typeof window.LiveNew?.start === 'function') { window.LiveNew.start(b.dataset.liveNew); return; }
   const o = e.target.closest?.('[data-live-open]');
   if (o && typeof window.LiveLayer?.open === 'function' && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
     e.preventDefault(); window.LiveLayer.open(o.dataset.liveOpen);

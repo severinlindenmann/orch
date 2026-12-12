@@ -232,3 +232,12 @@ shows the card with Open terminal only. Master: `.live-ok-t`, `.live-ok-cmd` (wi
   layout (New ticket in one column, Chat as list or conversation, Home with Finished below Needs you), the top bar
   stays one row ("Updated" goes first, then the page name ends with "…"; the master keeps at least 24 px for it with 8 px gaps), and the bar, the panel and its divider keep
   the scrollbar room on framed add-on pages too. Rule and check: the master DESIGN.md, "The room a page really has".
+
+## One Start menu (ORCH-3738, UX audit 10 Dec, finding 7)
+
+- The top of Live is what needs you first ("10 need you", the session count), then one secondary **Start…** button
+  (outline, small). It opens the same New session menu as the bar's New, under the button: Runs on, permissions, the
+  four kinds with "uses paid helper time" on each helper row, the helpers working. The four equal start buttons and
+  the Runs on row on the wall are gone; on a phone Start sits under the counts.
+- **Plain terminal** shows in both menus only where the owner turned on "Let me type into the plain terminal"
+  (Settings > People); without it a plain terminal could only be watched. The mockup always shows it.
