@@ -2,15 +2,18 @@
 open each core and add-on page twice in a new browser (cold, then warm) and fail on a slow page or a failed read.
 
 usage: python e2e/perf/page_times.py <base folder> [--tickets 2000] [--limits e2e/perf/limits.json]
-         [--against <develop's out/page-times.json>]
+         [--against <develop's out/page-times.json> [--also <an older develop run's page-times.json>]...]
 
 Run it like check_limits.py: orch installed as a tool and on PATH, ORCH_HOME a throwaway folder with
 ORCH_HOME_STRICT=1, PW_DIR the folder holding node_modules/playwright, <base> a throwaway folder.
 Per page (measure_dash.cjs --addons ... --warm): the time until it shows its content on the first open (cold) and on
 the second open right after (warm), and every read or add-on file that answered 400 or more.
 - The owner's limits (limits.json: page_cold_seconds 3, page_warm_seconds 1) fail the run nightly and by hand.
-- --against (the merge queue, R8.3): the limits are only shown; a page fails only when it is more than 30% slower
-  than on develop (check_limits.regressions), or when it fails here and works on develop.
+- --against (the merge queue, R8.3): the limits are only shown; a page fails only when it is more than 30% AND
+  more than 0.5 s slower than on develop (check_limits.regressions), or when it fails here and works on develop.
+  develop is the slowest number of its newest runs (--against plus each --also, check_limits.slowest_of, ORCH-3933):
+  the same page on develop took 0.28 s in one run and 1.03 s in another, and a group measured against develop's
+  fastest run failed on +0.2..0.6 s pages while every page stayed far under the owner's limits.
 - A read that answers 400 or more fails the run in both modes: that is a broken page, not a slow one (the Files
   page answered 502 and showed nothing).
 A miss is measured once more and the better number of the two counts (as check_limits.py). Writes
@@ -39,6 +42,9 @@ PAGE_ADDONS = (
     "factory", "files", "focus", "insights", "personal", "skills", "usage",
     "lessons", "pull-requests", "services", "automation",
 )  # fmt: skip
+# ORCH-3933: below this a page's difference against develop is runner noise (develop's own runs differ by up to 0.75 s
+# on one page). A real regression of a page is larger; the owner's limits (3 s cold, 1 s warm) still decide nightly.
+PAGE_FLOOR_SECONDS = 0.5
 
 
 def turn_on(ws: Path, orch: str, names: tuple[str, ...]) -> None:
@@ -98,8 +104,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tickets", type=int, default=2000)
     ap.add_argument("--limits", default=str(HERE / "limits.json"))
     ap.add_argument(
-        "--against", default=None, help="develop's out/page-times.json: fail only on a >30%% regression"
+        "--against", default=None, help="develop's out/page-times.json: fail only on a >30%% and >0.5 s regression"
     )
+    ap.add_argument("--also", action="append", default=[], help="the same file of an older develop run")
     a = ap.parse_args(argv)
     if os.environ.get("ORCH_HOME_STRICT") != "1":
         raise SystemExit("Run it in a throwaway home: ORCH_HOME=<throwaway folder>, ORCH_HOME_STRICT=1.")
@@ -113,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     ws = base / f"pages{a.tickets}"
     stand_in = baseline.seed(ws, a.tickets, orch, py) if not ws.exists() else None
-    develop = check_limits._develop(a.against) if a.against else None
+    develop = check_limits._develop(a.against, a.also) if a.against else None
     try:
         turn_on(ws, orch, ("dashboard", *PAGE_ADDONS))
         dash = measure(ws, orch, out / "pages-1.json")
@@ -151,10 +158,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _against(dash: dict, develop: dict | None) -> list[str]:
-    """The merge queue's verdict: failed reads, plus pages more than 30% slower than develop (when it has numbers)."""
+    """The merge queue's verdict: failed reads, plus pages more than 30% and more than 0.5 s slower than develop
+    (when it has numbers)."""
     bad = failed_reads(dash)
     if develop is not None:
-        bad += check_limits.regressions({}, dash, {"commands": {}, "dash": develop.get("dash")})[1]
+        dev = {"commands": {}, "dash": develop.get("dash")}
+        bad += check_limits.regressions({}, dash, dev, floor_seconds=PAGE_FLOOR_SECONDS)[1]
     return bad
 
 
