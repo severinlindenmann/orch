@@ -591,6 +591,21 @@ def _idle(root: Path, name: str) -> bool:
         return False
 
 
+HEARTBEATS = {"monitor": (("addons", "monitor", "now.json"), 120)}  # add-on: (file under .orch, max age s)
+
+
+def _heartbeat(root: Path, name: str) -> bool:
+    """ORCH-3906: a loop started by hand (`python -m orch_monitor run`) is not in the list of running
+    services, but it writes a file every 30 s. A file younger than the limit means it is alive."""
+    hb = HEARTBEATS.get(name)
+    if not hb:
+        return False
+    try:
+        return 0 <= time.time() - root.joinpath(".orch", *hb[0]).stat().st_mtime <= hb[1]
+    except OSError:
+        return False
+
+
 def workspace_rows(root: Path) -> list[dict]:
     """One row per active background add-on here: {addon, name, running, since, last_seen, pid?, url?}.
     `last_seen` is the last time it was seen running (kept in .orch/run/last-seen.json)."""
@@ -603,13 +618,14 @@ def workspace_rows(root: Path) -> list[dict]:
     rows, changed = [], False
     for name in svc:
         e = mine.get(name)
-        if e is not None:
+        alive = e is not None or _heartbeat(root, name)
+        if alive:
             seen[name] = _now()
             changed = True
         row = {
             "addon": name,
             "name": name,
-            "running": e is not None,
+            "running": alive,
             "since": e.get("started_at") if e else None,
             "last_seen": seen.get(name),
         }
