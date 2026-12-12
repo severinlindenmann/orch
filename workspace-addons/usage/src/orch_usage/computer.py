@@ -47,6 +47,7 @@ SHARED_FILES = (
     "starts.json",
 )
 MOVED = "moved.json"
+HISTORY_LOCK = ".history.lock"  # history.jsonl: appends and the take-over rewrite
 TAKE_OVER_GRACE_SECONDS = 120  # after a take-over, only the new owner may pick up the free lock this long
 SEEN_DAYS = 14  # a workspace whose Usage did not look for this long is left out of the list
 
@@ -166,31 +167,48 @@ def held(
         _unlock(f)
 
 
+def append_lines(p: Path, rows: list[dict]) -> None:
+    """Add lines to a history file under its own lock, so a rewrite of the file (taking over a workspace's old
+    history) never loses a line written meanwhile. Its own lock, never the Usage lock: callers may hold that one."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with held(p.parent / HISTORY_LOCK), open(p, "a", encoding="utf-8") as f:
+        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+
+
+def _replace(p: Path, body: str, prefix: str) -> None:
+    """Write a whole file at once; a write that fails leaves no temporary file behind."""
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=prefix, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.replace(tmp, p)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 # ---------------------------------------------------------------- taking over a workspace's old files
 
 
 def _merge_history(old: Path, new: Path, name: str) -> None:
-    rows = []
-    for p, mark in ((new, None), (old, name)):
-        try:
-            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
+    with held(new.parent / HISTORY_LOCK):  # no line written meanwhile is lost by the rewrite
+        rows = []
+        for p, mark in ((new, None), (old, name)):
             try:
-                r = json.loads(line)
-            except ValueError:
+                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
                 continue
-            if isinstance(r, dict):
-                if mark and not r.get("workspace"):
-                    r["workspace"] = mark
-                rows.append(r)
-    rows.sort(key=lambda r: str(r.get("at") or ""))  # stable: same second keeps file order
-    body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
-    fd, tmp = tempfile.mkstemp(dir=new.parent, prefix=".history.", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(body)
-    os.replace(tmp, new)
+            for line in lines:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict):
+                    if mark and not r.get("workspace"):
+                        r["workspace"] = mark
+                    rows.append(r)
+        rows.sort(key=lambda r: str(r.get("at") or ""))  # stable: same second keeps file order
+        _replace(new, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), ".history.")
 
 
 def _merge_accounts(old: dict, new: dict, name: str) -> tuple[dict, list[str]]:
@@ -270,8 +288,7 @@ def import_local(root: Path, shared: Path) -> bool:
         "after": "; ".join(notes) or None,
         "workspace": name,
     }
-    with open(shared / "history.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    append_lines(shared / "history.jsonl", [line])
     _write(loc / MOVED, {"to": str(shared), "at": now(), "files": present})
     return True
 
@@ -427,8 +444,7 @@ def _history(shared: Path, root: Path, what: str, who: str = "usage") -> None:
         "workspace": label(root),
     }
     shared.mkdir(parents=True, exist_ok=True)
-    with open(shared / "history.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(line, ensure_ascii=False) + "\n")
+    append_lines(shared / "history.jsonl", [line])
 
 
 def words(name: str) -> dict:

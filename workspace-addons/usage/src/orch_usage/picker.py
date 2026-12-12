@@ -37,7 +37,8 @@ Usage lock, and every later pick counts the open holds against what is left and 
 at once cannot both take the last dollars. finished() replaces the hold with what the start really spent, failed()
 gives the money back; both are final. Each start id is in the file once: a retry of a held, started or finished start gets the same
 answer and no second hold; a retry after failed() picks again into the same entry, so it still counts once.
-A hold that never started within HOLD_HOURS is treated as failed (the starter crashed).
+A hold that never started within HOLD_HOURS is treated as failed (the starter crashed); a start that never finished
+within STARTED_HOURS too (the helper crashed): what it really spent is in the readers' numbers, not in the hold.
 
 Days and weeks are UTC (the day starts at 00:00, the week on Monday 00:00). Entries older than KEEP_DAYS go.
 Only labels, numbers and times: never a key or login.
@@ -47,8 +48,6 @@ from __future__ import annotations
 
 import itertools
 import json
-import os
-import tempfile
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -58,6 +57,9 @@ from . import computer, store
 STARTS = "starts.json"
 SCHEMA = "orch.usage-starts/1"
 HOLD_HOURS = 2
+STARTED_HOURS = (
+    24  # a started helper that never said finished or failed (it crashed) gives its hold back then
+)
 KEEP_DAYS = 8
 MONEY_TYPES = ("api-key", "helper-tool")
 OPEN = ("held", "started")
@@ -130,10 +132,7 @@ def _save(root: Path, starts: dict) -> None:
     body = (
         json.dumps({"schema": SCHEMA, "starts": starts}, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
     )
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".starts.", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(body)
-    os.replace(tmp, _path(root))
+    computer._replace(_path(root), body, ".starts.")
 
 
 def _iso(t: datetime) -> str:
@@ -145,21 +144,24 @@ def _day(t: datetime) -> str:
 
 
 def _tidy(starts: dict, at: datetime) -> None:
-    """Old entries go; a hold that never started within HOLD_HOURS gives its money back."""
+    """Old entries go; a hold that never started within HOLD_HOURS, or a start that never finished within
+    STARTED_HOURS (its helper crashed), gives its money back."""
     keep_from = _day(at - timedelta(days=KEEP_DAYS))
     for sid in list(starts):
         e = starts[sid]
         if str(e.get("day", "")) < keep_from:
             del starts[sid]
             continue
-        if e.get("state") == "held":
-            try:
-                held_at = store.to_time(e["at"])
-            except (KeyError, ValueError):
-                held_at = at
-            if at - held_at > timedelta(hours=HOLD_HOURS):
-                e["state"] = "failed"
-                e["note"] = "never started"
+        hours = {"held": HOLD_HOURS, "started": STARTED_HOURS}.get(e.get("state"))
+        if hours is None:
+            continue
+        try:
+            since = store.to_time((e["state"] == "started" and e.get("started_at")) or e["at"])
+        except (KeyError, TypeError, ValueError):
+            since = at
+        if at - since > timedelta(hours=hours):
+            e["note"] = "never started" if e["state"] == "held" else "never finished"
+            e["state"] = "failed"
 
 
 # ---- what is used ---------------------------------------------------------------------------------------------
@@ -467,6 +469,8 @@ def _set(root: Path, sid: str, state: str, spent: float | None = None, at: datet
         if state in ("failed", "done") and e.get("state") not in OPEN:
             return False  # failed and finished are final; a second call changes nothing
         e["state"] = state
+        if state == "started":
+            e["started_at"] = _iso(at or datetime.now(UTC))
         if state == "done":
             e["spent"] = None if spent is None else round(float(spent), 4)
             e["ended"] = _iso(at or datetime.now(UTC))
@@ -474,9 +478,9 @@ def _set(root: Path, sid: str, state: str, spent: float | None = None, at: datet
         return True
 
 
-def started(root: Path, start: str) -> bool:
-    """The helper is running: its hold stays until finished() or failed()."""
-    return _set(root, start, "started")
+def started(root: Path, start: str, at: datetime | None = None) -> bool:
+    """The helper is running: its hold stays until finished() or failed(), or STARTED_HOURS (it crashed)."""
+    return _set(root, start, "started", at=at)
 
 
 def failed(root: Path, start: str) -> bool:

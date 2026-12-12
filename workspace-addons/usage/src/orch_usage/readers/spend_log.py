@@ -15,12 +15,19 @@ says since the start of the limit's period; the provider's own figure may differ
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import CreditUse
 
-MAX_BYTES = 20 * 1024 * 1024
+# Past this size a log is read from shortly before the period start only (the lines are written in time order),
+# never as a whole: the file is never rotated, and every decide/ask reads it several times (ORCH-3852).
+TAIL_FROM = 4 * 1024 * 1024
+WHOLE_MAX = 64 * 1024 * 1024  # a log read whole (a limit without a period start) is not read past this size
+STEP = 64 * 1024  # halving stops when the span is this small
+MARGIN = timedelta(days=2)  # a step's last line can come after later lines: start this much earlier
+# One process reads the same log many times per decision: the parsed lines are kept, and only new bytes read again.
+_CACHE: dict[str, dict] = {}
 
 
 def _when(text) -> datetime | None:
@@ -56,27 +63,108 @@ def _still_working(path: Path, row: dict) -> bool:
         return False
 
 
+def _parse(chunk: bytes) -> list[dict]:
+    out = []
+    for line in chunk.decode("utf-8", errors="replace").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def _time_after(f, pos: int, size: int) -> tuple[int, datetime | None]:
+    """The first whole line that starts after byte `pos` with a time: (its offset, its time); (size, None) if none."""
+    f.seek(pos)
+    if pos:
+        f.readline()  # the rest of a line cut in the middle
+    while True:
+        at = f.tell()
+        line = f.readline()
+        if not line or not line.endswith(b"\n"):
+            return size, None
+        try:
+            t = _when(json.loads(line).get("t"))
+        except (ValueError, AttributeError):
+            t = None
+        if t is not None:
+            return at, t
+
+
+def _offset(f, size: int, start: datetime) -> int:
+    """Where lines from `start` on begin, by halving: the log is written in time order."""
+    lo, hi = 0, size
+    while hi - lo > STEP:
+        mid = (lo + hi) // 2
+        _at, t = _time_after(f, mid, size)
+        if t is not None and t < start:
+            lo = mid
+        else:
+            hi = mid
+    if not lo:
+        return 0
+    f.seek(lo)
+    f.readline()
+    return f.tell()
+
+
+class _TooBig(Exception):
+    pass
+
+
+def _rows(path: Path, start: datetime | None) -> list[dict]:
+    """The log's lines as dicts: all of them, or for a big log those from shortly before `start`. Kept per process
+    and read on from where the last read ended while the file only grows."""
+    st = path.stat()
+    key, size = (st.st_dev, st.st_ino), st.st_size
+    want = None if start is None or size <= TAIL_FROM else start - MARGIN
+    c = _CACHE.get(str(path))
+    fits = (
+        c is not None
+        and c["key"] == key
+        and c["end"] <= size
+        and (c["from"] is None or (want is not None and c["from"] <= want))
+    )
+    with open(path, "rb") as f:
+        if fits and c["end"]:  # the same file, only grown? (a file written anew in place is read again)
+            f.seek(max(0, c["end"] - 64))
+            fits = f.read(min(64, c["end"])) == c["seam"]
+        if not fits:
+            base = _offset(f, size, want) if want is not None else 0
+            if want is None and size > WHOLE_MAX:
+                raise _TooBig
+            f.seek(max(0, base - 64))
+            seam = f.read(base - max(0, base - 64))  # the bytes before the start, to see a rewrite next time
+            c = {"key": key, "from": want if base else None, "end": base, "rows": [], "seam": seam}
+        f.seek(c["end"])
+        chunk = f.read(size - c["end"])
+    whole = chunk.rfind(b"\n") + 1
+    c["rows"].extend(_parse(chunk[:whole]))
+    c["end"] += whole
+    if whole:
+        c["seam"] = (c["seam"] + chunk[:whole])[-64:]
+    _CACHE[str(path)] = c
+    # a last line without its line end is counted now and read again next time (it may still be being written)
+    return c["rows"] + _parse(chunk[whole:]) if chunk[whole:].strip() else c["rows"]
+
+
 def read(source: dict, since: str | None) -> CreditUse:
     path = Path(str(source.get("path") or "")).expanduser()
     name = source.get("name")
     unnamed = source.get("unnamed") is True
     if not source.get("path") or not path.is_file():
         return CreditUse(spent=None, since=since, note="The spend log is not there.")
+    start = _when(since)
     try:
-        if path.stat().st_size > MAX_BYTES:
-            return CreditUse(spent=None, since=since, note="The spend log is too big to read.")
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = _rows(path, start)
+    except _TooBig:
+        return CreditUse(spent=None, since=since, note="The spend log is too big to read whole.")
     except OSError:
         return CreditUse(spent=None, since=since, note="The spend log could not be read.")
-    start = _when(since)
     rows, by_id = [], {}
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(row, dict):
-            continue
+    for row in lines:
         acct = row.get("account")
         if name is not None and acct != name and not (acct is None and unnamed):
             continue

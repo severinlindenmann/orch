@@ -124,6 +124,17 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def is_time(text) -> bool:
+    """A stored UTC time that is also a real date and time (the pattern alone lets 2026-13-45 through)."""
+    if not isinstance(text, str) or not _TIME.fullmatch(text):
+        return False
+    try:
+        to_time(text)
+    except ValueError:
+        return False
+    return True
+
+
 def to_time(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
@@ -181,7 +192,7 @@ def _check_limit(lim) -> bool:
         return False
     if lim.get("unit") not in UNITS or lim.get("period") not in PERIODS:
         return False
-    return not (lim["period"] == "until" and not _TIME.fullmatch(str(lim.get("until", ""))))
+    return not (lim["period"] == "until" and not is_time(lim.get("until")))
 
 
 def _check_rule(rule) -> bool:
@@ -199,7 +210,7 @@ def _check_rule(rule) -> bool:
     order = rule.get("order")
     if order is not None and (not isinstance(order, int) or isinstance(order, bool) or order < 1):
         return False
-    return ends is None or bool(_TIME.fullmatch(str(ends)))
+    return ends is None or is_time(ends)
 
 
 def _check_together(t) -> bool:
@@ -219,7 +230,7 @@ def _check_left(x) -> bool:
     v = x.get("value")
     if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 <= v <= LEFT_MAX:
         return False
-    return bool(_TIME.fullmatch(str(x.get("at", ""))))
+    return is_time(x.get("at"))
 
 
 def _check_account(a) -> bool:
@@ -237,7 +248,7 @@ def _check_account(a) -> bool:
         return False
     if a.get("left") is not None and not _check_left(a["left"]):
         return False
-    if a.get("credit_ends") is not None and not _TIME.fullmatch(str(a["credit_ends"])):
+    if a.get("credit_ends") is not None and not is_time(a["credit_ends"]):
         return False
     if a.get("removed") is not None and not isinstance(a["removed"], bool):
         return False
@@ -415,8 +426,7 @@ def _append_history(root: Path, rows: list[dict]) -> None:
 
     name = computer.label(root)
     rows = [r if r.get("workspace") else {**r, "workspace": name} for r in rows]
-    with open(usage_dir(root) / "history.jsonl", "a", encoding="utf-8") as f:
-        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    computer.append_lines(usage_dir(root) / "history.jsonl", rows)
 
 
 def _line(who: str, what: str, account: dict, before, after, at: datetime | None = None) -> dict:
@@ -515,7 +525,7 @@ def expire(accounts: list[dict], rows: list[dict], at: datetime | None = None, s
             what = f"limit until a date ended {say(ends)}" if say else "limit until a date ended"
             rows.append(_line(USAGE, what, a, old, copy.deepcopy(a["rule"]), at=at))
         ends = a["rule"].get("ends")
-        if ends and to_time(ends) <= at:
+        if ends and is_time(ends) and to_time(ends) <= at:
             old = copy.deepcopy(a["rule"])
             a["rule"] = copy.deepcopy(a["prev"]) if a.get("prev") else empty_rule()
             a["rule"]["ends"] = None
@@ -582,7 +592,7 @@ def check_known(k) -> dict:
     if lim is not None and (not isinstance(lim, (int, float)) or isinstance(lim, bool) or not lim > 0):
         raise Refused(f"The limit of credit {name} must be a number above 0.")
     since = k.get("since")
-    if since is not None and not (isinstance(since, str) and _TIME.fullmatch(since)):
+    if since is not None and not is_time(since):
         raise Refused(f"The reset day of credit {name} must look like 2026-11-17T00:00:00Z.")
     kinds = k.get("for") or []
     if not isinstance(kinds, list) or not all(x in KINDS for x in kinds):
@@ -821,6 +831,8 @@ def set_limit(
         raise Refused("A subscription limit is a percent, for example 90%.")
     if a["type"] != "subscription" and unit != "$":
         raise Refused(f"{a['label']} counts dollars, for example $25.")
+    if value is not None and not value > 0:
+        raise Refused("A limit is a number above 0. To take a limit away, write none.")
     if unit == "%" and value is not None and value > 100:
         raise Refused("A percent limit is at most 100%.")
     rule = copy.deepcopy(a["rule"])
@@ -929,8 +941,27 @@ def set_period(
     _rule_change(a, rows, who, f"counts over {PERIOD_WORDS[new]}", rule, end)
 
 
+def limits_words(rule: dict | None) -> str:
+    """The limits of a rule in a few words: '90% per week, $100 per month', or 'no limits'."""
+    parts = []
+    for lim in (rule or {}).get("limits") or []:
+        v = fmt_value(lim["value"], lim["unit"])
+        parts.append(
+            f"{v} until {str(lim.get('until'))[:10]}"
+            if lim["period"] == "until"
+            else f"{v} per {PERIOD_WORDS[lim['period']]}"
+        )
+    return ", ".join(parts) or "no limits"
+
+
+def after_end(a: dict) -> str:
+    """What a temporary rule falls back to when it ends (expire), in words: 'then no limits' (ORCH-3852)."""
+    return f"then {limits_words(a.get('prev'))}"
+
+
 def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "") -> None:
-    """End the current rule at a time; it then falls back to the rule before its last change. None: no end.
+    """End the current rule at a time; it then falls back to the rule before its last change (the history line says
+    to what: 'then no limits'; the owner kept this on ORCH-3852). None: no end.
     `said`: the end in the workspace's words for the history line ('2026-11-19 08:00')."""
     old = copy.deepcopy(a["rule"])
     if end is None:
@@ -941,7 +972,8 @@ def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = ""
         return
     a["rule"]["ends"] = end
     if a["rule"] != old:
-        rows.append(_line(who, f"rule ends {said or local_text(end)}", a, old, copy.deepcopy(a["rule"])))
+        what = f"rule ends {said or local_text(end)}, {after_end(a)}"
+        rows.append(_line(who, what, a, old, copy.deepcopy(a["rule"])))
 
 
 def set_left(a: dict, rows: list[dict], who: str, value: float | None, at: str | None = None) -> None:
@@ -1266,14 +1298,12 @@ def month_window(lim: dict, at: datetime) -> tuple[datetime, datetime]:
     this computer's time, worked out on the local calendar so a change of summer time never moves the reset."""
     local = at.astimezone().replace(tzinfo=None)
     anchor = None
-    if isinstance(lim.get("since"), str) and _TIME.fullmatch(lim["since"]):
+    if is_time(lim.get("since")):
         anchor = to_time(lim["since"]).astimezone().replace(tzinfo=None)
     if anchor is None:
         start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         nxt = _add_months(start, 1)
-    elif anchor > local:
-        start, nxt = anchor, _add_months(anchor, 1)  # not reset yet: nothing counts before it
-    else:
+    else:  # a reset day in the future counts back: a reset on the 17th typed on the 10th ran from last month's 17th
         n = (local.year - anchor.year) * 12 + local.month - anchor.month
         if _add_months(anchor, n) > local:
             n -= 1
