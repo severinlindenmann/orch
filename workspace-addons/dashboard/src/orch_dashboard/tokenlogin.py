@@ -88,6 +88,23 @@ def label_of(h, tok: dict | None) -> str | None:
     return label
 
 
+def is_owner(h, tok: dict | None) -> bool:
+    """A password or relay session of the workspace's owner while it may still act (ORCH-3948): the owner's own
+    sign-in from another computer. A relay session is the owner when the relay gave it the right owner; a
+    password session when that person is the owner here. Taken from the session record, never from the request."""
+    if not tok or tok.get("door") not in ("password", "relay") or label_of(h, tok) is None:
+        return False
+    if tok.get("door") == "relay":
+        return tok.get("right") == "owner"
+    try:
+        from orch import signin
+
+        p = signin.person(h.root, tok.get("person"))
+    except Exception:  # noqa: BLE001 - no core, or a sign-in file that cannot be read: not the owner (fail closed)
+        return False
+    return bool(p and p.get("owner") is True)
+
+
 def _password_name(h, tok: dict | None) -> str | None:
     """The name of the person of a password session while they can still sign in, else None."""
     try:
