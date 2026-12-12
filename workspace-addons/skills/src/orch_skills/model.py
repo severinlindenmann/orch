@@ -307,7 +307,10 @@ def skills(root: Path, account_home: Path | None = None, keys: set[str] | None =
                 item["newer"] = "Your admin has newer shared settings; they arrive with the next relay update"
         items.append(item)
     _mark_copies(items)
+    still_here = {it["name"] for it in items if it["where"] == "admin"}
     for name, had in sorted(gone.items()):
+        if name in still_here:  # its delete stopped before its own files: the item above offers Remove
+            continue
         now_v = offered.get(name)
         item = {
             "id": item_id("skill", "admin", name),
@@ -323,6 +326,8 @@ def skills(root: Path, account_home: Path | None = None, keys: set[str] | None =
             "problems": [],
             "actions": ["restore"],
         }
+        if shared.unfinished(root / ".agents" / "skills" / name):  # its delete stopped halfway: Remove finishes it
+            item["actions"] = ["remove", "restore"]
         if now_v is not None and now_v > had:
             item["newer"] = "Your admin has a newer version than the one you removed"
         elif now_v is None and offered:

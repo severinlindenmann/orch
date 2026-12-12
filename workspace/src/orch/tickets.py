@@ -2233,8 +2233,8 @@ def mark_working(root: Path, tid: str, by: str, agent_label: str) -> None:
         ticket["started"] = True
         w = ticket.get("waiting_on") or {}
         if ticket["status"] not in ("open", "ready", "review") and not (
-            ticket["status"] == "waiting" and w.get("start") is True
-        ):  # a start that was waiting for a sign-in (wait_for_start) is Working again
+            ticket["status"] == "waiting" and (w.get("start") is True or w.get("signin") is True)
+        ):  # a start that was waiting for a sign-in (wait_for_start, wait_for_signin) is Working again
             return NO_WRITE if was_started else None
         ticket["status"] = "active"
         ticket["waiting_on"] = None
@@ -2298,11 +2298,37 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
             raise
 
 
+def wait_for_signin(root: Path, tid: str, line: str, by: str) -> bool:
+    """ORCH-3774: a start that did not happen because the helper tool is signed out (an answer that would
+    start it): the ticket is Waiting with one plain line, the same word on its page, the list and the CLI,
+    and goes on by itself once the sign-in works (renew.go_on). Done and Working tickets are left alone.
+    Returns True when it was moved."""
+
+    def op(ticket):
+        if hidden_kind(ticket) or ticket["status"] not in ("open", "ready", "review", "waiting"):
+            return NO_WRITE
+        w = ticket.get("waiting_on") or {}
+        if ticket["status"] == "waiting" and not (w.get("start") is True or w.get("kind") == "question"):
+            return NO_WRITE  # a dated or outside wait keeps its own reason; one for the sign-in is said once
+        ticket["status"] = "waiting"  # never "start": nothing failed to start, nothing was started
+        ticket["waiting_on"] = {"kind": "external", "ref": line[:200], "signin": True}
+        add_history(ticket, by, f"No helper started: {line}")
+        return True
+
+    try:
+        return apply_op(root, tid, op, by=SYSTEM)[1] is True
+    except (Refused, FileNotFoundError):
+        if ticket_path(root, tid).exists():
+            raise
+        return False
+
+
 def resume_after_start_wait(root: Path, tid: str, by: str) -> None:
     """The agent is up now: a ticket that wait_for_start put in Waiting is Working again."""
 
     def op(ticket):
-        if ticket["status"] != "waiting" or (ticket.get("waiting_on") or {}).get("start") is not True:
+        w = ticket.get("waiting_on") or {}
+        if ticket["status"] != "waiting" or (w.get("start") is not True and w.get("signin") is not True):
             return NO_WRITE
         ticket["status"] = "active"
         ticket["waiting_on"] = None
@@ -3008,10 +3034,13 @@ def set_prepare(
     why: str | None = None,
     run: str | None = None,
     line: str | None = None,
+    signin: bool = False,
 ) -> bool:
-    """Write where the prepare run stands. Prepared and Not prepared yet get one history line. Only a ticket
-    still in Backlog changes: one a person or a helper moved on meanwhile keeps its newer state, and an older
-    run's result never overwrites a newer run's. Returns True when written."""
+    """Write where the prepare run stands. signin (state waiting): it waits for the helper's sign-in, not
+    for a free helper (ORCH-3774); renew.go_on prepares it once the sign-in works. Prepared and Not
+    prepared yet get one history line. Only a ticket still in Backlog changes: one a person or a helper
+    moved on meanwhile keeps its newer state, and an older run's result never overwrites a newer run's.
+    Returns True when written."""
     if state not in PREPARE_STATES:
         raise ValueError(state)
 
@@ -3026,6 +3055,10 @@ def set_prepare(
             rec["run"] = run
         if why:
             rec["why"] = " ".join(str(why).split())[:200]
+        if signin and state == "waiting":
+            if cur.get("state") == "waiting" and cur.get("signin") is True:
+                return NO_WRITE  # said once
+            rec["signin"] = True
         if state == "prepared":  # what Prepare left, so Start can tell what changed since (ORCH-739)
             rec["seen"] = _prepare_seen(root, ticket)
         ticket["prepare"] = rec
@@ -3198,6 +3231,8 @@ def prepare_state(root: Path, ticket: dict) -> dict | None:
     state, why = p["state"], p.get("why")
     if state in ("waiting", "preparing", "not_prepared") and ticket.get("status") != "open":
         return None  # a person started the work meanwhile: Prepare is over, nothing to show
+    if state == "waiting" and p.get("signin") is True and why:  # ORCH-3774: no run and no line, on purpose
+        return {"state": state, "words": str(why), "signin": True}
     if state in ("waiting", "preparing"):
         from orch import runs, runs_live
 
@@ -6251,6 +6286,21 @@ def _attach_file(
     real_dir = Path(os.path.realpath(dest_dir))
     if real_dir != dest_dir or not str(real_dir).startswith(str(base / ".orch" / "tickets") + os.sep):
         raise Refused("The evidence folder of this ticket is not inside this workspace.")
+    try:
+        src_fd = os.open(cur_src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        raise Refused("evidence files cannot be refs. Give the real file.") from None
+    with os.fdopen(src_fd, "rb") as src:
+        if os.fstat(src.fileno()).st_size > MAX_PROOF_BYTES:
+            raise Refused(_too_big(cur_src.name))
+        data = src.read(MAX_PROOF_BYTES + 1)  # bounded: a file that grows while we copy is refused too
+    if len(data) > MAX_PROOF_BYTES:
+        raise Refused(_too_big(cur_src.name))
+    from orch import secretscan
+
+    secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+        data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+    )
     name = _proof_name(cur_src.name)
     dest, n = dest_dir / name, 1
     while True:
@@ -6258,32 +6308,22 @@ def _attach_file(
             fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
             break
         except FileExistsError:
+            # ORCH-3940: the same file proved on another step is the copy already there (one file on the
+            # ticket, not "name-2" beside it); a different file of that name gets the next free name
+            if _same_bytes(dest, data):
+                fd = None
+                break
             n += 1
             stem, dot, ext = name.rpartition(".")
             dest = dest_dir / (f"{stem}-{n}.{ext}" if dot and stem else f"{name}-{n}")
-    try:
-        src_fd = os.open(cur_src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:
-        os.close(fd)
-        os.unlink(dest)
-        raise Refused("evidence files cannot be refs. Give the real file.") from None
-    try:
-        with os.fdopen(src_fd, "rb") as src, os.fdopen(fd, "wb") as out:
-            if os.fstat(src.fileno()).st_size > MAX_PROOF_BYTES:
-                raise Refused(_too_big(cur_src.name))
-            data = src.read(MAX_PROOF_BYTES + 1)  # bounded: a file that grows while we copy is refused too
-            if len(data) > MAX_PROOF_BYTES:
-                raise Refused(_too_big(cur_src.name))
-            from orch import secretscan
-
-            secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
-                data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
-            )
-            out.write(data)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(dest)
-        raise
+    if fd is not None:
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(dest)
+            raise
     ev = {
         "type": "file",
         "ref": dest.relative_to(base).as_posix(),
@@ -6305,6 +6345,21 @@ def proof_present(root: Path, ev: dict) -> bool:
     if ev.get("type") != "file" or not ref.startswith(".orch/tickets/") or "/evidence/" not in ref:
         return True
     return (root / ref).is_file()
+
+
+def _same_bytes(path: Path, data: bytes) -> bool:
+    """True when `path` is a plain file (no link followed) holding exactly `data`. A pipe or device is never
+    opened (opening a pipe would wait for ever)."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return False
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode) or os.fstat(f.fileno()).st_size != len(data):
+            return False
+        return f.read(len(data) + 1) == data
 
 
 def proof_source(root: Path, tid: str, ev: dict) -> bytes | None:
@@ -6492,7 +6547,9 @@ def attach_name(hint, originals: bool = False) -> str:
         if originals:
             raise Refused(
                 "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF and "
-                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can."
+                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can. Any other file (a web "
+                "page, a table, code, a zip): put it in the ticket's artifacts folder (orch ticket "
+                "artifacts-dir <id>); it shows on the ticket by itself."
             )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
@@ -6792,6 +6849,19 @@ def _is_found_copy(root: Path, tid: str, f: Path) -> bool:
         return clean_found(json.loads(raw.decode("utf-8"))) == mine
     except (OSError, ValueError, Refused):
         return False
+
+
+def already_in_results(root: Path, tid: str, hint, data: bytes) -> dict | None:
+    """ORCH-3940: the file to attach is already in this ticket's artifacts folder (same name, same bytes),
+    e.g. a helper attaching the page it wrote there. Every file there shows on the ticket by itself, whatever
+    its type: nothing to attach. The entry of artifacts_list, else None."""
+    base = re.split(r"[\\/]", str(hint))[-1].strip()
+    if not base or not isinstance(data, bytes):
+        return None
+    for f in artifacts_list(root, tid):
+        if f["name"] == base and f["size"] == len(data) and _same_bytes(root / f["path"], data):
+            return f
+    return None
 
 
 def artifacts_list(root: Path, tid: str) -> list[dict]:

@@ -8,11 +8,14 @@ shots/<ticket>/       pictures taken with orch browse shot
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import netcheck
@@ -147,6 +150,56 @@ def read_state(run: Path) -> dict:
         return json.loads((run / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def _try_lock(fd: int) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def start_lock(run: Path, wait: float = 100.0, sleep=time.sleep, clock=time.monotonic):
+    """Only one broker start per ticket at a time: two `open` at once would start two brokers that delete each
+    other's profile and socket. Yields True once held, False when another start still holds it after `wait`
+    seconds (longer than one start may take). The operating system frees it when the holder dies."""
+    fd = os.open(run / "start.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = clock() + wait
+        got = _try_lock(fd)
+        while not got and clock() < deadline:
+            sleep(0.2)
+            got = _try_lock(fd)
+        try:
+            yield got
+        finally:
+            if got and sys.platform == "win32":
+                import msvcrt
+
+                with contextlib.suppress(OSError):
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)  # closing frees the POSIX lock
+
+
+def broker_lock(run: Path) -> int | None:
+    """The running broker's lock, held from before it touches the profile or socket until it exits (the operating
+    system frees it then, also when it is killed). None: another broker of this ticket runs or is starting."""
+    fd = os.open(run / "broker.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    if _try_lock(fd):
+        return fd
+    os.close(fd)
+    return None
 
 
 def clean_leftovers(run: Path) -> None:

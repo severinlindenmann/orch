@@ -415,7 +415,7 @@ def test_a_sandboxed_addon_page_cannot_use_the_session(live):
     them, even with the person's cookie in the jar."""
     root, port = live
     ck = session(root, port)
-    for op in ("update.start", "link.stop"):
+    for op in ("update.start", "dashboard.restart", "link.stop"):
         st, _, _ = post(
             port,
             "/api/act",

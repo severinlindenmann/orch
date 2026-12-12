@@ -353,11 +353,13 @@ class Switcher:
                         self.shared / "switcher.json",
                         {"workspace": me, "name": label(self.root), "since": now()},
                     )
+                    on = _switching_on(self.root)
                     _history(
                         self.shared,
                         self.root,
-                        f"{label(self.root)} switches the accounts now"
+                        lease_words(label(self.root), on)
                         + (f" ({prev} stopped)" if prev and not cur.get("taken") else ""),
+                        switching=on,
                     )
         except Exception:
             if self._f is None:
@@ -415,7 +417,22 @@ def take_over(root: Path, shared: Path, who: str) -> bool:
     return True
 
 
-def _history(shared: Path, root: Path, what: str, who: str = "usage") -> None:
+def _switching_on(root: Path) -> bool:
+    """Switch by itself (switching.switching_on, read here without importing switching)."""
+    from . import switching
+
+    try:
+        return switching.switching_on(root)
+    except Exception:  # noqa: BLE001 - the history line is words only
+        return False
+
+
+def lease_words(name: str, on: bool) -> str:
+    """The history line when a workspace's loop takes the lease (ORCH-3740): it only switches while switching is on."""
+    return f"{name} switches the accounts now" if on else f"{name} watches the accounts now"
+
+
+def _history(shared: Path, root: Path, what: str, who: str = "usage", switching: bool | None = None) -> None:
     line = {
         "at": now(),
         "who": who,
@@ -426,6 +443,8 @@ def _history(shared: Path, root: Path, what: str, who: str = "usage") -> None:
         "after": None,
         "workspace": label(root),
     }
+    if switching is not None:  # ORCH-3740: a lease line says whether switching was on when it was written
+        line["switching"] = switching
     shared.mkdir(parents=True, exist_ok=True)
     with open(shared / "history.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(line, ensure_ascii=False) + "\n")

@@ -67,3 +67,66 @@ def test_every_menu_addon_page_is_measured():
     script = (PERF / "measure_dash.cjs").read_text(encoding="utf-8")
     for page in ("#docs", "#settings", "#chat", "#review", "#home"):
         assert f"'{page}'" in script
+
+
+# ORCH-3933: develop's three newest perf runs before the queue groups #4703/#4704 (48728942928, 48675313750,
+# 48541690282) for the pages that failed there, and what the groups measured after the second measurement.
+_DEVELOP_RUNS = (
+    {"Tickets list": 396, "Tickets board": 300, "Search": 173, "Review (warm)": 155, "One ticket (warm)": 516,
+     "Chat": 276, "Live": 191, "Documentation": 306, "Documentation (warm)": 189, "Insights (warm)": 726,
+     "Files": 305},
+    {"Tickets list": 1295, "Tickets board": 554, "Search": 563, "Review (warm)": 170,
+     "One ticket (warm)": 371, "Chat": 515, "Live": 256, "Documentation": 279, "Documentation (warm)": 607,
+     "Insights (warm)": 933, "Files": 578},
+    {"Tickets list": 403, "Tickets board": 609, "Search": 415, "Review (warm)": 443, "One ticket (warm)": 301,
+     "Chat": 351, "Live": 167, "Documentation": 582, "Documentation (warm)": 307, "Insights (warm)": 761,
+     "Files": 287},
+)  # fmt: skip
+_GROUPS = (
+    {"Tickets list": 690, "Tickets board": 580, "Review (warm)": 360, "Live": 400, "Files": 550},  # #4704
+    {"Review (warm)": 390, "Chat": 690, "Documentation": 660, "Documentation (warm)": 560},  # #4703
+    {"Search": 480, "One ticket (warm)": 770, "Chat": 910, "Documentation": 800, "Documentation (warm)": 580,
+     "Insights (warm)": 950},  # the group before them
+)  # fmt: skip
+
+
+def _develop_files(tmp_path):
+    paths = []
+    for i, run in enumerate(_DEVELOP_RUNS):
+        p = tmp_path / f"develop-{i}.json"
+        p.write_text(json.dumps({"dash": {"rows": [_row(k, v) for k, v in run.items()]}}), encoding="utf-8")
+        paths.append(str(p))
+    return paths
+
+
+def test_the_blocked_queue_groups_pass_against_develops_three_newest_runs(tmp_path):
+    pt = _page_times()
+    first, *also = _develop_files(tmp_path)
+    develop = pt.check_limits._develop(first, also)
+    for group in _GROUPS:
+        now = {"rows": [_row(k, v) for k, v in group.items()]}
+        assert pt._against(now, develop) == []
+        # the old check (develop's newest run alone, 0.2 s floor) failed every one of these groups
+        assert pt.check_limits.regressions({}, now, pt.check_limits._develop(first))[1] != []
+
+
+def test_a_page_fails_only_when_both_30_percent_and_half_a_second_slower():
+    pt = _page_times()
+    develop = {"dash": {"rows": [_row("Chat", 300), _row("Factory", 1000), _row("Files", 2000)]}}
+    now = {"rows": [_row("Chat", 790), _row("Factory", 1600), _row("Files", 2550)]}
+    bad = pt._against(now, develop)
+    # Chat +163% but +0.49 s: noise. Factory +60% and +0.6 s: fails. Files +0.55 s but +27.5%: within 30%.
+    assert len(bad) == 1 and bad[0].startswith("Factory: 1.60 s")
+    assert pt._against({"rows": [_row("Chat", None, err="Timeout")]}, develop) == [
+        "Chat fails here but works on develop (0.30 s)"
+    ]
+    # a failed read stays blocking whatever the times
+    broken = {"rows": [_row("Chat", 200, failed=[("/api/chat", 500)])]}
+    assert pt._against(broken, develop) == ["Chat: /api/chat answered 500"]
+
+
+def test_the_queue_job_compares_with_develops_three_newest_runs():
+    wf = (PERF.parents[1] / ".github" / "workflows" / "perf.yml").read_text(encoding="utf-8")
+    pages = wf[wf.index("\n  pages:") :]
+    assert "-n page-times" in pages and '[ "$n" -ge 3 ] && break' in pages
+    assert 'also+=(--also "$f")' in pages
