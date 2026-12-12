@@ -122,21 +122,25 @@ pub fn replace(
     let tmp = blob_path(st, &format!("{id}.{}.tmp", util::rand_id(12)));
     std::fs::write(&tmp, &blob)?;
     // the quota again, the swap and the new size under one lock: parallel uploads cannot all pass, and a
-    // delete or sweep that removed the row meanwhile leaves no orphan blob
+    // delete or sweep that removed the row meanwhile leaves no orphan blob. The big-files mover's last step holds
+    // this lock too (ORCH-4026), so it never removes the new blob, and the old copy in S3 is dropped in the same step.
     let swapped = (|| {
         let c = st.db.lock().unwrap();
+        // a delete or sweep may have removed the row meanwhile: do not leave an orphan blob
         if db::get_file(&c, id)?.is_none() {
             return Err(ApiError::not_found("No such file."));
         }
         quota(st, &c, &w.id, id, stored)?;
         std::fs::rename(&tmp, blob_path(st, id))?;
         db::update_file_size(&c, id, size, stored)?;
+        db::s3_drop(&c, "file", id, None)?;
         Ok(())
     })();
     if let Err(e) = swapped {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
+    crate::bigfiles::nudge(st);
     Ok(json!({
         "id": id,
         "url": format!("{}/f/{}", st.cfg.public_url, id),
@@ -182,6 +186,7 @@ pub fn upload(
             return Err(e);
         }
     }
+    crate::bigfiles::nudge(st);
     Ok(json!({
         "id": id,
         "url": format!("{}/f/{}", st.cfg.public_url, id),
@@ -190,10 +195,17 @@ pub fn upload(
     }))
 }
 
-/// Deletes the row and the blob.
+/// Deletes the row and the blob; a copy in S3 is queued for deletion in the same step.
 pub fn remove(st: &State, id: &str) {
-    let _ = db::delete_file(&st.db.lock().unwrap(), id);
+    let queued = {
+        let c = st.db.lock().unwrap();
+        let _ = db::delete_file(&c, id);
+        db::s3_drop(&c, "file", id, None).unwrap_or(0)
+    };
     let _ = std::fs::remove_file(blob_path(st, id));
+    if queued > 0 {
+        crate::bigfiles::nudge(st);
+    }
 }
 
 fn state_of(st: &State, id: &str) -> ApiResult<FileRow> {
@@ -236,9 +248,32 @@ pub async fn page(St(st): St<State>, Path(id): Path<String>) -> Response {
 /// GET /f/<id>/blob
 pub async fn blob(St(st): St<State>, Path(id): Path<String>) -> ApiResult<Response> {
     let row = state_of(&st, &id)?;
-    let file = tokio::fs::File::open(blob_path(&st, &id))
-        .await
-        .map_err(|_| ApiError::not_found("No such file."))?;
+    // the local copy first; a big file the mover put in S3 streams from there (same link)
+    let file = match tokio::fs::File::open(blob_path(&st, &id)).await {
+        Ok(f) => f,
+        Err(_) => {
+            let Some(o) = crate::bigfiles::file_object(&st, &id) else {
+                return Err(ApiError::not_found("No such file."));
+            };
+            let mut r = crate::bigfiles::serve_object(
+                &st,
+                &o,
+                "application/octet-stream",
+                None,
+                false,
+                true,
+            )
+            .await;
+            if r.status().is_success() {
+                r.headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                if let Some(v) = row.expires_at.and_then(|e| HeaderValue::from_str(&e).ok()) {
+                    r.headers_mut().insert("x-orch-expires-at", v);
+                }
+            }
+            return Ok(r);
+        }
+    };
     let len = file.metadata().await.map(|m| m.len()).ok();
     let mut r = (
         [
