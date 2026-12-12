@@ -189,26 +189,29 @@ const chatSkeleton = () => typeof skeletonFor === 'function' ? skeletonFor('sect
 // The master empty state (UI.state) with its one next step; a plain line when the kit is not loaded.
 const chatEmpty = (title, text) => typeof stateNote === 'function' ? stateNote(title, text) : chatText('p', 'chat-muted', title);
 // The list (option A of lane chat-messenger): "Chats" with New chat, search, your helper pinned on top with its status
-// dot, then every other chat in one list newest first (ORCH-3018), then Finished groups; each row with two preview lines.
+// dot, the chats with other workspaces pinned under it (ORCH-3954, newest first), then every other chat in one list
+// newest first (ORCH-3018), then Finished groups; each row with two preview lines.
 function chatList() {
   // Newest group first, so an old group never sits above a fresh one.
   const byTime = (a, b) => chatGroupTime(b) - chatGroupTime(a), query = chatUi.search.toLowerCase();
   const groups = chatGroups().filter(g => !chatFinished(g)).sort(byTime), finished = chatGroups().filter(chatFinished).sort(byTime);
   const dms = chatDm.contacts.filter(c => c.count > 0 || chatCount(c.unread) || chatDmMessages(c.ws).length || chatUi.open === c.ws)
     .sort((a, b) => (Date.parse(b.last_at) || 0) - (Date.parse(a.last_at) || 0));
-  // One list, newest first, like a messenger (ORCH-3018): workspace chats, groups and (pages/ticketchat.js) ticket
-  // chats mixed by their last message; your helper stays pinned on top, finished groups stay apart at the end.
-  const live = [...dms.map(c => ({at:Date.parse(c.last_at) || 0, row:chatDmRow(c)})), ...groups.map(g => ({at:chatGroupTime(g), row:chatListRow(g)})),
+  // Your helper and the workspace chats stay pinned on top (ORCH-3954: other workspaces never get lost between
+  // ticket chats); then one list, newest first, like a messenger (ORCH-3018): groups and (pages/ticketchat.js)
+  // ticket chats mixed by their last message; finished groups stay apart at the end.
+  const pinned = dms.map(chatDmRow);
+  const live = [...groups.map(g => ({at:chatGroupTime(g), row:chatListRow(g)})),
     ...chatMoreRows()].map((x, n) => [x, n]).sort((a, b) => (b[0].at - a[0].at) || (a[1] - b[1])).map(([x]) => x.row);
   const helperRow = chatListRow(null), doneRows = finished.map(chatListRow);
-  const rows = [helperRow, ...live, ...doneRows];
+  const rows = [helperRow, ...pinned, ...live, ...doneRows];
   rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
   const heading = (text, list) => list.length && list.some(row => !row.hidden) ? h('h2', {}, text) : null;
   return h('aside', {className:'chat-list', 'aria-label':'Chat', 'data-key':'chat-list'},
     h('div', {className:'chat-list-head'}, h('h1', {className:'chat-list-title', 'data-key':'chat-list-title'}, 'Chat'),
       snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'contacts', 'data-key':'new-chat'}, iconEl('plus'), 'New chat')),
-    chatSearch(), helperRow, h('hr', {className:'chat-list-rule'}),
-    live, dms.length ? null : chatDmPending(), heading('Finished groups', doneRows), doneRows,
+    chatSearch(), helperRow, pinned, dms.length ? null : chatDmPending(), h('hr', {className:'chat-list-rule'}),
+    live, heading('Finished groups', doneRows), doneRows,
     rows.every(row => row.hidden) ? chatText('p', 'chat-muted', 'No chats match.') : null);
 }
 // More rows for the one list, each {at: time in ms, row}: pages/ticketchat.js adds the ticket chats.
