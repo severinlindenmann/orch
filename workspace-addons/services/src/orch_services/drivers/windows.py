@@ -129,7 +129,13 @@ class Windows(Driver):
         data = {"argv": list(spec.argv), "cwd": str(spec.cwd), "log": str(spec.log), "env": dict(spec.env)}
         tmp = p.with_name(f".{p.name}.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, p)
+        from orch import procs  # a reader holding the file is waited out (ORCH-3845)
+
+        try:
+            procs.replace(tmp, p)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
         xml = p.with_name(f".{spec.sid}.task.xml")
         xml.write_bytes(render(spec, self.user(), python()).encode("utf-16"))
         try:

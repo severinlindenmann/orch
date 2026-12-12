@@ -468,7 +468,9 @@ def save(root: Path, target: str, rev: str, doc: dict, who: str, orch_names: set
             # an editor may have saved meanwhile (it does not take orch's lock): the newer file wins
             if _regular(root, c["rel"]) is None or path.read_bytes() != current:
                 raise Stale(revision(path.read_bytes()) if _regular(root, c["rel"]) else "")
-            os.replace(tmp, path)
+            from orch import procs  # Windows: waits out a reader holding the file (ORCH-3845)
+
+            procs.replace(tmp, path)
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)

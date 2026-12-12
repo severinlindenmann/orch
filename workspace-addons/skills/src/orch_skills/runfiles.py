@@ -218,7 +218,9 @@ def write_json(p: Path, data: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
-        os.replace(tmp, p)
+        from orch import procs  # Windows: waits out a reader holding the file (ORCH-3845)
+
+        procs.replace(tmp, p)
     finally:  # a failed replace (Windows: target open elsewhere) must not leave the temp file behind
         try:
             os.unlink(tmp)
