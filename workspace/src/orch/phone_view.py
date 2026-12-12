@@ -1635,7 +1635,9 @@ def whole_links(root: Path, obj):
         for origin, tokens, rx in groups:
             o = rx.sub(
                 lambda m, o=o, origin=origin, tokens=tokens: (
-                    m.group(0) if _inside_other_address(o, m.start()) else _with_token(m.group(0), origin, tokens)
+                    m.group(0)
+                    if _inside_other_address(o, m.start())
+                    else _with_token(m.group(0), origin, tokens)
                 ),
                 o,
             )
