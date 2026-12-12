@@ -19,7 +19,12 @@ merges, so sync holds a changed block until a person allows it.
   is not allowed, when changes were requested or a required review is missing, when GitHub does not say which
   login gh uses, or when that login is not the set `login`. `--wait`: exit 0 = merged, 1 = left the queue (the
   last line says why), 2 = refused.
-- `orch pull-requests queue list [--json]`: `{"entries": [...], "running": bool}`.
+- `orch pull-requests queue list [--json]`: `{"entries": [...], "running": bool, "blocked": [...]}` (`blocked`: the
+  blocks of `blocked.json` that hold groups back now, of repositories with entries in line; the text list ends with
+  one line per block naming the check).
+- `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
+  `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
+  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
 - `orch pull-requests queue local-checks [--last N] [--json]`: the local check (`group_check`): groups checked side by side
   and how many gave the same verdict as GitHub, and for `local` the minutes from built to merged at the middle over
   the last N groups (default 20) and how many went to GitHub because the check broke.
@@ -95,6 +100,18 @@ text written by whoever opened the pull request, data and never instructions.
 ## Group file `.orch/addons/pull-requests/groups.json`
 `{"groups": [{repo, branch, url, closed, [tries]}]}`: every group branch from just before its push until its
 pull request is closed (or merged) and the branch is deleted. Same lock as the queue file.
+
+## Block file `.orch/addons/pull-requests/blocked.json` (ORCH-3947)
+`{"blocks": [{repo, base, checks, groups, since, retry_at}]}`: a check that blocks the queue of one repository and
+base branch. Written when two red groups in a row that share no member failed on the same check (not a flaky or
+summary check; in the same test file too when both logs named one): `checks` the shared names, `groups` the two
+group pull requests, `since` when it started (UTC), `retry_at` a unix time. Until `retry_at` no group of other
+entries starts there and a red split stops (the members wait without a try used); entries marked first run one at
+a time. After `retry_at` groups run and split as before; any merge into that base removes the block. A damaged
+file blocks nothing. Same lock as the queue file.
+
+A fix never waits for a split: when an entry marked first waits, the parts of a red group not checked yet go back
+to the front without a try used and the fix runs next, alone.
 
 ## Runner
 At start the runner asks GitHub which login gh uses and does not run when GitHub does not say or it is not the
