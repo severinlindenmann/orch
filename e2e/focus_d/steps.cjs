@@ -1540,6 +1540,10 @@ async function startChoice(page, dash) {
         { name: 'codex', label: 'Codex', found: true, chosen: false, models: false }] };
     const first = (st.tickets || [])[0];
     if (first) { tid = first.id; if (!first.key) first.key = 'ORCH-189'; first.model = { name: 'sonnet', by: 'orch' }; }
+    // the two earlier sessions below are the ticket's own (orch run history lists only those): a ticket with none
+    // never ran, and the page does not ask for its sessions (ORCH-3673)
+    if (first) first.sessions = [{ id: 's-mon', agent: 'claude', host: 'here', last_used: new Date(Date.now() - 30 * 3600e3).toISOString(),
+      earlier: [{ id: 's-old', last_used: new Date(Date.now() - 200 * 3600e3).toISOString() }] }];
     // a ticket that waits for nobody: one that waits opens with "Why it waits" first (ORCH-2201, unit tests in
     // workspace/src/orch_ui/tests/start-choice-dom.test.mjs); this step is the plain Start choice
     if (first) { first.questions = (first.questions || []).filter(q => q && (q.answer != null || q.kind != null)); if (first.status === 'review') first.status = 'open'; }
@@ -1570,6 +1574,8 @@ async function startChoice(page, dash) {
   await mainHasText(page);
   await page.waitForFunction(() => window.LiveLayer && document.getElementById('live-dock'), null, { timeout: 10000 });
   await page.evaluate(id => window.LiveLayer.open(id), tid);
+  // a ticket that ran opens with its stopped chat (ORCH-3272); its Fresh start opens the Start choice
+  await page.click('#live-dock [data-key="live-fresh"]', { timeout: 8000 });
   // ORCH-475: the pane shows the kit's Start choice (kit/start-choice.js inline): compact rows, tool and model as small
   // pickers, the newest earlier session with Show more; after a start it stays Starting… and greys every choice with why.
   const pane = '#live-dock .live-pane [data-key="live-start"]';
@@ -3106,7 +3112,7 @@ const STEPS = [
   },
   {
     n: 14, pic: 'fd-14-start', area: 'sessions', title: 'Start: continue, fresh start or an earlier session', feature: [4, 12],
-    do: ['Open a ticket that has no session and press Start.', 'Look at the three choices and the earlier sessions list.',
+    do: ['Open a ticket whose helper ran and stopped, and press Fresh start.', 'Look at the three choices and the earlier sessions list.',
       'Pick tool and model and start fresh.'],
     see: ['One question: continue the last conversation, fresh start, or reopen an earlier session.',
       'Up to 10 earlier sessions with date and step.', 'The usual tool and model are preselected: one click starts it.',
