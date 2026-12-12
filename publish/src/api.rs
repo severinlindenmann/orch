@@ -340,7 +340,14 @@ pub async fn files_list(
     let (rows, next) = db::list_files(&st.db.lock().unwrap(), Some(&w.id), limit, after)?;
     let items: Vec<Value> = rows
         .iter()
-        .map(|f| json!({"id": f.id, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at}))
+        .map(|f| {
+            let mut v = json!({"id": f.id, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at});
+            // where the file is kept, only while big files go to S3 (ORCH-4026)
+            if let Some(s) = crate::bigfiles::file_stored(&st, &f.id) {
+                v["stored"] = json!(s);
+            }
+            v
+        })
         .collect();
     Ok(Json(json!({"items": items, "next": next})))
 }

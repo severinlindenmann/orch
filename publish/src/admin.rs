@@ -43,6 +43,7 @@ pub fn router(st: State) -> Router {
             post(profile_reject),
         )
         .route("/admin/api/version", get(version))
+        .route("/admin/api/storage", get(storage))
         .route("/admin/api/files", get(files_list))
         .route("/admin/api/files/:id", delete(file_delete))
         .route("/admin/api/apps", get(apps_list))
@@ -153,6 +154,12 @@ async fn version(St(st): St<State>, h: HeaderMap) -> ApiResult<Json<Value>> {
         crate::cli::VERSION,
         crate::cli::commit(),
     )))
+}
+
+/// Big files in S3 (ORCH-4026): whether it is on, what is there, the delete queue and the last leftover check.
+async fn storage(St(st): St<State>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    Ok(Json(crate::bigfiles::status(&st)))
 }
 
 async fn ws_list(St(st): St<State>, h: HeaderMap, Query(q): Query<Q>) -> ApiResult<Json<Value>> {

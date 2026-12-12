@@ -380,6 +380,50 @@ Deploy a python app, then run each of these inside its container (`docker exec <
 Then run `ip -6 addr` (and `ip -6 route`) in the container: there must be no global or ULA IPv6 address.
 Do this on the edge machine before turning container mode on for the shared server.
 
+## Big files in S3 (`ORCH_PUBLISH_S3_*`)
+Optional, for the operator: big files go to an S3-compatible store (Garage, MinIO, AWS; path-style addresses) in the
+background, so they do not fill the publish disk. Users and apps notice nothing: uploads and deploys work as before,
+links stay the same. All settings empty = everything stays on this disk (today's behaviour).
+
+| Setting | |
+|---|---|
+| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`) |
+| `ORCH_PUBLISH_S3_BUCKET` | bucket; the key needs read, write, list and delete on it |
+| `ORCH_PUBLISH_S3_KEY_ID`, `ORCH_PUBLISH_S3_SECRET_FILE` | access key id, and a file (mode 600) that holds its secret; never the secret inline |
+| `ORCH_PUBLISH_S3_REGION` | default `garage` |
+| `ORCH_PUBLISH_S3_THRESHOLD` | files at or above this move (`10MB` default; `500KB`, `1GB`); videos from 1 MB on |
+| `ORCH_PUBLISH_S3_PUBLIC_URL` | optional https address in front of the bucket (`https://files.example`); only pictures, audio and video of apps open to everyone are sent there by a presigned link (60 s). It must pass the Host header on unchanged |
+| `ORCH_PUBLISH_S3_PREFIX` | optional start of every object name; the leftover check looks only below it |
+| `ORCH_PUBLISH_S3_APPS` | per app: `travel=off, big=50MB` (`off` = no new moves for that app) |
+| `ORCH_PUBLISH_S3_CA_FILE` | optional PEM file of a private CA, for a store whose TLS is not from a public CA |
+
+Half-set or invalid settings stop the start (fail closed). With files in S3, clearing the settings, or naming another
+bucket or prefix, stops the start too and says how many files are there (they could not be served). The endpoint and
+the key may change (the same bucket on a new address).
+
+The store side: a bucket and a key with read, write, list and delete on it; no CORS needed. Set a lifecycle rule that
+aborts unfinished multipart uploads after a day: publish aborts its own on failure, but not while the store is off.
+
+What moves: shared files (`/f/`, ciphertext only; the key stays in the link) and files of static apps. Never: pages
+(`.html`, `.htm`, `.md`), `app.toml`, files of python, node and docker apps, an app's data folder.
+
+How: everything lands on the disk first. A mover (every minute, and right after an upload or deploy) uploads each big
+file (one PUT up to 16 MB, parts above; the SHA-256 of every body goes with the request, so the store refuses a changed body),
+checks its size, writes a pointer (`s3_objects` in `publish.db`), and only then removes the local copy. Object
+names: `<workspace>/files/<file id>/<random>` and `<workspace>/<app>/<version folder>/<path>`; a replace or a new app
+version gets new names, so a queued delete never hits a live object. A request reads the local copy first, then the
+pointer: shared files and everything of private apps stream through publish (Range passed on).
+
+Delete, replace, expiry, app removal and a new app version delete the old objects (a queue, retried while the store is
+off). While the store cannot be reached, big uploads stay on the disk and move later; files already in S3 answer
+`503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and the file page says so.
+Once a day the mover lists the store and counts objects older than a day that publish no longer knows (leftovers):
+logged and shown in `GET /admin/api/storage`, never deleted by itself. `orch publish list` shows "in S3" per file
+and how many files of each app are on publish and in S3.
+
+Test against a real store by hand: `ORCH_TEST_S3_ENDPOINT=… ORCH_TEST_S3_BUCKET=… ORCH_TEST_S3_KEY_ID=…
+ORCH_TEST_S3_SECRET_FILE=… cargo test --test bigfiles real_store -- --ignored` (writes and deletes below `orch-test/`).
+
 ## Not included
 Several admins, custom domains per app, app logs view, own databases beyond SQLite.
 
