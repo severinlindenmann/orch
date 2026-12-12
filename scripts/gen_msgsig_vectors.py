@@ -166,6 +166,26 @@ def signed_case(
 good = compact(msg())
 signed_case("good_text", "A signed text from ws_a to ws_b.", good, "ok")
 signed_case(
+    "good_ext",
+    "ext is signed; a receiver ignores the keys it does not know in it.",
+    compact(
+        msg(id="m_0000000000000e01", ext={"later": {"deep": [1, "two"]}, "b_0000000000000001": {"x": 1}})
+    ),
+    "ok",
+)
+signed_case(
+    "good_ext_shadowing_keys",
+    "Keys in ext named like message fields mean nothing: never merged, the signed to and type count.",
+    compact(
+        msg(
+            id="m_0000000000000e02",
+            ext={"to": "ws_cccccccccc", "type": "allow", "expires_ms": T0 + 1, "files": [], "v": 2},
+        )
+    ),
+    "ok",
+)
+signed_case("good_ext_empty", "An empty ext is fine.", compact(msg(id="m_0000000000000e03", ext={})), "ok")
+signed_case(
     "good_with_relay_meta",
     "relay_meta is outside the signature and never read by decisions.",
     good,
@@ -704,7 +724,33 @@ def field_case(name, note, **kw):
     signed_case(f"field_{name}", note, compact(msg(id="m_00000000000000f1", **kw)), "bad_field")
 
 
-field_case("unknown_top_field", "An unknown field is refused, never ignored.", extra="x")
+field_case(
+    "unknown_top_field",
+    "An unknown field outside ext is refused, never ignored. Signed and otherwise right: a workspace counts "
+    "it as from a newer orch (newer_format), never as Not valid.",
+    extra="x",
+)
+cases[-1]["newer"] = True
+field_case(
+    "newer_version",
+    "A whole-number v above 1 is refused; otherwise right, a workspace counts it as newer_format.",
+    v=2,
+)
+cases[-1]["newer"] = True
+field_case("version_as_string", '"2" is no version: a plain bad_field.', v="2")
+field_case(
+    "unknown_field_and_bad_origin",
+    "An unknown field with another fault is a plain bad_field (Not valid), never newer_format.",
+    extra="x",
+    origin="robot",
+)
+field_case("ext_not_object", "ext is an object.", ext=["x"])
+signed_case(
+    "field_ext_null",
+    "ext is an object, never null.",
+    compact({**msg(id="m_00000000000000f1"), "ext": None}),
+    "bad_field",
+)
 field_case("missing_origin", "origin is required.", origin=None)
 field_case("bool_as_version", "true is not the integer 1.", v=True)
 field_case("created_as_string", "Times are integer milliseconds.", created_ms="2026-11-21T10:00:00Z")
@@ -738,10 +784,12 @@ field_case(
 )
 field_case(
     "file_extra_field",
-    "File entries have exactly blob_id, size, sha256.",
+    "File entries have exactly blob_id, size, sha256 (a newer orch puts more in ext). Otherwise right: a "
+    "workspace counts it as newer_format.",
     type="file",
     files=[{"blob_id": "b_0000000000000001", "size": 1, "sha256": "0" * 64, "name": "x"}],
 )
+cases[-1]["newer"] = True
 field_case(
     "type_from_relay_list", "Types the relay makes itself are never signed messages.", type="refresh-hint"
 )

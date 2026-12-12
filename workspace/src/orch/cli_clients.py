@@ -878,6 +878,8 @@ _STATE_WORDS = {
 
 # an old peer's unsigned message (ORCH-2764): plain words, and what to do
 _UNSIGNED = "unsigned refused: it needs an orch update"
+# a message from a newer orch with a field this one does not know (ORCH-3713): this computer needs the update
+_NEWER = "from a newer orch: update orch on this computer"
 
 
 def run_contacts(args, root: Path, out) -> None:
@@ -923,6 +925,7 @@ def run_contacts(args, root: Path, out) -> None:
             f"{_STATE_WORDS[c['state']]}"
             + (f"  ({c['held']} held)" if c["held"] else "")
             + (f"  ({c['unsigned']} {_UNSIGNED})" if c.get("unsigned") else "")
+            + (f"  ({c['newer']} {_NEWER})" if c.get("newer") else "")
             for c in items
         ]
         out(args, {"items": items}, "\n".join(lines) or "No workspaces yet. Run: orch relay refresh")

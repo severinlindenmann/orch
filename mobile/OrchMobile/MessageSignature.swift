@@ -329,7 +329,7 @@ enum MessageSignature {
 
     static let topFields: Set<String> = [
         "v", "id", "from", "to", "type", "created_ms", "origin", "body", "ticket", "reply_to", "question_id",
-        "question_sha256", "expires_ms", "files",
+        "question_sha256", "expires_ms", "files", "ext",
     ]
 
     static func checkFields(_ m: [String: JSON]) throws {
@@ -361,6 +361,8 @@ enum MessageSignature {
         guard let origin = m["origin"]?.string, origin == "person" || origin == "helper" else { throw bad("origin") }
         if isPH(from), origin != "person" { throw bad("a phone signs only as a person") }
         guard m["body"]?.object != nil else { throw bad("body") }
+        // what a newer orch adds, signed, ignored where unknown (contracts/msgsig.md, ORCH-3713)
+        if let ext = m["ext"], ext.object == nil { throw bad("ext") }
         if m["ticket"] != nil, !id(m["ticket"]?.string, "t_", 6, 16) { throw bad("ticket") }
         if m["reply_to"] != nil, !isMsg(m["reply_to"]?.string) { throw bad("reply_to") }
         if let q = m["question_id"] {
