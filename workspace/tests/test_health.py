@@ -409,6 +409,7 @@ def test_codex_is_checked_by_its_exit_code_and_says_what_to_do():
     rec = {r["name"]: r for r in health.helper_recipes()}["codex"]
     assert rec["command"][1:] == ["login", "status"] and rec["works"] is None
     assert rec["sign_in"] == "codex login" and not rec["how"]
+    assert rec["renew"] is True  # ORCH-3732: orch starts its sign-in from the page's Sign in button
 
 
 def test_known_tools_only_when_installed_and_set_up(proj, monkeypatch, tmp_path):

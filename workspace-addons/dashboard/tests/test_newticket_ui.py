@@ -16,7 +16,7 @@ def test_new_ticket_has_one_large_paste_box_and_optional_metadata():
     # then one plain "Optional" box
     assert "el('h2', 'new-ticket-side-title', 'Optional')" in js
     assert "form.append(fields, ...(helperBox ? [helperBox] : []), go, more, reload)" in js
-    assert "startCell.append(startBtn, startLine, planLabel)" in js
+    assert "startCell.append(startBtn, startLine, startFix, planLabel)" in js  # ORCH-3732: Sign in next to the greyed Start now
     assert "'Describe what needs doing before you continue.'" in js
     for removed in ("One point per line", "Something new", "Something broken", "Small job"):
         assert removed not in js

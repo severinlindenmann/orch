@@ -430,6 +430,7 @@ details.menu>summary::-webkit-details-marker,.dropdown summary::-webkit-details-
 .btn-bar>.start-host{display:flex;flex-wrap:wrap;align-content:flex-start}
 /* why a Start is greyed sits under its button, never beside it in the cell (it squeezed the button, ORCH-2388) */
 .btn-bar>.start-host>.start-why{flex-basis:100%;margin-top:var(--s1)}
+.start-fix{display:block;margin-top:var(--s1)}.start-fix[hidden]{display:none}.btn-bar>.start-host>.start-fix{flex-basis:100%}
 .btn-bar:has(.start-why){align-items:start}
 .btn-bar>.btn,.btn-bar>details.menu>summary.btn{justify-content:center}
 .btn-bar .start-split>.btn:first-child{flex:1;min-width:0;justify-content:center}

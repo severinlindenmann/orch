@@ -291,6 +291,35 @@ def _credit(row: dict) -> dict | None:
     return out
 
 
+# ORCH-3732: the dashboard's one sentence for a helper tool that is not signed in (helpers.js SIGN_IN_WHY); Usage shows
+# it with the same Sign in, which opens the dashboard's sign-in window (#sign-in)
+SIGN_IN_WHY = "Helpers start no new work until you sign in."
+
+
+def _signed_out(root: Path) -> dict | None:
+    """The chosen helper tool's failed login from orch's last check: {label, never, text}, else None."""
+    try:
+        from orch import health
+
+        doc = health.last(root)
+    except Exception:  # noqa: BLE001  an older orch or a broken result never breaks the page
+        return None
+    for r in (doc or {}).get("items") or []:
+        if not (
+            isinstance(r, dict)
+            and r.get("helper")
+            and r.get("chosen")
+            and r.get("state") in ("renew", "unreachable")
+        ):
+            continue
+        label = str(r.get("label") or r.get("name") or "").strip()
+        if r.get("state") == "renew" and r.get("worked") is False:
+            return {"label": label, "never": True, "text": f"{label} is not signed in yet. {SIGN_IN_WHY}"}
+        stopped = " cannot be reached." if r.get("state") == "unreachable" else " stopped working."
+        return {"label": label, "never": False, "text": f"The {label} login{stopped}"}
+    return None
+
+
 def _forecast(root: Path, data: dict) -> dict | None:
     from . import forecast
 
@@ -387,6 +416,7 @@ def build(data: dict, root: Path) -> dict:
     return {
         "schema": "orch.usage-page/1",
         "at": store.now(),
+        "signed_out": _signed_out(root),
         "switcher": bool(data["switcher"]),
         "switching": switching.switching_on(root),
         # ORCH-943: the one workspace on this computer that switches (None: the workspace keeps Usage alone)

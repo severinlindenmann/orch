@@ -1559,6 +1559,7 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
 /* Runs on under the start buttons (draft D, ORCH-1617): the tool and model a new session starts on */
 .wall-sum:has(>.wall-runs)>.actions{grid-row:1;align-self:end}
 .wall-sum>.wall-runs{grid-column:2;grid-row:2;justify-content:flex-end;padding:0;border:0}
+.wall-sum>.banner{grid-column:1/-1;margin:var(--s2) 0 0}  /* ORCH-3732: the helper tool is not signed in, under the starts */
 .live-prow .start-run{margin:0}
 .wall-hero{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4);margin:0}
 .wall-hero .wall-st{font-size:var(--fs-4);line-height:28px;font-weight:600}

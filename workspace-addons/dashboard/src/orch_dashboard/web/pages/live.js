@@ -16,12 +16,19 @@ const liveSessions = () => (typeof state === 'object' && state && Array.isArray(
 function liveNewButtons() {
   const kinds = liveWin().LiveNew?.kinds || [];
   if (!kinds.length) return null;
-  return h('div', {className:'actions', role:'group', 'aria-label':'New session without a ticket', 'data-key':'live-new'},
+  // ORCH-3732: while the helper tool is not signed in, the starts that need it are off, with the sentence and Sign in
+  const off = liveWin().LiveNew?.signedOut?.() || '';
+  const buttons = h('div', {className:'actions', role:'group', 'aria-label':'New session without a ticket', 'data-key':'live-new'},
     kinds.map(n => {
       const open = typeof liveBarNewOpen === 'function' && liveBarNewOpen(liveSessions(), n.kind);
+      const grey = !!off && !open && n.kind !== 'terminal';
       return h('button', {type:'button', className:'btn outline sm', 'data-live-new':n.kind, 'data-key':'live-new-' + n.kind,
+        disabled:grey, 'aria-describedby':grey ? 'live-sign-in' : null,
         title:open ? 'Already open: go to it' : n.what}, iconEl(open ? 'chevron-right' : 'plus'), h('span', {}, open ? 'Go to ' + n.title : n.say || n.title));  // every button has its icon (ORCH-1695): + starts, > goes to the open one
     }));
+  const notice = off && typeof signInNotice === 'function' ? signInNotice(state?.logins, 'live-sign-in', liveWin().LiveNew?.tool?.() || '') : null;
+  if (notice) notice.id = 'live-sign-in';
+  return notice ? fragment(buttons, notice) : buttons;
 }
 function liveNextPage(r) {
   const a = livePageOf(r.id), label = addonLabel(a);

@@ -215,7 +215,9 @@ test('a login that never worked says not signed in yet with its sign-in step; on
   const {api, c} = page({checked_at: '2026-12-07T19:53:00Z', items: [codex]});
   c.window.UI = UI;
   const [row] = api.blockedLogins(api.loginWarnings().stopped).map(api.loginStoppedRow);
-  assert.equal(text(row), 'Codex is not signed in yet.Helpers start no new work. Open a terminal and run codex login.Sign in');
+  // ORCH-3732: the one sentence of every page and Sign in, never a terminal
+  assert.equal(text(row), 'Codex is not signed in yet.Helpers start no new work until you sign in.Sign in');
+  assert.doesNotMatch(text(row), /terminal|codex login/i);
   assert.equal(row.attrs['data-never'], 'yes');
   assert.doesNotMatch(text(row), /stopped|renew/i);
   const card = api.helperNeedsCard();

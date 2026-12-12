@@ -552,9 +552,11 @@ const blockedLogins = stopped => stopped.filter(i => !i.helper || i.chosen);
 function loginStoppedRow(item) {
   const key = 'login-stopped-' + item.name, n = item.stops.length;
   const noNew = item.chosen && item.state === 'renew';
-  const never = window.DashHelpers.needNever(item), fix = never ? window.DashHelpers.needFix(item) : '';
-  const why = [n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '', fix].filter(Boolean).join(' ');
-  const own = snapshot || typeof renewButton !== 'function' ? null : renewButton(item, {key});
+  const never = window.DashHelpers.needNever(item);
+  // ORCH-3732: a helper tool never signed in says the one sentence of every page (DashHelpers.SIGN_IN_WHY) with Sign in
+  const why = never && item.helper ? [n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket.' : ' tickets.') : '', window.DashHelpers.SIGN_IN_WHY].filter(Boolean).join(' ')
+    : n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '';
+  const own = snapshot || typeof renewButton !== 'function' ? null : never && typeof signInAction === 'function' ? signInAction(item, key) : renewButton(item, {key});
   const action = snapshot ? null : own || (item.state === 'renew' ? h('a', {className:'btn outline sm', href:'#settings/agent', 'data-key':key + '-sign-in'}, 'Sign in') : loginAction(item, key));
   return blockedRow(key, 'login', h('strong', {}, clean(window.DashHelpers.needStoppedLine(item))), why, action, {'data-login':'stopped', 'data-never':never ? 'yes' : null});
 }

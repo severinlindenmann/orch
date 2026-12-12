@@ -872,11 +872,15 @@
   function overview(m) {
     const G = groupsOf(m), gone = m.removed || [], parts = [];
     if (m.status) parts.push(statusLine(m.status));
+    // ORCH-3732: the helper tool is not signed in: the dashboard's one sentence and its Sign in (opens the sign-in window)
+    const out = m.signed_out && typeof m.signed_out.text === 'string' ? m.signed_out : null;
+    if (out) parts.push(h('div', {className: 'banner error', role: 'status', 'data-key': 'usage-sign-in'}, h('p', {className: 'grow', text: out.text}),
+      embedded ? h('a', {className: 'btn outline sm', href: '/#sign-in', target: '_top', text: out.never ? 'Sign in' : 'Renew'}) : null));
     parts.push(...banners(m));
     if (!m.accounts.length) {
       // D4 (26 Nov): the master's one empty page (.page-empty): what is missing, one sentence; Usage fills it itself
       parts.push(h('section', {className: 'card page-empty state-empty'},
-        h('h2', {text: 'No account found yet'}), h('p', {text: 'Usage adds the helper subscriptions it finds and shows their use here. Nothing to do for you.'})));
+        h('h2', {text: 'No account found yet'}), h('p', {text: out ? 'Usage shows the helper tool\'s use here once it is signed in.' : 'Usage adds the helper subscriptions it finds and shows their use here. Nothing to do for you.'})));
     } else if (m.one_account && G.sub.length === 1) {
       parts.push(h('section', {className: 'card page-empty state-empty'},
         h('h2', {text: 'One account found'}), h('p', {text: 'Usage shows its use and warns before it runs out. Switching needs a second account.'})));

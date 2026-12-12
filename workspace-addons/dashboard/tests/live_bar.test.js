@@ -226,7 +226,7 @@ test('W-047: a start says Starting…, opens its pane, keeps an error with Try a
   assert.match(start, /if \(!a \|\| bar\.busy\) return;/, 'a second click while one starts does nothing');
   assert.match(start, /bar\.busy = kind; bar\.fail = null;\n\s*if \(layer\) bar\.menu = false;\n\s*paint\(true\); wallPaint\(\);\n\s*if \(layer\) layer\.starting\(kind, title, again\);/, 'the pane opens at the click, the bar is drawn again at once');
   assert.match(src, /const what = starting \? 'Starting…' :/);
-  assert.match(src, /'aria-busy':starting \? 'true' : null, disabled:!!bar\.busy\}/, 'every row is off while one starts');
+  assert.match(src, /'aria-busy':starting \? 'true' : null, disabled:!!bar\.busy \|\| /, 'every row is off while one starts');
   // found late: a fixed number of looks, then a plain line; never a loop that runs on
   assert.match(start, /for \(let i = 0; i < LIVEBAR_FIND_TRIES && !made; i\+\+\)/);
   assert.match(src, /const LIVEBAR_FIND_TRIES = 6, LIVEBAR_FIND_WAIT = 500;/);

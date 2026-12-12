@@ -548,7 +548,8 @@ function pageRoute() {
     }
   } catch (_) { /* Malformed links show Page not found. */ }
   // a known page this workspace does not offer (no chat, a shared copy's settings) stays Home, as before
-  const kind = {'#home':'home', '#tickets':'tickets', '#review':'review', '#settings':'home', '#chat':'home', '#general':'home'}[hash] || (hash.startsWith('#chat/') ? 'home' : '');
+  // #sign-in is Home with the helper's sign-in window open (pages/renew.js signInRoute, ORCH-3732)
+  const kind = {'#home':'home', '#sign-in':'home', '#tickets':'tickets', '#review':'review', '#settings':'home', '#chat':'home', '#general':'home'}[hash] || (hash.startsWith('#chat/') ? 'home' : '');
   return kind ? {kind, hash:full} : {kind:'notfound', hash:full};
 }
 // THE needs-you number goes to the shown add-on page orch ships (same origin, that frame only), so a page that shows it says the same
