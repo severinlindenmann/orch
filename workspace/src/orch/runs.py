@@ -662,8 +662,23 @@ def _pending_add_locked(
     item["human"] = not tool and _human_author(by, via, kind, item.get("phone"))
     if via:
         item["via"] = via
+    if via == "slots":
+        # ORCH-4023: "at" has whole seconds and a file's mtime can be equal too (coarse clock), so two starts
+        # queued in the same moment stood in line by their random ticket ids; seq keeps the order they came in
+        item["seq"] = _next_seq()
     _pending_write(root, tid, items + [item])
     return item
+
+
+_SEQ = [0]
+_SEQ_LOCK = threading.Lock()
+
+
+def _next_seq() -> int:
+    """A wall-clock number in nanoseconds that only grows inside this process (a waiting line tie-breaker)."""
+    with _SEQ_LOCK:
+        _SEQ[0] = max(time.time_ns(), _SEQ[0] + 1)
+        return _SEQ[0]
 
 
 def pending_add(
