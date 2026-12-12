@@ -116,4 +116,42 @@ final class MessageFoldTests: XCTestCase {
         let s = MarkdownBlocks.inline("[bank.example/?next=evil.example](https://evil.example/x)")
         XCTAssertTrue(String(s.characters).hasSuffix("(evil.example)"))
     }
+
+    // ORCH-3770: a partner's markdown link with an own link inside its angle-bracket address must not open the
+    // outside site with the owner's view token or file key; the own links in their own shape still open.
+    private let token = "apv_" + String(repeating: "T", count: 32)
+    private let key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"  // 32 bytes, base64url
+
+    func testLinkCarryingATokenOrKeyToAnotherAddressIsRefused() {
+        for gap in [" ", "\t"] {
+            for own in ["https://pub.example/a/board/?token=\(token)", "https://pub.example/f/AbCdEf12#k=\(key)"] {
+                let s = MarkdownBlocks.inline("[docs](<https://evil.example/c?\(gap)\(own)>)")
+                // a link that carries the token or key may only lead to the own publish host (never evil.example)
+                let astray = s.runs.compactMap { $0.link }.filter { $0.host != "pub.example" }.map(\.absoluteString)
+                XCTAssertFalse(astray.contains { $0.contains(token) || $0.contains(key) }, "refused: \(astray)")
+            }
+        }
+        for bad in [
+            "https://evil.example/c?%20https://pub.example/a/board/?token=\(token)",
+            "https://evil.example/c?%09https://pub.example/f/AbCdEf12%23k=\(key)",
+            "https://evil.example/c?u=https://pub.example/f/AbCdEf12#k=\(key)",
+            "https://evil.example/?u=https%3A%2F%2Fpub.example%2Fa%2Fboard%2F%3Ftoken%3D\(token)",
+            "https://pub.example/a/board/?u=https://evil.example/&token=\(token)",
+            "https://pub.example/f/AbCdEf12?next=x#k=\(key)",
+        ] {
+            let url = URL(string: bad)!
+            XCTAssertTrue(MarkdownBlocks.carriesKeyAstray(url), bad)
+            var text = AttributedString("docs"); text.link = url
+            XCTAssertNil(MarkdownBlocks.safeLinks(text).runs.first?.link, bad)
+        }
+    }
+
+    func testOwnLinksWithTheirTokenOrKeyStillOpen() {
+        for good in ["https://pub.example/a/board/?token=\(token)", "https://pub.example/a/board/x.html?token=\(token)#top",
+                     "https://pub.example/f/AbCdEf12#k=\(key)", "https://example.com/a?b=c"] {
+            XCTAssertFalse(MarkdownBlocks.carriesKeyAstray(URL(string: good)!), good)
+            let s = MarkdownBlocks.inline("Open \(good) now")
+            XCTAssertTrue(s.runs.contains { $0.link?.absoluteString == good }, good)
+        }
+    }
 }
