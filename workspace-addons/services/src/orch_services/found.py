@@ -17,6 +17,7 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -175,6 +176,9 @@ def _launchd(root: Path) -> tuple[list[dict], set[int]]:
 
     cp = _tool([tool, "print-disabled", domain])
     off = disabled_labels(cp.stdout) if cp and cp.returncode == 0 else set()
+    cp = _tool([tool, "print", domain])  # every label's pid in one call, not one launchctl per plist
+    running_pids = _domain_pids(cp.stdout) if cp and cp.returncode == 0 else None
+    found: list[tuple[str, dict, list[str], Path, int | None]] = []
     for p in sorted(folder.glob("*.plist")):
         if p.is_symlink() or not p.is_file():
             continue
@@ -190,16 +194,23 @@ def _launchd(root: Path) -> tuple[list[dict], set[int]]:
             continue
         argv = d.get("ProgramArguments") or ([d["Program"]] if isinstance(d.get("Program"), str) else [])
         argv = [a for a in argv if isinstance(a, str) and a][:64]
-        running, pid, since = False, None, None
-        cp = _tool([tool, "print", f"{domain}/{label}"])
-        if cp and cp.returncode == 0:
-            state = re.search(r"^\s*state = (\S+)", cp.stdout, re.MULTILINE)
-            m = re.search(r"^\s*pid = (\d+)", cp.stdout, re.MULTILINE)
-            if state and state.group(1) == "running" and m:
-                running, pid = True, int(m.group(1))
-                pids.add(pid)
-                ps = _tool(["ps", "-o", "lstart=", "-p", str(pid)])
-                since = _utc_from_ps(ps.stdout) if ps and ps.returncode == 0 else None
+        pid = None
+        if running_pids is not None:
+            pid = running_pids.get(label)
+        else:  # the domain list could not be read: ask for this label alone, as before
+            cp = _tool([tool, "print", f"{domain}/{label}"])
+            if cp and cp.returncode == 0:
+                state = re.search(r"^\s*state = (\S+)", cp.stdout, re.MULTILINE)
+                m = re.search(r"^\s*pid = (\d+)", cp.stdout, re.MULTILINE)
+                if state and state.group(1) == "running" and m:
+                    pid = int(m.group(1))
+        found.append((label, d, argv, p, pid))
+    started = _started_at([f[4] for f in found if f[4]])  # one ps for every running job
+    for label, d, argv, p, pid in found:
+        running = pid is not None
+        since = started.get(pid) if pid else None
+        if pid:
+            pids.add(pid)
         how = {"kind": "launchd", "label": label, "path": str(p)}
         if pid:
             how["pid"] = pid
@@ -218,6 +229,37 @@ def _launchd(root: Path) -> tuple[list[dict], set[int]]:
             )
         )
     return items, pids
+
+
+def _domain_pids(text: str) -> dict[str, int] | None:
+    """{label: pid} of the running jobs in `launchctl print gui/<uid>` (its `services = { pid status label }` block;
+    pid 0 = not running). None when the block is not there (another macOS wording): then each label is asked."""
+    out: dict[str, int] = {}
+    block = re.search(r"^\tservices = \{\n(.*?)^\t\}", text, re.MULTILINE | re.DOTALL)
+    if not block:
+        return None
+    for line in block.group(1).splitlines():
+        w = line.split()
+        if len(w) == 3 and w[0].isdigit() and int(w[0]) > 0:
+            out[w[2]] = int(w[0])
+    return out
+
+
+def _started_at(pids: list[int]) -> dict[int, str]:
+    """{pid: start time (UTC)} for these processes from one `ps` call."""
+    if not pids:
+        return {}
+    ps = _tool(["ps", "-o", "pid=,lstart=", "-p", ",".join(str(p) for p in sorted(set(pids)))])
+    out: dict[int, str] = {}
+    for line in (
+        ps.stdout if ps else ""
+    ).splitlines():  # exit 1 when one of them ended: the others still count
+        head, _, rest = line.strip().partition(" ")
+        if head.isdigit():
+            when = _utc_from_ps(rest)
+            if when:
+                out[int(head)] = when
+    return out
 
 
 def launchd_log(path: Path) -> Path | None:
@@ -243,9 +285,20 @@ def _systemd_user_dirs() -> tuple[Path, ...]:
 
 
 def _execstart_argv(text: str) -> list[str]:
-    """`{ path=/usr/bin/x ; argv[]=/usr/bin/x a b ; ... }` -> ['/usr/bin/x', 'a', 'b']."""
-    m = re.search(r"argv\[\]=(.*?) ;", text)
-    return m.group(1).split()[:64] if m else []
+    """`{ path=/usr/bin/x ; argv[]=/usr/bin/x a b ; ... }` -> ['/usr/bin/x', 'a', 'b']. systemd quotes a word with
+    spaces (`argv[]="/opt/my app/run" --x`): that word stays whole."""
+    m = re.search(r"argv\[\]=(.*?) ; ignore_errors=", text) or re.search(r"argv\[\]=(.*?) ;", text)
+    if not m:
+        return []
+    words = m.group(1)
+    if (
+        '"' not in words and "'" not in words
+    ):  # nothing quoted (older systemd too): word by word, backslashes kept
+        return words.split()[:64]
+    try:
+        return shlex.split(words)[:64]
+    except ValueError:  # an unclosed quote: word by word, as before
+        return words.split()[:64]
 
 
 def _systemd_since(text: str) -> str | None:
@@ -461,8 +514,12 @@ def scan(root: Path, processes: bool = False) -> list[dict]:
         return []
     done = _adopted(root)
     units = [u for u in units if u["id"] not in done]
-    kept, commands = _managed(root)
-    items = units + (_processes(root, pids | kept, commands) if processes else [])
+    items = units
+    if (
+        processes
+    ):  # the page's list (no processes) never asks the service tool about orch's own services again
+        kept, commands = _managed(root)
+        items = units + _processes(root, pids | kept, commands)
     items.sort(key=lambda i: (i["name"].lower(), i["id"]))
     return items
 

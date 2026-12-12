@@ -29,7 +29,13 @@ sf.write_text(json.dumps(st))
 def out(s): sys.stdout.write(s)
 if tool == "launchctl":
     verb = args[0]
-    if verb == "print" and args[1].count("/") == 1:
+    if verb == "print" and args[1].count("/") == 1:  # the whole domain: one line per loaded label
+        if st.get("domain_list", True):
+            out("\tservices = {{\n")
+            for n, j in st["launchd"].items():
+                if j.get("loaded"):
+                    out("\t\t%8d      - \t%s\n" % (j["pid"] if j.get("running") else 0, n))
+            out("\t}}\n")
         sys.exit(0)
     if verb == "print-disabled":  # like launchd: one line per label that was ever enabled or disabled
         out("\tdisabled services = {{\n")
@@ -104,6 +110,10 @@ elif tool == "journalctl":
     out("job started\nusing key {token}\njob ready\n")
 elif tool == "ps":
     if "-p" in args:
+        if args[args.index("-o") + 1].startswith("pid="):  # several processes at once, each with its pid
+            for pid in args[args.index("-p") + 1].split(","):
+                out("%5s Tue Nov 17 16:19:15 2026\n" % pid)
+            sys.exit(0)
         out("Tue Nov 17 16:19:15 2026\n"); sys.exit(0)
     for p in st["ps"]:
         out("%d %d %s Tue Nov 17 16:19:15 2026 %s\n" % (p["pid"], p["ppid"], p["tty"], " ".join(p["argv"])))
@@ -747,3 +757,77 @@ def test_children_of_a_managed_job_are_no_other_programs(cli, mac, tools, ws):
     assert out["others"] == 1  # only tail; the job's children belong to the job
     code, text, _ = cli("found")
     assert "1 other program runs here." in text and "sleep" not in text
+
+
+# ---------------------------------------------------------------- ORCH-3853: fewer tool calls, whole words
+
+
+def _label_prints(tools):
+    return [c for c in tools.calls("launchctl") if c[1] == "print" and c[2].count("/") == 2]
+
+
+def test_found_asks_launchctl_once_for_every_job_and_ps_once(cli, mac, tools):
+    tools.clear()
+    code, out = jrun(cli, "found")
+    assert code == 0, out
+    web = {i["id"]: i for i in out["found"]}["launchd:com.example.web-preview"]
+    assert web["running"] is True and web["how"]["pid"] == 4321 and web["since"].endswith("Z")
+    assert _label_prints(tools) == []  # the domain list answered for every plist
+    tools.clear()
+    assert cli("view")[0] == 0  # the page's poll: one launchctl list and one ps for every found job
+    assert _label_prints(tools) == []
+    assert len([c for c in tools.calls("ps") if "-p" in c]) == 1
+
+
+def test_found_asks_each_label_when_the_domain_list_cannot_be_read(cli, mac, tools):
+    tools.set(domain_list=False)
+    tools.clear()
+    code, out = jrun(cli, "found")
+    assert code == 0, out
+    web = {i["id"]: i for i in out["found"]}["launchd:com.example.web-preview"]
+    assert web["running"] is True and web["how"]["pid"] == 4321
+    assert len(_label_prints(tools)) >= 2  # as before: one print per plist
+
+
+def test_the_page_asks_the_service_tool_once_per_managed_service(cli, mac, tools, ws):
+    assert jrun(cli, "adopt", "launchd:com.example.web-preview")[0] == 0
+    tools.clear()
+    code, _out, _err = cli("view")
+    assert code == 0
+    mine = [c for c in _label_prints(tools) if c[2].endswith("/com.example.web-preview")]
+    assert len(mine) == 1, mine  # the list's own status; found no longer asks again for orch's services
+
+
+def test_a_systemd_command_with_spaces_in_a_path_stays_whole():
+    from orch_services.found import _execstart_argv
+
+    text = '{ path=/opt/my app/run ; argv[]="/opt/my app/run" --name "two words" x ; ignore_errors=no ; start_time=[n/a] }'
+    assert _execstart_argv(text) == ["/opt/my app/run", "--name", "two words", "x"]
+    assert _execstart_argv("{ path=/usr/bin/x ; argv[]=/usr/bin/x a b ; ignore_errors=no }") == [
+        "/usr/bin/x",
+        "a",
+        "b",
+    ]
+    assert _execstart_argv('{ argv[]="/broken a ; ignore_errors=no }') == ['"/broken', "a"]
+    assert _execstart_argv("") == []
+
+
+def test_start_times_still_come_when_one_process_ended_meanwhile(monkeypatch):
+    import subprocess as sp
+
+    from orch_services import found
+
+    out = "  812 Tue Nov 17 16:19:15 2026\n"  # ps exits 1: pid 999 is gone, 812 is still listed
+    monkeypatch.setattr(found, "_tool", lambda argv, timeout=20: sp.CompletedProcess(argv, 1, out, ""))
+    assert found._started_at([812, 999]) == {812: found._utc_from_ps("Tue Nov 17 16:19:15 2026")}
+
+
+def test_an_unquoted_systemd_command_keeps_its_backslashes():
+    from orch_services.found import _execstart_argv
+
+    assert _execstart_argv(r"{ argv[]=/usr/bin/grep -E \d+ x ; ignore_errors=no }") == [
+        "/usr/bin/grep",
+        "-E",
+        r"\d+",
+        "x",
+    ]

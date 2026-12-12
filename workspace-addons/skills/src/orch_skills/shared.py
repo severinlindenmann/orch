@@ -28,7 +28,7 @@ def _shared_doc(root: Path) -> dict:
         p = Path(root) / SHARED
         if switches._is_link(p) or not p.is_file() or p.stat().st_size > switches.MAX_BYTES:
             return {}
-        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc = json.loads(p.read_text(encoding="utf-8-sig"))  # a byte order mark (Notepad) is skipped
     except (OSError, ValueError):
         return {}
     return doc if isinstance(doc, dict) else {}

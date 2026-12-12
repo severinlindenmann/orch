@@ -250,6 +250,20 @@ def down_reason(root: Path, rec: dict, st: drivers.Status | None) -> dict | None
     return None
 
 
+ASK = object()  # health(owner=ASK): look up who listens on the port now (lsof, ps)
+
+
+def _owner_seen(rec: dict, st: drivers.Status | None, w: dict, stale: bool) -> object:
+    """The last check's answer to "does the service own its port" while it still fits (same process, same port,
+    checked recently), so a page poll does not run lsof and ps for every service again (ORCH-3853); else ASK."""
+    o = w.get("owner")
+    if stale or not isinstance(o, dict) or not (st and st.running and st.pid):
+        return ASK
+    if o.get("pid") != st.pid or o.get("port") != rec.get("port") or o.get("own") not in (True, False, None):
+        return ASK
+    return o["own"]
+
+
 def health(
     rec: dict,
     st: drivers.Status | None,
@@ -257,9 +271,13 @@ def health(
     starting: bool = False,
     ended: bool = False,
     down: dict | None = None,
+    owner: object = ASK,
+    seen: dict | None = None,
 ) -> dict:
     """{"ok", "how", "text"} in plain words (the mockup's health line). `starting`: just started through orch.
-    `ended`: it ran once and ended cleanly (exit 0) and the computer did not start it again: not a failure."""
+    `ended`: it ran once and ended cleanly (exit 0) and the computer did not start it again: not a failure.
+    `owner`: who listens on the port as the last check found it (owns_port's answer); ASK = look now. `seen` gets
+    the answer under "own" when it was looked up now."""
     port = rec.get("port")
     how = "answers on its address" if port else "process alive"
     alive = bool(st and st.running)
@@ -275,7 +293,11 @@ def health(
         if starting:
             return {"ok": False, "starting": True, "how": how, "text": "Starting…"}
         return {"ok": False, "how": how, "text": "Alive, but does not answer on its address"}
-    if port and owns_port(st.pid, port) is False:
+    if owner is ASK and port:
+        owner = owns_port(st.pid, port)
+        if seen is not None:
+            seen["own"] = owner
+    if port and owner is False:
         return {"ok": False, "how": how, "text": "Alive, but another program answers on its address"}
     return {"ok": True, "how": how, "text": "Answers on its address" if port else "Process alive"}
 
@@ -346,10 +368,11 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     w = _watch(state)
     wanted = state.get("running") if isinstance(state.get("running"), bool) else bool(st and st.running)
     down = down_reason(root, rec, st) if wanted else None
-    h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True, down)
-    failing = w["failing"] and wanted and not down
     age = _stamp_age(w.get("checked_at")) if w.get("checked_at") else None
     stale = age is not None and age > STALE
+    owner = _owner_seen(rec, st, w, stale or age is None)
+    h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True, down, owner)
+    failing = w["failing"] and wanted and not down
     n = len([t for t in w["events"] if t > clock() - WINDOW]) if failing and not stale else 0
     if n and not h["ok"]:
         h["text"] += f": it failed {_times(n)} in the last 10 minutes"
@@ -631,7 +654,11 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     ended = wanted and _ended_cleanly(drv, spec, st, runs, w.get("runs"))
     w["ended"] = ended  # the list says the same as this check (row_extra)
     down = down_reason(root, rec, st) if wanted else None
-    h = health(rec, st, wanted, just_started(root, sid), ended, down)
+    seen: dict = {}
+    h = health(rec, st, wanted, just_started(root, sid), ended, down, ASK, seen)
+    w.pop("owner", None)
+    if "own" in seen and st and st.pid:  # the page reuses this answer until the next check
+        w["owner"] = {"pid": st.pid, "port": rec.get("port"), "own": seen["own"]}
     if not wanted:  # stopped by the person: nothing to watch; an open question is no longer needed
         if w["question"] and w["question"].get("open"):
             _take_back(root, w, f"{rec['name']} was stopped.")
