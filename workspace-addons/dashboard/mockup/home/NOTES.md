@@ -76,6 +76,12 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - 7 Dec 2026 (ORCH-3402): a helper login that never passed its check here is the same Blocked now row, but says
   "<tool> is not signed in yet." and, under it, "Helpers start no new work. Open a terminal and run <command>." with
   `Sign in`; the ticket's Start reason and Chat say the same sentence, Chat's status line "Not signed in yet".
+- 10 Dec 2026 (ORCH-3732, UX audit finding 1): no terminal words. The row says "<tool> is not signed in yet." and
+  "Helpers start no new work until you sign in." with an outlined `Sign in` that opens orch's own sign-in window
+  (Codex too: orch starts `codex login` and shows its link). The same sentence and the same `Sign in` show on Chat
+  (once, above the message box; the header only "Not signed in yet"), the ticket (under the greyed Start helper), New
+  ticket (Start now greyed, the sentence under it), Live (Start a helper, a chat and the manager greyed; Open a terminal
+  stays) and Usage (its banner; `Sign in` opens the dashboard at `#sign-in`).
 - `?login=approve` (#1549): a workspace check file that is new or changed waits for the person: the red banner says
   "The <name> waits for you to approve it" and its one button is `Approve`. The window shows what the check runs in
   full (with Copy) and Approve sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page

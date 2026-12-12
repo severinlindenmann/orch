@@ -874,6 +874,10 @@
   function overview(m) {
     const G = groupsOf(m), gone = m.removed || [], parts = [];
     if (m.status) parts.push(statusLine(m.status));
+    // ORCH-3732: the helper tool is not signed in: the dashboard's one sentence and its Sign in (opens the sign-in window)
+    const out = m.signed_out && typeof m.signed_out.text === 'string' ? m.signed_out : null;
+    if (out) parts.push(h('div', {className: 'banner error', role: 'status', 'data-key': 'usage-sign-in'}, h('p', {className: 'grow', text: out.text}),
+      embedded ? h('a', {className: 'btn outline sm', href: '/#sign-in', target: '_top', text: out.never ? 'Sign in' : 'Renew'}) : null));
     parts.push(...banners(m));
     // ORCH-3740: no account: the status line above says it (no second card that says there is nothing to do)
     if (m.accounts.length && m.one_account && G.sub.length === 1) {

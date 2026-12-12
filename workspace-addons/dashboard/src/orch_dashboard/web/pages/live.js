@@ -15,6 +15,11 @@ const liveWin = () => (typeof window === 'object' ? window : {});
 function liveStartMenu() {
   return typeof liveWin().LiveNew?.startMenu === 'function' ? liveWin().LiveNew.startMenu() : null;
 }
+// ORCH-3732: the helper tool of the Runs on row is not signed in: the one sentence and Sign in under the Start menu
+// (its helper, chat and manager rows are off; the terminal stays on). null when it can start.
+function liveSignIn() {
+  return typeof liveWin().LiveNew?.signIn === 'function' ? liveWin().LiveNew.signIn() : null;
+}
 function liveNextPage(r) {
   const a = livePageOf(r.id), label = addonLabel(a);
   // One top (D1) with its one sentence and the add-on's Settings button (D6).
