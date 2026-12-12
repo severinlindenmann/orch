@@ -26,11 +26,15 @@ def who_words(who: str) -> str:
     return "A helper"
 
 
+LEASE_LINE = re.compile(r"^(.+) switches the accounts now( \(.+ stopped\))?$")
+
+
 def history_rows(root: Path, at: datetime | None = None) -> list[dict]:
     """The last 30 days, newest first, at most 50 lines, each one plain sentence. Repeated lines next to each other
     fold into one with `count` (how many) and `since` (the first one's time); `at` is the newest one's."""
     since = (at or datetime.now(UTC)) - timedelta(days=HISTORY_DAYS)
     here = computer.label(root)
+    on = switching.switching_on(root)
     out: list[dict] = []
     keys: list[tuple] = []
     tos: list = []  # each kept line's account switched to: a fold with another one is a back and forth
@@ -45,6 +49,11 @@ def history_rows(root: Path, at: datetime | None = None) -> list[dict]:
         if not what:
             continue
         label = str(r.get("label") or "Usage")
+        lease = LEASE_LINE.match(what) if not on and "switching" not in r else None
+        if lease:
+            # ORCH-3740: a lease line from before the fix (no 'switching' field) must not say switching happens while
+            # Switch by itself is off; newer lines carry the state they were written in and are shown as they are
+            what = computer.lease_words(lease.group(1), False) + (lease.group(2) or "")
         text = what[:1].upper() + what[1:] if label == "Usage" else f"{label}: {what}"
         ws = r.get("workspace")
         if isinstance(ws, str) and ws and ws != here and what.startswith("switched to"):
@@ -120,15 +129,20 @@ def _amount(value: float, unit: str) -> str:
     return f"{value:.0f}%"
 
 
+NO_ACCOUNT = "No helper account yet. When your helper is signed in, its use shows here."
+NO_SUBSCRIPTION = "No helper subscription yet. Helpers use the accounts below."
+
+
 def status_line(accounts: list[dict], all_at_limit: bool = False) -> dict | None:
     """The one plain line at the top of the page (ORCH-640): the account in use, what is left and when it resets.
 
     `text` is the sentence without the time; `resets_at` is the time the page writes after it (UI.stamp, R7.5).
     `tone`: ok, attn (little left, full, over its limit, every account at its limit) or none (no account in use).
-    None when the workspace has no subscription: the page's empty card says that already."""
+    Always a line, so the page opens with it (ORCH-3740): with no subscription it says what is missing."""
     subs = [a for a in accounts if a["type"] == "subscription"]
     if not subs:
-        return None
+        text = NO_SUBSCRIPTION if accounts else NO_ACCOUNT
+        return {"tone": "none", "account": None, "text": text, "resets_at": None}
     cur = next((a for a in subs if a.get("active")), None)
     if cur is None:
         if all_at_limit:
@@ -155,7 +169,7 @@ def status_line(accounts: list[dict], all_at_limit: bool = False) -> dict | None
         return {
             "tone": "ok",
             "account": cur["label"],
-            "text": f"{head} · use not read yet",
+            "text": head,  # its use shows from the next look; no 'not read yet' words (ORCH-3740)
             "resets_at": None,
         }
     (_, (value, unit, share), b) = tight

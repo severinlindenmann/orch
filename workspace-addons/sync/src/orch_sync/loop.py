@@ -92,9 +92,10 @@ class Loop:
             print(line + (f"\n{detail.rstrip()}" if detail else ""), flush=True)
 
     def delay(self, result, settings):
-        """Seconds to the next pass. Offline: 1, 2, 4 ... minutes, never longer than the interval; reset on success."""
+        """Seconds to the next pass. Remote failed (offline, sign-in, address ...): 1, 2, 4 ... minutes, never longer
+        than the interval; reset on success."""
         base = minutes(settings) * 60
-        if isinstance(result, dict) and result.get("last_error") == "offline":
+        if isinstance(result, dict) and result.get("last_error") in repo.REMOTE_PROBLEMS:
             self.failures += 1
             return min(60 * 2 ** min(self.failures - 1, 10), base)
         self.failures = 0
