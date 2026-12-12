@@ -109,6 +109,7 @@ publish/
 - Blobs: `/var/lib/orch-publish/files/<id>` (ciphertext only).
 - Apps: `/srv/orch-publish/apps/<name>/` (code), `/var/lib/orch-publish/apps/<name>/data` (DATA_DIR).
 - Sweep every hour: deletes expired files and stops + removes expired apps. Env: `PUBLISH_MAX_FILE_MB` (100), `PUBLISH_DEFAULT_DAYS` (7), `PUBLISH_MAX_DAYS` (90).
+- Upload and storage limits (ORCH-4008): at most `PUBLISH_UPLOADS_AT_ONCE` (4) upload bodies (files and app bundles) are held in memory over all workspaces; a further one waits `PUBLISH_UPLOAD_WAIT_MS` (5000) for its turn, then gets 503 `busy`. One workspace reads at most `PUBLISH_UPLOADS_PER_WORKSPACE` (1; capped at a quarter of `PUBLISH_UPLOADS_AT_ONCE`, so a few workspaces cannot take every turn) uploads at once (a further one gets 429) and one app deploy (its place is taken before the bundle is read). An upload sending nothing for `PUBLISH_UPLOAD_IDLE_SECS` (30), taking longer than `PUBLISH_UPLOAD_SECS` (900), or past `PUBLISH_UPLOAD_GRACE_SECS` (30) averaging under `PUBLISH_UPLOAD_MIN_KBPS` (32) KB/s gets 408 (checked on the clock, so a trickle of bytes cannot hold a turn). 32 KB/s is about 0.26 Mbit/s: for honest workspaces on a weak uplink lower it, or 0 turns the floor off. An app bundle gives its turn back once read; it stays in memory through its deploy, one per workspace. Per workspace: `PUBLISH_WORKSPACE_MAX_FILES` (2000) files, `PUBLISH_WORKSPACE_MAX_MB` (5120) MB of stored file bytes and `PUBLISH_WORKSPACE_MAX_APPS` (20) apps; past them an upload or a new app gets 507 `quota_exceeded` (0 = no limit). The quota counts the stored blob bytes, never the size the client claims.
 - Start page (the bare address): says it is a private server, one line on what orch is and a "Get orch on GitHub" button. `ORCH_PUBLISH_OPERATOR_NAME`, `ORCH_PUBLISH_OPERATOR_ROLE` and `ORCH_PUBLISH_OPERATOR_URL` (http/https) add "This server is run by <name>, <role>" below it; without a name it shows "Made with orch.".
 
 ## Tests
@@ -151,6 +152,9 @@ orch-publish admin apps move <name> <workspace id> --dry-run   # then without --
 ```
 Publish has no groups (they live on the relay). `GET /admin/api/workspaces/<id>/removal` answers
 `removes: {files, apps}` (a separate route, so an older server answers 404 instead of deleting).
+A delete runs to its end even when the admin client gives up waiting (a running deploy of one of its apps is waited
+for). One that was cut off anyway (a restart) can be run again: both routes still answer while files or apps of the
+deleted workspace are left, its files are no longer served, and the hourly sweep removes what is left (ORCH-4010).
 
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
