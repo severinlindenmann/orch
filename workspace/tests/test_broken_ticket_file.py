@@ -112,3 +112,43 @@ def test_an_index_from_before_learns_which_files_are_broken(broken, proj):
     del data["files"][tid]["broken"]  # an entry written by an orch before ORCH-2019
     ip.write_text(json.dumps(data), encoding="utf-8")
     assert ticketindex.broken(proj) == [f"{tid}.json"]
+
+
+@pytest.mark.parametrize("value", [None, 5], ids=["null", "number"])
+def test_a_hand_edited_created_at_never_breaks_the_list(proj, run, value):
+    """ORCH-3721: one ticket whose created_at is null or a number (R1.3: files are fixed by hand) used to take
+    down orch ticket list, the dashboard and the next key with a TypeError."""
+    run("init")
+    tid = json.loads(run("ticket", "new", "Hand edited", "--json", "--by", "human:t")[1])["id"]
+    assert run("ticket", "new", "Plain one", "--by", "human:t")[0] == 0
+    p = tickets.ticket_path(proj, tid)
+    p.write_text(json.dumps({**json.loads(p.read_text(encoding="utf-8")), "created_at": value}), "utf-8")
+    assert {t["title"] for t in tickets.list_all(proj)} == {"Hand edited", "Plain one"}
+    code, out, err = run("ticket", "list")
+    assert code == 0, err
+    assert "Hand edited" in out and "Plain one" in out
+    assert run("ticket", "new", "After it", "--by", "human:t")[0] == 0
+
+
+def test_a_hand_written_question_without_answer_fields_can_be_asked_and_answered(proj, run):
+    """ORCH-3721: a question written by hand as {"id", "text", "options"} reads as not answered yet; ask and
+    answer used to raise a bare KeyError 'answer'. A step without evidence reads as having none."""
+    run("init")
+    tid = json.loads(run("ticket", "new", "By hand", "--json", "--by", "human:t")[1])["id"]
+    p = tickets.ticket_path(proj, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["questions"] = [{"id": "q1", "text": "hi", "options": []}]
+    t["checklist"] = [{"id": "c1", "text": "A step", "done": False}]
+    p.write_text(json.dumps(t), encoding="utf-8")
+    code, _, err = run("ask", tid, "Which colour?", "--option", "Red", "--option", "Blue", "--by", "agent:t")
+    assert code == 0, err
+    code, _, err = run("answer", tid, "q1", "hello", "--by", "human:t")
+    assert code == 0, err
+    assert tickets.load(proj, tid)["questions"][0]["answer"] == "hello"
+    code, _, err = run("check", "done", tid, "c1", "--note", "done", "--by", "human:t")
+    assert code == 0, err
+    t = json.loads(p.read_text(encoding="utf-8"))
+    t["questions"].append({"id": "q9", "text": "Done by hand?", "answer": "yes"})  # no answered_by
+    p.write_text(json.dumps(t), encoding="utf-8")
+    code, out, err = run("ticket", "show", tid)
+    assert code == 0 and "Done by hand?" in out, err

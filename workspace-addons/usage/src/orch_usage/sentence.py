@@ -23,14 +23,13 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import io
 import json
 import re
 import secrets
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import acts, computer, store, switching, when
+from . import acts, capture, computer, store, switching, when
 from .store import Refused
 
 KIND = "usage:rule"
@@ -200,8 +199,7 @@ def _run(root: Path, argv: list[str]) -> dict:
     """One Usage command, its JSON answer; Refused with its own words when it says no."""
     from .cli import main
 
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+    with capture.printed() as out:  # this thread's prints only: the loop and other page requests keep theirs
         code = main(["--dir", str(root), *argv, "--json"])
     try:
         ans = json.loads(out.getvalue().strip().splitlines()[-1]) if out.getvalue().strip() else {}

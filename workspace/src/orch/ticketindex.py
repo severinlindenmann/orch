@@ -301,7 +301,7 @@ def rows(root: Path, include_hidden: bool = False) -> list[dict]:
     left out unless include_hidden. Fresh on every call. The rows are copies the caller may change."""
     found = (f["row"] for f in _fresh(root).values())
     out = [dict(r) for r in found if isinstance(r, dict) and (include_hidden or not r.get("hidden"))]
-    out.sort(key=lambda r: (r.get("created_at") or "", r["id"]))
+    out.sort(key=lambda r: (str(r.get("created_at") or ""), r["id"]))  # a hand-edited number too
     return out
 
 

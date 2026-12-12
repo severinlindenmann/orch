@@ -63,6 +63,9 @@ pub struct Inner {
     pub runner: runner::Runner,
     /// deploy, restart, stop and delete of apps run one at a time
     pub app_lock: tokio::sync::Mutex<()>,
+    /// one deploy (or delete) per app name at a time; the long build, test and health check of a deploy
+    /// hold only this, the global `app_lock` is taken for the short checks and the switch (ORCH-3797)
+    pub app_names: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// workspaces with an app deploy queued or running: one at a time each (a second one answers 429)
     pub deploys: Mutex<std::collections::HashSet<String>>,
     /// per workspace: when it stored its last new own-domain names (`domains::set`, at most a few an hour)
@@ -95,6 +98,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         db: Mutex::new(conn),
         runner: runner::Runner::default(),
         app_lock: tokio::sync::Mutex::new(()),
+        app_names: Mutex::new(Default::default()),
         deploys: Mutex::new(Default::default()),
         domain_names: Mutex::new(Default::default()),
         http,

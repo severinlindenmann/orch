@@ -1,7 +1,7 @@
 //! Public listener: workspace API, public routes. Phone routes are in phone.rs.
 use crate::error::*;
 use crate::state::AppState;
-use crate::store::{self, msg_from_row, msg_json, MSG_COLS};
+use crate::store::{self, msg_from_row, MSG_COLS};
 use crate::util::*;
 use crate::{auth, crypto, rules};
 use axum::body::{Body, Bytes};
@@ -419,7 +419,7 @@ async fn post_message(
     };
     app.notify.notify_waiters();
     if push {
-        crate::phone::push_message(&app, &stored).await;
+        crate::phone::push_soon(&app, &stored).await;
     }
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
 }
@@ -494,11 +494,15 @@ async fn post_message_v2(
             match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
                 crate::msgv2::Out::V2(mut m) => {
                     chk.attach(&mut m);
-                    chk.store(&c, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                    // ORCH-3729: the row and its index lines go in together, or a retry is answered as a
+                    // duplicate of a row that reaches nobody
+                    let tx = c.unchecked_transaction()?;
+                    chk.store(&tx, &app.key, &crate::msgv2::storage_row(&m), &digest)?;
+                    crate::feed::after_old_store(&tx, &app.key, &m)?;
+                    tx.commit()?;
                     if to_device(&m) {
                         store::note_phone_path(&c, &me, true); // ORCH-3183: v2, but not to `person`
                     }
-                    crate::feed::after_old_store(&c, &app.key, &m)?;
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
                     match crate::msgv2::push_form(&m) {
                         Some(q) => (q, true),
@@ -518,7 +522,7 @@ async fn post_message_v2(
     };
     app.notify.notify_waiters();
     if push {
-        crate::phone::push_message(&app, &stored).await;
+        crate::phone::push_soon(&app, &stored).await;
     }
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
 }
@@ -557,16 +561,20 @@ async fn inbox(
             let rows: Vec<store::Msg> = st
                 .query_map(params![me, after, limit], msg_from_row)?
                 .collect::<Result<_, _>>()?;
-            let last = rows.last().map(|m| m.seq);
+            // a full page goes on after its last row, also when some of it was held back
+            let last = (rows.len() as i64 == limit)
+                .then(|| rows.last().map(|m| m.seq))
+                .flatten();
             (
                 rows.iter()
-                    .map(|m| msg_json(&app.key, m))
+                    // ORCH-3731: one the relay cannot open is held back, never handed out empty to be acked
+                    .filter_map(|m| store::deliverable_json(&app.key, m))
                     .collect::<Vec<_>>(),
                 last,
             )
         };
-        if !items.is_empty() || Instant::now() >= deadline {
-            let next = if items.len() as i64 == limit {
+        if !items.is_empty() || last.is_some() || Instant::now() >= deadline {
+            let next = if last.is_some() {
                 last.map(encode_cursor)
             } else {
                 None
@@ -585,8 +593,15 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
     let ids = v["ids"]
         .as_array()
         .ok_or_else(|| invalid("`ids` must be a list."))?;
+    // ORCH-3730: a bounded list, written in one transaction (one commit, not two per id)
+    if ids.len() > MAX_ACK {
+        return Err(invalid(format!(
+            "Acknowledge at most {MAX_ACK} messages at a time; send the rest in another call."
+        )));
+    }
     let c = app.db.lock().unwrap();
     let me = auth::workspace(&c, &h)?;
+    let tx = c.unchecked_transaction()?;
     for id in ids.iter().filter_map(Value::as_str) {
         c.execute(
             "UPDATE messages SET acked_at=?3 WHERE id=?1 AND to_addr=?2 AND acked_at IS NULL",
@@ -598,8 +613,18 @@ async fn ack(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Stat
             params![id, me, now()],
         )?;
     }
+    tx.commit()?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// Most message ids one `POST /v1/ack` takes (the inbox hands out at most 200 a page).
+pub const MAX_ACK: usize = 500;
+
+/// Workspace uploads held in memory at the same time (each up to 100 MB).
+pub const UPLOADS_AT_ONCE: usize = 4;
+/// A whole workspace upload at most this long (100 MB at about 110 KB/s).
+const UPLOAD_TOTAL: std::time::Duration = std::time::Duration::from_secs(900);
+static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
 
 async fn post_blob(
     State(app): State<AppState>,
@@ -620,11 +645,32 @@ async fn post_blob(
             return Err(too_large("Files can be at most 100 MB."));
         }
     }
+    // ORCH-3729: at most UPLOADS_AT_ONCE uploads are held in memory at a time; the others wait their turn.
+    // A slot is waited for only so long, and a slow or stalled upload gives its slot back (idle and total limits).
+    let _turn = tokio::time::timeout(app.upload_wait(), UPLOADS.acquire())
+        .await
+        .map_err(|_| ApiError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code: "busy",
+            message: "The relay is busy. Try again in a moment.".into(),
+        })?
+        .map_err(internal)?;
+    let started = std::time::Instant::now();
+    let timeout = || ApiError {
+        status: StatusCode::REQUEST_TIMEOUT,
+        code: "request_timeout",
+        message: "The upload took too long. Try again.".into(),
+    };
     // Stream the body; the cap is enforced while streaming. The buffer is sealed in place.
     let mut buf: Vec<u8> = Vec::new();
     let mut hasher = Sha256::new();
     let mut stream = body.into_data_stream();
-    while let Some(chunk) = stream.next().await {
+    loop {
+        let left = UPLOAD_TOTAL.saturating_sub(started.elapsed());
+        let next = tokio::time::timeout(left.min(app.upload_idle()), stream.next())
+            .await
+            .map_err(|_| timeout())?;
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|_| invalid("Upload was interrupted."))?;
         if buf.len() + chunk.len() > MAX_BLOB {
             return Err(too_large("Files can be at most 100 MB."));
@@ -640,10 +686,15 @@ async fn post_blob(
         .await
         .map_err(internal)?;
     drop(buf);
-    app.db.lock().unwrap().execute(
+    let stored = app.db.lock().unwrap().execute(
         "INSERT INTO blobs(id,uploader,size,sha256,created_at) VALUES(?1,?2,?3,?4,?5)",
         params![id, me, size as i64, sha, now()],
-    )?;
+    );
+    if let Err(e) = stored {
+        // ORCH-3729: no row, no file (the purge lists blobs from the database and would never find it)
+        let _ = tokio::fs::remove_file(app.blob_path(&id)).await;
+        return Err(e.into());
+    }
     Ok((
         StatusCode::CREATED,
         Json(json!({"blob_id": id, "size": size, "sha256": sha})),
@@ -662,7 +713,10 @@ async fn get_blob(
             "SELECT EXISTS(SELECT 1 FROM blobs WHERE id=?1 AND uploader=?2)
              OR EXISTS(SELECT 1 FROM messages WHERE blob_id=?1 AND type='file' AND to_addr=?2)
              OR EXISTS(SELECT 1 FROM phone_blobs pb JOIN messages m ON m.id=pb.msg_id JOIN blobs b ON b.id=pb.blob_id
-               WHERE pb.blob_id=?1 AND m.type IN ('text','answer') AND m.to_addr=?2 AND b.uploader=m.from_addr)",
+               WHERE pb.blob_id=?1 AND m.type IN ('text','answer') AND m.to_addr=?2 AND b.uploader=m.from_addr)
+             OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
+               WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr
+                 AND (m.to_addr=?2 OR EXISTS(SELECT 1 FROM fan_rows f WHERE f.seq=m.seq AND f.ws=?2 AND f.inbox=1)))",
             params![id, me],
             |r| r.get(0),
         )?;

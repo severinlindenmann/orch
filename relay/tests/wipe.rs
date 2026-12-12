@@ -357,7 +357,7 @@ async fn a_subscriber_resumes_after_an_event_of_a_deleted_workspace() {
     assert_eq!(s, 204);
     // The event is gone, its place is kept (by a hash, not the id).
     assert_eq!(events("m_cursor_a").await.unwrap().status(), 200);
-    assert_eq!(events("m_never_was").await.unwrap().status(), 422);
+    assert_eq!(events("m_never_was").await.unwrap().status(), 410); // start over (ORCH-3731)
     let c = t.app.db.lock().unwrap();
     assert!(rows_naming(&c, "m_cursor_a").is_empty());
 }

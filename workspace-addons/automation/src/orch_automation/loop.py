@@ -423,9 +423,12 @@ class Scheduler:
             if running:  # ORCH-827: watched to its end (the role page shows how long each run took)
                 continue
             del self.watch[tid]
-            took = 0
+            # a live run has no log (core's start answer says "log": None): it took at least until now, never 0
+            # seconds (ORCH-3792: an hour-long session was asked about as 'stopped within 10 seconds')
+            took = 0 if w.get("log") else max(0, round(time.time() - w["t0"]))
             try:
-                took = max(0, round(os.stat(self.root / w["log"]).st_mtime - w["t0"])) if w.get("log") else 0
+                if w.get("log"):
+                    took = max(0, round(os.stat(self.root / w["log"]).st_mtime - w["t0"]))
             except OSError:
                 pass
             t = orchcli.ticket(self.root, tid)
@@ -710,99 +713,13 @@ class Scheduler:
         started += self.queued_input(now, skip=started)
         state = load_state(self.root)
         for t in read_tickets(self.root):
-            tid = t["id"]
-            if not scheduled(t) or tid in started:  # a finished repeat runs again
-                continue
-            w = t.get("waiting_on") or {}
-            until = parse(w.get("until")) if w.get("kind") == "time" else None
-            mine = state.get(tid, {})
-            fresh = mine.get("last_wake") != w.get("until")
-            # ORCH-255: a start that failed left the wait standing; look again a few times (5 min apart) before the
-            # person's Try again / Continue is the only way, so a passed wake time never leaves a ticket without a helper
-            again = (
-                not fresh
-                and mine.get("wake_tries", 0) < WAKE_RETRIES
-                and (parse(mine.get("wake_at")) or now) + timedelta(minutes=WAKE_RETRY_MINUTES) <= now
-                and orchcli.run_running(self.root, tid) is not True
-            )
-            if until and until <= now and (fresh or again):
-                res = self.start_due(tid, "wait time reached", now)
-                update_state(
-                    self.root,
-                    tid,
-                    last_wake=w.get("until"),
-                    wake_at=fmt(now),
-                    wake_tries=0 if fresh else mine.get("wake_tries", 0) + 1,
-                )  # also after a failure: retried WAKE_RETRIES times, then only "Try again"
-                if res != "failed":  # clear the wait only after core took the run (SA-15)
-                    orchcli.call(self.root, "wait", tid, "--clear")
-                    if t["status"] != "active" and not script_of(t):  # a script leaves the status alone
-                        orchcli.call(self.root, "ticket", "status", tid, "active")
-                    if res == "started":
-                        started.append(tid)
-                continue
-            sched = (t.get("ext") or {}).get("automation") or {}
-            cron = sched.get("cron")
-            if sched.get("recurring") is True and sched.get("paused") is not True and "group" in sched:
-                # a group repeat never starts an agent, even when none of its entries can be read
-                if self.group_due(t, now):
-                    started.append(tid)
-                continue
-            if sched.get("recurring") is True and sched.get("paused") is not True and isinstance(cron, str):
-                tz = self.tz_of(sched)
-                since = (
-                    max(
-                        filter(
-                            None, [parse(sched.get("last_run")), parse(state.get(tid, {}).get("last_run"))]
-                        ),
-                        default=None,
-                    )
-                    or parse(t.get("created_at"))
-                    or now
+            try:
+                self.tick_ticket(t, now, state, started)
+            except Exception as error:  # noqa: BLE001 - ORCH-3795: one bad ticket never stops the others
+                print(
+                    f"{t.get('id')}: pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
+                    flush=True,
                 )
-                upd: dict = {}
-                spec = change_of(t)
-                mark = change_mark(self.root, spec) if spec and is_due(cron, since, now, tz) else None
-                if (
-                    spec
-                    and is_due(cron, since, now, tz)
-                    and (mark is None or mark == mine.get("change_seen"))
-                ):
-                    # ORCH-348: due, but nothing changed since its last run (or the ref cannot be read): no run, no
-                    # tokens. last_run stays, so the next pass looks again and it starts as soon as the ref moves.
-                    update_state(self.root, tid, change_wait=fmt(now))
-                    if (
-                        parse(sched.get("next_run")) or now
-                    ) <= now:  # once per interval, not every pass: core's
-                        roles.skipped(
-                            self.root, tid, fmt(now)
-                        )  # the role page shows the skipped run (no cost)
-                        nxt = next_after(cron, now, tz)  # health check must not call a waiting repeat stopped
-                        if nxt:
-                            orchcli.set_ext(self.root, t, next_run=fmt(nxt))
-                    continue
-                if is_due(cron, since, now, tz):
-                    if spec:
-                        upd["change_seen"] = mark
-                    run_tid: str | None = tid
-                    if sched.get("each_run") == "sub-ticket" and daily_or_slower(cron):
-                        run_tid = self.occurrence(t, last_due(cron, now, tz), tz)
-                    if (
-                        run_tid == tid and t["status"] == "done" and not script_of(t)
-                    ):  # the agent finished the last one: open it again (a script never closes it)
-                        orchcli.call(self.root, "ticket", "status", tid, "open")
-                        orchcli.log(self.root, tid, "Opened again for the next run of this repeat.")
-                    res = self.start_due(run_tid, repeat_words(cron, tz), now) if run_tid else "failed"
-                    if run_tid:  # a sub-ticket that could not be made is tried again next pass
-                        # also after a failure: the next planned time retries. Re-read first: the reopen, the start
-                        # and the sub-ticket moved the revision on, and a write against the old one is refused
-                        # without a word (ORCH-395: core's health checks then called the repeat stopped)
-                        record_last_run(self.root, orchcli.ticket(self.root, tid) or t, now)
-                    if res == "started":
-                        started.append(run_tid)
-                nxt = next_after(cron, now, tz)
-                upd["next_run"] = fmt(nxt) if nxt else None
-                update_state(self.root, tid, **upd)
         self.doctor_soon(now)
         self.skill_reviews(now)
         force = self.wake.is_set()
@@ -815,6 +732,94 @@ class Scheduler:
             self.sort_guesses()
         started += self.report_tickets(now, skip=started)
         return started
+
+    def tick_ticket(self, t: dict, now: datetime, state: dict, started: list[str]) -> None:
+        """One ticket's wake time or planned repeat in a pass; what it started is added to `started`."""
+        tid = t["id"]
+        if not scheduled(t) or tid in started:  # a finished repeat runs again
+            return
+        w = t.get("waiting_on") or {}
+        until = parse(w.get("until")) if w.get("kind") == "time" else None
+        mine = state.get(tid, {})
+        fresh = mine.get("last_wake") != w.get("until")
+        # ORCH-255: a start that failed left the wait standing; look again a few times (5 min apart) before the
+        # person's Try again / Continue is the only way, so a passed wake time never leaves a ticket without a helper
+        again = (
+            not fresh
+            and mine.get("wake_tries", 0) < WAKE_RETRIES
+            and (parse(mine.get("wake_at")) or now) + timedelta(minutes=WAKE_RETRY_MINUTES) <= now
+            and orchcli.run_running(self.root, tid) is not True
+        )
+        if until and until <= now and (fresh or again):
+            res = self.start_due(tid, "wait time reached", now)
+            update_state(
+                self.root,
+                tid,
+                last_wake=w.get("until"),
+                wake_at=fmt(now),
+                wake_tries=0 if fresh else mine.get("wake_tries", 0) + 1,
+            )  # also after a failure: retried WAKE_RETRIES times, then only "Try again"
+            if res != "failed":  # clear the wait only after core took the run (SA-15)
+                orchcli.call(self.root, "wait", tid, "--clear")
+                if t["status"] != "active" and not script_of(t):  # a script leaves the status alone
+                    orchcli.call(self.root, "ticket", "status", tid, "active")
+                if res == "started":
+                    started.append(tid)
+            return
+        sched = (t.get("ext") or {}).get("automation") or {}
+        cron = sched.get("cron")
+        if sched.get("recurring") is True and sched.get("paused") is not True and "group" in sched:
+            # a group repeat never starts an agent, even when none of its entries can be read
+            if self.group_due(t, now):
+                started.append(tid)
+            return
+        if sched.get("recurring") is True and sched.get("paused") is not True and isinstance(cron, str):
+            tz = self.tz_of(sched)
+            since = (
+                max(
+                    filter(None, [parse(sched.get("last_run")), parse(state.get(tid, {}).get("last_run"))]),
+                    default=None,
+                )
+                or parse(t.get("created_at"))
+                or now
+            )
+            upd: dict = {}
+            spec = change_of(t)
+            mark = change_mark(self.root, spec) if spec and is_due(cron, since, now, tz) else None
+            if spec and is_due(cron, since, now, tz) and (mark is None or mark == mine.get("change_seen")):
+                # ORCH-348: due, but nothing changed since its last run (or the ref cannot be read): no run, no
+                # tokens. last_run stays, so the next pass looks again and it starts as soon as the ref moves.
+                update_state(self.root, tid, change_wait=fmt(now))
+                if (parse(sched.get("next_run")) or now) <= now:  # once per interval, not every pass: core's
+                    roles.skipped(self.root, tid, fmt(now))  # the role page shows the skipped run (no cost)
+                    nxt = next_after(cron, now, tz)  # health check must not call a waiting repeat stopped
+                    if nxt:
+                        orchcli.set_ext(self.root, t, next_run=fmt(nxt))
+                return
+            if is_due(cron, since, now, tz):
+                run_tid: str | None = tid
+                if sched.get("each_run") == "sub-ticket" and daily_or_slower(cron):
+                    run_tid = self.occurrence(t, last_due(cron, now, tz), tz)
+                if (
+                    run_tid == tid and t["status"] == "done" and not script_of(t)
+                ):  # the agent finished the last one: open it again (a script never closes it)
+                    orchcli.call(self.root, "ticket", "status", tid, "open")
+                    orchcli.log(self.root, tid, "Opened again for the next run of this repeat.")
+                res = self.start_due(run_tid, repeat_words(cron, tz), now) if run_tid else "failed"
+                if run_tid:  # a sub-ticket that could not be made is tried again next pass
+                    # also after a failure: the next planned time retries. Re-read first: the reopen, the start
+                    # and the sub-ticket moved the revision on, and a write against the old one is refused
+                    # without a word (ORCH-395: core's health checks then called the repeat stopped)
+                    record_last_run(self.root, orchcli.ticket(self.root, tid) or t, now)
+                if res == "started":
+                    started.append(run_tid)
+                if spec and res in ("started", "pending"):
+                    # ORCH-3788: the change counts as seen only once core took the run; after a failed start
+                    # the next planned time starts it again without waiting for another change
+                    upd["change_seen"] = mark
+            nxt = next_after(cron, now, tz)
+            upd["next_run"] = fmt(nxt) if nxt else None
+            update_state(self.root, tid, **upd)
 
     # -- problem reports ----------------------------------------------------
     def report_tickets(self, now: datetime, skip: list[str] | None = None) -> list[str]:
@@ -1045,7 +1050,13 @@ class Scheduler:
                 # never starts a second helper for what the other pass is starting right now
                 with service.one_pass(self.root) as free:
                     if free:
-                        self.tick(datetime.now(UTC))
+                        try:
+                            self.tick(datetime.now(UTC))
+                        except Exception as error:  # noqa: BLE001 - ORCH-3795: nothing a pass meets ends the loop
+                            print(
+                                f"pass failed: {type(error).__name__}: {' '.join(str(error).split())}",
+                                flush=True,
+                            )
                     elif once:  # the loop just takes its next turn
                         print(service.BUSY, flush=True)
                 if once:
