@@ -115,6 +115,31 @@ test('Pull requests page: nav entry, open pull requests with ticket, checks and 
   }
 });
 
+// ORCH-3736 (UX audit 10 Dec, B2): not connected to GitHub, the page has exactly one filled button and it opens Chat,
+// where a helper connects GitHub; the empty card keeps a quiet link, no Try again, no merge queue words
+test('Pull requests page: not connected has one filled button, Ask in Chat', {timeout: 180_000}, async () => {
+  const {chromium} = require(path.join(PW, 'playwright'));
+  fs.mkdirSync(OUT, {recursive: true});
+  for (const size of SIZES.slice(0, 3)) {
+    await withPage(chromium, size, 'not_connected', async page => {
+      await page.goto(BASE + '/#addon/pull-requests');
+      await page.getByText('GitHub is not connected yet').first().waitFor();
+      await page.getByText('No pull requests yet').first().waitFor();
+      const filled = page.locator('main .btn.primary:visible');
+      assert.equal(await filled.count(), 1, `one filled button at ${size[0]}`);
+      assert.equal((await filled.innerText()).trim(), 'Ask in Chat');
+      assert.equal(await filled.getAttribute('href'), '#chat');
+      assert.ok(await filled.evaluate(n => !!n.closest('.page-notice')), 'the button sits in the notice');
+      const open = page.locator('main a', {hasText: 'Open tickets'});
+      assert.equal(await open.count(), 1);
+      assert.match(await open.getAttribute('class'), /\bghost\b/);
+      assert.equal(await page.getByText('Try again').count(), 0);
+      assert.equal(await page.getByText(/merge queue/i).count(), 0);
+      await page.screenshot({path: path.join(OUT, `pull-requests-not-connected-${size[0]}.png`), fullPage: true});
+    });
+  }
+});
+
 // ORCH-1859: the same failed pull request with only the run read changed: no helper running, one running, not known
 test('Pull requests page: a failed check says whether a helper runs on its ticket, the rest stays put', {timeout: 180_000}, async () => {
   const {chromium} = require(path.join(PW, 'playwright'));

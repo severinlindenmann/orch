@@ -1670,6 +1670,34 @@
    "generated_at": "2026-11-17T09:41:00Z",
    "schema": "orch.addon-view/1"
   },
+  "not_connected": {
+   "blocks": [
+    {
+     "empty": {
+      "link": {
+       "label": "Open tickets",
+       "to": "app:tickets"
+      },
+      "text": "Once GitHub is connected, pull requests linked from tickets show up here with their checks.",
+      "title": "No pull requests yet"
+     },
+     "items": [],
+     "meta": "0 open",
+     "title": "Open pull requests",
+     "type": "list"
+    }
+   ],
+   "generated_at": "2026-11-17T09:41:00Z",
+   "header": {
+    "link": {
+     "label": "Ask in Chat",
+     "to": "app:chat"
+    }
+   },
+   "notice": "GitHub is not connected yet. Ask a helper in Chat to connect it. This page fills in within a minute after that.",
+   "notice_tone": "warn",
+   "schema": "orch.addon-view/1"
+  },
   "stopped": {
    "blocks": [
     {
