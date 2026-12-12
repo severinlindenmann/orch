@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import html
 import ipaddress
-import time
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
 
@@ -161,7 +160,7 @@ def back_get(h, query: str):
     if not s:
         return _problem(h, "The sign-in could not be saved. Try again.", clear)
     secure = "; Secure" if https else ""
-    max_age = max(0, int(s["expires"] - time.time()))
+    max_age = dl.CAP_DAYS * 86400  # the hard cap; the record ends it sooner without use (ORCH-3714)
     cookies = [
         *(x + secure for x in clear),
         f"{dl.cookie_name(h.root)}={s['cookie']}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{secure}",
