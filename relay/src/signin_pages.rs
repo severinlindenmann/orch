@@ -387,7 +387,7 @@ async fn password_step(
             .flatten()
         });
         let key = si::person_key(person.as_deref(), &typed);
-        // a browser that signed this person in before counts its own wrong tries: strangers who used up the
+        // a browser this person used to sign in before counts its own wrong tries: strangers who used up the
         // person's count do not lock it out (its wrong tries still count for the person too)
         let bkey = match (person.as_deref(), cookie_named(&h, KNOWN)) {
             (Some(p), Some(v)) if si::known_browser(&c, &token_hash(&v), p) => {
