@@ -107,6 +107,17 @@ def _sha(items_: list[dict]) -> str:
     return hashlib.sha256(json.dumps(items_, sort_keys=True).encode()).hexdigest()
 
 
+_tried: dict[str, float] = {}  # last failed try per workspace, for when the state file cannot be written
+
+
+def _read_state(root: Path) -> dict:
+    try:
+        d = net.read_json(_state_path(root), {})
+    except Exception:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
 def _send(root: Path, items_: list[dict]) -> bool:
     """PUT one list; the state file remembers what the relay took (its hash) or when the send failed."""
     ok = False
@@ -122,15 +133,21 @@ def _send(root: Path, items_: list[dict]) -> bool:
         )
         ok = True
     except Exception as e:  # the Start tab never breaks a pin or a connect (Refused, network, odd files)
-        try:  # ORCH-3973: a failed send leaves a line in the debug log, so a report shows it
-            from orch import relay
+        # ORCH-3973: the first failure of a streak leaves a line in the debug log (a report shows it); the
+        # tries after it stay quiet, so a relay that is down a while never turns pins into an incident
+        if _read_state(root).get("relay") != "not yet sent":
+            try:
+                from orch import relay
 
-            relay.log_send_failure(root, "pins to the phones", e)
-        except Exception:
-            pass
-    state = (
-        {"relay": "sent", "sha": _sha(items_)} if ok else {"relay": "not yet sent", "tried": int(time.time())}
-    )
+                relay.log_send_failure(root, "pins to the phones", e)
+            except Exception:
+                pass
+    now = time.time()
+    if ok:
+        _tried.pop(str(root), None)
+    else:
+        _tried[str(root)] = now
+    state = {"relay": "sent", "sha": _sha(items_)} if ok else {"relay": "not yet sent", "tried": int(now)}
     try:
         net.write_json(_state_path(root), state)
     except OSError:
@@ -140,13 +157,13 @@ def _send(root: Path, items_: list[dict]) -> bool:
 
 def push(root: Path) -> bool:
     """PUT the list to the relay. False (and remembered as 'not yet sent') when the relay is off or the send
-    failed; never raises."""
+    failed; never raises. A list that cannot be read is not sent (an empty one would clear the phones)."""
     if not _relay_on(root):
         return False
     try:
         items_ = items(root)
     except Exception:
-        items_ = []
+        return False
     return _send(root, items_)
 
 
@@ -157,15 +174,12 @@ def sync(root: Path) -> bool | None:
     try:
         if not _relay_on(root):
             return None
-        state = net.read_json(_state_path(root), {})
-        state = state if isinstance(state, dict) else {}
+        state = _read_state(root)
         tried = state.get("tried")
-        if (
-            state.get("relay") != "sent"
-            and isinstance(tried, int)
-            and not isinstance(tried, bool)
-            and 0 <= time.time() - tried < RETRY_S
-        ):
+        last = _tried.get(str(root))
+        if state.get("relay") != "sent" and isinstance(tried, int) and not isinstance(tried, bool):
+            last = max(last or 0, tried)
+        if last is not None and 0 <= time.time() - last < RETRY_S:
             return None
         items_ = items(root)
         if state.get("relay") == "sent" and state.get("sha") == _sha(items_):

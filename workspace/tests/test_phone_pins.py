@@ -194,7 +194,13 @@ def test_a_failed_send_is_logged_and_tried_again_later(ws, calls, monkeypatch):
     state = net.read_json(phone_pins._state_path(ws), {})
     state["tried"] -= phone_pins.RETRY_S + 1
     net.write_json(phone_pins._state_path(ws), state)
-    monkeypatch.undo()
+    phone_pins._tried.clear()
+    assert phone_pins.sync(ws) is False, "the relay is still down: tried again"
+    assert len(logged) == 1, "only the first failure of a streak is logged"
+    state = net.read_json(phone_pins._state_path(ws), {})
+    state["tried"] -= phone_pins.RETRY_S + 1
+    net.write_json(phone_pins._state_path(ws), state)
+    phone_pins._tried.clear()
     seen = []
     monkeypatch.setattr(net, "call_json", lambda m, u, h=None, b=None, **k: seen.append(b) or (200, {}))
     assert phone_pins.sync(ws) is True
@@ -219,3 +225,31 @@ def test_the_inbox_pull_runs_the_pin_sync(ws, monkeypatch):
     monkeypatch.setattr("orch.commands.sync", lambda *a, **k: None)
     relay.sync_phone_views(ws)
     assert ran == [ws]
+
+
+def test_a_list_that_cannot_be_read_is_not_sent(ws, calls, monkeypatch):
+    relay_on(ws)
+
+    def broken(root):
+        raise ValueError("odd file")
+
+    monkeypatch.setattr(phone_pins, "items", broken)
+    assert phone_pins.push(ws) is False
+    assert phone_pins.sync(ws) is None
+    assert calls == [], "an empty list would clear every tile on the phones"
+
+
+def test_without_a_state_file_it_still_waits_after_a_failure(ws, monkeypatch):
+    relay_on(ws)
+    tries = []
+
+    def down(*a, **k):
+        tries.append(1)
+        raise Refused("relay down")
+
+    monkeypatch.setattr(net, "call_json", down)
+    monkeypatch.setattr(phone_pins, "_state_path", lambda root: root / "no-such-dir" / "x" / "pins-push.json")
+    monkeypatch.setattr(net, "write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    phone_pins._tried.clear()
+    assert phone_pins.sync(ws) is False
+    assert phone_pins.sync(ws) is None and len(tries) == 1
