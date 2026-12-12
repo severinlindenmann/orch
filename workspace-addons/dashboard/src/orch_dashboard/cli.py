@@ -84,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, text in (
         ("start", "serve in the background"),
         ("stop", "stop the background dashboard"),
+        ("restart", "stop it, end an old copy that still holds its port, start it again"),
         ("status", "is it running, and where?"),
     ):
         svc[name] = sub.add_parser(name, help=text)
@@ -113,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     if root is None:
         print("No orch workspace here (no .orch/ folder). Run `orch init` first.", file=sys.stderr)
         return 2
-    if args.cmd in ("start", "stop", "status"):
+    if args.cmd in ("start", "stop", "restart", "status"):
         return _service(args, root)
     if args.cmd == "open":
         return _open(args, root)
@@ -300,7 +301,7 @@ def _open(args, root: Path) -> int:
 
 
 def _service(args, root: Path) -> int:
-    if args.cmd == "stop":
+    if args.cmd in ("stop", "restart"):
         # Check the resolved --dir target too, including direct add-on invocations.
         from orch import service_guard
         from orch.errors import Refused
@@ -317,10 +318,28 @@ def _service(args, root: Path) -> int:
         print(json.dumps(data) if args.json else text)
 
     warn = (
-        AGENT_RESTART_WARNING if args.cmd in ("start", "stop") and _remote_on(root) and _by_agent() else None
+        AGENT_RESTART_WARNING
+        if args.cmd in ("start", "stop", "restart") and _remote_on(root) and _by_agent()
+        else None
     )
     if warn and not args.json:
         print(f"Warning: {warn}", file=sys.stderr)
+    if args.cmd == "restart":
+        try:
+            service.stop(root)
+            cur = service.start(root)
+        except (RuntimeError, remote.Invalid) as e:
+            print(
+                json.dumps({"error": str(e)}) if args.json else f"Refused: {e}",
+                file=None if args.json else sys.stderr,
+            )
+            return 1
+        u = service.url(cur["port"])
+        out(
+            {"running": True, "pid": cur["pid"], "url": u, **({"warning": warn} if warn else {})},
+            f"Dashboard restarted for {root.name}: {u}",
+        )
+        return 0
     if args.cmd == "start":
         try:
             if args.port is not None:

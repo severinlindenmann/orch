@@ -84,7 +84,7 @@ LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", 
 # Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
 MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
-WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start")
+WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start", "dashboard.restart")
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
 # values read again, the full build follows in the background (ORCH-227: a choice took 4 to 12 s to show)
 SETTINGS_OPS = (
@@ -2349,6 +2349,20 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     actions.human_env(self.root, self.orch_bin),
                     session=self.session,
                     to=to,
+                )
+                return self._send(code, text.encode(), "text/plain; charset=utf-8")
+            if (
+                body.get("op") == "dashboard.restart"
+            ):  # Restart dashboard in Settings (a person only, ORCH-3781)
+                from . import update
+
+                if not session:
+                    raise actions.NeedsPerson(actions.SIGNIN)
+                code, text = update.start_restart(
+                    self.root,
+                    self.orch_bin,
+                    actions.human_env(self.root, self.orch_bin),
+                    session=self.session,
                 )
                 return self._send(code, text.encode(), "text/plain; charset=utf-8")
             if body.get("op") == "tools.update":  # Update on one tool in Settings (a person only)
