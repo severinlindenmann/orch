@@ -330,7 +330,7 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await pv.locator('.b-row', { hasText: 'New message' }).click();
   const kc = pv.locator(`.qcard[data-item="${k1.id}"]`);
   await kc.getByRole('button', { name: 'Allow once' }).waitFor();
-  must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && await kc.getByText('Spending money always asks you.').isVisible(), 'command card shows the full task and the money line');
+  must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && !(await kc.getByText('Spending money always asks you.').count()), 'command card shows the full task and no money line');
   await kc.locator('.x-more > summary').click();
   await kc.locator('.x-more-pop .btn').first().waitFor();
   const scopes = await kc.locator('.x-more-pop .btn').allInnerTexts();
