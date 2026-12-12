@@ -224,6 +224,8 @@ def apply(root: Path, who: str, changes: dict | None, preset: str | None = None,
     with store._lock(root):
         if newer_format(root):
             raise Refused("The share was saved by a newer orch. Update orch, then change it again.")
+        if unreadable(root):  # never replaced by a preset: the person's own spread is in it
+            raise Refused(f"The share could not be read. Fix or move {path(root)}, then try again.")
         old = load(root)
         if clear:
             new = None

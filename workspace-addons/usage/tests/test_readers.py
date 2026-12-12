@@ -57,6 +57,38 @@ def test_spend_log_sums_one_account_since_a_time(tmp_path):
     assert spend_log.read({"path": str(log), "name": "main"}, None).spent == 3.75
 
 
+def test_a_big_spend_log_still_counts_and_reads_only_new_lines(tmp_path, monkeypatch):
+    """ORCH-3852: past a size the log was not read at all (dollar limits stopped blocking); now a big log is read
+    from shortly before the period start, and a second read takes only the lines written since."""
+    monkeypatch.setattr(spend_log, "TAIL_FROM", 2000)
+    monkeypatch.setattr(spend_log, "STEP", 256)
+    log = tmp_path / "helper-spend.jsonl"
+    old = [{"t": f"2026-10-{d:02d}T10:00:00Z", "account": "main", "usd": 100} for d in range(1, 29)]
+    new = [{"t": f"2026-11-{d:02d}T10:00:00Z", "account": "main", "usd": 1} for d in range(1, 11)]
+    log.write_text("".join(json.dumps(r) + "\n" for r in old * 20 + new), encoding="utf-8")
+    assert log.stat().st_size > 10 * spend_log.TAIL_FROM
+    use = spend_log.read({"path": str(log), "name": "main"}, "2026-11-01T00:00:00Z")
+    assert use.spent == 10
+    assert spend_log._CACHE[str(log)]["end"] > 0 and spend_log._CACHE[str(log)]["from"] is not None
+    assert len(spend_log._CACHE[str(log)]["rows"]) < 100  # the October lines were skipped, not parsed
+    with log.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "2026-11-11T10:00:00Z", "account": "main", "usd": 2.5}) + "\n")
+        f.write(
+            json.dumps({"t": "2026-11-11T11:00:00Z", "account": "main", "usd": 4})[:-3]
+        )  # still being written
+    seen = []
+    real = spend_log._parse
+    monkeypatch.setattr(spend_log, "_parse", lambda chunk: seen.append(len(chunk)) or real(chunk))
+    assert spend_log.read({"path": str(log), "name": "main"}, "2026-11-01T00:00:00Z").spent == 12.5
+    assert sum(seen) < 200  # only the new bytes
+    log.write_text(
+        json.dumps({"t": "2026-11-12T10:00:00Z", "account": "main", "usd": 7}) + "\n", encoding="utf-8"
+    )
+    assert (
+        spend_log.read({"path": str(log), "name": "main"}, "2026-11-01T00:00:00Z").spent == 7
+    )  # written anew
+
+
 def test_credit_readers_never_raise_for_a_missing_source(tmp_path):
     assert spend_log.read({"path": str(tmp_path / "nope.jsonl")}, None).spent is None
     assert credit.READERS["none"]({}, None).note
