@@ -1240,3 +1240,77 @@ async fn a_proof_that_comes_back_in_time_keeps_the_name() {
         .text()
         .contains("<h1>site</h1>"));
 }
+
+/// ORCH-3687: a lookup no resolver answered says nothing about the name: it never counts as a missed proof.
+#[tokio::test]
+async fn a_failed_proof_lookup_never_takes_the_name_away() {
+    let (t, a) = ready().await;
+    t.st.dns_fixed
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .txt_fail
+        .insert(orch_publish::domains::proof_name(HOST));
+    for _ in 0..orch_publish::domains::PROOF_MISSES + 1 {
+        age_proof(&t, HOST);
+        orch_publish::domains::recheck_proofs(&t.st).await;
+    }
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    let d = domain_of(&t, &a).await;
+    assert_eq!(d["status"], "ready", "{d}");
+}
+
+/// ORCH-3687: after a miss, the owner's "check again" looks the proof up at once: found, the problem clears;
+/// still missing, it counts nothing (only the due lookups count).
+#[tokio::test]
+async fn check_again_clears_a_missed_proof_at_once_and_never_counts_one() {
+    let (t, a) = ready().await;
+    unprove(&t, HOST);
+    age_proof(&t, HOST);
+    orch_publish::domains::recheck_proofs(&t.st).await;
+    assert_eq!(domain_of(&t, &a).await["status"], "waiting");
+    for _ in 0..orch_publish::domains::PROOF_MISSES + 1 {
+        age_check(&t, HOST);
+        let r = t
+            .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+            .await;
+        assert_eq!(r.json()["domain"]["status"], "waiting", "{}", r.text());
+    }
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    prove(&t, &a, HOST);
+    age_check(&t, HOST);
+    let r = t
+        .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert_eq!(ask(&t, HOST).await, 200);
+}
+
+/// ORCH-3687: with the holder's code still next to the claimant's, the claimant is told what to take out.
+#[tokio::test]
+async fn both_codes_in_the_entry_keep_the_holder_and_say_so() {
+    let (t, a) = ready().await;
+    let b = t.workspace("B", all_rights()).await;
+    deploy(&t, &b, "other", OPEN_TOML, "").await;
+    t.st.dns_fixed.lock().unwrap().as_mut().unwrap().txt.insert(
+        orch_publish::domains::proof_name(HOST),
+        vec![
+            orch_publish::domains::proof_value(&t.st, HOST, &a.0),
+            orch_publish::domains::proof_value(&t.st, HOST, &b.0),
+        ],
+    );
+    let r = set(&t, &b, "other", HOST).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert!(r.text().contains("next to yours"), "{}", r.text());
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+}

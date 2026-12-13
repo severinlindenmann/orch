@@ -269,8 +269,9 @@ How a domain becomes the app's (`PUT /v1/apps/<name>/domain`, contracts/publish-
    told the name is used.
 5. The TXT entry stays (ORCH-3687): the server looks the proof of a verified name up again at most every 6 hours (the
    hourly sweep, or the proxy's question and "check again" when it is due). A lookup that misses it puts a
-   `problem` on the domain (status `waiting`, no new https) while the name is still served; found again, all is
-   well. After 3 misses in a row the name is no longer the app's: nothing is served on it and the row waits for its
+   `problem` on the domain (status `waiting`, no new https) while the name is still served; found again (also at
+   once with "check again"), all is well. A lookup no resolver answered counts as nothing, and only one check at a
+   time looks the proof up. After 3 misses in a row the name is no longer the app's: nothing is served on it and the row waits for its
    proof like a new name. When the proof entry holds another workspace's code and no longer the holder's, the name
    changed hands: that workspace takes it at once when it stores or checks the name (with both codes the holder
    keeps it). So a domain that lapsed or was sold stops showing the old app, and its new holder can claim it.

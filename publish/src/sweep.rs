@@ -53,10 +53,10 @@ pub async fn purge_orphans(st: &State) {
     }
 }
 
-/// Removes expired files and apps, and what is left of deleted workspaces. Runs hourly; tests call it directly.
+/// Removes expired files and apps, and what is left of deleted workspaces, then looks the proof of own domains
+/// up again where it is due. Runs hourly; tests call it directly.
 pub async fn sweep(st: &State) {
     purge_orphans(st).await;
-    crate::domains::recheck_proofs(st).await;
     let now = util::now();
     let (ids, names) = {
         let c = st.db.lock().unwrap();
@@ -87,4 +87,6 @@ pub async fn sweep(st: &State) {
             apps::remove(st, &n).await;
         }
     }
+    // last: its DNS lookups never hold up the removals above (ORCH-3687)
+    crate::domains::recheck_proofs(st).await;
 }

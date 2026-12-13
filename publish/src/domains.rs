@@ -112,6 +112,8 @@ fn valid(st: &State, raw: &str) -> ApiResult<String> {
 pub struct FixedDns {
     pub addrs: std::collections::HashMap<String, Vec<IpAddr>>,
     pub txt: std::collections::HashMap<String, Vec<String>>,
+    /// Proof names whose lookup fails (no resolver answers).
+    pub txt_fail: std::collections::HashSet<String>,
 }
 
 /// The DNS name that holds the proof for `host`.
@@ -130,18 +132,16 @@ pub fn proof_value(st: &State, host: &str, workspace: &str) -> String {
     format!("orch-publish={hex}")
 }
 
-/// The values of the name's proof entry: the test table when one is set, else DNS.
-async fn proof_values(st: &State, host: &str) -> Vec<String> {
+/// The values of the name's proof entry: the test table when one is set, else DNS. None when no resolver
+/// answered: that says nothing about the name.
+async fn proof_values(st: &State, host: &str) -> Option<Vec<String>> {
     let name = proof_name(host);
-    let fixed = st
-        .dns_fixed
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|t| t.txt.get(&name).cloned().unwrap_or_default());
+    let fixed = st.dns_fixed.lock().unwrap().as_ref().map(|t| {
+        (!t.txt_fail.contains(&name)).then(|| t.txt.get(&name).cloned().unwrap_or_default())
+    });
     match fixed {
         Some(v) => v,
-        None => crate::dnstxt::txt(&name).await,
+        None => crate::dnstxt::txt_answer(&name).await,
     }
 }
 
@@ -151,23 +151,45 @@ fn holds(st: &State, values: &[String], host: &str, workspace: &str) -> bool {
     values.iter().any(|v| util::ct_eq(v.trim(), &want))
 }
 
-/// True when the name's proof entry holds this workspace's code.
-async fn proven(st: &State, d: &DomainRow) -> bool {
-    holds(st, &proof_values(st, &d.host).await, &d.host, &d.workspace)
+/// Whether the name's proof entry holds this workspace's code; None when no resolver answered.
+async fn proven(st: &State, d: &DomainRow) -> Option<bool> {
+    let values = proof_values(st, &d.host).await?;
+    Some(holds(st, &values, &d.host, &d.workspace))
 }
+
+/// What `free_if_moved` found.
+#[derive(PartialEq)]
+enum Moved {
+    /// Nothing changed: no other app holds the name, or its entry does not show a move.
+    No,
+    /// The other app lost the name.
+    Freed,
+    /// The entry holds this workspace's code and the holder's too: the holder keeps the name.
+    BothCodes,
+}
+
+const TAKEN_BOTH: &str = "That domain is already used by another app: its TXT entry holds that app's code next to yours. If the name is yours now, take the other code out of the TXT entry, then try again.";
 
 /// When `host` is verified for another app, and its proof entry now holds `workspace`'s code but not the
 /// holder's, the holder loses the name (ORCH-3687): whoever controls the DNS now made that entry, so the name
-/// changed hands. True when the name was freed. Costs one TXT lookup, only while another app holds the name.
-async fn free_if_moved(st: &State, host: &str, app: &str, workspace: &str) -> ApiResult<bool> {
+/// changed hands. Two lookups must agree (a partial answer never moves a name). Costs TXT lookups only while
+/// another app holds the name.
+async fn free_if_moved(st: &State, host: &str, app: &str, workspace: &str) -> ApiResult<Moved> {
     let holder = db::get_domain(&st.db.lock().unwrap(), host)?
         .filter(|o| o.verified_at.is_some() && o.app != app);
     let Some(holder) = holder else {
-        return Ok(false);
+        return Ok(Moved::No);
     };
-    let values = proof_values(st, host).await;
-    if !holds(st, &values, host, workspace) || holds(st, &values, host, &holder.workspace) {
-        return Ok(false);
+    for _ in 0..2 {
+        let Some(values) = proof_values(st, host).await else {
+            return Ok(Moved::No);
+        };
+        if !holds(st, &values, host, workspace) {
+            return Ok(Moved::No);
+        }
+        if holds(st, &values, host, &holder.workspace) {
+            return Ok(Moved::BothCodes);
+        }
     }
     let msg = format!(
         "{host} is no longer this app's: another workspace proved with its own TXT entry that it holds the name now."
@@ -177,7 +199,7 @@ async fn free_if_moved(st: &State, host: &str, app: &str, workspace: &str) -> Ap
         tracing::warn!(host = %host, app = %holder.app, workspace = %holder.workspace, to = %workspace,
             "own domain: proof moved to another workspace, name taken from the app");
     }
-    Ok(n > 0)
+    Ok(if n > 0 { Moved::Freed } else { Moved::No })
 }
 
 /// Addresses the name resolves to: the test table when one is set, else the system resolver (which follows
@@ -239,35 +261,57 @@ fn age_secs(at: &str) -> Option<i64> {
 const TAKEN: &str =
     "That domain is already used by another app. Remove it there first, or pick another one.";
 
-/// True when the TXT proof of a verified name is due for another lookup.
+/// True when the TXT proof of a verified name is due for another lookup: never looked up, looked up
+/// `PROOF_SECS` ago or longer, or at a time far in the future (the clock was set back).
 fn proof_due(d: &DomainRow) -> bool {
     d.verified_at.is_some()
         && d.proof_checked_at
             .as_deref()
             .and_then(age_secs)
-            .is_none_or(|a| !(0..PROOF_SECS).contains(&a))
+            .is_none_or(|a| !(-PROOF_SECS..PROOF_SECS).contains(&a))
+}
+
+/// Claims the proof lookup of a verified name: only one of several checks at the same time (the sweep, the
+/// proxy's question, "check again") looks it up, so one resolver hiccup costs at most one miss.
+fn claim_proof(st: &State, d: &DomainRow) -> ApiResult<bool> {
+    let n = st.db.lock().unwrap().execute(
+        "UPDATE app_domains SET proof_checked_at=?4
+         WHERE app=?1 AND host=?2 AND workspace=?3 AND verified_at IS NOT NULL AND proof_checked_at IS ?5",
+        rusqlite::params![d.app, d.host, d.workspace, util::now(), d.proof_checked_at],
+    )?;
+    Ok(n == 1)
 }
 
 /// Checks the name's DNS and stores the answer, unless the last check is younger than `min_age` seconds.
 /// A name that is not verified yet needs the workspace's proof first (and may take the name over from an app
 /// whose proof is gone); a verified one its addresses, and its proof again when that is due. After
 /// `PROOF_MISSES` proof lookups in a row that miss it, the name is no longer verified and nothing is served
-/// on it. Returns the row as it is now (None: it was removed or replaced meanwhile).
-async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<DomainRow>> {
+/// on it. A lookup no resolver answered counts neither way. `by_owner`: the workspace's own store or "check
+/// again", which also looks a missed proof up at once (found, the problem clears; missing, it counts nothing).
+/// Returns the row as it is now (None: it was removed or replaced meanwhile).
+async fn check(
+    st: &State,
+    d: DomainRow,
+    min_age: i64,
+    by_owner: bool,
+) -> ApiResult<Option<DomainRow>> {
     let fresh = d
         .checked_at
         .as_deref()
         .and_then(age_secs)
         .is_some_and(|a| (0..min_age).contains(&a));
-    if fresh && !proof_due(&d) {
+    let due = proof_due(&d);
+    if fresh && !due {
         return Ok(Some(d));
     }
+    let retry = by_owner && d.verified_at.is_some() && d.proof_misses > 0;
     let mut p = None;
     let mut proof = None;
+    let mut moved = Moved::No;
     if d.verified_at.is_none() {
-        if proven(st, &d).await {
+        if proven(st, &d).await == Some(true) {
             proof = Some(true);
-            free_if_moved(st, &d.host, &d.app, &d.workspace).await?;
+            moved = free_if_moved(st, &d.host, &d.app, &d.workspace).await?;
         } else {
             p = Some(format!(
                 "{} is not confirmed as yours yet. Add a TXT entry named {} with the value {}; a new entry can take up to an hour to show.",
@@ -276,8 +320,11 @@ async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<Domai
                 proof_value(st, &d.host, &d.workspace)
             ));
         }
-    } else if proof_due(&d) {
-        proof = Some(proven(st, &d).await);
+    } else if (due || retry) && claim_proof(st, &d)? {
+        proof = proven(st, &d).await;
+        if !due && proof == Some(false) {
+            proof = None;
+        }
     }
     let misses = match proof {
         Some(true) => 0,
@@ -297,7 +344,15 @@ async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<Domai
     }
     let c = st.db.lock().unwrap();
     let now = util::now();
-    if d.verified_at.is_some() && misses >= PROOF_MISSES {
+    let same = |n: &DomainRow| n.host == d.host && n.workspace == d.workspace;
+    // the stored count, not the one read before the lookups: another check may have counted meanwhile
+    let stored = db::domain_of(&c, &d.app)?
+        .filter(same)
+        .map(|n| n.proof_misses);
+    let gone = d.verified_at.is_some()
+        && proof == Some(false)
+        && stored.unwrap_or(d.proof_misses) + 1 >= PROOF_MISSES;
+    if gone {
         let msg = format!(
             "{} is no longer this app's: its TXT entry {} was missing at several checks. Add it again with the value {}, then check again.",
             d.host,
@@ -314,11 +369,18 @@ async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<Domai
             && db::get_domain(&c, &d.host)?
                 .is_some_and(|o| o.verified_at.is_some() && o.app != d.app)
         {
-            p = Some(TAKEN.into());
+            p = Some(
+                if moved == Moved::BothCodes {
+                    TAKEN_BOTH
+                } else {
+                    TAKEN
+                }
+                .into(),
+            );
         }
         db::set_domain_check(&c, &d, &now, p.as_deref(), proof)?;
     }
-    Ok(db::domain_of(&c, &d.app)?.filter(|n| n.host == d.host && n.workspace == d.workspace))
+    Ok(db::domain_of(&c, &d.app)?.filter(same))
 }
 
 /// For the hourly sweep: looks the proof of every verified name up again when it is due (ORCH-3687), so a
@@ -334,7 +396,7 @@ pub async fn recheck_proofs(st: &State) {
         .collect();
     for d in due {
         let host = d.host.clone();
-        if let Err(e) = check(st, d, 0).await {
+        if let Err(e) = check(st, d, 0, false).await {
             tracing::warn!(host = %host, "own domain proof re-check failed: {}", e.message);
         }
     }
@@ -422,7 +484,9 @@ pub async fn set(st: &State, w: &Workspace, app: &str, raw: &str) -> ApiResult<V
     };
     if held {
         count_new_name(st, &w.id)?;
-        free_if_moved(st, &host, app, &w.id).await?;
+        if free_if_moved(st, &host, app, &w.id).await? == Moved::BothCodes {
+            return Err(ApiError::conflict(TAKEN_BOTH));
+        }
     }
     let row = {
         // one hold of the database: who owns the app and who holds the name cannot change in between
@@ -456,7 +520,7 @@ pub async fn set(st: &State, w: &Workspace, app: &str, raw: &str) -> ApiResult<V
             }
         }
     };
-    check(st, row.0, row.1).await?;
+    check(st, row.0, row.1, true).await?;
     answer(st, app)
 }
 
@@ -469,7 +533,7 @@ pub async fn recheck(st: &State, w: &Workspace, app: &str) -> ApiResult<Value> {
     let row = db::domain_of(&st.db.lock().unwrap(), &a.name)?
         .filter(|d| d.workspace == w.id)
         .ok_or_else(|| ApiError::not_found("This app has no own domain. Add one first."))?;
-    check(st, row, RECHECK_SECS).await?;
+    check(st, row, RECHECK_SECS, true).await?;
     answer(st, app)
 }
 
@@ -606,7 +670,7 @@ pub async fn ask(St(st): St<State>, Query(q): Query<AskQ>, req: Request) -> Resp
         }
         d
     };
-    match check(&st, row, ASK_SECS).await {
+    match check(&st, row, ASK_SECS, false).await {
         Ok(Some(d)) if d.verified_at.is_some() && d.problem.is_none() => {
             tracing::info!(host = %host, app = %d.app, "own domain: https allowed");
             (StatusCode::OK, "ok\n").into_response()
