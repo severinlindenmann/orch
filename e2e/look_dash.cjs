@@ -4,6 +4,7 @@
 // prints one JSON line with what it saw; exit 1 on a failed step.
 const { chromium } = require(require('path').join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
+const { signIn } = require('./signin.cjs');  // waits out the sign-in page's reload (ORCH-4056)
 const [base, shots, desc, launch] = process.argv.slice(2);
 const WAIT = 60000;  // a computer busy with other helpers answers slowly (load 34-40 took LOOK-2 past 15 s)
 (async () => {
@@ -17,8 +18,7 @@ const WAIT = 60000;  // a computer busy with other helpers answers slowly (load 
     await p.setViewportSize({ width: w, height: h });
     const errs = []; p.on('pageerror', e => errs.push(e.message));
     if (w === 1280 && launch) {  // sign in the way a person does: the page hands the one-time token over and reloads
-      await p.goto(launch);
-      await p.waitForFunction(() => !location.hash.includes('launch=') && !!localStorage.length, null, { timeout: WAIT });
+      await signIn(p, launch, WAIT);
     }
     await p.goto(base + '/#settings');
     await p.waitForSelector('[data-testid=settings-profile]');
