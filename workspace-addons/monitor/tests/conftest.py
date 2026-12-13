@@ -12,6 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 
+def pytest_sessionfinish(session, exitstatus):
+    check_real_home(session)  # the real ~/.orch-tool, services jobs and programs a test left running (ORCH-4072)
+
+
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     """A fresh workspace with one ticket; returns (root, ticket)."""
@@ -49,3 +53,42 @@ def no_real_tools(monkeypatch):
         raise OSError("no real tool in tests")
 
     monkeypatch.setattr(catalogue, "_cmd_run", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_loop(request, monkeypatch):
+    """No test starts a real Monitor loop by accident (ORCH-4072: 53 loops of temp workspaces ran for hours and
+    drove the load to 500). A start is refused unless the test is marked `real_loop`; then every process it
+    started is ended with its whole group when the test ends, whatever the test did."""
+    import os
+    import signal
+    import subprocess
+
+    import orch.procs
+
+    real = orch.procs.service_start
+    if request.node.get_closest_marker("real_loop"):
+        monkeypatch.setenv("ORCH_MONITOR_TEST_LOOP", "1")  # loop.TEST_LOOP_ENV: a test folder's loop may run
+    started: list = []
+
+    def tracked(root, argv, **kw):
+        if not request.node.get_closest_marker("real_loop"):
+            raise orch.procs.NotStarted("no real Monitor loop in tests (mark the test real_loop)")
+        p = real(root, argv, **kw)
+        started.append(p)
+        return p
+
+    monkeypatch.setattr(orch.procs, "service_start", tracked)
+    yield started
+    for p in started:
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGTERM) if os.name != "nt" else p.terminate()
+                p.wait(5)
+            except (OSError, subprocess.TimeoutExpired):
+                p.kill()
+                p.wait(5)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_loop: the test may start a real Monitor loop (ended when it ends)")
