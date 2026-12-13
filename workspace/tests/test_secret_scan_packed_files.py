@@ -1,6 +1,6 @@
-"""ORCH-3718 (R5.2, R4.3): publish uploads and `orch secret scan` read a packed file (zip, docx, gzip, tar)
-inside, with the same readings as a relay send (secretscan.refuse_if_secret): one scan per file. Tokens are
-built at run time, so the repo holds no token-shaped literal."""
+"""ORCH-3718 (R5.2, R4.3): `orch secret scan` reads a packed file (zip, docx, gzip, tar) inside, with the
+same readings as a relay send (secretscan.refuse_if_secret): one scan per file. Publish no longer reads
+contents (ORCH-4021, owner). Tokens are built at run time, so the repo holds no token-shaped literal."""
 
 from __future__ import annotations
 
@@ -52,51 +52,13 @@ def test_the_relay_scan_refuses_each_packed_sample(name):
         secretscan.refuse_if_secret(PACKED[name](), "file", None, name=name)
 
 
-@pytest.mark.parametrize("name", list(PACKED))
-def test_publish_refuses_a_secret_inside_a_packed_file(proj, name):
-    data = PACKED[name]()
-    with pytest.raises(Refused) as e:
-        publish.scan_files(proj, [(name, data)], None, "file")
-    msg = str(e.value)
-    assert msg.startswith("Nothing was shared") and repr(name) in msg and "inside it" in msg
-    assert AWS not in msg and GHP not in msg
-
-
-def test_publish_names_every_file_with_a_hit_packed_or_not(proj):
-    """ORCH-3210 stays: one refusal names every file, a packed one says the hit is inside it."""
-    items = [
-        ("a.md", f"one\n{GHP}\n".encode()),
-        ("report.docx", PACKED["report.docx"]()),
-        ("ok.md", b"fine\n"),
-    ]
-    with pytest.raises(Refused) as e:
-        publish.scan_files(proj, items, "site", "folder")
-    msg = str(e.value)
-    assert "2 files have a secret" in msg and "'a.md': a GitHub token on line 2" in msg
-    assert "'report.docx'" in msg and "inside it" in msg and "'ok.md'" not in msg
-
-
-def test_publish_folder_bundle_refuses_a_packed_secret(proj, tmp_path):
+def test_publish_does_not_read_inside_a_packed_file(proj, tmp_path):
+    """ORCH-4021 (owner): publish checks names only, so a packed file is shared as it is."""
     site = tmp_path / "site"
     site.mkdir()
     (site / "index.html").write_text("<p>hi</p>")
     (site / "report.docx").write_bytes(PACKED["report.docx"]())
-    with pytest.raises(Refused, match="report.docx"):
-        publish.bundle(site, root=proj)
-    (site / "report.docx").write_bytes(_docx("all clean"))
     assert publish.bundle(site, root=proj)
-
-
-def test_publish_passes_a_clean_packed_file(proj):
-    publish.scan_files(proj, [("report.docx", _docx("quarterly numbers"))], None, "file")
-    publish.scan_files(proj, [("logs.gz", gzip.compress(b"all good\n"))], None, "file")
-
-
-def test_publish_refuses_a_packed_file_over_the_unpack_budget(proj, monkeypatch):
-    """A container bigger than the budget is refused, never skipped (fails closed)."""
-    monkeypatch.setattr(secretscan, "_UNPACK_LIMIT", 10)
-    with pytest.raises(Refused, match="'logs.gz' is too big to check inside"):
-        publish.scan_files(proj, [("logs.gz", gzip.compress(b"a" * 1000))], None, "file")
 
 
 @pytest.fixture

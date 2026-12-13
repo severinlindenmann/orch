@@ -8,7 +8,7 @@
 
 import pytest
 
-from orch import publish, secretscan
+from orch import secretscan
 from orch.errors import Refused
 
 RAND = "x9K" + "qz7" + "Lm2"  # built here, so no line of this file is a value itself
@@ -42,8 +42,6 @@ def test_a_value_joined_to_a_reference_by_a_quote_is_refused_everywhere(tmp_path
         secretscan.refuse_if_secret_in(tmp_path, {"note": line}, "ticket", verb="saved", strict=True)
     with pytest.raises(Refused):
         secretscan.refuse_if_secret(line.encode(), "file notes.txt", tmp_path)  # a relay file send
-    with pytest.raises(Refused):
-        publish.scan_files(tmp_path, [("notes.txt", (line + "\n").encode())])  # a publish upload
 
 
 REFERENCES = [
@@ -70,4 +68,4 @@ REFERENCES = [
 def test_references_keep_passing(tmp_path, line):
     assert secretscan.find(line, None, strict=False, shape=True) == [], line
     secretscan.refuse_if_secret_in(tmp_path, {"text": line}, "message")
-    publish.scan_files(tmp_path, [("notes.txt", (line + "\n").encode())])
+    secretscan.refuse_if_secret((line + "\n").encode(), "file", tmp_path, name="notes.txt")
