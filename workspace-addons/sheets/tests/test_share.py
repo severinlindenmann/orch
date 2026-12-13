@@ -307,8 +307,8 @@ def test_unshare_keeps_the_keys_unless_publish_lists_the_app_as_gone(ws, pub, cl
 
 
 def test_the_upload_passes_publishs_secret_check_and_keeps_the_page_style(ws, tmp_path):
-    """publish refuses an upload with anything that reads like a secret (R5.2): the bundle must pass the same check
-    the core runs before it uploads (publish.scan_files: secretscan.find per file)."""
+    """publish no longer reads file contents (ORCH-4021), but the bundle is still kept clean for the file scanner
+    every other door runs (secretscan.find per file), so a shared sheet page could also be sent by relay."""
     from orch import secretscan
 
     d = share.build_bundle(ws, store.get(ws, "travel-budget"), "sheet-travel-budget-abc123", tmp_path / "b")
