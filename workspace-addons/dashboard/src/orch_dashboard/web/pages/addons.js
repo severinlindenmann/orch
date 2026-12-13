@@ -62,7 +62,7 @@ if (typeof module === 'object' && module.exports) {
     return '';
   }
   function addonsSource() {
-    const pages = typeof menuPages === 'function' ? menuPages() : [];
+    const pages = menuPages();  // app.js (a const: a typeof test here would keep app.js out of its bundle)
     const rest = pages.filter(a => a.page?.live_session !== true);
     const pinned = new Set((typeof navPinned === 'function' && rest.length ? navPinned(rest) : []).map(a => a.name));
     return {installed:array(state?.settings?.addons), available:array(state?.settings?.available),
