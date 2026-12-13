@@ -8,7 +8,9 @@
   hash); anything that changed fails the session and is named. Read only, controller process only.
   It also boots out every services job (launchd / systemd --user) whose files lie under the session's temp folder and
   deletes its plist or unit, then fails the session naming it: a job of a deleted test home keeps running in the
-  account otherwise (ORCH-3334, workspace/tests/svc_guard.py).
+  account otherwise (ORCH-3334, workspace/tests/svc_guard.py). And it stops every program a test left running
+  (a child of the test process, or one naming the session's temp folder) and fails the session
+  (ORCH-4072, workspace/tests/proc_guard.py).
 """
 
 from __future__ import annotations
@@ -30,6 +32,14 @@ if "orch_agent_guard" not in sys.modules:
     sys.modules["orch_agent_guard"] = agent_guard
     _spec.loader.exec_module(agent_guard)
 agent_guard.hide_process_wide()
+
+_proc_spec = importlib.util.spec_from_file_location(
+    "orch_proc_guard", Path(__file__).resolve().parents[1] / "workspace" / "tests" / "proc_guard.py"
+)
+proc_guard = sys.modules.get("orch_proc_guard") or importlib.util.module_from_spec(_proc_spec)
+if "orch_proc_guard" not in sys.modules:
+    sys.modules["orch_proc_guard"] = proc_guard
+    _proc_spec.loader.exec_module(proc_guard)
 
 _svc_spec = importlib.util.spec_from_file_location(
     "orch_svc_guard", Path(__file__).resolve().parents[1] / "workspace" / "tests" / "svc_guard.py"
@@ -115,9 +125,11 @@ def isolated_orch_home(tmp_path_factory, monkeypatch):
 
 def check_real_home(session) -> None:
     """Call from pytest_sessionfinish (a conftest that has its own defines it and calls this)."""
-    if hasattr(session.config, "workerinput"):  # xdist worker: the controller checks
-        return
     factory = getattr(session.config, "_tmp_path_factory", None)
+    # every process: programs a test left running (ORCH-4072: 53 Monitor loops of temp workspaces)
+    proc_guard.check(session, [factory.getbasetemp()] if factory else [])
+    if hasattr(session.config, "workerinput"):  # xdist worker: the controller checks the rest
+        return
     left = agent_guard.sweep(factory.getbasetemp()) if factory else []
     if left:
         print(f"\nREAL agent tool ran in the tests, removed what it unpacked: {left}", file=sys.stderr)
