@@ -320,11 +320,12 @@ async fn check(
                 proof_value(st, &d.host, &d.workspace)
             ));
         }
-    } else if (due || retry) && claim_proof(st, &d)? {
+    } else if due && claim_proof(st, &d)? {
         proof = proven(st, &d).await;
-        if !due && proof == Some(false) {
-            proof = None;
-        }
+    } else if retry && !due {
+        // out of turn: only a found proof counts (and then restarts the timer); a miss leaves the timer alone,
+        // so pressing "check again" never puts off the due lookups that end a name whose proof is gone
+        proof = proven(st, &d).await.filter(|&found| found);
     }
     let misses = match proof {
         Some(true) => 0,

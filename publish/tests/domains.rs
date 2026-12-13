@@ -1273,6 +1273,27 @@ async fn check_again_clears_a_missed_proof_at_once_and_never_counts_one() {
     age_proof(&t, HOST);
     orch_publish::domains::recheck_proofs(&t.st).await;
     assert_eq!(domain_of(&t, &a).await["status"], "waiting");
+    let proof_at = || -> String {
+        t.st.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT proof_checked_at FROM app_domains WHERE host=?1",
+                [HOST],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    // the last due lookup an hour ago (not due again yet), so a moved timer shows
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE app_domains SET proof_checked_at=strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 hour')",
+            [],
+        )
+        .unwrap();
+    let before = proof_at();
     for _ in 0..orch_publish::domains::PROOF_MISSES + 1 {
         age_check(&t, HOST);
         let r = t
@@ -1284,6 +1305,8 @@ async fn check_again_clears_a_missed_proof_at_once_and_never_counts_one() {
         .await
         .text()
         .contains("<h1>site</h1>"));
+    // pressing "check again" never puts off the next due lookup
+    assert_eq!(proof_at(), before);
     prove(&t, &a, HOST);
     age_check(&t, HOST);
     let r = t
