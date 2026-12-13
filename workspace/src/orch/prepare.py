@@ -58,6 +58,10 @@ def skip_reason(root: Path, ticket: dict) -> str | None:
         return "it is an epic with its tickets"
     if ticket.get("parent") and made_by_agent(root, ticket):
         return "a helper made this sub-ticket"
+    w = ticket.get("waiting_on")
+    if ticket.get("status") == "waiting" and isinstance(w, dict) and w.get("kind") == "ticket":
+        # ORCH-4060: it starts when the other ticket is ready; the helper plans then, with that result
+        return f"it starts when {w.get('ref')} is ready; the helper plans then"
     p = ticket.get("prepare") if isinstance(ticket.get("prepare"), dict) else {}
     if p.get("state") == "prepared":
         return "it was prepared already"
