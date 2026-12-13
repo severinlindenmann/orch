@@ -113,7 +113,8 @@ module.exports = {
       if (width === 1440) await shot('live-bottom');
       await page.locator('.review-side').getByRole('button', {name:'First five'}).click();
     }
-    // W-042: a phone with the Live bar: the answer buttons stand above the tab bar and the Live bar
+    // W-042: a phone with the Live bar: the answer buttons stand above the tab bar. ORCH-3733: the phone has one
+    // bottom bar, so the Live bar is put away (its tab shows it) and only the tabs are below the answers
     await page.evaluate(() => window.LiveLayer.place('bar'));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator('[data-review-next] [data-review-row]').first().waitFor();
@@ -122,7 +123,7 @@ module.exports = {
       const b = q => { const n = document.querySelector(q); return n && n.getClientRects().length ? { top: Math.round(n.getBoundingClientRect().top), bottom: Math.round(n.getBoundingClientRect().bottom) } : null; };
       return { h: innerHeight, acts: b('.swipe-actions'), tabbar: b('#tabbar'), live: b('#live-dock'), wide: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
-    must(ph.acts && ph.tabbar && ph.live && ph.live.bottom <= ph.tabbar.top + 1 && ph.acts.bottom <= ph.live.top + 1, 'phone: the answer buttons are under the bars ' + JSON.stringify(ph));
+    must(ph.acts && ph.tabbar && !ph.live && ph.acts.bottom <= ph.tabbar.top + 1, 'phone: the answer buttons are under the bars ' + JSON.stringify(ph));
     must(ph.wide <= 1, 'phone: the page scrolls sideways ' + JSON.stringify(ph));
     await shot('phone-bars');
     await page.evaluate(() => window.LiveLayer.place('bar'));
