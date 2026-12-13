@@ -333,6 +333,6 @@ def test_ORCH_3806_start_gets_the_long_timeout_like_test(op, monkeypatch, tmp_pa
 
     monkeypatch.setattr(actions, "orch", fake)
     args = {"id": PID} if op == "checkup.test" else {}
-    code, _, _ = actions.run_op(tmp_path, None, op, args)
+    code, _, _ = actions.run_op(tmp_path, None, op, args, session=True)
     assert code == 200
     assert seen["timeout"] == actions.TEST_TIMEOUT and seen["room"] > actions.TEST_TIMEOUT

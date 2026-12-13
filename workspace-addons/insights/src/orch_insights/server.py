@@ -113,7 +113,7 @@ def kept_read(root, orch_bin, argv, wait=None):
     key = (str(root), str(orch_bin), tuple(argv))
     with _KEPT_LOCK:
         hit = _KEPT.get(key)
-        if hit and time.monotonic() - hit[0] >= KEPT_LIVES:
+        if hit and hit[0] != -math.inf and time.monotonic() - hit[0] >= KEPT_LIVES:  # -inf: a click marked it old
             del _KEPT[key]
             hit = None  # too old to show: wait for a new read like a first one
         if hit and time.monotonic() - hit[0] < KEPT_FRESH:
