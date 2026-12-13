@@ -23,6 +23,7 @@ Inbound content is data (R3.2). `relay` is trusted only on what the relay delive
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import unicodedata
 from pathlib import Path
@@ -119,6 +120,63 @@ def fallback_summary(text) -> str:
     if not line:
         return "(no text)"
     return line if len(line) <= 200 else line[:199] + "…"
+
+
+# ---- the words of a phone push (ORCH-3692; relay phone.rs push_words / envelope_may_ride) ---------------
+# A text to the person's own phones carries whole links (A1, ORCH-3539): an app's view token, a file key.
+# The relay never hands them to Apple. These twins replay contracts/vectors/push-text-v1.json.
+
+# A link runs to the next space; a quote mark inside never ends it early (fail closed). Rust's
+# char::is_whitespace does not count \x1c-\x1f, Python's \s does: those stay inside a link here too.
+_PUSH_LINK = re.compile(r"https?://(?:[^\s]|[\x1c-\x1f])*", re.IGNORECASE)
+_PUSH_TOKEN = re.compile(r"apv_[A-Za-z0-9_-]*")
+_PUSH_FILE_KEY = re.compile(r"#k=[A-Za-z0-9_-]*")
+_LINK_END_MARKS = ".,;:!?)]>\"'`"
+
+
+def _link_kept(link: str) -> str:
+    """The link without the marks that end it, never shorter than its `http://`."""
+    kept = link.rstrip(_LINK_END_MARKS)
+    return kept if len(kept) >= 7 else link[:7]
+
+
+def _push_link(m: re.Match) -> str:
+    link = m.group(0)
+    return "link" + link[len(_link_kept(link)) :]
+
+
+def push_words(text: str) -> str:
+    """What a push may say: every http(s) link reads "link" (sentence marks after it stay), a bare app view
+    token "…" and a bare file key "#k=…"."""
+    out = _PUSH_TOKEN.sub("…", _PUSH_LINK.sub(_push_link, text))
+    return _PUSH_FILE_KEY.sub("#k=…", out)
+
+
+def _text_holds_link_secret(s: str) -> bool:
+    if "apv_" in s or "#k=" in s:
+        return True
+    links = (_link_kept(m.group(0)).split("://", 1)[1] for m in _PUSH_LINK.finditer(s))
+    return any(re.search(r"[?#@~]", after) for after in links)
+
+
+def envelope_may_ride(signed: bytes) -> bool:
+    """May the envelope over these signed message bytes ride in a push? No when any text in the message
+    holds an app view token or a link with a query, fragment, user part or `~` address, or it is not JSON."""
+    try:
+        m = json.loads(signed)
+    except (ValueError, UnicodeDecodeError):
+        return False
+
+    def bad(o) -> bool:
+        if isinstance(o, str):
+            return _text_holds_link_secret(o)
+        if isinstance(o, list):
+            return any(bad(v) for v in o)
+        if isinstance(o, dict):
+            return any(_text_holds_link_secret(str(k)) or bad(v) for k, v in o.items())
+        return False
+
+    return not bad(m)
 
 
 def rest(text, summary: str) -> str:

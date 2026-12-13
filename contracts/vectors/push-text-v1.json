@@ -1,0 +1,281 @@
+{
+ "about": "ORCH-3692: the words of a phone push and whether the workspace's envelope may ride in it. push_words: every http(s) link reads 'link', a bare app view token reads '…', a bare file key '#k=…'; a link runs to the next space. ride: the envelope (base64url of the signed message bytes, compact JSON) may go in the push only when no text in the message holds an app view token, a file key '#k=' or a link with a query, fragment, user part or '~' address. Replayed by relay/tests/push_text_vectors.rs and workspace/tests/test_push_text_vectors.py.",
+ "words": [
+  {
+   "name": "no link",
+   "text": "Report is ready.",
+   "push": "Report is ready."
+  },
+  {
+   "name": "app link with its view token",
+   "text": "Page ready: https://publish.example.org/a/demo/?token=apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q with the view token",
+   "push": "Page ready: link with the view token"
+  },
+  {
+   "name": "file link with its key, sentence mark stays",
+   "text": "File: https://publish.example.org/f/AbCdEf12#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9.",
+   "push": "File: link."
+  },
+  {
+   "name": "plain link in brackets",
+   "text": "See (https://github.com/o/r/pull/12), thanks",
+   "push": "See (link), thanks"
+  },
+  {
+   "name": "any case of the scheme",
+   "text": "HTTPS://Publish.Example.org/a/demo/?token=apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q",
+   "push": "link"
+  },
+  {
+   "name": "plain http",
+   "text": "old http://intra.example/x?y=1 page",
+   "push": "old link page"
+  },
+  {
+   "name": "two links",
+   "text": "https://publish.example.org/a/demo/?token=apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q and https://publish.example.org/f/x#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9",
+   "push": "link and link"
+  },
+  {
+   "name": "markdown link",
+   "text": "[page](https://publish.example.org/a/demo/?token=apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q)",
+   "push": "[page](link)"
+  },
+  {
+   "name": "a bare token",
+   "text": "token apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q here",
+   "push": "token … here"
+  },
+  {
+   "name": "text before the link is not ASCII",
+   "text": "Grüße – https://publish.example.org/a/demo/?token=apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q",
+   "push": "Grüße – link"
+  },
+  {
+   "name": "scheme alone",
+   "text": "http://",
+   "push": "link"
+  },
+  {
+   "name": "link with user part",
+   "text": "db https://admin:pw1234@db.example/x",
+   "push": "db link"
+  },
+  {
+   "name": "link in quotes",
+   "text": "open \"https://publish.example.org/f/x#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9\" now",
+   "push": "open \"link\" now"
+  },
+  {
+   "name": "a quote inside a link never ends it early",
+   "text": "see https://files.example/f/O'Brien#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 now",
+   "push": "see link now"
+  },
+  {
+   "name": "a link in single quotes",
+   "text": "open 'https://files.example/f/x#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9' now",
+   "push": "open 'link' now"
+  },
+  {
+   "name": "a bare file key",
+   "text": "key #k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 here",
+   "push": "key #k=… here"
+  },
+  {
+   "name": "a control mark that is no space in Rust",
+   "text": "https://a.example/b\u001fc d",
+   "push": "link d"
+  },
+  {
+   "name": "sentence question mark after a link",
+   "text": "Merged https://github.com/o/r/pull/12?",
+   "push": "Merged link?"
+  }
+ ],
+ "envelope": [
+  {
+   "name": "no link",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "Report is ready."
+    }
+   },
+   "ride": true
+  },
+  {
+   "name": "plain pull request link",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "Merged: https://github.com/o/r/pull/12"
+    }
+   },
+   "ride": true
+  },
+  {
+   "name": "app link with its view token",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "Page ready: https://publish.example.org/a/demo/?token=apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "file link with its key",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "File https://publish.example.org/f/AbCdEf12#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "key on a later line",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "Done.\nFile https://publish.example.org/f/AbCdEf12#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "link with user part",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "db https://admin:pw1234@db.example/x"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "capability address",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "https://publish.example.org/a/demo/~c4p4b1l1ty/"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "v2 summary with a token",
+   "signed": {
+    "schema": "orch.msg/2",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "kind": "message",
+    "subtype": "note",
+    "summary": "Page https://publish.example.org/a/demo/?token=apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q"
+   },
+   "ride": false
+  },
+  {
+   "name": "a bare token in a nested field",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "hi"
+    },
+    "ticket_view": {
+     "summary": "t apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "not JSON",
+   "signed_raw": "not json at all",
+   "ride": false
+  },
+  {
+   "name": "a quote before the file key",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "see https://files.example/f/O'Brien#k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "a bare file key",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "key #k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "sentence question mark after a plain link",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "Merged https://github.com/o/r/pull/12?"
+    }
+   },
+   "ride": true
+  }
+ ]
+}
