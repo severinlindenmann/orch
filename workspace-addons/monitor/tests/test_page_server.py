@@ -34,3 +34,22 @@ def test_page_and_its_script_are_served(ws):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_api_page_sends_hour_day_and_month_for_the_live_card(ws, monkeypatch):
+    root, _ = ws
+    for k in ("ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT"):
+        monkeypatch.delenv(k, raising=False)
+    _, doc = server.answer(root, "/api/page", "")
+    r = doc["views"]["this"]["ranges"]
+    assert set(r) == {"hour", "day", "month"} and r["day"]["step"] == 3600 and r["month"]["step"] == 86400
+    assert all(n.get("chart") for n in doc["views"]["this"]["numbers"])
+
+
+def test_the_dashboard_shows_the_monitor_page():
+    """The dashboard's Monitor entry opens page C (owner pick of 9 Dec), not only the plain view (ORCH-3681)."""
+    import tomllib
+    from importlib import resources
+
+    m = tomllib.loads(resources.files("orch_monitor").joinpath("orch-addon.toml").read_text(encoding="utf-8"))
+    assert m["page"]["path"] == "/" and m["background"] is True
