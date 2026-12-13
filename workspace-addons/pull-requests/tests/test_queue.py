@@ -59,6 +59,46 @@ def test_lock_held_by_a_dead_process_is_taken_over(ws):
     assert not lock.exists()
 
 
+def test_a_new_owner_who_took_the_lock_between_the_look_and_the_move_keeps_it(ws, monkeypatch):
+    """ORCH-3982: the dead owner's lock was dropped and taken by a live runner after our look: the move aside
+    took the new owner's lock, so it goes back and we do not take it (else two writers in queue.json)."""
+    from orch import procs
+
+    lock = store.folder(ws) / "queue.lock"
+    lock.mkdir(parents=True)
+    (lock / "owner").write_text("999999 2001-01-01T00:00:00Z", encoding="utf-8")
+    live = "4242 2026-12-11T10:00:00Z"
+
+    def owner_dead(holder):  # our look said dead; right then the new owner writes its own file
+        (lock / "owner").write_text(live, encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(procs, "owner_dead", owner_dead)
+    assert store.take_lock(lock, store.STALE_SECS) is False
+    assert (lock / "owner").read_text(encoding="utf-8") == live
+    assert [p.name for p in lock.parent.iterdir() if p.name.startswith("queue.lock")] == ["queue.lock"]
+
+
+def test_a_taker_who_comes_in_after_the_dead_lock_is_dropped_wins_and_we_do_not(ws, monkeypatch):
+    from orch import procs
+
+    lock = store.folder(ws) / "queue.lock"
+    lock.mkdir(parents=True)
+    (lock / "owner").write_text("999999 2001-01-01T00:00:00Z", encoding="utf-8")
+    monkeypatch.setattr(procs, "owner_dead", lambda holder: True)
+    drop, other = store._drop_lock, "4242 2026-12-11T10:00:00Z"
+
+    def drop_then_other_takes(path):
+        drop(path)
+        lock.mkdir()
+        (lock / "owner").write_text(other, encoding="utf-8")
+
+    monkeypatch.setattr(store, "_drop_lock", drop_then_other_takes)
+    assert store.take_lock(lock, store.STALE_SECS) is False
+    assert (lock / "owner").read_text(encoding="utf-8") == other
+    assert [p.name for p in lock.parent.iterdir() if p.name.startswith("queue.lock")] == ["queue.lock"]
+
+
 # -- group commit with real git ----------------------------------------------------------------------------
 def _git(cwd: Path, *args: str) -> str:
     env_args = ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "init.defaultBranch=develop"]
@@ -283,6 +323,53 @@ def test_a_waiter_that_fails_after_the_mark_still_takes_every_mark_back(ws):
     with pytest.raises(RuntimeError):
         r.process(r.next_batch())
     assert gh.marks == [] and gh.unmarked == [f"{1:040d}"]  # taken back once per head
+
+
+@pytest.mark.parametrize("fails", ["refused", "no room"])
+def test_a_mark_that_cannot_be_taken_back_is_logged_and_the_next_round_checks_before_marking(ws, fails):
+    """ORCH-3982: the merge failed after the mark, and taking it back failed too (GitHub refused, or no room in
+    the write limit). The head keeps the mark, so the log says it; the entry is never called merged, and its
+    next round waits for the checks again before it marks and merges."""
+    store.add(ws, url(1), None, "agent:t", login="bot")
+    gh, logs, seen = FakeGitHub({1: {"fresh": True}}), [], []
+    r, _ = make(ws, gh, FakeGit(), log=logs.append)
+    plain = gh.set_status
+
+    def set_status(repo, sha, text, target="", state="success"):
+        seen.append(("mark" if state == "success" else "unmark", sha))
+        if state != "success" and fails == "refused":
+            return False
+        return plain(repo, sha, text, target, state)
+
+    gh.set_status = set_status
+    r._take = lambda kind, what: not (fails == "no room" and " unmark " in what)
+    rounds = []
+
+    def waiter(u, before_merge=None, merge=True):
+        rounds.append(u)
+        seen.append(("checks", u))
+        head = gh.pr(u)["headRefOid"]
+        if len(rounds) == 1:
+            assert before_merge(head) is None  # marked
+            return Outcome(u, False, "", "GitHub refused the merge")
+        held = before_merge(head)
+        assert held is None
+        gh.prs[1]["state"] = "MERGED"
+        return Outcome(u, True, "merged", f"Merged {u} on green checks.")
+
+    r.waiter = waiter
+    r.process(r.next_batch())
+    sha = f"{1:040d}"
+    assert gh.marks == [
+        (sha, "Its own checks were green and develop changed none of its files")
+    ]  # still marked
+    assert any(f"mark on {sha[:12]} in {REPO} could not be taken back; it was not merged" in s for s in logs)
+    assert states(ws) == {1: "waiting"} and gh.prs[1].get("state", "OPEN") == "OPEN"
+    assert seen == [("checks", url(1)), ("mark", sha)] + ([("unmark", sha)] if fails == "refused" else [])
+    seen.clear()
+    store.set_state(ws, url(1), store.WAITING, "test: due now", not_before=0)
+    r.process(r.next_batch())
+    assert seen == [("checks", url(1)), ("mark", sha)] and states(ws) == {1: "merged"}
 
 
 def test_one_pull_request_alone_is_checked_in_a_group_of_one_on_top_of_the_base(ws):
