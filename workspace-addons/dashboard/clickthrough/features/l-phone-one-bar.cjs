@@ -16,6 +16,11 @@ module.exports = {
   covers: ['page:review'],
   async run({ page, open, must, orch, shot, until }) {
     const tid = JSON.parse(orch('ticket', 'new', 'Meetings: a real recorded Teams call end to end', '--json')).id;
+    // a busy Review as in the audit: every attention group has a card, so the filter row (Waiting, Quick look, Short
+    // decision, Take your time, Answered) takes two lines on a phone and the card starts lower
+    const other = JSON.parse(orch('ticket', 'new', 'Pick the hosting plan', '--json')).id;
+    orch('ask', other, 'Should we pay 20 dollars a month for the bigger plan?', '--option', 'Yes, pay it', '--option', 'No, stay small');
+    orch('ask', other, 'Which of the two logo sketches reads better?', '--option', 'The round one', '--option', 'The square one');
     orch('ask', tid, ASK, '--option', ANSWERS[0], '--option', ANSWERS[1], '--option', ANSWERS[2], '--recommend', ANSWERS[0]);
     const dress = st => {
       const into = st && (st.delta ? st.set : st);
@@ -56,7 +61,7 @@ module.exports = {
     // measured once the page stands still (the review list and the bars come in a moment apart)
     let r = await measure(), last = '';
     for (let i = 0; i < 20 && JSON.stringify(r) !== last; i++) { last = JSON.stringify(r); await page.waitForTimeout(250); r = await measure(); }
-    console.log('[3733] ' + JSON.stringify(r));
+    console.log('[3733] ' + JSON.stringify(r) + ' filters=' + await page.evaluate(() => document.querySelector('nav.segmented')?.innerText.replace(/\s+/g, ' ') + ' h=' + document.querySelector('nav.segmented')?.offsetHeight));
     await shot('review-390');
     must(r.bars.length === 1 && r.bars[0].id === 'tabbar', 'the phone has ' + r.bars.length + ' bars at the bottom: ' + JSON.stringify(r.bars));
     for (const [n, h] of r.opts) must(h.ok, 'the answer "' + n + '" is not in sight or is covered: ' + JSON.stringify(h));
@@ -75,7 +80,11 @@ module.exports = {
     const two = await measure();
     must(two.bars.map(b => b.id).join() === 'tabbar,live-bar' && two.bars[1].top + two.bars[1].h <= two.bars[0].top + 1, 'the opened live bar does not stand above the tabs: ' + JSON.stringify(two.bars));
     await shot('live-open-390');
-    await page.locator('#live-bar [data-key="lbar-helpers"]').click();
+    const helpers = page.locator('#live-bar [data-key="lbar-helpers"]');
+    const over = await helpers.evaluate(b => { const r = b.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return b.contains(at) ? '' : (at ? (at.closest('[id]')?.id || '') + ' ' + String(at.className) : 'nothing') + ' at ' + Math.round(r.top); });
+    must(!over, 'something lies over Helpers in the opened live bar: ' + over);
+    await helpers.click({ timeout: 10000 });
     await page.locator('#live-bar .lbar-pop').getByText('Manager').first().waitFor({ timeout: 5000 });
     await tab.click();
     await page.locator('#live-bar').waitFor({ state: 'hidden', timeout: 5000 });
