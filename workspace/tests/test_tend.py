@@ -791,7 +791,9 @@ def test_two_passes_at_once_start_the_waiting_ticket_once(proj, run, new_ticket,
     assert len([i for i in runs.undelivered(proj, tid) if "is in Review now" in i["text"]]) == 1
 
 
-def test_a_click_that_clears_first_wins_and_the_pass_starts_nothing(proj, run, new_ticket, starts, monkeypatch):
+def test_a_click_that_clears_first_wins_and_the_pass_starts_nothing(
+    proj, run, new_ticket, starts, monkeypatch
+):
     other, tid = new_ticket("crew"), new_ticket("lead")
     assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
     _status(proj, other, "review")

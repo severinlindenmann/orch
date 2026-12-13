@@ -201,8 +201,6 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
     fresh = tickets.load(root, t["id"])
     if fresh.get("status") != "waiting" or fresh.get("waiting_on") != w:
         return False
-    import json
-
     tickets.ask(
         root,
         t["id"],
@@ -211,7 +209,7 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
         None,
         by,
         kind=QUESTION_KIND,
-        action=json.dumps({"start_when": {"ref": str(w.get("ref") or ""), "why": why}}),
+        start_when={"ref": str(w.get("ref") or ""), "why": why},
     )
     return True
 

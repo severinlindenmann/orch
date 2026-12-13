@@ -5056,8 +5056,11 @@ def ask(
     ideas: list[str] | None = None,
     needs_answers: str | None = None,
     from_ticket: str | None = None,
+    start_when: dict | None = None,
 ) -> tuple[dict, dict]:
-    """from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
+    """start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
+    can never carry it, so a person's Drop it too never drops a ticket under other words.
+    from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
     sub-ticket's helper asking on its parent, or the other way round); the answer goes to that helper.
     needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
     every other check of the question (a secret, a credential) and before anything is written. Only the
@@ -5122,6 +5125,8 @@ def ask(
             raise Refused("--action must be a JSON object.")
         if "add_workspace" in act:
             raise Refused("Asking to add a workspace: orch relay group ask-add <ticket> <workspace>.")
+        if "start_when" in act:
+            raise Refused("Only the helper watcher asks about a ticket that waits on another ticket.")
         if "merge" in act and card is None:  # a merge is only ever the --merge link card's
             raise Refused(
                 "A merge goes with a link card: orch ask --link TITLE --open <pull request> --merge."
@@ -5129,6 +5134,8 @@ def ask(
 
     if add_workspace is not None:
         act = {**(act or {}), "add_workspace": add_workspace}
+    if start_when is not None:
+        act = {**(act or {}), "start_when": dict(start_when)}
     _guard_question(root, text, options, recommended, check)
     no_secret(
         root,
@@ -5674,7 +5681,12 @@ def answer(
 
         chat_groups.add_from_answer(root, tid, q, by)
         chat_groups.add_done(root, tid, qid)
-    if isinstance(q, dict) and isinstance(q.get("action"), dict) and "start_when" in q["action"]:
+    if (
+        isinstance(q, dict)
+        and isinstance(q.get("action"), dict)
+        and "start_when" in q["action"]
+        and q.get("kind") == "wait:start-when"
+    ):
         from orch import startwhen  # ORCH-4060: Start anyway, Drop it too, Remove the wait
 
         startwhen.after_answer(root, tid, q, by)

@@ -92,3 +92,10 @@ def test_ticket_new_start_when_refuses_before_making_anything(proj, run, new_tic
     code, _, err = run("ticket", "new", "Lost", "--event", "done")
     assert code == 2 and "--event goes with --start-when" in err
     assert len(tickets.list_all(proj)) == before
+
+
+def test_a_helper_cannot_put_the_start_when_action_on_its_own_question(proj, run, new_ticket):
+    tid = new_ticket("lead")
+    act = json.dumps({"start_when": {"ref": "X-1", "why": "dropped"}})
+    code, _, err = run("ask", tid, "Drop?", "--option", "Drop it too", "--option", "No", "--action", act)
+    assert code == 2 and "Only the helper watcher" in err
