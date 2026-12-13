@@ -705,6 +705,8 @@ def start_live(
     model_hint: str | None = None,
     over_limit: bool = False,
     start: dict | None = None,
+    start_opts: dict | None = None,
+    retry_of: str | None = None,
 ) -> dict:
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
@@ -730,8 +732,9 @@ def start_live(
         skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
     ):  # fmt: skip
         rec, copy_notes = runs.claim_routed(
-            root, tid, by, name, "live", take_over=take_over, busy_text=busy_text
-        )
+            root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
+            **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
+        )  # fmt: skip
     run = rec["run"]
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
