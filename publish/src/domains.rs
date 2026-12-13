@@ -22,6 +22,12 @@ const RECHECK_SECS: i64 = 5;
 /// The proxy's question looks a name up at most this often; in between the last answer stands.
 const ASK_SECS: i64 = 60;
 const LOOKUP_SECS: u64 = 5;
+/// The TXT proof of a verified name is looked up again at most this often (ORCH-3687): by the hourly sweep, or
+/// by the proxy's question or "check again" when it is due.
+pub const PROOF_SECS: i64 = 6 * 3600;
+/// After this many proof lookups in a row that miss it, the name is no longer the app's: a domain that lapsed
+/// or changed hands stops serving the old app (about half a day of a missing entry or a broken resolver is fine).
+pub const PROOF_MISSES: i64 = 3;
 /// A workspace stores at most this many new names an hour: each new name costs the server a DNS lookup.
 pub const NEW_NAMES_PER_HOUR: usize = 20;
 
@@ -124,21 +130,54 @@ pub fn proof_value(st: &State, host: &str, workspace: &str) -> String {
     format!("orch-publish={hex}")
 }
 
-/// True when the name's proof entry holds this workspace's code.
-async fn proven(st: &State, d: &DomainRow) -> bool {
-    let name = proof_name(&d.host);
+/// The values of the name's proof entry: the test table when one is set, else DNS.
+async fn proof_values(st: &State, host: &str) -> Vec<String> {
+    let name = proof_name(host);
     let fixed = st
         .dns_fixed
         .lock()
         .unwrap()
         .as_ref()
         .map(|t| t.txt.get(&name).cloned().unwrap_or_default());
-    let values = match fixed {
+    match fixed {
         Some(v) => v,
         None => crate::dnstxt::txt(&name).await,
-    };
-    let want = proof_value(st, &d.host, &d.workspace);
+    }
+}
+
+/// True when `values` hold `workspace`'s code for `host`.
+fn holds(st: &State, values: &[String], host: &str, workspace: &str) -> bool {
+    let want = proof_value(st, host, workspace);
     values.iter().any(|v| util::ct_eq(v.trim(), &want))
+}
+
+/// True when the name's proof entry holds this workspace's code.
+async fn proven(st: &State, d: &DomainRow) -> bool {
+    holds(st, &proof_values(st, &d.host).await, &d.host, &d.workspace)
+}
+
+/// When `host` is verified for another app, and its proof entry now holds `workspace`'s code but not the
+/// holder's, the holder loses the name (ORCH-3687): whoever controls the DNS now made that entry, so the name
+/// changed hands. True when the name was freed. Costs one TXT lookup, only while another app holds the name.
+async fn free_if_moved(st: &State, host: &str, app: &str, workspace: &str) -> ApiResult<bool> {
+    let holder = db::get_domain(&st.db.lock().unwrap(), host)?
+        .filter(|o| o.verified_at.is_some() && o.app != app);
+    let Some(holder) = holder else {
+        return Ok(false);
+    };
+    let values = proof_values(st, host).await;
+    if !holds(st, &values, host, workspace) || holds(st, &values, host, &holder.workspace) {
+        return Ok(false);
+    }
+    let msg = format!(
+        "{host} is no longer this app's: another workspace proved with its own TXT entry that it holds the name now."
+    );
+    let n = db::drop_domain_verified(&st.db.lock().unwrap(), &holder, &util::now(), &msg)?;
+    if n > 0 {
+        tracing::warn!(host = %host, app = %holder.app, workspace = %holder.workspace, to = %workspace,
+            "own domain: proof moved to another workspace, name taken from the app");
+    }
+    Ok(n > 0)
 }
 
 /// Addresses the name resolves to: the test table when one is set, else the system resolver (which follows
@@ -200,22 +239,54 @@ fn age_secs(at: &str) -> Option<i64> {
 const TAKEN: &str =
     "That domain is already used by another app. Remove it there first, or pick another one.";
 
+/// True when the TXT proof of a verified name is due for another lookup.
+fn proof_due(d: &DomainRow) -> bool {
+    d.verified_at.is_some()
+        && d.proof_checked_at
+            .as_deref()
+            .and_then(age_secs)
+            .is_none_or(|a| !(0..PROOF_SECS).contains(&a))
+}
+
 /// Checks the name's DNS and stores the answer, unless the last check is younger than `min_age` seconds.
-/// A name that is not verified yet needs the workspace's proof first; a verified one only its addresses.
-/// Returns the row as it is now (None: it was removed or replaced meanwhile).
+/// A name that is not verified yet needs the workspace's proof first (and may take the name over from an app
+/// whose proof is gone); a verified one its addresses, and its proof again when that is due. After
+/// `PROOF_MISSES` proof lookups in a row that miss it, the name is no longer verified and nothing is served
+/// on it. Returns the row as it is now (None: it was removed or replaced meanwhile).
 async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<DomainRow>> {
     let fresh = d
         .checked_at
         .as_deref()
         .and_then(age_secs)
         .is_some_and(|a| (0..min_age).contains(&a));
-    if fresh {
+    if fresh && !proof_due(&d) {
         return Ok(Some(d));
     }
     let mut p = None;
-    if d.verified_at.is_none() && !proven(st, &d).await {
+    let mut proof = None;
+    if d.verified_at.is_none() {
+        if proven(st, &d).await {
+            proof = Some(true);
+            free_if_moved(st, &d.host, &d.app, &d.workspace).await?;
+        } else {
+            p = Some(format!(
+                "{} is not confirmed as yours yet. Add a TXT entry named {} with the value {}; a new entry can take up to an hour to show.",
+                d.host,
+                proof_name(&d.host),
+                proof_value(st, &d.host, &d.workspace)
+            ));
+        }
+    } else if proof_due(&d) {
+        proof = Some(proven(st, &d).await);
+    }
+    let misses = match proof {
+        Some(true) => 0,
+        Some(false) => d.proof_misses + 1,
+        None => d.proof_misses,
+    };
+    if d.verified_at.is_some() && misses > 0 {
         p = Some(format!(
-            "{} is not confirmed as yours yet. Add a TXT entry named {} with the value {}; a new entry can take up to an hour to show.",
+            "{} no longer has its TXT entry {} with the value {}. Add it again and keep it: without it the name stops being this app's.",
             d.host,
             proof_name(&d.host),
             proof_value(st, &d.host, &d.workspace)
@@ -225,22 +296,56 @@ async fn check(st: &State, d: DomainRow, min_age: i64) -> ApiResult<Option<Domai
         p = problem(&st.cfg.domain_ips, &d.host, &lookup(st, &d.host).await);
     }
     let c = st.db.lock().unwrap();
-    // in the same hold of the database as the write: a name is verified for one app only
-    if p.is_none()
-        && db::get_domain(&c, &d.host)?.is_some_and(|o| o.verified_at.is_some() && o.app != d.app)
-    {
-        p = Some(TAKEN.into());
+    let now = util::now();
+    if d.verified_at.is_some() && misses >= PROOF_MISSES {
+        let msg = format!(
+            "{} is no longer this app's: its TXT entry {} was missing at several checks. Add it again with the value {}, then check again.",
+            d.host,
+            proof_name(&d.host),
+            proof_value(st, &d.host, &d.workspace)
+        );
+        if db::drop_domain_verified(&c, &d, &now, &msg)? > 0 {
+            tracing::warn!(host = %d.host, app = %d.app, workspace = %d.workspace,
+                "own domain: proof gone, name no longer served");
+        }
+    } else {
+        // in the same hold of the database as the write: a name is verified for one app only
+        if p.is_none()
+            && db::get_domain(&c, &d.host)?
+                .is_some_and(|o| o.verified_at.is_some() && o.app != d.app)
+        {
+            p = Some(TAKEN.into());
+        }
+        db::set_domain_check(&c, &d, &now, p.as_deref(), proof)?;
     }
-    db::set_domain_check(&c, &d, &util::now(), p.as_deref())?;
     Ok(db::domain_of(&c, &d.app)?.filter(|n| n.host == d.host && n.workspace == d.workspace))
 }
 
-/// The DNS entries a person makes for the domain: the proof (only until it is verified), then the addresses.
-fn records(st: &State, d: &DomainRow) -> Vec<Value> {
-    let mut out = Vec::new();
-    if d.verified_at.is_none() {
-        out.push(json!({"type": "TXT", "name": proof_name(&d.host), "value": proof_value(st, &d.host, &d.workspace)}));
+/// For the hourly sweep: looks the proof of every verified name up again when it is due (ORCH-3687), so a
+/// name that lapsed or changed hands stops serving the old app even when nobody asks for it.
+pub async fn recheck_proofs(st: &State) {
+    if !enabled(st) {
+        return;
     }
+    let due: Vec<DomainRow> = db::verified_domains(&st.db.lock().unwrap())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(proof_due)
+        .collect();
+    for d in due {
+        let host = d.host.clone();
+        if let Err(e) = check(st, d, 0).await {
+            tracing::warn!(host = %host, "own domain proof re-check failed: {}", e.message);
+        }
+    }
+}
+
+/// The DNS entries a person makes for the domain and keeps: the proof (looked up again now and then, ORCH-3687),
+/// then the addresses.
+fn records(st: &State, d: &DomainRow) -> Vec<Value> {
+    let mut out = vec![
+        json!({"type": "TXT", "name": proof_name(&d.host), "value": proof_value(st, &d.host, &d.workspace)}),
+    ];
     for ip in &st.cfg.domain_ips {
         out.push(json!({"type": if ip.is_ipv4() { "A" } else { "AAAA" }, "name": d.host, "value": ip.to_string()}));
     }
@@ -308,6 +413,17 @@ pub async fn set(st: &State, w: &Workspace, app: &str, raw: &str) -> ApiResult<V
         return Err(off());
     }
     let host = valid(st, raw)?;
+    // another app holds the name: it loses it when the proof entry now holds this workspace's code and not its
+    // own (the name changed hands). One TXT lookup, counted like a new name.
+    let held = {
+        let c = st.db.lock().unwrap();
+        db::get_app(&c, app)?.is_some_and(|a| a.workspace == w.id)
+            && db::get_domain(&c, &host)?.is_some_and(|d| d.verified_at.is_some() && d.app != app)
+    };
+    if held {
+        count_new_name(st, &w.id)?;
+        free_if_moved(st, &host, app, &w.id).await?;
+    }
     let row = {
         // one hold of the database: who owns the app and who holds the name cannot change in between
         let c = st.db.lock().unwrap();

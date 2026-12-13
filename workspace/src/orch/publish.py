@@ -1379,7 +1379,10 @@ def domain_text(app: dict) -> str:
             f"Give it one with: orch publish domain {name} <your domain>"
         )
     if d.get("status") == "ready":
-        return f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays)."
+        return (
+            f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays).\n"
+            "Keep its TXT entry: the server looks it up again now and then."
+        )
     lines = [f"{d['host']} is waiting for its DNS entries."]
     if d.get("problem"):
         lines.append(_plain(str(d["problem"]), 400))

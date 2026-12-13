@@ -106,7 +106,8 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS app_domains(
             app TEXT PRIMARY KEY, host TEXT NOT NULL, workspace TEXT NOT NULL,
-            added_at TEXT NOT NULL, verified_at TEXT, checked_at TEXT, problem TEXT);
+            added_at TEXT NOT NULL, verified_at TEXT, checked_at TEXT, problem TEXT,
+            proof_checked_at TEXT, proof_misses INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX IF NOT EXISTS app_domains_host ON app_domains(host);
          CREATE TABLE IF NOT EXISTS s3_objects(
             key TEXT PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, version TEXT NOT NULL,
@@ -145,6 +146,14 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
             tx.execute("UPDATE files SET stored=size", [])?;
         }
         tx.commit()?;
+    }
+    // Older databases: own domains get the proof re-check (ORCH-3687). Old verified rows have no proof_checked_at,
+    // so the next sweep looks their proof up.
+    for col in [
+        "proof_checked_at TEXT",
+        "proof_misses INTEGER NOT NULL DEFAULT 0",
+    ] {
+        let _ = c.execute(&format!("ALTER TABLE app_domains ADD COLUMN {col}"), []);
     }
     // Older databases: apps get a reach (existing rows stay public).
     let _ = c.execute(
@@ -553,9 +562,14 @@ pub struct DomainRow {
     /// The last DNS check and what was wrong then (None = all good).
     pub checked_at: Option<String>,
     pub problem: Option<String>,
+    /// When the TXT proof of a verified name was last looked up, and how many lookups in a row missed it
+    /// (ORCH-3687): a name whose proof stays gone stops being the app's.
+    pub proof_checked_at: Option<String>,
+    pub proof_misses: i64,
 }
 
-const DOMAIN_COLS: &str = "app,host,workspace,added_at,verified_at,checked_at,problem";
+const DOMAIN_COLS: &str =
+    "app,host,workspace,added_at,verified_at,checked_at,problem,proof_checked_at,proof_misses";
 
 fn domain_from(r: &Row) -> rusqlite::Result<DomainRow> {
     Ok(DomainRow {
@@ -566,6 +580,8 @@ fn domain_from(r: &Row) -> rusqlite::Result<DomainRow> {
         verified_at: r.get(4)?,
         checked_at: r.get(5)?,
         problem: r.get(6)?,
+        proof_checked_at: r.get(7)?,
+        proof_misses: r.get(8)?,
     })
 }
 
@@ -606,19 +622,49 @@ pub fn put_domain(
 }
 
 /// Stores a DNS check, only while the row is still the one that was checked (same app, host and workspace).
-/// `good` sets `verified_at` once; a bad check keeps it.
+/// A good check sets `verified_at` once; a bad check keeps it. `proof`: whether the TXT proof was looked up
+/// now and found (Some(true)), looked up and missing (Some(false)), or not looked up (None).
 pub fn set_domain_check(
     c: &Connection,
     d: &DomainRow,
     now: &str,
     problem: Option<&str>,
+    proof: Option<bool>,
 ) -> rusqlite::Result<usize> {
     c.execute(
         "UPDATE app_domains SET checked_at=?4, problem=?5,
-           verified_at=CASE WHEN ?5 IS NULL THEN COALESCE(verified_at,?4) ELSE verified_at END
+           verified_at=CASE WHEN ?5 IS NULL THEN COALESCE(verified_at,?4) ELSE verified_at END,
+           proof_checked_at=CASE WHEN ?6 IS NULL THEN proof_checked_at ELSE ?4 END,
+           proof_misses=CASE WHEN ?6 IS NULL THEN proof_misses WHEN ?6 THEN 0 ELSE proof_misses+1 END
          WHERE app=?1 AND host=?2 AND workspace=?3",
+        params![d.app, d.host, d.workspace, now, problem, proof],
+    )
+}
+
+/// The name is no longer the app's (ORCH-3687): its proof stayed gone, or another workspace proved it holds
+/// the name now. The row stays, unverified, with `problem` saying why; nothing is served on the name from then
+/// on. Only while the row is still the verified one that was checked.
+pub fn drop_domain_verified(
+    c: &Connection,
+    d: &DomainRow,
+    now: &str,
+    problem: &str,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE app_domains SET verified_at=NULL, checked_at=?4, problem=?5, proof_checked_at=NULL,
+           proof_misses=0
+         WHERE app=?1 AND host=?2 AND workspace=?3 AND verified_at IS NOT NULL",
         params![d.app, d.host, d.workspace, now, problem],
     )
+}
+
+/// Every verified own domain (for the proof re-check of the hourly sweep).
+pub fn verified_domains(c: &Connection) -> rusqlite::Result<Vec<DomainRow>> {
+    let mut q = c.prepare(&format!(
+        "SELECT {DOMAIN_COLS} FROM app_domains WHERE verified_at IS NOT NULL ORDER BY app"
+    ))?;
+    let rows = q.query_map([], domain_from)?;
+    rows.collect()
 }
 
 pub fn delete_domain_of(c: &Connection, app: &str) -> rusqlite::Result<usize> {
