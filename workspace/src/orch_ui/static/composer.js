@@ -57,7 +57,7 @@ if(!options.onSend){UI.toast?.('Attached to this ticket in the demo.');clear();d
 if(options.optimistic){/* the box empties at once; the status line says Sending… then Sent; a failure puts the words and files back */
 const was=field.value;files=files.filter(f=>!sent.includes(f));field.value='';options.onDraft?.('');busy=true;draw();field.focus();clearTimeout(sentTimer);
 const quiet=options.sendingText==='';if(!quiet){delivery.dataset.state='sending';delivery.textContent=options.sendingText||'Sending…'}
-let r;try{r=await options.onSend(message)}catch(err){r={ok:false,text:String(err?.message||err)}}finally{busy=false;ready()}
+let r;try{r=await options.onSend(message)}catch(err){r={ok:false,text:String(err?.message||err)}}finally{busy=false;draw()}
 if(r&&r.ok){if(quiet)return;delivery.dataset.state='sent';delivery.textContent=r.text||'Sent';sentTimer=setTimeout(()=>{delivery.textContent='';delete delivery.dataset.state},2500);return}
 delivery.textContent='';delete delivery.dataset.state;if(!(r&&r.dropFiles))files=sent.concat(files);if(field.value.trim())field.value=was+'\n'+field.value;else field.value=was;draw();options.onDraft?.(field.value);error.textContent=(r&&r.text)||'That did not work. Try again.';return}
 let result;busy=true;draw();delivery.textContent=options.sendingText||'';
