@@ -144,6 +144,22 @@ def test_build_settings_rows(answer):
     assert view["share_names"]["note"] == "Your own skill, connection and key names are sent too."
 
 
+def test_keep_days_set_by_hand_is_listed_first_and_picked(answer):
+    view = build_settings({**SETTINGS, "keep_days": 60}, answer, TICKETS, True)
+    keep = view["keep"]["options"]
+    assert [o["value"] for o in keep] == ["60", "30", "90", "365"]
+    assert keep[0]["label"] == "60 days (set by hand)" and keep[0]["selected"] and not keep[0]["disabled"]
+    assert not any(o["selected"] for o in keep[1:])  # nothing else is picked, so nothing saves 30 by accident
+    assert view["keep"]["current"] == "60"
+    one = build_settings({**SETTINGS, "keep_days": 1}, answer, TICKETS, False)["keep"]["options"]
+    assert one[0]["label"] == "1 day (set by hand)"
+    for value in (30, 90, 365):  # the usual values add no extra entry
+        usual = build_settings({**SETTINGS, "keep_days": value}, answer, TICKETS, True)["keep"]["options"]
+        assert len(usual) == 3
+    size = build_settings({**SETTINGS, "keep_days": 60}, answer, TICKETS, True)["size"]["options"]
+    assert len(size) == 4  # nothing else on the page changes
+
+
 def test_build_settings_without_person_disables_changes(answer):
     view = build_settings({**SETTINGS, "share_counts": True}, answer, TICKETS, False)
     assert view["can_act"] is False
