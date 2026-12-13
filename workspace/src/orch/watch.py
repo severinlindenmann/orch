@@ -603,7 +603,7 @@ def _set_sent(root: Path, tid: str, x: dict, sent: dict | None, line: str | None
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
 
-def _take_back_gone(root: Path) -> list[str]:
+def _unwatch_gone(root: Path) -> list[str]:
     """The waiting side: a watch whose wait is gone (removed, dropped, changed, started, deleted) is taken
     back with one unwatch, so the two sides never drift apart."""
     from orch import relay
@@ -647,6 +647,6 @@ def sync(root: Path, now: float | None = None) -> dict:
     now = _now() if now is None else now
     try:
         with relay.locked(root, wait=0, name="watch-pass.lock"):  # one pass at a time: never sent twice
-            return {"told": _tell_watchers(root, now), "taken_back": _take_back_gone(root)}
+            return {"told": _tell_watchers(root, now), "unwatched": _unwatch_gone(root)}
     except Refused:
-        return {"told": [], "taken_back": [], "busy": True}
+        return {"told": [], "unwatched": [], "busy": True}
