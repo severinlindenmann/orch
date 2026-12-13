@@ -265,12 +265,20 @@ How a domain becomes the app's (`PUT /v1/apps/<name>/domain`, contracts/publish-
    The address check passes only when every address the name resolves to is one of `ORCH_PUBLISH_DOMAIN_IPS`.
 4. From the first good check the domain is `ready`: requests with that `Host` go to the app and nothing else (same
    rules as [Apps on their own host name](#apps-on-their-own-host-name): own origin, no sandbox, host-only cookies).
-   The TXT entry is not needed after that. Several workspaces may wait on one name; only the one with its own code in
-   DNS gets it, and then the others are told the name is used.
+   Several workspaces may wait on one name; only the one with its own code in DNS gets it, and then the others are
+   told the name is used.
+5. The TXT entry stays (ORCH-3687): the server looks the proof of a verified name up again at most every 6 hours (the
+   hourly sweep, or the proxy's question and "check again" when it is due). A lookup that misses it puts a
+   `problem` on the domain (status `waiting`, no new https) while the name is still served; found again (also at
+   once with "check again"), all is well. A lookup no resolver answered counts as nothing, and only one check at a
+   time looks the proof up. After 3 misses in a row the name is no longer the app's: nothing is served on it and the row waits for its
+   proof like a new name. When the proof entry holds another workspace's code and no longer the holder's, the name
+   changed hands: that workspace takes it at once when it stores or checks the name (with both codes the holder
+   keeps it). So a domain that lapsed or was sold stops showing the old app, and its new holder can claim it.
 
 A domain stops when the workspace removes it, the app is deleted or expires, the app turns to the private network,
-or the admin moves the app to another workspace. A verified name stays the app's until then, also when its DNS
-points elsewhere for a while; if a name changed hands outside (a domain was sold), the admin takes it away:
+the admin moves the app to another workspace, or its proof is gone (above). A verified name stays the app's while its
+proof is there, also when its addresses point elsewhere for a while. The admin can still take a name away by hand:
 `DELETE /admin/api/apps/<name>/domain` (the admin app list shows each app's `domain`).
 
 While own domains are on, the publish site itself answers only under its public name (and when the `Host` is a

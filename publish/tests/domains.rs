@@ -126,6 +126,34 @@ fn age_check(t: &T, host: &str) {
         .unwrap();
 }
 
+/// Makes the last proof lookup of `host` old, so the next check looks the proof up again.
+fn age_proof(t: &T, host: &str) {
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE app_domains SET proof_checked_at='2020-01-01T00:00:00Z' WHERE host=?1",
+            [host],
+        )
+        .unwrap();
+}
+
+/// The domain of the workspace's only app, as its app list shows it.
+async fn domain_of(t: &T, ws: &(String, String)) -> serde_json::Value {
+    t.api(ws, "GET", "/v1/apps", vec![]).await.json()["items"][0]["domain"].clone()
+}
+
+/// Takes every proof entry for `host` out of DNS (the domain lapsed, or its new holder never made one).
+fn unprove(t: &T, host: &str) {
+    t.st.dns_fixed
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .txt
+        .remove(&orch_publish::domains::proof_name(host));
+}
+
 /// Workspace A with the open static app `site` on HOST, DNS pointing here, checked good.
 async fn ready() -> (T, (String, String)) {
     let t = on();
@@ -301,8 +329,9 @@ async fn a_domain_waits_until_its_dns_points_here_then_serves_the_app() {
     let d = r.json()["domain"].clone();
     assert_eq!(d["status"], "ready", "{d}");
     assert!(d["problem"].is_null());
-    // verified: the proof entry is no longer asked for
-    assert_eq!(d["records"].as_array().unwrap().len(), 2, "{d}");
+    // verified: the proof entry stays in the list, it is looked up again now and then (ORCH-3687)
+    assert_eq!(d["records"].as_array().unwrap().len(), 3, "{d}");
+    assert_eq!(d["records"][0]["type"], "TXT", "{d}");
     let p = on_host(&t, "TRAVEL.example.test.:443", "/").await;
     assert_eq!(p.status, 200, "{}", p.text());
     assert!(p.text().contains("<h1>site</h1>"));
@@ -1058,4 +1087,253 @@ async fn a_workspace_stores_only_a_few_new_names_an_hour() {
     // another workspace has its own count
     let r = set(&t, &b, "other", "b.example.test").await;
     assert_eq!(r.status, 200, "{}", r.text());
+}
+
+/// ORCH-3687: a verified name whose TXT proof is gone (the domain lapsed, a new holder points it here) stops
+/// being served after the re-checks of the hourly sweep, and another workspace with a valid proof can then
+/// claim it.
+#[tokio::test]
+async fn a_name_whose_proof_is_gone_stops_after_the_rechecks_and_another_workspace_can_claim_it() {
+    let (t, a) = ready().await;
+    let b = t.workspace("B", all_rights()).await;
+    deploy(&t, &b, "other", OPEN_TOML, "").await;
+    // the domain lapses; the new holder keeps it pointed at this server, A's proof entry is gone
+    unprove(&t, HOST);
+    // the proof was just looked up: the sweep does not look again before it is due
+    orch_publish::domains::recheck_proofs(&t.st).await;
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    let d = domain_of(&t, &a).await;
+    assert_eq!(d["status"], "ready", "{d}");
+    // the misses before the last: still A's and served, but A is told to put the entry back, and no new https
+    for _ in 1..orch_publish::domains::PROOF_MISSES {
+        age_proof(&t, HOST);
+        orch_publish::domains::recheck_proofs(&t.st).await;
+        assert!(on_host(&t, HOST, "/")
+            .await
+            .text()
+            .contains("<h1>site</h1>"));
+        let d = domain_of(&t, &a).await;
+        assert_eq!(d["status"], "waiting", "{d}");
+        assert!(
+            d["problem"]
+                .as_str()
+                .unwrap()
+                .contains("no longer has its TXT entry"),
+            "{d}"
+        );
+        assert_eq!(ask(&t, HOST).await, 404);
+    }
+    // B, which holds the name now, cannot claim it yet: A still holds it
+    prove(&t, &b, HOST);
+    unprove(&t, HOST);
+    assert_eq!(set(&t, &b, "other", HOST).await.status, 409);
+    // the last miss: the name is no longer A's, nothing is served on it, no https
+    age_proof(&t, HOST);
+    orch_publish::domains::recheck_proofs(&t.st).await;
+    let p = on_host(&t, HOST, "/").await;
+    assert_eq!(p.status, 404, "{}", p.text());
+    assert!(!p.text().contains("<h1>site</h1>"));
+    assert_eq!(ask(&t, HOST).await, 404);
+    let d = domain_of(&t, &a).await;
+    assert_eq!(d["status"], "waiting", "{d}");
+    assert!(
+        d["problem"]
+            .as_str()
+            .unwrap()
+            .contains("is no longer this app's"),
+        "{d}"
+    );
+    assert_eq!(d["records"][0]["type"], "TXT", "{d}");
+    // B proves it holds the name and claims it: served as B's app from then on
+    prove(&t, &b, HOST);
+    let r = set(&t, &b, "other", HOST).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>other</h1>"));
+    assert_eq!(ask(&t, HOST).await, 200);
+    // A's old row cannot take it back without its own proof
+    age_check(&t, HOST);
+    let r = t
+        .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "waiting", "{}", r.text());
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>other</h1>"));
+}
+
+/// ORCH-3687: when the proof entry holds another workspace's code and no longer the holder's, the name changed
+/// hands: that workspace takes it at once. With both codes in DNS the holder keeps it.
+#[tokio::test]
+async fn a_workspace_whose_code_replaced_the_holders_takes_the_name_at_once() {
+    let (t, a) = ready().await;
+    let b = t.workspace("B", all_rights()).await;
+    deploy(&t, &b, "other", OPEN_TOML, "").await;
+    prove(&t, &b, HOST);
+    let r = set(&t, &b, "other", HOST).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>other</h1>"));
+    let d = domain_of(&t, &a).await;
+    assert_eq!(d["status"], "waiting", "{d}");
+    assert!(
+        d["problem"]
+            .as_str()
+            .unwrap()
+            .contains("another workspace proved"),
+        "{d}"
+    );
+    // a "check again" of a row that waits takes the name over the same way
+    prove(&t, &a, HOST);
+    age_check(&t, HOST);
+    let r = t
+        .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    // a workspace with no code in DNS frees nothing
+    let c = t.workspace("C", all_rights()).await;
+    deploy(&t, &c, "third", OPEN_TOML, "").await;
+    assert_eq!(set(&t, &c, "third", HOST).await.status, 409);
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+}
+
+/// ORCH-3687: a proof missed for a while (a broken resolver, an entry put back) is fine: found again, the count
+/// starts over. The proxy's question looks the proof up too once it is due.
+#[tokio::test]
+async fn a_proof_that_comes_back_in_time_keeps_the_name() {
+    let (t, a) = ready().await;
+    unprove(&t, HOST);
+    for _ in 1..orch_publish::domains::PROOF_MISSES {
+        age_proof(&t, HOST);
+        age_check(&t, HOST);
+        assert_eq!(ask(&t, HOST).await, 404);
+    }
+    prove(&t, &a, HOST);
+    age_proof(&t, HOST);
+    age_check(&t, HOST);
+    assert_eq!(ask(&t, HOST).await, 200);
+    let d = domain_of(&t, &a).await;
+    assert_eq!(d["status"], "ready", "{d}");
+    // the count started over: one more miss does not take the name away
+    unprove(&t, HOST);
+    age_proof(&t, HOST);
+    orch_publish::domains::recheck_proofs(&t.st).await;
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+}
+
+/// ORCH-3687: a lookup no resolver answered says nothing about the name: it never counts as a missed proof.
+#[tokio::test]
+async fn a_failed_proof_lookup_never_takes_the_name_away() {
+    let (t, a) = ready().await;
+    t.st.dns_fixed
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .txt_fail
+        .insert(orch_publish::domains::proof_name(HOST));
+    for _ in 0..orch_publish::domains::PROOF_MISSES + 1 {
+        age_proof(&t, HOST);
+        orch_publish::domains::recheck_proofs(&t.st).await;
+    }
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    let d = domain_of(&t, &a).await;
+    assert_eq!(d["status"], "ready", "{d}");
+}
+
+/// ORCH-3687: after a miss, the owner's "check again" looks the proof up at once: found, the problem clears;
+/// still missing, it counts nothing (only the due lookups count).
+#[tokio::test]
+async fn check_again_clears_a_missed_proof_at_once_and_never_counts_one() {
+    let (t, a) = ready().await;
+    unprove(&t, HOST);
+    age_proof(&t, HOST);
+    orch_publish::domains::recheck_proofs(&t.st).await;
+    assert_eq!(domain_of(&t, &a).await["status"], "waiting");
+    let proof_at = || -> String {
+        t.st.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT proof_checked_at FROM app_domains WHERE host=?1",
+                [HOST],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    // the last due lookup an hour ago (not due again yet), so a moved timer shows
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE app_domains SET proof_checked_at=strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 hour')",
+            [],
+        )
+        .unwrap();
+    let before = proof_at();
+    for _ in 0..orch_publish::domains::PROOF_MISSES + 1 {
+        age_check(&t, HOST);
+        let r = t
+            .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+            .await;
+        assert_eq!(r.json()["domain"]["status"], "waiting", "{}", r.text());
+    }
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
+    // pressing "check again" never puts off the next due lookup
+    assert_eq!(proof_at(), before);
+    prove(&t, &a, HOST);
+    age_check(&t, HOST);
+    let r = t
+        .api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+        .await;
+    assert_eq!(r.json()["domain"]["status"], "ready", "{}", r.text());
+    assert_eq!(ask(&t, HOST).await, 200);
+}
+
+/// ORCH-3687: with the holder's code still next to the claimant's, the claimant is told what to take out.
+#[tokio::test]
+async fn both_codes_in_the_entry_keep_the_holder_and_say_so() {
+    let (t, a) = ready().await;
+    let b = t.workspace("B", all_rights()).await;
+    deploy(&t, &b, "other", OPEN_TOML, "").await;
+    t.st.dns_fixed.lock().unwrap().as_mut().unwrap().txt.insert(
+        orch_publish::domains::proof_name(HOST),
+        vec![
+            orch_publish::domains::proof_value(&t.st, HOST, &a.0),
+            orch_publish::domains::proof_value(&t.st, HOST, &b.0),
+        ],
+    );
+    let r = set(&t, &b, "other", HOST).await;
+    assert_eq!(r.status, 409, "{}", r.text());
+    assert!(r.text().contains("next to yours"), "{}", r.text());
+    assert!(on_host(&t, HOST, "/")
+        .await
+        .text()
+        .contains("<h1>site</h1>"));
 }

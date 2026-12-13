@@ -1515,6 +1515,7 @@ def test_app_domain_set_check_show_and_remove(proj, run, pub):
     assert json.loads(out)["domain"]["status"] == "ready"
     code, out, err = run("publish", "domain", "weekly-report")
     assert code == 0 and "travel.example.com works: https://travel.example.com" in out
+    assert "Keep its TXT entry" in out
     code, out, err = run("publish", "domain", "weekly-report", "--remove")
     assert code == 0 and "default link stays" in out
     assert run("publish", "domain", "weekly-report", "--check")[0] == 2  # nothing to check any more
