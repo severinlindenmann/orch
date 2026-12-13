@@ -148,23 +148,21 @@ LITERALS = [
 
 @pytest.mark.parametrize(("rel", "line"), LITERALS, ids=[f"{r}:{i}" for i, (r, _) in enumerate(LITERALS)])
 def test_a_literal_secret_in_code_is_still_refused(proj, tmp_path, rel, line):
+    """ORCH-4021: publish no longer reads contents; the relay file door keeps this rule."""
     app = _app(tmp_path)
     f = app / rel
-    f.write_text(f.read_text() + line + "\n")
+    data = (f.read_text() + line + "\n").encode()
     with pytest.raises(Refused) as e:
-        publish.pack(app, root=proj, name="fern-mini")
-    assert rel.split("/")[-1] in str(e.value) and "secret value" in str(e.value)
+        secretscan.refuse_if_secret(data, "file", proj, name=rel)
+    assert "secret value" in str(e.value)
     assert LIT not in str(e.value) and "hunter2" not in str(e.value)
 
 
-def test_token_patterns_stay_in_code_files(proj, tmp_path):
+def test_token_patterns_stay_in_code_files(proj):
     for value in ("sk_live_" + "A1b2C3d4" * 3, "ghp_" + "A1b2C3d4E5" * 3, "AKIA" + "ABCDEFGH12345678"):
-        app = tmp_path / value[:4]
-        app.mkdir()
-        (app / "app.toml").write_text(APP_TOML)
-        (app / "main.rs").write_text(f'let client = Client::new("{value}");\n')  # no secret name at all
+        data = f'let client = Client::new("{value}");\n'.encode()  # no secret name at all
         with pytest.raises(Refused):
-            publish.pack(app, root=proj, name="fern-mini")
+            secretscan.refuse_if_secret(data, "file", proj, name="main.rs")
 
 
 @pytest.mark.parametrize("rel", ["app.toml", "README.md", "config.yaml", "settings.json", "run.sh", "notes"])
@@ -172,9 +170,9 @@ def test_files_that_are_not_code_keep_the_full_rule(proj, tmp_path, rel):
     """Config, Markdown, shell and files without a known code suffix: a bare value is a value."""
     app = _app(tmp_path)
     f = app / rel
-    f.write_text((f.read_text() if f.exists() else "") + "\npassword = hunter\n")
+    data = ((f.read_text() if f.exists() else "") + "\npassword = hunter\n").encode()
     with pytest.raises(Refused):
-        publish.pack(app, root=proj, name="fern-mini")
+        secretscan.refuse_if_secret(data, "file", proj, name=rel)
 
 
 def test_relay_file_send_reads_code_by_its_name(proj):

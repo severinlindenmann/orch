@@ -12,7 +12,7 @@ import zlib
 
 import pytest
 
-from orch import phone_view, pngpixels, publish, secretscan
+from orch import phone_view, pngpixels, secretscan
 from orch.errors import Refused
 
 SECRET = "Hunter2!Strong"
@@ -115,7 +115,6 @@ def test_plain_screenshots_pass_every_check(tmp_path):
         assert not _refused(pic, tmp_path), i
         assert phone_view._scan_texts(pic, "shot.png")[0] == "ok", i
         assert not phone_view._has_secret(pic), i
-        publish.scan_files(tmp_path, [("shot.png", pic)])
 
 
 def test_screenshot_like_pictures_of_every_kind_get_a_proof():
@@ -226,8 +225,6 @@ def _hidden_next_to_pixels() -> list[tuple[str, bytes]]:
 def test_readable_text_next_to_proven_pixels_is_refused(how, pic, tmp_path):
     assert _refused(pic, tmp_path), how
     assert phone_view._scan_texts(pic, "shot.png")[0] in ("secret", "unknown"), how
-    with pytest.raises(Refused):
-        publish.scan_files(tmp_path, [("shot.png", pic)])
 
 
 def test_a_stored_block_with_bytes_gives_no_proof():
