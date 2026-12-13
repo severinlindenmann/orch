@@ -75,8 +75,10 @@ pub fn parse(id: u16, m: &[u8]) -> Option<(bool, Vec<String>)> {
         return None; // not an answer
     }
     let truncated = flags & 0x0200 != 0;
-    if flags & 0x000F != 0 {
-        return Some((false, Vec::new())); // no such name, or the resolver could not answer
+    match flags & 0x000F {
+        0 => {}
+        3 => return Some((false, Vec::new())), // no such name
+        _ => return None, // the resolver could not answer (failure, refused): not an answer about the name
     }
     let (questions, answers) = (u16_at(m, 4)?, u16_at(m, 6)?);
     let mut at = 12;
@@ -150,15 +152,15 @@ async fn ask(server: SocketAddr, name: &str) -> Option<Vec<String>> {
     }
 }
 
-/// The TXT values of `name`; empty when it has none or no resolver answered.
-pub async fn txt(name: &str) -> Vec<String> {
+/// The TXT values of `name` (empty when it has none); None when no resolver answered.
+pub async fn txt_answer(name: &str) -> Option<Vec<String>> {
     let conf = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     for server in servers(&conf) {
         if let Some(values) = ask(server, name).await {
-            return values;
+            return Some(values);
         }
     }
-    Vec::new()
+    None
 }
 
 #[cfg(test)]
@@ -231,6 +233,9 @@ mod tests {
         assert_eq!(parse(7, &cut), Some((true, vec![])));
         let missing = answer(7, "a.example", 3, &[(16, strings(&["x"]))]);
         assert_eq!(parse(7, &missing), Some((false, vec![])));
+        // a resolver failure or refusal says nothing about the name (ORCH-3687: never a missed proof)
+        assert_eq!(parse(7, &answer(7, "a.example", 2, &[])), None);
+        assert_eq!(parse(7, &answer(7, "a.example", 5, &[])), None);
     }
 
     #[test]
