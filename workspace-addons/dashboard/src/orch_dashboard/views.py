@@ -938,6 +938,7 @@ class ViewPuller:
         self.last: dict[str, dict] = {}
         self.inflight: dict[str, dict] = {}
         self.lock = threading.Lock()
+        self.gen = 0  # counts the actions (forget): a pull begun before the last one may show the old state
 
     def _run(self, name: str, page: int = 1):
         if not self.orch_bin:
@@ -1021,21 +1022,34 @@ class ViewPuller:
     def forget(self) -> None:
         """An action may change what any view says: the next open pulls again (the old view stays the fallback)."""
         with self.lock:
+            self.gen += 1
             for old in self.last.values():
                 old["fetched"] = 0.0
 
     def _pull_shared(self, name: str) -> dict:
-        """One pull per add-on at a time: concurrent callers wait for the one in flight and share its result."""
-        with self.lock:
-            flight = self.inflight.get(name)
-            mine = flight is None
+        """One pull per add-on at a time: concurrent callers wait for the one in flight and share its result.
+        A pull begun before the last action may have read the old state (a reload right after Pin showed the file
+        unpinned on a busy CI runner): a caller waits for it to end and then pulls once more instead."""
+        for _ in range(2):
+            with self.lock:
+                flight = self.inflight.get(name)
+                mine = flight is None
+                if mine:
+                    flight = self.inflight[name] = {
+                        "done": threading.Event(),
+                        "result": None,
+                        "gen": self.gen,
+                    }
+                gen = self.gen
             if mine:
-                flight = self.inflight[name] = {"done": threading.Event(), "result": None}
-        if not mine:
+                break
             flight["done"].wait(self.timeout + 5)
+            if flight["gen"] == gen or not flight["done"].is_set():
+                return flight["result"] or self._cached(name)
+        else:  # still behind after a second wait (actions keep coming): its answer is the best there is
             return flight["result"] or self._cached(name)
         try:
-            flight["result"] = self._pull(name)
+            flight["result"] = self._pull(name, flight["gen"])
         finally:
             with self.lock:
                 self.inflight.pop(name, None)
@@ -1062,13 +1076,15 @@ class ViewPuller:
             "message": "It took too long to answer.",
         }
 
-    def _pull(self, name: str) -> dict:
+    def _pull(self, name: str, gen: int | None = None) -> dict:
         addon, _, page = name.partition("?page=")
         view, why = self._run(addon, int(page or 1))
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self.lock:
             if view:
-                self.last[name] = {"view": view, "fetched": time.time()}
+                # begun before an action that came during it: kept only as the fallback, the next open pulls again
+                fresh = gen is None or gen == self.gen
+                self.last[name] = {"view": view, "fetched": time.time() if fresh else 0.0}
                 paged = [k for k in self.last if "?page=" in k]
                 for k in sorted(paged, key=lambda k: self.last[k]["fetched"])[
                     : max(0, len(paged) - MAX_PAGED_KEPT)
