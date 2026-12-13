@@ -149,11 +149,26 @@ def push_words(text: str) -> str:
     """What a push may say: every http(s) link reads "link" (sentence marks after it stay), a bare app view
     token "…" and a bare file key "#k=…"."""
     out = _PUSH_TOKEN.sub("…", _PUSH_LINK.sub(_push_link, text))
-    return _PUSH_FILE_KEY.sub("#k=…", out)
+    out = _PUSH_FILE_KEY.sub("#k=…", out)
+    # any other spelling of them (another case, percent-encoded, twice encoded): no words at all
+    return "New message" if _holds_secret_mark(out.replace("#k=…", "")) else out
+
+
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _holds_secret_mark(s: str) -> bool:
+    """An app view token or a file key in any spelling: any (ASCII) case, `#` and `=` percent-encoded, `%`
+    encoded again (`%2523k%253D`)."""
+    t = s.translate(_ASCII_LOWER)
+    while (u := t.replace("%25", "%")) != t:
+        t = u
+    t = t.replace("%23", "#").replace("%3d", "=").replace("%5f", "_")
+    return "#k=" in t or "apv_" in t
 
 
 def _text_holds_link_secret(s: str) -> bool:
-    if "apv_" in s or "#k=" in s:
+    if _holds_secret_mark(s):
         return True
     links = (_link_kept(m.group(0)).split("://", 1)[1] for m in _PUSH_LINK.finditer(s))
     return any(re.search(r"[?#@~]", after) for after in links)

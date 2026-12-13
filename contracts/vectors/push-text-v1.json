@@ -1,5 +1,5 @@
 {
- "about": "ORCH-3692: the words of a phone push and whether the workspace's envelope may ride in it. push_words: every http(s) link reads 'link', a bare app view token reads '…', a bare file key '#k=…'; a link runs to the next space. ride: the envelope (base64url of the signed message bytes, compact JSON) may go in the push only when no text in the message holds an app view token, a file key '#k=' or a link with a query, fragment, user part or '~' address. Replayed by relay/tests/push_text_vectors.rs and workspace/tests/test_push_text_vectors.py.",
+ "about": "ORCH-3692: the words of a phone push and whether the workspace's envelope may ride in it. push_words: every http(s) link reads 'link', a bare app view token reads '…', a bare file key '#k=…'; a link runs to the next space; a token or key in any other spelling (case, percent-encoded) leaves only 'New message'. ride: the envelope (base64url of the signed message bytes, compact JSON) may go in the push only when no text in the message holds an app view token, a file key '#k=' (any case or percent-encoding) or a link with a query, fragment, user part or '~' address. Replayed by relay/tests/push_text_vectors.rs and workspace/tests/test_push_text_vectors.py.",
  "words": [
   {
    "name": "no link",
@@ -90,6 +90,31 @@
    "name": "sentence question mark after a link",
    "text": "Merged https://github.com/o/r/pull/12?",
    "push": "Merged link?"
+  },
+  {
+   "name": "a percent-encoded file key outside a link",
+   "text": "key %23k%3DKk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 here",
+   "push": "New message"
+  },
+  {
+   "name": "a twice encoded file key",
+   "text": "key %2523k%253DKk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9",
+   "push": "New message"
+  },
+  {
+   "name": "a token in capitals",
+   "text": "token APV_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q",
+   "push": "New message"
+  },
+  {
+   "name": "a key in capitals",
+   "text": "key #K=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9",
+   "push": "New message"
+  },
+  {
+   "name": "an encoded key inside a link is masked with the link",
+   "text": "https://files.example/f/x%23k%3DKk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 ok",
+   "push": "link ok"
   }
  ],
  "envelope": [
@@ -273,6 +298,66 @@
     "created_at": "2026-12-13T08:00:00Z",
     "body": {
      "text": "Merged https://github.com/o/r/pull/12?"
+    }
+   },
+   "ride": true
+  },
+  {
+   "name": "a percent-encoded file key in a link path",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "https://files.example/f/x%23k%3DKk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "a twice encoded file key",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "key %2523k%253DKk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "a token in capitals",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "APV_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "a plain link with an encoded space",
+   "signed": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "https://github.com/o/r/blob/main/a%20b.md"
     }
    },
    "ride": true

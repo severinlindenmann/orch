@@ -1791,7 +1791,8 @@ pub async fn push_message(app: &AppState, q: &Value) {
 }
 
 /// The words of a push (ORCH-3692, contracts/vectors/push-text-v1.json): every `http://` or `https://` link
-/// reads "link" (sentence marks after it stay), a bare app view token "…" and a bare file key "#k=…". A text to the person's own
+/// reads "link" (sentence marks after it stay), a bare app view token "…" and a bare file key "#k=…"; a token
+/// or key in any other spelling (case, percent-encoded) leaves only "New message". A text to the person's own
 /// phones carries whole links (A1, ORCH-3539) with their view token or file key; none of it goes to Apple.
 pub fn push_words(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1806,7 +1807,30 @@ pub fn push_words(text: &str) -> String {
     out.push_str(rest);
     // a token or file key outside a link (the workspace's scan refuses one; the push never relies on it)
     let out = cut_after(&out, "apv_", "…");
-    cut_after(&out, "#k=", "#k=…")
+    let out = cut_after(&out, "#k=", "#k=…");
+    // any other spelling of them (another case, percent-encoded, twice encoded): no words at all
+    if holds_secret_mark(&out.replace("#k=…", "")) {
+        return "New message".into();
+    }
+    out
+}
+
+/// Does `s` name an app view token or a file key in any spelling: any case, `#` and `=` percent-encoded,
+/// `%` encoded again (`%2523k%253D`)? `apv_…` and `#k=…` as `push_words` cuts them are no longer marks.
+fn holds_secret_mark(s: &str) -> bool {
+    let mut t = s.to_ascii_lowercase();
+    loop {
+        let u = t.replace("%25", "%");
+        if u == t {
+            break;
+        }
+        t = u;
+    }
+    let t = t
+        .replace("%23", "#")
+        .replace("%3d", "=")
+        .replace("%5f", "_");
+    t.contains("#k=") || t.contains("apv_")
 }
 
 /// `text` with every `mark` and the token characters after it written as `with`.
@@ -1873,10 +1897,10 @@ fn holds_link_secret(v: &Value) -> bool {
     }
 }
 
-/// A text with an app view token or a file key `#k=`, or with a link that has a query, a fragment, a user
-/// part or a `~` address (the marks that end a sentence do not count).
+/// A text with an app view token or a file key `#k=` (any spelling, `holds_secret_mark`), or with a link
+/// that has a query, a fragment, a user part or a `~` address (the marks that end a sentence do not count).
 pub fn text_holds_link_secret(s: &str) -> bool {
-    if s.contains("apv_") || s.contains("#k=") {
+    if holds_secret_mark(s) {
         return true;
     }
     let mut rest = s;
