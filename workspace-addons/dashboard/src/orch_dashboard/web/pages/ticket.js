@@ -2965,12 +2965,13 @@ function ticketMenuItem(icon, label, click, key, attrs = {}, after = null) {
 // question (the core's Start anyway / Drop it too) in the question card above. Styles: kit .wait-card.
 const START_WHEN_WORDS = {review:'is in Review', done:'is Done'};
 const startWhenEvent = w => START_WHEN_WORDS[w?.on] || 'is in Review or Done';
-const startWhenSame = (o, ref) => !!o && typeof ref === 'string' && (o.id === ref || String(o.key || '').toLowerCase() === ref.toLowerCase());
+const startWhenSame = (o, ref) => !!o && typeof ref === 'string' && ref !== '' && (o.id === ref || String(o.key || '').toLowerCase() === ref.toLowerCase());
 function startWhenLink(o, ref) {
-  return o ? h('a', {href:href(o.id)}, (o.key || o.id) + ' · ' + clean(o.title || '')) : h('span', {}, clean(ref));
+  return o ? h('a', {href:href(o.id)}, (o.key || o.id) + ' · ' + clean(o.title || '')) : h('span', {}, /^t_[a-z0-9]+$/.test(String(ref)) ? 'another ticket' : clean(ref));
 }
 function ticketStartWhenCard(t) {
   const w = t.waiting_on || {};
+  let waits = null;  // a ticket in a chain both waits and has one waiting on it: both cards
   if (t.status === 'waiting' && w.kind === 'ticket' && w.ref && !questions(t).length) {
     // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
@@ -2980,22 +2981,25 @@ function ticketStartWhenCard(t) {
     const clear = async (start) => {
       const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
       if (!r?.ok) return;
-      if (start) await act('run.start', {ticket:t.id}); else window.orch.toast('The wait is removed. The ticket is in To do.', 'ok');
+      if (!start) { window.orch.toast('The wait is removed. The ticket is in To do.', 'ok'); return; }
+      const run = await act('run.start', {ticket:t.id}, {quiet:true});
+      if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
     };
-    return h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
+    waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
       h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
       h('p', {className:'meta'}, now),
       h('div', {className:'actions'},
         ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
         ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
   }
-  if (['done', 'dropped'].includes(t.status)) return null;
+  if (['done', 'dropped'].includes(t.status)) return waits;
   const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && (startWhenSame(t, o.waiting_on.ref)));
-  if (!next.length) return null;
+  if (!next.length) return waits;
   const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
   const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
-  return h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
+  const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
     h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
+  return waits ? [waits, nextCard] : nextCard;
 }
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;

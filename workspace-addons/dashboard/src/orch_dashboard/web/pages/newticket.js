@@ -158,7 +158,7 @@ function ticketStartWhenChoices() {
     .sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
 }
 function ticketStartWhen(row, after, changed, who) {
-  const choices = ticketStartWhenChoices();
+  let choices = ticketStartWhenChoices();
   if (!choices.length) return null;  // nothing to start after: no button
   const H = window.DashHelpers, name = o => o.key || o.id, word = o => H?.statusWord ? H.statusWord(o.status, o.started) : o.status;
   const toggle = button('＋ Start after a ticket', 'btn outline sm new-ticket-start-when', () => use(true, true));
@@ -169,9 +169,15 @@ function ticketStartWhen(row, after, changed, who) {
   head.append(el('h3', '', 'Start by itself when'), remove);
   const pick = el('select', 'input'), when = el('select', 'input');
   pick.id = box.id + '-ticket'; when.id = box.id + '-on';
-  for (const o of choices) { const opt = el('option', '', name(o) + ' · ' + clean(o.title || '').slice(0, 80) + ' · ' + word(o)); opt.value = o.id; pick.append(opt); }
+  const fill = () => {  // on open: the list as it is now (a status may have changed since the page was built)
+    const was = pick.value, now = ticketStartWhenChoices();
+    if (now.length) choices = now;
+    pick.replaceChildren(...choices.map(o => { const opt = el('option', '', name(o) + ' · ' + clean(o.title || '').slice(0, 80) + ' · ' + word(o)); opt.value = o.id; return opt; }));
+    pick.value = choices.some(o => o.id === was) ? was : choices[0].id;
+  };
+  fill();
   for (const [k, words] of Object.entries(START_WHEN_ON)) { const opt = el('option', '', words); opt.value = k; when.append(opt); }
-  pick.value = choices[0].id; when.value = 'review';
+  when.value = 'review';
   const l1 = el('label', '', 'Ticket'), l2 = el('label', '', 'When it'); l1.htmlFor = pick.id; l2.htmlFor = when.id; l1.append(pick); l2.append(when);
   const line = el('p', 'meta start-when-line'); line.setAttribute('role', 'status');
   const fields = el('div', 'start-when-row'); fields.append(l1, l2);
@@ -194,7 +200,7 @@ function ticketStartWhen(row, after, changed, who) {
   };
   const use = (yes, focus) => {
     on = yes; box.hidden = !yes; toggle.hidden = yes; toggle.setAttribute('aria-expanded', String(yes));
-    if (yes) { [pick, when].forEach(x => window.UI?.select?.enhance?.(x)); window.UI?.select?.sync?.(); }
+    if (yes) { fill(); [pick, when].forEach(x => window.UI?.select?.enhance?.(x)); window.UI?.select?.sync?.(); }
     say();
     if (focus) (pick.parentNode?.querySelector?.('button') || pick).focus?.(); else if (!yes) toggle.focus?.();
   };
@@ -496,7 +502,7 @@ function ticketForm(t, {host = null} = {}) {
     // nobody to prepare it, so nothing is asked (the form says so, ORCH-1852).
     // a ticket that waits on another one is never prepared (ORCH-4061)
     if (!t && !startAfter && created && !epicMade && startBtn && !waitSent) { Promise.resolve(act('run.start', {ticket:created.id, prepare:true}, {quiet:true})).catch(() => {}); return false; }
-    if (t || !startAfter || !created) return false;
+    if (t || !startAfter || !created || waitSent) return false;
     const run = await act('run.start', {ticket:created.id});
     if (run.ok && quiet) return true;  // the starting animation already says it
     window.orch.toast(run.ok ? 'Helper started' : 'The ticket was created, but the helper did not start: ' + run.text, run.ok ? 'ok' : 'error');
@@ -571,7 +577,7 @@ function ticketForm(t, {host = null} = {}) {
     if (!t && inputs.text.required) error.textContent = EMPTY_TICKET;
     if (!form.reportValidity() || submit.disabled || creationUnresolved) return;
     const sw = !t && !created ? startWhen?.value() : null;
-    if (sw?.now) startAfter = true;  // the other ticket is there already: Save starts it (ORCH-4061)
+    if (sw) startAfter = !!sw.now;  // ORCH-4061: there already, Save starts it; a wait never starts at once
     submit.disabled = true; error.textContent = ''; reload.hidden = true;
     // At once: the button that was pressed says what is happening (the helper start can take a while).
     const busy = startAfter && startBtn && !startBtn.hidden && !startCell?.hidden ? startBtn : submit, busyText = busy.textContent;

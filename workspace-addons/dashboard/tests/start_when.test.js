@@ -66,3 +66,17 @@ test('the status line names the event; an old wait keeps its words', () => {
   assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12', on:'done'}}, all), 'Starts when ORCH-12 is Done');
   assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12'}}, all), 'Waits for ORCH-12');
 });
+test('a ticket in a chain shows both cards; a failed start says the wait is gone; no bare id', async () => {
+  const third = {id:'t_thr063', key:'ORCH-63', title:'Flyer', status:'waiting', waiting_on:{kind:'ticket', ref:'ORCH-61', on:'review'}};
+  let {c, toasts} = ctx([other, waiting, third]);
+  const both = c.ticketStartWhenCard(waiting);
+  assert.equal(both.length, 2);
+  assert.equal(both[1].attrs.className, 'wait-card next');
+  c.act = async op => (op === 'run.start' ? {ok:false, text:'no helper slot'} : {ok:true});
+  await nodes(both[0]).find(n => n.tag === 'button').onclick();
+  assert.match(toasts.at(-1)[0], /The wait is removed, but the helper did not start: no helper slot/);
+  ({c} = ctx([]));
+  const lost = {...waiting, waiting_on:{kind:'ticket', ref:'t_gone99', on:'review'}};
+  assert.match(text(c.ticketStartWhenCard(lost)), /when another ticket is in Review/);
+  assert.equal(helpers.waitWords(lost, []), 'Starts when another ticket is in Review');
+});
