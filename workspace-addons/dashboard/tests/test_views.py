@@ -924,7 +924,12 @@ def test_a_pull_begun_before_an_action_is_not_served_after_it(tmp_path):
         seen = state["pinned"]  # the add-on reads its state at the start of the command
         started.set()
         release.wait(5)
-        return {"schema": "orch.addon-view/1", "generated_at": "2026-12-13T00:00:00Z", "blocks": [], "x": seen}, ""
+        return {
+            "schema": "orch.addon-view/1",
+            "generated_at": "2026-12-13T00:00:00Z",
+            "blocks": [],
+            "x": seen,
+        }, ""
 
     p._run = run
     early = threading.Thread(target=p.pull, args=("publish",))

@@ -1035,7 +1035,11 @@ class ViewPuller:
                 flight = self.inflight.get(name)
                 mine = flight is None
                 if mine:
-                    flight = self.inflight[name] = {"done": threading.Event(), "result": None, "gen": self.gen}
+                    flight = self.inflight[name] = {
+                        "done": threading.Event(),
+                        "result": None,
+                        "gen": self.gen,
+                    }
                 gen = self.gen
             if mine:
                 break
