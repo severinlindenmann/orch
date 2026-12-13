@@ -7,6 +7,7 @@
 const path = require('path');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
+const { signIn } = require('./signin.cjs');  // waits out the sign-in page's reload (ORCH-4056)
 const [base, launch, tid, shots] = process.argv.slice(2);
 const T = 30000;
 const WIDTHS = [[1280, 800], [1920, 1080], [390, 844]];
@@ -33,8 +34,7 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
     await p.setViewportSize({ width: 1280, height: 800 });
   };
   try {
-    await p.goto(launch);  // sign in the way a person does
-    await p.waitForFunction(() => !location.hash.includes('launch=') && !!localStorage.length, null, { timeout: 15000 });
+    await signIn(p, launch);  // sign in the way a person does
 
     await p.goto(base + '/#settings/people');
     const box = p.locator('#settings-panel-people');
