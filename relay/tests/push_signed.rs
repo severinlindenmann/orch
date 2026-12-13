@@ -1,5 +1,7 @@
 //! Push with the workspace's signature (ORCH-1296, design ORCH-1198 section 7): the relay starts the phone's
 //! notification extension and passes the signed message unchanged when it fits the APNs limit.
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use orch_relay::phone::{add_signed, PUSH_MAX_BYTES};
 use serde_json::{json, Value};
 
@@ -14,8 +16,11 @@ fn base(kind: &str) -> Value {
     p
 }
 
+/// An envelope whose `signed` (base64url of a message without links, ORCH-3692) is about `signed_len` long.
 fn envelope(signed_len: usize) -> Value {
-    json!({"sig_v": 1, "key_id": "0123456789abcdef", "signed": "A".repeat(signed_len), "sig": "B".repeat(86)})
+    let text = "a".repeat((signed_len * 3 / 4).saturating_sub(16));
+    let signed = URL_SAFE_NO_PAD.encode(json!({"body": {"text": text}}).to_string());
+    json!({"sig_v": 1, "key_id": "0123456789abcdef", "signed": signed, "sig": "B".repeat(86)})
 }
 
 #[test]

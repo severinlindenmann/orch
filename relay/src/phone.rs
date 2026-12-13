@@ -1770,10 +1770,10 @@ pub async fn push_message(app: &AppState, q: &Value) {
     let text: String = match key {
         Some(k) => format!("{k} · {text}"),
         None => text,
-    }
-    .chars()
-    .take(120)
-    .collect();
+    };
+    // ORCH-3692: a link in a text to the person's own phone is whole (A1, with its view token or file key);
+    // Apple and the lock screen get only the word "link"
+    let text: String = push_words(&text).chars().take(120).collect();
     let mut payload = json!({"aps": {"alert": {"title": name, "body": text}, "sound": "default"},
         "workspace": q["from"]});
     if q["ticket"].is_string() {
@@ -1790,6 +1790,139 @@ pub async fn push_message(app: &AppState, q: &Value) {
     send_pushes(app, targets, &payload).await;
 }
 
+/// The words of a push (ORCH-3692, contracts/vectors/push-text-v1.json): every `http://` or `https://` link
+/// reads "link" (sentence marks after it stay); an app view token or file key left outside a link, in any
+/// spelling (case, percent-encoded), leaves only "New message". A text to the person's own
+/// phones carries whole links (A1, ORCH-3539) with their view token or file key; none of it goes to Apple.
+pub fn push_words(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = link_start(rest) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let link = &tail[..link_len(tail)];
+        out.push_str("link");
+        rest = &tail[link.len()..];
+    }
+    out.push_str(rest);
+    // a token or file key outside a link, in any spelling (the workspace's scan refuses one; the push never
+    // relies on it): no words at all, never a partial cut that could leave part of it
+    if holds_secret_mark(&out) {
+        return "New message".into();
+    }
+    out
+}
+
+/// Does `s` name an app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded
+/// again and again (`%2523k%253D`, `%61pv_`)? Still changing after 8 rounds of decoding counts as a mark (fail closed).
+fn holds_secret_mark(s: &str) -> bool {
+    let mut t = s.as_bytes().to_vec();
+    for round in 0..=8 {
+        let low = t.to_ascii_lowercase();
+        if contains(&low, b"#k=") || contains(&low, b"apv_") {
+            return true;
+        }
+        let u = percent_decoded(&t);
+        if u == t {
+            return false;
+        }
+        if round == 8 {
+            return true;
+        }
+        t = u;
+    }
+    true
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// `b` with every `%XX` (two hex digits) written as its byte, one round.
+fn percent_decoded(b: &[u8]) -> Vec<u8> {
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Where the next `http://` or `https://` link starts (any case).
+fn link_start(s: &str) -> Option<usize> {
+    let l = s.to_ascii_lowercase(); // ASCII only: the byte positions stay the same
+    match (l.find("http://"), l.find("https://")) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// The marks that end a sentence or close a bracket or quote around a link; they stay after "link".
+const LINK_END_MARKS: [char; 12] = ['.', ',', ';', ':', '!', '?', ')', ']', '>', '"', '\'', '`'];
+
+/// The length of the link at the start of `s`: up to the next space (a quote mark inside a link never ends it
+/// early: fail closed), without the marks that end it, never shorter than its `http://`.
+fn link_len(s: &str) -> usize {
+    let end = s.find(char::is_whitespace).unwrap_or(s.len());
+    s[..end].trim_end_matches(LINK_END_MARKS).len().max(7)
+}
+
+/// May the workspace's envelope ride in a push (ORCH-3692)? It holds the whole signed message, and the phone
+/// shows the words from it: no when any text in it has an app view token or a link with a query, a fragment,
+/// a user part or a `~` capability address (where a view token, a file key `#k=` or a password sits), and no
+/// when its message cannot be read. A plain link (a pull request address) keeps it.
+pub fn envelope_may_ride(env: &Value) -> bool {
+    env["signed"]
+        .as_str()
+        .and_then(crate::msgsig::b64url_decode_strict)
+        .is_some_and(|raw| message_may_ride(&raw))
+}
+
+/// The message bytes an envelope carries may go to Apple (contracts/vectors/push-text-v1.json): JSON in which
+/// no text holds a link secret.
+pub fn message_may_ride(raw: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(raw).is_ok_and(|m| !holds_link_secret(&m))
+}
+
+fn holds_link_secret(v: &Value) -> bool {
+    match v {
+        Value::String(s) => text_holds_link_secret(s),
+        Value::Array(a) => a.iter().any(holds_link_secret),
+        Value::Object(o) => o
+            .iter()
+            .any(|(k, v)| text_holds_link_secret(k) || holds_link_secret(v)),
+        _ => false,
+    }
+}
+
+/// A text with an app view token or a file key `#k=` (any spelling, `holds_secret_mark`), or with a link
+/// that has a query, a fragment, a user part or a `~` address (the marks that end a sentence do not count).
+pub fn text_holds_link_secret(s: &str) -> bool {
+    if holds_secret_mark(s) {
+        return true;
+    }
+    let mut rest = s;
+    while let Some(i) = link_start(rest) {
+        let tail = &rest[i..];
+        let n = link_len(tail);
+        let after = tail[..n].split_once("://").map(|x| x.1).unwrap_or("");
+        if after.contains(['?', '#', '@', '~']) {
+            return true;
+        }
+        rest = &tail[n..];
+    }
+    false
+}
+
 /// APNs refuses an alert payload over 4 KB.
 pub const PUSH_MAX_BYTES: usize = 4096;
 
@@ -1802,7 +1935,8 @@ pub fn add_signed(payload: &mut Value, q: &Value) {
     if q["type"] != "question" {
         payload["msg_type"] = q["type"].clone();
     }
-    if q["envelope"].is_object() {
+    // ORCH-3692: the envelope repeats the whole message; with a link that may hold a key it stays out
+    if q["envelope"].is_object() && envelope_may_ride(&q["envelope"]) {
         payload["envelope"] = q["envelope"].clone();
         let fits = serde_json::to_vec(&*payload)
             .map(|b| b.len() <= PUSH_MAX_BYTES)
