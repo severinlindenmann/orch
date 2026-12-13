@@ -403,6 +403,44 @@ def test_start_says_when_a_running_addon_runs_older_files(svc, proj, run, monkey
     assert "older files" in json.loads(out)["addons"][0]["warning"]
 
 
+def test_adding_two_addons_leaves_no_older_files_warning(svc, proj, run, tmp_path, monkeypatch):
+    # ORCH-3744 (UX audit 10 Dec): every `orch addon add` reinstalls all add-ons. One whose code did not
+    # change is not restarted (ORCH-2744), but the reinstall wrote its files again, so `orch start` said "runs
+    # older files than are installed; run orch stop, then orch start" though it runs the installed code.
+    import time
+
+    from orch import procs
+
+    started = time.time() - 600
+    monkeypatch.setattr(
+        procs, "pid_started", lambda pid: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+    )
+    pkg = svc / "src" / "orch_hello"
+    for f in pkg.rglob("*"):
+        os.utime(f, (started - 60, started - 60))
+    assert run("start")[0] == 0
+
+    def reinstall(args):  # what uv does: the same files written again, with new times
+        for f in pkg.rglob("*.py"):
+            f.write_bytes(f.read_bytes())
+
+    monkeypatch.setattr(addons, "run_uv", reinstall)
+    names = {"hello": "orch_hello", "quiet": "orch_quiet"}
+    for name in ("alpha", "beta"):
+        folder = make_addon(tmp_path / name, name=name)
+        monkeypatch.syspath_prepend(str(folder / "src"))
+        names[name] = f"orch_{name}"
+        monkeypatch.setattr(addons, "_entry_points", lambda: dict(names))
+        install(run, folder)
+    assert any(f.stat().st_mtime > started for f in pkg.rglob("*.py"))  # the files are newer than the process
+    code, out, err = run("start", "--json")
+    assert code == 0, err
+    assert "older files" not in err and "older files" not in out
+    (pkg / "__main__.py").write_text(SVC_MAIN + "\n# fixed by hand\n", encoding="utf-8")
+    addons.record_consent(proj, "hello")
+    assert "hello runs older files than are installed" in run("start")[2]  # a real change still says it
+
+
 def test_start_never_calls_a_stopped_addon_running():
     from orch import cli_status
 
