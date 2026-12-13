@@ -290,8 +290,16 @@ final class SpeechPlayer {
     }
 
     private func markListened(_ id: String) {
-        listened.insert(id)
-        defaults.set(Array(listened), forKey: "speechListened")
+        guard !listened.contains(id) else { return }
+        let kept = Self.keepNewest(defaults.stringArray(forKey: "speechListened") ?? Array(listened), adding: id)
+        listened = Set(kept)
+        defaults.set(kept, forKey: "speechListened")
+    }
+    /// The played list keeps its newest `limit` ids, oldest first (ORCH-3698: it grew with every clip, forever).
+    nonisolated static func keepNewest(_ list: [String], adding id: String, limit: Int = 2000) -> [String] {
+        var l = list.filter { $0 != id }
+        l.append(id)
+        return Array(l.suffix(limit))
     }
     /// Sign-out: forget what was listened to and drop cached audio.
     func reset() {

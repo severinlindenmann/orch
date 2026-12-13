@@ -15,7 +15,7 @@ w.HTMLElement.prototype.getClientRects=function(){return this.isConnected&&!this
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,versionLine,phoneEditor,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -33,7 +33,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   assert.doesNotMatch(text(),/Waiting to be picked up/);
  });
  check('PFX-06 twelve destinations (People: ORCH-3033, Workspaces: ORCH-3439), two dividers, Add stays a route',()=>{
-  assert.deepEqual([...d.querySelectorAll('#nav a')].map(a=>a.hash),['#overview','#workspaces','#messages','#problems','#groups','#rules','#phones','#people','#config','#webhooks','#subscribers','#signatures']);
+  assert.deepEqual([...d.querySelectorAll('#nav a')].map(a=>a.hash),['#overview','#workspaces','#messages','#problems','#groups','#rules','#phones','#people','#config','#webhooks','#subscribers','#partners','#signatures']);
   assert.equal(d.querySelectorAll('#nav hr').length,2);
  });
  await go('overview');
@@ -177,13 +177,27 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  await go('signatures');const search=d.querySelector('[name=signatureSearch]');search.value='marketing';search.dispatchEvent(new w.Event('input',{bubbles:true}));
  await new Promise(r=>setTimeout(r,200));
  check('P-020 name search filters rows and persists in address',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,1);assert.match(w.location.hash,/q=marketing/)});
+ const card=()=>[...d.querySelectorAll('#app .card')].find(c=>/Signed messages only/.test(c.textContent));
+ check('ORCH-3759 1 of 2 valid: the card names the one workspace Turn on would cut off',()=>{const c=card();assert.equal(c.querySelector('[data-cut-off]').dataset.cutOff,'1');assert.match(c.textContent,/1 of 2 not valid.*this workspace would stop reaching others/);assert.ok(byText(c,'button','Turn on').classList.contains('danger'))});
+ const keepSigs=w.portalDemo.signatures;w.portalDemo.signatures=keepSigs.concat({workspace:'ws_demo_c',name:'Sales',key:null}).map(x=>({...x,key:null}));
+ w.history.replaceState(null,'','#signatures');await go('signatures');
+ check('ORCH-3759 0 of N valid: the count shows before Turn on, and Turn on asks once with it',()=>{const c=card();assert.match(c.textContent,/3 of 3 not valid.*all 3 workspaces would stop reaching others\./);assert.ok(byText(c,'button','Turn on').classList.contains('danger'));assert.doesNotMatch(c.textContent,/you can turn this on/)});
+ click(byText(card(),'button','Turn on'));await wait();
+ check('ORCH-3759 0 of N valid: Cancel keeps unsigned messages going',()=>{const x=dlg();assert.match(x.textContent,/3 of 3 workspaces have no valid signature\. They stop reaching others: the relay refuses their messages/);click(byText(x,'button','Cancel'))});
+ await new Promise(r=>setTimeout(r,300));assert.equal(w.portalDemo.require_signed,false);
+ click(byText(card(),'button','Turn on'));await wait();click(byText(dlg(),'button','Turn on'));await new Promise(r=>setTimeout(r,300));await settle();
+ check('ORCH-3759 0 of N valid: confirming turns it on',()=>assert.equal(w.portalDemo.require_signed,true));
+ w.portalDemo.require_signed=false;d.querySelectorAll('.toast [aria-label="Dismiss notification"]').forEach(b=>b.click());await new Promise(r=>setTimeout(r,300));
+ w.portalDemo.signatures=keepSigs.map(x=>({...x,key:{state:'active',fingerprint:'X',registered_at:x.key?.registered_at||'2026-12-01T00:00:00Z',key_id:'k'}}));await go('signatures');
+ check('ORCH-3759 all valid: no warning, plain Turn on',()=>{const c=card();assert.equal(c.querySelector('[data-cut-off]'),null);assert.match(c.textContent,/Every workspace is valid: you can turn this on/);assert.ok(!byText(c,'button','Turn on').classList.contains('danger'))});
+ w.portalDemo.signatures=keepSigs;
  const wsPanel=api.workspaceSheet(w.portalDemo.workspaces[0]);
  check('P-021 waiting noun and phones reaching this workspace',()=>{const t=wsPanel.textContent;assert.match(t,/No messages waiting/);assert.match(t,/Demo phone → Marketing/)});
  check('ORCH-2820 workspace sheet shows the orch version it last sent',()=>assert.match(wsPanel.textContent,/Version: 33/));
  await go('phones');
  check('ORCH-3440 phones: a table row per phone, filters with counts from the relay, the person it belongs to',()=>{
   const row=d.querySelector('tr[data-list-row=ph_demo]');assert.ok(row);assert.match(row.textContent,/Demo phone.*Anna.*Marketing.*Online/);
-  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Not set up 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New code or link');
+  assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 1','Online 1','Offline 0','Not set up 0','Seen long ago 0']);assert.equal(d.querySelector('#top-add').textContent,'New code or link');
  });
  click(d.querySelector('tr[data-list-row=ph_demo] td'));await new Promise(r=>setTimeout(r,20));
  check('ORCH-2798 last contact, days left and the two limits',()=>{const t=dlg().textContent;assert.match(t,/Last contact .* Removed in 7 days without contact/);assert.equal(d.querySelector('[name=phone_days]').value,'7');assert.equal(d.querySelector('[name=workspace_days]').value,'30');
@@ -230,11 +244,23 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());await go('overview');
  check('ORCH-3440 overview: four counts, one Needs you list with a button each, busiest connections; no big table',()=>{
   assert.deepEqual([...d.querySelectorAll('#app .stat-tile .stat-label')].map(n=>n.textContent),['Workspaces','Phones and browsers','People','Messages waiting']);
-  assert.match(d.querySelector('a.stat-tile[href="#people"]').textContent,/People2 · ?1 set up|People21 set up/);
+  assert.match(d.querySelector('a.stat-value[href="#people"]').closest('.stat-tile').textContent,/People2 · ?1 set up|People21 set up/);
   const needs=d.querySelector('#needs');assert.match(needs.textContent,/Needs you/);for(const r of needs.querySelectorAll('.needs-row'))assert.ok(r.querySelector('a.btn,button'),'every to-do has its button');
   assert.match(needs.textContent,/1 workspace has no dashboard address/);assert.ok(needs.querySelector('a[href="#workspaces?f=noaddr"]'));
   assert.match(text(),/Busiest connections.*Marketing → Studio3 messages/);assert.equal(d.querySelector('.net-matrix'),null);
  });
+ {// ORCH-3747: every number on the Overview opens the tab filter that shows the same count.
+  const n=t=>Number(String(t).replace(/[^\d]/g,'')),tiles=[...d.querySelectorAll('#app .stat-tile')];
+  const links=[];for(const t of tiles){const v=t.querySelector('.stat-value'),label=t.querySelector('.stat-label').textContent;
+   if(t.matches('a')){links.push({label,want:label==='Messages waiting'?n(t.querySelector('.stat-delta').textContent):n(v.textContent),href:t.getAttribute('href'),messages:label==='Messages waiting'?n(v.textContent):null});continue}
+   links.push({label,want:n(v.textContent),href:v.getAttribute('href')});for(const a of t.querySelectorAll('.stat-delta a'))links.push({label:label+': '+a.textContent,want:n(a.textContent),href:a.getAttribute('href')})}
+  check('ORCH-3747 the Workspaces and Phones tiles link each of their numbers',()=>{const hs=links.map(l=>l.href);for(const h of ['#workspaces','#workspaces?f=online','#phones','#phones?f=online','#people','#people?f=set_up','#workspaces?f=waiting'])assert.ok(hs.includes(h),h+' in '+hs)});
+  for(const l of links){await go(l.href.slice(1));await new Promise(r=>setTimeout(r,20));
+   const pressed=d.querySelector('#app .segmented button[aria-pressed=true]');
+   check('ORCH-3747 '+l.label+' → '+l.href+' shows the same count',()=>{assert.ok(pressed,'a tab is pressed');assert.equal(n(pressed.textContent),l.want,pressed.textContent)});
+   if(l.messages!=null)check('ORCH-3747 Messages waiting adds up over its tab',()=>assert.equal([...d.querySelectorAll('tr[data-ws-row] td:last-child')].reduce((s,c)=>s+(n(c.textContent)||0),0),l.messages))}
+  await go('overview')}
+ check('ORCH-3747 Online, Offline and Not connected yet hold every workspace once',()=>{const ws=w.portalDemo.workspaces,f=api.WS_STATE;for(const x of ws)assert.equal(['online','offline','never'].filter(k=>f[k](x)).length,1,x.name)});
  api.workspaceSheet(w.portalDemo.workspaces[1]);
  check('P-010 empty workspace connections explain the absence',()=>assert.match(d.querySelector('dialog[open]').textContent,/No workspace connections/));
  const editForm=[...d.querySelectorAll('dialog[open] form')].find(f=>f.elements.name);editForm.elements.name.value='';editForm.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,10));

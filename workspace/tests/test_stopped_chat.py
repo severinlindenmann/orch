@@ -170,6 +170,34 @@ def test_a_second_send_while_starting_only_queues(proj, new_ticket, started, spa
     assert len(spawned) == 2
 
 
+def test_a_slow_start_never_removes_the_next_starts_marker(proj, new_ticket, started, monkeypatch):
+    """ORCH-3992: start A outlived STARTING_FOR, a Send spawned B; A's end removed B's marker, so a third Send
+    spawned C next to B. The marker is A's or B's own; a killed start frees the next Send at once."""
+    import subprocess
+    import sys
+
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    pids = iter([dead.pid, os.getpid(), os.getpid()])
+    spawned = []
+    monkeypatch.setattr(runcontinue, "_spawn_start", lambda *a: spawned.append(a) or next(pids))
+    tid = new_ticket()
+    _with_session(proj, tid)
+    runcontinue.run(proj, tid, ME, "Go on", "c-aaaaaaaa", background=True)
+    # its process is gone (killed): the next Send starts again, without waiting 90 s
+    runcontinue.run(proj, tid, ME, "Still there?", "c-bbbbbbbb", background=True)
+    assert len(spawned) == 2
+    assert runcontinue._read_mark(proj, tid) == ("c-bbbbbbbb", os.getpid())
+    # the first start ends late: B's marker stays, so the next Send only queues
+    runcontinue.start_later(proj, tid, "c-aaaaaaaa", "claude", ME)
+    assert runcontinue._marker(proj, tid).exists()
+    os.utime(runcontinue._marker(proj, tid), (time.time() - 120,) * 2)  # B is slow but its process lives
+    runcontinue.run(proj, tid, ME, "Hello?", "c-cccccccc", background=True)
+    assert len(spawned) == 2
+    runcontinue.start_later(proj, tid, "c-bbbbbbbb", "claude", ME)
+    assert not runcontinue._marker(proj, tid).exists()
+
+
 def test_a_background_start_that_is_refused_keeps_the_message_and_says_why(
     proj, new_ticket, started, spawned
 ):
@@ -269,11 +297,14 @@ def test_the_detached_start_runs_isolated_with_the_callers_environment(proj, mon
     seen = {}
 
     class P:
+        pid = 4242
+
         def __init__(self, argv, **kw):
             seen.update(argv=argv, **kw)
 
     monkeypatch.setattr(runcontinue.subprocess, "Popen", P)
-    runcontinue._spawn_start(proj, "t_abcdef", ME, "c-12345678", "claude")
+    pid = runcontinue._spawn_start(proj, "t_abcdef", ME, "c-12345678", "claude")
+    assert pid == 4242  # kept in the marker
     assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.runcontinue"]
     assert seen["argv"][5:] == [str(proj), "t_abcdef", "c-12345678", "claude", ME]
     assert seen["start_new_session"] is True and "env" not in seen
@@ -569,3 +600,44 @@ def test_output_file_is_private_and_a_dead_jobs_output_is_masked(proj, new_ticke
     kept = (d / "out.log").read_text(encoding="utf-8")
     assert "RAWSECRET" not in kept and "[hidden]" in kept
     assert (d / "out.log").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_hand_over_that_cannot_start_forgets_the_id_so_the_same_send_works_again(
+    proj, new_ticket, started, monkeypatch
+):
+    """ORCH-3979: a spawn OSError undoes the queued words, the .starting marker AND the remembered id."""
+    tid = new_ticket()
+    _with_session(proj, tid)
+    box = {"fail": True}
+    spawns = []
+
+    def spawn(*a):
+        if box.pop("fail", False):
+            raise OSError(12, "Cannot allocate memory")
+        spawns.append(a)
+
+    monkeypatch.setattr(runcontinue, "_spawn_start", spawn)
+    with pytest.raises(Refused, match="could not be started"):
+        runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert "c-12345678" not in runcontinue._seen(proj, tid)
+    assert _waiting(proj, tid) == [] and not runcontinue._marker(proj, tid).exists()
+    r = runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)  # Send again
+    assert r["state"] == "starting" and "again" not in r and len(spawns) == 1
+    assert _waiting(proj, tid) == ["Go on"] and runcontinue._marker(proj, tid).exists()
+
+
+def test_a_refused_background_start_leaves_no_marker_so_the_next_send_starts(
+    proj, new_ticket, started, spawned
+):
+    """ORCH-3979: start_later that is refused says failed and removes the marker: a stranded marker would
+    keep every Send for STARTING_FOR from starting a helper."""
+    _, box = started
+    tid = new_ticket()
+    _with_session(proj, tid)
+    runcontinue.run(proj, tid, ME, "Go on", "c-12345678", background=True)
+    assert runcontinue._marker(proj, tid).exists()
+    box["refuse"] = Refused("No helper started: the tool is not signed in.")
+    assert runcontinue.start_later(proj, tid, "c-12345678", "claude", ME)["state"] == "failed"
+    assert not runcontinue._marker(proj, tid).exists()
+    runcontinue.run(proj, tid, ME, "Try now", "c-87654321", background=True)
+    assert len(spawned) == 2  # not swallowed by a marker of the failed start

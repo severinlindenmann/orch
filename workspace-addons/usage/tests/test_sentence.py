@@ -392,3 +392,74 @@ def test_a_card_too_long_to_show_whole_is_refused_not_cut():
     ]
     with pytest.raises(sentence.Refused, match="Make two cards"):
         sentence._facts(now, after)
+
+
+def test_a_catch_keeps_other_threads_prints_and_never_sticks(capsys):
+    """ORCH-3839: overlapping catches (two 'what if' requests, the loop printing meanwhile) each get only their
+    own lines, leave in any order, and later prints reach the real stream again."""
+    import sys
+    import threading
+
+    from orch_usage import capture
+
+    entered, first_out = threading.Barrier(3), threading.Event()
+    got = {}
+
+    def catch(name, leave_first):
+        with capture.printed() as out:
+            print(f"answer {name}")
+            entered.wait(timeout=10)
+            if not leave_first:
+                first_out.wait(timeout=10)  # leave after the other one: the order that used to stick
+        if leave_first:
+            first_out.set()
+        got[name] = out.getvalue()
+
+    threads = [threading.Thread(target=catch, args=(n, n == "a")) for n in ("a", "b")]
+    for t in threads:
+        t.start()
+    entered.wait(timeout=10)
+    print("loop line while both catch")
+    for t in threads:
+        t.join(timeout=10)
+    print("loop line after")
+    sys.stdout.flush()
+    assert got == {"a": "answer a\n", "b": "answer b\n"}
+    assert capsys.readouterr().out == "loop line while both catch\nloop line after\n"
+
+
+def test_previews_at_once_each_get_their_own_answer(cli, ws, rules, capsys, monkeypatch):
+    """ORCH-3839: two 'what if' previews from page threads at once, the loop printing meanwhile: each gets its
+    own answer and the loop's line reaches the real stream."""
+    import threading
+
+    from orch_usage import cli as usage_cli
+
+    real, inside = usage_cli.main, threading.Barrier(3)
+
+    def main(argv):
+        inside.wait(timeout=10)  # both previews are catching, the loop prints now
+        inside.wait(timeout=10)
+        return real(argv)
+
+    monkeypatch.setattr(usage_cli, "main", main)
+    results, errors = {}, []
+
+    def ask(value):
+        try:
+            results[value] = sentence.preview(ws, [("limit", f"first:week:{value}%")])
+        except Exception as e:  # noqa: BLE001 - collected and asserted below
+            errors.append(e)
+
+    threads = [threading.Thread(target=ask, args=(v,)) for v in (20, 30)]
+    for t in threads:
+        t.start()
+    inside.wait(timeout=10)
+    print("loop line")
+    inside.wait(timeout=10)
+    for t in threads:
+        t.join(timeout=60)
+    assert not errors, errors
+    for value in (20, 30):
+        assert results[value]["after"] == [f"first: {value}% per week, for every kind of work, on, place 1."]
+    assert "loop line" in capsys.readouterr().out

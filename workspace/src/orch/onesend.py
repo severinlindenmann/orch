@@ -23,6 +23,7 @@ Inbound content is data (R3.2). `relay` is trusted only on what the relay delive
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import unicodedata
 from pathlib import Path
@@ -119,6 +120,90 @@ def fallback_summary(text) -> str:
     if not line:
         return "(no text)"
     return line if len(line) <= 200 else line[:199] + "…"
+
+
+# ---- the words of a phone push (ORCH-3692; relay phone.rs push_words / envelope_may_ride) ---------------
+# A text to the person's own phones carries whole links (A1, ORCH-3539): an app's view token, a file key.
+# The relay never hands them to Apple. These twins replay contracts/vectors/push-text-v1.json.
+
+# A link runs to the next space; a quote mark inside never ends it early (fail closed). Rust's
+# char::is_whitespace does not count \x1c-\x1f, Python's \s does: those stay inside a link here too.
+_PUSH_LINK = re.compile(r"https?://(?:[^\s]|[\x1c-\x1f])*", re.IGNORECASE)
+_LINK_END_MARKS = ".,;:!?)]>\"'`"
+
+
+def _link_kept(link: str) -> str:
+    """The link without the marks that end it, never shorter than its `http://`."""
+    kept = link.rstrip(_LINK_END_MARKS)
+    return kept if len(kept) >= 7 else link[:7]
+
+
+def _push_link(m: re.Match) -> str:
+    link = m.group(0)
+    return "link" + link[len(_link_kept(link)) :]
+
+
+def push_words(text: str) -> str:
+    """What a push may say: every http(s) link reads "link" (sentence marks after it stay); an app view token
+    or file key left outside a link, in any spelling, leaves only "New message"."""
+    out = _PUSH_LINK.sub(_push_link, text)
+    # a token or file key outside a link, in any spelling: no words at all, never a partial cut
+    return "New message" if _holds_secret_mark(out) else out
+
+
+_PERCENT = re.compile(rb"%([0-9A-Fa-f]{2})")
+
+
+def _holds_secret_mark(s: str) -> bool:
+    """An app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded again and
+    again (`%2523k%253D`, `%61pv_`). Still changing after 8 rounds of decoding counts as a mark."""
+    t = s.encode("utf-8", "surrogatepass")
+    for _ in range(9):
+        low = t.lower()  # bytes: ASCII only, as Rust's to_ascii_lowercase
+        if b"#k=" in low or b"apv_" in low:
+            return True
+        u = _PERCENT.sub(lambda m: bytes([int(m.group(1), 16)]), t)
+        if u == t:
+            return False
+        t = u
+    return True
+
+
+def _text_holds_link_secret(s: str) -> bool:
+    if _holds_secret_mark(s):
+        return True
+    links = (_link_kept(m.group(0)).split("://", 1)[1] for m in _PUSH_LINK.finditer(s))
+    return any(re.search(r"[?#@~]", after) for after in links)
+
+
+def envelope_may_ride(env) -> bool:
+    """May this envelope ride in a push? Only when it carries readable message bytes that may (below)."""
+    from orch import msgsig
+
+    try:
+        return message_may_ride(msgsig.read_envelope(env).signed)
+    except msgsig.SigError:
+        return False
+
+
+def message_may_ride(raw: bytes) -> bool:
+    """The message bytes an envelope carries may go to Apple: JSON in which no text holds an app view token,
+    a file key or a link with a query, fragment, user part or `~` address."""
+    try:
+        m = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return False
+
+    def bad(o) -> bool:
+        if isinstance(o, str):
+            return _text_holds_link_secret(o)
+        if isinstance(o, list):
+            return any(bad(v) for v in o)
+        if isinstance(o, dict):
+            return any(_text_holds_link_secret(str(k)) or bad(v) for k, v in o.items())
+        return False
+
+    return not bad(m)
 
 
 def rest(text, summary: str) -> str:

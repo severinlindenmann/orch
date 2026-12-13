@@ -40,11 +40,11 @@ PROFILES_SCHEMA = "orch.secret-profiles/1"
 TYPES = ("token", "password", "key-file", "json")
 SOURCES = ("workspace", "admin")
 MIN_LEN, MAX_LEN, FILE_MAX = 8, 65536, 1024 * 1024
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-SKILL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-TICKET_RE = re.compile(r"^t_[a-z0-9]{6,16}$")  # a profile's `tickets`: only their helpers use it
-ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+PROFILE_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
+SKILL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
+TICKET_RE = re.compile(r"^t_[a-z0-9]{6,16}\Z")  # a profile's `tickets`: only their helpers use it
+ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
 ENV_DENY = frozenset(
     "PATH HOME SHELL ENV BASH_ENV IFS NODE_OPTIONS PYTHONPATH PYTHONHOME PYTHONSTARTUP PERL5OPT RUBYOPT "
     "ORCH_BIN "
@@ -70,7 +70,7 @@ _ENV_DENY_UP = frozenset(
         "LESSKEYIN", "LESSKEYIN_SYSTEM", "LESSKEY_SYSTEM", "LESSKEY_CONTENT", "LESSEDIT", "LESSSECURE",
     }
 )  # fmt: skip
-SET_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+SET_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}\Z")
 
 
 # Ordinary secret variable names that look like control prefixes: allowed in `env` ONLY (they carry a key's

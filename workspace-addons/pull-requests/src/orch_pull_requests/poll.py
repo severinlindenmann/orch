@@ -151,6 +151,9 @@ def save(root: Path, data: dict) -> None:
 # ---------------------------------------------------------------- the orch CLI
 
 
+SKIPPED = "Could not read the ticket list; kept the last read."
+
+
 def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
     """`$ORCH_BIN <args> --json` → parsed JSON, or None on any failure."""
     head, tail = list(args), []
@@ -180,11 +183,13 @@ def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
         return None
 
 
-def tickets(root: Path) -> list[dict]:
+def tickets(root: Path) -> list[dict] | None:
+    """Every ticket, or None when `orch ticket list` failed (a timeout on a busy machine): never read as "no
+    tickets", or the pass would drop every repository and pull request it keeps (ORCH-3813)."""
     data = orch(root, "ticket", "list", "--all")
-    items = data.get("tickets", []) if isinstance(data, dict) else data
+    items = data.get("tickets") if isinstance(data, dict) else data
     if not isinstance(items, list):
-        return []
+        return None
     return [t for t in items if isinstance(t, dict) and isinstance(t.get("id"), str) and ID_RE.match(t["id"])]
 
 
@@ -281,6 +286,40 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
     data["polled_at"] = stamp
     keep_queue_verdict(root, data)
     return data
+
+
+FRESH_SECS = 180  # the watchers trust a read this long (the same round reads just before them)
+
+
+def _stamp(text) -> float | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+def fresh(root: Path, at: float, max_age: float = FRESH_SECS) -> dict[str, dict]:
+    """{pull request key (owner/name#n, lower case): row} from prs.json, only of repositories read without an error
+    in the last max_age seconds before `at`. The Merge when green and failed-checks watchers look here first and ask
+    GitHub only when a row says they could have something to do (ORCH-3818: before, every linked open pull request
+    cost one or two GitHub reads every minute). {} when prs.json is missing or old: the watchers then ask GitHub."""
+    try:
+        data = load(root)
+    except Exception:  # noqa: BLE001 - an unreadable prs.json only costs the GitHub reads it would save
+        return {}
+    ok = set()
+    for repo, rec in data["repos"].items():
+        t = _stamp(rec.get("polled_at")) if isinstance(rec, dict) and not rec.get("error") else None
+        if t is not None and 0 <= at - t <= max_age:
+            ok.add(repo.lower())
+    out: dict[str, dict] = {}
+    for r in data["prs"].values():
+        if not isinstance(r, dict) or not isinstance(r.get("number"), int):
+            continue
+        repo = str(r.get("repo") or "").lower()
+        if repo in ok and isinstance(r.get("head_sha"), str) and r["head_sha"]:
+            out[f"{repo}#{r['number']}"] = r
+    return out
 
 
 KNOWN_MERGE = ("ready", "blocked", "behind", "conflict")
@@ -412,9 +451,12 @@ def forget(data: dict, want: dict[str, list[int]]) -> None:
 
 
 def once(root: Path, fetch=gh.fetch) -> dict:
-    """One pass of the background job: {"repos", "prs", "refreshed", "errors"}."""
+    """One pass of the background job: {"repos", "prs", "refreshed", "errors"}, plus "skipped" when the tickets
+    could not be read: then the pass changes nothing and the page keeps the last good read (ORCH-3813)."""
     ts = tickets(root)
     data = load(root)
+    if ts is None:
+        return {"repos": [], "prs": len(data["prs"]), "refreshed": [], "errors": {}, "skipped": SKIPPED}
     want = plan(ts)
     read(root, want, data, fetch)
     forget(data, want)

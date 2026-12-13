@@ -788,6 +788,143 @@ async fn five_wrong_tries_then_a_wait_even_for_the_right_password_and_unknown_na
     assert_eq!(r.status(), 303);
 }
 
+fn known_cookie(r: &reqwest::Response) -> Option<String> {
+    r.headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with("orch_known="))
+        .map(|v| v.split(';').next().unwrap().to_string())
+}
+
+/// ORCH-3771: a stranger's five wrong tries for a name (one address, one flow) do not lock out a browser that
+/// signed that person in before; a new browser still waits, and the known browser has its own count.
+#[tokio::test]
+async fn strangers_wrong_tries_do_not_lock_out_a_browser_that_signed_in_before() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let w2 = t.add_ws("Shop").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner", &w2.id: "member" })).await;
+    // Anna signs in once in her browser: it is remembered
+    let f = start_flow(&t, &w).await;
+    let ck = password(&t, &f, "Anna", PW).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&ck),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303);
+    let known = known_cookie(&r).expect("a known-browser cookie after a full sign-in");
+    // a stranger: five wrong tries for Anna from one address
+    let f = start_flow(&t, &w2).await;
+    let path = format!("/signin/{}/password", f.flow);
+    for _ in 0..5 {
+        let r = page_post(
+            &t,
+            &path,
+            &[("name", "Anna"), ("password", "wrong password")],
+            None,
+            Some(ORIGIN),
+        )
+        .await;
+        assert_eq!(r.status(), 401);
+    }
+    // a new browser waits, even with the right password
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        None,
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429);
+    // a made-up known cookie is no help
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some("orch_known=made-up-value"),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429);
+    // Anna's browser signs in with the right one, on the other workspace too
+    let f = start_flow(&t, &w2).await;
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/password", f.flow),
+        &[("name", "Anna"), ("password", PW)],
+        Some(&known),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303, "the known browser is not locked out");
+    let ck = set_cookie(&r).unwrap();
+    let r = page_post(
+        &t,
+        &format!("/signin/{}/code", f.flow),
+        &[("code", &fresh_code(&t, &anna))],
+        Some(&format!("{ck}; {known}")),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303);
+    let rotated = known_cookie(&r).expect("a new known-browser value");
+    assert_ne!(rotated, known, "the value changes at every sign-in");
+    // the old value still works a short while (the answer with the new one may have been lost), then not
+    let f = start_flow(&t, &w).await;
+    let path = format!("/signin/{}/password", f.flow);
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some(&known),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 303, "the old value works for a short while");
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_known SET expires_at=expires_at-601", [])
+        .unwrap();
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some(&known),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429, "then the old value is forgotten");
+    // the known browser has its own five tries, then it waits too
+    for _ in 0..5 {
+        let r = page_post(
+            &t,
+            &path,
+            &[("name", "Anna"), ("password", "wrong")],
+            Some(&rotated),
+            Some(ORIGIN),
+        )
+        .await;
+        assert_eq!(r.status(), 401);
+    }
+    let r = page_post(
+        &t,
+        &path,
+        &[("name", "Anna"), ("password", PW)],
+        Some(&rotated),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 429);
+}
+
 #[tokio::test]
 async fn a_right_password_does_not_reset_the_count_of_wrong_codes() {
     let t = start().await;
@@ -1158,6 +1295,8 @@ mod idp {
         pub sub: String,
         pub wrong_nonce: bool,
         pub aud: Option<String>,
+        /// the id of the key in the key list and on each token (a changed id = the provider rotated its keys)
+        pub kid: String,
     }
 
     pub struct Idp {
@@ -1189,6 +1328,7 @@ mod idp {
                 sub: "user-123".into(),
                 wrong_nonce: false,
                 aud: None,
+                kid: "k1".into(),
             }),
         });
         let app = Router::new()
@@ -1212,7 +1352,7 @@ mod idp {
 
     async fn jwks(State(i): State<Arc<Idp>>) -> Json<Value> {
         Json(
-            json!({"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "k1", "n": i.n, "e": i.e}]}),
+            json!({"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": i.mode.lock().unwrap().kid, "n": i.n, "e": i.e}]}),
         )
     }
 
@@ -1256,7 +1396,7 @@ mod idp {
         let claims = json!({"iss": i.issuer, "sub": m.sub, "aud": m.aud.clone().unwrap_or("relay-client".into()),
             "exp": now + 300, "iat": now, "nonce": if m.wrong_nonce { "not-the-nonce".to_string() } else { nonce }});
         let mut h = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
-        h.kid = Some("k1".into());
+        h.kid = Some(m.kid.clone());
         let jwt = jsonwebtoken::encode(
             &h,
             &claims,
@@ -1465,6 +1605,7 @@ async fn outside_account_refusals() {
                 sub: sub.into(),
                 wrong_nonce,
                 aud: aud.map(str::to_string),
+                kid: "k1".into(),
             };
             let f = start_flow(t, w).await;
             let r = page_get(t, &format!("/signin/{}/with/test", f.flow), None).await;
@@ -1498,6 +1639,110 @@ async fn outside_account_refusals() {
         .query_row("SELECT COUNT(*) FROM person_links", [], |r| r.get(0))
         .unwrap();
     assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn reset_removes_linked_outside_accounts() {
+    // ORCH-3691: Reset is the admin's way to end every way in; a linked outside account is one
+    // (with second_factor: true it signs in alone), so it must not outlive a Reset.
+    let t = start().await;
+    let idp = idp::start().await;
+    providers_file(&t, &idp.issuer, true);
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let bert = person(&t, "Bert", json!({ &w.id: "member" })).await;
+    for p in [&anna, &bert] {
+        let to_idp = link_url(&t, &p.link_cookie).await;
+        *idp.mode.lock().unwrap() = idp::Mode {
+            sub: format!("sub-{}", p.id),
+            wrong_nonce: false,
+            aud: None,
+            kid: "k1".into(),
+        };
+        assert_eq!(
+            via_provider_url(&t, &to_idp, &p.link_cookie).await.status(),
+            200
+        );
+    }
+    let attempt = |sub: String| {
+        let (t, idp, w) = (&t, idp.clone(), &w);
+        async move {
+            *idp.mode.lock().unwrap() = idp::Mode {
+                sub,
+                wrong_nonce: false,
+                aud: None,
+                kid: "k1".into(),
+            };
+            let f = start_flow(t, w).await;
+            let r = page_get(t, &format!("/signin/{}/with/test", f.flow), None).await;
+            let ck = set_cookie(&r).unwrap();
+            via_provider(t, &r, &ck).await.status().as_u16()
+        }
+    };
+    // before the Reset the link alone signs Anna in
+    assert_eq!(attempt(format!("sub-{}", anna.id)).await, 303);
+    // a second link started in the old setup browser before the Reset
+    let pending_link = link_url(&t, &anna.link_cookie).await;
+
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/people/{}/reset", anna.id),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["links"], json!([]), "the admin page shows no link left");
+    // after it the old link is refused like an account nobody linked
+    assert_eq!(attempt(format!("sub-{}", anna.id)).await, 403);
+    let links = |who: &str| -> i64 {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM person_links WHERE person=?1",
+                [who],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(links(&anna.id), 0);
+    // someone else's link stays and still works
+    assert_eq!(links(&bert.id), 1);
+    assert_eq!(attempt(format!("sub-{}", bert.id)).await, 303);
+
+    // the link started before the Reset cannot be finished after it
+    *idp.mode.lock().unwrap() = idp::Mode {
+        sub: "sub-late".into(),
+        wrong_nonce: false,
+        aud: None,
+        kid: "k1".into(),
+    };
+    assert_eq!(
+        via_provider_url(&t, &pending_link, &anna.link_cookie)
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(links(&anna.id), 0);
+    // from the new setup link Anna links her account again, and it signs her in
+    let token = v["setup_url"].as_str().unwrap().split('#').nth(1).unwrap();
+    let anna2 = setup(&t, &anna.id, "Anna", token).await;
+    let to_idp = link_url(&t, &anna2.link_cookie).await;
+    *idp.mode.lock().unwrap() = idp::Mode {
+        sub: format!("sub-{}", anna.id),
+        wrong_nonce: false,
+        aud: None,
+        kid: "k1".into(),
+    };
+    assert_eq!(
+        via_provider_url(&t, &to_idp, &anna2.link_cookie)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(attempt(format!("sub-{}", anna.id)).await, 303);
 }
 
 #[tokio::test]
@@ -1730,4 +1975,103 @@ async fn person_names_use_only_what_workspaces_accept() {
         )
         .await;
     assert_eq!(s, 201);
+}
+
+/// ORCH-3731: a second setup start (another tab) while the first one finishes never stores a secret the person
+/// never saw: the finish keeps only the secret its code was checked against, or refuses.
+#[tokio::test]
+async fn a_setup_restarted_in_another_tab_never_keeps_an_unseen_secret() {
+    let t = start().await;
+    let (id, token) = add_person(&t, "Anna", json!({})).await;
+    let r = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    let secret = b32dec(v["key"].as_str().unwrap());
+    let seen: Vec<u8> = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT totp_pending FROM people WHERE id=?1", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let code = totp(&secret, (now() / 30 - 1) as u64, 6);
+    let base = t.base.clone();
+    let tok = token.clone();
+    let finish = tokio::spawn(async move {
+        http()
+            .post(format!("{base}/signin/setup/finish"))
+            .header("Origin", ORIGIN)
+            .json(&json!({"token": tok, "password": PW, "code": code}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    });
+    // the other tab starts again while the password is hashed
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let again = post_json(
+        &t,
+        "/signin/setup/start",
+        json!({"token": token}),
+        Some(ORIGIN),
+    )
+    .await;
+    let finished = finish.await.unwrap();
+    let kept: Option<Vec<u8>> = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT totp FROM people WHERE id=?1", [&id], |r| r.get(0))
+        .unwrap();
+    if finished == 200 {
+        assert_eq!(
+            kept.as_deref(),
+            Some(&seen[..]),
+            "the kept secret is the one the code was checked against"
+        );
+    } else {
+        assert_eq!(finished, 410);
+        assert!(kept.is_none());
+        assert_eq!(again.status(), 200);
+    }
+}
+
+/// ORCH-3731: when the provider rotates its keys, the next sign-in fetches them again instead of failing for up to
+/// an hour on the cached ones; trouble at the provider is not counted against the person's address.
+#[tokio::test]
+async fn outside_sign_in_works_after_the_provider_rotates_its_keys() {
+    let t = start().await;
+    let idp = idp::start().await;
+    providers_file(&t, &idp.issuer, true);
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let to_idp = link_url(&t, &anna.link_cookie).await;
+    assert_eq!(
+        via_provider_url(&t, &to_idp, &anna.link_cookie)
+            .await
+            .status(),
+        200
+    );
+    let sign_in = || async {
+        let f = start_flow(&t, &w).await;
+        let r = page_get(&t, &format!("/signin/{}/with/test", f.flow), None).await;
+        let ck = set_cookie(&r).unwrap();
+        via_provider(&t, &r, &ck).await.status()
+    };
+    assert_eq!(sign_in().await, 303, "keys k1 cached");
+    idp.mode.lock().unwrap().kid = "k2".into();
+    // the keys are fetched again at most once a minute: right away the cached ones still count
+    assert_eq!(sign_in().await, 502, "provider trouble page");
+    t.app.signin.oidc.age(61);
+    assert_eq!(sign_in().await, 303, "the rotated key k2 is fetched again");
 }

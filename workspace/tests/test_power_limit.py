@@ -595,3 +595,22 @@ def test_a_late_release_never_frees_a_slot_another_start_took_meanwhile(ws):
     assert slot.exists()
     procs.bg_release(slot, 654_322)
     assert not slot.exists()
+
+
+def test_a_slot_whose_start_time_cannot_be_read_is_held_while_its_process_lives_and_free_after(
+    ws, monkeypatch
+):
+    """ORCH-3979, pinned: no `ps`, or OpenProcess denied, so the start time of an old slot's pid cannot be
+    read. A live pid keeps the slot (never over the limit), however old the slot; the slot is free as soon as
+    that process is gone, so the pool is never stuck for good."""
+    from orch import services
+
+    slot = procs.bg_claim(ws)
+    assert slot is not None
+    day_ago = time.time() - 86400
+    os.utime(slot, (day_ago, day_ago))
+    monkeypatch.setattr(procs, "pid_started", lambda pid: None)
+    assert procs._slot_held(slot) is True and procs.bg_count(ws) == 1
+    monkeypatch.setattr(services, "pid_alive", lambda pid: False)  # the holder ended
+    assert procs._slot_held(slot) is False and procs.bg_count(ws) == 0
+    assert procs.bg_claim(ws) is not None  # the place is taken again

@@ -100,6 +100,9 @@ pub struct Jobs {
     lock: Mutex<()>,
     /// Every job's status as last saved (ORCH-3816 D): counts and "is there work" without reading the folder.
     index: Mutex<HashMap<String, Meta>>,
+    /// Final states whose status file could not be written (disk full, read-only folder): callers see them
+    /// from here, and the next worker turn or cleanup writes them again (ORCH-3799).
+    unsaved: Mutex<HashMap<String, Meta>>,
     pub wake: Notify,
 }
 
@@ -124,6 +127,15 @@ fn new_id() -> String {
             .map(|x| A[*x as usize % A.len()] as char)
             .collect::<String>()
     )
+}
+
+/// Older than a job's whole life (`KEEP_SECS`) at `at`, by the file's change time.
+fn old_file(p: &Path, at: i64) -> bool {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|d| (d.as_secs() as i64) + KEEP_SECS <= at)
 }
 
 fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -159,6 +171,7 @@ impl Jobs {
             keys: Mutex::new(HashMap::new()),
             lock: Mutex::new(()),
             index: Mutex::new(HashMap::new()),
+            unsaved: Mutex::new(HashMap::new()),
             wake: Notify::new(),
         };
         let _ = std::fs::create_dir_all(&j.dir);
@@ -221,6 +234,11 @@ impl Jobs {
         if !valid_id(id) {
             return None;
         }
+        if let Some(m) = self.unsaved.lock().unwrap().get(id) {
+            if self.path(id, "json").exists() {
+                return Some(m.clone());
+            }
+        }
         serde_json::from_slice(&std::fs::read(self.path(id, "json")).ok()?).ok()
     }
 
@@ -257,6 +275,7 @@ impl Jobs {
         }
         self.keys.lock().unwrap().remove(id);
         self.index().remove(id);
+        self.unsaved.lock().unwrap().remove(id);
     }
 
     /// Before reading an upload: Busy when the caller has its 4 open jobs or the store is full. From memory: no
@@ -365,6 +384,7 @@ impl Jobs {
     /// status file.
     pub fn sweep(&self, owners: Option<&[String]>, at: i64) -> usize {
         let _g = self.lock.lock().unwrap();
+        self.save_unsaved();
         let mut n = 0;
         for m in self.all() {
             let orphan = owners.is_some_and(|o| !o.contains(&m.owner));
@@ -390,6 +410,13 @@ impl Jobs {
                 }
                 if !valid_id(id) || !self.path(id, "json").exists() {
                     let _ = std::fs::remove_file(e.path());
+                } else if name.ends_with(".json")
+                    && self.load(id).is_none()
+                    && old_file(&e.path(), at)
+                {
+                    // a status file that does not parse: no job owns it, so its recording would stay for ever
+                    self.remove_files(id);
+                    n += 1;
                 }
             }
         }
@@ -399,6 +426,7 @@ impl Jobs {
     /// The oldest waiting job whose key we hold, now marked running, with its key.
     fn next(&self) -> Option<(Meta, [u8; 32])> {
         let _g = self.lock.lock().unwrap();
+        self.save_unsaved();
         let keys = self.keys.lock().unwrap();
         let mut m = self
             .all()
@@ -438,10 +466,32 @@ impl Jobs {
         self.keys.lock().unwrap().remove(&m.id);
         // status first, then drop the recording: a stop in between leaves a job that open() can reconcile
         if let Err(e) = self.save(&m) {
-            tracing::error!("job {}: cannot save its status: {e}", m.id);
+            // never "running" for ever: the final state holds in memory and is written again later
+            tracing::error!(
+                "job {}: cannot save its status (tried again later): {e}",
+                m.id
+            );
+            self.index().insert(m.id.clone(), m.clone()); // has_work and counts see it finished
+            self.unsaved.lock().unwrap().insert(m.id.clone(), m);
             return;
         }
         let _ = std::fs::remove_file(self.path(&m.id, "in"));
+    }
+
+    /// Writes the final states kept in memory after a failed save; drops the recording of each one written.
+    /// Caller holds `lock`.
+    fn save_unsaved(&self) {
+        let pending: Vec<Meta> = self.unsaved.lock().unwrap().values().cloned().collect();
+        for m in pending {
+            if !self.path(&m.id, "json").exists() {
+                self.unsaved.lock().unwrap().remove(&m.id);
+                continue;
+            }
+            if self.save(&m).is_ok() {
+                self.unsaved.lock().unwrap().remove(&m.id);
+                let _ = std::fs::remove_file(self.path(&m.id, "in"));
+            }
+        }
     }
 }
 
@@ -566,7 +616,10 @@ async fn run_one(app: &Arc<App>, m: &Meta, key: [u8; 32]) -> Result<Ran, &'stati
         })
         .await
         .map_err(|_| "transcription_failed")?
-        .map_err(|_| "transcription_failed")?;
+        .map_err(|e| {
+            tracing::error!("job {}: speech engine failed: {e}", m.id);
+            "transcription_failed"
+        })?;
         let Some(t) = t else { continue };
         // the first piece's language holds for the rest (one recording, one language)
         if language.is_none() {

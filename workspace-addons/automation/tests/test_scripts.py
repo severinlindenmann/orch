@@ -802,3 +802,47 @@ def test_a_refused_repeat_says_what_to_do_not_the_schema(ws, person, capsys, mon
     # core's own plain words still reach the person
     orchcli._REFUSED.error = "This ticket is closed, so the agent can't change it."
     assert orchcli.refusal("x") == "This ticket is closed, so the agent can't change it."
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the child check reads POSIX pids")
+def test_a_hanging_script_is_stopped_at_its_time_limit_and_asks_once(ws, person, monkeypatch):
+    """ORCH-3791: a script that hangs used to keep its repeat 'pending' forever with no word to anyone."""
+    import os
+
+    monkeypatch.setattr(scripts, "SCRIPT_MINUTES", 0.02)  # 1.2 seconds
+    kid = ws / "kid.pid"
+    hang = ws / "hang.py"
+    hang.write_text(
+        "import subprocess, sys, time\n"
+        "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+        f"open({str(kid)!r}, 'w').write(str(c.pid))\n"
+        "time.sleep(600)\n"
+    )
+    scripts.add(ws, "hang", [sys.executable, str(hang)])
+    repeat_ticket(ws, "t_scr00030", "hang")
+    Scheduler(ws).tick(T(8, 0))
+    assert wait_for(lambda: tk(ws, "t_scr00030").get("questions"))
+    (q,) = tk(ws, "t_scr00030")["questions"]
+    assert "still running after 0.02 minutes and was stopped" in q["text"]
+    assert wait_for(lambda: history_rows(ws)) and history_rows(ws)[0]["exit"] == scripts.TIMED_OUT
+    assert wait_for(lambda: not scripts.busy(ws, "t_scr00030"))
+    pid = int(kid.read_text())
+
+    def gone():
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        try:  # a zombie no one reaped yet counts as gone
+            import subprocess as sp
+
+            return (
+                "Z"
+                in sp.run(
+                    ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+                ).stdout
+            )
+        except OSError:
+            return False
+
+    assert wait_for(gone, 10)  # what the script started is stopped too

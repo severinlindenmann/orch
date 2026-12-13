@@ -474,6 +474,251 @@ async fn apps_sweep_removes_expired() {
     assert!(!t.dir.path().join("apps/site").exists());
 }
 
+/// ORCH-3786: the sweep reads an app again under the lock; an app its owner extended while the sweep
+/// waited stays, an app whose deploy runs is left for the next sweep.
+#[tokio::test]
+async fn apps_sweep_keeps_an_app_extended_while_it_waited() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    for n in ["olda", "oldb", "oldc"] {
+        let toml = format!("name = \"{n}\"\nstack = \"static\"\n");
+        let r = deploy(&t, &ws, n, &[("app.toml", &toml), ("index.html", "x")], "").await;
+        assert_eq!(r.status, 200, "{}", r.text());
+    }
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute("UPDATE apps SET expires_at='2000-01-01T00:00:00Z'", [])
+        .unwrap();
+    // the sweep goes through the apps in this order: the first is swept, the last is extended while it waits
+    let order: Vec<String> = orch_publish::db::all_apps(&t.st.db.lock().unwrap())
+        .unwrap()
+        .into_iter()
+        .map(|a| a.name)
+        .filter(|n| n != "oldc")
+        .collect();
+    let (swept, extended) = (order[0].clone(), order[1].clone());
+    // a deploy of oldc holds its name
+    let nl = orch_publish::apps::name_lock(&t.st, "oldc");
+    let deploying = nl.lock().await;
+    let held = t.st.app_lock.lock().await;
+    let st = t.st.clone();
+    let sweep = tokio::spawn(async move { orch_publish::sweep::sweep(&st).await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // the owner extends one while the sweep waits for the lock (queued before the sweep's turn for it)
+    let (router, auth, id) = (t.public.clone(), format!("Bearer {}", ws.1), ws.0.clone());
+    let uri = format!("/v1/apps/{extended}?days=30");
+    let patch = tokio::spawn(async move {
+        call(
+            &router,
+            "PATCH",
+            &uri,
+            &[("x-orch-workspace", &id), ("authorization", &auth)],
+            vec![],
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(held);
+    let r = patch.await.unwrap();
+    assert_eq!(r.status, 200, "{}", r.text());
+    sweep.await.unwrap();
+    drop(deploying);
+    let c = t.st.db.lock().unwrap();
+    assert!(orch_publish::db::get_app(&c, &swept).unwrap().is_none());
+    assert!(
+        orch_publish::db::get_app(&c, &extended).unwrap().is_some(),
+        "extended app was swept"
+    );
+    assert!(
+        orch_publish::db::get_app(&c, "oldc").unwrap().is_some(),
+        "app under deploy was swept"
+    );
+    drop(c);
+    assert!(t.dir.path().join(format!("apps/{extended}")).exists());
+}
+
+/// ORCH-3794: a workspace deleted while its deploy runs gets no app row (the deploy refuses at its switch),
+/// and an upload that authenticated before the delete stores no file.
+#[tokio::test]
+async fn apps_workspace_delete_during_deploy_and_upload_leaves_nothing() {
+    let t = setup();
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = py_toml("slowd", "public = true");
+    let src = "import os, time\ntime.sleep(1.5)\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\nclass H(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200)\n        self.send_header('Content-Length', '2')\n        self.end_headers()\n        self.wfile.write(b'ok')\nHTTPServer(('127.0.0.1', int(os.environ['PORT'])), H).serve_forever()\n";
+    let (router, auth, id) = (t.public.clone(), format!("Bearer {}", ws.1), ws.0.clone());
+    let body = bundle(&[("app.toml", &toml), ("main.py", src)]);
+    let dep = tokio::spawn(async move {
+        call(
+            &router,
+            "PUT",
+            "/v1/apps/slowd",
+            &[("x-orch-workspace", &id), ("authorization", &auth)],
+            body,
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    // the upload authenticated before the delete (its workspace struct is from then)
+    let w = orch_publish::db::get_workspace(&t.st.db.lock().unwrap(), &ws.0)
+        .unwrap()
+        .unwrap();
+    let r = t
+        .adm(
+            "DELETE",
+            &format!("/admin/api/workspaces/{}", ws.0),
+            serde_json::Value::Null,
+        )
+        .await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    let up = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None);
+    assert!(up.is_err(), "upload for a deleted workspace was stored");
+    let r = dep.await.unwrap();
+    assert_ne!(r.status, 200, "{}", r.text());
+    let c = t.st.db.lock().unwrap();
+    assert!(orch_publish::db::get_app(&c, "slowd").unwrap().is_none());
+    assert!(orch_publish::db::file_ids_of(&c, &ws.0).unwrap().is_empty());
+    drop(c);
+    // no code version left (the started process may leave its home under data/, as any failed first deploy)
+    let versions: Vec<_> = std::fs::read_dir(t.dir.path().join("apps/slowd"))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with('v'))
+                .map(|e| e.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(versions.is_empty(), "app code left: {versions:?}");
+    let left: Vec<_> = std::fs::read_dir(t.dir.path().join("files"))
+        .unwrap()
+        .collect();
+    assert!(left.is_empty(), "blob left behind: {left:?}");
+}
+
+/// ORCH-4010: a workspace with a static app and a file; returns (workspace, file id).
+async fn ws_with_app_and_file(t: &T) -> ((String, String), String) {
+    let ws = t.workspace("A", all_rights()).await;
+    let r = deploy(
+        t,
+        &ws,
+        "gone",
+        &[
+            ("app.toml", &STATIC_TOML.replace("site", "gone")),
+            ("index.html", "hi"),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let w = orch_publish::db::get_workspace(&t.st.db.lock().unwrap(), &ws.0)
+        .unwrap()
+        .unwrap();
+    let f = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None).unwrap();
+    (ws, f["id"].as_str().unwrap().to_string())
+}
+
+fn left_of(t: &T, ws: &str) -> (bool, usize) {
+    let c = t.st.db.lock().unwrap();
+    (
+        orch_publish::db::get_app(&c, "gone").unwrap().is_some(),
+        orch_publish::db::file_ids_of(&c, ws).unwrap().len(),
+    )
+}
+
+/// ORCH-4010: a delete cut off after the workspace row went (restart, error) can be finished with a second
+/// DELETE instead of a 404, and the files of the gone workspace are not served meanwhile.
+#[tokio::test]
+async fn apps_cut_off_workspace_delete_can_be_finished() {
+    let t = setup();
+    let (ws, fid) = ws_with_app_and_file(&t).await;
+    // what is left after a delete stopped right after its first step
+    orch_publish::db::delete_workspace(&t.st.db.lock().unwrap(), &ws.0).unwrap();
+    assert_eq!(left_of(&t, &ws.0), (true, 1));
+    for path in [format!("/f/{fid}"), format!("/f/{fid}/blob")] {
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 404, "{path} still served");
+    }
+    let uri = format!("/admin/api/workspaces/{}", ws.0);
+    // the preview the CLI asks for first still answers, with what is left
+    let r = t
+        .adm("GET", &format!("{uri}/removal"), serde_json::Value::Null)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        r.json()["removes"],
+        serde_json::json!({"files": 1, "apps": 1})
+    );
+    let r = t.adm("DELETE", &uri, serde_json::Value::Null).await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    assert_eq!(left_of(&t, &ws.0), (false, 0));
+    assert!(std::fs::read_dir(t.dir.path().join("files"))
+        .unwrap()
+        .next()
+        .is_none());
+    // nothing left: now it is an unknown workspace
+    let r = t.adm("DELETE", &uri, serde_json::Value::Null).await;
+    assert_eq!(r.status, 404, "{}", r.text());
+    let r = t
+        .adm("GET", &format!("{uri}/removal"), serde_json::Value::Null)
+        .await;
+    assert_eq!(r.status, 404, "{}", r.text());
+}
+
+/// ORCH-4010: the hourly sweep finishes a cut-off delete on its own.
+#[tokio::test]
+async fn apps_sweep_removes_what_a_deleted_workspace_left() {
+    let t = setup();
+    let (ws, _) = ws_with_app_and_file(&t).await;
+    let other = t.workspace("B", all_rights()).await;
+    let r = deploy(
+        &t,
+        &other,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "x")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    orch_publish::db::delete_workspace(&t.st.db.lock().unwrap(), &ws.0).unwrap();
+    orch_publish::sweep::sweep(&t.st).await;
+    assert_eq!(left_of(&t, &ws.0), (false, 0));
+    let c = t.st.db.lock().unwrap();
+    assert!(
+        orch_publish::db::get_app(&c, "site").unwrap().is_some(),
+        "other workspace kept"
+    );
+    assert!(orch_publish::db::orphan_workspaces(&c).unwrap().is_empty());
+}
+
+/// ORCH-4010: an admin client that gives up while the delete waits for a running deploy does not stop it.
+#[tokio::test]
+async fn apps_workspace_delete_finishes_when_the_client_gives_up() {
+    let t = setup();
+    let (ws, _) = ws_with_app_and_file(&t).await;
+    // a deploy of the app is running (it holds the name lock)
+    let nl = orch_publish::apps::name_lock(&t.st, "gone");
+    let held = nl.lock().await;
+    let uri = format!("/admin/api/workspaces/{}", ws.0);
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        t.adm("DELETE", &uri, serde_json::Value::Null),
+    )
+    .await;
+    assert!(cut.is_err(), "the delete should still wait for the deploy");
+    drop(held);
+    for _ in 0..100 {
+        if left_of(&t, &ws.0) == (false, 0) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the delete stopped halfway: {:?}", left_of(&t, &ws.0));
+}
+
+fn orch_publish_blob() -> axum::body::Bytes {
+    axum::body::Bytes::from(vector_blob())
+}
+
 const ECHO_APP: &str = r#"import os, json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
@@ -1199,4 +1444,38 @@ async fn apps_one_deploy_per_workspace_at_a_time() {
     assert!(t.st.deploys.lock().unwrap().is_empty());
     let r = deploy(&t, &a, "site", &files, "?days=7").await;
     assert_eq!(r.status, 200, "{}", r.text());
+}
+
+/// ORCH-3829 (8): restart and stop need the apps right, as deploy, settings and variables do.
+#[tokio::test]
+async fn apps_restart_and_stop_need_the_apps_right() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let r = deploy(
+        &t,
+        &ws,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "x")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    t.st.db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE workspaces SET rights=REPLACE(rights,'\"apps\":true','\"apps\":false')",
+            [],
+        )
+        .unwrap();
+    for what in ["restart", "stop"] {
+        let r = t
+            .api(&ws, "POST", &format!("/v1/apps/site/{what}"), vec![])
+            .await;
+        assert_eq!(r.status, 403, "{what}: {}", r.text());
+    }
+    let row = orch_publish::db::get_app(&t.st.db.lock().unwrap(), "site")
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.status, "running");
 }

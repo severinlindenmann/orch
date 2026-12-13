@@ -18,8 +18,10 @@ def test_spent_link_still_says_already_used():
     assert b"already used" in _link_msg(SimpleNamespace(active=True, revoked=False), "dashboard")
 
 
-def test_revoked_session_keeps_its_message():
-    assert _link_msg(SimpleNamespace(active=True, revoked=True), "dashboard").decode() == REVOKED_MSG
+def test_the_browser_that_reused_a_link_is_never_told_someone_else_did():
+    """ORCH-3773: the answer goes to the browser that opened the link again; it is not "someone else"."""
+    body = _link_msg(SimpleNamespace(active=True, revoked=True), "dashboard").decode()
+    assert body != REVOKED_MSG and "Someone else" not in body and "already used" in body
 
 
 def test_agent_restart_of_remote_dashboard_warns(monkeypatch, tmp_path, capsys):

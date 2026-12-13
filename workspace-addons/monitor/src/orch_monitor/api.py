@@ -131,7 +131,7 @@ def status_doc(
             {
                 **d.to_dict(),
                 "orch": d.id == ctx.orch_disk,
-                "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now),
+                "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now, d.free_pct),
             }
         )
     od_row = next((x for x in disks if x["orch"]), None)

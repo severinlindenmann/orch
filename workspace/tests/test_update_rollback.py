@@ -514,7 +514,7 @@ def test_restart_waits_until_the_calling_service_has_answered(tmp_path, monkeypa
     )
     addons._reinstall([], save=True, then=[], root=tmp_path, done="x")
     assert later == [tmp_path] and now == []
-    monkeypatch.setattr(services, "running", lambda: [{"pid": 1, "addon": "dashboard", "workspace": "w"}])
+    monkeypatch.setattr(services, "running", lambda **_: [{"pid": 1, "addon": "dashboard", "workspace": "w"}])
     addons._reinstall([], save=True, then=[], root=tmp_path, done="x")
     assert now == [tmp_path] and later == [tmp_path]
 

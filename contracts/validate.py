@@ -3476,13 +3476,20 @@ for case in prvec["phone"]:
         fails.append(f"proposal-result vector phone {case['name']}: card should be {case['card']}")
 
 def speech_text(body, limit):
-    """Reference (relay-api.md, Speech): summary else text; URLs -> 'link'; drop * ` #; one space per whitespace run;
+    """Reference (relay-api.md, Speech): summary else text; a word holding ://, token= or #k= (after
+    dropping * and `) -> 'link'; drop * ` #; one space per whitespace run;
     longer than limit: cut after the last . ! ? that is followed by a space within the limit, else before the last
     space within the limit, else hard at the limit."""
     src = (body.get("speak") or {}).get("summary") or body["text"]
-    src = re.sub(r"https?://\S+", "link", src)
-    src = re.sub(r"[*`#]", "", src)
-    src = re.sub(r"\s+", " ", src).strip()
+    # a word with a link anywhere ("(https://…)"), a view token or a file key is "link" (ORCH-3693)
+    words = []
+    for w in src.split():
+        probe = re.sub(r"[*`]", "", w).lower()
+        if "://" in probe.replace("#", "") or "token=" in probe or "#k=" in probe:
+            words.append("link")
+        elif re.sub(r"[*`#]", "", w):
+            words.append(re.sub(r"[*`#]", "", w))
+    src = " ".join(words)
     if len(src) <= limit:
         return src
     ends = [i for i in range(limit) if src[i] in ".!?" and src[i + 1] == " "]
