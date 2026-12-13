@@ -276,6 +276,7 @@ waits for a person with `orch needs`.
     orch wait <id> --on question:q1                      # an answer
     orch wait <id> --on ticket:<other id> [--event done] # another ticket: starts when it is in Review (or Done)
     orch ticket new "<title>" --start-when <key> [--event done]   # a new ticket that waits from the start (no Prepare)
+                                                         # add --workspace <name> for a ticket of a connected workspace
     orch wait <id> --on pr:<pull request url>            # a pull request the ticket links, until merged or closed
     orch wait <id> --clear                               # stop waiting
 

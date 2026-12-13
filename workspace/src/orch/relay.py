@@ -4638,6 +4638,13 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError),
     ):
         sync_peer_results(root)
+    with (
+        diag.span("relay.inbox.watches", root=root, min_ms=diag.SLOW_MS),
+        contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError),
+    ):
+        from orch import watch
+
+        watch.sync(root)  # ORCH-4062: tell watchers of other workspaces, take back watches no longer needed
     with diag.span("relay.inbox.groups", root=root, min_ms=diag.SLOW_MS):
         sync_groups(root)
     with contextlib.suppress(Refused, OSError, ValueError, TypeError):
@@ -4771,6 +4778,25 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                             note = f"could not use this phone message: {clean_untrusted(str(e), 200)}"
                         auto = True
                         _mark_seen(root, m["id"])  # last
+            elif typ == "text" and _is_watch(m):
+                todo: list = []
+                with locked(root):  # ORCH-4062: a ticket of one workspace waits on a ticket of the other
+                    if m["id"] not in seen(root):
+                        from orch import watch
+
+                        try:
+                            note, applied, todo = watch.receive(root, m)
+                        except (OSError, LockBusy):
+                            continue  # not marked seen: the next pull tries again (idempotent)
+                        except (Refused, ValueError, KeyError, TypeError) as e:
+                            note = f"could not use this watch text: {clean_untrusted(str(e), 200)}"
+                        auto = True
+                        _mark_seen(root, m["id"])  # last
+                if not auto:
+                    continue  # another reader handled it meanwhile
+                from orch import watch
+
+                watch.after(root, todo)  # after relay.lock is released: the ack, and a start
             elif _is_receipt(m):
                 with locked(root):  # ORCH-2348: what the other workspace did with a message of ours
                     if m["id"] not in seen(root):
@@ -5281,6 +5307,12 @@ PEER_UPDATES_ROUTED = ("question", "result", "failure", "stopped")
 def _update_kind(body: dict) -> str | None:
     upd = body.get("update")
     return upd.get("kind") if isinstance(upd, dict) and isinstance(upd.get("kind"), str) else None
+
+
+def _is_watch(m: dict) -> bool:
+    from orch import watch
+
+    return watch.is_watch(m) and str(m.get("from", "")).startswith("ws_")
 
 
 def _from_workspace(root: Path, m: dict) -> bool:
