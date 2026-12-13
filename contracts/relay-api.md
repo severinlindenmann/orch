@@ -133,6 +133,32 @@ own ticket (message.schema.json, unchanged).
 - Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly
   the workspace the result goes to. The words are data (R3.2).
 
+### Watching a ticket of another workspace (ORCH-4062)
+
+No new route and no new message type: a workspace waits on a ticket of another workspace with ordinary `text`
+messages between the two workspaces that carry a `watch` object in `body` (`v: 1`). Each also carries
+`body.update.kind = "note"` and the sender's own `ticket` where it has one, so an orch that does not know `watch`
+notes one quiet line and never starts a helper on it.
+
+| kind | from | fields | meaning |
+|---|---|---|---|
+| `watch` | the waiting workspace | `ticket` (their key), `on` (`review` or `done`), `for` (own key) | tell me when `ticket` is in Review (or Done) |
+| `event` | the watched workspace | `ticket`, `event` (`review`, `done` or `dropped`), `status`, `at`, `for`, `title` (optional, at most 120 characters) | it happened |
+| `ack` | the waiting workspace | `ticket`, `event`, `for` | got it: stop sending this event |
+| `unwatch` | the waiting workspace | `ticket`, `for` | the wait is gone |
+
+- Keys follow the `key` pattern (`^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$`). A `watch` carries only the two keys: no title,
+  no text of the waiting ticket.
+- The watched workspace takes a `watch` only when its person gave that contact the Always action `watch_ticket`
+  (whole workspace or one ticket; off by default), never when its ticket waits on `for` of that workspace itself
+  (directly or through its own wait chain), and at most 20 watchers per ticket and 50 per contact. It never answers
+  a `watch`: refused, unknown and taken all look the same to the sender.
+- `event` goes again after 1 h, 6 h and then every 24 h until an `ack` comes; after 3 days the watched ticket says
+  once that the other workspace did not answer. The waiting workspace answers every readable `event` with an `ack`,
+  starts its ticket once (same compare-and-clear as a wait on a ticket of its own) and asks its person on `dropped`.
+- `title` is text from another workspace: the receiver cleans it, drops it when it looks like a secret and gives it
+  to a helper only as quoted data (R3.2). The summary and files are never sent.
+
 ### Signing key (ORCH-1200; signed messages design, ORCH-1027)
 
 Each workspace makes its own Ed25519 key pair on `orch relay connect` (or once on the next relay command of a workspace

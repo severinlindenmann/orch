@@ -316,7 +316,7 @@ function tcMembersWs(t) {
   return [...seen.values()];
 }
 // update_orch (ORCH-3016, ORCH-3020): this workspace's own rule for update requests; it is on the same Always list
-const TC_ACTION_WORDS = {open_chat:'open a chat', make_ticket:'open new requests', start_ticket:'start tickets', update_orch:'have orch updated'};
+const TC_ACTION_WORDS = {open_chat:'open a chat', make_ticket:'open new requests', start_ticket:'start tickets', update_orch:'have orch updated', watch_ticket:'watch tickets'};
 // who gave an Always and when; with several givers each Always gets its own line, named by what it allows
 function tcGivenLines(always) {
   const line = (a, lead) => [lead, a.created_by ? 'given by ' + name(a.created_by) : '', a.created_at ? date(a.created_at) : ''].filter(Boolean).join(' · ');
