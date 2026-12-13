@@ -218,3 +218,12 @@ test('a task step by a helper orch could not name shows the helper, never "Unkno
   assert.equal(run(ctxWith(), 'fileOrigin(t, f).who', {t, f:{name:'out.md', kind:'artifacts', role:'Result'}}), 'Demo-helper');
   assert.equal(run(ctxWith(), 'ticketActor("agent:claude")'), 'Claude');
 });
+
+test('chat "Added N files" counts a web page folder as one site, like the Files tab (ORCH-4054)', () => {
+  const c = context();
+  c.window.FileViewer = {kindOf:n => /\.html$/.test(n) ? 'page' : 'picture'};
+  c.ticketFileRow = (t, kind, file) => ({tag:'row', attrs:{}, children:[file.name]});
+  const files = ['drafts/index.html', ...Array.from({length:9}, (_, i) => 'drafts/p' + i + '-390.png'), 'notes.md'].map(name => ({kind:'artifacts', file:{name}}));
+  const card = run(c, 'convEntry(t, x)', {t:{id:'t'}, x:{kind:'files', at:1, files}});
+  assert.match(text(card), /Added 3 files/);  // the site, one loose file... plus none hidden twice
+});
