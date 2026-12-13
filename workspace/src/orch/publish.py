@@ -1554,7 +1554,7 @@ def pack(
     scanned: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
             for f in sorted(files):
                 p = Path(dirpath) / f
                 rel = p.relative_to(folder).as_posix()

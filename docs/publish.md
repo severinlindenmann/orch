@@ -477,7 +477,7 @@ Folder format: `contracts/crypto.md` "Folder bundle" (vector `contracts/vectors/
 leaves out dot files and folders (`.env`, `.git`), `node_modules`, `__pycache__`, `secrets/` folders, symlinks and secret-looking files
 (`*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*.json`, `secrets.*`, ...), refuses
 names the viewer can't read (`\`, over 255 characters, not valid text), and prints the shared and left-out file names.
-An app (`orch publish app`) leaves out the same dot files and secret-looking files. A single file
+An app (`orch publish app`) leaves out the same dot files and secret-looking files (its `secrets/` code folder stays in). A single file
 (`orch publish file <file>`, the dashboard's Share) follows the same rule and is refused instead (ORCH-4024): its own
 name, the name a link points to, and every folder on its way (inside the workspace counted from the workspace folder,
 outside it the whole path). Inside `.orch` only a ticket's files (`.orch/tickets/<id>/files/`) and the dashboard's
