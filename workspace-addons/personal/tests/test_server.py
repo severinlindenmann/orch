@@ -6,13 +6,14 @@ import pytest
 from conftest import as_helper
 
 KEY = "vouch-key-for-tests-0123456789"
+READ_KEY = "read-vouch-key-for-tests-0123456"
 
 
 @pytest.fixture
 def server(ws):
     from orch_personal.server import make_server
 
-    srv = make_server(ws, 0, vouch=lambda: KEY)
+    srv = make_server(ws, 0, vouch=lambda: KEY, read_vouch=lambda: READ_KEY)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     yield srv.server_address[1]
@@ -20,11 +21,13 @@ def server(ws):
     srv.server_close()
 
 
-def call(port, method, path, body=None, vouched=True, origin=True, site="same-origin"):
+def call(port, method, path, body=None, vouched=True, origin=True, site="same-origin", reader=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     h = {"Host": f"127.0.0.1:{port}"}
     if vouched:
         h["X-Orch-Person"] = KEY
+    if reader:
+        h["X-Orch-Reader"] = reader
     if body is not None:
         h["Content-Type"] = "application/json"
         if origin:
@@ -294,3 +297,25 @@ def test_a_crash_answers_500_and_a_bad_rules_part_is_refused(server, ws, monkeyp
     monkeypatch.setattr(api, "add_part", lambda *a: (_ for _ in ()).throw(OSError("disk")))
     code, d = act(server, "add", {"part": "meetings"})
     assert code == 500 and "Try again" in d["error"]
+
+
+@pytest.mark.parametrize("owner", ["Sev", ""])
+def test_a_signed_in_person_who_is_not_the_owner_is_told_whose_personal_it_is(server, monkeypatch, owner):
+    """ORCH-3948: the dashboard vouches only for the owner's ways in (X-Orch-Person); another signed-in person
+    comes with the read vouch only and learns whose Personal it is, reading and writing nothing."""
+    from orch_personal import server as srv_mod
+
+    monkeypatch.setattr(srv_mod, "_owner_name", lambda root: owner)
+    for method, path, body in (
+        ("GET", "/api/today", None),
+        ("POST", "/api/act", {"op": "add", "args": {"part": "notes"}}),
+    ):
+        code, data = call(server, method, path, body, vouched=False, reader=READ_KEY)
+        got = json.loads(data)
+        assert code == 403 and got["owner"] == owner
+        assert got["error"].startswith(f"Only {owner or srv_mod.NOT_YOURS_NOBODY} can open Personal here.")
+    # a wrong read key is no sign-in: the old plain answer
+    code, data = call(server, "GET", "/api/today", vouched=False, reader=READ_KEY + "x")
+    assert code == 403 and data.decode() == srv_mod.FROM_DASHBOARD
+    # the owner (the act vouch) still reads
+    assert call(server, "GET", "/api/today", reader=READ_KEY)[0] == 200

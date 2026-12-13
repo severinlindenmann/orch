@@ -393,6 +393,57 @@ function runCardNode(ticketId, q, o = {}) {
   });
   return held.node;
 }
+// One answer to a Review card (op review.answer, a stuck card's own button, a Factory draft's words): the deck's answer and
+// Home's Close it (ORCH-3902) send it here, so there is one path.
+async function reviewSendAnswer({id, digest, verdict, picked, note}) {
+  if (STUCK_CARD.test(String(id || ''))) return snapshot ? {ok:false, error:{code:'refused', message:'Nothing can be changed here.'}} : reviewStuckAnswer(id, digest, picked);
+  const draft = REVIEW_DRAFT_ID.exec(String(id || ''));
+  if (draft) {  // Plan the run, or Ask for changes with your words: sent to the agent on the order, as on the Factory page
+    const words = window.DashHelpers.FACTORY_DRAFT_WORDS, text = String(note?.text || '').trim();
+    if (verdict !== 'ok' && !text) return {ok:false, error:{code:'refused', message:'Write what should change first.'}};
+    const r = await sendAndStart(draft[1], verdict === 'ok' ? words.plan : words.change(text));
+    return r.ok ? {ok:true} : {ok:false, error:{code:'error', message:r.error || "That didn't work. Nothing was sent."}};
+  }
+  const m = REVIEW_ID.exec(String(id || ''));
+  if (!m) return {ok:false, error:{code:'not_found', message:'That card is not here any more.'}};
+  const args = {ticket:m[1] || m[3], key:m[2] || 'review', verdict, digest};
+  if (picked) args.picked = picked;
+  if (note) args.note = note;
+  const r = await act('review.answer', args);
+  if (r.ok) { reviewUnhold({id}, false); acceptRelease({id}, true); return {ok:true}; }
+  if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
+  try {
+    const body = JSON.parse(r.text);
+    if (body?.error?.code) return {ok:false, error:body.error};
+  } catch (_) { /* a plain refusal below */ }
+  return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not save your answer.').slice(0, 300)}};
+}
+// ORCH-3902: a result to check on Home closes with the card's own OK word (Close it) in the master question card's compact
+// row: the same 5 s Undo, then the one Review path above. While it is saved the ticket shows Done everywhere (ORCH-548).
+function mountHomeResult(host) {
+  const c = typeof reviewCardOf === 'function' ? reviewCardOf(host.dataset.result) : null;
+  if (!c || !window.QuestionCard?.mount || typeof c.ticket !== 'string') return;
+  const it = {id:c.id}, word = clean(c.card?.ok_label || 'Looks good'), title = clean(ticketOf(c.ticket)?.title || '');
+  const mounted = window.QuestionCard.mount(host, {ticket:c.ticket, id:'review', title:clean(c.card?.title || title), text:'', options:[{text:word, suggested:true}]}, {
+    compact:true, fill:host.dataset.fill === '1',
+    send: async () => {
+      locks.add(host.dataset.key);
+      acceptHold(it, 'ok');
+      const r = await reviewSendAnswer({id:c.id, digest:c.digest, verdict:'ok'});
+      if (!r.ok) { locks.delete(host.dataset.key); acceptRelease(it, false); return {status:0, message:clean(r.error?.message || 'Not saved. Try again.')}; }
+      setTimeout(async () => {
+        window.orch.toast(word + ' · ' + title, 'ok');
+        const row = host.closest('[data-need-row]');
+        if (row?.isConnected) await window.orch.resolve(row);
+        locks.delete(host.dataset.key);
+        if (mounts.has(host)) { mounts.get(host).destroy(); mounts.delete(host); }
+        render();
+        refresh();
+      }, 0);
+      return {status:200, via:'dashboard'};
+    }});
+  mounts.set(host, mounted);
+}
 // What the page's api needs, from the dashboard: state in, one signed click out, files through /api/file.
 function reviewApi() {
   return {
@@ -448,29 +499,7 @@ function reviewApi() {
       if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
       return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not discard this question.').slice(0, 300)}};
     },
-    answer: async ({id, digest, verdict, picked, note}) => {
-      if (STUCK_CARD.test(String(id || ''))) return snapshot ? {ok:false, error:{code:'refused', message:'Nothing can be changed here.'}} : reviewStuckAnswer(id, digest, picked);
-      const draft = REVIEW_DRAFT_ID.exec(String(id || ''));
-      if (draft) {  // Plan the run, or Ask for changes with your words: sent to the agent on the order, as on the Factory page
-        const words = window.DashHelpers.FACTORY_DRAFT_WORDS, text = String(note?.text || '').trim();
-        if (verdict !== 'ok' && !text) return {ok:false, error:{code:'refused', message:'Write what should change first.'}};
-        const r = await sendAndStart(draft[1], verdict === 'ok' ? words.plan : words.change(text));
-        return r.ok ? {ok:true} : {ok:false, error:{code:'error', message:r.error || "That didn't work. Nothing was sent."}};
-      }
-      const m = REVIEW_ID.exec(String(id || ''));
-      if (!m) return {ok:false, error:{code:'not_found', message:'That card is not here any more.'}};
-      const args = {ticket:m[1] || m[3], key:m[2] || 'review', verdict, digest};
-      if (picked) args.picked = picked;
-      if (note) args.note = note;
-      const r = await act('review.answer', args);
-      if (r.ok) { reviewUnhold({id}, false); acceptRelease({id}, true); return {ok:true}; }
-      if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
-      try {
-        const body = JSON.parse(r.text);
-        if (body?.error?.code) return {ok:false, error:body.error};
-      } catch (_) { /* a plain refusal below */ }
-      return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not save your answer.').slice(0, 300)}};
-    }
+    answer: reviewSendAnswer
   };
 }
 // ---- The waiting list (owner's walk of 28 Nov) ----

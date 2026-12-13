@@ -257,11 +257,21 @@ if (typeof module === 'object' && module.exports) {
       if (!p || typeof liveWallPlaces !== 'function') return null;
       return h('p', {className:'meta', 'data-key':'lbar-new-places'}, liveWallPlaces(p));
     }
+    // ORCH-3732: the tool of the Runs on row is not signed in: every start but the plain terminal is off, with the one
+    // sentence and Sign in (pages/renew.js), the same as Home, Chat, ticket and New ticket. '' when it can start.
+    function liveSignedOut() {
+      const H = window.DashHelpers, tool = runsOnNow()?.tool || '';
+      return H?.helperStartReason ? H.helperStartReason(state?.logins, tool) : '';
+    }
+    const liveNeedsHelper = kind => kind !== 'terminal';
+    const signInLine = key => liveSignedOut() && typeof signInNotice === 'function' ? signInNotice(state?.logins, key, runsOnNow()?.tool || '') : null;
     // where: 'bar' (the bar's New) or 'wall' (the Live page's one Start menu, ORCH-3738): the same rows in both
     function newMenu(where) {
+      const off = liveSignedOut();
       return h('div', {className:'live-pop', role:'group', 'aria-label':'New session without a ticket', 'data-key':where === 'wall' ? 'wall-start-menu' : 'lbar-new-menu'},
         h('p', {className:'live-pop-h'}, 'New session without a ticket'),
         runsOn(),
+        where === 'wall' ? null : signInLine('lbar-sign-in'),  // the wall says it under its Start button
         permSegs(),
         liveBarNewKinds(state?.settings).map(n => {
           const open = liveBarNewOpen(state.sessions, n.kind), r = permRow(n.kind), ended = open ? null : liveBarNewEnded(state.sessions, n.kind);
@@ -271,7 +281,7 @@ if (typeof module === 'object' && module.exports) {
           const starting = bar.busy === n.kind, failed = !bar.busy && bar.fail?.kind === n.kind ? bar.fail : null;
           const what = starting ? 'Starting…' : moved ? 'Open: goes on in ' + r.label : open ? 'Already open: go to it' : ended ? 'Ended: start it again' : n.what + (r ? ' · ' + r.label : '') + ' · ' + liveBarNewCost(n.kind);
           const start = h('button', {type:'button', className:'live-opt', 'data-lbar-kind':n.kind, 'data-key':'lbar-new-' + n.kind,
-            'aria-busy':starting ? 'true' : null, disabled:!!bar.busy},
+            'aria-busy':starting ? 'true' : null, disabled:!!bar.busy || !!(off && !open && liveNeedsHelper(n.kind))},
           h('span', {className:'live-opt-t'}, h('strong', {}, n.title), h('span', {className:'meta', role:starting ? 'status' : null, 'data-key':starting ? 'lbar-new-starting' : null}, what)),
           starting ? h('span', {className:'spinner', 'aria-hidden':'true'}) : null);
           const fail = failed ? h('div', {className:'lbar-newfail', role:'alert', 'data-key':'lbar-new-fail-' + n.kind}, h('span', {className:'bad'}, failed.text),
@@ -322,6 +332,7 @@ if (typeof module === 'object' && module.exports) {
       const a = liveAddon();
       if (!a || bar.busy) return;
       const open = liveBarNewOpen(state.sessions, kind), pr = permRow(kind);
+      if (!open && liveNeedsHelper(kind) && liveSignedOut()) return;  // ORCH-3732: off while the tool is not signed in
       const pick = pr && bar.perm && pr.cur === bar.perm ? bar.perm : '';  // a mode this kind can take, else its own
       if (open && !(pick && pr.running && pick !== pr.running)) { bar.menu = false; paint(true); openSession(a, open.id); return; }
       // W-047 (owner, 28 Nov: "a loading animation, then open"): with the layer the pane opens at once with the master's
@@ -371,7 +382,8 @@ if (typeof module === 'object' && module.exports) {
     }
     // the wall's Start menu (pages/livewall.js) is drawn again when the pick changes
     const wallPaint = () => { if (typeof liveWallRepaint === 'function') liveWallRepaint(); };
-    window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, startMenu: wallStart};
+    window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, startMenu: wallStart, signedOut: liveSignedOut,
+      signIn: () => signInLine('wall-sign-in')};  // ORCH-3732: the wall shows it under its Start, without opening the menu
     function place() {
       const el = bar.el; if (!el) return;
       const tab = document.getElementById('tabbar');

@@ -11,7 +11,7 @@ import re
 import socket
 from dataclasses import dataclass, field
 
-from .owned import LEFTOVER_AFTER_S, owner_of, protected, started_at
+from .owned import LEFTOVER_AFTER_S, deleted_copy_programs, owner_of, protected, started_at
 from .rules import kind_of
 from .sample import Disk, Sample
 
@@ -32,6 +32,7 @@ class Ctx:
     orch_disk: str | None = None
     computers: list = field(default_factory=list)  # other computers (remote.load), in their order
     looks: dict = field(default_factory=dict)  # name -> their last look (remote.Board / remote.saved)
+    copy_roots: list = field(default_factory=list)  # folders of throwaway copies (owned.copy_roots)
     cache: dict = field(default_factory=dict)  # asked once per look and shared by the rules (act._cwds)
 
 
@@ -52,9 +53,18 @@ def slope(points: list[tuple[float, float]]) -> tuple[float, float] | None:
     return b, r2
 
 
-def days_to_full(history: list[dict], disk_id: str, free_now: float, now: float) -> float | None:
+ROOMY_PCT = 25  # no "full in N days" while more than this much of the disk is free (ORCH-3888)
+
+
+def days_to_full(
+    history: list[dict], disk_id: str, free_now: float, now: float, free_pct: float | None = None
+) -> float | None:
     """Days until the disk is full at the last 6 hours' pace; None unless it shrinks steadily (at least 12 points
-    over an hour or more, r^2 >= 0.5). Otherwise the page shows only 'x GB free' (concept §10)."""
+    over an hour or more, r^2 >= 0.5) and at most ROOMY_PCT of it is free: one big build on a roomy disk is a
+    steep line, not a full disk (10 Dec: "full within 2 days" at 171 GB free). Otherwise the page shows only
+    'x GB free' (concept §10)."""
+    if free_pct is not None and free_pct > ROOMY_PCT:
+        return None
     pts = [
         (r["t"], r["disks"][disk_id])
         for r in history
@@ -103,7 +113,7 @@ def disk_values(d: Disk, ctx: Ctx) -> dict:
     return {
         "free_gb": round(d.free_gb, 1),
         "free_pct": d.free_pct,
-        "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now),
+        "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now, d.free_pct),
     }
 
 
@@ -117,6 +127,9 @@ def _disks_for(sel: str, ds: list[Disk], orch_id: str | None) -> list[Disk]:
     return [d for d in ds if d.id == sel]
 
 
+ARGS_SEARCHED = 1000  # ORCH-3995: a rule's pattern reads at most this much of each command line, every tick
+
+
 def program_members(rule: dict, ctx: Ctx) -> list[dict]:
     """The programs a program rule sees now, each {pid, start, name, memory_gb, cpu, age_s, ticket, run, ended}.
     Protected programs are never members. started_by orch: only programs with a launch record."""
@@ -125,7 +138,7 @@ def program_members(rule: dict, ctx: Ctx) -> list[dict]:
     only_ticket = w.get("ticket")
     out = []
     for p in ctx.sample.procs:
-        if not pat.search(p.name) and not pat.search(p.args):
+        if not pat.search(p.name) and not pat.search(p.args[:ARGS_SEARCHED]):
             continue
         if protected(p, ctx.helper_pids):
             continue
@@ -145,6 +158,33 @@ def program_members(rule: dict, ctx: Ctx) -> list[dict]:
                 "ticket": (rec or {}).get("ticket"),
                 "run": (rec or {}).get("run"),
                 "ended": (rec or {}).get("run_ended"),
+            }
+        )
+    return out
+
+
+def gone_members(rule: dict, ctx: Ctx, have: set) -> list[dict]:
+    """Leftovers without a launch record: programs that run from a deleted helper copy or test folder
+    (owned.deleted_copy_programs, ORCH-4025), as members of the "deleted copy" group (ticket None)."""
+    if not ctx.copy_roots:
+        return []
+    pat = re.compile(rule["watch"]["programs"])
+    out = []
+    for p, gone in deleted_copy_programs(ctx.sample.procs, ctx.helper_pids, ctx.copy_roots, ctx.now):
+        if p.pid in have or not (pat.search(p.name) or pat.search(p.args)):
+            continue
+        out.append(
+            {
+                "pid": p.pid,
+                "start": started_at(p, ctx.now),
+                "name": p.name,
+                "memory_gb": round(p.rss_mb / 1024, 2),
+                "cpu": p.cpu,
+                "age_s": p.age_s,
+                "ticket": None,
+                "run": None,
+                "ended": ctx.now - (p.age_s or 0),
+                "gone": gone,
             }
         )
     return out
@@ -192,7 +232,7 @@ def remote_targets(rule: dict, ctx: Ctx) -> list[dict]:
                     "values": {
                         "free_gb": round(d.free_gb, 1),
                         "free_pct": d.free_pct,
-                        "days_to_full": days_to_full(ctx.history, hid, d.free_gb, ctx.now),
+                        "days_to_full": days_to_full(ctx.history, hid, d.free_gb, ctx.now, d.free_pct),
                     },
                 }
             )
@@ -227,6 +267,7 @@ def build(rule: dict, ctx: Ctx) -> list[dict]:
     members = program_members(rule, ctx)
     if rule["when"]["metric"] == "leftover":
         members = [m for m in members if m.get("ended") and ctx.now - m["ended"] >= LEFTOVER_AFTER_S]
+        members += gone_members(rule, ctx, {m["pid"] for m in members})
     if w.get("started_by", "orch") == "orch" and rule.get("tell", "starter") == "starter":
         groups: dict = {}
         for m in members:

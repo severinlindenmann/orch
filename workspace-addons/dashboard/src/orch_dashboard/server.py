@@ -206,6 +206,9 @@ FRAME_DEST = ("script", "style", "font", "image")  # what a sandboxed add-on pag
 FRAME_CODE_DIRS = ("/kit/", "/web/")  # where a page orch ships keeps its program files
 FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src 'self'; media-src 'self'; frame-ancestors 'self'"
 PROXY_BODY = 16384
+# Shipped add-ons whose own page the owner opens with any of their ways in (password, remote), not only the sign-in
+# link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
+OWNER_VOUCH = ("personal",)
 
 
 def _sandboxed(csp: str | None) -> bool:
@@ -513,10 +516,10 @@ def _typing_allowed(root, plain: bool = False) -> bool:
 
 
 def _link_msg(session, name: str) -> bytes:
-    from orch.pagesession import REVOKED_MSG, WATCH_ONLY_MSG
+    """The words for the browser whose sign-in link was refused. Never that someone else used it: this browser
+    is the one that opened it again (ORCH-3773); only a browser whose session that ended hears so (_refused_text)."""
+    from orch.pagesession import WATCH_ONLY_MSG
 
-    if session.revoked:
-        return REVOKED_MSG.encode()
     if getattr(session, "active", True) is False:  # a helper started this server: watch-only
         return WATCH_ONLY_MSG.encode()
     from orch.pagesession import LOGIN_LINE
@@ -586,7 +589,78 @@ BROWSE_OWN = {
 
 
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
-    timeout = 10  # a short body must not hold a thread
+    timeout = 10  # a short body must not hold a thread (and a connection idle this long is closed)
+    # ORCH-3907: a connection carries more than one request. Over the private network every new connection to
+    # this server cost one more round trip (about 40 ms) and a proxy (Caddy) dialled one for each of the ~100
+    # requests of a page: 160-180 ms per request over the proxy, 1-2 ms here. Only an answer that says its length
+    # keeps the connection open (an event stream or any other answer without one closes it, as before), and only
+    # with a core that reads a request's unread body away (ReadsWholeBody): otherwise its rest would be read as
+    # the next request.
+    protocol_version = "HTTP/1.1" if hasattr(ReadsWholeBody, "_drain") else "HTTP/1.0"
+    # How long a kept connection waits for its next request: longer than a proxy keeps an idle one (Caddy: 2
+    # min), so the proxy always gives it up first and never sends a request (a POST it cannot repeat) into
+    # the moment this side closes it. Reading a request itself keeps the short `timeout`.
+    keep_idle = 130
+
+    def handle(self):
+        self.close_connection = True
+        self._one_request()
+        while not self.close_connection:
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(self.keep_idle)
+            self._one_request()
+
+    def _one_request(self):
+        self._answered = None  # None: no request came; False (parse_request): one came, not answered yet
+        self.handle_one_request()
+        if self._answered is False:
+            # a request that got no answer (a path that returned without one): the page must see the connection
+            # end, as with HTTP/1.0, instead of waiting for an answer on a kept connection
+            self.close_connection = True
+
+    def parse_request(self):
+        self._sized = self._answered = False
+        with contextlib.suppress(OSError):  # the request line came: the rest of it gets the short wait
+            self.connection.settimeout(self.timeout)
+        ok = super().parse_request()
+        if ok and self.headers.get("Transfer-Encoding"):
+            self.close_connection = (
+                True  # a body in chunks is never read here: its rest must not be a request
+            )
+        return ok
+
+    def send_response(self, code, message=None):
+        if getattr(self, "_answered", False):
+            self.close_connection = True  # a second answer to one request: the connection carries no more
+        self._sized, self._answered = False, True
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-length":
+            self._sized = True
+        elif keyword.lower() == "connection" and value.lower() == "close":
+            self._said_close = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        if not getattr(
+            self, "_answered", False
+        ):  # an interim answer (100 Continue): not the request's answer
+            return super().end_headers()
+        if not getattr(self, "_sized", False):
+            self.close_connection = True  # no length (an event stream): its end is the close
+        if getattr(self.rfile, "left", 0) > 0:
+            self.close_connection = (
+                True  # a body not read (a refusal): ReadsWholeBody closes after it, say so now
+            )
+        if (
+            self.close_connection
+            and self.request_version == "HTTP/1.1"
+            and not getattr(self, "_said_close", False)
+        ):
+            super().send_header("Connection", "close")  # the other side must not send a next request on it
+        self._said_close = False
+        super().end_headers()
 
     def __init__(self, *a, root: Path, orch_bin: str | None, puller: ViewPuller, session=None, **kw):
         self.root, self.orch_bin, self.puller, self.session = root, orch_bin, puller, session
@@ -861,11 +935,29 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return True
 
     def _launch_session(self) -> bool:
-        """The sign-in link's session (not a token login): only it may vouch for the person to an add-on's own
-        page server, since the vouch cannot carry a token browser's profile yet."""
+        """The sign-in link's session (not a password or remote sign-in)."""
         if getattr(self, "session", None) is None:
             return False
         return self.session.can_act(self.headers, self._page_port())
+
+    def _vouch_person(self, addon: str) -> bool:
+        """May the dashboard vouch to an add-on's own page server that the person sent this (VOUCH_HEADER)? The
+        sign-in link's session or its frame pass; and for the add-ons in OWNER_VOUCH only (Personal, the owner's
+        own notes and mail), the owner's own password or remote sign-in or its frame pass (ORCH-3948). The vouch
+        carries no name, so it speaks only for the owner: another person's sign-in gets the read vouch."""
+        frame = getattr(self, "_frame", None)
+        if frame is not None:
+            if not frame[1]:
+                return False
+            if not getattr(self, "_frame_owner", None):
+                return True
+            return self._owner_page(addon) and tokenlogin.is_owner(self, getattr(self, "_frame_tok", None))
+        if self._launch_session():
+            return True
+        return self._owner_page(addon) and tokenlogin.is_owner(self, tokenlogin.current(self, need_page=True))
+
+    def _owner_page(self, addon: str) -> bool:
+        return addon in OWNER_VOUCH and self._shipped(addon)
 
     def _pass_tag(self) -> str:
         return framepass.pass_tag(
@@ -880,7 +972,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         the dashboard for new ones."""
         self._frame, self._frame_cors, self._frame_bad = None, False, False
         # per request, as the frame pass above (ORCH-1035): the token login and the profile of THIS request only
-        self._frame_owner = self._frame_person = None
+        self._frame_owner = self._frame_person = self._frame_tok = None
         self.__dict__.pop("_tok_cache", None)
         actions.REQUEST_PERSON.set(None)
         header = self.headers.get(framepass.FRAME_HEADER)
@@ -924,6 +1016,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if owner:
                 alive = tokenlogin.alive(self, owner)
                 ok = alive is not None
+                self._frame_tok = alive
                 self._frame_person = tokenlogin.label_of(self, alive) if alive else None
         if ok:
             self._frame, self._frame_cors = hit, True
@@ -1107,14 +1200,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 q for q in query.split("&") if unquote_plus(q.split("=", 1)[0]) != framepass.FRAME_PARAM
             )
         up = {"Host": f"127.0.0.1:{port}", "X-Forwarded-Prefix": f"/addon/{name}"}
-        frame = getattr(self, "_frame", None)
-        # the person signed in here: vouch for them to the add-on's own page server (a sign-in link's session or its
-        # frame pass; never a token login's, since the vouch cannot carry its profile yet, ORCH-1035)
-        if (
-            (frame[1] and not getattr(self, "_frame_owner", None))
-            if frame is not None
-            else self._launch_session()
-        ):
+        # the person signed in here: vouch for them to the add-on's own page server (_vouch_person: the sign-in
+        # link, or for Personal the owner's own password or remote sign-in, ORCH-3948)
+        if self._vouch_person(name):
             from orch.pagesession import VOUCH_HEADER, vouch_key
 
             key = vouch_key(self.root, create=True)
@@ -1753,7 +1841,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2279,9 +2367,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self.session is None:
             return self._send(403, b"forbidden", "text/plain")
         token = body.get("token") if isinstance(body, dict) else None
-        cookie = self.session.launch(token, tokenlogin.device(self))
+        from orch.pagesession import KEPT
+
+        cookie = self.session.launch(token, tokenlogin.device(self), self.headers, self._page_port())
         if not cookie:
             return self._send(403, _link_msg(self.session, "dashboard"), "text/plain; charset=utf-8")
+        if cookie == KEPT:  # this browser is signed in already (its own link opened again): it stays as it is
+            return self._send(
+                200, json.dumps({"kept": True}).encode(), "application/json", {"Cache-Control": "no-store"}
+            )
         # the cookie plus the page secret (PAGE_HEADER); the page keeps the secret in its localStorage
         from orch.pagesession import set_cookie_header
 
@@ -2346,6 +2440,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._proxy("POST", px.group(1), px.group(2), "")
         _PORTS.clear()  # an action may start, stop or restart add-ons: every port is looked up live next time
         self.puller.forget()  # and change what an add-on's view says: the next open pulls it again
+        sessionlist.forget()  # and start, stop or reopen a session: its ticket's list is read again
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:

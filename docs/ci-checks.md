@@ -197,7 +197,11 @@ start them with `-f nightly=true` as `quarantine (nightly)` and `w2w-phone (nigh
 manual run named `(nightly)` as the schedule run (`releasekeeper.as_nightly`), the Development expert as the nightly
 (`devexpert.is_nightly`); the `w2w-phone` catch-up stays. `perf` followed on 6 Dec (ORCH-3137: its 02:41 UTC
 cron came at 11:10 on 5 Dec and not by 06:00 on 6 Dec): the script `perf-nightly` starts it at 03:41 Zurich time
-(02:41 UTC in winter) as `perf (nightly)`, and its catch-up stays too. The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a
+(02:41 UTC in winter) as `perf (nightly)`, and its catch-up stays too. Since 11 Dec (ORCH-3909) the `ci` nightly
+starts these three itself: the scripts `quarantine-nightly`, `w2w-phone-nightly` and `perf-nightly` were never allowed on
+the orch computer and left the repeat on 9 Dec, so nothing started them. The job `nightlies` of `ci (nightly)` runs
+`gh workflow run <workflow> --ref develop -f nightly=true` for `quarantine.yml`, `perf.yml` and `w2w-phone.yml` at
+about 01:00 UTC; the runs keep their `(nightly)` names. The `ci` nightly gets no catch-up. Every push to develop already runs macOS and Windows unless a
 green group proved it (ORCH-1107), and the release check runs everything again. The Development expert still reports
 a nightly that came late or did not come (ORCH-454).
 

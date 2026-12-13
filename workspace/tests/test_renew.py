@@ -161,7 +161,10 @@ def test_only_tools_with_a_renew_step(proj):
     s = renew.spec(proj, "claude")
     assert s["argv"][1:] == ["auth", "login"] and s["helper"] == "claude"
     assert all(p.startswith("https://") and p.endswith("/") for p in s["links"])
-    assert renew.spec(proj, "codex") is None and renew.spec(proj, "gh") is None
+    # ORCH-3732: orch starts `codex login` too (its link on auth.openai.com), so no page names a terminal
+    c = renew.spec(proj, "codex")
+    assert c["argv"][1:] == ["login"] and c["links"] == ["https://auth.openai.com/"]
+    assert renew.spec(proj, "gh") is None
     with pytest.raises(Refused):
         renew.start(proj, "gh")
     with pytest.raises(Refused):

@@ -129,6 +129,9 @@ def test_browser() -> str | None:
     return raw
 
 
+HOST_SHOWN = 60  # characters of one stopped host name in a helper's answer
+
+
 def _wrap(text: str) -> str:
     nonce = secrets.token_hex(4)
     return (
@@ -1032,11 +1035,16 @@ class Broker:
         blocked = self.filter.blocked_hosts
         if blocked:
             self.filter.blocked_hosts = {}
-            hosts = ", ".join(sorted(blocked)[:12])
+            # the page chose these names: they go inside the page-content markers, each one shortened, never in
+            # orch's own line (ORCH-3854)
+            names = sorted(blocked)
+            hosts = ", ".join(h if len(h) <= HOST_SHOWN else h[: HOST_SHOWN - 1] + "…" for h in names[:12])
+            more = f" and {len(names) - 12} more" if len(names) > 12 else ""
             out.append(
-                f"Not loaded (the network filter stopped them): {hosts}. Sites not on the list can be added by "
-                f"a person: orch browse sites add {self.tid} <site>"
+                f"Not loaded (the network filter stopped {len(names)} site(s) the page asked for, named below). "
+                f"Sites not on the list can be added by a person: orch browse sites add {self.tid} <site>"
             )
+            out.append(_wrap(f"Stopped: {hosts}{more}"))
         return ("\n" + "\n".join(out)) if out else ""
 
     async def _back_from_stop(self, page) -> None:
@@ -1086,12 +1094,15 @@ class Broker:
             if "://" in url:
                 raise channel.Refusal("Only http:// and https:// addresses open here.")
             url = "https://" + url
-        host = urlsplit(url).hostname or ""
-        why = netcheck.check_target(
-            host,
-            urlsplit(url).port or (443 if url.startswith("https") else 80),
-            paths.load_sites(self.root, self.tid),
-        )
+        try:  # a port outside 0-65535 or a broken [address] raises here (ORCH-3854)
+            parts = urlsplit(url)
+            host, port = parts.hostname or "", parts.port or (443 if url.startswith("https") else 80)
+        except ValueError:
+            raise channel.Refusal(
+                "Not opened: that is a bad address (its port or host cannot be read). Check the address and try "
+                "again."
+            ) from None
+        why = netcheck.check_target(host, port, paths.load_sites(self.root, self.tid))
         if why:
             raise channel.Refusal(
                 f"Not opened: {why}."

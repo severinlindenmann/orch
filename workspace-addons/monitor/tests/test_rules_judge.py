@@ -44,8 +44,10 @@ def test_builtin_defaults_follow_the_owner_answers():
         "b-load-busy",
         "b-disk-reserve",
     }
-    # q3: no built-in stops programs by itself
-    assert not [r for r in by.values() if r["then"]["do"] == "stop"]
+    # q3: no built-in stops programs by itself, but for one the owner asked for on 12 Dec (ORCH-4025): programs a
+    # finished helper left behind (or that run from a deleted helper copy) are stopped gently and logged
+    assert [i for i, r in by.items() if r["then"]["do"] == "stop"] == ["b-leftover-programs"]
+    assert by["b-leftover-programs"]["state"] == "on"
 
 
 def test_stop_and_clean_rules_start_as_a_try_run():
@@ -132,6 +134,19 @@ def test_builtin_override_applies_and_a_bad_one_is_ignored():
     }
     assert rs["b-disk-low"]["state"] == "off" and rs["b-disk-low"]["when"]["under"] == 22
     assert rs["b-uv-cache"]["then"]["entry"] == "uv-cache"
+
+
+def test_wrong_types_are_refused_in_plain_words():
+    with pytest.raises(RuleError, match="limits is an object"):
+        rules.validate(_rule(limits=5))
+    with pytest.raises(RuleError, match="measures one of"):
+        rules.validate(_rule(when={"metric": ["count"], "over": 2}))
+    with pytest.raises(RuleError, match="known entries"):
+        rules.validate(_rule(watch={"folders": "uv-cache"}, then={"do": "clean", "entry": ["uv-cache"]}))
+    bad = []
+    rs = {r["id"]: r for r in rules.builtins({"b-disk-reserve": {"limits": 5}}, bad)}
+    assert rs["b-disk-reserve"]["limits"]["per_hour"] == rules.PER_HOUR_DEFAULT
+    assert bad and bad[0]["file"] == "builtin.json (b-disk-reserve)"
 
 
 # ---------------------------------------------------------------- judge

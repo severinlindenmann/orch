@@ -329,3 +329,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   flags (each side resumes only its own), Remove ends it on both sides, Block keeps the key out for good (only new
   keys connect again). Our side changes at once; the signed note only tells the other side. Admin page Partners
   and `orch-relay admin partners …`. Contract `contracts/relay-partners.md` sections 5-8.
+- 2026-12-11 (owner's pick A on ORCH-3699 q2, built in ORCH-3902; replaces the Review line, number row and Finished
+  card of O-01 D, and ORCH-1616 for Home's heading): **Home is calm.** The heading says the day and "N things need
+  you" (THE number). Blocked now stays first while anything stops work. Needs you lists the core's needs-you items,
+  three rows at most, then "All N in Review": a plain question (the core's one tap, one or two choices) answers in its
+  row with the master question card's compact mode (5 s Undo, the ticket page's send); anything else opens its Review
+  card ("Open to decide"); a result offers its card's own OK word (Close it) through the Review path and Comment. Only
+  the first row's suggested answer is filled. Working now lists the helpers at work with their step (no minutes) and
+  Watch opens the Live layer. One row says the tickets done today and the last one.

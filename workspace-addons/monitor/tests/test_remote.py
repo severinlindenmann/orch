@@ -304,7 +304,7 @@ def test_a_down_computer_quiets_its_other_alerts_and_says_it_does_not_answer(two
 
 def test_days_to_full_works_on_another_computers_disk(two):
     for i in range(20):
-        two["answers"]["relay"]["free"] = 100.0 - i * 2.0  # 2 GB a 5 minutes: about 1.4 days left
+        two["answers"]["relay"]["free"] = 60.0 - i * 2.0  # 2 GB a 5 minutes, under 25% free of 200 GB at the end
         doc = two["tick"](T0 + i * 300)
     d = doc["computers"][1]["disks"][0]
     assert d["days_to_full"] is not None and d["days_to_full"] < 2
