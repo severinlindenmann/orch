@@ -197,6 +197,25 @@ def code_stamp() -> str:
     return "|".join(parts)
 
 
+def code_imports() -> bool:
+    """The add-on's code as it is on disk now imports in a fresh Python (a half-copied or broken update is never
+    started: the old loop goes on)."""
+    import subprocess
+    import sys
+
+    try:
+        r = subprocess.run(
+            [sys.executable, "-c", "import orch_monitor.cli, orch_monitor.loop"],
+            capture_output=True,
+            timeout=60,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
 CODE_EVERY_S = 60  # how often the loop compares its code stamp
 
 
@@ -221,6 +240,7 @@ def _forever(root: Path, mem: Memory, stop) -> None:
 
     leashed = leash(root)
     stamp, stamp_at = code_stamp(), time.monotonic()
+    seen = stamp
     while not (stop and stop()):
         if leashed and leashed():
             print("the test that started this loop is gone: ending (ORCH-4072)", flush=True)
@@ -229,8 +249,12 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         # Windows has no exec in place: there the next start runs the new code
         if os.name != "nt" and t0 - stamp_at >= CODE_EVERY_S:
             stamp_at = t0
-            if code_stamp() != stamp:
-                raise Updated()
+            now_stamp = code_stamp()
+            if now_stamp != stamp:
+                # the same new stamp twice in a row (an install is finished) and the new code imports
+                if now_stamp == seen and code_imports():
+                    raise Updated()
+                seen = now_stamp
         try:
             tick(root, mem)
         except Exception as e:  # noqa: BLE001 - one bad look never ends the loop

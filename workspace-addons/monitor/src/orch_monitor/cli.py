@@ -885,7 +885,12 @@ def cmd_loop(args, root: Path) -> int:
         if updated:  # new code installed: the same process (pid, start time, record) runs it from the start
             print(f"orch monitor: new code installed, starting again {api.iso(time.time())}", flush=True)
             sys.stdout.flush()
-            os.execv(sys.executable, list(sys.orig_argv))
+            try:
+                os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+            except OSError as e:
+                print(f"orch monitor: could not start the new code ({e}); start it again: orch monitor start")
+                service.forget(root, nonce)
+                return 1
         return 0
     if args.cmd == "start":
         try:

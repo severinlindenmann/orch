@@ -20,6 +20,11 @@ def test_a_program_naming_the_session_temp_folder_is_found_and_no_other_session(
     assert [pid for pid, _, _ in found] == [500]
 
 
+def test_a_root_that_is_not_a_pytest_temp_folder_names_nothing():
+    rows = [(502, 1, 502, "python -m orch_monitor --dir /Users/me/workspace-orch run")]
+    assert proc_guard.leftovers(["/Users/me"], rows=rows) == []  # --basetemp=~ stops nothing
+
+
 def test_children_of_the_test_process_are_found_but_never_its_parents():
     me, dad = os.getpid(), os.getppid()
     rows = [
@@ -35,7 +40,7 @@ def test_children_of_the_test_process_are_found_but_never_its_parents():
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ps")
 def test_sweep_stops_a_real_leftover_program_with_its_group(tmp_path):
-    marker = tmp_path / "leftover-marker"
+    marker = tmp_path / "pytest-999"  # named like a pytest temp folder
     marker.mkdir()
     p = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(600)", str(marker)], start_new_session=True

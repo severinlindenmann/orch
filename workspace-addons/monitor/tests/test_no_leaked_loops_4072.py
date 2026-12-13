@@ -4,6 +4,7 @@
 drove the load to 500 on 12 cores, and `orch monitor spikes` said "No load spike yet": the live loop of 10 Dec
 still ran the code from before the recorder (installed 12 Dec)."""
 
+import itertools
 import os
 import subprocess
 import sys
@@ -50,8 +51,9 @@ def test_a_calm_load_records_nothing(env):
 
 
 def test_the_loop_starts_its_new_code_when_the_add_on_was_updated(env, monkeypatch):
-    stamps = iter(["old", "old", "new"])
+    stamps = iter(["old", "old", "new", "new"])  # restarted only once the new code stays the same
     monkeypatch.setattr(loop, "code_stamp", lambda: next(stamps))
+    monkeypatch.setattr(loop, "code_imports", lambda: True)
     clock = [1000.0]
     monkeypatch.setattr(loop.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(loop.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + max(s, 1.0)))
@@ -60,6 +62,23 @@ def test_the_loop_starts_its_new_code_when_the_add_on_was_updated(env, monkeypat
     with pytest.raises(loop.Updated):
         loop.run_forever(env["root"])
     assert looks  # it looked while the code was the same, and stopped once it changed
+
+
+def test_a_broken_update_is_not_started_and_the_old_loop_goes_on(env, monkeypatch):
+    stamps = itertools.chain(["old"], itertools.repeat("new"))
+    monkeypatch.setattr(loop, "code_stamp", lambda: next(stamps))
+    monkeypatch.setattr(loop, "code_imports", lambda: False)
+    clock = [1000.0]
+    monkeypatch.setattr(loop.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(loop.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + max(s, 1.0)))
+    looks = []
+    monkeypatch.setattr(loop, "tick", lambda root, mem: looks.append(1))
+    loop.run_forever(env["root"], stop=lambda: len(looks) >= 40)  # no Updated raised
+    assert len(looks) == 40
+
+
+def test_the_installed_code_imports():
+    assert loop.code_imports()
 
 
 def test_code_stamp_changes_with_a_file_of_the_add_on(tmp_path, monkeypatch):

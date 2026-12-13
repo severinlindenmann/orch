@@ -25,9 +25,14 @@ WAIT_S = 3.0
 KEEP = ("multiprocessing.resource_tracker", "multiprocessing.forkserver")
 
 
+TEMP_NAME = re.compile(r"pytest-\d+|popen-gw\d+")  # pytest's own temp folders; any other root is ignored
+
+
 def _forms(roots) -> list[str]:
     out: set[str] = set()
     for r in roots or ():
+        if not TEMP_NAME.fullmatch(os.path.basename(str(r).rstrip(os.sep))):
+            continue  # --basetemp=. or a home folder would name the person's own programs
         for p in (str(r), os.path.realpath(r)):
             p = p.rstrip(os.sep)
             if len(p) > 4:  # never "/" or "/tmp" alone
@@ -129,6 +134,17 @@ def sweep(roots=(), parent: int | None = None) -> list[str]:
     return [f"{pid} {cmd[:200]}" for pid, _, cmd in found]
 
 
+NOTE = "proc-guard-left-"
+
+
+def _basetemp(session):
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    try:
+        return factory.getbasetemp() if factory else None
+    except (OSError, ValueError):
+        return None
+
+
 def check(session, roots=()) -> None:
     """Call from pytest_sessionfinish in every process (controller and xdist workers): a worker checks its own
     children, the controller the programs that name the session's temp folder. Anything found is stopped and
@@ -136,6 +152,16 @@ def check(session, roots=()) -> None:
     worker = hasattr(session.config, "workerinput")
     spread = bool(getattr(session.config.option, "numprocesses", None))  # the xdist controller: its workers
     left = sweep(() if worker else roots, parent=None if spread and not worker else os.getpid())
+    base = _basetemp(session)
+    if worker and left and base:
+        # a worker's exit status is not the run's: the controller reads this note in its own sessionfinish
+        with contextlib.suppress(OSError):
+            (base.parent / f"{NOTE}{os.getpid()}.txt").write_text("\n".join(left), encoding="utf-8")
+    if not worker and base:
+        for note in sorted(base.glob(f"{NOTE}*.txt")):
+            with contextlib.suppress(OSError):
+                left += note.read_text(encoding="utf-8").splitlines()
+                note.unlink()
     if left:
         print(
             "\nA test left programs running (stopped now): "
