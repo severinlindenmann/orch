@@ -256,7 +256,23 @@ def test_wait_until_and_on(proj, run, new_ticket, validate):
     assert run("wait", tid)[0] == 2
     assert run("wait", tid, "--clear")[0] == 0
     t = read(proj, tid)
-    assert t["waiting_on"] is None and t["status"] == "active"
+    assert t["waiting_on"] is None and t["status"] == "ready"  # ORCH-4047: back to the dispatcher
+
+
+def test_wait_clear_hands_back_to_dispatcher_unless_a_helper_runs(proj, run, new_ticket, monkeypatch):
+    """ORCH-4047: after `orch wait --clear` a ticket with no run is To do (the dispatcher starts it), not
+    Working with no helper; while a helper still runs on it, it stays Working."""
+    from orch import runs
+
+    tid = new_ticket()
+    assert run("wait", tid, "--on", "external:Monitor")[0] == 0
+    assert run("wait", tid, "--clear")[0] == 0
+    t = read(proj, tid)
+    assert t["waiting_on"] is None and t["status"] == "ready"
+    monkeypatch.setattr(runs, "held", lambda root, key: True)
+    assert run("wait", tid, "--on", "external:Monitor")[0] == 0
+    assert run("wait", tid, "--clear")[0] == 0
+    assert read(proj, tid)["status"] == "active"
 
 
 def test_core_ticket_has_no_type_or_recurring(proj, run, validate):

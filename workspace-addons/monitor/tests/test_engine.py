@@ -81,6 +81,48 @@ def test_no_loop_never_blocks_a_start(env):
     assert cli.before_start(env["root"]) == {"go": True}
 
 
+def test_the_ticket_waits_a_hold_set_are_lifted_when_the_hold_clears(env, monkeypatch):
+    """ORCH-4047: a start held by Monitor left 38 tickets Waiting for 36 h after the hold was gone."""
+    from orch import startask, tickets
+
+    root, tid = env["root"], env["tid"]
+    other = tickets.create(root, "Their own wait", "human:t")["id"]
+    tickets.wait(root, other, None, "external:the customer", "human:t")
+    for i in range(7):
+        tick(env, T0 + i * 60, mem_avail=1.0)
+    monkeypatch.setattr("time.time", lambda: T0 + 6 * 60 + 1)
+    w = cli.before_start(root)
+    startask.hold(root, tid, startask.Wait(loop.ADDON, w["why"], None))  # what the core does on the wait
+    assert tickets.load(root, tid)["status"] == "waiting"
+    tick(env, T0 + 7 * 60 + 1, mem_avail=1.0)  # still holding: the wait stays
+    assert tickets.load(root, tid)["status"] == "waiting"
+    assert store.state(root).get("lift_waits") is True
+    doc = tick(env, T0 + 8 * 60, mem_avail=4.0)  # the hold clears
+    assert doc["holding"] == []
+    t = tickets.load(root, tid)
+    assert t["status"] == "open" and t["waiting_on"] is None
+    assert t["history"][-1]["text"] == "No longer waiting: Monitor: the computer is fine again"
+    assert tickets.load(root, other)["waiting_on"]["ref"] == "the customer"  # not Monitor's
+    assert "lift_waits" not in store.state(root)
+    log = (store.base(root) / "actions.jsonl").read_text(encoding="utf-8").splitlines()
+    lifted = [json.loads(x) for x in log if '"lifted"' in x]
+    assert lifted[-1]["tickets"] == [t.get("key") or tid] and "no longer wait" in lifted[-1]["text"]
+
+
+def test_a_failed_lift_is_tried_again_on_the_next_look(env, monkeypatch):
+    from orch import startask
+
+    st = {"holds": {"x": {}}}
+    assert loop.lift_waits(env["root"], st) == [] and st["lift_waits"] is True
+    st["holds"] = {}
+
+    def broken(*a, **k):
+        raise OSError("busy")
+
+    monkeypatch.setattr(startask, "held", broken)
+    assert loop.lift_waits(env["root"], st) == [] and st["lift_waits"] is True
+
+
 def test_pause_never_lifts_a_disk_hold(env, monkeypatch):
     monkeypatch.setattr(act, "paused", lambda r: True)
     doc = tick(env, T0, free=5.0)

@@ -376,6 +376,19 @@ def _allowed(sec: dict, window: str, cap: int) -> int:
     return cap + int((sec.get("extra") or {}).get(window) or 0)
 
 
+def _held_line(w, tid: str | None) -> str | None:
+    """ORCH-4047: the review's ticket waits on a start hold longer than a hold lasts (startask.stale_line):
+    the keeper names it, so a release does not wait on a wait nobody lifts."""
+    if not tid:
+        return None
+    from orch import startask
+
+    try:
+        return startask.stale_line(tickets.load(w.root, tid))
+    except Exception:  # noqa: BLE001 - a hold line is extra; the release check goes on
+        return None
+
+
 def _open(w, tid: str | None) -> bool:
     """The review ticket is still being worked on."""
     if not tid:
@@ -993,7 +1006,9 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
         elif got == "problems":
             holds.append(f"#{n} (security review found problems)")
         else:
-            holds.append(f"#{n} (security review {e.get('key') or ''} running)".replace("  ", " "))
+            stale = _held_line(w, e.get("tid"))
+            what = f"its ticket {stale}" if stale else "running"
+            holds.append(f"#{n} (security review {e.get('key') or ''} {what})".replace("  ", " "))
     if waiting:
         lines += _limit_card(w, sec, role, window, cap, waiting)
     if len(sec["prs"]) > KEEP:  # only pull requests no longer in a release or open are let go
