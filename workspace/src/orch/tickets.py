@@ -1470,8 +1470,11 @@ def create(
     epic: bool = False,
     release: bool = False,
     human_review: bool | None = None,
+    waiting_on: dict | None = None,
 ) -> dict:
-    """`human_review`: the Human review needed switch (ORCH-424); None = the workspace default (on, or off
+    """`waiting_on` (ORCH-4060, `ticket new --start-when`): made Waiting in the same write, so it never sits
+    in Backlog where Prepare would start on it.
+    `human_review`: the Human review needed switch (ORCH-424); None = the workspace default (on, or off
     while the Auto Reviewer is on: config.auto_reviewer_on).
     `title_auto`: the title is only a placeholder (first words of what a person wrote); the agent
     writes the real one (`orch ticket title`). The flag clears when anyone sets the title.
@@ -1528,6 +1531,11 @@ def create(
         ticket["request"] = {"note": ticket["note"]}
     if ext:  # add-on data in the same write as the ticket (no half-made ticket)
         ticket["ext"] = ext
+    if waiting_on is not None:
+        from orch import startwhen
+
+        ticket["status"], ticket["waiting_on"] = "waiting", dict(waiting_on)
+        add_history(ticket, by, startwhen.note(waiting_on), at=t)
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
     save(
@@ -5666,6 +5674,10 @@ def answer(
 
         chat_groups.add_from_answer(root, tid, q, by)
         chat_groups.add_done(root, tid, qid)
+    if isinstance(q, dict) and isinstance(q.get("action"), dict) and "start_when" in q["action"]:
+        from orch import startwhen  # ORCH-4060: Start anyway, Drop it too, Remove the wait
+
+        startwhen.after_answer(root, tid, q, by)
     return res
 
 
@@ -5821,8 +5833,19 @@ def _check_pr_wait(root: Path, ticket: dict, url: str) -> None:
         raise Refused(f"{url} is {r['status']} already: nothing to wait for, go on with {key}.")
 
 
-def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear: bool = False) -> dict:
-    """Generic waiting: the core records waiting_on and never promises that something wakes the ticket."""
+def wait(
+    root: Path,
+    tid: str,
+    until: str | None,
+    on: str | None,
+    by: str,
+    clear: bool = False,
+    event: str | None = None,
+) -> dict:
+    """Generic waiting: the core records waiting_on and never promises that something wakes the ticket.
+    event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py."""
+    if event is not None and not (isinstance(on, str) and on.startswith("ticket:")):
+        raise Refused("--event goes with --on ticket:<key>.")
     if clear:
         if until or on:
             raise Refused("--clear cannot be combined with --until or --on.")
@@ -5864,6 +5887,12 @@ def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear
         if kind == "pr":
             _check_pr_wait(root, load(root, tid), w["ref"])
         note = f"Waiting on {kind} {w['ref']}"
+        if kind == "ticket":  # ORCH-4060: an event, and no wait that can never fire right
+            from orch import startwhen
+
+            startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
+            w = startwhen.value(w["ref"], event or startwhen.DEFAULT)
+            note = startwhen.note(w)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -5875,6 +5904,22 @@ def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear
 
     load(root, tid)
     return apply_op(root, tid, op2, by=by)[0]
+
+
+def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:
+    """Compare-and-clear under the ticket lock (ORCH-4060): clear the wait only while the ticket still
+    waits on exactly `expected`. True for the one call that cleared it, so a start that follows happens
+    once, however many passes or clicks race for it."""
+
+    def op(ticket):
+        if ticket.get("status") != "waiting" or ticket.get("waiting_on") != expected:
+            return NO_WRITE
+        ticket["waiting_on"] = None
+        ticket["status"] = "active"
+        add_history(ticket, by, line)
+        return True
+
+    return apply_op(root, tid, op, by=by)[1] is True
 
 
 def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person: bool = False) -> dict:

@@ -1,0 +1,256 @@
+"""Start a ticket when another ticket is in Review or Done (ORCH-4055 phase 1, ORCH-4060).
+
+The wait is the existing one, `waiting_on {kind: ticket, ref}`, with two more fields:
+- `on`: review | done. review fires on Review or Done (a ticket accepted at once still fires), done only on
+  Done. A wait stored before `on` existed keeps its old meaning: Review, Done and also Dropped wake it.
+- `at`: when the wait was set (UTC), so a ref that no longer resolves is raised after UNKNOWN_AFTER.
+
+Dropped is never a hit for a wait with `on`: the waiting ticket stays Waiting and gets one question with
+"Start anyway" and "Drop it too" (kind QUESTION_KIND). An unknown ref gives the same question after a day,
+with "Start anyway" and "Remove the wait". Once asked, the ticket waits on that question, so the watcher
+never asks twice. The answer is acted on here (after_answer), never by a helper.
+
+Setting a wait refuses: waiting on itself, on a Dropped ticket, a loop (the other ticket already waits on
+this one, directly or through others), and a wait whose event already happened (nothing to wait for).
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from orch.errors import Refused
+
+EVENTS = ("review", "done")
+DEFAULT = "review"
+WORDS = {"review": "in Review", "done": "Done", "dropped": "Dropped"}
+UNKNOWN_AFTER = 24 * 3600
+QUESTION_KIND = "wait:start-when"
+START = "Start anyway"
+DROP = "Drop it too"
+REMOVE = "Remove the wait"
+SUMMARY_MAX = 600
+RESULTS_MAX = 8
+CHAIN_MAX = 200  # a wait chain longer than this is refused as a loop (never walked forever)
+
+
+def hit(status: object, w: dict) -> bool:
+    """True when the other ticket's status is the event this wait waits for."""
+    on = w.get("on")
+    if on is None:  # a wait set before events existed: today's meaning, Dropped included
+        return status in ("review", "done", "dropped")
+    if on == "done":
+        return status == "done"
+    return status in ("review", "done")
+
+
+def event_words(w: dict) -> str:
+    return WORDS.get(str(w.get("on") or ""), "finished")
+
+
+def _load(root: Path, ref: str) -> dict | None:
+    from orch import tickets
+
+    try:
+        return tickets.load(root, tickets.resolve(root, ref))
+    except Exception:  # noqa: BLE001 - an unknown ref is None
+        return None
+
+
+def _key(t: dict) -> str:
+    return t.get("key") or t["id"]
+
+
+def check(root: Path, tid: str | None, ref: str, on: str) -> dict | None:
+    """Refuse a wait that can never fire right; returns the other ticket (None when the ref is not known
+    here: then the line after a day says so). tid None = a ticket that is being made (no loop possible)."""
+    if on not in EVENTS:
+        raise Refused(f"--event is one of: {', '.join(EVENTS)}.")
+    other = _load(root, ref)
+    if other is None:
+        return None
+    me = None
+    if tid is not None:
+        from orch import tickets
+
+        me = tickets.load(root, tid)
+        if other["id"] == me["id"]:
+            raise Refused("A ticket cannot wait on itself. Pick the other ticket it should start after.")
+    if other.get("status") == "dropped":
+        raise Refused(f"{_key(other)} is dropped: it will never be in Review or Done. Pick another ticket.")
+    if me is not None:
+        seen, cur = {me["id"]}, other
+        for _ in range(CHAIN_MAX):
+            w = cur.get("waiting_on") if cur.get("status") == "waiting" else None
+            if not isinstance(w, dict) or w.get("kind") != "ticket":
+                break
+            nxt = _load(root, str(w.get("ref") or ""))
+            if nxt is None:
+                break
+            if nxt["id"] == me["id"]:
+                via = "" if cur is other else f" (through {_key(cur)})"
+                raise Refused(
+                    f"{_key(other)} already waits on this ticket{via}: they would wait on each other forever."
+                )
+            if nxt["id"] in seen:
+                break  # a loop among other tickets: not this wait's to refuse
+            seen.add(nxt["id"])
+            cur = nxt
+        else:
+            raise Refused(f"The tickets {_key(other)} waits on form a chain too long to follow.")
+    if hit(other.get("status"), {"on": on}):
+        now = (
+            f"Start it now: orch run start {_key(me)}" if me is not None else "Make it without --start-when."
+        )
+        raise Refused(f"{_key(other)} is already {WORDS[other['status']]}: nothing to wait for. {now}")
+    return other
+
+
+def value(ref: str, on: str) -> dict:
+    from orch import tickets
+
+    w = tickets.waiting_value("ticket", ref)
+    w["on"] = on
+    w["at"] = tickets.now()
+    return w
+
+
+def note(w: dict) -> str:
+    return f"Waiting on ticket {w['ref']}: starts when it is {event_words(w)}"
+
+
+# ---------------------------------------------------------------- the watcher's pass
+
+
+def _ts(s: object) -> float | None:
+    try:
+        return datetime.strptime(str(s), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+def look(root: Path, t: dict, w: dict, now: float | None = None) -> dict | None:
+    """What the watcher does with a ticket waiting on another ticket: {"action": "wake"|"ask", ...}, or
+    None."""
+    now = time.time() if now is None else now
+    other = _load(root, str(w.get("ref") or ""))
+    if other is None:
+        if w.get("workspace"):  # another workspace's ticket (phase 3): never looked up here
+            return None
+        since = _ts(w.get("at"))
+        if since is None or now - since < UNKNOWN_AFTER:
+            return None  # an old wait has no time: an unknown ticket wakes nothing, as before
+        return {"action": "ask", "why": "unknown", "other": str(w.get("ref") or "")}
+    st = other.get("status")
+    if hit(st, w):
+        return {"action": "wake", "other": _key(other), "other_status": st, "o": other}
+    if st == "dropped":  # only a wait with `on` gets here (hit() wakes an old one)
+        return {"action": "ask", "why": "dropped", "other": _key(other)}
+    return None
+
+
+def wake_text(root: Path, row: dict) -> str:
+    """The waiting helper's first message: what came out of the other ticket, so it need not search."""
+    o = row.get("o") or {}
+    word = WORDS.get(row["other_status"], "finished")
+    title = " ".join(str(o.get("title") or "").split())
+    name = f"{row['other']} «{title}»" if title else row["other"]
+    out = f"The helper watcher: {name}, the ticket you waited on, is {word} now."
+    summary = " ".join(str(o.get("summary") or "").split())
+    if summary:
+        if len(summary) > SUMMARY_MAX:
+            summary = summary[: SUMMARY_MAX - 1].rstrip() + "…"
+        out += f" Its summary: {summary}"
+    links = results(root, o)
+    if links:
+        out += " Results: " + ", ".join(links) + "."
+    return out + f" Go on with {row['key']}."
+
+
+def results(root: Path, o: dict) -> list[str]:
+    """The other ticket's result links: its web references (pull requests, pages), then its files."""
+    out: list[str] = []
+    for r in o.get("refs") or []:
+        u = r.get("url") if isinstance(r, dict) else None
+        if isinstance(u, str) and u.startswith(("https://", "http://")) and u not in out:
+            out.append(u)
+    if isinstance(o.get("id"), str):
+        from orch import tickets
+
+        try:
+            out += [a["path"] for a in tickets.artifacts_list(root, o["id"])]
+        except Exception:  # noqa: BLE001, S110 - files are a bonus, never a reason not to start
+            pass
+    return out[:RESULTS_MAX]
+
+
+def question(t: dict, why: str, other: str) -> tuple[str, list[str]]:
+    key = _key(t)
+    if why == "dropped":
+        return f"{other} was dropped. Start {key} anyway, or drop it too?", [START, DROP]
+    return f"{other} is not found. Start {key} anyway, or remove the wait?", [START, REMOVE]
+
+
+def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
+    """Put the one question on the waiting ticket, under its lock only if it still waits on the same ref.
+    Returns True when asked."""
+    from orch import tickets
+
+    text, options = question(t, why, other)
+    fresh = tickets.load(root, t["id"])
+    if fresh.get("status") != "waiting" or fresh.get("waiting_on") != w:
+        return False
+    import json
+
+    tickets.ask(
+        root,
+        t["id"],
+        text,
+        options,
+        None,
+        by,
+        kind=QUESTION_KIND,
+        action=json.dumps({"start_when": {"ref": str(w.get("ref") or ""), "why": why}}),
+    )
+    return True
+
+
+def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
+    """Act on a person's answer to the start-when question. Returns the history line, if any."""
+    act = q.get("action") if isinstance(q.get("action"), dict) else {}
+    sw = act.get("start_when")
+    if not isinstance(sw, dict) or str(by).startswith("agent:"):
+        return None
+    from orch import runs, runs_live, tickets
+
+    ans = q.get("answer")
+    ref = str(sw.get("ref") or "")
+    if ans == DROP:
+        tickets.set_status(root, tid, "dropped", by)
+        return None
+    if ans == REMOVE:
+        t = tickets.load(root, tid)
+        if t.get("status") == "waiting":
+            tickets.wait(root, tid, None, None, by, clear=True)
+        return None
+    if ans != START:
+        return None
+    t = tickets.load(root, tid)
+    if t.get("status") == "waiting":
+        tickets.wait(root, tid, None, None, by, clear=True)
+    word = "was dropped" if sw.get("why") == "dropped" else "is not found"
+    runs.pending_add(
+        root, tid, by, "event", f"{ref}, the ticket this waited on, {word}. The person said: start "
+        f"{_key(t)} anyway. Go on with it.", "start-when",
+    )  # fmt: skip
+    try:
+        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
+        how = f"run {r['run']}"
+    except runs.Busy:
+        how = "it waits in line for a free slot"
+    except Exception as e:  # noqa: BLE001 - the reason goes into the history
+        how = f"it could not start: {e}"
+    line = f"Started the helper: you said start anyway ({how})."
+    tickets.log(root, tid, line, "orch")
+    return line

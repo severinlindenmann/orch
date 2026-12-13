@@ -248,7 +248,9 @@ def test_wait_until_and_on(proj, run, new_ticket, validate):
         assert run("ticket", "wait", tid, "--on", on)[0] == 0
         t = read(proj, tid)
         validate(t)
-        assert t["waiting_on"] == want and t["status"] == "waiting"
+        got = {k: v for k, v in t["waiting_on"].items() if k != "at"}  # ORCH-4060: when it was set
+        assert got == ({**want, "on": "review"} if want["kind"] == "ticket" else want)
+        assert t["status"] == "waiting"
     assert run("wait", tid, "--until", "garbage")[0] == 2
     assert run("wait", tid, "--on", "nokind:x")[0] == 2
     assert run("wait", tid, "--on", "time:2026-11-05T08:00:00Z")[0] == 2  # a time is --until

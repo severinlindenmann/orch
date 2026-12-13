@@ -59,6 +59,7 @@ from orch import (
     runs,
     runs_live,
     runwatch,
+    startwhen,
     stuck,
     tickets,
 )
@@ -405,21 +406,15 @@ def _wakes(root: Path) -> list[dict]:
                     }
                 )  # fmt: skip
             continue
-        try:
-            other = tickets.load(root, tickets.resolve(root, str(w.get("ref") or "")))
-        except Exception:  # noqa: BLE001, S112 - an unknown ticket wakes nothing
-            continue
-        if other.get("status") in FINISHED:
-            out.append(
-                {
-                    "ticket": t["id"], "key": _key(t), "action": "wake", "t": t,
-                    "other": _key(other), "other_status": other.get("status"),
-                }
-            )  # fmt: skip
+        seen = startwhen.look(root, t, w)  # ORCH-4060: Review or Done as the wait asks, never Dropped
+        if seen is not None:
+            out.append({"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen})
     return out
 
 
-def wake_text(row: dict) -> str:
+def wake_text(row: dict, root: Path | None = None) -> str:
+    if row.get("kind") != "pr" and root is not None:
+        return startwhen.wake_text(root, row)
     if row.get("kind") == "pr":
         return (
             f"The helper watcher: {row['other']}, which you waited on, is {row['other_status']} now. "
@@ -611,9 +606,16 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             line = _nudge(root, row, state, now)
         elif action == "forget":
             state.pop(tid, None)
+        elif action == "ask":
+            with contextlib.suppress(Exception):
+                if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
+                    done.append({**public, "done": True, "text": ""})
         elif action == "wake":
-            tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
-            runs.pending_add(root, tid, BY, "event", wake_text(row), VIA)
+            if row.get("kind") == "pr":
+                tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
+            elif not tickets.clear_wait_if(root, tid, row["w"], BY):
+                continue  # ORCH-4060: another pass or a click cleared it first and starts it: never twice
+            runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
             try:
                 r = runs.start(root, tid, runs_live.AUTOMATION_BY)
                 how = f"run {r['run']}"
@@ -624,7 +626,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             what = (
                 f"which it waited on, is {row['other_status']}"
                 if row.get("kind") == "pr"
-                else "the ticket it waited on, is finished"
+                else f"the ticket it waited on, is {startwhen.WORDS.get(row['other_status'], 'finished')}"
             )
             line = f"Started the helper again: {row['other']}, {what} ({how})."
         elif action == "leave":
