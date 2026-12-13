@@ -496,12 +496,29 @@ final class Recording {
         let key = SymmetricKey(size: .bits256)
         guard keys.put(id, key), let back = keys.get(id),
               back.withUnsafeBytes({ Data($0) }) == key.withUnsafeBytes({ Data($0) }) else { throw CaptureError.key }
+        // A start that fails leaves nothing (ORCH-3816 G): no folder, no Keychain key, no info.json saying "recording"
+        // until the crash sweep turns it into an empty "stopped" recording.
+        do {
+            try begin(keys: keys, key: key, idBytes: idBytes, app: app, bundles: bundles, consentAt: consentAt,
+                      fake: fake, forWorkspaces: forWorkspaces, fakeMic: fakeMic)
+        } catch {
+            for c in captures { c.stop() }
+            for w in writers.values { try? w.handle.close() }
+            writers = [:]
+            try? FileManager.default.removeItem(at: folder)
+            keys.remove(id)
+            throw error
+        }
+    }
+
+    /// The part of the start that can fail after the key is kept: the folder, both tracks, info.json, the captures.
+    private func begin(keys: KeyStore, key: SymmetricKey, idBytes: Data, app: String, bundles: Set<String>,
+                       consentAt: Date, fake: Bool, forWorkspaces: [String], fakeMic: MicEngine?) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         chmod(folder.deletingLastPathComponent().path, 0o700)
         for t in [Track.me, .others] {
             guard let w = TrackWriter(folder: folder, track: t, idBytes: idBytes, key: key) else {
-                keys.remove(id)
                 throw CaptureError.files
             }
             try w.details(["app": app, "started": iso.string(from: startedAt), "consent": "agreed",
@@ -519,13 +536,7 @@ final class Recording {
         captures = fakeMic != nil ? (inPerson ? [mic] : [mic, FakeCapture(work: work, tracks: [.others])])
             : fake ? [FakeCapture(work: work, tracks: inPerson ? [.me] : [.me, .others])]
             : inPerson ? [mic] : [mic, sound]
-        do {
-            for c in captures { try c.start { [weak self] t, s, pcm in self?.take(t, s, pcm) } }
-        } catch {
-            for c in captures { c.stop() }
-            stop(why: "could not start the recording")
-            throw error
-        }
+        for c in captures { try c.start { [weak self] t, s, pcm in self?.take(t, s, pcm) } }
     }
 
     /// Someone joined: from now on nothing is kept until resume(); a buffer that reaches into a pause is dropped.
@@ -970,6 +981,18 @@ func micSwitchSelftest() -> Int {
         while Date() < end { if ok() { return true }; Thread.sleep(forTimeInterval: 0.02) }
         return ok()
     }
+
+    // 0. A microphone that cannot start (ORCH-3816 G): nothing is recorded and nothing is left behind.
+    let recordings = home.appendingPathComponent("recordings")
+    func listed(_ u: URL) -> [String] { ((try? FileManager.default.contentsOfDirectory(atPath: u.path)) ?? []).sorted() }
+    let keysBefore = listed(home.appendingPathComponent("keys"))
+    let dead = FakeMicEngine([FakeMicEngine.device(48000)], feeds: true)
+    dead.raise = true
+    let failedStart = try? Recording(home: home, keys: keys, app: "Teams", bundles: [], consentAt: Date(), fake: false,
+                                     fakeMic: dead) { _ in }
+    check(failedStart == nil && listed(recordings).isEmpty && listed(home.appendingPathComponent("keys")) == keysBefore
+          && leftOpenRecordings(home: home).isEmpty,
+          "a recording that cannot start leaves no folder, no key and nothing marked recording")
 
     // 1. Another microphone (48 kHz -> 44.1 kHz): the same recording goes on with it.
     let mic1 = FakeMicEngine([FakeMicEngine.device(48000)], feeds: true)

@@ -2,6 +2,7 @@
 once when the page opened, and the counts were read up to four times side by side. Now a read goes through the
 core's read worker (one long-lived process) and one counts answer serves every ask of the next few seconds."""
 
+import math
 import subprocess
 import threading
 import time
@@ -226,3 +227,73 @@ def test_ORCH_3673_after_a_click_a_request_does_not_wait_behind_a_queued_renewal
             break
         time.sleep(0.05)
     assert calls.count(list(server.COUNTS)) == 2  # the queued renewal of a forgotten answer read nothing
+
+
+def test_ORCH_3806_a_click_keeps_the_old_answer_while_a_slow_read_renews_it(ws, monkeypatch):
+    """A click emptied every kept answer: the next page waited 15 s for a 14 s read and came up blank."""
+    hold, answers = threading.Event(), iter([{"n": 1}, {"n": 2}])
+
+    def read_json(root, orch_bin, argv, timeout=10):
+        got = next(answers)
+        if got["n"] == 2:
+            hold.wait(5)
+        return got
+
+    monkeypatch.setattr(server, "read_json", read_json)
+    monkeypatch.setattr(server, "FORGOT_WAIT", 0.2)
+    assert server.read_counts(ws) == {"n": 1}
+    server.forget_counts()
+    started = time.monotonic()
+    assert server.read_counts(ws) == {"n": 1}  # the old answer after a short wait, not a blank
+    assert time.monotonic() - started < 2
+    hold.set()
+    for _ in range(100):
+        if server._KEPT[(str(ws), "None", server.COUNTS)][1] == {"n": 2}:
+            break
+        time.sleep(0.05)
+    assert server.read_counts(ws) == {"n": 2}
+
+
+def test_ORCH_3806_only_a_click_that_may_change_something_forgets_and_only_what_it_changes(ws, monkeypatch):
+    n = [0]
+
+    def read_json(root, orch_bin, argv, timeout=10):
+        n[0] += 1
+        return {"n": n[0]}
+
+    monkeypatch.setattr(server, "read_json", read_json)
+    counts = server.read_counts(ws)
+    listed = server.kept_read(ws, None, server.CHECKUP_LIST)
+    for op, code in (("settings.set", 400), ("settings.set", 403), ("checkup.start", 409)):
+        server.forget_after(op, code)  # refused: nothing changed
+    assert server.read_counts(ws) == counts and server.kept_read(ws, None, server.CHECKUP_LIST) == listed
+    server.forget_after("checkup.start", 200)
+    assert server.read_counts(ws) == counts  # a check-up click never changes the counts
+    assert server.kept_read(ws, None, server.CHECKUP_LIST) != listed
+    server.forget_after("record.delete_detail", 504)  # cut off after the write: it may have happened
+    assert server.read_counts(ws) != counts
+
+
+def test_ORCH_3806_a_failed_read_after_a_click_does_not_make_every_page_wait(ws, monkeypatch):
+    answers = iter([{"n": 1}, None, {"n": 3}])
+    monkeypatch.setattr(server, "read_json", lambda *a, **k: next(answers))
+    assert server.read_counts(ws) == {"n": 1}
+    server.forget_after("settings.set", 500)  # failed after the write: it may have changed something
+    assert server.read_counts(ws) == {"n": 1}  # the read failed: the old answer
+    hit = server._KEPT[(str(ws), "None", server.COUNTS)]
+    assert hit[0] != -math.inf and hit[1] == {"n": 1}  # an older answer now, served without the wait
+
+
+def test_ORCH_3806_a_check_up_click_keeps_a_counts_read_on_its_way(ws, monkeypatch):
+    hold = threading.Event()
+
+    def read_json(root, orch_bin, argv, timeout=10):
+        hold.wait(5)
+        return {"argv": list(argv)}
+
+    monkeypatch.setattr(server, "read_json", read_json)
+    server.kept_read(ws, None, server.COUNTS, wait=0)  # a first counts read starts
+    server.forget_after("checkup.start", 200)  # it is not about the counts
+    hold.set()
+    assert server.read_counts(ws) == {"argv": list(server.COUNTS)}
+    assert (str(ws), "None", server.COUNTS) in server._KEPT  # kept, not thrown away as from before the click

@@ -183,9 +183,11 @@ async fn serve() -> Result<(), String> {
         tokio::spawn(orch_transcription::jobs::unloader(app.clone(), idle));
     }
     tracing::info!("listening on {}", cfg.listen);
+    let stop = orch_transcription::shutdown_signal();
     axum::serve(listener, orch_transcription::router(app))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            let why = stop.await;
+            tracing::info!("stopping ({why}): open calls finish, a running job waits for its key after the next start");
         })
         .await
         .map_err(|e| e.to_string())
