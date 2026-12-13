@@ -63,7 +63,6 @@ module.exports = {
     await page.locator('a[data-key="addons-tile-lessons"]').click();
     await page.waitForFunction(() => location.hash === '#addon/lessons', null, { timeout: 20000 });
 
-    for (const name of ['automation', 'lessons']) if (!wasOn.has(name)) addonOff(name);
-    await until(s => !(s.addons || []).some(a => (a.name === 'lessons' && !wasOn.has('lessons')) || (a.name === 'automation' && !wasOn.has('automation'))), 'the add-ons off again');
+    for (const name of ['automation', 'lessons']) if (!wasOn.has(name)) await addonOff(name);  // it waits until the state no longer lists it
   },
 };
