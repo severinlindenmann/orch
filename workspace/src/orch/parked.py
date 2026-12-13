@@ -7,7 +7,8 @@ Needs you number. Nothing is lost: its questions and rows are kept on the ticket
 the wait ends, a person brings it back (`orch ticket wait <key> --clear`) or it moves to To do; `orch needs
 --parked` and Home list what is parked, with the reason.
 
-Not parked: a wait on a question (that is the row), a helper that could not start (`start`), a wait on a pull
+Not parked: a wait on a question (that is the row), a helper that could not start (`start`), a start an
+add-on held (`hold`, ORCH-4047: `orch needs` names it once it is old and not lifted), a wait on a pull
 request, and a wait whose time has passed or whose ticket is finished (the wait ended: the rows are back).
 
 Pure over ticket dicts and index rows (status + waiting_on); nothing is stored.
@@ -54,6 +55,8 @@ def why(ticket: dict, now: str | None = None, status_of: Callable[[str], str | N
     if status != "waiting" or not isinstance(w, dict) or w.get("kind") not in KINDS:
         return None
     if w.get("start") is True:  # its helper could not start: that needs the person
+        return None
+    if isinstance(w.get("hold"), str):  # an add-on held its start (ORCH-4047): needs names it when it is old
         return None
     until = w.get("until")
     if isinstance(until, str) and until < (now or _now()):

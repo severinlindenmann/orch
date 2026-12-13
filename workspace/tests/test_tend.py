@@ -227,7 +227,7 @@ def test_a_ticket_waiting_on_a_finished_ticket_is_started_again_once(proj, run, 
     assert [a["action"] for a in res["actions"]] == ["wake"]
     assert starts == [(tid, runs_live.AUTOMATION_BY, {})]
     assert any("is in Review now" in i["text"] for i in runs.undelivered(proj, tid))
-    assert tickets.load(proj, tid)["status"] == "active"
+    assert tickets.load(proj, tid)["status"] == "ready"  # ORCH-4047: To do; the fake start leaves it
     assert "Started the helper again" in _history(proj, tid)[-1]
     assert tend.run(proj)["actions"] == []  # never twice
 
@@ -260,7 +260,7 @@ def test_a_ticket_waiting_on_a_pr_wakes_only_when_it_is_merged(proj, run, new_ti
     assert any(
         f"{PR_URL}, which you waited on, is merged now" in i["text"] for i in runs.undelivered(proj, tid)
     )
-    assert tickets.load(proj, tid)["status"] == "active"
+    assert tickets.load(proj, tid)["status"] == "ready"  # ORCH-4047: To do; the fake start leaves it
     assert "is merged" in _history(proj, tid)[-1]
     assert tend.run(proj)["actions"] == []  # never twice
 
@@ -707,3 +707,22 @@ def test_a_draft_pull_request_is_not_reported_as_a_failed_check(proj, run, new_t
     assert f"Pull request {draft}: a draft" in text
     assert f"Pull request {red}: a check failed" in text
     assert f"Pull request {old}: checks not finished" in text
+
+
+def test_a_start_hold_whose_reason_is_over_is_lifted_by_the_pass(proj, new_ticket, monkeypatch):
+    """ORCH-4047: the pass lifts a start hold that ran out (startask.expire) and says so."""
+    from orch import startask
+
+    tid = new_ticket()
+    startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+    key = tickets.load(proj, tid).get("key") or tid
+    monkeypatch.setattr(startask, "expire", lambda root, now=None: [f"{key}: the hold ran for 30 minutes"])
+    res = tend.run(proj)
+    assert (key, "lift") in _actions(res)
+    assert f"{key}: no longer held: the hold ran for 30 minutes" in tend.text(res)
+
+    def broken(root, now=None):
+        raise OSError("boom")
+
+    monkeypatch.setattr(startask, "expire", broken)
+    assert "lift" not in [a["action"] for a in tend.run(proj)["actions"]]  # a broken ask never stops the pass

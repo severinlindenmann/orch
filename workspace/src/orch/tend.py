@@ -579,6 +579,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     done = []
     if not dry_run:
         done += _computer_switch(root, state, now)
+        done += _lift_holds(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]
@@ -674,6 +675,24 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     except Exception as e:  # noqa: BLE001 - a broken dispatcher never stops the watcher's own pass
         disp = {"on": True, "error": str(e)}
     return {"paused": False, "actions": done, "queue": queue(root), "dispatcher": disp}
+
+
+def _lift_holds(root: Path, now: float) -> list[dict]:
+    """ORCH-4047: a start hold an add-on put on a ticket (startask.hold) ends after startask.HOLD_S, so the
+    dispatcher below may start the ticket (and that start asks the add-ons again)."""
+    from orch import startask
+
+    try:
+        lines = startask.expire(root, now)
+    except Exception:  # noqa: BLE001 - a broken add-on never stops the watcher's own pass
+        return []
+    out = []
+    for line in lines:
+        key, _, why = line.partition(": ")
+        out.append(
+            {"ticket": None, "key": key, "action": "lift", "done": True, "text": f"no longer held: {why}"}
+        )
+    return out
 
 
 def _nudge(root: Path, row: dict, state: dict, now: float) -> str:

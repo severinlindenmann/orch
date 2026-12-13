@@ -812,3 +812,24 @@ def test_a_cherry_pick_ends_the_hold_only_by_its_own_pr_number(tmp_path, fixed_b
     out = go(tmp_path, changes=[SAFE, RELAY, picked], state=st, security_verdicts=verdicts)
     assert any(d.startswith("dispatch:") for d in out["did"]) is cleared
     assert any("waits for every security OK" in x for x in out["lines"]) is not cleared
+
+
+def test_the_keeper_names_a_review_whose_ticket_waits_on_an_old_start_hold(proj):
+    """ORCH-4047: release R80 waited ~36 h on three reviews held by "Monitor: Processor overloaded"."""
+    import time
+    from types import SimpleNamespace
+
+    from orch import startask, tickets
+
+    tid = tickets.create(proj, "Security review #1", "human:t")["id"]
+    w = SimpleNamespace(root=proj)
+    assert secreview._held_line(w, tid) is None and secreview._held_line(w, None) is None
+    startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+    assert secreview._held_line(w, tid) is None  # a fresh hold: the review is simply not started yet
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - startask.NAMED_S - 60))
+
+    def op(t):
+        t["waiting_on"]["at"] = at
+
+    tickets.apply_op(proj, tid, op, by="human:t")
+    assert "longer than a hold lasts" in secreview._held_line(w, tid)
