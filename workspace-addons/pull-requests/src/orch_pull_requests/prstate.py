@@ -118,8 +118,9 @@ def _one(node: dict) -> tuple[str, str] | None:
     return name, "PENDING"
 
 
-def checks(raw: list | None) -> dict:
-    """{word, passed, failed, running, failed_names} from a statusCheckRollup's context nodes."""
+def checks(raw: list | None, more: bool = False) -> dict:
+    """{word, passed, failed, running, failed_names} from a statusCheckRollup's context nodes. more: GitHub has
+    more checks than were read (past 100): never "passed" then, a failed one may be among them."""
     rows = [r for r in (_one(n) for n in _newest(raw)) if r is not None]
     rows = [(n, s) for n, s in rows if not (s == "SKIPPED" and UNEXPANDED in n)]
     passed = sum(1 for _, s in rows if s in ("SUCCESS", "SKIPPED"))
@@ -129,7 +130,7 @@ def checks(raw: list | None) -> dict:
         word = "none"
     elif bad:
         word = "failed"  # a failed job is an answer even while others still run
-    elif running:
+    elif running or more:
         word = "running"
     else:
         word = "passed"
@@ -191,6 +192,7 @@ def row(repo: str, pr: dict) -> dict | None:
         commit = nodes[-1].get("commit") or {}
     rollup = commit.get("statusCheckRollup") or {}
     ctx = ((rollup.get("contexts") or {}).get("nodes")) or []
+    more = ((rollup.get("contexts") or {}).get("pageInfo") or {}).get("hasNextPage") is True
     out = {
         "repo": repo,
         "number": pr["number"],
@@ -205,7 +207,7 @@ def row(repo: str, pr: dict) -> dict | None:
         "updated_at": str(pr.get("updatedAt") or ""),
         "created_at": str(pr.get("createdAt") or ""),  # the page's "opened per day" chart
         "merged_at": str(pr.get("mergedAt") or ""),  # and its "merged per day"
-        "checks": checks(ctx),
+        "checks": checks(ctx, more),
     }
     out["merge"] = merge_word(pr)
     out["status"] = status_word(out)

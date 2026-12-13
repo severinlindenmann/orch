@@ -52,7 +52,7 @@ def read_json(p: Path, default=None, max_bytes: int = STATE_MAX):
         if p.is_symlink() or p.stat().st_size > max_bytes:
             return default
         return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deep to read (ORCH-3808)
         return default
 
 
@@ -108,6 +108,17 @@ def trim_state(s: dict, cap: int = STATE_MAX) -> str:
 
 def save_state(root: Path, s: dict) -> None:
     _write(base(root) / "state.json", trim_state(s))
+
+
+@contextlib.contextmanager
+def state_lock(root: Path, wait: float = 10.0):
+    """One writer of state.json at a time: the loop's tick and the CLI's read-change-save (a press, a dry run, a
+    stop) wait for each other instead of overwriting each other's change (ORCH-3825). Yields False when it could not
+    be had within `wait` seconds."""
+    from orch.procs import file_lock
+
+    with file_lock(base(root) / "state.lock", wait) as got:
+        yield got
 
 
 def save_now(root: Path, doc: dict) -> None:
@@ -198,7 +209,9 @@ def audit(root: Path, entry: dict) -> None:
     with contextlib.suppress(OSError):
         if p.exists() and p.stat().st_size > AUDIT_MAX:
             os.replace(p, b / "actions.1.jsonl")
-    with open(p, "a", encoding="utf-8") as f:
+    # best effort: a full disk (ENOSPC) or a locked file never aborts the tick before holds, limits and
+    # pending stops are saved (ORCH-3825)
+    with contextlib.suppress(OSError), open(p, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
@@ -271,9 +284,8 @@ def own_rules(root: Path) -> tuple[list[dict], list[dict]]:
         if f.is_symlink():
             bad.append({"file": f.name, "error": "a link; Monitor does not follow it"})
             continue
-        raw = read_json(f)
         try:
-            r = validate(raw)
+            r = validate(read_json(f))
             if r["id"] != f.stem:
                 raise RuleError("The file name and the rule id differ.")
             if r["state"] == "on" and r["then"]["do"] in ("stop", "clean") and r.get("allowed_hash") != content_hash(r):

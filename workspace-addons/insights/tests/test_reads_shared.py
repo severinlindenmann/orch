@@ -163,6 +163,24 @@ def test_a_read_on_its_way_during_a_click_is_not_kept(ws, monkeypatch):
     assert server.read_counts(ws) == {"n": 2}  # read again, not the answer from before the click
 
 
+def test_an_answer_that_cannot_be_renewed_is_dropped_after_a_while(ws, monkeypatch):
+    answers = iter([{"n": 1}, None, None])
+    monkeypatch.setattr(server, "read_json", lambda *a: next(answers))
+    assert server.read_counts(ws) == {"n": 1}
+    monkeypatch.setattr(server, "KEPT_FRESH", 0.0)
+
+    def settle():
+        for _ in range(50):
+            if not server._RENEWING:
+                break
+            time.sleep(0.05)
+
+    assert server.read_counts(ws) == {"n": 1}  # renew fails: old numbers stay for now
+    settle()
+    monkeypatch.setattr(server, "KEPT_LIVES", 0.0)
+    assert server.read_counts(ws) is None  # too old: no number is better than a very old one
+
+
 def test_ORCH_3673_old_answers_are_renewed_one_at_a_time_first_answers_at_once(ws, monkeypatch):
     """An open after a quiet half minute found six old answers and renewed them all at once (seconds of processor
     each): renewals of shown answers take one lane; a first answer a request waits for does not wait for it."""

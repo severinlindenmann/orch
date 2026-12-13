@@ -30,6 +30,8 @@ is turned on by the person, with its own rules for what helpers may do. orch che
     orch personal notes list                 # notes you may read
     orch personal notes show "Projects/Helvetia Logistik"
     orch personal notes write "Summary of the call" < summary.md   # goes into the folder "From helpers"
+    orch personal notes write "Summary of the call" --change --based-on <Version from show> < new.md
+                                             # change your note in From helpers; refused if the person edited it since
 
 **Meetings** (recorded calls; never the sound)
 
