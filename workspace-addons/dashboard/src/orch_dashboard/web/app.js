@@ -1239,14 +1239,19 @@ function showMarkedRow() {
 }
 // Phone bottom bar (ORCH-73, master UI.tabbar): Home, Tickets, Review with the one needs-you number, More = the side menu.
 // Shown only up to 720 px (master CSS); the top bar comes back while the side menu is open.
+// ORCH-3733: a phone has one bottom bar; the live page's bar is a tab here (window.LiveBar.tab) that shows it above.
+let tabbarArgs = null;
+window.repaintTabbar = () => { if (tabbarArgs) paintTabbar(...tabbarArgs); };
 function paintTabbar(here, needCount, needsWords) {
   if (!window.UI?.tabbar) return;
+  tabbarArgs = [here, needCount, needsWords];
   const open = document.querySelector('.sidebar')?.dataset.open === 'true';
+  const live = snapshot ? null : window.LiveBar?.tab?.(here) || null;
   const items = [{key:'home', label:'Home', href:'#home', current:here === '#home'}, {key:'tickets', label:'Tickets', href:'#tickets', current:here === '#tickets'},
-    snapshot ? null : {key:'review', label:'Review', href:'#review', current:here === '#review', count:needCount, countLabel:needsWords},
-    {key:'more', label:'More', expanded:open, current:!!here && !['#home', '#tickets', '#review'].includes(here), controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
+    snapshot ? null : {key:'review', label:'Review', href:'#review', current:here === '#review', count:needCount, countLabel:needsWords}, live,
+    {key:'more', label:'More', expanded:open, current:!!here && !live?.current && !['#home', '#tickets', '#review'].includes(here), controls:'side-menu', testid:'tabbar-more', onClick:() => setMenu(document.querySelector('.sidebar').dataset.open !== 'true')}].filter(Boolean);
   let bar = document.getElementById('tabbar');
-  if (!bar || bar.children.length !== items.length) {
+  if (!bar || [...bar.children].map(c => c.dataset.tab).join() !== items.map(it => it.key).join()) {
     bar?.remove();
     bar = window.UI.tabbar(items, {id:'tabbar', label:'Main'});
     bar.dataset.testid = 'tabbar';

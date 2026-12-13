@@ -2694,7 +2694,9 @@ async function keyboard(page, dash) {
   await page.waitForTimeout(250);
   const mode1 = await page.evaluate(() => window.LiveLayer.mode);
   if (mode1 !== 'bar') throw new Error(`one Esc from the layer ${mode0} went to ${mode1}, not the bar`);
-  if (!(await page.evaluate(() => document.activeElement?.matches?.('[data-key="live-open"]')))) throw new Error('after Esc the keyboard is not on the bar\'s Open');
+  // ORCH-3733: a phone has one bottom bar; the Live bar is put away with the sheet, so the keyboard lands on its tab
+  const back = await page.evaluate(() => document.activeElement?.matches?.('[data-key="live-open"], #tabbar [data-tab="live"]'));
+  if (!back) throw new Error('after Esc the keyboard is not on the bar\'s Open (on a phone: the Live tab)');
 }
 
 // Step 31: two tabs. A pin and a new name made in one tab show in the other on its next look (no reload).
