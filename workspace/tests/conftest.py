@@ -12,6 +12,7 @@ from pathlib import Path
 
 import agent_guard
 import ci_parts
+import proc_guard
 import pytest
 import svc_guard
 
@@ -360,10 +361,12 @@ def pytest_sessionfinish(session, exitstatus):
     """Read-only guard, run by the controller only. The real ~/.orch-tool must look the same after the run:
     any file that changed fails the session (the message says: content changed, or only touched). New fallback
     trace lines are printed; they fail the session when they come from this session's own processes, and only
-    warn when a foreign process wrote them."""
+    warn when a foreign process wrote them. Every process (workers too): programs a test left running are
+    stopped and fail the session (ORCH-4072)."""
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    proc_guard.check(session, [factory.getbasetemp()] if factory else [])
     if hasattr(session.config, "workerinput"):
         return
-    factory = getattr(session.config, "_tmp_path_factory", None)
     left = agent_guard.sweep(factory.getbasetemp()) if factory else []
     if left:  # a child process ran a real copilot with a test's home (removed now)
         print(f"\nREAL agent tool ran in the tests, removed what it unpacked: {left}", file=sys.stderr)
