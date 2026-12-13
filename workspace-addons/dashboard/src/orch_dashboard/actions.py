@@ -337,9 +337,13 @@ def _ticket_new(a):
             "steps",
             "human_review",
             "keep_key",
+            "start_when",
         ),
     )
     flags = [f"--parent={_tid(a['parent'])}"] if a.get("parent") else []
+    # ORCH-4061: Start after a ticket; the core checks the ticket and the event
+    if a.get("start_when") is not None:
+        flags += _start_when_flags(a["start_when"])
     if "keep_key" in a:  # ORCH-3022: Keep it as a key and save; the core finds the value and checks the name
         flags.append(f"--keep-key={_key_name(a['keep_key'])}")
     # ORCH-424: the Human review needed box; sent only when the person changed it from the workspace default
@@ -368,6 +372,21 @@ def _ticket_new(a):
     _new_texts(a)  # checked here, sent on stdin (new_ticket_input)
     flags.append("--texts-stdin")
     return ["ticket", "new"], flags, []
+
+
+START_WHEN_EVENTS = ("review", "done")  # orch.startwhen.EVENTS
+
+
+def _start_when_flags(v) -> list[str]:
+    """{ref, on} from the New ticket page's Start after a ticket: `--start-when <ref> --event <on>`."""
+    if not isinstance(v, dict) or set(v) - {"ref", "on"}:
+        raise BadRequest("Start after a ticket needs the ticket and when it starts.")
+    ref, on = v.get("ref"), v.get("on", "review")
+    if not (isinstance(ref, str) and TICKET_REF.fullmatch(ref)):
+        raise BadRequest("Pick the ticket it starts after.")
+    if on not in START_WHEN_EVENTS:
+        raise BadRequest("It starts when the other ticket is in Review or Done.")
+    return [f"--start-when={ref}", f"--event={on}"]
 
 
 def _new_texts(a) -> dict:

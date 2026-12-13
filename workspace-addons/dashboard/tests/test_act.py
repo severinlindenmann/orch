@@ -1827,6 +1827,25 @@ def test_ticket_new_epic(value):
         actions._ticket_new({"title": "Dashboard fixes", "epic": "true"})
 
 
+def test_ticket_new_start_when():
+    # ORCH-4061: Start after a ticket on the New ticket page; the core checks loops, dropped and the event
+    _, flags, _ = actions._ticket_new({"title": "Newsletter", "start_when": {"ref": "ORCH-12", "on": "done"}})
+    assert "--start-when=ORCH-12" in flags and "--event=done" in flags
+    _, flags, _ = actions._ticket_new({"title": "Newsletter", "start_when": {"ref": "t_abcdef"}})
+    assert "--start-when=t_abcdef" in flags and "--event=review" in flags
+    _, flags, _ = actions._ticket_new({"title": "Newsletter"})
+    assert not [f for f in flags if f.startswith(("--start-when", "--event"))]
+    for bad in (
+        "ORCH-12",
+        {"ref": "--help"},
+        {"ref": "ORCH-12", "on": "dropped"},
+        {"ref": "ORCH-12", "on": "review", "workspace": "mkt"},
+        {"on": "review"},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions._ticket_new({"title": "Newsletter", "start_when": bad})
+
+
 def test_copies_clean_is_one_fixed_argv_and_takes_no_arguments():
     from orch_dashboard.actions import BadRequest, build_argv
 

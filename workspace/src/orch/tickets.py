@@ -5921,7 +5921,7 @@ def wait(
 
             startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
             w = startwhen.value(w["ref"], event or startwhen.DEFAULT)
-            note = startwhen.note(w)
+            note = startwhen.note(w, root)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)

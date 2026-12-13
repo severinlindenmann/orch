@@ -73,3 +73,23 @@ def test_turning_it_on_stays_a_free_click():
     assert not actions.turns_review_off("ticket.edit", {"ticket": "t_abcdef", "human_review": True})
     assert not actions.turns_review_off("ticket.new", {"title": "Spring campaign"})
     assert actions.turns_review_off("ticket.edit", {"ticket": "t_abcdef", "human_review": False})
+
+
+def test_start_when_stays_on_the_epic_only(monkeypatch):
+    # ORCH-4061: Start after a ticket waits the epic; its parts are made inside it and wait with it, not each
+    log = []
+
+    def fake_run_op(root, orch_bin, op, args, session=False):
+        log.append(args)
+        return 200, "", {"id": "t_epic001" if args.get("epic") else f"t_child{len(log):03d}"}
+
+    monkeypatch.setattr(actions, "run_op", fake_run_op)
+    args = {
+        "title": "Epic",
+        "epic": True,
+        "start_when": {"ref": "ORCH-12", "on": "review"},
+        "steps": [{"title": "One"}],
+    }
+    status, _, _ = actions.epic_new(None, "orch", args, True)
+    assert status == 200
+    assert ["start_when" in a for a in log] == [True, False]
