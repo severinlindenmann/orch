@@ -5860,11 +5860,16 @@ def wait(
     by: str,
     clear: bool = False,
     event: str | None = None,
+    workspace: str | None = None,
 ) -> dict:
     """Generic waiting: the core records waiting_on and never promises that something wakes the ticket.
-    event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py."""
+    event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py.
+    workspace (ORCH-4062): the ticket is one of that connected workspace; it is asked by relay (orch/watch.py)
+    to tell this workspace when the event happens."""
     if event is not None and not (isinstance(on, str) and on.startswith("ticket:")):
         raise Refused("--event goes with --on ticket:<key>.")
+    if workspace is not None and not (isinstance(on, str) and on.startswith("ticket:")):
+        raise Refused("--workspace goes with --on ticket:<key>.")
     if clear:
         if until or on:
             raise Refused("--clear cannot be combined with --until or --on.")
@@ -5906,7 +5911,12 @@ def wait(
         if kind == "pr":
             _check_pr_wait(root, load(root, tid), w["ref"])
         note = f"Waiting on {kind} {w['ref']}"
-        if kind == "ticket":  # ORCH-4060: an event, and no wait that can never fire right
+        if kind == "ticket" and workspace is not None:  # ORCH-4062: a ticket of another workspace
+            from orch import startwhen, watch
+
+            w = watch.value(root, w["ref"], workspace, event or startwhen.DEFAULT)
+            note = watch.note(root, w)
+        elif kind == "ticket":  # ORCH-4060: an event, and no wait that can never fire right
             from orch import startwhen
 
             startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
@@ -5922,7 +5932,14 @@ def wait(
         add_history(ticket, by, note)
 
     load(root, tid)
-    return apply_op(root, tid, op2, by=by)[0]
+    out = apply_op(root, tid, op2, by=by)[0]
+    if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
+        from orch import watch
+
+        line = watch.send_watch(root, tid)
+        if line:
+            out = {**load(root, tid), "watch_note": line}
+    return out
 
 
 def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:

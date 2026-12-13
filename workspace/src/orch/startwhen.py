@@ -118,6 +118,10 @@ def value(ref: str, on: str) -> dict:
 
 def note(w: dict, root: Path | None = None) -> str:
     """The history line. With root it names the other ticket by its key: a page hides bare ids (ORCH-4061)."""
+    if w.get("workspace") and root is not None:
+        from orch import watch
+
+        return watch.note(root, w)
     other = _load(root, str(w["ref"])) if root is not None else None
     name = _key(other) if other else w["ref"]
     return f"Waiting on ticket {name}: starts when it is {event_words(w)}"
@@ -137,10 +141,12 @@ def look(root: Path, t: dict, w: dict, now: float | None = None) -> dict | None:
     """What the watcher does with a ticket waiting on another ticket: {"action": "wake"|"ask", ...}, or
     None."""
     now = time.time() if now is None else now
+    if w.get("workspace"):  # another workspace's ticket (ORCH-4062): only an event that came by relay counts
+        from orch import watch
+
+        return watch.look(t, w)
     other = _load(root, str(w.get("ref") or ""))
     if other is None:
-        if w.get("workspace"):  # another workspace's ticket (phase 3): never looked up here
-            return None
         since = _ts(w.get("at"))
         if since is None or now - since < UNKNOWN_AFTER:
             return None  # an old wait has no time: an unknown ticket wakes nothing, as before
@@ -155,6 +161,10 @@ def look(root: Path, t: dict, w: dict, now: float | None = None) -> dict | None:
 
 def wake_text(root: Path, row: dict) -> str:
     """The waiting helper's first message: what came out of the other ticket, so it need not search."""
+    if row.get("foreign"):  # ORCH-4062: the other workspace's words stay quoted data
+        from orch import watch
+
+        return watch.wake_text(row)
     o = row.get("o") or {}
     word = WORDS.get(row["other_status"], "finished")
     title = " ".join(str(o.get("title") or "").split())
