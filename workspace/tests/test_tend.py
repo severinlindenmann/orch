@@ -758,7 +758,7 @@ def test_a_wait_for_done_ignores_review_and_wakes_on_done(proj, run, new_ticket,
     assert tend.run(proj)["actions"] == [] and starts == []
     _status(proj, other, "done")
     assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
-    assert len(starts) == 1 and _waits(proj, tid) == ("ready", None)  # ORCH-4047: To do; the fake start leaves it
+    assert len(starts) == 1 and _waits(proj, tid) == ("ready", None)  # ORCH-4047: To do after a fake start
     assert "is Done" in _history(proj, tid)[-1]
 
 
