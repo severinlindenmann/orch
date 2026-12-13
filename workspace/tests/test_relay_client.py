@@ -1767,6 +1767,29 @@ def test_workspace_text_naming_a_ticket_continues_it_once(proj, run, rel, new_ti
     assert [(r["id"], r["ticket"], r["general"]) for r in rows] == [(m["id"], tid, False)]
 
 
+def test_a_busy_ticket_keeps_the_peer_text_for_the_next_pull(proj, run, rel, new_ticket, monkeypatch):
+    """ORCH-3710: a ticket a helper holds right now (its lock busy past the wait) is no bad message: the text
+    is not marked seen, and the next pull passes it on (at-least-once, R3.1)."""
+    from orch import procs, relay, tickets
+
+    connect(run, rel)
+    tid = new_ticket("Move the server")
+    _link(run, tid)
+    monkeypatch.setattr(tickets._locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
+    lock = tickets.tickets_dir(proj) / f".lock-{tid}"
+    lock.write_text(procs.own_token(), encoding="utf-8")  # a live holder: this very process
+    m = msg("m_text000000000031", "text", {"text": "DNS is switched"}, ticket=tid)
+    rel.inbox.append(m)
+    out = run("relay", "inbox")[1]
+    assert "could not pass on" not in out
+    assert m["id"] not in relay.seen(proj) and relay.pickups(proj) == []
+    lock.unlink()
+    out = run("relay", "inbox")[1]
+    assert "DNS is switched" in out and "added to" in out
+    assert m["id"] in relay.seen(proj)
+    assert [r["id"] for r in relay.pickups(proj)] == [m["id"]]
+
+
 def test_workspace_text_naming_no_ticket_lands_in_general(proj, run, rel):
     """ORCH-2575: a message that names no ticket here is a new request: a ticket of its own (never Chat),
     which waits for the person's OK unless that workspace may give tasks here."""
@@ -3839,3 +3862,250 @@ def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
         assert "cannot answer yet" in rows[0]["text"]
         assert "Relay, Contacts" in rows[0]["text"]
         assert rows[0]["actions"] == [{"label": "Later", "later": True}]
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="chmod 000 does not stop this reader")
+def test_an_unreadable_seen_list_is_never_reset(proj, run, rel):
+    """ORCH-3722: inbox-seen.json that can't be read right now (antivirus, OneDrive) or is half written was
+    read as empty, and the next handled message wrote one id over the whole list: every saved message ran
+    again. Now the pass refuses with a next step, and the list stays as it was."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.inbox.append(msg("m_seen000000000001", "text", {"text": "First"}))
+    run("relay", "inbox")
+    p = relay._seen_path(proj)
+    before = p.read_bytes()
+    assert "m_seen000000000001" in relay.seen(proj)
+    rel.inbox.append(msg("m_seen000000000002", "text", {"text": "Second"}))
+    p.chmod(0)
+    try:
+        code, _, err = run("relay", "inbox")
+        assert code == 2 and "could not read" in err and "try again" in err
+        assert relay.seen(proj, strict=False) == {}  # a view only shows less
+    finally:
+        p.chmod(0o600)
+    assert p.read_bytes() == before
+    p.write_bytes(before[: len(before) // 2])  # a half-synced copy
+    assert run("relay", "inbox")[0] == 2
+    p.write_bytes(before)
+    assert run("relay", "inbox")[0] == 0
+    assert {"m_seen000000000001", "m_seen000000000002"} <= set(relay.seen(proj))
+
+
+def test_a_resend_of_an_id_that_waits_in_the_outbox_is_no_error(proj, run, rel, monkeypatch):
+    """ORCH-3724: a result text has a fixed id; sent again while its first copy still waits in the outbox,
+    the O_EXCL write raised FileExistsError and stopped the result loop for every other ticket."""
+    from orch import relay
+    from orch.errors import Refused
+
+    connect(run, rel)
+
+    def down(root, raw):
+        raise Refused("Can't reach relay.example right now. Check your internet and try again.")
+
+    monkeypatch.setattr(relay, "_post_message", down)
+    first = relay.send_text(proj, PEER, "Finished: X", view=False)
+    again = relay.send_text(proj, PEER, "Finished: X", view=False, mid=first["id"])
+    assert first["sent"] is False and again["sent"] is False and again["id"] == first["id"]
+    assert [f.stem for f in (proj / ".orch/outbox").glob("m_*.json")] == [first["id"]]
+
+
+# ---- ORCH-3981: local state files that can't be read or replaced right now ----------------------------
+
+
+def _unreadable(monkeypatch, *paths):
+    """read_text of these files raises a Windows-style sharing violation (antivirus, OneDrive) until undone.
+    Returns a function that makes them readable again."""
+    from pathlib import Path
+
+    real = Path.read_text
+    held = {str(p) for p in paths}
+
+    def read_text(self, *a, **kw):
+        if str(self) in held:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    return held.clear
+
+
+def test_unreadable_pickups_are_never_saved_over(proj, run, rel, monkeypatch):
+    """ORCH-3981: pickups.json read as {} on a sharing violation, and the next edit wrote one entry over the
+    whole list, so waiting peer texts were lost. Now pickup_started refuses, a peer text stays unseen and is
+    passed on once the file can be read again, and every entry is kept."""
+    from orch import relay
+
+    connect(run, rel)
+    rel.inbox.append(msg("m_text000000003981", "text", {"text": "First"}))
+    run("relay", "inbox")
+    p = relay._pickups_path(proj)
+    before = p.read_bytes()
+    assert [r["id"] for r in relay.pickups(proj)] == ["m_text000000003981"]
+    undo = _unreadable(monkeypatch, p)
+    code, _, err = run("relay", "pickups", "--started", "m_text000000003981", "--run", "r_abc123")
+    assert code == 2 and "could not read" in err
+    rel.inbox.append(msg("m_text000000003982", "text", {"text": "Second"}))
+    run("relay", "inbox")
+    assert p.read_bytes() == before
+    assert "m_text000000003982" not in relay.seen(proj)  # kept: the next pull passes it on
+    undo()
+    run("relay", "inbox")
+    assert [r["id"] for r in relay.pickups(proj)] == ["m_text000000003981", "m_text000000003982"]
+    assert "m_text000000003982" in relay.seen(proj)
+    assert relay.pickup_started(proj, "m_text000000003981", "r_abc123")
+
+
+def test_unreadable_phone_state_is_never_saved_over(proj, monkeypatch):
+    """ORCH-3981: the phone state (acks, saved files, tries) read as {} on a sharing violation; the next save
+    dropped them, so a phone text could be acked and its files saved twice."""
+    from orch import net, relay
+
+    p = relay._v3_path(proj)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    state = {
+        "acked": ["m_old0000000000001"],
+        "saved": {"m_old0000000000001:b_aaaaaaaaaaaaaaaa": ".orch/tickets/t_x/files/a.jpg"},
+        "tries": {"m_old0000000000002": {"n": 2, "first": 1.0}},
+        "lang": {"t_x": "de"},
+    }
+    p.write_text(json.dumps(state))
+    before = p.read_bytes()
+    undo = _unreadable(monkeypatch, p)
+    relay._phone_try_again(proj, "m_old0000000000003")  # counts nothing, saves nothing
+    with pytest.raises(relay.Transient):  # the pull keeps the message and tries again
+        relay._save_phone_file(proj, "t_x", "m_old0000000000004", {"blob_id": "b_bbbbbbbbbbbbbbbb"})
+    with pytest.raises(relay.Transient):
+        relay._ack_once(proj, "m_old0000000000005", "ph_iphone0001", "t_x", False, "Got it")
+    assert relay.speak_hint(proj, "t_x", "Hello there")["lang"] in ("de", "en")  # a view: no error
+    assert p.read_bytes() == before
+    undo()
+    relay._phone_try_again(proj, "m_old0000000000002")
+    after = net.read_json(p, {})
+    assert after["tries"]["m_old0000000000002"]["n"] == 3 and after["saved"] == state["saved"]
+    assert after["acked"] == state["acked"] and after["lang"] == state["lang"]
+
+
+def test_a_phone_text_waits_while_the_phone_state_is_unreadable(proj, run, rel, monkeypatch):
+    """ORCH-3981: the phone text is not marked seen (it would be lost) while its state can't be read; the next
+    pull handles it once."""
+    from orch import relay
+
+    rel.snapshot["workspaces"]["phones"] = [{"id": PHONE, "name": "Phone", "online": True, "last_seen": None}]
+    connect(run, rel)
+    p = relay._v3_path(proj)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"acked": ["m_old0000000000001"]}))
+    undo = _unreadable(monkeypatch, p)
+    rel.inbox.append(msg("m_phone00000003981", "text", {"text": "Hi"}, frm=PHONE))
+    run("relay", "inbox")
+    assert "m_phone00000003981" not in relay.seen(proj)
+    undo()
+    run("relay", "inbox")
+    assert "m_phone00000003981" in relay.seen(proj)
+    assert relay._v3_state(proj)["acked"] == ["m_old0000000000001", "m_phone00000003981"]
+
+
+def test_a_skill_refresh_that_fails_half_way_keeps_every_skill_whole(proj, run, rel, monkeypatch):
+    """ORCH-3981: refresh deleted each shared skill and then moved the new one in; a Windows lock on skill 2
+    left it missing. Now each old copy stays until its new one is in, and the next refresh finishes."""
+    from orch import relay
+
+    def two(ver, body):
+        return [
+            {"name": n, "version": ver, "files": {"SKILL.md": b64(f"---\nname: {n}\n---\n{body}".encode())}}
+            for n in ("acme-a", "acme-b")
+        ]
+
+    connect(run, rel)
+    rel.snapshot.update(version=1, skills=two(1, "old"))
+    assert run("relay", "refresh")[0] == 0
+    a, b = proj / ".agents/skills/acme-a", proj / ".agents/skills/acme-b"
+    real = os.replace
+
+    def locked_b(src, dst, *x, **kw):
+        if str(src).endswith(os.path.join("skills", "acme-b")) and "tmp-refresh" in str(src):
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst, *x, **kw)
+
+    monkeypatch.setattr(relay.os, "replace", locked_b)
+    rel.snapshot.update(version=2, skills=two(2, "new"))
+    with pytest.raises(PermissionError):
+        relay.refresh(proj)
+    assert (a / "SKILL.md").read_text().endswith("new")  # skill 1 went in whole
+    assert (b / "SKILL.md").read_text().endswith("old") and (b / ".orch-shared").exists()  # skill 2 kept
+    assert json.loads((proj / ".orch/secrets/shared.json").read_text())["version"] == 1  # retried next time
+    monkeypatch.setattr(relay.os, "replace", real)
+    assert run("relay", "refresh")[0] == 0
+    assert (b / "SKILL.md").read_text().endswith("new")
+    assert sorted(p.name for p in (proj / ".agents/skills").iterdir() if p.name.startswith(".")) == []
+    assert json.loads((proj / ".orch/secrets/shared.json").read_text())["version"] == 2
+    # neither copy went back in last time (the old one is the only copy): it is put back, never deleted
+    old = proj / ".agents/skills/.acme-b.orch-old"
+    b.rename(old)
+    monkeypatch.setattr(relay.os, "replace", locked_b)
+    rel.snapshot.update(version=3, skills=two(3, "newer"))
+    with pytest.raises(PermissionError):
+        relay.refresh(proj)
+    assert (b / "SKILL.md").read_text().endswith("new") and not old.exists()
+
+
+def _locked_replace(monkeypatch, match):
+    """procs.replace (every state write of net.write_atomic) raises a Windows lock for targets whose name
+    matches, until undone."""
+    from orch import procs
+
+    real = procs.replace
+    on = [True]
+
+    def replace(src, dst):
+        if on and match(os.path.basename(str(dst))):
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst)
+
+    monkeypatch.setattr(procs, "replace", replace)
+    return lambda: on.clear()
+
+
+def test_a_locked_inbox_file_keeps_the_message_for_the_next_pull(proj, run, rel, monkeypatch):
+    """ORCH-3981: a message file that can't be written right now raised out of the pull with every message
+    of it; now only that one is not acked, the relay keeps it, and the next pull saves and handles it once."""
+    from orch import relay, runs
+
+    connect(run, rel)
+    undo = _locked_replace(monkeypatch, lambda n: n == "m_text000000003983.json")
+    rel.inbox.append(msg("m_text000000003983", "text", {"text": "Locked"}))
+    rel.inbox.append(msg("m_text000000003984", "text", {"text": "Free"}))
+    assert run("relay", "inbox")[0] == 0
+    assert "m_text000000003983" not in rel.acked and "m_text000000003984" in rel.acked
+    assert "m_text000000003983" not in relay.seen(proj)
+    undo()
+    assert run("relay", "inbox")[0] == 0
+    assert "m_text000000003983" in rel.acked and "m_text000000003983" in relay.seen(proj)
+    rows = [r for r in relay.pickups(proj) if r["id"] == "m_text000000003983"]
+    assert len(rows) == 1
+    assert len(runs.undelivered(proj, rows[0]["ticket"])) == 1
+    assert run("relay", "inbox")[0] == 0  # once: never again
+    assert len(runs.undelivered(proj, rows[0]["ticket"])) == 1
+
+
+def test_a_locked_seen_list_keeps_the_message_unseen_and_handles_it_once_later(proj, run, rel, monkeypatch):
+    """ORCH-3981: inbox-seen.json that can't be replaced right now raised out of the whole pass after the
+    message's work was done; now that message stays unseen (the next pull finishes it, without doing its work
+    twice) and the messages behind it still go."""
+    from orch import relay, runs
+
+    connect(run, rel)
+    undo = _locked_replace(monkeypatch, lambda n: n == "inbox-seen.json")
+    rel.inbox.append(msg("m_text000000003985", "text", {"text": "Seen list locked"}))
+    code, _, err = run("relay", "inbox")
+    assert code == 0, err
+    assert "m_text000000003985" in rel.acked  # saved here, so the relay may let it go
+    assert (proj / ".orch/inbox/m_text000000003985.json").is_file()
+    assert "m_text000000003985" not in relay.seen(proj)
+    undo()
+    assert run("relay", "inbox")[0] == 0
+    assert "m_text000000003985" in relay.seen(proj)
+    rows = [r for r in relay.pickups(proj) if r["id"] == "m_text000000003985"]
+    assert len(rows) == 1 and len(runs.undelivered(proj, rows[0]["ticket"])) == 1

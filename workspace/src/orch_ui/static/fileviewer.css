@@ -66,7 +66,7 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 .fv-md table{border-collapse:collapse;margin:0 0 16px}
 .fv-md th,.fv-md td{padding:8px 16px 8px 0;border-bottom:1px solid var(--border);text-align:left}
 .fv-md code,.fv-md pre{font-family:var(--font-mono);font-size:13px;background:var(--surface-2);border-radius:4px}
-.fv-md code{padding:1px 4px}.fv-md pre{padding:12px;overflow:auto}
+.fv-md code{padding:1px 4px}.fv-md pre{padding:12px;overflow:auto;margin:0 0 12px}.fv-md pre code{padding:0;background:none}
 .fv-md blockquote{border-left:3px solid var(--border-strong);padding-left:12px;color:var(--text-muted)}
 .fv-source,.fv-text{margin:0;padding:16px 24px;font:13px/1.6 var(--font-mono);white-space:pre;overflow:auto;flex:1;min-height:0;color:var(--text)}
 .fv-text.wrap,.fv-source{white-space:pre-wrap;overflow-wrap:anywhere}

@@ -458,7 +458,7 @@ OUTBOUND = {
     ("relay.py", "_flush_outbox"): {"scan_outgoing"},  # an old outbox entry is scanned again before it posts
     ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
     ("relay.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
-    ("publish.py", "scan_files"): {"find"},  # every publish upload runs this on the plain bytes
+    ("publish.py", "scan_files"): {"scan_file"},  # every publish upload runs this on the plain bytes
     ("publish.py", "scan_names"): {"find"},  # the shared name and every path inside (ORCH-2076)
     ("publish.py", "bundle"): {"scan_files"},
     ("publish.py", "pack"): {"scan_files"},
@@ -468,7 +468,8 @@ OUTBOUND = {
     ("net.py", "profile"): {"refuse_if_secret_in"},  # relay and publish profile description and tags
     # refuse_if_secret runs it on the file and every unpacked member
     ("secretscan.py", "_scan_bytes"): {"find"},
-    ("secretscan.py", "refuse_if_secret"): {"_scan_bytes"},
+    ("secretscan.py", "refuse_if_secret"): {"scan_file"},
+    ("secretscan.py", "scan_file"): {"_scan_bytes", "_unpacked"},  # one scan of file bytes (ORCH-3718)
     ("secretscan.py", "refuse_if_secret_in"): {"find"},
 }
 # functions that put bytes on the wire without scanning themselves, because their caller did (the scanned
@@ -585,3 +586,48 @@ def test_a_clean_container_and_a_broken_one_pass(proj):
     for blob in _containers("nothing here").values():
         secretscan.refuse_if_secret(blob, "file", proj)
     secretscan.refuse_if_secret(b"PK\x03\x04 not really a zip", "file", proj)
+
+
+def test_names_with_a_trailing_newline_are_refused():
+    """ORCH-3724: `$` with .match lets 'abc\\n' through (orch secret add $'foo\\n' stored a name with a
+    newline); the name patterns end with \\Z now."""
+    from orch import addons, config
+
+    for rx in (keystore.NAME_RE, keystore.PROFILE_RE, keystore.SKILL_RE, keystore.ENV_RE, config.NAME_RE):
+        assert rx.match("abc") and not rx.match("abc\n"), rx.pattern
+    assert keystore.TICKET_RE.match("t_abcdef") and not keystore.TICKET_RE.match("t_abcdef\n")
+    assert keystore.SET_NAME_RE.match("ABC") and not keystore.SET_NAME_RE.match("ABC\n")
+    assert addons.NAME_RE.match("abc") and not addons.NAME_RE.match("abc\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "xapp-1-A0123456789-" + "abcdef0123",  # Slack app-level token
+        "xoxe.xoxp-1-" + "Mi0yLTEyMzQ1Njc4",  # Slack refresh token
+        "xoxc-" + "1234567890-abcdefgh",  # Slack client token
+        "whsec_" + "Ab3dEf6hIj9lMn2pQr5tUv8x",  # Stripe webhook secret
+        "SK" + "0123456789abcdef" * 2,  # Twilio API key SID
+        "MY_ghp_" + "A1b2C3d4" * 4,  # a prefix glued after `_`
+        "export TOKEN_AKIA" + "ABCDEFGHIJKLMNOP",
+    ],
+)
+def test_more_token_shapes_are_found(text):
+    """ORCH-3724: bare values of these kinds leaked (R5.2)."""
+    assert secretscan.find(text), text
+
+
+def test_plain_words_next_to_the_new_shapes_stay_clean():
+    for text in ("task_test_field_name_value_here", "SKIP" + "0" * 32, "the xoxo-greeting", "whsec_short"):
+        assert not secretscan.find(text), text
+
+
+def test_many_hits_in_a_big_text_take_linear_time():
+    """ORCH-3724: line_of counted newlines from the start for every match (945 KB took 7.6 s)."""
+    import time
+
+    text = ("token ghp_" + "A1b2C3d4" * 4 + "\n") * 20000  # ~ 900 KB, one hit per line
+    t0 = time.perf_counter()
+    found = secretscan.find(text)
+    assert time.perf_counter() - t0 < 1.5  # about 0.2 s here; the old count took 2.8 s
+    assert found[-1]["line"] == 20000

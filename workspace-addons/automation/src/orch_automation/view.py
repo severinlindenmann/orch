@@ -10,7 +10,7 @@ from pathlib import Path
 from croniter import croniter
 
 from . import listen, needs, orchcli, scripts, service
-from .cron import fmt, next_after, parse
+from .cron import fmt, next_after, parse, valid
 from .loop import scheduled
 from .plain import new_repeat_zone, repeat_zone, workspace_tz, zone
 from .runner import load_state
@@ -188,12 +188,9 @@ def _repeats(t: dict, paused_too: bool = False) -> str | None:
     cron = sched.get("cron")
     if sched.get("paused") is True and not paused_too:
         return None  # switched off: stays listed, never planned
-    if (
-        sched.get("recurring") is True
-        and isinstance(cron, str)
-        and len(cron.split()) == 5
-        and croniter.is_valid(cron)
-    ):
+    if sched.get("recurring") is True and valid(
+        cron
+    ):  # a date that never comes (30 Feb) is no plan (ORCH-3795)
         return cron
     return None
 

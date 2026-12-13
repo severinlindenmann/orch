@@ -511,9 +511,12 @@ def test_the_wrapper_errors_go_to_the_run_log_not_nowhere(proj, new_ticket, run,
     class P:
         pid = os.getpid()
 
+    real_popen = subprocess.Popen
+
     def popen(cmd, **kw):
-        if "_wrap" in cmd:
-            seen.update(kw)
+        if "_wrap" not in cmd:  # ORCH-4023: git and other real helpers keep their pipes (no thread errors)
+            return real_popen(cmd, **kw)
+        seen.update(kw)
         return P()
 
     # the fake stands in for every process start, so the one real program the start may ask first (Windows:

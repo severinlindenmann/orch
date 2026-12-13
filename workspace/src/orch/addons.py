@@ -36,10 +36,10 @@ from orch.errors import Refused
 
 DEFAULT_REPO = "https://github.com/severinlindenmann/orch"
 MANIFEST = "orch-addon.toml"
-NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
-MODULE_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
-PATH_RE = re.compile(r"^(?!/)(?!.*\.\.)[A-Za-z0-9_./-]{1,200}$")
-VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")
+MODULE_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
+PATH_RE = re.compile(r"^(?!/)(?!.*\.\.)[A-Za-z0-9_./-]{1,200}\Z")
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\Z")
 # Names an add-on may never take: core commands (same list as contracts/addon-manifest.schema.json).
 RESERVED = frozenset(
     "orch core ticket check log ask answer ref ext wait addon addons update init publish relay config help "

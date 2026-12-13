@@ -272,3 +272,71 @@ async fn health_and_unknown_paths() {
     let v: Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(v["error"], "not_found");
 }
+
+/// A body that sends some bytes, then breaks (the client went away).
+struct Broken(bool);
+impl axum::body::HttpBody for Broken {
+    type Data = axum::body::Bytes;
+    type Error = std::io::Error;
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        if self.0 {
+            return std::task::Poll::Ready(Some(Err(std::io::Error::other("reset"))));
+        }
+        self.0 = true;
+        std::task::Poll::Ready(Some(Ok(http_body::Frame::data(
+            axum::body::Bytes::from_static(b"RIFF...."),
+        ))))
+    }
+}
+
+/// ORCH-3829 (5): an upload that breaks off is not called "too large".
+#[tokio::test]
+async fn a_broken_upload_is_not_called_too_large() {
+    let h = common::harness(Arc::new(FakeEngine::default()));
+    let req = Request::post("/v1/transcribe")
+        .header("content-type", "audio/wav")
+        .header("authorization", format!("Bearer {}", h.token))
+        .body(Body::new(Broken(false)))
+        .unwrap();
+    let r = h.router.clone().oneshot(req).await.unwrap();
+    let s = r.status();
+    let v: Value =
+        serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert_eq!(v["error"], "invalid");
+    assert!(v["message"].as_str().unwrap().contains("broke off"), "{v}");
+}
+
+#[derive(Clone)]
+struct LogBuf(Arc<std::sync::Mutex<Vec<u8>>>);
+impl std::io::Write for LogBuf {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// ORCH-3829 (4): the engine's own error goes to the service log (the caller still gets the plain error).
+#[test]
+fn an_engine_error_is_logged() {
+    let fake = FakeEngine::default();
+    *fake.result.lock().unwrap() = Err("ggml: model state could not be made".into());
+    let buf = LogBuf(Arc::new(std::sync::Mutex::new(vec![])));
+    let w = buf.clone();
+    let sub = tracing_subscriber::fmt()
+        .with_writer(move || w.clone())
+        .with_ansi(false)
+        .finish();
+    let r = tracing::subscriber::with_default(sub, || {
+        orch_transcription::api::transcribe_blocking(&fake, fixture("jfk.wav"), "wav", None)
+    });
+    assert!(r.is_err());
+    let log = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("model state could not be made"), "{log}");
+}

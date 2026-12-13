@@ -115,5 +115,15 @@ final class DraftAUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15)); app.buttons["new-chat"].tap()
         if app.buttons["nt-type"].waitForExistence(timeout: 10) { app.buttons["nt-type"].tap() }
         sleep(1); try snap(app, "14-new-chat-type-keyboard")
+        app.terminate()
+        // ORCH-3999: Start lists only workspaces with a dashboard or pins; a tapped request answer shows with its ticks
+        app = launch()
+        let startTab = app.tabBars.buttons["Start"]
+        XCTAssertTrue(startTab.waitForExistence(timeout: 15)); startTab.tap(); sleep(5); try snap(app, "15-start")
+        app.terminate()
+        app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
+        let start = app.buttons["request-option-start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15)); app.revealWhole(start); start.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["request-sent"].waitForExistence(timeout: 10)); try snap(app, "16-request-answered-ticks")
     }
 }

@@ -1,6 +1,6 @@
-// Parking a question (ORCH-2431). Since O-01 D (28 Nov) the question card is on Review only, and since ORCH-3005 its
-// one Later holds the times that park it ("When I bring it back" here); the question leaves Review and the Needs you number; Home lists the ticket under Parked with the
-// reason; Bring back returns the question. All of it survives a reload.
+// Parking a question (ORCH-2431). Since ORCH-3005 the Review card's one Later holds the times that park it ("When I
+// bring it back" here); the question leaves Review, Home's Needs you and the number; Home lists the ticket under Parked
+// with the reason; Bring back returns the question to Needs you (Home A, ORCH-3902). All of it survives a reload.
 module.exports = {
   name: 'Later on Review parks a question, Home lists it, Bring back returns it',
   covers: ['page:home', 'page:review', 'ticket.patch'],
@@ -19,8 +19,9 @@ module.exports = {
     const parked = s => (s.parked || []).some(r => r.ticket === tid);
     await open('#home');
     await until(asks, 'the question in the page state');
-    const saysOne = () => page.waitForFunction(() => /\b1 question\b.* waits? in Review/.test(document.querySelector('[data-key="review-line"]')?.innerText || ''), null, { timeout: 15000 }).then(() => true, () => false);
-    must(await saysOne(), 'Home does not say one question waits in Review: ' + await page.locator('[data-key="review-line"]').innerText());
+    const rowSel = `[data-key="needs-card"] [data-need-row="core:q:${tid}:q1"]`;
+    const saysOne = () => page.waitForFunction(sel => /Did the notebook kit work on your notebook\?/.test(document.querySelector(sel)?.innerText || ''), rowSel, { timeout: 15000 }).then(() => true, () => false);
+    must(await saysOne(), 'Home\'s Needs you has no row for the question: ' + await page.locator('[data-key="needs-card"]').innerText());
     await open('#review?card=' + encodeURIComponent('core:q:' + tid + ':q1'));
     const card = page.locator('[data-key="review-host"] article.swipe-card:not(.under):not(.under2)').first();
     await card.getByText('Did the notebook kit work on your notebook?').waitFor({ timeout: 15000 });
@@ -32,7 +33,7 @@ module.exports = {
     await until(s => !asks(s) && parked(s), 'the question off the needs list and the ticket in the parked list');
     await open('#home');
     await reload();
-    must(!/question/.test(await page.locator('[data-key="review-line"]').innerText()), 'the parked question still counts in Home\'s Review line');
+    must(!(await page.locator(rowSel).count()), 'the parked question is still a row of Home\'s Needs you');
     const line = page.locator('[data-key="needs-parked"]');
     must(/parked/.test(await line.innerText()), 'Home has no parked line');
     await line.getByRole('button', { name: 'Show' }).click();
@@ -47,7 +48,7 @@ module.exports = {
     await act('ticket.patch', () => page.locator('[data-key="parked-back-' + tid + '"]').click());
     await until(s => asks(s) && !parked(s), 'the question back in the needs list');
     await reload();
-    must(await saysOne(), 'the question is not back in Home\'s Review line after Bring back and a reload');
+    must(await saysOne(), 'the question is not back in Home\'s Needs you after Bring back and a reload');
     orchAsPerson('answer', tid, 'q1', 'It worked');  // leave nothing open for the click-throughs after this one
   },
 };

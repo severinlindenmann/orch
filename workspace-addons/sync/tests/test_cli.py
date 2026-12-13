@@ -442,6 +442,12 @@ def test_status_line_shows_local_time(monkeypatch):
         time.tzset()
 
 
+def test_status_line_before_the_first_pass_ends_never_says_none():
+    s = {"mode": "on", "interval": 5, "running": True, "next_run": None, "last_ok": None, "paused": False}
+    line = cli.status_line(s | {"last_error": None})
+    assert "None" not in line and "first pass now" in line
+
+
 def test_view_place_names_the_storage_host_never_the_whole_address():
     """W-058d: 'Backed up to <place>': the host of the person's own storage in plain words, or this computer only."""
     from orch_sync import view
@@ -454,3 +460,16 @@ def test_view_place_names_the_storage_host_never_the_whole_address():
         assert view.place({"mode": "remote", "remote": remote}) == want
     assert view.place({"mode": "remote", "remote": None}) == "this computer only"
     assert view.place({"mode": "local", "remote": "https://github.com/x/y"}) == "this computer only"
+
+
+@pytest.mark.parametrize("since", [None, "", "yesterday", 5, "2026-11-12T10:00:00"])
+def test_needs_rows_survive_a_pause_without_a_readable_start_time(root, since):
+    from orch_sync import needs
+
+    (root / ".orch/run/sync").mkdir(parents=True)
+    paused = {"files": ["tickets/t_abc123.json"], "reason": "old pause"}
+    if since is not None:
+        paused["since"] = since
+    (root / ".orch/run/sync/state.json").write_text(json.dumps({"paused": paused}))
+    rows = needs.rows(root)
+    assert rows and all(isinstance(r.get("since"), str) and r["since"].endswith("Z") for r in rows)

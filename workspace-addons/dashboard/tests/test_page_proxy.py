@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from orch_dashboard import framepass
+from orch_dashboard import server as server_mod
 from orch_dashboard.data import load_state
 from orch_dashboard.server import make_server
 
@@ -973,3 +974,94 @@ def test_orch1055_an_addon_not_answering_yet_gets_the_page_that_loads_again(stac
     monkeypatch.setattr(srvmod.Handler, "_upstream_port", lambda self, name: dead)
     assert call(base + "/addon/viewer/", headers=IN_FRAME)[0] == 503
     assert call(base + "/addon/viewer/")[0] == 502
+
+
+def _relay_session(monkeypatch, right):
+    """A relay sign-in record as orch.dashlogin keeps it (door relay, the right the relay gave), for the cookie and
+    page key below. The stack's test folder holds no sign-in keys, so the record lookup is stood in for."""
+    from orch import dashlogin, personid
+
+    rec = {"sid": "s_relay1", "door": "relay", "person": "rp_sev01", "name": "Sev", "right": right}
+
+    def from_headers(root, headers, need_page=True):
+        if "orch_relay_test=c1" not in (headers.get("Cookie") or ""):
+            return None
+        return dict(rec) if not need_page or headers.get("X-Orch-Page") == "p1" else None
+
+    monkeypatch.setattr(dashlogin, "from_headers", from_headers)
+    monkeypatch.setattr(dashlogin, "alive", lambda root, sid: dict(rec) if sid == rec["sid"] else None)
+    monkeypatch.setattr(personid, "remember", lambda *a, **k: None)
+    return {"Cookie": "orch_relay_test=c1", "X-Orch-Page": "p1"}
+
+
+@pytest.mark.parametrize("right", ["owner", "member"])
+def test_a_relay_sign_in_vouches_to_an_addon_page_only_for_the_owner(stack, monkeypatch, right):
+    """ORCH-3948: the owner signed in through the relay opens Personal (it needs the act vouch, X-Orch-Person);
+    another person signed in through the relay gets the read vouch only, directly and through a frame pass."""
+    from orch import pagesession
+
+    base, _ = stack
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
+    who = _relay_session(monkeypatch, right)
+    # only the add-ons on the owner list (Personal) get it: any other add-on page (Insights) still only reads
+    assert call(base + "/addon/focus/api/x", headers=who)[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER) and SEEN[-1][2].get(pagesession.READ_VOUCH_HEADER)
+    monkeypatch.setattr(
+        server_mod, "OWNER_VOUCH", ("focus",)
+    )  # the stack's shipped add-on stands in for Personal
+    owner = right == "owner"
+    assert call(base + "/addon/focus/api/x", headers=who)[0] == 200
+    assert bool(SEEN[-1][2].get(pagesession.VOUCH_HEADER)) is owner
+    assert bool(SEEN[-1][2].get(pagesession.READ_VOUCH_HEADER)) is not owner
+    code, body, _ = _mint(base, headers=who)
+    assert code == 200, body
+    p = json.loads(body)["pass"]
+    assert call(base + "/addon/focus/api/x", headers={**FRAME, "X-Orch-Frame": p})[0] == 200
+    assert bool(SEEN[-1][2].get(pagesession.VOUCH_HEADER)) is owner
+    # the cookie alone (no page key) never acts, so it never vouches as the person, owner or not
+    assert call(base + "/addon/focus/api/x", headers={"Cookie": who["Cookie"]})[0] == 200
+    assert not SEEN[-1][2].get(pagesession.VOUCH_HEADER)
+
+
+@pytest.mark.parametrize(
+    ("tok", "owner_flag", "label", "want"),
+    [
+        ({"door": "password", "person": "p_sev01"}, True, "pw.p_sev01", True),
+        ({"door": "password", "person": "p_lea01"}, False, "pw.p_lea01", False),
+        ({"door": "relay", "person": "rp_sev01", "right": "owner"}, None, "relay.rp_sev01", True),
+        ({"door": "relay", "person": "rp_lea01", "right": "member"}, None, "relay.rp_lea01", False),
+        ({"door": "relay", "person": "rp_sev01", "right": "owner"}, None, None, False),  # may not act
+        ({"door": "token", "person": "Sev"}, True, "Sev", False),  # a retired token login never is
+        (None, True, "x", False),
+    ],
+)
+def test_is_owner_reads_the_session_record_only(monkeypatch, tok, owner_flag, label, want):
+    """ORCH-3948: which password or relay sign-in is the owner's (and so may be vouched for to an add-on page)."""
+    from orch import signin
+
+    from orch_dashboard import tokenlogin
+
+    monkeypatch.setattr(tokenlogin, "label_of", lambda h, t: label)
+    monkeypatch.setattr(
+        signin,
+        "person",
+        lambda root, pid: {"id": pid, "owner": owner_flag} if owner_flag is not None else None,
+    )
+    h = type("H", (), {"root": None})()
+    assert tokenlogin.is_owner(h, tok) is want
+
+
+def test_is_owner_fails_closed_when_the_sign_in_file_cannot_be_read(monkeypatch):
+    from orch import signin
+
+    from orch_dashboard import tokenlogin
+
+    def broken(root, pid):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(tokenlogin, "label_of", lambda h, t: "pw.p_sev01")
+    monkeypatch.setattr(signin, "person", broken)
+    h = type("H", (), {"root": None})()
+    assert tokenlogin.is_owner(h, {"door": "password", "person": "p_sev01"}) is False
