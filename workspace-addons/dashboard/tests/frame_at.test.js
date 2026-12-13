@@ -75,11 +75,11 @@ function dashEnv(start) {
   const document = {querySelector:() => env.iframe, querySelectorAll:() => []};
   const body = frameEntryLine + '\n' + chunk + '\nreturn {pageFrame};';
   const api = new Function('globalThis', 'location', 'document', 'route', 'snapshot', 'addons', 'framePass', 'framePasses', 'frameFresh',
-    'pageStopped', 'skeletonFor', 'h', 'fragment', 'shellAddons', 'addonLabel', 'SHIPPED_SANDBOX', 'framesLoaded', 'followAddress', 'render', body)(
+    'pageStopped', 'skeletonFor', 'h', 'fragment', 'shellAddons', 'addonLabel', 'SHIPPED_SANDBOX', 'framesLoaded', 'followAddress', 'render', 'slowNote', body)(
     fakeGlobal, location, document, () => routeOf(loc.hash), false, () => [{name:'factory', shipped:true, page:true}],
     name => framePasses.get(name) || null, framePasses, new Map(), () => null, () => ({dataset:{}}), h,
     (...kids) => kids.filter(Boolean), new Set(), () => 'Factory', 'allow-scripts', new Set([]),
-    hash => { env.followed.push(hash); loc.hash = hash; }, () => { env.renders++; });
+    hash => { env.followed.push(hash); loc.hash = hash; }, () => { env.renders++; }, () => {});
   env.draw = () => { const out = api.pageFrame(routeOf(loc.hash)); env.iframe = out.find(n => n.tag === 'iframe'); env.iframe.contentWindow = env.win; return env.iframe; };
   env.win = {};
   env.send = (data, opts = {}) => env.listener({origin:opts.origin || 'null', source:opts.source || env.win, data});

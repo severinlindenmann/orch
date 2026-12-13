@@ -297,7 +297,7 @@ button.lk{border:0;background:transparent;text-align:left}button.lk:hover{backgr
   .sidebar[data-open=true] .sidebar-top{display:none}
   /* one row when it fits; a second row (the actions, right) only when it cannot (320 px with the build badge, report r-1117-1256-ws-2) */
   .topbar{flex-wrap:wrap;gap:4px 10px;padding:6px 12px}
-  .topbar-ws{display:inline-flex}
+  .topbar-ws{display:inline-flex;justify-content:center;min-width:var(--touch);min-height:var(--touch);margin-left:-9px}  /* a 44 px target, the badge where it was (ORCH-3904) */
   .topbar>.breadcrumb{flex:1 1 0;min-width:0}
   .breadcrumb>#crumb{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
   .breadcrumb>#updated{display:none}  /* "Updated just now" is secondary: hidden here instead of wrapping mid-word */

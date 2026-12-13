@@ -191,17 +191,104 @@ def test_wrong_codes_count_too(tws):
         signin.password_step(tws, "Anna", PW, addr="w")
 
 
-def test_thirty_wrong_tries_per_address_per_hour(tws, monkeypatch):
+def test_no_lockout_per_address_behind_a_proxy(tws, monkeypatch):
+    """ORCH-3716: behind a reverse proxy every client has the proxy's address. Many wrong tries for other
+    names from that one address never lock out a person who knows their password."""
+    _, key, _ = _set_up(tws)
+    real = signin.check_password
+    monkeypatch.setattr(
+        signin, "check_password", lambda stored, pw: False if pw == "x" * 12 else real(stored, pw)
+    )
+    for i in range(100):
+        with pytest.raises(Refused) as e:
+            signin.password_step(tws, f"Nobody {i}", "x" * 12, addr="10.0.0.1")
+        assert not isinstance(e.value, signin.TooMany)
+    assert _sign_in(tws, key=key, offset=1, addr="10.0.0.1")["person"]["name"] == "Anna"
+
+
+def _bad_code(key):
+    near = {_code(key, o) for o in (-2, -1, 0, 1, 2)}
+    return next(c for c in ("000000", "111111", "222222", "333333", "444444", "555555") if c not in near)
+
+
+def _parallel(n, fn):
+    import threading
+
+    got, start = [], threading.Barrier(n)
+
+    def one():
+        start.wait()
+        try:
+            got.append(fn())
+        except Exception as e:  # noqa: BLE001 - the test sorts the outcomes
+            got.append(e)
+
+    threads = [threading.Thread(target=one) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert len(got) == n  # every try came back
+    return got
+
+
+def test_parallel_wrong_passwords_cannot_pass_the_limit(tws, monkeypatch):
+    """ORCH-3716: every try is counted before the slow password check, so 20 guesses at the same moment get at
+    most FAIL_MAX checks; the rest wait."""
     _set_up(tws)
-    monkeypatch.setattr(signin, "check_password", lambda stored, pw: False)
-    for i in range(signin.ADDR_MAX):
-        with pytest.raises(Refused):
-            signin.password_step(tws, f"Nobody {i}", "x" * 12, addr="1.2.3.4")
-    with pytest.raises(signin.TooMany):
-        signin.password_step(tws, "Someone", "x" * 12, addr="1.2.3.4")
-    with pytest.raises(Refused) as e:  # another address is not held up
-        signin.password_step(tws, "Someone", "x" * 12, addr="5.6.7.8")
-    assert not isinstance(e.value, signin.TooMany)
+    checked = []
+
+    def slow_wrong(stored, pw):
+        checked.append(pw)
+        time.sleep(0.2)
+        return False
+
+    monkeypatch.setattr(signin, "check_password", slow_wrong)
+    got = _parallel(20, lambda: signin.password_step(tws, "Anna", "wrong password here"))
+    wrong = [e for e in got if isinstance(e, Refused) and not isinstance(e, signin.TooMany)]
+    assert len(wrong) == signin.FAIL_MAX
+    assert sum(isinstance(e, signin.TooMany) for e in got) == 20 - signin.FAIL_MAX
+    assert checked.count("wrong password here") == signin.FAIL_MAX  # the others only ran the dummy check
+
+
+def test_parallel_guesses_for_an_unknown_name_cannot_pass_the_limit(tws, monkeypatch):
+    _set_up(tws)
+    monkeypatch.setattr(signin, "check_password", lambda stored, pw: time.sleep(0.2) or False)
+    got = _parallel(20, lambda: signin.password_step(tws, "Nobody", "wrong password here"))
+    assert sum(isinstance(e, signin.TooMany) for e in got) == 20 - signin.FAIL_MAX
+
+
+def test_a_right_password_leaves_no_counted_try(tws):
+    _, key, _ = _set_up(tws)
+    for _ in range(signin.FAIL_MAX + 2):
+        assert signin.password_step(tws, "Anna", PW)
+    p = signin._by_name(signin._load(home_mod.key_dir(tws)), "Anna")
+    assert p.get("fails") == []
+    assert _sign_in(tws, key=key, offset=1)["person"]["name"] == "Anna"
+
+
+def test_parallel_wrong_codes_cannot_pass_the_limit(tws, monkeypatch):
+    """ORCH-3716: a wrong code is counted under the same lock as its check, so parallel wrong codes on one
+    half token stop at FAIL_MAX and the token cannot be used for more guesses."""
+    _, key, _ = _set_up(tws)
+    half = signin.password_step(tws, "Anna", PW)
+    real = signin._match_step
+    monkeypatch.setattr(signin, "_match_step", lambda *a, **k: time.sleep(0.05) or real(*a, **k))
+    bad = _bad_code(key)
+    got = _parallel(20, lambda: signin.code_step(tws, half, code=bad))
+    wrong = [e for e in got if isinstance(e, Refused) and not isinstance(e, signin.TooMany)]
+    assert len(wrong) <= signin.FAIL_MAX
+    assert sum(isinstance(e, signin.TooMany) for e in got) >= 20 - signin.FAIL_MAX
+    with pytest.raises(signin.TooMany):  # even the right code now waits
+        signin.code_step(tws, half, code=_code(key, 1))
+
+
+def test_parallel_wrong_step_up_codes_cannot_pass_the_limit(tws):
+    p, key, _ = _set_up(tws)
+    bad = _bad_code(key)
+    got = _parallel(20, lambda: signin.verify_code(tws, p["id"], bad))
+    assert got.count(False) <= signin.FAIL_MAX
+    assert sum(isinstance(e, signin.TooMany) for e in got) >= 20 - signin.FAIL_MAX
 
 
 def test_half_step_expires_and_works_once(tws, monkeypatch):
@@ -374,3 +461,105 @@ def test_only_the_owner_resets_the_owner_or_a_manager(tws):
     assert signin.reset(tws, mia["id"], ben["id"])  # a manager resets a person who does not manage people
     assert signin.reset(tws, owner["id"], ole["id"])  # the owner resets a manager
     assert signin.reset(tws, mia["id"], mia["id"])  # and anyone resets themselves
+
+
+# ---- ORCH-3980: the step-up check and a new authenticator, their refusals -----------------------------
+
+
+@pytest.fixture
+def frozen(monkeypatch):
+    """One clock in the middle of a code step: the codes of this test never cross a 30 s step."""
+    at = (int(time.time()) // signin.STEP) * signin.STEP + signin.STEP // 2
+    monkeypatch.setattr(time, "time", lambda: float(at))
+    return at
+
+
+def _wrong(key_text, offset=0):
+    """A six-digit code that is not the right one for that step."""
+    return "000000" if _code(key_text, offset) != "000000" else "111111"
+
+
+def _stored(ws, pid):
+    p = signin._person(signin._load_for_write(signin._dir(ws, create=False)), pid)
+    return {k: p.get(k) for k in ("totp", "totp_last", "recovery", "totp_pending", "fails")}
+
+
+def test_step_up_code_works_once(tws, frozen):
+    p, key, _ = _set_up(tws)
+    code = _code(key, 1)  # the setup used this step's code: the next one is fresh
+    assert signin.verify_code(tws, p["id"], code) is True
+    assert signin.verify_code(tws, p["id"], code) is False  # the same code again: refused (replay)
+
+
+def test_five_wrong_step_up_codes_lock_the_person(tws, frozen):
+    p, key, _ = _set_up(tws)
+    for _ in range(signin.FAIL_MAX):
+        assert signin.verify_code(tws, p["id"], _wrong(key, 1)) is False
+    with pytest.raises(signin.TooMany):
+        signin.verify_code(tws, p["id"], _code(key, 1))  # even the right code waits
+
+
+def test_step_up_for_an_unknown_person_is_false(tws, frozen):
+    p, key, _ = _set_up(tws)
+    assert signin.verify_code(tws, "p_nobody0", _code(key, 1)) is False
+    assert signin.verify_code(tws, p["id"], _code(key, 1)) is True  # the real person is not held up
+
+
+def test_a_wrong_code_for_the_new_authenticator_keeps_the_old_one_and_its_recovery_codes(tws, frozen):
+    p, key, codes = _set_up(tws)
+    new = signin.authenticator_begin(tws, p["id"])
+    before = _stored(tws, p["id"])
+    with pytest.raises(Refused):
+        signin.authenticator_finish(tws, p["id"], _wrong(new["key"]))
+    after = _stored(tws, p["id"])
+    assert after["totp"] == before["totp"] and after["recovery"] == before["recovery"]
+    assert after["totp_pending"] == before["totp_pending"]  # the person may type the code again
+    signin.reset_memory()
+    assert _sign_in(tws, key=key, offset=1)["person"]["id"] == p["id"]  # the old authenticator still works
+
+
+@pytest.mark.parametrize("how", ["expired", "missing"])
+def test_a_new_authenticator_without_a_live_pending_one_is_refused(tws, frozen, monkeypatch, how):
+    p, key, _ = _set_up(tws)
+    if how == "expired":
+        new = signin.authenticator_begin(tws, p["id"])
+        later = int(frozen) + signin.SETUP_LIFE + 1
+        monkeypatch.setattr(signin, "_now", lambda: later)
+        code = _code(new["key"])
+    else:
+        code = _code(key, 1)
+    before = _stored(tws, p["id"])
+    with pytest.raises(Refused, match="took too long"):
+        signin.authenticator_finish(tws, p["id"], code)
+    after = _stored(tws, p["id"])
+    assert after["totp"] == before["totp"] and after["recovery"] == before["recovery"]
+
+
+def test_password_checks_run_a_few_at_a_time(tws, monkeypatch):
+    """ORCH-3716: with no limit per address, a flood of made-up names waits in line for the scrypt check."""
+    import threading
+
+    _set_up(tws)
+    now, top, lock = [0], [0], threading.Lock()
+
+    def slow_wrong(stored, pw):
+        with lock:
+            now[0] += 1
+            top[0] = max(top[0], now[0])
+        time.sleep(0.05)
+        with lock:
+            now[0] -= 1
+        return False
+
+    monkeypatch.setattr(signin, "check_password", slow_wrong)
+    names = iter([f"Nobody {i}" for i in range(16)])
+    nlock = threading.Lock()
+
+    def one():
+        with nlock:
+            name = next(names)
+        return signin.password_step(tws, name, "wrong password here")
+
+    got = _parallel(16, one)
+    assert all(isinstance(e, Refused) for e in got)
+    assert 1 <= top[0] <= 4

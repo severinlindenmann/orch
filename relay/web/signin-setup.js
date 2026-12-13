@@ -2,8 +2,13 @@
 // Setup of a person's sign-in on the relay (contracts/relay-signin.md). The setup token stays after `#` in the
 // link: a browser never sends that part to a server, so it stays out of logs. It leaves only in the POST bodies.
 (() => {
-  const token = location.hash.slice(1);
-  if (token) history.replaceState(null, '', location.pathname);
+  // ORCH-3731: the token is also kept for this tab, so a reload or back/forward still finds it (the server takes the
+  // link for 24 hours); it is dropped when the setup is finished or the relay says the link is gone.
+  const KEEP = 'orch.relay.setup';
+  const keep = t => { try { if (t) sessionStorage.setItem(KEEP, t); else sessionStorage.removeItem(KEEP) } catch { /* private window */ } };
+  let token = location.hash.slice(1);
+  if (token) { keep(token); history.replaceState(null, '', location.pathname) }
+  else { try { token = sessionStorage.getItem(KEEP) || '' } catch { token = '' } }
   const $ = s => document.querySelector(s);
   const steps = [...document.querySelectorAll('[data-step]')];
   const show = name => { for (const s of steps) s.hidden = s.dataset.step !== name; const f = $('[data-step="' + name + '"] input'); if (f) f.focus() };
@@ -32,7 +37,7 @@
     $('[data-key]').textContent = v.key.replace(/(.{4})/g, '$1 ').trim();
     $('[data-signin-with]').textContent = 'Sign in with ' + v.relay;
     show('password');
-  }).catch(e => { if (e.status === 0) { $('#su-bad').textContent = e.message } gone() });
+  }).catch(e => { if (e.status === 0) { $('#su-bad').textContent = e.message } else keep(''); gone() });
   $('[data-step="password"]').addEventListener('submit', e => {
     e.preventDefault();
     const f = e.currentTarget, pw = f.elements.password.value;
@@ -47,13 +52,13 @@
     b.disabled = true;
     try {
       const v = await call('/signin/setup/finish', { token, password, code });
-      password = ''; codes = v.recovery_codes || [];
+      password = ''; codes = v.recovery_codes || []; keep('');
       $('[data-codes]').replaceChildren(...codes.map(c => { const li = document.createElement('li'); li.textContent = c; return li }));
       const box = $('[data-providers]');
       for (const p of v.providers || []) { const a = document.createElement('button'); a.type = 'button'; a.className = 'btn outline'; a.textContent = 'Also sign in with ' + p.name; a.addEventListener('click', () => link(p.id, a)); box.append(a) }
       box.hidden = !(v.providers || []).length;
       show('codes');
-    } catch (err) { if (err.status === 410) gone(); else say(f, err.message) }
+    } catch (err) { if (err.status === 410) { keep(''); gone() } else say(f, err.message) }
     finally { b.disabled = false }
   });
   $('[data-copy]').addEventListener('click', async e => {

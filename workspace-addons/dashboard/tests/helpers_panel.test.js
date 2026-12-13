@@ -117,8 +117,9 @@ test('kit: the Helpers list shows ORCH-n, title, the worded pill and the row but
   assert.match(UI.helperPill('stuck', 'Blocked').className, /pill helper-pill failed/);
 });
 
-// CX-01 (28 Nov): finished work whose session is still open is Finished with Open ticket, never an idle helper with Stop.
-test('Home: the Helpers side card replaces Working now, with Remind on idle rows, Finished with Open ticket on finished idle ones, none for a ticket in Review', () => {
+// Home A (ORCH-3902): Working now lists only the helpers at work (their step, Watch); an idle one is a Blocked now row, a
+// finished ticket's open session and a ticket in Review are not rows (Live keeps them).
+test('Home: Working now lists the helpers at work with their step, never an idle, finished or in-Review run', () => {
   const items = [
     {id:'w', key:'ORCH-56', title:'Fix flaky test', status:'active', checklist:[{state:'doing'}]},
     {id:'i', key:'ORCH-32', title:'Windows suite', status:'active'},
@@ -133,18 +134,19 @@ test('Home: the Helpers side card replaces Working now, with Remind on idle rows
     localStorage:{getItem(){}}, h, fragment:(...children) => h('fragment', {}, children), array:v => Array.isArray(v) ? v : [],
     tickets:() => items, ticketOf:id => items.find(t => t.id === id), questions:() => [], shown:t => t, clean:v => v, name:() => '',
     href:id => '#ticket/' + id, snapshot:false, needsList:() => [], state:{runs, settings:{}}, starting:new Set(), sorted:v => v,
-    heading:(...text) => h('h1', {}, text), now:() => new Date(), parse:() => null, capitalise:v => v, emptyRow:text => h('p', {}, text),
+    heading:(...text) => h('h1', {}, text), now:() => new Date(), parse:() => null, iconEl:n => h('i', {}, n), capitalise:v => v, emptyRow:text => h('p', {}, text),
     card:(key, title, count, body) => h('section', {'data-key':key}, title, count, body), chip:t => t, statusChip:() => null, titleTag:() => null,
     STATUS_CHOICES:helpers.STATUS_CHOICES});
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/home.js'), 'utf8'), c);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/tickets.js'), 'utf8').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); // Home's "stuck" number (O-16)
-  const text = JSON.stringify(c.home());
-  assert.match(text, /"data-key":"helpers"/); assert.doesNotMatch(text, /Working now/);
-  assert.deepEqual(seen.map(r => [r.key, r.word, r.meta, r.actions.map(a => a.label).join()]), [
-    ['ORCH-56', 'Working', 'Step 1 of 1 · 10 min', ''],
-    ['ORCH-32', 'Idle', 'Nothing running for 8 min', 'Remind'],
-    ['ORCH-40', 'Finished', 'Nothing running for 3 min', 'Open ticket'],
-  ]);  // ORCH-407: ORCH-314 waits for review: it is the person's result, no Helpers row and no Stop
+  const page = c.home(), text = JSON.stringify(page);
+  assert.match(text, /Working now/); assert.doesNotMatch(text, /"data-key":"helpers"/);
+  assert.deepEqual(seen, [], 'no Helpers list on Home');
+  const keys = [];
+  const walk = n => { if (n && typeof n === 'object') { if (/^working-(?!card|all|step)/.test(n.attrs?.['data-key'] || '')) keys.push(n.attrs['data-key']); (n.children || []).forEach(walk); } };
+  walk(page);
+  assert.deepEqual(keys, ['working-w']);
+  assert.match(text, /Step 1 of 1/); assert.doesNotMatch(text, /10 min/, 'no minutes: the row changes only when a step is done');
 });
 
 test('ticket page: the state pill, the last activity line and a Stop that says when the helper is idle', () => {

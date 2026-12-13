@@ -3,6 +3,7 @@ changed (or by the slow safety refresh), not on every poll (e2e 15 Nov: 200-380 
 
 import json
 import time
+import urllib.parse
 import urllib.request
 
 
@@ -49,3 +50,28 @@ def test_a_new_chat_or_inbox_file_is_picked_up_at_once(act_server, act_orch, ws)
     while _calls(act_orch) == first and time.monotonic() < deadline:
         time.sleep(0.05)
     assert _calls(act_orch) > first
+
+
+def test_an_opened_page_counts_as_a_person_but_a_poll_does_not(ws, act_orch, monkeypatch):
+    """ORCH-3671: the idle budget is for tabs nobody looks at. A page that opens asks without `have` and makes
+    the builds prompt again (perf check: warm opens waited for idle-budget builds); a poll keeps the page idle."""
+    import threading
+
+    from orch_dashboard import state_cache
+    from orch_dashboard.server import make_server
+
+    monkeypatch.setattr(state_cache, "IDLE_AFTER", 0.5)
+    srv = make_server(ws, 0, orch_bin=str(act_orch))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        rev = _get(base)["rev"]
+        time.sleep(0.7)
+        assert srv.state_cache.idle()
+        _get(base, "/api/state?have=" + urllib.parse.quote(rev))
+        assert srv.state_cache.idle(), "a poll of an open tab counted as a person"
+        _get(base)
+        assert not srv.state_cache.idle(), "an opened page did not count as a person"
+    finally:
+        srv.shutdown()
+        srv.server_close()

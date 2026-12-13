@@ -95,7 +95,7 @@ def _together_room(
     if a["type"] not in store.MONEY_TYPES:
         return True, "", None
     for t in together:
-        if t["provider"] != a.get("provider"):
+        if t["provider"] != a.get("provider") or store.limit_over(t["limit"], at):
             continue
         spent = together_spent(accounts, t, at, root)
         lim = t["limit"]
@@ -129,7 +129,7 @@ def _credit_room(
         if not room[0]:
             return room
     for lim in a["rule"]["limits"]:
-        if lim.get("unit") != "$":
+        if lim.get("unit") != "$" or store.limit_over(lim, at):
             continue
         c = left.credit_use(root, a, _period_start(lim["period"], lim, at))
         if c.spent is not None and c.spent >= lim["value"]:
@@ -367,6 +367,10 @@ def _go(
         word = store.KIND_WORDS[kind]
         before = next((x.label for x in found or [] if x.active), None)
         out["say"] = _switch_for(root, a, word, sub, before, at, switch)
+    elif sub is not None and switching.switching_on(root):
+        switching.note_served(
+            root, a["id"], store.KIND_WORDS[kind], at
+        )  # ORCH-3841: the loop keeps it a while
     return out
 
 
@@ -401,6 +405,11 @@ def _switch_for(
             "to": a["id"],
             "at": switching._iso(at),
         }  # Usage's own switch, not another program's
+        memory["served"] = {
+            "to": a["id"],
+            "for": word,
+            "at": switching._iso(at),
+        }  # the loop keeps it (ORCH-3841)
         memory.pop("would", None)
         switching._write(switching.memory_path(root), memory)
         store._append_history(root, [row])

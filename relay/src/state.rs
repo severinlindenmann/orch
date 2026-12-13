@@ -70,16 +70,68 @@ impl Config {
     }
 }
 
+/// ORCH-4009 upload settings read at start (environment):
+/// - `ORCH_RELAY_UPLOADS_PER_WORKSPACE` (2): a workspace's uploads in flight; capped below the 4 slots at 2.
+/// - `ORCH_RELAY_UPLOAD_MIN_KBPS` (32): slowest average workspace upload speed past the grace time, else 408;
+///   0 turns the floor off. 32 KB/s is about 0.26 Mbit/s: lower it when honest workspaces sit on a weak uplink.
+/// - `ORCH_RELAY_UPLOAD_GRACE_SECS` (30): time before the floor applies (phone uploads use it too).
+pub struct UploadLimits {
+    pub per_workspace: usize,
+    pub min_bps: u64,
+    pub grace_ms: u64,
+}
+
+pub fn upload_limits_from_env() -> UploadLimits {
+    upload_limits(|k| std::env::var(k).ok())
+}
+
+pub fn upload_limits(get: impl Fn(&str) -> Option<String>) -> UploadLimits {
+    let num = |k: &str, d: u64| {
+        get(k)
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(d)
+    };
+    UploadLimits {
+        per_workspace: (num("ORCH_RELAY_UPLOADS_PER_WORKSPACE", 2) as usize)
+            .clamp(1, crate::api::UPLOADS_AT_ONCE / 2),
+        min_bps: num("ORCH_RELAY_UPLOAD_MIN_KBPS", 32).min(1 << 30) * 1024,
+        // at least 1 s: with no grace time an upload whose first bytes are not already there would get 408
+        grace_ms: num("ORCH_RELAY_UPLOAD_GRACE_SECS", 30).clamp(1, 3600) * 1000,
+    }
+}
+
 /// Startup check for the admin listener (see `listen`): loopback or private-network address, or the
 /// interface form `wt0:8412`; anything else stops the service.
 pub fn check_admin_listen(listen: &str) -> Result<(), String> {
     crate::listen::resolve("ORCH_RELAY_ADMIN_LISTEN", listen).map(|_| ())
 }
 
+/// The one database connection behind its lock. ORCH-3731: a panic while it is held no longer poisons it for
+/// every later request (each write runs in its own statement or transaction, so nothing half done is left open):
+/// `lock()` always hands the connection back, and `.unwrap()` on it never fails.
+pub struct Db(Mutex<Connection>);
+
+impl Db {
+    pub fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, std::convert::Infallible> {
+        Ok(self.0.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("database lock was held by a request that panicked; going on");
+            let c = poisoned.into_inner();
+            // a write it left open (a SAVEPOINT without its RELEASE) is undone before anyone else uses it
+            if !c.is_autocommit() {
+                if let Err(e) = c.execute_batch("ROLLBACK") {
+                    tracing::error!("could not undo the open write: {e}");
+                }
+            }
+            self.0.clear_poison();
+            c
+        }))
+    }
+}
+
 pub struct App {
     pub cfg: Config,
     pub key: Key,
-    pub db: Mutex<Connection>,
+    pub db: Db,
     pub notify: Notify,
     pub pusher: Arc<dyn Pusher>,
     /// Our own transcription service, the only speech to text (ORCH-3437); tests put a fake in.
@@ -93,8 +145,14 @@ pub struct App {
     /// Waiting for an upload slot / silence between two chunks, in ms (fields so tests can shorten them).
     pub upload_wait_ms: std::sync::atomic::AtomicU64,
     pub upload_idle_ms: std::sync::atomic::AtomicU64,
-    /// From this age on, an upload must average at least 16 KB/s (tests lower it).
+    /// From this age on, an upload must average at least 16 KB/s (phone) or 32 KB/s (workspace) (tests lower it).
     pub upload_grace_ms: std::sync::atomic::AtomicU64,
+    /// workspace id -> its uploads in flight (ORCH-4009: a few per workspace, so one cannot hold every slot)
+    pub ws_uploads: Mutex<HashMap<String, usize>>,
+    /// ORCH-4009 settings (`upload_limits_from_env`): a workspace's uploads in flight, and the slowest average
+    /// workspace upload speed in bytes per second once past the grace time (0 = no floor).
+    pub ws_uploads_per_workspace: std::sync::atomic::AtomicUsize,
+    pub ws_upload_min_bps: std::sync::atomic::AtomicU64,
     /// phone id -> bytes reserved by its upload in flight (one at a time per phone)
     pub upload_inflight: Mutex<HashMap<String, i64>>,
     /// phone id -> (window start, calls in window) for `POST /v1/phone/invitations/redeem`
@@ -175,10 +233,11 @@ impl App {
         }
         let relay_card = Mutex::new(crate::relaycard::build_card(&conn, &key, &cfg.public_url));
         crate::transcribe::move_legacy_service(&conn, &key).map_err(|e| e.to_string())?;
+        let limits = upload_limits_from_env();
         Ok(Arc::new(App {
             cfg,
             key,
-            db: Mutex::new(conn),
+            db: Db(Mutex::new(conn)),
             notify: Notify::new(),
             pusher,
             own_service: Mutex::new(Arc::new(crate::transcribe::SelfHosted::default())),
@@ -188,8 +247,11 @@ impl App {
             upload_slots: tokio::sync::Semaphore::new(4),
             upload_wait_ms: 5_000.into(),
             upload_idle_ms: 20_000.into(),
-            upload_grace_ms: 30_000.into(),
+            upload_grace_ms: limits.grace_ms.into(),
+            ws_uploads_per_workspace: limits.per_workspace.into(),
+            ws_upload_min_bps: limits.min_bps.into(),
             upload_inflight: Mutex::new(HashMap::new()),
+            ws_uploads: Mutex::new(HashMap::new()),
             push_budget: Mutex::new(HashMap::new()),
             webhook_rate: Mutex::new(HashMap::new()),
             webhook_bytes: Mutex::new(HashMap::new()),
@@ -205,6 +267,13 @@ impl App {
     pub fn upload_wait(&self) -> std::time::Duration {
         std::time::Duration::from_millis(
             self.upload_wait_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    pub fn upload_grace(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(
+            self.upload_grace_ms
                 .load(std::sync::atomic::Ordering::Relaxed),
         )
     }
@@ -271,5 +340,46 @@ mod tests {
         }
         assert!(!b.allow(t + 10), "31st in the hour");
         assert!(b.allow(1000 + 3600), "new hour");
+    }
+}
+
+#[cfg(test)]
+mod upload_limit_tests {
+    use super::upload_limits;
+
+    #[test]
+    fn upload_limits_have_sane_defaults_and_bounds() {
+        let d = upload_limits(|_| None);
+        assert_eq!(
+            (d.per_workspace, d.min_bps, d.grace_ms),
+            (2, 32 * 1024, 30_000)
+        );
+        let set = |k: &'static str, v: &'static str| move |q: &str| (q == k).then(|| v.to_string());
+        // the share stays at most half the slots, at least one
+        assert_eq!(
+            upload_limits(set("ORCH_RELAY_UPLOADS_PER_WORKSPACE", "9")).per_workspace,
+            2
+        );
+        assert_eq!(
+            upload_limits(set("ORCH_RELAY_UPLOADS_PER_WORKSPACE", "0")).per_workspace,
+            1
+        );
+        // a weak uplink: lower floor, or 0 = off
+        assert_eq!(
+            upload_limits(set("ORCH_RELAY_UPLOAD_MIN_KBPS", "8")).min_bps,
+            8 * 1024
+        );
+        assert_eq!(
+            upload_limits(set("ORCH_RELAY_UPLOAD_MIN_KBPS", "0")).min_bps,
+            0
+        );
+        assert_eq!(
+            upload_limits(set("ORCH_RELAY_UPLOAD_GRACE_SECS", "120")).grace_ms,
+            120_000
+        );
+        assert_eq!(
+            upload_limits(set("ORCH_RELAY_UPLOAD_GRACE_SECS", "x")).grace_ms,
+            30_000
+        );
     }
 }

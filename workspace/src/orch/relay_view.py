@@ -33,6 +33,31 @@ KINDS = {
 }
 
 
+def _idle_notice(idle: list[dict]) -> str:
+    """ORCH-4022: the page notice for silent phones and workspaces: no id (the page hides ids, so it
+    left empty brackets), no command, and short enough for the view's 200 characters (it was cut mid-word)."""
+    first, more = idle[0], len(idle) - 1
+    name = first["name"] if len(first["name"]) <= 30 else first["name"][:29].rstrip() + "\u2026"
+    when = net.when(first["until"])
+    if first["kind"] == "phone":
+        word = "browser" if first.get("device") == "browser" else "phone"
+        text = (
+            f'The {word} "{name}" has had no contact: the relay removes it {when} unless it opens orch. '
+            "After that it must be paired again."
+        )
+    else:
+        text = (
+            f'The workspace "{name}" has had no contact: the relay unlinks it {when} unless it connects. '
+            "After that the admin must link it again."
+        )
+    tail = (
+        (" 1 more is removed soon too." if more == 1 else f" {more} more are removed soon too.")
+        if more
+        else ""
+    )
+    return text + tail if len(text + tail) <= 200 else text
+
+
 def plain(text, limit: int = 120) -> str:
     one = " ".join(clean_untrusted(str(text), limit * 2 + 1).replace("<", "").replace(">", "").split())
     return at_word(one, limit) or "-"
@@ -627,7 +652,8 @@ def thread(root: Path, ws: str) -> list[dict]:
     sent log says who wrote it, else "workspace". `text` is all of it, `cut: true` when only
     its start was kept. Local files only, nothing is written."""
     picked = {r["id"]: r for r in relay.pickups(root)}
-    pairs = _peer_items(root, _received(root), _sent(root), picked, relay.seen(root)).get(ws, [])
+    handled = relay.seen(root, strict=False)
+    pairs = _peer_items(root, _received(root), _sent(root), picked, handled).get(ws, [])
     out = []
     for at, it in sorted(pairs, key=lambda x: x[0])[-THREAD_MAX:]:
         row: dict = {
@@ -752,8 +778,7 @@ def view(root: Path) -> dict:
         out["header"] = {"status": {"label": "Waiting to send", "tone": "warn"}}
         out["button"] = {"label": "Try now", "action": {"op": "addon.refresh"}}
     elif idle := relay.idle_notices(root):  # ORCH-2798: a phone or workspace is removed soon for silence
-        more = len(idle) - 1
-        out["notice"] = idle[0]["text"] + (f" ({more} more in orch relay status.)" if more else "")
+        out["notice"] = _idle_notice(idle)
         out["notice_tone"] = "warn"
         out["header"] = {"status": {"label": "Connected", "tone": "good"}}
     else:
@@ -802,7 +827,7 @@ def view(root: Path) -> dict:
         return at, item, (title, arrow, type_, line, extra)
 
     picked = {r["id"]: r for r in relay.pickups(root)}
-    handled = relay.seen(root)
+    handled = relay.seen(root, strict=False)
     got, gave = _received(root), _sent(root)
     # O-26: the conversations with workspaces are in Chat; this page keeps the connection, who is connected
     # and a short log of what was sent and received

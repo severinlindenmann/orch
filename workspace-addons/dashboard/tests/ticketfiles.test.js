@@ -141,7 +141,7 @@ test('b4: a long ticket title is never cut (ORCH-2627); phone list titles wrap t
   // the Tickets list wraps a title to two lines on a phone; the tab rows keep their counts and fade at the cut edge
   assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/tickets.js'), 'utf8'), /short-title'\)\.forEach\(title => title\.classList\.add\('truncate'\)/);
   assert.doesNotMatch(css('pages/ticket.css'), /tab-count\{display:none/);
-  assert.match(css('pages/ticket.css'), /\.ticket-tabs\{background:[^}]*local/);
+  assert.doesNotMatch(css('pages/ticket.css'), /\.ticket-tabs\{background:/, 'the cut-row hint is the shared .tabs one (ORCH-3742)');
   const style = css('style.css');
   assert.doesNotMatch(style, /\.compact-actions\{[^}]*opacity:0/, 'row actions are not hidden until hover');
   assert.doesNotMatch(style, /\.compact-row:hover \.compact-actions/);

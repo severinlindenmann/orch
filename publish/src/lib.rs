@@ -3,6 +3,7 @@ pub mod admin;
 pub mod api;
 pub mod appenv;
 pub mod apps;
+pub mod bigfiles;
 pub mod cli;
 pub mod config;
 pub mod db;
@@ -13,6 +14,7 @@ pub mod files;
 pub mod listen;
 pub mod look;
 pub mod runner;
+pub mod s3;
 pub mod sweep;
 pub mod update;
 pub mod util;
@@ -63,8 +65,15 @@ pub struct Inner {
     pub runner: runner::Runner,
     /// deploy, restart, stop and delete of apps run one at a time
     pub app_lock: tokio::sync::Mutex<()>,
+    /// one deploy (or delete) per app name at a time; the long build, test and health check of a deploy
+    /// hold only this, the global `app_lock` is taken for the short checks and the switch (ORCH-3797)
+    pub app_names: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// workspaces with an app deploy queued or running: one at a time each (a second one answers 429)
     pub deploys: Mutex<std::collections::HashSet<String>>,
+    /// upload bodies held in memory now, over all workspaces (`cfg.uploads_at_once` turns; ORCH-4008)
+    pub uploads: Arc<tokio::sync::Semaphore>,
+    /// per workspace: uploads being read now (at most `cfg.uploads_per_workspace`)
+    pub uploading: Mutex<std::collections::HashMap<String, usize>>,
     /// per workspace: when it stored its last new own-domain names (`domains::set`, at most a few an hour)
     pub domain_names: Mutex<std::collections::HashMap<String, Vec<i64>>>,
     pub http: Http,
@@ -74,6 +83,14 @@ pub struct Inner {
     /// Tests only: the DNS answers `domains` gets instead of asking the system's resolvers (a name not in
     /// the table has no entry). None in a running server.
     pub dns_fixed: Mutex<Option<domains::FixedDns>>,
+    /// The S3 store for big files (ORCH-4026); None = everything stays on the publish disk (today's behaviour).
+    pub s3: Option<s3::Store>,
+    /// Wakes the big-files mover (`bigfiles::nudge`).
+    pub s3_nudge: tokio::sync::Notify,
+    /// The last leftover check of the store (objects publish no longer knows), for the admin page.
+    pub s3_leftovers: Mutex<Option<serde_json::Value>>,
+    /// Per static app: (files, bytes) in its code folder, counted by the mover's last pass (for `storage`).
+    pub s3_local: Mutex<std::collections::HashMap<String, (u64, u64)>>,
 }
 
 pub type State = Arc<Inner>;
@@ -90,17 +107,50 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
     let http = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http();
     let app_key = util::load_or_create_key(&cfg.data_dir.join("app-cap.key"))?;
+    // files already in S3 need the store: without its settings they could not be served (fail closed)
+    let in_s3 = db::s3_count(&conn).unwrap_or(0);
+    if cfg.s3.is_none() && in_s3 > 0 {
+        return Err(std::io::Error::other(format!(
+            "{in_s3} files are stored in S3, but the S3 settings (ORCH_PUBLISH_S3_*) are empty. Set them again."
+        )));
+    }
+    // the pointers name objects below one bucket and prefix: another place would leave every moved file without
+    // its object, so the start stops while files are there (an empty table takes the new place)
+    if let Some(c) = &cfg.s3 {
+        let place = format!("{}/{}", c.bucket, c.prefix);
+        match db::s3_meta_get(&conn, "place").map_err(std::io::Error::other)? {
+            Some(p) if p != place && in_s3 > 0 => {
+                return Err(std::io::Error::other(format!(
+                    "{in_s3} files are stored in S3 under '{p}', but ORCH_PUBLISH_S3_BUCKET and ORCH_PUBLISH_S3_PREFIX now name '{place}'. Set them back, or move the objects first."
+                )));
+            }
+            Some(p) if p == place => {}
+            _ => db::s3_meta_set(&conn, "place", &place).map_err(std::io::Error::other)?,
+        }
+    }
+    let s3 = match &cfg.s3 {
+        Some(c) => Some(s3::Store::new(c.clone()).map_err(std::io::Error::other)?),
+        None => None,
+    };
+    let turns = cfg.uploads_at_once.max(1);
     Ok(Arc::new(Inner {
         cfg,
         db: Mutex::new(conn),
         runner: runner::Runner::default(),
         app_lock: tokio::sync::Mutex::new(()),
+        app_names: Mutex::new(Default::default()),
         deploys: Mutex::new(Default::default()),
+        uploads: Arc::new(tokio::sync::Semaphore::new(turns)),
+        uploading: Mutex::new(Default::default()),
         domain_names: Mutex::new(Default::default()),
         http,
         app_key,
         sleep: SleepState::new(),
         dns_fixed: Mutex::new(None),
+        s3,
+        s3_nudge: tokio::sync::Notify::new(),
+        s3_leftovers: Mutex::new(None),
+        s3_local: Mutex::new(Default::default()),
     }))
 }
 
@@ -241,7 +291,11 @@ pub fn admin_router(st: State) -> Router {
 /// Re-starts apps that were running before a restart of the server, and runs the hourly sweep.
 pub fn start_background(st: State) {
     let s = st.clone();
-    tokio::spawn(async move { apps::resume_all(&s).await });
+    tokio::spawn(async move {
+        // a workspace delete cut off by the restart is finished first, so its apps are not started again
+        sweep::purge_orphans(&s).await;
+        apps::resume_all(&s).await
+    });
     if st.cfg.idle_secs > 0 {
         let s = st.clone();
         tokio::spawn(async move {
@@ -250,6 +304,9 @@ pub fn start_background(st: State) {
                 apps::sleep_sweep(&s).await;
             }
         });
+    }
+    if st.s3.is_some() {
+        tokio::spawn(bigfiles::run(st.clone()));
     }
     tokio::spawn(async move {
         loop {

@@ -28,7 +28,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import broken, store
+from . import broken, poll, store
 from .store import Refused
 
 SETTING = "act_on_failed_checks"
@@ -289,6 +289,7 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
     except Exception as e:  # noqa: BLE001 - unreadable tickets: do nothing this pass
         raise Refused(f"The tickets could not be read ({e.__class__.__name__}).") from None
     seen, now, keep = _read(root), clock(), set()
+    cache = poll.fresh(root, now)
     bdata = broken.read(root)
     for t in all_tickets:
         if t.get("status") not in ACTIVE:
@@ -299,6 +300,8 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
             if not k or k in keep:
                 continue  # linked on two tickets: the first one acts
             keep.add(k)
+            if _nothing_new(cache.get(k), seen.get(k)):
+                continue  # this round's poll says there is nothing to rerun or tell: no GitHub read (ORCH-3818)
             v = gh.checks(url)
             if v is None:
                 out["skipped"].append((url, "GitHub did not show it"))
@@ -421,6 +424,20 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
         _publish(gh, take, bdata, repo, log, out)
     broken.write(root, bdata)
     return out
+
+
+def _nothing_new(c: dict | None, mem: dict | None) -> bool:
+    """True when this round's poll row of an open pull request shows nothing this pass could act on: it is no
+    longer open, its helper was already told at this commit, or no check finished other than green (no
+    cancelled or timed-out job to rerun, no failure to tell). The row counts every other finished result as
+    failed, so anything that could need a rerun or a wake is read at GitHub as before."""
+    if not c:
+        return False
+    if c.get("state") != "OPEN":
+        return True
+    if (mem or {}).get("head") == c["head_sha"] and (mem or {}).get("woke"):
+        return True
+    return (c.get("checks") or {}).get("word") in ("passed", "running", "none")
 
 
 def _logs(gh, failed: list[dict]) -> dict:

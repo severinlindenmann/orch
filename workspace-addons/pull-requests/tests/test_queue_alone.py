@@ -3,6 +3,8 @@ person merges is only checked (proof run), then marked for the person's Merge ca
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 from test_queue import FakeGit, FakeGitHub, make, states, url
 
@@ -113,6 +115,106 @@ def test_owner_change_reads_workflows_and_code_owners():
     assert runner.owner_change({"files": [{"path": ".github/workflows/README.md"}]})
     assert not runner.owner_change({"files": [{"path": ".github/actions/a.yml"}]})
     assert runner.owner_change({})  # GitHub listed no files: a person merges it (fails closed)
+
+
+def test_moving_a_workflow_or_queue_file_away_counts_its_old_path():
+    """ORCH-3815: gh lists only the new path of a renamed file; the old one is a change too."""
+    moved = {"path": "old/ci.yml", "changeType": "RENAMED", "previousPath": ".github/workflows/ci.yml"}
+    assert runner.owner_change({"files": [moved]})
+    away = {
+        "path": "x/q.py",
+        "changeType": "RENAMED",
+        "previousPath": "workspace-addons/pull-requests/src/q.py",
+    }
+    assert not runner.owner_change({"files": [away]})
+    inside = {"path": "src/b.py", "changeType": "RENAMED", "previousPath": "src/a.py"}
+    assert not runner.owner_change({"files": [inside]})
+    # a rename whose old path GitHub did not give: unknown, so a person merges it (fails closed)
+    assert runner.owner_change({"files": [{"path": "src/b.py", "changeType": "RENAMED"}]})
+    # a copy leaves its old file as it was: only the new path counts
+    assert not runner.owner_change({"files": [{"path": "src/b.py", "changeType": "COPIED"}]})
+
+
+def test_a_pull_request_that_moves_a_queue_file_away_runs_alone(ws):
+    add(ws, 1, 2, 3)
+    away = {
+        "path": "attic/q.py",
+        "changeType": "RENAMED",
+        "previousPath": "workspace-addons/pull-requests/src/q.py",
+    }
+    gh = FakeGitHub({1: {"files": [away]}, 2: {}, 3: {}})
+    r, calls = make(ws, gh, FakeGit())
+    r.run()
+    assert members(gh, calls) == [[1], [2, 3]] and set(states(ws).values()) == {"merged"}
+
+
+def test_a_rename_without_its_old_path_runs_alone(ws):
+    r, _ = make(ws, FakeGitHub({}), FakeGit())
+    why = r.lone_reason({"files": [{"path": "src/b.py", "changeType": "RENAMED"}]}, False)
+    assert "renames a file" in why
+    assert r.lone_reason({"files": [{"path": "src/b.py", "changeType": "MODIFIED"}]}, False) == ""
+
+
+def test_github_reads_the_old_path_of_a_renamed_file_only_when_one_was_renamed(monkeypatch):
+    gh = GitHub.__new__(GitHub)
+    ran = []
+    view = (
+        '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "old/ci.yml", "changeType": "RENAMED"},'
+        ' {"path": "src/a.py", "changeType": "MODIFIED"}]}'
+    )
+    rest = '["old/ci.yml",".github/workflows/ci.yml"]\n'
+
+    class Got:
+        returncode = 0
+
+        def __init__(self, out):
+            self.stdout = out
+
+    monkeypatch.setattr(gh, "_run", lambda *a, **k: ran.append(a) or Got(view if a[0] == "pr" else rest))
+    v = gh.pr("https://github.com/acme/app/pull/5")
+    assert v["files"][0]["previousPath"] == ".github/workflows/ci.yml" and "previousPath" not in v["files"][1]
+    assert any("repos/acme/app/pulls/5/files?per_page=100" in a for a in ran)
+    assert runner.owner_change(v)
+
+    ran.clear()
+    view = '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "src/a.py", "changeType": "MODIFIED"}]}'
+    gh.pr("https://github.com/acme/app/pull/5")
+    assert len(ran) == 1  # no rename: no second read
+
+
+def test_old_paths_read_after_a_push_do_not_count(monkeypatch):
+    """A push between the file list and the old-path read: the old paths belong to another head (fails closed)."""
+    gh = GitHub.__new__(GitHub)
+    view = '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "old/ci.yml", "changeType": "RENAMED"}]}'
+    heads = iter([view, '{"headRefOid": "' + "b" * 40 + '"}'])
+
+    class Got:
+        returncode = 0
+
+        def __init__(self, out):
+            self.stdout = out
+
+    monkeypatch.setattr(
+        gh, "_run", lambda *a, **k: Got(next(heads) if a[0] == "pr" else '["old/ci.yml","docs/x.yml"]\n')
+    )
+    v = gh.pr("https://github.com/acme/app/pull/5")
+    assert "previousPath" not in v["files"][0] and runner.owner_change(v)
+
+
+def test_a_rename_github_does_not_explain_stays_unknown(monkeypatch):
+    gh = GitHub.__new__(GitHub)
+    view = '{"headRefOid": "' + "a" * 40 + '", "files": [{"path": "old/ci.yml", "changeType": "RENAMED"}]}'
+
+    class Got:
+        def __init__(self, code, out):
+            self.returncode, self.stdout = code, out
+
+    for code, out in ((1, ""), (0, '"ab"\n[1, 2]\nnot json\n')):
+        monkeypatch.setattr(
+            gh, "_run", lambda *a, c=code, o=out, **k: Got(0, view) if a[0] == "pr" else Got(c, o)
+        )
+        v = gh.pr("https://github.com/acme/app/pull/5")
+        assert "previousPath" not in v["files"][0] and runner.owner_change(v)
 
 
 def test_github_sets_and_reads_the_mark(monkeypatch):
@@ -361,6 +463,78 @@ def test_a_review_github_does_not_count_says_what_the_owner_changes(ws):
     assert "base branch policy prohibits" in why and "code owner of these files in .github/CODEOWNERS" in why
 
 
+# -- ORCH-3982: the failure paths of the queue's merge on a person's Merge card (runner.merge_said) ----------
+def _said_run(ws, gh):
+    tid, _ = _said_merge(ws, 1, f"{1:040d}")
+    add(ws, 1, ticket=tid)
+    asked = []
+    r, _ = make(ws, gh, FakeGit(), ask=lambda *a: asked.append(a) or "X")
+    r.run()
+    return r, asked
+
+
+def test_a_review_github_refuses_ends_out_and_never_tries_the_merge(ws):
+    gh = SaidGitHub(
+        {1: {"files": [".github/workflows/ci.yml"]}}, review_err="Can not approve this pull request"
+    )
+    _, asked = _said_run(ws, gh)
+    why = store.find(store.read(ws), url(1))["why"]
+    assert states(ws) == {1: "out"} and len(gh.reviews) == 1 and not gh.merged and not asked
+    assert "GitHub did not take the queue's review (Can not approve" in why and "CODEOWNERS" in why
+    assert gh.prs[1].get("state", "OPEN") == "OPEN"
+
+
+def test_an_approved_pull_request_github_does_not_merge_ends_out_with_one_review(ws):
+    """The queue's review stays on the head (GitHub has it); the entry ends out, the person merges, and the
+    queue approves only once."""
+    gh = SaidGitHub(
+        {1: {"files": [".github/workflows/ci.yml"]}}, merge_err="Required status check is expected"
+    )
+    _, asked = _said_run(ws, gh)
+    why = store.find(store.read(ws), url(1))["why"]
+    assert states(ws) == {1: "out"} and len(gh.reviews) == 1 and not gh.merged and not asked
+    assert "GitHub did not merge it (Required status check is expected)" in why
+
+
+class MergedAnywayGitHub(SaidGitHub):
+    """The merge call fails (a timeout, a 502), yet GitHub merged the pull request."""
+
+    def merge_pr(self, u, head):
+        self.prs[int(u.rsplit("/", 1)[1])]["state"] = "MERGED"
+        return "HTTP 502: Bad Gateway"
+
+
+def test_a_merge_that_failed_but_github_shows_merged_counts_as_merged(ws):
+    gh = MergedAnywayGitHub({1: {"files": [".github/workflows/ci.yml"]}})
+    _said_run(ws, gh)
+    assert states(ws) == {1: "merged"} and len(gh.reviews) == 1
+    assert "the merge queue merged it as bot" in store.find(store.read(ws), url(1))["why"]
+
+
+def test_no_room_for_the_review_waits_again_uses_no_try_and_approves_only_once(ws):
+    """No room in the write limit is no fault of the pull request (like NO_ROOM for a group): before ORCH-3982
+    each refusal used a try and the third left it out of the queue. The review is written only once."""
+    gh = SaidGitHub({1: {"files": [".github/workflows/ci.yml"]}})
+    refused = []
+
+    def take(kind, what):
+        if what.endswith(" review") and len(refused) < runner.MAX_TRIES:
+            refused.append(what)
+            return False
+        return True
+
+    logs = []
+    tid, _ = _said_merge(ws, 1, f"{1:040d}")
+    add(ws, 1, ticket=tid)
+    r, _ = make(ws, gh, FakeGit(), log=logs.append)
+    r._take = take
+    r.run()
+    row = store.find(store.read(ws), url(1))
+    assert len(refused) == runner.MAX_TRIES and row["state"] == "merged" and not row.get("tries")
+    assert len(gh.reviews) == 1 and gh.merged == [(url(1), f"{1:040d}")]
+    assert any("no room for the review" in line for line in logs)
+
+
 @pytest.mark.parametrize(
     "head, action, by",
     [
@@ -414,3 +588,29 @@ def test_a_merge_said_after_an_earlier_send_back_still_counts(ws):
     _two_cards(ws, 1, f"{1:040d}", ("send_back", "2026-11-27T08:00:00Z"), ("approve", "2026-11-27T09:00:00Z"))
     said = runner.approved_merges(ws)[runner.pr_key(url(1))]
     assert said["head"] == f"{1:040d}" and said["card"].endswith("q10")
+
+
+def test_the_checks_are_read_only_for_pull_requests_that_can_be_taken_now(ws):
+    """ORCH-3828: base branch, count and "runs alone" are cheap and come before the read of the own checks."""
+    add(ws, 1, 2, 3, 4)
+    gh = FakeGitHub({1: {}, 2: CI, 3: {}, 4: {"base": "release"}})
+    reads: list[str] = []
+    real = gh.own_checks_failed
+    gh.own_checks_failed = lambda u: reads.append(u) or real(u)
+    (ws / ".orch" / "config.toml").write_text(
+        '[pull_requests]\nbases = ["develop", "release"]\n', encoding="utf-8"
+    )
+    r, _ = make(ws, gh, FakeGit())
+    batch = r.next_batch()
+    assert [e["number"] for e in batch] == [1, 3]
+    assert reads == [url(1), url(3)]  # #2 runs alone later, #4 goes to another base: no check read for them
+
+
+def test_a_pull_request_behind_a_running_group_has_its_checks_not_read(ws):
+    add(ws, 1)
+    gh = FakeGitHub({1: CI})
+    reads: list[str] = []
+    gh.own_checks_failed = lambda u: reads.append(u) or False
+    r, _ = make(ws, gh, FakeGit())
+    lead = runner.Lead("acme/app", "develop", url(9), "c" * 40, threading.Event())
+    assert r.next_batch(follow=lead) == [] and reads == []

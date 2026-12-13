@@ -594,7 +594,7 @@ def test_reinstall_starts_the_workspace_of_a_just_added_addon(proj, monkeypatch)
         "start",
         lambda home, uv, then, cwd, done, reg=None, extra=None: extras.append(extra) or home,
     )
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
     addons._reinstall(
         [{"name": "factory", "source": "built-in", "version": "0.0.0"}],
         save=False,

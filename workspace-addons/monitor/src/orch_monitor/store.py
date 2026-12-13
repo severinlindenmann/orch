@@ -4,6 +4,7 @@ day one (the hand-made guard's log grew to 140 MB, addendum point 2):
     rules/<id>.json      one rule a helper or person added (orch.monitor.rule/1)
     builtin.json         a person's changes to built-in rules: {id: {state?, when?, then?, limits?, tell?}}
     state.json           what the loop knows between ticks: rule episodes, action times, launch records, proposals
+    busy.json            written every few seconds while an action (a long clean) runs: Monitor is alive
     now.json             the last sample summary (what `now`, the page and the phone read when the loop runs)
     minutes.jsonl        one line a minute for a day        (at most MINUTES_KEEP lines)
     quarters.jsonl       one line every 15 minutes, 30 days (at most QUARTERS_KEEP lines)
@@ -17,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -25,7 +27,8 @@ from .rules import BUILTIN_IDS, RuleError, content_hash, validate
 MINUTES_KEEP = 1440
 QUARTERS_KEEP = 2880
 AUDIT_MAX = 1_000_000  # bytes, then actions.jsonl -> actions.1.jsonl (one old file kept)
-STATE_MAX = 2_000_000
+STATE_MAX = 2_000_000  # state.json is trimmed to this before it is saved (save_state)
+STATE_READ_MAX = 8 * STATE_MAX  # ORCH-3995: a bigger one is still read whole: limits and owned records stay
 RULES_MAX = 200  # rule files read; more are ignored (a helper loop that writes rules can not grow it forever)
 
 
@@ -44,9 +47,9 @@ def _write(p: Path, text: str) -> None:
     write_text_atomic(p, text, prefix=".tmp-", suffix=p.suffix or ".json")
 
 
-def read_json(p: Path, default=None):
+def read_json(p: Path, default=None, max_bytes: int = STATE_MAX):
     try:
-        if p.is_symlink() or p.stat().st_size > STATE_MAX:
+        if p.is_symlink() or p.stat().st_size > max_bytes:
             return default
         return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -61,7 +64,7 @@ def write_json(p: Path, data) -> None:
 
 
 def state(root: Path) -> dict:
-    s = read_json(base(root) / "state.json", {})
+    s = read_json(base(root) / "state.json", {}, STATE_READ_MAX)
     s = s if isinstance(s, dict) else {}
     for k in ("rules", "owned", "proposals", "actions", "pending_stops"):
         if not isinstance(s.get(k), dict if k != "actions" else list):
@@ -69,12 +72,64 @@ def state(root: Path) -> dict:
     return s
 
 
+def _state_text(s: dict) -> str:
+    return json.dumps(s, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def trim_state(s: dict, cap: int = STATE_MAX) -> str:
+    """The state as saved, at most `cap` bytes (ORCH-3995): what grows is cut first (the kept values of
+    episodes that are not firing, then the oldest of those episodes, then the oldest proposals); hour limits,
+    holds, owned programs and pending stops are never cut. Changes `s` in place; returns its text."""
+    text = _state_text(s)
+    if len(text.encode()) <= cap:
+        return text
+    eps = s["episodes"] if isinstance(s.get("episodes"), dict) else {}
+    props = s["proposals"] if isinstance(s.get("proposals"), dict) else {}
+
+    def when(d: dict, k: str, *fields: str) -> float:
+        e = d.get(k) if isinstance(d.get(k), dict) else {}
+        return next((float(e[f]) for f in fields if isinstance(e.get(f), (int, float))), 0.0)
+
+    quiet = sorted(
+        (k for k, e in eps.items() if isinstance(e, dict) and not e.get("firing")),
+        key=lambda k: when(eps, k, "cleared_at", "since", "fired_at"),
+    )
+    for k in quiet:
+        eps[k]["vals"] = (eps[k].get("vals") or [])[-3:]
+    queues = [(eps, quiet), (props, sorted(props, key=lambda k: when(props, k, "made")))]
+    for d, order in queues:
+        while order and len((text := _state_text(s)).encode()) > cap:
+            n = max(1, len(order) // 2)  # the older half at a time: a few rewrites, never one per entry
+            for k in order[:n]:
+                d.pop(k, None)
+            del order[:n]
+    return _state_text(s)
+
+
 def save_state(root: Path, s: dict) -> None:
-    write_json(base(root) / "state.json", s)
+    _write(base(root) / "state.json", trim_state(s))
 
 
 def save_now(root: Path, doc: dict) -> None:
     write_json(base(root) / "now.json", doc)
+    touch_alive(root)
+
+
+def touch_alive(root: Path) -> None:
+    """ORCH-3906: the core counts the Monitor as running while .orch/run/monitor/alive is fresh, also a loop that
+    `orch start` did not register (started by hand)."""
+    from . import runfiles
+
+    with contextlib.suppress(OSError, RuntimeError):
+        p = runfiles.run_dir(Path(root), "monitor") / "alive"
+        p.touch()
+        os.utime(p)
+
+
+def drop_alive(root: Path) -> None:
+    """The loop ends: no longer alive at once (not after the core's wait)."""
+    with contextlib.suppress(OSError):
+        (Path(root) / ".orch" / "run" / "monitor" / "alive").unlink()
 
 
 def now_doc(root: Path) -> dict | None:
@@ -226,6 +281,8 @@ def own_rules(root: Path) -> tuple[list[dict], list[dict]]:
             good.append(r)
         except RuleError as e:
             bad.append({"file": f.name, "error": str(e)})
+        except Exception:  # noqa: BLE001 - a wrong type validate() did not foresee: this file only, never the tick
+            bad.append({"file": f.name, "error": "a value has the wrong type; Monitor skips this rule"})
     return good, bad
 
 
@@ -245,12 +302,52 @@ def all_rules(root: Path) -> tuple[list[dict], list[dict]]:
     from .rules import builtins
 
     own, bad = own_rules(root)
-    return builtins(builtin_overrides(root)) + own, bad
+    return builtins(builtin_overrides(root), bad) + own, bad
 
 
 def find_rule(root: Path, rid: str) -> dict | None:
     rules, _ = all_rules(root)
     return next((r for r in rules if r["id"] == rid), None)
+
+
+# ---------------------------------------------------------------- alive while an action runs
+
+BUSY_EVERY_S = 10
+
+
+@contextlib.contextmanager
+def busy(root: Path, every: float = BUSY_EVERY_S):
+    """While an action runs (a cache prune may take minutes), say every few seconds that Monitor is alive, so
+    before-start does not read the loop as stopped and lift every hold (also the full-disk one)."""
+    p = base(root) / "busy.json"
+    done = threading.Event()
+
+    def say():
+        with contextlib.suppress(OSError, RuntimeError):
+            write_json(p, {"at": time.time(), "pid": os.getpid()})
+
+    def beat():
+        while not done.wait(every):
+            say()
+
+    say()  # at once, before the action starts
+
+    t = threading.Thread(target=beat, name="monitor-busy", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join(timeout=5)
+        with contextlib.suppress(OSError):
+            p.unlink()
+
+
+def busy_at(root: Path) -> float:
+    """When a running action last said Monitor is alive (0: none runs)."""
+    d = read_json(base(root) / "busy.json", {})
+    at = d.get("at") if isinstance(d, dict) else None
+    return float(at) if isinstance(at, (int, float)) else 0.0
 
 
 # ---------------------------------------------------------------- the machine-wide action lock

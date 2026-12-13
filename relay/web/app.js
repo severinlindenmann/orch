@@ -89,6 +89,16 @@
     const sig = await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, cat(enc('orch-sig-v1'), [0], enc('msg'), [0], bytes));
     return { ...m, envelope: { sig_v: 1, key_id: DKEY.kid, signed: b64u(bytes), sig: b64u(sig) } };
   }
+  // A text to /v1/phone/send signed like the phone's (msgsig.md, v1 `msg`, ORCH-3623): the signed body is the body the
+  // relay builds from the request (client_id, text, attachments), every file listed with its size and hash.
+  async function signedText(req, files) {
+    const body = {}; for (const k of ['client_id', 'text', 'attachments']) if (req[k] !== undefined) body[k] = req[k];
+    const m = { v: 1, id: rid('m_', 16), from: DEV.id, to: req.to, type: 'text', created_ms: Date.now(), origin: 'person', body };
+    if (req.ticket) m.ticket = req.ticket;
+    if (files.length) m.files = files;
+    const env = (await signedBody(m)).envelope;
+    return { ...req, envelope: env };
+  }
 
   // ---- data ----
   const D = { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false };
@@ -260,6 +270,7 @@
 
   // ---- cards of the new format (message-standard.md §5.3, §9: filled primary, No always there, Always behind More…) ----
   const NOKEY = 'To answer here, sign out and open a new invitation link in this browser.';
+  const NOKEY_SEND = 'This browser cannot send here yet. To send, sign out and open a new invitation link in this browser.';
   function settledLine(m) {
     const st = itemState(m.id);
     if (RANK[st.value] < 2) return '';
@@ -311,7 +322,7 @@
     const buttons = open ? `<div class="x-decide"><button type="button" class="btn primary" data-v2-decide="allow_once" data-item="${esc(m.id)}"${dis}>Allow once</button><button type="button" class="btn" data-v2-decide="no" data-item="${esc(m.id)}"${dis}>No</button>
       <details class="x-more" data-more="${esc(m.id)}"${F.moreOpen === m.id ? ' open' : ''}><summary class="btn ghost"${dis ? ' aria-disabled="true"' : ''}>More…</summary><div class="x-more-pop">${scopes.map(([k, w]) => `<button type="button" class="btn" data-v2-decide="always" data-scope="${k}" data-item="${esc(m.id)}"${dis}>${esc(w)}</button>`).join('')}</div></details></div>` : '';
     return `<section class="qcard" aria-label="Command" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}${esc(who)} wants to ${esc(DOES[m.subtype] || 'do something here')}</p>
-      <h3>${esc(c.title || m.summary)}</h3><p class="meta">In ${esc(target)} · ${esc(tkt)}</p>${c.task ? `<p class="x-pre x-task">${esc(c.task)}</p>` : ''}<p class="meta">Spending money always asks you.</p>${detailsFold(m)}${buttons}${cardFoot(m, open)}${settledLine(m)}</section>`;
+      <h3>${esc(c.title || m.summary)}</h3><p class="meta">In ${esc(target)} · ${esc(tkt)}</p>${c.task ? `<p class="x-pre x-task">${esc(c.task)}</p>` : ''}${detailsFold(m)}${buttons}${cardFoot(m, open)}${settledLine(m)}</section>`;
   }
   // "Read on the phone" under the last line another reader of this person saw (§12.6: shows the others' marks).
   function othersRead(chat) {
@@ -835,7 +846,9 @@
         const mime = /^[a-z]+\/[a-z0-9.+-]+$/i.test(staged.file.type) ? staged.file.type : 'application/octet-stream';
         body.attachments = [{ blob_id: staged.blob.blob_id, kind: mime.startsWith('image/') ? 'image' : 'file', name: staged.name.slice(0, 255) || 'file', size: staged.blob.size, mime }];
       }
-      await api('POST', '/v1/phone/send', body);
+      // signed with this browser's key; without one the relay takes it only while it still takes unsigned texts
+      const files = staged ? [{ blob_id: staged.blob.blob_id, size: staged.blob.size, sha256: staged.blob.sha256 }] : [];
+      await api('POST', '/v1/phone/send', DKEY ? await signedText(body, files) : body);
       V.sendId = null;
       if (V.staged === staged) V.staged = null;
       const box = V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; }
@@ -846,7 +859,7 @@
       V.sending = false;
       if (x instanceof Cut) return cut();
       for (const form of new Set([f, $('[data-composer]')])) if (form) { form.querySelector('[type=submit]').disabled = false; form.elements.text.readOnly = false; }
-      toast(x.message, true);
+      toast(x.code === 'missing_signature' ? NOKEY_SEND : x.message, true);
     }
   });
 

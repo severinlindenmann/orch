@@ -32,7 +32,8 @@ module.exports = {
     await dlg.getByText('Does the page show a code? Paste it here.').waitFor({ timeout: 10000 });
     await dlg.locator('input').fill('standin-code-4711');
     await act('logins.code', () => dlg.getByRole('button', { name: 'Continue' }).click());
-    await dlg.getByText(/login renewed/).waitFor({ timeout: 60000 }).catch(async () => { throw new Error('the login was not renewed:\n' + (await dlg.innerText()).slice(0, 400)); });
+    await dlg.getByText(/login renewed|Signed in to /)  // a first sign-in says 'Signed in to X.' (ORCH-3732)
+     .waitFor({ timeout: 60000 }).catch(async () => { throw new Error('the login was not renewed:\n' + (await dlg.innerText()).slice(0, 400)); });
     await dlg.getByRole('button', { name: 'Done' }).click();
     orch('logins');
     await until(s => !(s.logins?.items || []).some(x => x.name === item.name && /renew|unreachable/.test(x.state || '')), 'the login renewed');
