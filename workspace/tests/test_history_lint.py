@@ -107,6 +107,10 @@ PERSON_OK = {
         "_password_name",
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
     (
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "is_owner",
+    ): "a sign-in session record's person (ORCH-3948, orch.signin), not a ticket",
+    (
         "workspace/src/orch/signin_relay.py",
         "_recheck",
     ): "a relay sign-in session record's person (ORCH-3033, orch.signin_relay), not a ticket",

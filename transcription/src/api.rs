@@ -114,7 +114,17 @@ async fn read_body(body: Body, max: usize, secs: u64, too_big: &str) -> Res<axum
     )
     .await
     .map_err(|_| invalid("The upload took too long. Send it again on a better connection."))?
-    .map_err(|_| too_large(too_big))?;
+    .map_err(|e| {
+        // only the length limit is "too large"; a client gone or a broken chunk is a broken upload
+        if e.into_inner()
+            .downcast_ref::<http_body_util::LengthLimitError>()
+            .is_some()
+        {
+            too_large(too_big)
+        } else {
+            invalid("The upload broke off. Send it again.")
+        }
+    })?;
     if data.len() > max {
         return Err(too_large(too_big));
     }
@@ -148,9 +158,11 @@ pub fn transcribe_blocking(
         };
         return Ok((t, duration));
     }
-    let t = engine
-        .transcribe(&samples, language)
-        .map_err(|_| failed())?;
+    let t = engine.transcribe(&samples, language).map_err(|e| {
+        // the engine's own message (never audio or text) goes to the log, the caller gets the plain error
+        tracing::error!("speech engine failed: {e}");
+        failed()
+    })?;
     Ok((t, duration))
 }
 

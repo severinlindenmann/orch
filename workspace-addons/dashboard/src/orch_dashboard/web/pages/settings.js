@@ -557,7 +557,7 @@ const SYNC_WHERE = [['off', 'Off', 'No copy is kept.'],
   ['remote', 'Another computer or your own storage', 'A copy in a private place you own, such as a GitHub repository. You give its address next.']];
 const SYNC_EVERY = [['5', '5 min'], ['15', '15 min'], ['60', '1 hour']];
 const SYNC_PUBLIC = 'This sync address is public. Anyone can read your tickets.';
-const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'Offline, will sync when connected'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below']};
+const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'Offline, will sync when connected'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below'], problem:['you', 'Not synced, see below']};
 // card = the add-on's last status answer; draft = the person's unsaved choice (the review line shows while it differs)
 const syncUi = {card:null, loading:false, failed:false, draft:null, check:null, note:'', busy:false, nowBusy:false, details:false, wasOff:false, timer:null};
 const syncSaved = card => ({where:card?.mode === 'remote' ? 'remote' : card?.mode === 'local' ? 'local' : 'off', addr:card?.mode === 'remote' ? card.remote || '' : '', every:String(card?.interval && card.mode === 'remote' ? card.interval : 15)});
@@ -630,7 +630,7 @@ function syncStatusLine(card) {
   const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not synced' : ' files not synced')) : null;
   skipped?.addEventListener('click', () => { syncUi.details = true; render(); });
   return h('span', {className:'sync-status-line', 'data-key':'sync-status-line'},
-    h('span', {className:'sync-status' + (shown === 'paused' ? ' you' : ''), role:'status', 'data-key':'sync-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), label), skipped);
+    h('span', {className:'sync-status' + (shown === 'paused' || shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'sync-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), label), skipped);
 }
 // "Not synced: tickets/t_x.json: secret" in the words a person reads; other texts stay as the add-on wrote them.
 const SYNC_WHY = {secret:'it may contain a password or access key', path:'its name or folder is never synced', 'cannot-check':'it could not be checked'};
@@ -644,7 +644,7 @@ function syncPlainError(text) {
 function syncLastError(card) {
   if (!card.last_error) return 'Last error: none';
   const when = time(card.last_try);
-  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.last_error === 'offline' ? 'could not reach the sync address.' : syncPlainError(card.last_error));
+  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.problem ? card.problem + '.' : card.last_error === 'offline' ? 'could not reach the sync address.' : syncPlainError(card.last_error));
 }
 // Paused: what is wrong in one plain line, and the one button that goes to the place where the person decides.
 function syncPausedHelp(card) {
@@ -679,7 +679,7 @@ function syncInfo(card) {
   const failed = card.shown === 'offline' || (card.last_error && card.shown !== 'paused' && card.shown !== 'syncing');
   const banner = failed ? h('div', {className:'banner error', role:'alert', 'data-key':'sync-error'},
     h('div', {className:'grow'}, h('strong', {}, 'The last sync did not finish.'),
-      h('p', {}, card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
+      h('p', {}, card.problem ? card.problem + '.' : card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
     (() => { const b = button('Try again', 'primary sm', syncNowClick); b.dataset.key = 'sync-error-retry'; return b; })()) : null;
   const history = array(card.history).slice(0, 5);
   return h('div', {className:'stack', 'data-key':'sync-info'}, banner,
@@ -1187,6 +1187,7 @@ function aboutPanel() {
       ...(buildLine(info, phase) || []).slice(1))),
     line(phase === 'idle' || phase === 'failed' ? 'Newest' : 'Update', h('div', {className:'stack'}, body))),
     autoUpdateCard(info),
+    dashRestartCard(),
     toolsCard(),
     snapshot || !meetingsOn() ? null : companionCard(),
     // About sits with the version (ORCH-89: it was under General)
@@ -1289,6 +1290,63 @@ function autoUpdateCard(info) {
       settingsText('p', {}, 'orch installs it by itself at a quiet moment, never while a helper is working, and shows on Home what changed.'),
       auto.branch ? settingsText('p', {className:'meta', 'data-key':'settings-auto-update-branch'}, 'This is a test version: it gets every new change as soon as it is ready, not only releases.') : null),
     h('span', {className:'switch-text', 'aria-hidden':'true'}, auto.on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':auto.on, 'aria-label':'Update automatically when a new release is out', 'data-key':'settings-switch-auto-update', 'data-action':'auto-update-set', disabled:snapshot || settingsBusy.has('auto-update')})));
+}
+// Restart dashboard (ORCH-3781): one click runs `orch dashboard restart` detached (it also ends an old dashboard of
+// this workspace that still holds the address). The page waits for a NEW run of the server (X-Orch-Boot) and opens
+// again; after about a minute it says so, with Try again and the terminal command as the fallback.
+const dashUi = {phase:'idle', reason:''};
+const DASH_WAIT = {head:2500, pause:1500, tries:40};
+function dashRestartCard() {
+  if (snapshot) return null;
+  const p = dashUi.phase;
+  const started = typeof state.dashboard_started === 'number' ? state.dashboard_started * 1000 : null;
+  const body = p === 'running'
+    ? [h('p', {className:'row', 'data-key':'dashboard-restarting'}, h('span', {className:'spinner', 'aria-hidden':'true'}), settingsText('strong', {}, 'Restarting…')),
+      settingsText('p', {className:'meta'}, 'About 10 seconds. This page opens again by itself. Your helpers keep their work.')]
+    : p === 'failed'
+      ? [h('div', {className:'banner attn', role:'alert', 'data-key':'dashboard-restart-failed'}, h('div', {className:'grow'},
+        h('p', {}, settingsText('strong', {}, dashUi.reason || 'The dashboard did not start again.')),
+        dashUi.reason ? null : settingsText('p', {}, 'An old copy of it is still running. Your helpers keep their work.'),
+        h('p', {className:'meta'}, 'Try again. If it stays like this, the command ', h('code', {}, 'orch dashboard restart'), ' in a terminal on this computer fixes it.')))]
+      : [h('p', {}, settingsText('strong', {}, 'Running'), started ? settingsText('span', {className:'meta', 'data-key':'dashboard-started'}, ' since ' + window.UI.stamp(started)) : null),
+        settingsText('p', {}, 'Restart it when a page does not load or shows old things. Your helpers keep their work; people on this dashboard are away for a few seconds.')];
+  // h(), not app.js's button(): the page tests load this file without app.js
+  const b = h('button', {type:'button', className:'btn outline sm', 'data-key':'dashboard-restart', disabled:p === 'running'},
+    p === 'running' ? 'Restarting…' : p === 'failed' ? 'Try again' : 'Restart dashboard');
+  b.onclick = dashRestart;
+  return h('div', {className:'card', 'data-key':'settings-dashboard-restart'}, h('div', {className:'card-row name-row'},
+    h('span', {className:'set-label'}, 'Dashboard'), h('div', {className:'grow set-ctl', 'aria-live':'polite'}, body), b));
+}
+async function dashBack(boot) {
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+  await wait(DASH_WAIT.head);
+  for (let i = 0; i < DASH_WAIT.tries; i++) {
+    if (i) await wait(DASH_WAIT.pause);
+    try {
+      const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
+      const now = res.headers?.get?.('X-Orch-Boot');  // any answer: a new run may ask for the sign-in first
+      if (boot && now && now !== boot) return true;  // a new run answers; the old one answering means it did not stop yet
+      if (!boot && i >= 3) return true;  // the page never knew its run: open again once the server answers
+    } catch (_) { /* still restarting */ }
+  }
+  return false;
+}
+async function dashRestart() {
+  if (dashUi.phase === 'running') return;
+  const boot = window.orchBoot?.() || null;
+  dashUi.phase = 'running'; dashUi.reason = ''; render();
+  const loud = window.orchQuietFor ? window.orchQuietFor(DASH_WAIT.head + (DASH_WAIT.tries + 2) * DASH_WAIT.pause) : () => {};
+  try {
+    let res = null;
+    try { res = await fetch('/api/act', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({op:'dashboard.restart', args:{}})}); } catch (_) { /* the server may already be stopping */ }
+    if (res && res.status !== 202 && res.status !== 409) {  // 409: it already restarts (another tab): wait for it too
+      dashUi.phase = 'failed';
+      dashUi.reason = window.DashHelpers.answerText(res.status, await res.text(), 'It did not start.').slice(0, 200);
+      render(); return;
+    }
+    if (await dashBack(boot)) { location.reload(); return; }
+    dashUi.phase = 'failed'; render();
+  } finally { loud(); }
 }
 async function autoUpdateSwitch() {
   if (settingsBusy.has('auto-update')) return;
@@ -1504,12 +1562,12 @@ function frameSlow(frame, src) {
   }, FRAME_SLOW_MS);
   frame.addEventListener('load', () => { if (framesSlow.delete(src)) render(); }, {once:true});
 }
+// ORCH-3772: said by the calm word in the top bar (click: try again), never a notice that pushes the page down.
 function frameSlowNotice(r, src) {
-  if (!framesSlow.has(src)) return null;
   const label = addonLabel(addons().find(a => a.name === r.id));
-  const again = h('button', {type:'button', className:'btn primary sm', 'data-key':'embed-slow-again'}, 'Try again');
-  again.addEventListener('click', () => { framesSlow.delete(src); frameShown()?.remove(); render(); });
-  return pageNotice({what:label + ' is taking longer than usual.', still:'Your tickets and everything else still work.', action:again, dataKey:'embed-slow'});
+  slowNote('page:' + r.hash, framesSlow.has(src) ? {word:label + ' is slow', title:label + ' is taking longer than usual. Your tickets and everything else still work.',
+    again:() => { framesSlow.delete(src); frameShown()?.remove(); render(); }} : null);
+  return null;
 }
 // The shown shipped add-on page asks to open another of its places (a link, or a fresh pass after a reload or an
 // expired one): the dashboard opens it, so the new page gets a pass. A link to the dashboard's own page moves it.
@@ -1704,8 +1762,10 @@ function addonBody(a, res) {
   const retry = snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-action':'retry-addon'}, 'Try again');
   // D5: one notice under the page name, the same look everywhere; the page keeps what it can still show.
   if (res.state === 'error' || !res.view) return fragment(pageNotice({tone:'error', what:'Can’t show ' + addonLabel(a) + ' right now.', still:clean(res.message || 'It did not answer.') + ' Nothing here was changed.', action:retry, dataKey:'addon-error'}));
-  return fragment(res.state === 'stale' ? pageNotice({what:addonLabel(a) + ' is taking longer than usual.', still:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''), action:retry, dataKey:'addon-stale'}) : addonNotice(res.view),
-    h('div', {id:'addon-blocks'}));
+  // ORCH-3772: late is the calm word in the top bar (click: try again); the page keeps what it shows and does not move.
+  slowNote('page:' + location.hash, res.state === 'stale' && !snapshot ? {word:addonLabel(a) + ' is slow', title:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''),
+    again:() => loadAddon(a.name, true)} : null);
+  return fragment(res.state === 'stale' ? null : addonNotice(res.view), h('div', {id:'addon-blocks'}));
 }
 // D5: a warning notice without a button of its own takes the heading's link (to a page of the dashboard) as its one
 // green button, so what to do sits with what happened (Relay: "Connect Relay").
@@ -1835,27 +1895,15 @@ async function loadAddon(id, manual = false) {
   if (shownAddon() === id) paintAddon(id);
   if (addonAgain.delete(id)) await loadAddon(id);
 }
-// The view of an add-on tab costs the server about half a second the first time. Fetch each once in the background
-// (a quiet start after the first screen, one at a time) so the first click has something to show; a menu entry that
-// is hovered is fetched at once. The page add-ons (own web page) and the native Sync card have no view to fetch.
-let addonsWarmed = false;
+// The view of an add-on tab costs the server 0.5-4 s the first time (`orch <name> view`). The server pulls each once
+// when it starts (server.warm_views); a menu entry that is hovered is fetched at once, so the click finds it ready.
+// ORCH-3569: the page no longer fetches every add-on's view after each load (over the private address that was
+// 1.5-3.9 s per add-on on every page, Review included): an add-on's data comes when it is pointed at or opened.
+// The page add-ons (own web page) and the native Sync card have no view to fetch.
 const warmable = id => { const a = addons().find(a => a.name === id); return !!a && !!a.dashboard && !a.page && a.dashboard.panel !== 'browser' && !(id === SYNC && syncNative()); };
 async function warmAddonView(id) {
   if (snapshot || addonViews[id] || addonBusy.has(id) || !warmable(id)) return;
   await loadAddon(id);
-}
-function warmAddons() {
-  if (addonsWarmed || snapshot || !state) return;
-  const queue = addons().map(a => a.name).filter(warmable);
-  if (!addons().length) return;  // the add-ons are not known yet: look again at the next render
-  addonsWarmed = true;
-  const step = async () => {
-    const id = queue.shift();
-    if (id === undefined) return;
-    await warmAddonView(id);
-    setTimeout(step, 400);
-  };
-  setTimeout(step, 1500);
 }
 function startAddon(id) {
   clearInterval(addonTimer);

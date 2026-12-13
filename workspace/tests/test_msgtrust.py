@@ -499,8 +499,7 @@ def test_a_signed_message_whose_save_failed_is_saved_on_the_next_pull(ws, run, r
         return real(path, data, *a, **k)
 
     monkeypatch.setattr(net, "write_json", fail_inbox)
-    with pytest.raises(OSError):
-        run("relay", "inbox", "--json")
+    run("relay", "inbox", "--json")  # ORCH-3981: the pull goes on; only this message waits
     assert m["id"] not in handled_ids(ws) and m["id"] not in rel.acked  # left on the relay
     monkeypatch.setattr(net, "write_json", real)
     items = inbox(run)
@@ -513,8 +512,8 @@ def test_a_signed_message_whose_save_failed_is_saved_on_the_next_pull(ws, run, r
 def test_a_message_saved_before_a_later_save_failed_still_reaches_the_arrival_journal(
     ws, run, rel, person, monkeypatch
 ):
-    """R3.1: A is saved, B's save fails, the pull stops before its journal. On the next pull A is a duplicate
-    already on disk: it is not saved twice, but it still gets its arrival entry (watchers wait on it)."""
+    """R3.1: A is saved, B's save fails: B alone stays on the relay (not acked, ORCH-3981), A is journaled.
+    On the next pull B is saved and journaled once, and A is never journaled twice."""
     from orch import relay
 
     accept(ws, PEER)
@@ -528,14 +527,13 @@ def test_a_message_saved_before_a_later_save_failed_still_reaches_the_arrival_jo
         return real(path, data, *args, **k)
 
     monkeypatch.setattr(net, "write_json", fail_b)
-    with pytest.raises(OSError):
-        run("relay", "inbox", "--json")
-    assert a["id"] not in {e["id"] for e in relay._read_arrivals(ws)}
+    run("relay", "inbox", "--json")
+    assert b["id"] not in rel.acked and b["id"] not in {e["id"] for e in relay._read_arrivals(ws)}
     monkeypatch.setattr(net, "write_json", real)
     items = inbox(run)
     journal = [e["id"] for e in relay._read_arrivals(ws)]
     assert journal.count(a["id"]) == 1 and journal.count(b["id"]) == 1
-    assert sorted(i["id"] for i in items if i["id"] in (a["id"], b["id"])) == sorted([a["id"], b["id"]])
+    assert [i["id"] for i in items if i["id"] in (a["id"], b["id"])] == [b["id"]]  # A came first
 
 
 def test_replay_list_lives_in_the_guarded_home(ws, run, rel, person, homes):
@@ -1694,3 +1692,286 @@ def test_chatty_held_sender_does_not_postpone_refresh(ws, monkeypatch):
     assert not relay._settle_due(ws, PEER)
     now[0] = 1600
     assert relay._settle_due(ws, PEER)
+
+
+def test_a_field_from_a_newer_orch_is_refused_as_needing_an_update_never_not_valid(ws, run, rel, person):
+    """ORCH-3713 (R3.1): a validly signed message carrying a top-level field this orch does not know is
+    refused, but counted as "from a newer orch", never as Not valid."""
+    accept(ws, PEER)
+    m = signed_msg(SEED_PEER, later_field={"x": 1})
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] not in handled_ids(ws)
+    assert msgtrust.refused(ws)[-1]["code"] == msgtrust.NEWER_FORMAT
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "accepted" and c["not_valid"] == 0 and c["newer"] == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"v": 2},
+        {
+            "type_": "file",
+            "files": [{"blob_id": "b_0000000000000001", "size": 1, "sha256": "0" * 64, "name": "a"}],
+        },
+    ],
+)
+def test_a_newer_version_or_file_field_counts_as_newer(ws, person, extra):
+    accept(ws, PEER)
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, **extra))
+    assert (v.kind, v.code) == ("refused", msgtrust.NEWER_FORMAT)
+
+
+def test_an_unknown_field_with_another_fault_stays_not_valid(ws, person):
+    accept(ws, PEER)
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, origin="robot", later_field=1))
+    assert (v.kind, v.code) == ("refused", "bad_field")
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "not_valid" and c["newer"] == 0
+
+
+def test_a_forged_message_with_an_unknown_field_stays_not_valid(ws, person):
+    accept(ws, PEER)
+    forged = signed_msg(SEED_EVIL, later_field=1)
+    forged["envelope"]["key_id"] = msgsig.key_id(_pub(SEED_PEER))
+    v = msgtrust.check_incoming(ws, forged)
+    assert (v.kind, v.code) == ("refused", "bad_signature")
+
+
+def test_ext_is_signed_ignored_where_unknown_and_never_merged(ws, person):
+    accept(ws, PEER)
+    m = signed_msg(SEED_PEER, ext={"later": 1, "to": "ws_contoso001", "type": "allow", "expires_ms": 1})
+    m["ext"] = {"forged": True}  # what the relay's JSON says outside the signature is never passed on
+    v = msgtrust.check_incoming(ws, m)
+    assert v.kind == "ok"
+    assert v.message["ext"] == {"later": 1, "to": "ws_contoso001", "type": "allow", "expires_ms": 1}
+    assert v.message["to"] == WS and v.message["type"] == "text" and "expires_ms" not in v.message["signed"]
+
+
+def test_an_unknown_field_signed_as_another_workspace_stays_not_valid(ws, person):
+    """A peer whose key we accepted signs as someone else and adds an unknown field: never "newer"."""
+    accept(ws, PEER)
+    s = signed_msg(SEED_PEER, frm=OTHER, later_field=1)
+    s["from"] = PEER  # the relay names the real caller
+    v = msgtrust.check_incoming(ws, s)
+    assert (v.kind, v.code) == ("refused", "bad_field")
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "not_valid" and c["newer"] == 0
+
+
+# ---------------------------------------------------------------- too late (ORCH-3711)
+
+
+def _queued(ws, type_, body, hours_ago, reply_to=None):
+    """A message this workspace sealed `hours_ago`, waiting in the outbox since (the relay was away)."""
+    created = int(time.time() * 1000) - int(hours_ago * 3600_000)
+    msg = relay._build_message(ws, PEER, type_, body, None, reply_to, None, msgtrust._iso(created))
+    with msgtrust.as_person(True):
+        sealed = msgtrust.seal_outgoing(ws, msg)
+    assert "envelope" in sealed
+    relay._write_outbox(ws, msg["id"], json.dumps(sealed).encode())
+    return sealed
+
+
+def _signed_of(m):
+    return json.loads(msgsig.read_envelope(m["envelope"]).signed)
+
+
+def test_a_delegate_that_waited_in_the_outbox_past_its_hour_goes_out_signed_again(ws, rel):
+    old = _queued(ws, "delegate", {"text": "Run the report"}, 3)
+    allow = _queued(
+        ws, "allow", {"mode": "permanent", "kind": "delegate", "token": "ora_x"}, 2, "m_" + "a" * 16
+    )
+    fresh = _queued(ws, "start", {"key": "k", "text": "go"}, 0)
+    res = relay.resend_outbox(ws)
+    assert res["sent"] == [old["id"], allow["id"], fresh["id"]]  # the send order is kept
+    by_id = {m["id"]: m for m in rel.sent}
+    now = int(time.time() * 1000)
+    pub = signkey.public_key(ws)
+    for m in (old, allow):
+        s, before = _signed_of(by_id[m["id"]]), _signed_of(m)
+        assert now - 60_000 < s["created_ms"] <= now and s["expires_ms"] == s["created_ms"] + 3600_000
+        # only the two times are new: body, origin (a person's allow stays one) and reply_to as signed
+        assert {k: v for k, v in s.items() if k not in ("created_ms", "expires_ms")} == {
+            k: v for k, v in before.items() if k not in ("created_ms", "expires_ms")
+        }
+        e = msgsig.read_envelope(by_id[m["id"]]["envelope"])
+        assert msgsig.verify_raw(pub, msgsig.signature_input("msg", e.signed), e.sig)
+    assert _signed_of(by_id[allow["id"]])["origin"] == "person"
+    assert by_id[fresh["id"]] == fresh  # still fresh: the same bytes as saved
+    assert not list((ws / ".orch" / "outbox").glob("*.json")) and not list(
+        (ws / ".orch" / "outbox").glob(".m_*")
+    )
+
+
+def test_a_signed_again_message_keeps_its_place_and_new_bytes_when_the_relay_goes_away(ws, rel, monkeypatch):
+    old = _queued(ws, "delegate", {"text": "Run the report"}, 3)
+    newer = _queued(ws, "text", {"text": "and this"}, 0)
+
+    def away(root, raw):
+        raise relay.Refused("away")
+
+    monkeypatch.setattr(relay, "_unreachable", lambda e: True)
+    monkeypatch.setattr(relay, "_post_message", away)
+    res = relay.resend_outbox(ws)
+    assert res["waiting"] == [old["id"], newer["id"]]
+    assert [x["id"] for x in relay.outbox_list(ws)] == [old["id"], newer["id"]]
+    kept = json.loads((ws / ".orch" / "outbox" / f"{old['id']}.json").read_text())
+    assert _signed_of(kept)["created_ms"] > _signed_of(old)["created_ms"]
+
+
+def test_a_delegate_that_waited_more_than_a_week_is_not_sent_and_said(ws, rel):
+    old = _queued(ws, "delegate", {"text": "Run the report"}, 8 * 24)
+    res = relay.resend_outbox(ws)
+    assert not rel.sent and res["failed"][0]["id"] == old["id"]
+    assert relay.not_sent(ws)[old["id"]] == msgtrust.TOO_OLD_TO_SEND
+
+
+def test_an_outbox_entry_not_signed_by_this_workspace_is_never_signed_again(ws, rel):
+    m = signed_msg(
+        SEED_EVIL,
+        frm=WS,
+        to=PEER,
+        type_="delegate",
+        body={"text": "x"},
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    assert msgtrust.reseal_expiring(ws, m) is None
+    relay._write_outbox(ws, m["id"], json.dumps(m).encode())
+    relay.resend_outbox(ws)
+    assert rel.sent == [m]  # as saved: this workspace vouches only for what its own key signed
+
+
+def _failure_replies(rel, mid):
+    return [
+        m
+        for m in rel.sent
+        if m["type"] == "text"
+        and m.get("reply_to") == mid
+        and (m["body"].get("update") or {}).get("kind") == "failure"
+    ]
+
+
+def test_an_expired_delegate_is_answered_not_started_once(ws, run, rel, person):
+    accept(ws, PEER)
+    late = signed_msg(
+        SEED_PEER,
+        type_="delegate",
+        body={"text": "Run it"},
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    assert late["id"] not in handled_ids(ws) and late["id"] in rel.acked
+    assert msgtrust.refused(ws)[-1]["code"] == "expired"
+    told = _failure_replies(rel, late["id"])
+    assert len(told) == 1 and told[0]["to"] == PEER and told[0]["body"]["text"] == relay.NOT_STARTED_LATE
+    rel.acked.remove(late["id"])  # the relay hands the same message over again (a lost ack)
+    inbox(run)
+    assert len(_failure_replies(rel, late["id"])) == 1
+
+
+def test_an_expired_message_that_is_not_signed_right_gets_no_answer(ws, run, rel, person):
+    accept(ws, PEER)
+    forged = signed_msg(
+        SEED_EVIL,
+        type_="delegate",
+        body={"text": "Run it"},
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(forged)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] != "expired" and not _failure_replies(rel, forged["id"])
+
+
+def test_a_late_always_says_allowed_and_that_the_next_task_asks_again(ws, run, rel, person):
+    from orch import tickets
+
+    accept(ws, PEER)
+    tid = tickets.create(ws, "Quarterly report", "human:tester")["id"]
+    sent = relay._message(ws, PEER, "delegate", {"text": "Run it"}, tid)
+    late = signed_msg(
+        SEED_PEER,
+        type_="allow",
+        origin="person",
+        body={"mode": "permanent", "kind": "delegate", "token": "ora_" + "t" * 22},
+        reply_to=sent["id"],
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "expired"
+    assert not relay.allows(ws)["received"]  # a refused message never hands over its token
+    assert relay.receipts(ws)["got"][sent["id"]]["state"] == "allowed"
+    assert any("the next task asks them again" in str(h) for h in tickets.load(ws, tid)["history"])
+
+
+def test_the_week_counts_from_the_first_save_not_from_the_last_signing(ws, rel):
+    import os
+
+    m = _queued(ws, "delegate", {"text": "Run the report"}, 2)  # signed again an hour ago, say
+    p = ws / ".orch" / "outbox" / f"{m['id']}.json"
+    saved = time.time_ns() - 8 * 24 * 3600 * 10**9
+    os.utime(p, ns=(saved, saved))
+    res = relay.resend_outbox(ws)
+    assert not rel.sent and res["failed"][0]["id"] == m["id"]
+
+
+def test_a_delegate_taken_in_time_and_handed_over_again_late_gets_no_not_started(
+    ws, run, rel, person, monkeypatch
+):
+    accept(ws, PEER)
+    m = signed_msg(SEED_PEER, type_="delegate", body={"text": "Run it"})
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    later = int(time.time() * 1000) + 2 * 3600_000
+    monkeypatch.setattr(msgtrust, "_now_ms", lambda: later)
+    rel.acked.remove(m["id"])  # the ack was lost; the relay hands it over again after its hour
+    relay._pull(ws, 0)
+    assert msgtrust.refused(ws)[-1]["code"] == "expired"
+    assert not _failure_replies(rel, m["id"])
+
+
+def test_the_same_late_always_twice_says_it_once(ws, run, rel, person):
+    from orch import tickets
+
+    accept(ws, PEER)
+    tid = tickets.create(ws, "Quarterly report", "human:tester")["id"]
+    sent = relay._message(ws, PEER, "delegate", {"text": "Run it"}, tid)
+    late = signed_msg(
+        SEED_PEER,
+        type_="allow",
+        origin="person",
+        body={"mode": "permanent", "kind": "delegate", "token": "ora_" + "t" * 22},
+        reply_to=sent["id"],
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    rel.acked.remove(late["id"])
+    inbox(run)
+    hist = tickets.load(ws, tid)["history"]
+    assert sum("the next task asks them again" in str(h) for h in hist) == 1
+
+
+def test_a_late_allow_marked_as_a_helpers_changes_nothing(ws, run, rel, person):
+    from orch import tickets
+
+    accept(ws, PEER)
+    tid = tickets.create(ws, "Quarterly report", "human:tester")["id"]
+    sent = relay._message(ws, PEER, "delegate", {"text": "Run it"}, tid)
+    late = signed_msg(
+        SEED_PEER,
+        type_="allow",
+        origin="helper",
+        body={"mode": "permanent", "kind": "delegate", "token": "ora_" + "t" * 22},
+        reply_to=sent["id"],
+        created_ms=int(time.time() * 1000) - 2 * 3600_000,
+    )
+    rel.inbox.append(late)
+    inbox(run)
+    got = relay.receipts(ws)["got"].get(sent["id"]) or {}
+    assert got.get("state") != "allowed"
+    assert not any("asks them again" in str(h) for h in tickets.load(ws, tid)["history"])

@@ -2384,6 +2384,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "update_check": _update_check() if with_settings else None,
         # Where this orch came from ('release' / 'development'): the top bar marks a development build; live page only
         "build": _build() if with_settings else None,
+        # Settings > About & updates: when this run of the dashboard started (Restart dashboard, ORCH-3781)
+        "dashboard_started": int(_STARTED) if with_settings else None,
         # Home and Settings > Helper: what helpers need (tool logins, connections, keys); live page only
         "logins": logins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
@@ -2487,6 +2489,9 @@ def start_line(root: Path) -> dict | None:
         return None
 
 
+_STARTED = time.time()  # this process: the live server imports data.py when it starts
+
+
 def _auto_update_note() -> dict | None:
     from . import update
 
@@ -2581,6 +2586,19 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
     return out
 
 
+def _own_host_link(link, auth: bool, public: bool, url) -> bool:
+    """ORCH-4019: a public app the publish server gives a host of its own (travel.example.com) has that host as its
+    address, with no /a/<name> path. It is the app's link: only https, a plain host name and nothing after it but the
+    server's own view token when the app needs one (the server made that token, as it made the host)."""
+    if not public or not isinstance(link, str):
+        return False
+    m = re.fullmatch(r"https://([a-z0-9.-]{1,253})(/\?token=[A-Za-z0-9_-]{16,128})?", link)
+    # the host the server named as this app's address, never another one
+    return bool(
+        m and _HOST.fullmatch(m.group(1)) and url == f"https://{m.group(1)}" and bool(m.group(2)) == auth
+    )
+
+
 def _links_from(root: Path, raw: dict) -> dict:
     files = raw.get("files", [])
     # The server's file list carries no link: rebuild it here from the saved publish address, the file id and
@@ -2646,7 +2664,7 @@ def _links_from(root: Path, raw: dict) -> dict:
                 + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
                 link,
             )
-        )
+        ) or _own_host_link(link, auth, public, a.get("url"))
         stable = a.get("stable_url")
         # ORCH-2638: an open private-network app's stable address (phones and scripts need it: the plain one only
         # redirects a page visit); only this app's checked address plus its ~<cap>/ part

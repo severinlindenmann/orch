@@ -67,7 +67,7 @@ if (typeof module === 'object' && module.exports) {
       if (!snapshot) core.push({id:'review', label:'Review', icon:'check', href:'#review'});
       if (live) core.push({id:'live', label:addonLabel(live), icon:'target', href:'#addon/' + encodeURIComponent(live.name)});
       if (state?.chat || state?.general) core.push({id:'chat', label:'Chat', icon:'chat', href:'#chat'});
-      const own = (typeof menuPages === 'function' ? menuPages() : []).filter(a => a !== live)
+      const own = menuPages().filter(a => a !== live)
         .map(a => ({id:'addon-' + a.name, label:addonLabel(a), icon:a.dashboard?.icon || a.icon, href:'#addon/' + encodeURIComponent(a.name), addon:true, words:a.name}));
       if (window.DashAddons && !snapshot) own.push({id:'addons', label:'All add-ons', icon:'box', href:'#addons', addon:true, words:'add-ons addons turn on'});
       const end = snapshot ? [] : [{id:'settings', label:'Settings', icon:'settings', href:'#settings'}, {id:'docs', label:'Documentation', icon:'book', href:'#docs'}];

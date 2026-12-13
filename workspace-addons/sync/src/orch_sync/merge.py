@@ -35,7 +35,9 @@ _SPECIAL = {
 _ANSWER = ("answer", "answered_by", "via")
 MAX_DEPTH = 32
 MAX_ITEMS = {
-    "history": 5000,
+    # history only grows and two copies merge into their union: a cap below what MAX_BYTES already allows would
+    # make two long copies of one ticket unmergeable for good (one history line is at least ~40 bytes)
+    "history": 50_000,
     "checklist": 500,
     "questions": 500,
     "refs": 500,

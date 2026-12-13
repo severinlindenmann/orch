@@ -369,6 +369,12 @@ function needsToday() {
 }
 // The one needs-you number (questions, results to check and work that stopped): the Review badge shows it (ORCH-1616:
 // only there), the Review page's line, the live bar's need-you end on a phone and the wall read the same one.
+// ORCH-3737: "All N tickets" counts what the Tickets list it opens shows (workCount in tickets.js), and opens it with
+// Top tickets only off, so the list's "Ticket · N" is the same N.
+function allTicketsLink() {
+  const n = typeof workCount === 'function' ? workCount() : tickets().length;
+  return h('a', {className:'btn ghost sm', href:'#tickets?top=0', 'data-key':'all-tickets'}, 'All ' + n + (n === 1 ? ' ticket →' : ' tickets →'));
+}
 function needsYouTotal() { return state ? needsToday().count : 0; }
 // ORCH-1687: the tickets the number counts beyond their own questions and results (a helper that could not start, work
 // that stopped, a helper waiting on its screen), for the Tickets Needs you view; read once per paint (every ticket
@@ -546,9 +552,11 @@ const blockedLogins = stopped => stopped.filter(i => !i.helper || i.chosen);
 function loginStoppedRow(item) {
   const key = 'login-stopped-' + item.name, n = item.stops.length;
   const noNew = item.chosen && item.state === 'renew';
-  const never = window.DashHelpers.needNever(item), fix = never ? window.DashHelpers.needFix(item) : '';
-  const why = [n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '', fix].filter(Boolean).join(' ');
-  const own = snapshot || typeof renewButton !== 'function' ? null : renewButton(item, {key});
+  const never = window.DashHelpers.needNever(item);
+  // ORCH-3732: a helper tool never signed in says the one sentence of every page (DashHelpers.SIGN_IN_WHY) with Sign in
+  const why = never && item.helper ? [n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket.' : ' tickets.') : '', window.DashHelpers.SIGN_IN_WHY].filter(Boolean).join(' ')
+    : n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '';
+  const own = snapshot || typeof renewButton !== 'function' ? null : never && typeof signInAction === 'function' ? signInAction(item, key) : renewButton(item, {key});
   const action = snapshot ? null : own || (item.state === 'renew' ? h('a', {className:'btn outline sm', href:'#settings/agent', 'data-key':key + '-sign-in'}, 'Sign in') : loginAction(item, key));
   return blockedRow(key, 'login', h('strong', {}, clean(window.DashHelpers.needStoppedLine(item))), why, action, {'data-login':'stopped', 'data-never':never ? 'yes' : null});
 }
@@ -603,7 +611,7 @@ function home() {
   // ORCH-1699: a workspace with no ticket yet never links to "All 0 tickets"; its empty page names the first step
   const head = heading(title, today, {
     actions:fragment(snapshot || !all.length ? null : h('button', {type:'button', className:'btn outline sm phone-only', 'data-action':'new', 'data-key':'new-ticket-phone'}, 'New ticket'),
-      all.length ? h('a', {className:'btn ghost sm', href:'#tickets', 'data-key':'all-tickets'}, 'All ' + all.length + (all.length === 1 ? ' ticket →' : ' tickets →')) : null)});
+      all.length ? allTicketsLink() : null)});
   // ORCH-3401: ONE Blocked number (the core's counts.blocked): the card's number, the "N blocked" below it, Insights and
   // `orch counts` say the same. The card lists what stops work as rows, and the blocked tickets that have no row of
   // their own as one line with Show.
@@ -658,6 +666,10 @@ function calmBlocked(n) {
 // (error), the answer is only late (slow: no failure, nothing is held back).
 const HELD_WORDS = /^(Start|Start helper|Try again|Check again)$/;
 function connectionNotice(connectionEl, hadState, kind = 'offline') {
+  if (kind === 'slow') {  // ORCH-3772: late is no failure: the calm word in the top bar, the page stays where it is
+    slowNote('state', {word:'Workspace is slow', title:'orch is taking longer than usual to answer. Nothing is lost.'});
+    return;
+  }
   const saved = hadState ? 'Showing the last saved view. You can’t change anything until ' : '';
   const words = kind === 'slow' ? ['Still loading', 'orch is taking longer than usual to answer. Nothing is lost.']
     : kind === 'error' ? ['orch had a problem', hadState ? saved + 'it works again.' : 'orch answered with an error. Your data has not been changed.']
@@ -669,6 +681,33 @@ function connectionNotice(connectionEl, hadState, kind = 'offline') {
   connectionEl.hidden = false;
   holdChanges();
   if (typeof paintUpdated === 'function') paintUpdated();
+}
+// ORCH-3772 (owner 10 Dec): a slow answer (the workspace, an add-on page) is one small calm word in the top bar, never a
+// banner over the page that pushes it down. Each note belongs to the state ('state') or to one page address ('page:#…');
+// the top bar shows the workspace's first, else the shown page's. A note with again is a button that tries again.
+const slowNotes = new Map();
+function slowNote(key, note) {
+  if (note) slowNotes.set(key, note); else slowNotes.delete(key);
+  paintSlowNote();
+}
+// Two places, one note: the top bar (computer), a small pill in the corner over the page (phone: no top bar there).
+function paintSlowNote() {
+  const hash = typeof location === 'object' ? location.hash || '#home' : '';
+  const note = slowNotes.get('state') || slowNotes.get('page:' + hash) || null;
+  for (const id of ['slow-note', 'slow-note-phone']) paintSlowBox(document.getElementById(id), note);
+}
+function paintSlowBox(box, note) {
+  if (!box) return;
+  const sig = note ? note.word + '|' + note.title + '|' + !!note.again : '';
+  if (box.dataset.sig === sig) return;  // the same note: no redraw, nothing moves
+  box.dataset.sig = sig;
+  box.hidden = !note;
+  if (!note) { box.replaceChildren(); return; }
+  const inner = [h('span', {className:'dot dot-warn', 'aria-hidden':'true'}), h('span', {}, note.word)];
+  const item = note.again ? h('button', {type:'button', className:'btn ghost sm', title:note.title + ' Click to try again.', 'data-key':'slow-again'}, ...inner)
+    : h('span', {className:'topbar-slow-word', title:note.title}, ...inner);
+  if (note.again) item.addEventListener('click', () => note.again());
+  box.replaceChildren(item, h('span', {className:'sr-only'}, ' ' + note.title));
 }
 // While the workspace is unreachable or failing, the buttons that start or change something stay off; they come
 // back with the connection. A page drawn again meanwhile is held again (see the observer in app.js).
