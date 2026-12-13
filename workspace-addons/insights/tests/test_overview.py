@@ -200,6 +200,54 @@ def test_cards_order_limit_and_honest_units(answer):
     assert [card["kind"] for card in cards] == ["skill", "skill", "connection"]
 
 
+def test_every_action_of_a_name_adds_up(answer):
+    """ORCH-3805: the counts give one row per action; the overview and the lists add them up per name."""
+    runs = {"used": 4, "of": 10, "unseen": 2}
+    answer["items"] = [
+        item(
+            answer,
+            kind="mcp",
+            name="github",
+            action="read",
+            uses=5,
+            ok=5,
+            failed=0,
+            refused=0,
+            runs=runs,
+            first_seen="2026-11-01T00:00:00Z",
+            last_seen="2026-11-10T00:00:00Z",
+        ),
+        item(
+            answer,
+            kind="mcp",
+            name="github",
+            action="write",
+            uses=3,
+            ok=0,
+            failed=0,
+            refused=3,
+            runs={"used": 2, "of": 10, "unseen": 2},
+            first_seen="2026-10-20T00:00:00Z",
+            last_seen="2026-11-12T00:00:00Z",
+        ),
+        # newsletter-writing is in the workspace's inventory; its harness row comes first, as the counts sort
+        item(answer, name="newsletter-writing", action="Skill", source="harness", uses=3, ok=0, failed=3),
+        item(answer, name="newsletter-writing", action=None, source="workspace", uses=3, ok=3, failed=0),
+    ]
+    cards = build_overview(answer)["needs"]
+    titles = [card["title"] for card in cards]
+    assert "GitHub said “not allowed” 3 times" in titles
+    assert any(card["text"] == "3 of 6 uses failed; 0 refused." for card in cards)
+    github = next(row for row in build_list(answer, "connections")["rows"] if row["key"] == "github")
+    assert github["uses"] == 8 and github["health"] == "look"
+    assert github["numbers"] == "4 of the 10 times helpers worked"
+    assert github["panel"]["numbers"][0] == "8 uses: 5 ok, 0 failed, 3 refused"
+    assert github["panel"]["first_seen"] == "20 Oct 2026" and github["panel"]["last_seen"] == "12 Nov 2026"
+    skill = next(row for row in build_list(answer, "skills")["rows"] if row["key"] == "newsletter-writing")
+    assert skill["uses"] == 6 and skill["health"] == "look"
+    assert skill["source"] == "This workspace"  # the inventory's place, though the harness row sorts first
+
+
 def test_first_day_and_all_good(nothing, answer):
     assert build_overview(nothing)["first_day"] is True
     assert build_overview(nothing)["empty_needs"] == "All good this month."
