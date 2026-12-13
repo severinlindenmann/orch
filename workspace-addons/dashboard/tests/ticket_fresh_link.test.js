@@ -55,3 +55,16 @@ test('a shared copy never reads', () => {
   assert.deepEqual({...c.missingTicket('t_x')}, {notFound:true});
   assert.equal(c.log.fetches, 0);
 });
+// ORCH-3709: the sign-in ended while looking: one read, no more polling, never "couldn't find" (session.js says sign in)
+test('a 401 or 403 stops the lookup at once without calling the ticket gone', async () => {
+  for (const status of [401, 403]) {
+    const c = setup([{tickets:[]}]);
+    c.fetch = async () => { c.log.fetches++; return {ok:false, status, json:async () => ({})}; };
+    vm.runInContext('ticketLookupLimit = 200', c);
+    c.missingTicket('t_x');
+    await idle(80);
+    assert.equal(c.log.fetches, 1, String(status));
+    assert.equal(c.log.renders, 0);
+    assert.equal(vm.runInContext("ticketLookups.has('t_x')", c), false);
+  }
+});

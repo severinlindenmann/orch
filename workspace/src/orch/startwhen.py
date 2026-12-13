@@ -117,11 +117,14 @@ def value(ref: str, on: str) -> dict:
 
 
 def note(w: dict, root: Path | None = None) -> str:
+    """The history line. With root it names the other ticket by its key: a page hides bare ids (ORCH-4061)."""
     if w.get("workspace") and root is not None:
         from orch import watch
 
         return watch.note(root, w)
-    return f"Waiting on ticket {w['ref']}: starts when it is {event_words(w)}"
+    other = _load(root, str(w["ref"])) if root is not None else None
+    name = _key(other) if other else w["ref"]
+    return f"Waiting on ticket {name}: starts when it is {event_words(w)}"
 
 
 # ---------------------------------------------------------------- the watcher's pass

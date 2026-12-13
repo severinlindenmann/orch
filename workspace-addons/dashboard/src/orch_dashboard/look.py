@@ -110,13 +110,21 @@ def _tags(v):
     return [t for t in v if isinstance(t, str) and TAG.fullmatch(t)][:MAX_TAGS]
 
 
+MAX_WORKSPACES = 50
+NEEDS_WORKERS = (
+    4  # `orch needs` of the other workspaces side by side (ORCH-3709: one after another, 3 s each)
+)
+
+
 def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
-    from .data import run_orch
+    from .data import ThreadPoolExecutor, run_orch  # its jobs keep the caller's context
 
     rows = run_orch(orch_bin, ["status", "--json"], root)
     here = str(root.resolve())
-    out = []
+    found = []
     for w in rows if isinstance(rows, list) else []:
+        if len(found) >= MAX_WORKSPACES:  # the cap before any `orch needs` runs, not only on the result
+            break
         if not (
             isinstance(w, dict) and isinstance(w.get("workspace"), str) and isinstance(w.get("name"), str)
         ):
@@ -131,7 +139,10 @@ def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
         )
         if url and not re.fullmatch(r"http://(127\.0\.0\.1|localhost):[0-9]{1,5}(/[!-~]*)?", url[:200]):
             url = None
-        needs = None
+        found.append((w, url))
+
+    def needs_of(item) -> int | None:
+        w, url = item
         path = Path(w["workspace"])
         try:
             if (
@@ -143,9 +154,15 @@ def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
             ):
                 items = run_orch(orch_bin, ["needs", "--json"], path, timeout=3.0)
                 if isinstance(items, list):
-                    needs = len(items)
+                    return len(items)
         except (OSError, ValueError):
             pass
+        return None
+
+    with ThreadPoolExecutor(max_workers=NEEDS_WORKERS) as pool:
+        counts = list(pool.map(needs_of, found))
+    out = []
+    for (w, url), needs in zip(found, counts, strict=True):
         icon, color = w.get("icon"), w.get("color")
         out.append(
             {
@@ -157,7 +174,7 @@ def _workspaces(root: Path, orch_bin: str | None) -> list[dict]:
                 "color": color if isinstance(color, str) and ID.fullmatch(color) else None,
             }
         )
-    return out[:50]
+    return out
 
 
 def place_id(root: Path) -> str | None:

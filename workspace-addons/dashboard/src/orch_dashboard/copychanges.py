@@ -18,7 +18,10 @@ _FLAGS = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"]
 
 def _git(root: Path, args: list[str]) -> bytes | None:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+    # a file name is a name, never a pattern: * ? [ in it match only themselves (ORCH-3709)
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_LITERAL_PATHSPECS="1"
+    )
     try:
         r = subprocess.run([*_GIT, *args], cwd=root, capture_output=True, timeout=10, env=env, check=False)
     except (OSError, subprocess.SubprocessError):
@@ -53,6 +56,8 @@ def listing(root: Path, ticket: str) -> dict:
         files.append(
             {
                 "path": _plain(path),
+                "exact": _plain(path)
+                == path,  # False: shown cut or with ? (its diff cannot be asked for by it)
                 "added": int(add) if add.isdigit() else None,  # None: a binary file
                 "removed": int(rem) if rem.isdigit() else None,
             }
@@ -61,9 +66,11 @@ def listing(root: Path, ticket: str) -> dict:
 
 
 def diff(root: Path, ticket: str, path: str) -> tuple[int, dict]:
-    known = [f["path"] for f in listing(root, ticket)["files"]]
+    known = {f["path"]: f.get("exact", True) for f in listing(root, ticket)["files"]}
     if path not in known:
         return 404, {"error": "That file is not in this copy."}
+    if not known[path]:  # its real name was cut or holds characters shown as ?: git would match another file
+        return 404, {"error": "This file's name cannot be shown here. Open the copy's folder to see it."}
     top = _top(root)
     if top is None:
         return 404, {"error": "git could not read this copy."}
