@@ -1,0 +1,23 @@
+/* Draft ORCH-4055 "Start when another ticket…" — the only new looks of this draft (design system rule 3).
+   After the owner's pick the chosen block moves to components.css with a gallery entry. */
+.sw-variants { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: 0 0 var(--s4); }
+.sw-variants .meta { margin-right: var(--s2); }
+.sw-block { display: grid; gap: var(--s3); padding: var(--s4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-2); }
+.sw-block[hidden] { display: none; }
+.sw-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 12rem); gap: var(--s3); align-items: end; }
+.sw-row label { display: grid; gap: 6px; min-width: 0; }
+.sw-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.sw-head h3 { margin: 0; font-size: var(--fs-body); }
+.sw-line { margin: 0; }
+.sw-line.warn { color: var(--warning); }
+.sw-chip-bar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+.sw-wait-card { display: grid; gap: var(--s2); padding: var(--s4); border: 1px solid var(--border); border-left: 3px solid var(--paused); border-radius: var(--radius-card); background: var(--surface-2); margin: 0 0 var(--s5); }
+.sw-wait-card.attn { border-left-color: var(--warning); }
+.sw-wait-card.next { border-left-color: var(--working); }
+.sw-wait-card p { margin: 0; }
+.sw-wait-card .actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+@media (max-width: 640px) {
+  .sw-row { grid-template-columns: 1fr; }
+}
+.sw-block.stack .sw-row { grid-template-columns: 1fr; }
+.sw-block.stack { padding: var(--s3); }
