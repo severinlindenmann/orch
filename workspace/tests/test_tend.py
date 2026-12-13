@@ -707,3 +707,24 @@ def test_a_draft_pull_request_is_not_reported_as_a_failed_check(proj, run, new_t
     assert f"Pull request {draft}: a draft" in text
     assert f"Pull request {red}: a check failed" in text
     assert f"Pull request {old}: checks not finished" in text
+
+
+def test_a_start_hold_whose_reason_is_over_is_lifted_by_the_pass(proj, new_ticket, monkeypatch):
+    """ORCH-4047: the pass asks an old start hold again (startask.recheck) and says what it lifted."""
+    from orch import startask
+
+    tid = new_ticket()
+    startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+    key = tickets.load(proj, tid).get("key") or tid
+    monkeypatch.setattr(
+        startask, "recheck", lambda root, now=None: [f"{key}: hello says new work may start again"]
+    )
+    res = tend.run(proj)
+    assert (key, "lift") in _actions(res)
+    assert f"{key}: no longer held: hello says new work may start again" in tend.text(res)
+
+    def broken(root, now=None):
+        raise OSError("boom")
+
+    monkeypatch.setattr(startask, "recheck", broken)
+    assert "lift" not in [a["action"] for a in tend.run(proj)["actions"]]  # a broken ask never stops the pass

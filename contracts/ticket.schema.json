@@ -30,7 +30,10 @@
           "properties": {
             "kind": { "enum": ["time", "ticket", "pr", "question", "external"] },
             "until": { "$ref": "#/$defs/time" },
-            "ref": { "type": "string", "minLength": 1, "maxLength": 200, "description": "question: q1 · ticket: t_… · pr: a GitHub pull request URL the ticket links (the helper watcher wakes the ticket once the pull-requests add-on sees it merged or closed) · external: ws_…, wh_…, a person, a PR URL, free text · time (optional): what it waits for, as a person wrote it" }
+            "ref": { "type": "string", "minLength": 1, "maxLength": 200, "description": "question: q1 · ticket: t_… · pr: a GitHub pull request URL the ticket links (the helper watcher wakes the ticket once the pull-requests add-on sees it merged or closed) · external: ws_…, wh_…, a person, a PR URL, free text · time (optional): what it waits for, as a person wrote it" },
+            "hold": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$", "description": "external only: a start hold (ORCH-4047). The add-on (manifest name) whose before-start answer said wait. It lifts the hold when its reason ends; `orch run tend` asks it again once the hold is 30 minutes old and lifts it on go; `orch needs` names one that is old and not lifted." },
+            "at": { "$ref": "#/$defs/time", "description": "With hold: when the hold was set." },
+            "was": { "enum": ["open", "ready"], "description": "With hold: the status the ticket goes back to when the hold is lifted." }
           },
           "if": { "properties": { "kind": { "const": "time" } } },
           "then": { "required": ["until"] },

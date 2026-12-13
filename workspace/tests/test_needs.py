@@ -460,3 +460,28 @@ def test_a_loop_without_a_registry_entry_is_alive_while_its_heartbeat_is_fresh(p
     now.unlink()
     (row,) = services.workspace_rows(proj)
     assert row["running"] is False
+
+
+def test_a_start_hold_over_30_minutes_is_named_until_it_is_lifted(proj, run):
+    """ORCH-4047: 38 tickets waited 36 h on "Monitor: Processor overloaded" after the load was fine again."""
+    from orch import startask
+
+    run("init")
+    old, fresh = _ticket(run, "Old"), _ticket(run, "Fresh")
+    for tid in (old, fresh):
+        startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+
+    def op(t):
+        t["waiting_on"]["at"] = "2026-12-10T17:33:00Z"
+
+    tickets.apply_op(proj, old, op, by="human:t")
+    (row,) = _rows(run)
+    key = tickets.load(proj, old).get("key") or old
+    assert row["id"] == f"core:wait:{old}" and row["kind"] == "overdue-wait"
+    assert '"Monitor: Processor overloaded."' in row["text"] and "not checked again" in row["text"]
+    assert row["cli"] == f"orch run start {key}" and row["since"] == "2026-12-10T17:33:00Z"
+    startask._save_checks(proj, {"hello": {"at": time.time(), "go": False, "why": "busy"}})
+    assert _rows(run) == []  # asked again lately and still true: nothing to do for a person
+    assert startask.lift(proj, old, "hello", "fine again")
+    startask._save_checks(proj, {})
+    assert _rows(run) == []

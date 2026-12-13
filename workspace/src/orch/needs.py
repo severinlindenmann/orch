@@ -97,6 +97,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
         r.get("questions_open")
         or r.get("failing")  # a step that keeps failing (stuck.py)
         or isinstance(w.get("until"), str)
+        or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
         or r.get("status") == "review"
         or r["id"] in live
     )
@@ -124,6 +125,30 @@ def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[di
     return out
 
 
+def _hold_row(root: Path, t: dict, title: str, checks: dict) -> list[dict]:
+    """ORCH-4047: a ticket an add-on held from starting for over 30 minutes whose reason is over, or that
+    nobody asked again (no `orch run tend` pass), is named, with the start that lifts it."""
+    from orch import startask
+
+    line = startask.stale_line(t, root, checks=checks)
+    if not line:
+        return []
+    key = t.get("key") or t["id"]
+    return [
+        {
+            "id": f"core:wait:{t['id']}",
+            "source": "core",
+            "kind": "overdue-wait",
+            "ticket": t["id"],
+            "title": title,
+            "text": _clip(f"It {line}. Start it now: orch run start {key}", 500),
+            "tone": "warn",
+            "since": (t.get("waiting_on") or {}).get("at") or _now(),
+            "cli": f"orch run start {key}",
+        }
+    ]
+
+
 def core_rows(root: Path, now: str | None = None) -> list[dict]:
     now = now or _now()
     rows = []
@@ -132,6 +157,9 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
     resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
     seen = set(resting)
     shown = history.shown_json(root, _candidates(root, resting))  # every person field as proven here
+    from orch import startask
+
+    holds = startask.last_checks(root)  # the last answers to the start holds' re-check (ORCH-4047)
     for t in shown:
         seen.add(t["id"])
         back = (t.get("work") or {}).get("bring_back") or {}
@@ -192,6 +220,8 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
             if cli:
                 row["cli"] = cli
             rows.append(row)
+        elif isinstance(w.get("hold"), str):
+            rows += _hold_row(root, t, title, holds)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:

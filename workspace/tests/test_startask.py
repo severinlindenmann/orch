@@ -190,7 +190,109 @@ def test_hold_with_a_time_uses_the_time_wait_once(proj):
 def test_hold_without_a_time_is_external(proj):
     tid = _new(proj)
     startask.hold(proj, tid, startask.Wait("hello", "No room for Code.", None))
-    assert tickets.load(proj, tid)["waiting_on"] == {"kind": "external", "ref": "No room for Code."}
+    w = tickets.load(proj, tid)["waiting_on"]
+    assert {k: w[k] for k in ("kind", "ref", "hold", "was")} == {
+        "kind": "external",
+        "ref": "No room for Code.",
+        "hold": "hello",  # ORCH-4047: the add-on that held it, so the hold can be lifted
+        "was": "open",  # where it goes back to
+    }
+    assert startask._ts(w["at"]) is not None
+
+
+# ---------------------------------------------------------------- ORCH-4047: start holds end
+
+
+def _held(proj, tid, ago=0.0, name="hello", why="Monitor: Processor overloaded (load 9 per core)."):
+    startask.hold(proj, tid, startask.Wait(name, why, None))
+    if ago:
+        import time
+
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
+
+        def op(t):
+            t["waiting_on"]["at"] = at
+
+        tickets.apply_op(proj, tid, op, by="human:t")
+    return tickets.load(proj, tid)
+
+
+def test_lift_puts_the_ticket_back_and_leaves_other_waits(proj):
+    a, b = _new(proj), _new(proj, "Other")
+    tickets.set_status(proj, a, "ready", "human:t")
+    _held(proj, a)
+    tickets.wait(proj, b, None, "external:the customer", "human:t")
+    assert startask.lift(proj, a, "hello", "the computer is fine again") is True
+    t = tickets.load(proj, a)
+    assert t["status"] == "ready" and t["waiting_on"] is None
+    assert t["history"][-1]["text"] == "No longer waiting: the computer is fine again"
+    assert startask.lift(proj, a, "hello", "again") is False  # nothing to lift twice
+    assert startask.lift(proj, b, "hello", "x") is False  # a person's own wait stays
+    assert tickets.load(proj, b)["waiting_on"]["ref"] == "the customer"
+
+
+def test_recheck_lifts_an_old_hold_when_the_addon_says_go(proj, asker):
+    """ORCH-4047: 38 tickets kept "Waiting for: Monitor: Processor overloaded" for 36 h after it was fine."""
+    old, fresh = _new(proj), _new(proj, "Fresh")
+    _held(proj, old, ago=startask.RECHECK_S + 60)
+    _held(proj, fresh)
+    asker({"go": False, "why": "Monitor: still busy."})
+    assert startask.recheck(proj) == []
+    assert tickets.load(proj, old)["status"] == "waiting"  # the reason is still true
+    assert startask.last_checks(proj)["hello"]["go"] is False
+    asker({"go": True})
+    key = tickets.load(proj, old).get("key") or old
+    assert startask.recheck(proj) == [f"{key}: hello says new work may start again"]
+    assert tickets.load(proj, old)["waiting_on"] is None
+    assert tickets.load(proj, fresh)["status"] == "waiting"  # under 30 min: not asked yet
+    assert startask.recheck(proj, older=0) and tickets.load(proj, fresh)["waiting_on"] is None
+
+
+def test_recheck_lifts_a_hold_of_an_addon_that_is_gone(proj):
+    tid = _new(proj)
+    _held(proj, tid, ago=startask.RECHECK_S + 60, name="gone")
+    assert [line.split(": ", 1)[1] for line in startask.recheck(proj)] == ["gone is not on any more"]
+    assert tickets.load(proj, tid)["waiting_on"] is None
+
+
+def test_recheck_knows_a_hold_written_before_the_fix(proj, asker):
+    """The waits on file since 10 Dec have no `hold` field: their own history line names the add-on."""
+    tid = _new(proj)
+
+    def op(t):
+        t["status"] = "waiting"
+        t["waiting_on"] = {"kind": "external", "ref": "Monitor: Processor overloaded."}
+        tickets.add_history(
+            t, "agent:hello", "Waiting: Monitor: Processor overloaded.", at="2026-12-10T17:33:00Z"
+        )
+
+    tickets.apply_op(proj, tid, op, by="agent:hello")
+    assert startask.held_by(tickets.load(proj, tid), {"hello"})[0] == "hello"
+    asker({"go": True})
+    assert len(startask.recheck(proj)) == 1
+    t = tickets.load(proj, tid)
+    assert t["status"] == "ready" and t["waiting_on"] is None
+
+
+def test_stale_line_names_a_hold_that_is_over_or_not_checked(proj):
+    tid = _new(proj)
+    t = _held(proj, tid, ago=startask.RECHECK_S + 60)
+    assert "not checked again" in startask.stale_line(t, proj)
+    import time
+
+    startask._save_checks(proj, {"hello": {"at": time.time(), "go": False, "why": "busy"}})
+    assert startask.stale_line(t, proj) is None  # asked lately: still true
+    startask._save_checks(proj, {"hello": {"at": time.time(), "go": True, "why": ""}})
+    assert "but that is over" in startask.stale_line(t, proj)
+    assert startask.stale_line(_held(proj, _new(proj, "New")), proj) is None  # fresh
+
+
+def test_a_held_ticket_started_by_a_person_is_working(proj):
+    tid = _new(proj)
+    _held(proj, tid)
+    tickets.mark_working(proj, tid, "human:t", "Helper")
+    t = tickets.load(proj, tid)
+    assert t["status"] == "active" and t["waiting_on"] is None
 
 
 pytestmark_wrap = pytest.mark.skipif(os.name == "nt", reason="detached wrapper tests use shell stubs")

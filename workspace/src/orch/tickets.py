@@ -2257,8 +2257,10 @@ def mark_working(root: Path, tid: str, by: str, agent_label: str) -> None:
         ticket["started"] = True
         w = ticket.get("waiting_on") or {}
         if ticket["status"] not in ("open", "ready", "review") and not (
-            ticket["status"] == "waiting" and (w.get("start") is True or w.get("signin") is True)
-        ):  # a start that was waiting for a sign-in (wait_for_start, wait_for_signin) is Working again
+            ticket["status"] == "waiting"
+            and (w.get("start") is True or w.get("signin") is True or isinstance(w.get("hold"), str))
+        ):  # a start that was waiting for a sign-in (wait_for_start, wait_for_signin) or held by an add-on
+            # (startask.hold, ORCH-4047) is Working again
             return NO_WRITE if was_started else None
         ticket["status"] = "active"
         ticket["waiting_on"] = None
