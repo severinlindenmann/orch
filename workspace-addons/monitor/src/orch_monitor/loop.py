@@ -52,6 +52,36 @@ def _ended(root: Path, rule: dict, now: float) -> bool:
     return time.strftime("%Y-%m-%d", time.gmtime(now)) > str(ends)[:10]
 
 
+ADDON = "monitor"  # the name in orch-addon.toml: the core's start holds carry it (startask.hold)
+
+
+def lift_waits(root: Path, st: dict) -> list[str]:
+    """ORCH-4047: while a hold fires, helper starts wait and their tickets show Waiting (the core's start hold).
+    Once no hold is left (it cleared, or its programs ended), those tickets go back to where they were, here,
+    at once; the core asks again only holds older than 30 minutes. `lift_waits` in the state remembers that a
+    hold was on, so a lift that failed is tried again on the next look. Returns the tickets lifted."""
+    if st.get("holds"):
+        st["lift_waits"] = True
+        return []
+    if not st.pop("lift_waits", None):
+        return []
+    done: list[str] = []
+    try:
+        from orch import startask
+
+        for t, name, _since in startask.held(root, {ADDON}):
+            if name == ADDON and startask.lift(root, t["id"], ADDON, "Monitor: the computer is fine again"):
+                done.append(t.get("key") or t["id"])
+    except Exception:  # noqa: BLE001 - tried again on the next look
+        st["lift_waits"] = True
+        return done
+    if done:
+        n = len(done)
+        text = f"{n} ticket{'s' if n != 1 else ''} no longer wait{'s' if n == 1 else ''}: no hold is left"
+        store.audit(root, {"do": "lifted", "tickets": done[:50], "text": text})
+    return done
+
+
 def measure_folders(root: Path, mem: Memory, now: float, force: bool = False) -> dict:
     if force or now - mem.folders_at >= FOLDERS_EVERY_S or not mem.folders:
         mem.folders = {e: {**catalogue.measure(e, root), "measured_at": now} for e in catalogue.ALL}
@@ -129,6 +159,7 @@ def tick(
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
+    lift_waits(root, st)
     act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
     for f in act.force_pending(st, now):
         store.audit(root, {"do": "force", "pid": f["pid"], "name": f["name"], "ok": f.get("forced")})
