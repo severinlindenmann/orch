@@ -184,8 +184,9 @@ UI.tabbar=(items,o)=>{o=o||{};const nav=el('nav','tabbar'+(o.sample?' tabbar-sam
  (items||[]).forEach(it=>nav.append(tabItem(it)));return nav};
 UI.tabbar.update=(nav,items)=>{(items||[]).forEach(it=>{const n=[...nav.children].find(x=>x.dataset.tab===(it.key||it.label));if(n)fillTab(n,it)})};
 /* Short rows (ORCH-73): UI.shortGroup({title, icon:'needs'|'working'|..., count, folded, onToggle, rows, more, key}) -> <section class="card short-group">.
-   rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child}. more: {label, onClick}. */
-UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':''));const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
+   rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child, icon (an icon name or node:
+   the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words)}. more: {label, onClick}. */
+UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':'')+(r.wrap?' short-wrap':''));if(r.icon){const i=el('span','short-ic');i.setAttribute('aria-hidden','true');if(r.tone)i.dataset.tone=r.tone;if(typeof r.icon!=='string')i.append(r.icon);else if(typeof window.icon==='function')i.innerHTML=window.icon(r.icon,16);row.append(i)}const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
  if(r.href)t.href=r.href;t.title=(r.key?r.key+' ':'')+(r.title||'');if(r.key){const k=el('span','key',r.key);t.append(k,document.createTextNode(' '))}t.append(document.createTextNode(r.title||''));g.append(t);
  if(r.fact)g.append(el('span','short-fact',r.fact));row.append(g);if(r.side){const s=el('span','short-side');s.append(r.side);row.append(s)}
  if(r.dataKey)row.dataset.key=r.dataKey;return row};

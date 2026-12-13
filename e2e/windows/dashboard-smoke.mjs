@@ -103,10 +103,10 @@ if (LAUNCH) {
   });
 }
 
-// Home's heading words follow the state ("Things to look at", "Nothing needs you"; "Today" until Nov), so wait for its
-// data hooks instead: the page heading and Home's own numbers row, or its first-ticket card in an empty workspace.
+// Home's heading words follow the state (a greeting, "Nothing needs you"), so wait for its data hooks instead: the page
+// heading and Home's own Needs you card (Home A, ORCH-3902), or its first-ticket card in an empty workspace.
 const homeShown = () => page.locator('main [data-key="heading"] h1, #content [data-key="heading"] h1').first().waitFor()
-  .then(() => page.locator('[data-key="tiles"], [data-key="empty"]').first().waitFor());
+  .then(() => page.locator('[data-key="needs-card"], [data-key="empty"]').first().waitFor());
 await step('home', async () => {
   await page.goto(`${base}/#home`);
   await page.waitForTimeout(1500); // a plain wait: the page keeps a stream open, so it never reaches networkidle
