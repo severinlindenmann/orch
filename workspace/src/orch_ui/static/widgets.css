@@ -953,9 +953,9 @@ a.helper-title:hover{text-decoration:underline}
 .tabbar>a[aria-current=page]::before,.tabbar>button[aria-expanded=true]::before,.tabbar>button[data-current]::before{content:"";position:absolute;top:0;left:30%;right:30%;height:2px;border-radius:0 0 2px 2px;background:var(--brand)}
 .tabbar .tab-ic{display:inline-flex}.tabbar .tab-ic svg{width:20px;height:20px}
 .tabbar .count{position:absolute;top:4px;left:calc(50% + 6px);min-width:16px;min-height:16px;padding:0 4px;font-size:11px;line-height:16px}
-.tabbar.tabbar-sample{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));max-width:390px;border:1px solid var(--border);border-radius:var(--r2);background:var(--surface)}
+.tabbar.tabbar-sample{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);max-width:390px;border:1px solid var(--border);border-radius:var(--r2);background:var(--surface)}
 @media(max-width:720px){
-  .tabbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--surface);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
+  .tabbar{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--surface);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
   .tabbar.tabbar-sample{position:static;z-index:auto}
   body:has(>.tabbar) .sidebar:not([data-open=true]),body:has(>.tabbar) .btn.mobile-menu{display:none}
   /* ORCH-3904 (owner pick A on ORCH-3699): the phone keeps a slim top bar, Home icon, Search and New ticket; what only
@@ -1556,6 +1556,12 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   body:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
   body[data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
   .chat-page:has(.chat-welcome){height:auto}
+  /* ORCH-3733 (UX audit 10 Dec, finding 2): ONE bottom bar on a phone. The live bar stands above the tabs only while its
+     tab is open or a pane of the layer is (pages/livebar.js sets data-live-tab); shut, the page keeps no room for it */
+  body[data-live-tab=shut] #live-bar,body[data-live-tab=shut] .live-dock[data-mode=bar]{display:none}
+  html:has(>body[data-live-tab=shut][data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--touch) + var(--s7))}
+  body[data-live-tab=shut][data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom))}
+  body[data-live-tab=shut][data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){.lbar-cnt{transition:none}}
 .lbar-pop.lbar-sample{position:relative;left:auto;bottom:auto;z-index:auto;box-shadow:none}

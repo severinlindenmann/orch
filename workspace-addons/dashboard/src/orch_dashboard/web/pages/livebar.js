@@ -148,7 +148,7 @@ if (typeof module === 'object' && module.exports) {
   module.exports = {liveBarNewKinds, liveBarNewCost, LIVEBAR_PAID, liveBarNeedCount, liveBarGroup, liveBarGroups, liveBarHelpersName, liveBarMenuAt, liveBarRunsOn, liveBarNewArgs, LIVEBAR_MODELS, LIVEBAR_EMPTY_MODEL, liveBarModel, liveFocusVerb, liveBarNewOpen, liveBarNewMade, LIVEBAR_GROUPS, LIVEBAR_NEW, liveBarNewEnded};
 } else {
   (() => {
-    const bar = {el:null, host:null, docked:false, end:null, panes:[], shown:null, list:'', q:'', sig:'', fold:0, menu:false, at:'bar', pick:{tool:'', model:''}, busy:'', perm:'', fail:null};  // fail: {kind, text, again} a start that did not work, shown under its row (W-047)
+    const bar = {el:null, host:null, docked:false, open:false, end:null, panes:[], shown:null, list:'', q:'', sig:'', fold:0, menu:false, at:'bar', pick:{tool:'', model:''}, busy:'', perm:'', fail:null};  // fail: {kind, text, again} a start that did not work, shown under its row (W-047)
     // ORCH-818: the Permissions row of the New menu (pages/live-perm.js): the tool's modes for the next start
     const permRow = kind => typeof livePermRow === 'function' ? livePermRow(state?.session_modes, kind, bar.perm) : null;
     const liveAddon = () => array(state?.addons).find(a => a.page?.live_session === true) || null;
@@ -401,6 +401,30 @@ if (typeof module === 'object' && module.exports) {
         if (m.classList.contains('lbar-pop')) m.style.maxHeight = at.max + 'px';
       }
     }
+    // ORCH-3733 (UX audit 10 Dec, finding 2): a phone has ONE bottom bar. There the bar does not stand on the tab bar;
+    // a tab named after the live page (LiveBar.tab, put before More by app.js) shows it and hides it again. While a
+    // pane of the layer is open (the sheet) the bar is its head and shows; the tab then puts the sheet away.
+    const sheetOpen = () => ['bottom', 'full'].includes(document.getElementById('live-dock')?.dataset.mode);
+    const tabShown = () => { const t = document.getElementById('tabbar'); return !!t && getComputedStyle(t).display !== 'none'; };
+    function tabMark() {
+      const b = document.body, was = b.dataset.liveTab;
+      if (!bar.el || !tabShown()) { delete b.dataset.liveTab; bar.open = false; }  // wide again: the phone's open bar is forgotten
+      else b.dataset.liveTab = bar.open || sheetOpen() ? 'open' : 'shut';
+      document.querySelector('#tabbar [data-tab="live"]')?.setAttribute('aria-expanded', String(b.dataset.liveTab === 'open'));
+      if (was === b.dataset.liveTab) return;
+      if (typeof liveLayerPad === 'function') liveLayerPad();  // the page's room below changes
+      window.UI?.toastPlace?.();
+    }
+    function tabToggle() {
+      if (bar.open || sheetOpen()) {
+        bar.open = false; bar.list = ''; bar.q = '';
+        if (!bar.busy) { bar.menu = false; bar.fail = null; }
+        if (sheetOpen() && typeof liveLayerDo === 'function') liveLayerDo({type:'min'});
+      } else bar.open = true;
+      paint(true);
+      tabMark();
+      if (bar.open) bar.el?.querySelector('[data-key="lbar-helpers"]')?.focus();
+    }
     let wallSig = '';
     function paint(force) {
       // the wall's Start menu is drawn by the wall (pages/livewall.js): draw its head again when the menu changed
@@ -412,15 +436,20 @@ if (typeof module === 'object' && module.exports) {
       // the place that outlives a page change when the dashboard has one ([data-keep]), else the end of .shell-body
       const host = bar.host?.isConnected ? bar.host : document.querySelector('.shell-body [data-keep]') || document.querySelector('.shell-body');
       if (!on || !host) {
+        const had = !!bar.el;
+        bar.open = false;  // a bar that comes back starts put away on a phone
         if (bar.el) { bar.el.remove(); bar.el = null; bar.sig = ''; }
         delete document.body.dataset.liveBar;
+        tabMark();
+        if (had) window.repaintTabbar?.();  // the phone's Live tab goes with the bar
         return;
       }
       window.LiveSessions?.sync();
       if (!window.LiveSessions?.ready && !bar.el) return;  // no "All calm" flash before the first answer
       const all = liveBarModel(sessions(), pins(), groups());
+      const first = !bar.el;
       const sig = JSON.stringify([a.name, addonLabel(a), all, state.sessions, state.session_modes, state?.settings?.agents, bar.menu ? [state?.runs, state?.settings?.live_max, state?.start_line] : 0, bar.perm, bar.list, bar.menu, bar.pick, bar.busy, bar.fail, bar.panes, bar.shown, bar.docked, phone(), window.innerWidth, needTotal(), window.liveEndKey?.()]);
-      if (!force && sig === bar.sig && bar.el?.parentNode === host) return;
+      if (!force && sig === bar.sig && bar.el?.parentNode === host) { tabMark(); return; }
       bar.sig = sig;
       const active = document.activeElement, focusKey = bar.el?.contains(active) ? (active.dataset.key || (active.dataset.lbarQ ? 'q' : '')) : '';
       const caret = focusKey === 'q' ? active.selectionStart : null;
@@ -435,6 +464,8 @@ if (typeof module === 'object' && module.exports) {
       document.body.dataset.liveBar = '1';
       place();
       window.UI?.toastPlace?.();  // an error toast that stays open moves up when the bar appears or changes height (ORCH-1594)
+      tabMark();
+      if (first) window.repaintTabbar?.();  // the phone's Live tab comes with the bar (ORCH-3733)
       if (focusKey) {
         const t = focusKey === 'q' ? el.querySelector('[data-lbar-q]') : el.querySelector('[data-key="' + focusKey + '"]');
         if (t) { t.focus(); if (caret != null) t.setSelectionRange(caret, caret); }
@@ -511,7 +542,10 @@ if (typeof module === 'object' && module.exports) {
       else if (bar.list) { e.stopPropagation(); close(true); }
     }, true);
     // a page change (also Back) closes the Start menu, so it never reopens by itself on the way back to Live
-    window.addEventListener('hashchange', () => { if (bar.menu && !bar.busy) { bar.menu = false; bar.fail = null; paint(true); } });
+    window.addEventListener('hashchange', () => {
+      if (bar.menu && !bar.busy) { bar.menu = false; bar.fail = null; paint(true); }
+      if (bar.open) { bar.open = false; bar.list = ''; paint(true); tabMark(); }  // ORCH-3733: a page change puts the phone's bar away
+    });
     // the layer says which sessions are open ({mode, panes, shown: ticket ids}); the ones in sight are marked current
     window.addEventListener('orch:live-sessions', () => paint());
     // a Stop and End menu opened or closed (ORCH-817): the bar's own menu opens in place of a list
@@ -539,6 +573,14 @@ if (typeof module === 'object' && module.exports) {
       end(fn) { bar.end = typeof fn === 'function' ? fn : null; paint(true); },
       repaint() { paint(true); },
       model: liveBarModel,
+      // ORCH-3733: the phone tab of the live page (app.js paintTabbar), null while there is no bar. here: the shown page.
+      tab(here) {
+        const a = liveAddon();
+        if (!a || !bar.el) return null;
+        const home = '#addon/' + encodeURIComponent(a.name);
+        return {key:'live', label:addonLabel(a), expanded:document.body.dataset.liveTab === 'open', controls:'live-bar', testid:'tabbar-live',
+          current:!!here && (here === home || here.startsWith(home + '/')), onClick:tabToggle};
+      },
     };
   })();
 }

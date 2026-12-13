@@ -656,7 +656,15 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(pr){acts.hidden=true;stage.append(pairView(pr));change();return}acts.hidden=false;
   cur=card(items[idx]);const a=ans[items[idx].id];
   if(a){const t=el('div','swipe-was');t.append(ic('check',14),'You answered: '+ansWord(a)+'. A new answer is added, the old one stays on the ticket.');const sf=cur.querySelector('.swipe-foot');sf.classList.remove('empty');sf.prepend(t)}
-  stage.append(cur);syncWords();numKeys();wire(cur);/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);shownId=items[idx].id;change()};
+  stage.append(cur);syncWords();numKeys();wire(cur);/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);const fresh=shownId!==items[idx].id;shownId=items[idx].id;change();if(fresh)answersInView(cur)};
+ /* ORCH-3733 (UX audit 10 Dec, finding 2): on a phone the answer bar is pinned (sticky) at the bottom. A card that opens
+    with its last answer under the bar moves up just so far that the answer shows, never past the card's own top, so
+    its question stays in sight. Only when the card is new on screen; never while the person scrolls. */
+ const answersInView=c=>typeof requestAnimationFrame==='function'&&requestAnimationFrame(()=>{if(!c||!c.isConnected||acts.hidden||typeof getComputedStyle!=='function'||getComputedStyle(acts).position!=='sticky')return;
+  const opts=c.querySelectorAll('.swipe-opt'),last=opts[opts.length-1];if(!last)return;
+  const need=Math.ceil(last.getBoundingClientRect().bottom+8-acts.getBoundingClientRect().top);if(need<=0)return;
+  const tb=document.querySelector('.topbar'),top=tb&&/fixed|sticky/.test(getComputedStyle(tb).position)?tb.getBoundingClientRect().bottom:0;
+  const room=Math.floor(c.getBoundingClientRect().top-top-8);if(room>0)window.scrollBy(0,Math.min(need,room))});
  /* ORCH-2184: with decisionFirst the answers in the bar are 1 2 3 (left to right) and their digits show on them */
  let shownId=null;const keyed=()=>acts.hidden?[]:[talkBtn,noBtn,okBtn,...(ownRow.hidden?[]:ownRow.children)].filter(b=>!b.hidden&&!b.disabled);
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
