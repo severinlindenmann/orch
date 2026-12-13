@@ -1136,6 +1136,9 @@ async fn reset_person(
     )?;
     tx.execute("DELETE FROM person_recovery WHERE person=?1", [&id])?;
     tx.execute("DELETE FROM signin_known WHERE person=?1", [&id])?;
+    // a linked outside account is a way in too (with second_factor even alone): it ends with
+    // the rest, and the person links it again from the new setup link
+    tx.execute("DELETE FROM person_links WHERE person=?1", [&id])?;
     // a sign-in in progress or a code not yet exchanged ends too
     tx.execute("DELETE FROM signin_codes WHERE person=?1", [&id])?;
     tx.execute(
