@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
 
 from . import store
 
@@ -14,12 +13,7 @@ MAX_ROWS = 50  # maxItems of a list block in the view schema
 TITLE = "Saved lessons"
 
 
-def _day(iso: str) -> str:
-    try:
-        t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).astimezone()
-        return f"{t.day} {t.strftime('%b')}"
-    except ValueError:
-        return iso[:10]
+_day = store.local_day  # one rule for the terminal and the page
 
 
 def _who(actor: str) -> str:

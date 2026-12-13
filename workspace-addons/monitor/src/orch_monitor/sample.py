@@ -10,12 +10,14 @@ arguments or environment (concept §10: no command lines stored).
 
 from __future__ import annotations
 
+import contextvars
 import ctypes
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -77,6 +79,7 @@ class Sample:
     swap_used_gb: float | None
     disks: list[Disk]
     procs: list[Proc]
+    errors: list[str] = field(default_factory=list)  # system tools that did not answer in this look's time budget
     procs_ok: bool = True  # False: the program list could not be read (ps failed or took too long), not "none run"
 
     @property
@@ -95,21 +98,84 @@ class Sample:
 # ---------------------------------------------------------------- tools
 
 
+TICK_BUDGET_S = 20.0  # all probes of one look together (a hung `df` or `ps` never stalls the loop)
+_budget: contextvars.ContextVar = contextvars.ContextVar("monitor_budget", default=None)
+_stuck: dict[str, threading.Thread] = {}  # a probe that did not come back: not started again while it hangs
+
+
+class Budget:
+    """The time one look may spend on system tools, and what went wrong with them (shown as a problem)."""
+
+    def __init__(self, seconds: float):
+        self.end = time.monotonic() + seconds
+        self.errors: list[str] = []
+
+    def left(self) -> float:
+        return self.end - time.monotonic()
+
+
+def _bounded(name: str, fn, timeout: float):
+    """fn() in a helper thread, given up after `timeout` (+ a short grace): a tool stuck in the kernel (a dead network
+    disk under `df`) can not be killed, so waiting for it would stall the loop. TimeoutExpired when it did not come
+    back; the thread is remembered in _stuck so there is never more than one per tool."""
+    box: dict = {}
+
+    def work():
+        try:
+            box["r"] = fn()
+        except BaseException as e:  # noqa: BLE001 - handed to the caller
+            box["e"] = e
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(timeout + 0.5)
+    if t.is_alive():
+        _stuck[name] = t
+        raise subprocess.TimeoutExpired(name, timeout)
+    if "e" in box:
+        raise box["e"]
+    return box["r"]
+
+
 def _out(argv: list[str], timeout: float = 10) -> str:
-    """stdout of a fixed system tool, '' when it is missing, fails or takes too long. C locale: stable numbers."""
+    """stdout of a fixed system tool, '' when it is missing, fails or takes too long. C locale: stable numbers.
+    Inside a look's time budget (`take`) the timeout is what is left of it, and a tool that does not answer in time
+    is noted in the budget's errors."""
     exe = argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0], path="/usr/sbin:/usr/bin:/bin:/sbin")
     if not exe:
         return ""
+    name = os.path.basename(exe)
+    b = _budget.get()
+    if b is not None:
+        if b.left() <= 0:
+            b.errors.append(f"{name} was skipped: this look's {TICK_BUDGET_S:g} s for system tools was used up")
+            return ""
+        timeout = min(timeout, b.left())
+    prev = _stuck.get(name)
+    if prev is not None:
+        if prev.is_alive():
+            if b is not None:
+                b.errors.append(f"{name} is still stuck from an earlier look")
+            return ""
+        _stuck.pop(name, None)
     try:
-        r = _run(
-            [exe, *argv[1:]],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            env={**os.environ, "LC_ALL": "C", "LANG": "C"},
-            check=False,
+        r = _bounded(
+            name,
+            lambda: _run(
+                [exe, *argv[1:]],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+                env={**os.environ, "LC_ALL": "C", "LANG": "C"},
+                check=False,
+            ),
+            timeout,
         )
+    except subprocess.TimeoutExpired:
+        if b is not None:
+            b.errors.append(f"{name} did not answer in {timeout:.0f} s")
+        return ""
     except (OSError, subprocess.SubprocessError):
         return ""
     return r.stdout if r.returncode == 0 else ""
@@ -541,23 +607,31 @@ def cores() -> int:
 
 
 def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
+    """One look. The system tools share one time budget (TICK_BUDGET_S): a tool that hangs or is out of time leaves
+    its numbers empty and is named in `errors`; the rest of the look goes on."""
     one_shot = meter is None  # a dry run or `orch monitor` without the loop: no earlier read to compare with
     meter = meter or CpuMeter()
-    if one_shot:
-        meter.prime()
-    procs = read_processes() if with_procs else []
-    n = cores()
-    total, avail, level, swap = memory()
-    return Sample(
-        t=time.time(),
-        cores=n,
-        cpu_pct=meter.read_now(procs, n) if one_shot else meter.read(procs, n),
-        load=load(),
-        memory_total_gb=total,
-        memory_available_gb=avail,
-        pressure_level=level,
-        swap_used_gb=swap,
-        disks=disks(),
-        procs=procs or [],
-        procs_ok=procs is not None,
-    )
+    b = Budget(TICK_BUDGET_S)
+    token = _budget.set(b)
+    try:
+        if one_shot:
+            meter.prime()
+        procs = read_processes() if with_procs else []
+        n = cores()
+        total, avail, level, swap = memory()
+        return Sample(
+            t=time.time(),
+            cores=n,
+            cpu_pct=meter.read_now(procs, n) if one_shot else meter.read(procs, n),
+            load=load(),
+            memory_total_gb=total,
+            memory_available_gb=avail,
+            pressure_level=level,
+            swap_used_gb=swap,
+            disks=disks(),
+            procs=procs or [],
+            procs_ok=procs is not None,
+            errors=b.errors,
+        )
+    finally:
+        _budget.reset(token)

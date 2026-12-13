@@ -6,6 +6,7 @@ background process, service.py); `orch monitor tick` runs one look by hand (test
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -133,15 +134,18 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     for key in [k for k in episodes if k not in seen_keys and smp.procs_ok]:
         ep = episodes.pop(key)
         if ep.get("firing"):
-            act.drop_proposal(st, st.get("alerts", {}).pop(key, None))
+            act.drop_proposal(st, st.get("alerts", {}).pop(key, None), root, "its programs ended")
             st.get("holds", {}).pop(key, None)
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
+    act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
     for f in act.force_pending(st, now):
         store.audit(root, {"do": "force", "pid": f["pid"], "name": f["name"], "ok": f.get("forced")})
 
     st["checked_at"] = now
+    if smp.errors:  # a system tool (df, ps ...) did not answer in time: the look goes on without its numbers
+        st["last_error"] = {"at": now, "error": "; ".join(smp.errors)[:300]}
     st["problems"] = cfg_bad + comp_bad + [f"{b['file']}: {b['error']}" for b in bad]
     doc = api.status_doc(root, smp, ctx, st, live=True, folders=folders, services=services)
     # Few disk writes for an always-on loop: state.json when something changed (or a 30 s heartbeat for
@@ -239,8 +243,12 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         t0 = time.monotonic()
         try:
             tick(root, mem)
-        except Exception:  # noqa: BLE001 - one bad look never ends the loop
+        except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
             errors.failed()
+            with contextlib.suppress(Exception):  # `orch monitor doctor` shows it
+                st = store.state(root)
+                st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}
+                store.save_state(root, st)
         else:
             errors.cap()  # other output (a warning, a child's line) never grows the log without limit either
         cfg, _ = config.read(root)

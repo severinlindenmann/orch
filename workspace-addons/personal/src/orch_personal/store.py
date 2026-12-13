@@ -6,6 +6,7 @@ workspace, before a helper sees anything; ways in (ways.py) check theirs on ever
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -95,7 +96,8 @@ READ_WORDS = {
 }
 WRITE_WORDS = {"never": "Never", "add": "Add new notes", "change": "Add and change"}
 ACTIVITY_KEEP = 500
-_USED_LOCK = threading.Lock()  # the page server answers clicks in threads: one hand-over at a time
+_LOCKS: dict[str, threading.Lock] = {}  # one thread lock per file: the page server answers clicks in threads
+_LOCKS_GUARD = threading.Lock()
 
 
 def base(root: Path) -> Path:
@@ -132,9 +134,81 @@ def _read_json(path: Path, default):
     return data if isinstance(data, type(default)) else default
 
 
+@contextlib.contextmanager
+def file_lock(lockfile: Path, thread_lock: threading.Lock | None = None):
+    """One writer at a time across processes (flock / msvcrt on `lockfile`) and threads."""
+    lockfile.parent.mkdir(parents=True, exist_ok=True)
+    if thread_lock is None:
+        with _LOCKS_GUARD:
+            thread_lock = _LOCKS.setdefault(str(lockfile), threading.Lock())
+    with thread_lock, open(lockfile, "a+") as fh:
+        if os.name == "nt":
+            import msvcrt
+
+            while True:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    continue
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                with contextlib.suppress(OSError):
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def locked_update(path: Path, fn, default=None, lines: bool = False, clean=None):
+    """The one read-modify-write for Personal's files: take the file's lock, read it (JSON, or one JSON object per
+    line when `lines`), let `fn(data)` change it (it returns the new data, or None to keep the changed `data`),
+    write it back atomically, return what was written. `clean`, when given, turns what was read into the shape
+    `fn` expects. When `fn` raises, nothing is written."""
+    default = {} if default is None else default
+    with file_lock(path.with_name(path.name + ".lock")):
+        if lines:
+            try:
+                rows = path.read_text(encoding="utf-8").splitlines()
+            except FileNotFoundError:
+                rows = []
+            data = []
+            for line in rows:
+                with contextlib.suppress(ValueError):
+                    row = json.loads(line)
+                    if isinstance(row, dict):
+                        data.append(row)
+        else:
+            data = _read_json(path, default)
+        if clean:
+            data = clean(data)
+        out = fn(data)
+        out = data if out is None else out
+        if lines:
+            _atomic_write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in out))
+        else:
+            _atomic_write(path, json.dumps(out, ensure_ascii=False, indent=2) + "\n")
+        return out
+
+
 def settings(root: Path) -> dict:
     """{"parts": {name: {...}}}: only parts the person added are listed."""
-    raw = _read_json(base(root) / "settings.json", {})
+    return _clean_settings(_read_json(base(root) / "settings.json", {}))
+
+
+def update_settings(root: Path, fn) -> dict:
+    """Change the settings under the file lock: `fn` gets what settings() returns and changes it in place."""
+    return locked_update(base(root) / "settings.json", fn, {}, clean=_clean_settings)
+
+
+def _clean_settings(raw: dict) -> dict:
     parts = {}
     for name, value in (raw.get("parts") or {}).items():
         if name in PARTS and isinstance(value, dict):
@@ -190,10 +264,6 @@ def _clean_inbox(p: dict) -> None:
     p["vip"] = [" ".join(str(x).split())[:80] for x in vip if isinstance(x, str) and x.strip()][:50]
 
 
-def save(root: Path, data: dict) -> None:
-    _atomic_write(base(root) / "settings.json", json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-
-
 def part(root: Path, name: str) -> dict:
     p = settings(root)["parts"].get(name)
     if not p or not p["on"]:
@@ -210,39 +280,41 @@ def add_part(root: Path, name: str) -> dict:
             ready = " and ".join(m["label"] for m in PARTS.values())
             raise Refused(f"{(SOON.get(name) or LATER[name])[0]} is not ready yet. {ready} can be added now.")
         raise Refused(f"There is no part called {name}. Parts: {', '.join(PARTS)}.")
-    data = settings(root)
-    data["parts"][name] = {**DEFAULTS[name], **data["parts"].get(name, {}), "on": True}
-    save(root, data)
-    return data["parts"][name]
+
+    def apply(data: dict) -> None:
+        data["parts"][name] = {**DEFAULTS[name], **data["parts"].get(name, {}), "on": True}
+
+    return update_settings(root, apply)["parts"][name]
 
 
 def remove_part(root: Path, name: str) -> None:
-    data = settings(root)
-    if name in data["parts"]:
-        data["parts"][name]["on"] = False  # rules and folder stay for when it is turned on again
-        save(root, data)
+    def apply(data: dict) -> None:
+        if name in data["parts"]:
+            data["parts"][name]["on"] = False  # rules and folder stay for when it is turned on again
+
+    update_settings(root, apply)
 
 
 def set_rules(root: Path, name: str, read: str | None, write: str | None, folder: str | None) -> dict:
-    data = settings(root)
-    p = data["parts"].get(name)
-    if not p:
-        raise Refused(f"Add {PARTS[name]['label']} first: orch personal add {name}")
-    if read is not None:
-        if read not in READ:
-            raise Refused(f"Read can be {', '.join(READ)}.")
-        p["read"] = read
-    if write is not None:
-        allowed = INBOX_WRITE if name in INBOX_PARTS else WRITE
-        if write not in allowed:
-            if name in INBOX_PARTS:
-                raise Refused("Reply can be never or add (helpers make drafts). Helpers never send.")
-            raise Refused(f"Write can be {', '.join(WRITE)}.")
-        p["write"] = write
-    if folder is not None:
-        p["folder"] = folder
-    save(root, data)
-    return p
+    def apply(data: dict) -> None:
+        p = data["parts"].get(name)
+        if not p:
+            raise Refused(f"Add {PARTS[name]['label']} first: orch personal add {name}")
+        if read is not None:
+            if read not in READ:
+                raise Refused(f"Read can be {', '.join(READ)}.")
+            p["read"] = read
+        if write is not None:
+            allowed = INBOX_WRITE if name in INBOX_PARTS else WRITE
+            if write not in allowed:
+                if name in INBOX_PARTS:
+                    raise Refused("Reply can be never or add (helpers make drafts). Helpers never send.")
+                raise Refused(f"Write can be {', '.join(WRITE)}.")
+            p["write"] = write
+        if folder is not None:
+            p["folder"] = folder
+
+    return update_settings(root, apply)["parts"][name]
 
 
 def set_source(
@@ -253,48 +325,71 @@ def set_source(
         raise Refused("Sources are chosen for Mail and Messages only.")
     if not SLUG.fullmatch(way or ""):
         raise Refused("There is no such way in. See them: orch personal ways")
-    data = settings(root)
-    p = data["parts"].get(name)
-    if not p:
-        raise Refused(f"Add {PARTS[name]['label']} first: orch personal add {name}")
-    if helpers is not None:
-        if helpers:
-            p["helpers"][way] = True
-        else:
-            p["helpers"].pop(way, None)
-    if accounts is not None:
-        p["accounts"][way] = accounts
-    save(root, data)
+
+    def apply(data: dict) -> None:
+        p = data["parts"].get(name)
+        if not p:
+            raise Refused(f"Add {PARTS[name]['label']} first: orch personal add {name}")
+        if helpers is not None:
+            if helpers:
+                p["helpers"][way] = True
+            else:
+                p["helpers"].pop(way, None)
+        if accounts is not None:
+            p["accounts"][way] = accounts
+
+    update_settings(root, apply)
     return settings(root)["parts"][name]
 
 
 # --- handed to tickets (Use in a ticket) ---------------------------------------------------------------------
 def used(root: Path) -> dict:
-    raw = _read_json(base(root) / "used.json", {})
+    return _used_clean(_read_json(base(root) / "used.json", {}))
+
+
+def _used_clean(raw: dict) -> dict:
     return {k: v for k, v in raw.items() if re.fullmatch(r"t_[a-z0-9]{6,16}", k) and isinstance(v, list)}
 
 
 def mark_used(root: Path, ticket: str, part_name: str, item: str, by: str, attached: str) -> None:
-    with _USED_LOCK:
-        _mark_used(root, ticket, part_name, item, by, attached)
+    def apply(data: dict) -> None:
+        rows = [r for r in data.get(ticket, []) if not (r.get("part") == part_name and r.get("id") == item)]
+        rows.append({"part": part_name, "id": item, "by": by, "at": now(), "file": attached})
+        data[ticket] = rows
+
+    locked_update(base(root) / "used.json", apply, {}, clean=_used_clean)
 
 
 def forget_used(root: Path, part_name: str) -> None:
     """A new source (another notes folder): what was attached from the old one no longer opens anything new."""
-    with _USED_LOCK:
-        data = {t: [r for r in rows if r.get("part") != part_name] for t, rows in used(root).items()}
-        _atomic_write(
-            base(root) / "used.json",
-            json.dumps({t: r for t, r in data.items() if r}, ensure_ascii=False, indent=2) + "\n",
-        )
+
+    def apply(data: dict):
+        kept = {t: [r for r in rows if r.get("part") != part_name] for t, rows in data.items()}
+        return {t: r for t, r in kept.items() if r}
+
+    locked_update(base(root) / "used.json", apply, {}, clean=_used_clean)
 
 
-def _mark_used(root: Path, ticket: str, part_name: str, item: str, by: str, attached: str) -> None:
-    data = used(root)
-    rows = [r for r in data.get(ticket, []) if not (r.get("part") == part_name and r.get("id") == item)]
-    rows.append({"part": part_name, "id": item, "by": by, "at": now(), "file": attached})
-    data[ticket] = rows
-    _atomic_write(base(root) / "used.json", json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+def drop_used(root: Path, part_names: tuple[str, ...], item: str) -> dict[str, list[str]]:
+    """Forget that `item` was handed to tickets; returns, per ticket, the files that were attached for it."""
+    gone: dict[str, list[str]] = {}
+
+    def apply(data: dict):
+        gone.clear()
+        kept = {}
+        for t, rows in data.items():
+            keep = []
+            for r in rows:
+                if r.get("part") in part_names and r.get("id") == item:
+                    gone.setdefault(t, []).append(str(r.get("file") or ""))
+                else:
+                    keep.append(r)
+            if keep:
+                kept[t] = keep
+        return kept
+
+    locked_update(base(root) / "used.json", apply, {}, clean=_used_clean)
+    return gone
 
 
 def used_on(root: Path, ticket: str | None, part_name: str) -> set[str]:
@@ -313,15 +408,10 @@ def tickets_using(root: Path, part_name: str, item: str) -> list[str]:
 
 # --- what helpers did (no content, only what and where) ------------------------------------------------------
 def log(root: Path, part_name: str, what: str, by: str, ticket: str | None = None) -> None:
-    f = base(root) / "activity.jsonl"
-    f.parent.mkdir(parents=True, exist_ok=True)
     row = {"at": now(), "part": part_name, "what": what[:200], "by": by, "ticket": ticket}
-    try:
-        lines = f.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        lines = []
-    lines = [*lines[-(ACTIVITY_KEEP - 1) :], json.dumps(row, ensure_ascii=False)]
-    _atomic_write(f, "\n".join(lines) + "\n")
+    locked_update(
+        base(root) / "activity.jsonl", lambda rows: [*rows[-(ACTIVITY_KEEP - 1) :], row], [], lines=True
+    )
 
 
 def activity(root: Path, days: int = 7, limit: int = 20) -> list[dict]:
