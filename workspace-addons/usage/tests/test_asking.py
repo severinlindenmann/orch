@@ -235,8 +235,10 @@ def test_month_window_runs_from_the_reset_day():
     start, nxt = store.month_window(lim, datetime(2026, 12, 20, tzinfo=UTC))
     assert start.astimezone(UTC) <= datetime(2026, 12, 20, tzinfo=UTC) < nxt.astimezone(UTC)
     assert (nxt - start).days in (28, 29, 30, 31)
-    early, _ = store.month_window(lim, datetime(2026, 11, 1, tzinfo=UTC))  # before the reset: nothing counts
-    assert early.astimezone(UTC) == datetime(2026, 11, 16, 23, tzinfo=UTC)
+    # ORCH-3852: a reset day still ahead counts back a month (it used to turn the limit off until that day)
+    early, nxt = store.month_window(lim, datetime(2026, 11, 1, tzinfo=UTC))
+    assert early.astimezone(UTC) <= datetime(2026, 11, 1, tzinfo=UTC) < nxt.astimezone(UTC)
+    assert nxt.astimezone(UTC) == datetime(2026, 11, 16, 23, tzinfo=UTC)
 
 
 def test_spend_log_counts_unnamed_lines_and_local_times(tmp_path):

@@ -200,33 +200,31 @@ struct ConversationInfoView: View {
     }
 
     /// "Who may do what here" (message standard §5.5, §9; ORCH-2600): every Always this workspace told its phones that
-    /// counts in this chat, each with Take back; the other members ask first; spending money always asks (§5.6).
+    /// counts in this chat, each with Take back; the other members ask first (owner 11 Dec: no money line).
     @ViewBuilder private var whoMaySection: some View {
         let grants = model.v2.grants(for: conversation.workspace, ticket: conversation.ticket)
         let withGrant = Set(grants.map(\.sender))
+        let asking = members.filter { !withGrant.contains($0.id) }
+        if !grants.isEmpty || !asking.isEmpty {
         VStack(alignment: .leading, spacing: 8) {
             Text("Who may do what here").themeFont(15).foregroundStyle(Theme.muted).padding(.leading, 12).accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
                 ForEach(grants) { g in
                     grantRow(g)
-                    Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 54)
+                    if g.id != grants.last?.id || !asking.isEmpty { Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 54) }
                 }
-                ForEach(members.filter { !withGrant.contains($0.id) }) { m in
+                ForEach(asking) { m in
                     HStack(spacing: 12) {
                         WorkspaceBadge(name: m.name, icon: model.workspace(m.id)?.icon, color: model.workspace(m.id)?.color, size: 28)
                         (Text(m.name).fontWeight(.semibold) + Text(" asks you before it starts something here, unless you answered Always").foregroundColor(Theme.muted))
                             .themeFont(15).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }.padding(.horizontal, 14).padding(.vertical, 12).accessibilityElement(children: .combine)
-                    Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 54)
+                    if m.id != asking.last?.id { Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 54) }
                 }
-                HStack(spacing: 12) {
-                    Image(systemName: "lock").themeFont(13).frame(width: 28, height: 28).background(Theme.surface3, in: Circle()).accessibilityHidden(true)
-                    (Text("Spending money").fontWeight(.semibold) + Text(" always asks you").foregroundColor(Theme.muted)).themeFont(15)
-                    Spacer(minLength: 0)
-                }.padding(.horizontal, 14).padding(.vertical, 12).accessibilityElement(children: .combine)
             }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
         }.accessibilityElement(children: .contain).accessibilityIdentifier("info-who-may")
+        }
     }
 
     /// One Always: "Reports may make tickets anywhere in this workspace without asking" · Take back.

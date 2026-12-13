@@ -109,6 +109,10 @@ def _usable(src: dict) -> bool:
     return src["on"] and src["status"] not in ("permission",) and not src["needs_accounts"]
 
 
+class SourceError(Refused):
+    """The source answered with its own error (Mail is closed, a mail is gone): it clearly did not do it."""
+
+
 def _ask(root: Path, src: dict, action: str, values: dict) -> dict:
     vals = {**values}
     if "accounts" in src["actions"]:
@@ -122,7 +126,7 @@ def _ask(root: Path, src: dict, action: str, values: dict) -> dict:
     if not isinstance(data, dict):
         raise Refused(f"{src['name']} did not answer in the agreed form (one JSON object).")
     if data.get("error"):  # the source answered, but cannot do it now (Mail is closed, a mail is gone)
-        raise Refused(f"{src['name']}: {_line(data['error'], 200)}")
+        raise SourceError(f"{src['name']}: {_line(data['error'], 200)}")
     return data
 
 
@@ -417,7 +421,8 @@ def draft(
 ) -> dict:
     """One reply draft. On a source with a draft action it lands in the person's own Drafts; else it is kept on
     Personal for them to copy. The same request again returns the first answer and never makes a second draft.
-    An unclear answer from the source is never tried again: "look in Drafts"."""
+    An unclear answer from the source is never tried again: "look in Drafts". A draft the source clearly refused
+    (its own error answer, or the source was not working) is failed, and the same request tries it again."""
     text = _text(text, MAX_DRAFT + 1)
     if not text:
         raise Refused(f'Write the reply: orch personal {part} draft <id> --text "..."')
@@ -429,7 +434,7 @@ def draft(
     did = "d_" + hashlib.sha256(f"{iid}\0{ticket}\0{by}\0{req}".encode()).hexdigest()[:16]
     with _locked(root):
         cur = drafts(root).get(did)
-        if cur:
+        if cur and cur.get("state") != "failed":
             if cur.get("state") == "saving" and _age(cur.get("at")) > SAVING_SECONDS:
                 # cut off while it was being saved: maybe it is in Drafts; never tried again by itself
                 cur = {**cur, "state": "unsure", "problem": UNSURE}
@@ -458,8 +463,11 @@ def draft(
         else:
             try:
                 got = _ask(root, src, "draft", {"ref": ref, "text": text, "request": did})
+            except SourceError as e:
+                # the source said it could not (Mail is closed, the mail is gone): nothing was saved, try again later
+                fields = {"state": "failed", "problem": f"The draft was not saved: {e}"}
             except Refused as e:
-                # it may have saved before it failed: never try again by itself
+                # a timeout or a crash: it may have saved before it failed, never try again by itself
                 fields = {"state": "unsure", "problem": f"{UNSURE} ({e})"}
             else:
                 if got.get("saved") is True:

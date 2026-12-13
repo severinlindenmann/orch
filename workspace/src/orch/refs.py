@@ -384,6 +384,29 @@ def local_refs(root: Path, tid: str) -> list[dict]:
         return []
 
 
+def local_refs_to_write(root: Path, tid: str) -> list[dict]:
+    """local_refs for a writer: refused when the file is there but cannot be read or holds no list, so a
+    change never writes one entry over all the private references (ORCH-3978)."""
+    path = local_path(root, tid)
+    name = f".orch/local/refs/{tid}.json"
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise Refused(f"The private references file {name} must be a real file.")
+        values = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise Refused(f"The private references file {name} can't be read right now. Try again.") from None
+    except ValueError:
+        values = None
+    if not isinstance(values, list):
+        raise Refused(
+            f"The private references file {name} is broken (not a valid list): fix it by hand, or delete it"
+            " to drop its references."
+        )
+    return [ref for ref in values if valid_reference(ref, root)]
+
+
 def write_local(root: Path, tid: str, values: list[dict]) -> None:
     from orch import harness, net
 

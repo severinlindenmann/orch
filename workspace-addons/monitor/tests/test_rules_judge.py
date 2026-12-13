@@ -44,8 +44,10 @@ def test_builtin_defaults_follow_the_owner_answers():
         "b-load-busy",
         "b-disk-reserve",
     }
-    # q3: no built-in stops programs by itself
-    assert not [r for r in by.values() if r["then"]["do"] == "stop"]
+    # q3: no built-in stops programs by itself, but for one the owner asked for on 12 Dec (ORCH-4025): programs a
+    # finished helper left behind (or that run from a deleted helper copy) are stopped gently and logged
+    assert [i for i, r in by.items() if r["then"]["do"] == "stop"] == ["b-leftover-programs"]
+    assert by["b-leftover-programs"]["state"] == "on"
 
 
 def test_stop_and_clean_rules_start_as_a_try_run():
@@ -223,3 +225,13 @@ def test_worse_speaks_again_only_when_clearly_worse():
     _events, ep = _run(MEM, [95] * 6)
     assert not judge.worse(MEM, ep, 96)
     assert judge.worse(MEM, ep, 99.9) or judge.worse(MEM, ep, 120)
+
+
+def test_worse_compares_with_the_value_monitor_last_spoke_at():
+    _events, ep = _run(MEM, [95] * 6)
+    assert judge.worse(MEM, ep, 120)
+    ep["spoke_value"] = 120  # spoke at 120: 120 again is not worse, only clearly further is (ORCH-3809)
+    assert not judge.worse(MEM, ep, 120)
+    assert judge.worse(MEM, ep, 150)
+    ev, ep2 = judge.step(MEM, 70, ep, 10_000)  # cleared: the next episode starts without it
+    assert ev == "clear" and "spoke_value" not in ep2

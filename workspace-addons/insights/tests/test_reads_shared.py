@@ -160,3 +160,69 @@ def test_a_read_on_its_way_during_a_click_is_not_kept(ws, monkeypatch):
     assert server.read_counts(ws) == {"n": 1}
     monkeypatch.setattr(server, "read_json", lambda *a: next(answers))
     assert server.read_counts(ws) == {"n": 2}  # read again, not the answer from before the click
+
+
+def test_ORCH_3673_old_answers_are_renewed_one_at_a_time_first_answers_at_once(ws, monkeypatch):
+    """An open after a quiet half minute found six old answers and renewed them all at once (seconds of processor
+    each): renewals of shown answers take one lane; a first answer a request waits for does not wait for it."""
+    lock, now, most, hold = threading.Lock(), [0], [0], threading.Event()
+
+    def read_json(root, orch_bin, argv, timeout=10):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        if argv[0] != "first":
+            hold.wait(5)
+        with lock:
+            now[0] -= 1
+        return {"argv": argv}
+
+    monkeypatch.setattr(server, "read_json", read_json)
+    hold.set()
+    for argv in server.WARM:
+        server.kept_read(ws, None, argv)  # first answers, kept
+    hold.clear()
+    most[0] = 0
+    monkeypatch.setattr(server, "KEPT_FRESH", 0.0)
+    for argv in server.WARM:
+        assert server.kept_read(ws, None, argv) == {"argv": list(argv)}  # the old answer at once
+    time.sleep(0.2)
+    assert most[0] == 1  # one renewal runs, the others wait in the lane
+    assert server.kept_read(ws, None, ("first", "--json")) == {
+        "argv": ["first", "--json"]
+    }  # not held by the lane
+    hold.set()
+    for _ in range(100):
+        if not server._RENEWING:
+            break
+        time.sleep(0.05)
+    assert not server._RENEWING and most[0] <= 2
+
+
+def test_ORCH_3673_after_a_click_a_request_does_not_wait_behind_a_queued_renewal(ws, monkeypatch):
+    hold, calls = threading.Event(), []
+
+    def read_json(root, orch_bin, argv, timeout=10):
+        calls.append(list(argv))
+        if argv[0] == "slow":
+            hold.wait(5)
+        return {"argv": list(argv)}
+
+    monkeypatch.setattr(server, "read_json", read_json)
+    hold.set()
+    server.kept_read(ws, None, ("slow", "--json"))  # nothing kept yet: not in the lane
+    server.kept_read(ws, None, server.COUNTS)
+    hold.clear()
+    monkeypatch.setattr(server, "KEPT_FRESH", 0.0)
+    server.kept_read(ws, None, ("slow", "--json"))  # an old answer: its renewal takes the lane and holds it
+    server.kept_read(ws, None, server.COUNTS)  # queued behind it
+    server.forget_counts()  # a click
+    started = time.monotonic()
+    assert server.read_counts(ws) == {"argv": list(server.COUNTS)}  # its own read, not the queued one
+    assert time.monotonic() - started < 2
+    hold.set()
+    for _ in range(100):
+        if not server._RENEWING:
+            break
+        time.sleep(0.05)
+    assert calls.count(list(server.COUNTS)) == 2  # the queued renewal of a forgotten answer read nothing
