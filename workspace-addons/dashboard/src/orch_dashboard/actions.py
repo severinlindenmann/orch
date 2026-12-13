@@ -876,7 +876,7 @@ def _expect(a) -> list[str]:
 def _people_on(a):
     """Settings > People: turn the person list on, the person at this computer as its owner (core refuses helpers)."""
     _only(a, ("name",))
-    return ["people", "on"], ["--name", _person_name(a)] if a.get("name") else [], []
+    return ["people", "on"], [f"--name={_person_name(a)}"] if a.get("name") else [], []
 
 
 def _people_add(a):
@@ -1124,7 +1124,7 @@ def _chat_move(a):
     if a.get("title") is not None:
         if where != "new":
             raise BadRequest("A title goes with a new ticket.")
-        flags = ["--title", _text(a.get("title"), "title", limit=200)]
+        flags = [f"--title={_text(a.get('title'), 'title', limit=200)}"]  # a title may start with "-"
     return ["chat", "move", mid, where], flags, []
 
 
@@ -1248,7 +1248,11 @@ def _run_allow(a):
         raise BadRequest("That is not a command of this ticket.")
     if not isinstance(shown, str) or not shown.strip() or len(shown) > 4000:
         raise BadRequest("The command you allow is missing. Open it again.")
-    return ["run", "allow", _tid(a.get("ticket")), job], ["--shown", shown], []
+    return (
+        ["run", "allow", _tid(a.get("ticket")), job],
+        [f"--shown={shown}"],
+        [],
+    )  # the command may start with "-" (ORCH-3709)
 
 
 def _run_allow_remove(a):
@@ -1985,6 +1989,23 @@ def actor_name(root: Path | None = None) -> str:
 OPTIONAL_TAIL = {"answer": 1, "check.edit": 2}
 
 
+UNSENDABLE = "A text holds a character that cannot be used here. Remove it and try again."
+
+
+def argv_ok(items) -> None:
+    """Every argument a command gets: no NUL and plain UTF-8 (no lone surrogate). Else BadRequest, never a crash
+    in subprocess that leaves the page with no answer (ORCH-3704)."""
+    for v in items:
+        if not isinstance(v, str):
+            continue
+        if "\x00" in v:
+            raise BadRequest(UNSENDABLE)
+        try:
+            v.encode("utf-8")
+        except UnicodeEncodeError:
+            raise BadRequest(UNSENDABLE) from None
+
+
 def build_argv(op, args, root: Path | None = None) -> list[str]:
     """The argv after the orch command, for one op. Raises BadRequest for anything outside the table."""
     fn = OPS.get(op) if isinstance(op, str) else None
@@ -1992,7 +2013,11 @@ def build_argv(op, args, root: Path | None = None) -> list[str]:
         raise BadRequest("That action is not available.")
     if not isinstance(args, dict):
         raise BadRequest("The arguments must be an object.")
-    words, flags, tail = fn(args)
+    try:
+        words, flags, tail = fn(args)
+    except UnicodeEncodeError:  # a lone surrogate in a text that is measured in UTF-8 bytes (ORCH-3704)
+        raise BadRequest(UNSENDABLE) from None
+    argv_ok([*words, *flags, *tail])
     if op in (
         "config.agent.test",
         "workspace.propose",
@@ -2273,6 +2298,11 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
     for number, step in enumerate(steps, 1):
         if "parent" in step or _flag(step.get("epic")):
             raise BadRequest(f"Ticket {number} cannot name a parent.")
+        # ORCH-3708: refused here, before the epic exists (inside run_op they failed after it was made)
+        if "steps" in step:
+            raise BadRequest(f"Ticket {number} cannot hold tickets of its own.")
+        if "keep_key" in step:
+            raise BadRequest("Keep it as a key works for one ticket at a time. Save the parts without it.")
         try:
             build_argv("ticket.new", {**step, "parent": "t_aaaaaa"}, root)
             attachments("ticket.new", step)
@@ -2292,7 +2322,7 @@ def epic_new(root: Path, orch_bin: str | None, args: dict, session: bool) -> tup
             st, msg, child = run_op(
                 root, orch_bin, "ticket.new", {**same, **step, "parent": epic_id}, session
             )
-        except (BadRequest, Unavailable) as e:
+        except (BadRequest, Unavailable, NeedsPerson) as e:  # named in the answer, the next ones still made
             st, msg, child = 422, str(e), None
         if st == 200:
             made.append(
@@ -2412,6 +2442,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             raise BadRequest("This changed after you opened it. Nothing was changed; open it again.")
     env, fds = _person_env(root, orch_bin, op, session)
     text_in = save_input(args) if op == "addon.act" else new_ticket_input(op, args)
+    if text_in is not None:
+        argv_ok([text_in])
     try:
         r = _run_with_fds(
             [*argv0(orch_bin), *argv],
@@ -2436,6 +2468,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         if op == "run.start":
             return 504, "Starting is slow on this computer. Wait a minute, then press Start again.", None
         return 504, "That took too long. Please try again.", None
+    except ValueError:  # an argument subprocess cannot pass on (ORCH-3704): the page still gets an answer
+        raise BadRequest(UNSENDABLE) from None
     except OSError:
         raise Unavailable("The orch command could not be started.") from None
     out = None

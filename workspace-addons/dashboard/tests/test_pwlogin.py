@@ -77,6 +77,8 @@ class Browser:
     def req(self, method, path, body=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         h = {"Host": self.host, "User-Agent": PHONE, "Origin": f"{self.scheme}://{self.host}"}
+        if getattr(self, "forwarded", None):  # the proxy in front says who it talks to
+            h["X-Forwarded-For"] = self.forwarded
         if body is not None:
             h["Content-Type"] = "application/json"
         if self.cookie:
@@ -369,3 +371,28 @@ def pwlogin_signed_in():
     from orch_dashboard import pwlogin
 
     return pwlogin.SIGNED_IN
+
+
+# ORCH-3716 (develop) dropped the per-address limit of wrong password tries, so its proxy test is gone; the
+# forwarded address is still read only from a proxy on this machine:
+
+
+def test_orch_3706_the_forwarded_address_counts_only_from_a_proxy_on_this_machine():
+    from email.message import Message
+
+    from orch_dashboard import pwlogin
+
+    class H:
+        def __init__(self, peer, xff=None):
+            self.client_address = (peer, 1)
+            self.headers = Message()
+            for v in xff or []:
+                self.headers["X-Forwarded-For"] = v
+
+    assert pwlogin._addr(H("127.0.0.1", ["1.2.3.4, 5.6.7.8"])) == "5.6.7.8"
+    assert pwlogin._addr(H("::1", ["1.2.3.4", "2001:db8::1"])) == "2001:db8::1"
+    assert pwlogin._addr(H("127.0.0.1", ["not an address"])) == "127.0.0.1"
+    assert pwlogin._addr(H("127.0.0.1")) == "127.0.0.1"
+    assert (
+        pwlogin._addr(H("192.0.2.7", ["5.6.7.8"])) == "192.0.2.7"
+    )  # a peer on the network never picks its key
