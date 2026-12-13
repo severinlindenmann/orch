@@ -345,9 +345,11 @@ def test_status_line_names_the_account_in_use_what_is_left_and_when_it_resets():
 
 
 def test_status_line_states_without_numbers_or_without_an_account_in_use():
-    assert page.status_line([]) is None  # the empty card says it
-    assert page.status_line([_acc("Key", kind="api-key")]) is None
-    assert page.status_line([_acc("P1", True)])["text"] == "P1 in use · use not read yet"
+    # ORCH-3740: the page always opens with one plain line, also with no account
+    assert page.status_line([])["text"] == page.NO_ACCOUNT
+    assert page.status_line([])["tone"] == "none"
+    assert page.status_line([_acc("Key", kind="api-key")])["text"] == page.NO_SUBSCRIPTION
+    assert page.status_line([_acc("P1", True)])["text"] == "P1 in use"
     assert page.status_line([_acc("P1"), _acc("P2")]) == {
         "tone": "none",
         "account": None,
@@ -550,3 +552,67 @@ def test_the_page_draws_the_daily_prepare_limit_under_today(cli, fake_switcher, 
         "full until ",
     ):
         assert words in js
+
+
+def test_an_older_lease_line_never_says_switching_while_it_is_off(ws):
+    """ORCH-3740: lines written before the fix still read 'X switches the accounts now'; with switching off the page
+    says the workspace watches the accounts."""
+    _hist(
+        ws,
+        [
+            {
+                "at": _at(9),
+                "who": "usage",
+                "what": "Old switches the accounts now",
+                "label": "Usage",
+                "switching": True,
+            },
+            {"at": _at(5), "who": "usage", "what": "Pilatus switches the accounts now", "label": "Usage"},
+            {
+                "at": _at(1),
+                "who": "usage",
+                "what": "ws switches the accounts now (Pilatus stopped)",
+                "label": "Usage",
+            },
+        ],
+    )
+    texts = [r["text"] for r in page.history_rows(ws)]
+    assert texts[-1] == "Old switches the accounts now"  # written while switching was on: kept as it was
+    texts = texts[:-1]
+    assert texts == ["Ws watches the accounts now (Pilatus stopped)", "Pilatus watches the accounts now"]
+    switching.set_switching(ws, "human:owner", True)
+    assert [r["text"] for r in page.history_rows(ws)][-2] == "Pilatus switches the accounts now"
+
+
+# ORCH-3732: the helper tool is not signed in: Usage says the dashboard's one sentence (helpers.js) and offers its
+# Sign in, instead of "Nothing to do for you"; a tool not used here, or one that works, says nothing.
+def test_signed_out_helper_tool_is_one_sentence(monkeypatch, tmp_path):
+    from orch import health
+
+    row = {
+        "name": "codex",
+        "label": "Codex",
+        "kind": "login",
+        "state": "renew",
+        "worked": False,
+        "helper": "codex",
+        "chosen": True,
+    }
+    monkeypatch.setattr(health, "last", lambda root: {"schema": "orch.health/1", "items": [row]})
+    out = page._signed_out(tmp_path)
+    assert out == {
+        "label": "Codex",
+        "never": True,
+        "text": "Codex is not signed in yet. Helpers start no new work until you sign in.",
+    }
+    js = (Path(page.__file__).parents[3] / "dashboard/src/orch_dashboard/web/helpers.js").read_text()
+    assert f"const SIGN_IN_WHY = '{page.SIGN_IN_WHY}';" in js, "the same sentence as the dashboard"
+    monkeypatch.setattr(
+        health, "last", lambda root: {"schema": "orch.health/1", "items": [{**row, "worked": True}]}
+    )
+    assert page._signed_out(tmp_path)["text"] == "The Codex login stopped working."
+    for other in ({**row, "chosen": False}, {**row, "state": "works"}):
+        monkeypatch.setattr(health, "last", lambda root, o=other: {"schema": "orch.health/1", "items": [o]})
+        assert page._signed_out(tmp_path) is None
+    monkeypatch.setattr(health, "last", lambda root: None)
+    assert page._signed_out(tmp_path) is None

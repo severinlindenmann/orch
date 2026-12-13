@@ -367,6 +367,10 @@ def _go(
         word = store.KIND_WORDS[kind]
         before = next((x.label for x in found or [] if x.active), None)
         out["say"] = _switch_for(root, a, word, sub, before, at, switch)
+    elif sub is not None and switching.switching_on(root):
+        switching.note_served(
+            root, a["id"], store.KIND_WORDS[kind], at
+        )  # ORCH-3841: the loop keeps it a while
     return out
 
 
@@ -401,6 +405,11 @@ def _switch_for(
             "to": a["id"],
             "at": switching._iso(at),
         }  # Usage's own switch, not another program's
+        memory["served"] = {
+            "to": a["id"],
+            "for": word,
+            "at": switching._iso(at),
+        }  # the loop keeps it (ORCH-3841)
         memory.pop("would", None)
         switching._write(switching.memory_path(root), memory)
         store._append_history(root, [row])

@@ -253,7 +253,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
          CREATE TABLE IF NOT EXISTS fed_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             partner TEXT, link TEXT, dir TEXT NOT NULL, from_addr TEXT, to_addr TEXT, type TEXT NOT NULL,
             size INTEGER, result TEXT NOT NULL, why TEXT);
-         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);",
+         CREATE INDEX IF NOT EXISTS fed_log_partner ON fed_log(partner, seq);
+         CREATE INDEX IF NOT EXISTS fed_log_dir ON fed_log(dir, seq);
+         CREATE INDEX IF NOT EXISTS fed_log_at ON fed_log(at);",
     )?;
     // ORCH-3728: a Remove note their relay did not get yet (sent again by `retry_notes`)
     let _ = c.execute("ALTER TABLE partners ADD COLUMN pending_note TEXT", []);
@@ -275,6 +277,41 @@ pub fn log(c: &Connection, partner: Option<&str>, dir: &str, typ: &str, result: 
     );
 }
 
+/// A refusal before the signature is checked can come from anyone who knows a partner's public relay id, so it
+/// writes at most one line a minute per partner; the next line says how many were left out in between.
+pub const UNSIGNED_LOG_EVERY: i64 = 60;
+
+fn log_unsigned(c: &Connection, partner: &str, typ: &str, why: &str) {
+    static LAST: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, (i64, u64)>>,
+    > = std::sync::OnceLock::new();
+    let t = now();
+    let skipped = {
+        // Only ids of partner rows reach this (never a stranger's claim), so the map stays as small as that list.
+        let mut m = LAST
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let e = m.entry(partner.to_string()).or_insert((0, 0));
+        // A clock that stepped back writes again at once rather than staying silent until it catches up.
+        if (0..UNSIGNED_LOG_EVERY).contains(&(t - e.0)) {
+            e.1 += 1;
+            return;
+        }
+        e.0 = t;
+        std::mem::take(&mut e.1)
+    };
+    let why = if skipped > 0 {
+        format!("{why} (and {skipped} more not written)")
+    } else {
+        why.to_string()
+    };
+    log(c, Some(partner), "in", typ, "refused", &why);
+}
+
+/// The most lines from outside (`in`) the partner log keeps; the oldest go first (on top of the 90 days).
+pub const FED_LOG_MAX_ROWS: i64 = 100_000;
+
 fn key_hash(k: &[u8]) -> String {
     sha256_hex(k)
 }
@@ -290,9 +327,37 @@ pub fn blocked_at(c: &Connection, key: &[u8]) -> rusqlite::Result<Option<i64>> {
 }
 
 /// Drop what ran out: waiting partners after 24 h become `removed` ("Not accepted"); log lines after 90 days.
+/// The `/fed/v1` gate calls the log clean at most once a minute (FED_SWEEP_EVERY); the idle job and admin routes call this.
 pub fn sweep(c: &Connection) -> rusqlite::Result<()> {
+    clean_log(c)?;
+    expire_waiting(c)
+}
+
+/// Log lines older than 90 days, and past the row cap the oldest lines from outside.
+fn clean_log(c: &Connection) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM fed_log WHERE at < ?1", [now() - 90 * 86400])?;
+    // Only lines from outside (`in`) count against the cap, so they never push out what admins did or what we sent;
+    // the cheap test on the key comes first, the walk only when the log is past the cap.
+    let (lo, hi): (Option<i64>, Option<i64>) =
+        c.query_row("SELECT MIN(seq), MAX(seq) FROM fed_log", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if let (Some(lo), Some(hi)) = (lo, hi) {
+        if hi - lo >= FED_LOG_MAX_ROWS {
+            c.execute(
+                "DELETE FROM fed_log WHERE dir='in' AND seq <= (SELECT seq FROM fed_log WHERE dir='in'
+                 ORDER BY seq DESC LIMIT 1 OFFSET ?1)",
+                [FED_LOG_MAX_ROWS],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Waiting partners after 24 h become `removed` ("Not accepted"). Cheap (a few partner rows), so it runs on every
+/// `/fed/v1/*` call under the cap: an expired partner never gets a minute more.
+fn expire_waiting(c: &Connection) -> rusqlite::Result<()> {
     let t = now();
-    c.execute("DELETE FROM fed_log WHERE at < ?1", [t - 90 * 86400])?;
     let gone: Vec<String> = c
         .prepare("SELECT id FROM partners WHERE state='waiting' AND created_at < ?1")?
         .query_map([t - WAITING_TTL], |r| r.get(0))?
@@ -641,8 +706,10 @@ async fn fetch_card(inv: &InviteText) -> Result<(Card, Vec<u8>), ApiError> {
 
 /// POST a statement to the other relay. `Ok((status, answer))` when it answered at all.
 async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value), String> {
-    let u = reachable(&format!("{origin}{path}"))?;
-    let client = client_for(&u).await?;
+    // ORCH-3988: a refusal before anything went out is marked, so a caller knows it changed nothing there
+    let not_sent = |e: String| format!("{NOT_SENT} ({e})");
+    let u = reachable(&format!("{origin}{path}")).map_err(not_sent)?;
+    let client = client_for(&u).await.map_err(not_sent)?;
     let r = client
         .post(u)
         .header("user-agent", "orch-relay")
@@ -666,6 +733,13 @@ async fn post_to(origin: &str, path: &str, body: &Value) -> Result<(u16, Value),
 
 /// `post_to`'s error when the call never reached their relay (so it surely changed nothing there).
 const NO_CONNECT: &str = "could not connect";
+/// `post_to`'s error start when the call was never sent (address refused, name not found, client not built).
+const NOT_SENT: &str = "not sent";
+
+/// Did `post_to` fail before anything reached their relay (ORCH-3988)?
+fn never_sent(e: &str) -> bool {
+    e == NO_CONNECT || e.starts_with(NOT_SENT)
+}
 
 /// A Remove note is sent again (`retry_notes`) for this long after the Remove.
 pub const NOTE_RETRY_TTL: i64 = 7 * 86400;
@@ -738,10 +812,15 @@ async fn deliver(
         ),
         Err(e) => (false, e.clone()),
     };
-    // A Remove note stays due until their relay answered it for good (not busy, not down).
+    // A Remove note stays due until their relay answered it for good (taken, or they hold no such partner).
+    // Not sent, busy, down and a clock refusal are sent again (ORCH-3988: a 401 "clock" is not final).
     if typ == "removed" {
-        let again =
-            matches!(&res, Err(_) | Ok((429, _))) || matches!(&res, Ok((s, _)) if *s >= 500);
+        let again = match &res {
+            Err(_) => true,
+            Ok((s, v)) => {
+                matches!(*s, 408 | 429) || *s >= 500 || (*s == 401 && peer_code(v) == "clock")
+            }
+        };
         let _ = c.execute(
             "UPDATE partners SET pending_note=?2 WHERE id=?1",
             params![id, again.then_some("removed")],
@@ -781,42 +860,162 @@ fn peer_code(v: &Value) -> &str {
     }
 }
 
-/// All `/fed/v1/*` calls of all senders together, per minute (a cheap cap before any database work).
+/// Unsigned calls (hellos with an invite code) of all senders together, per minute. Statements signed by a
+/// partner (accept, state) never count here, so a flood of hellos cannot lock real partners out (ORCH-3987).
 pub const FED_CALLS_PER_MINUTE: u32 = 600;
+/// All `/fed/v1/*` calls of one source address, per minute (checked first, before any database work).
+pub const FED_CALLS_PER_SOURCE_MINUTE: u32 = 60;
+/// Refused calls (401/403: wrong signature, unknown partner, wrong code) of one source address, per minute; past it that
+/// address is refused for the rest of the minute.
+pub const FED_REFUSED_PER_SOURCE_MINUTE: u32 = 10;
 
-/// Per relay (keyed by its public address, so two test relays in one process do not share it).
-fn fed_admit(relay: &str) -> bool {
-    static WINDOWS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, (i64, u32)>>,
-    > = std::sync::OnceLock::new();
-    let mut m = WINDOWS.get_or_init(Default::default).lock().unwrap();
+/// The per-minute counters of one cap: (the minute they were last cleared, counts by (relay, key)).
+type Minutes = std::sync::Mutex<(i64, std::collections::HashMap<(String, String), (i64, u32)>)>;
+/// Keys one cap counts in one minute (the map never grows past it). Past it, a new key of the minute is not counted
+/// per address (ORCH-3987 review): a shared overflow count would let a flood from many addresses refuse a real
+/// partner. Such a flood is still held: every hello counts against the shared cap (FED_CALLS_PER_MINUTE), and an
+/// accept or state note needs a partner's signature (a wrong one writes at most one log line per partner a minute).
+const WINDOW_KEYS_MAX: usize = 10_000;
+
+/// Count `add` more in this minute's window of `key` (per relay: two test relays in one process do not share it);
+/// with `add` 0 only read (nothing is stored). True while the count is within `limit`.
+fn window(
+    w: &'static std::sync::OnceLock<Minutes>,
+    relay: &str,
+    key: &str,
+    add: u32,
+    limit: u32,
+) -> bool {
+    let mut g = w
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let minute = now() / 60;
-    let w = m.entry(relay.to_string()).or_insert((minute, 0));
-    if w.0 != minute {
-        *w = (minute, 0);
+    if g.0 != minute {
+        g.1.clear(); // a new minute: every count starts again (cleared once a minute, never per call)
+        g.0 = minute;
     }
-    w.1 += 1;
-    w.1 <= FED_CALLS_PER_MINUTE
+    let k = (relay.to_string(), key.to_string());
+    if !g.1.contains_key(&k) && g.1.len() >= WINDOW_KEYS_MAX {
+        return true;
+    }
+    if add == 0 {
+        return g.1.get(&k).is_none_or(|e| e.1 <= limit);
+    }
+    let e = g.1.entry(k).or_insert((minute, 0));
+    e.1 = e.1.saturating_add(add);
+    e.1 <= limit
 }
 
-/// In front of every `/fed/v1/*` route, before the body is read and before the method is checked: closed (no
-/// open invite, no partner) answers exactly like a route that does not exist; then the rate cap.
+/// The address a per-source cap counts: an IPv6 address by its /64 (one host holds a whole /64), IPv4 as it is.
+fn source_key(addr: &str) -> String {
+    match addr.parse::<std::net::IpAddr>().map(|a| a.to_canonical()) {
+        // an IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4 address
+        Ok(std::net::IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(v4) => v4.to_string(),
+        Err(_) => addr.to_string(),
+    }
+}
+
+static SHARED: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
+static SOURCE: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
+static SOURCE_REFUSED: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
+
+/// The `/fed/v1/*` calls clean the partner log at most this often (seconds); the admin pages still clean it on
+/// every load. A clean that failed is tried again on the next call.
+pub const FED_SWEEP_EVERY: i64 = 60;
+
+/// Per relay (keyed by its public address): when the gate last cleaned the log, and whether the last look at the
+/// database found the routes open. A call over a cap is answered from this alone, with no database work.
+#[derive(Default)]
+struct GateMemo {
+    swept_at: Option<i64>,
+    open: bool,
+}
+
+fn gate_memo<T>(relay: &str, f: impl FnOnce(&mut GateMemo) -> T) -> T {
+    static MEMO: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, GateMemo>>,
+    > = std::sync::OnceLock::new();
+    let mut m = MEMO
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    f(m.entry(relay.to_string()).or_default())
+}
+
+/// Is a sweep due for this relay; if so it counts as done now. A clock that stepped back sweeps again at once.
+fn fed_sweep_due(relay: &str, t: i64) -> bool {
+    gate_memo(relay, |g| {
+        let due = g
+            .swept_at
+            .is_none_or(|at| !(0..FED_SWEEP_EVERY).contains(&(t - at)));
+        if due {
+            g.swept_at = Some(t);
+        }
+        due
+    })
+}
+
+/// In front of every `/fed/v1/*` route, before the body is read and before the method is checked. The caps come
+/// first and need no database: per source address (all calls, and refused ones), then the shared one for unsigned
+/// hellos only. Over a cap, a relay whose routes were open at the last look answers 429, a closed one answers
+/// exactly like a route that does not exist. Under them: the log is cleaned at most once a minute, waiting
+/// partners past 24 h expire, then closed (no open invite, no partner) answers like a route that does not exist.
 async fn fed_gate(
     State(app): State<AppState>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    let relay = app.cfg.public_url.as_str();
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0);
+    let source = source_key(&crate::signin_pages::client_addr(peer, req.headers()));
+    let over = !window(
+        &SOURCE_REFUSED,
+        relay,
+        &source,
+        0,
+        FED_REFUSED_PER_SOURCE_MINUTE,
+    ) || !window(&SOURCE, relay, &source, 1, FED_CALLS_PER_SOURCE_MINUTE)
+        || (req.uri().path() == "/fed/v1/hello"
+            && !window(&SHARED, relay, "", 1, FED_CALLS_PER_MINUTE));
+    if over {
+        if gate_memo(relay, |g| g.open) {
+            return rate_limited().into_response();
+        }
+        return crate::api::not_found_page(req.uri().clone()).await;
+    }
     let open = {
         let c = app.db.lock().unwrap();
-        sweep(&c).is_ok() && fed_open(&c).unwrap_or(false)
+        if fed_sweep_due(relay, now()) && clean_log(&c).is_err() {
+            gate_memo(relay, |g| g.swept_at = None);
+        }
+        let open = expire_waiting(&c).is_ok() && fed_open(&c).unwrap_or(false);
+        gate_memo(relay, |g| g.open = open);
+        open
     };
     if !open {
         return crate::api::not_found_page(req.uri().clone()).await;
     }
-    if !fed_admit(&app.cfg.public_url) {
-        return rate_limited().into_response();
+    let r = next.run(req).await;
+    // Refused as not verified (unknown partner, wrong signature or code, off clock); a partner's own late or
+    // doubled note (409, 422) does not count.
+    if matches!(r.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        window(
+            &SOURCE_REFUSED,
+            relay,
+            &source,
+            1,
+            FED_REFUSED_PER_SOURCE_MINUTE,
+        );
     }
-    next.run(req).await
+    r
 }
 
 pub fn router(app: AppState) -> Router<AppState> {
@@ -1052,7 +1251,7 @@ fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
         let _ = fail("clock", StatusCode::UNAUTHORIZED, "", "clock");
         return Err(clock_refusal());
     }
-    if live_by_relay(c, &app.key, &card.relay_id)?.is_some() || live_by_key(c, &card.sign_key)? {
+    if live_by_key(c, &card.sign_key)? {
         return Err(fail(
             "already_partner",
             StatusCode::CONFLICT,
@@ -1060,6 +1259,8 @@ fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
             "already a partner",
         ));
     }
+    // A relay id held here under another key is checked in `hello`, after B's card was fetched from its own
+    // address, so the address logged on that partner is one B really serves.
     Ok(HelloStep::Check(Box::new(HelloOk {
         invite_id,
         label,
@@ -1070,9 +1271,41 @@ fn hello_check(app: &AppState, c: &Connection, body: &[u8]) -> Res<HelloStep> {
     })))
 }
 
+/// A hello whose card names a relay id that a partner here (not removed) already has under another code
+/// (ORCH-3769). The relay id is a random label, not bound to the key, so a relay holding an invite could claim
+/// another relay's id: it is refused, and the line goes on the row that has the id, naming the address that
+/// claimed it (checked: B serves that card there), so the admin sees it. A hello never replaces a row; only the admin pasting an invite does (see
+/// `admin_accept_invite`, the admin's own choice), so a fake claim that came first cannot keep the real relay out.
+fn relay_id_taken(
+    c: &Connection,
+    other: &Row,
+    card: &Card,
+    fail: impl Fn(&'static str, StatusCode, &str, &str) -> ApiError,
+) -> ApiError {
+    log(
+        c,
+        Some(&other.id),
+        "in",
+        "hello",
+        "refused",
+        &format!(
+            "the relay at {} claims this relay id under another code",
+            card.origin
+        ),
+    );
+    fail(
+        "relay_id_taken",
+        StatusCode::CONFLICT,
+        "This relay already has a partner with your relay id under another code. Send their admin an invite from your relay instead.",
+        "relay id taken by another code",
+    )
+}
+
 /// `POST /fed/v1/hello` `{"invite_id","secret","card","card_sig","hello","sig"}`: relay B answers our invite.
-/// Its card must also be served at its own address with the same key and relay id, so nobody can show another
-/// company's name, address or relay id under their own key.
+/// Its card must also be served at its own address with the same key and relay id. That binds only the address:
+/// nobody can show another relay's address under their own key, but the name and the relay id are what B says.
+/// The codes the two admins compare are what tells them apart; a relay id held here under another code is
+/// refused (`relay_id_taken`).
 async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
     let ok = || Json(json!({"ok": true, "state": "waiting"}));
     let h = {
@@ -1118,13 +1351,19 @@ async fn hello(State(app): State<AppState>, body: Bytes) -> Res<Json<Value>> {
         }
     }
     // Again under the lock: the invite still open, no partner with this relay or key meanwhile.
-    if live_by_relay(&c, &app.key, &h.card.relay_id)?.is_some()
-        || live_by_key(&c, &h.card.sign_key)?
-    {
+    if live_by_key(&c, &h.card.sign_key)? {
         return Err(refuse(
             StatusCode::CONFLICT,
             "already_partner",
             "Your relay is already a partner of this relay (or waiting).",
+        ));
+    }
+    if let Some(other) = live_by_relay(&c, &app.key, &h.card.relay_id)? {
+        return Err(relay_id_taken(
+            &c,
+            &other,
+            &h.card,
+            |code, status, msg, why| count_try(&c, &h.invite_id, code, status, msg, why),
         ));
     }
     let id = rand_id("pt_", 10);
@@ -1188,7 +1427,8 @@ fn partner_statement(
         })
         .unwrap_or_default();
     // Unknown sender, blocked key, unreadable stored card or wrong signature: one and the same answer, so a
-    // stranger cannot learn who our partners are or whom we blocked. Only known partners get a log line.
+    // stranger cannot learn who our partners are or whom we blocked. Only known partners get a log line, and as
+    // nothing is signed yet, at most one a minute (log_unsigned).
     let unknown = || {
         refuse(
             StatusCode::UNAUTHORIZED,
@@ -1200,18 +1440,11 @@ fn partner_statement(
         return Err(unknown());
     };
     if row.card.is_none() {
-        log(
-            c,
-            Some(&row.id),
-            "in",
-            typ,
-            "refused",
-            "their stored card cannot be read",
-        );
+        log_unsigned(c, &row.id, typ, "their stored card cannot be read");
         return Err(unknown());
     }
     if blocked_at(c, &row.sign_key)?.is_some() {
-        log(c, Some(&row.id), "in", typ, "refused", "blocked key");
+        log_unsigned(c, &row.id, typ, "blocked key");
         return Err(unknown());
     }
     let s = match read_statement(&bytes, &sig, &row.sign_key, typ, typ, fields) {
@@ -1222,7 +1455,7 @@ fn partner_statement(
             } else {
                 e.code().to_string()
             };
-            log(c, Some(&row.id), "in", typ, "refused", &why);
+            log_unsigned(c, &row.id, typ, &why);
             return Err(unknown());
         }
     };
@@ -1535,6 +1768,21 @@ async fn admin_cancel_invite(
     Ok(Json(json!({"ok": true})))
 }
 
+/// A row the admin's pasted invite may replace (ORCH-3769): still waiting, never confirmed by our admin, and under
+/// another code than the invite's (the same code is the same relay: already connected or waiting). The paste is
+/// the admin's own choice of whom to connect; a hello is not.
+fn replaceable(r: &Row, invite_code: &str) -> bool {
+    let norm = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .map(|c| c.to_ascii_uppercase())
+            .collect::<String>()
+    };
+    r.state == "waiting"
+        && !r.ours_ok
+        && norm(&msgsig::fingerprint(&r.sign_key)) != norm(invite_code)
+}
+
 /// `POST /admin/api/partners/accept` `{"invite": "<text>"}`: we got an invite. Checks their card against the
 /// invite, sends our hello; both relays now wait for both admins to confirm the codes.
 async fn admin_accept_invite(
@@ -1558,12 +1806,14 @@ async fn admin_accept_invite(
                 "This invite is from your own relay. Send it to the other relay's admin.",
             ));
         }
-        if live_by_relay(&c, &app.key, &inv.relay_id)?.is_some() {
-            return Err(conflict("You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first."));
+        if let Some(r) = live_by_relay(&c, &app.key, &inv.relay_id)? {
+            if !replaceable(&r, &inv.fingerprint) {
+                return Err(conflict("You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first."));
+            }
         }
     }
     let (card, their_body) = fetch_card(&inv).await?;
-    let (id, hello_body) = {
+    let (id, hello_body, replaced) = {
         let c = app.db.lock().unwrap();
         let me = me(&app, &c)?;
         if let Some(at) = blocked_at(&c, &card.sign_key)? {
@@ -1577,13 +1827,22 @@ async fn admin_accept_invite(
         if card.sign_key == me.sign_public {
             return Err(invalid("This invite is from your own relay."));
         }
-        if live_by_relay(&c, &app.key, &card.relay_id)?.is_some()
-            || live_by_key(&c, &card.sign_key)?
-        {
+        if live_by_key(&c, &card.sign_key)? {
             return Err(conflict(
                 "You are already connected to this relay, or waiting for it.",
             ));
         }
+        // ORCH-3769: a row with this relay id under another code that you never confirmed is replaced by the
+        // invite you chose to paste (it comes back if their relay refuses this one).
+        let replaced = match live_by_relay(&c, &app.key, &card.relay_id)? {
+            Some(r) if replaceable(&r, &inv.fingerprint) => Some(r),
+            Some(_) => {
+                return Err(conflict(
+                    "You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first.",
+                ))
+            }
+            None => None,
+        };
         let mut nonce = [0u8; 16];
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut nonce);
         let hv = json!({"v": 1, "type": "relay-hello", "invite_id": inv.invite_id, "a_relay_id": card.relay_id,
@@ -1593,6 +1852,31 @@ async fn admin_accept_invite(
         let our: Value = serde_json::from_str(&me.card_body).map_err(|_| internal("own card"))?;
         let id = rand_id("pt_", 10);
         let tx = c.unchecked_transaction()?;
+        if let Some(r) = &replaced {
+            let was = r.card.as_ref().map(|c| c.origin.as_str()).unwrap_or("?");
+            let n = tx.execute(
+                "UPDATE partners SET state='removed', ended_at=?2, end_why='removed_by_you'
+                    WHERE id=?1 AND state='waiting' AND ours_ok=0",
+                params![r.id, now()],
+            )?;
+            if n != 1 {
+                // confirmed or changed while their card was fetched
+                return Err(conflict(
+                    "You are already connected to this relay, or waiting for it. If their relay has a new code, remove it first.",
+                ));
+            }
+            log(
+                &tx,
+                Some(&r.id),
+                "admin",
+                "remove",
+                "ok",
+                &format!(
+                    "replaced by the invite you pasted from {}: same relay id, another code (this one was at {was})",
+                    card.origin
+                ),
+            );
+        }
         tx.execute(
             "INSERT INTO partners(id, conn_id, relay_id, sign_key, card, role, invite_id, our_card_sha, their_card_sha,
                 state, created_at) VALUES(?1,?2,?3,?4,?5,'invitee',?6,?7,?8,'waiting',?9)",
@@ -1611,7 +1895,7 @@ async fn admin_accept_invite(
         tx.commit()?;
         let body = json!({"invite_id": inv.invite_id, "secret": inv.secret, "card": our["card"], "card_sig": our["sig"],
             "hello": b64(&hb), "sig": sign(&me, "relay-hello", &hb)});
-        (id, body)
+        (id, body, replaced.map(|r| r.id))
     };
     let res = post_to(&inv.origin, "/fed/v1/hello", &hello_body).await;
     let c = app.db.lock().unwrap();
@@ -1625,7 +1909,7 @@ async fn admin_accept_invite(
             let r = get_row(&c, &app.key, &id)?.ok_or_else(|| internal("row gone"))?;
             Ok((StatusCode::CREATED, Json(row_json(&r, &our_code(&app, &c)))))
         }
-        Err(e) if e != NO_CONNECT => {
+        Err(e) if !never_sent(&e) => {
             // ORCH-3728: the hello may have reached them (no answer in time, a broken connection): their relay may
             // have taken the invite and keep us waiting. Our row stays waiting, so both sides still agree.
             let msg = format!("Their relay did not answer ({e}), so it is not known whether it took the invite. The partner stays waiting here: if their admin sees you, confirm the codes; if not, remove it and ask for a new invite.");
@@ -1647,6 +1931,21 @@ async fn admin_accept_invite(
         }
         other => {
             c.execute("DELETE FROM partners WHERE id=?1", [&id])?;
+            if let Some(old) = &replaced {
+                // our new row is gone: the row it replaced comes back as it was
+                c.execute(
+                    "UPDATE OR IGNORE partners SET state='waiting', ended_at=NULL, end_why=NULL WHERE id=?1",
+                    [old],
+                )?;
+                log(
+                    &c,
+                    Some(old),
+                    "admin",
+                    "remove",
+                    "undone",
+                    "the invite that replaced it was refused",
+                );
+            }
             let (status, code, msg) = match &other {
                 Ok((s, v)) => {
                     let code = if *s == 404 {
@@ -1660,6 +1959,7 @@ async fn admin_accept_invite(
                         "blocked" => "Their relay has blocked your relay's code.".to_string(),
                         "clock" => "The clocks of the two relays differ by more than 5 minutes. Set the server's clock.".to_string(),
                         "already_partner" => "Their relay already has your relay as a partner. Ask their admin to remove it first.".to_string(),
+                        "relay_id_taken" => "Their relay already has a partner with your relay id under another code. Send their admin an invite from your relay instead.".to_string(),
                         _ => format!("Their relay refused the invite ({code}). Ask their admin for a new invite."),
                     };
                     (StatusCode::BAD_GATEWAY, "refused_by_them", msg)
@@ -1854,8 +2154,10 @@ async fn admin_action(
                 if !live {
                     return Err(conflict("This partner is already removed."));
                 }
+                // ORCH-3988: the note is due from this moment, so a restart during the send or missing keys
+                // still leave it for `retry_notes`
                 c.execute(
-                    "UPDATE partners SET state='removed', ended_at=?2, end_why='removed_by_you' WHERE id=?1",
+                    "UPDATE partners SET state='removed', ended_at=?2, end_why='removed_by_you', pending_note='removed' WHERE id=?1",
                     params![id, t],
                 )?;
                 log(&c, Some(&id), "admin", "remove", "ok", "");
@@ -1869,8 +2171,10 @@ async fn admin_action(
                     params![key_hash(&r.sign_key), r.relay_id, msgsig::fingerprint(&r.sign_key), name, t],
                 )?;
                 // Every partner row with this key ends, not only this one.
+                // ORCH-3988: like Remove, the note to them is due before it is sent
                 c.execute(
-                    "UPDATE partners SET state='removed', ended_at=?2, end_why='blocked'
+                    "UPDATE partners SET state='removed', ended_at=?2, end_why='blocked',
+                        pending_note=CASE WHEN id=?1 AND state!='removed' THEN 'removed' ELSE pending_note END
                      WHERE (id=?1 OR sign_key=?3) AND (state!='removed' OR id=?1)",
                     params![id, t, r.sign_key.to_vec()],
                 )?;
@@ -1909,4 +2213,47 @@ async fn admin_action(
     let mut v = row_json(&r, &our_code(&app, &c));
     v["told"] = told.into();
     Ok(Json(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ORCH-3987 review: a read never stores a key; past WINDOW_KEYS_MAX a new key is not counted (the map does
+    /// not grow, nobody else is refused); an IPv6 host counts as its /64, an IPv4-mapped address as IPv4.
+    #[test]
+    fn the_per_source_counters_stay_bounded() {
+        static W: std::sync::OnceLock<Minutes> = std::sync::OnceLock::new();
+        assert!(window(&W, "r", "a", 0, 1));
+        assert!(W.get().unwrap().lock().unwrap().1.is_empty());
+        for i in 0..WINDOW_KEYS_MAX {
+            assert!(window(&W, "r", &i.to_string(), 1, 1));
+        }
+        assert!(
+            window(&W, "r", "new", 1, 0),
+            "full: a new key is not counted"
+        );
+        assert_eq!(W.get().unwrap().lock().unwrap().1.len(), WINDOW_KEYS_MAX);
+        assert!(!window(&W, "r", "0", 1, 1), "a known key still counts");
+        assert_eq!(source_key("::ffff:203.0.113.7"), "203.0.113.7");
+        assert_eq!(
+            source_key("2001:db8:1:2:aaaa::1"),
+            source_key("2001:db8:1:2:bbbb::9")
+        );
+        assert_ne!(source_key("2001:db8:1:2::1"), source_key("2001:db8:1:3::1"));
+        assert_eq!(source_key("203.0.113.7"), "203.0.113.7");
+    }
+
+    /// ORCH-3988: a call refused before it went out (address not allowed, name not found) is told apart from one
+    /// that may have reached them, so a hello that was never sent does not keep the partner waiting for 24 h.
+    #[tokio::test]
+    async fn a_call_refused_before_sending_is_marked_never_sent() {
+        let e = post_to("http://localhost:1", "/fed/v1/hello", &json!({}))
+            .await
+            .unwrap_err();
+        assert!(never_sent(&e), "{e}");
+        assert!(never_sent(NO_CONNECT));
+        assert!(!never_sent("no answer within 10 s"));
+        assert!(!never_sent("the connection broke off"));
+    }
 }

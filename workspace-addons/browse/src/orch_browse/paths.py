@@ -8,11 +8,14 @@ shots/<ticket>/       pictures taken with orch browse shot
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 from . import netcheck
@@ -93,13 +96,68 @@ def _read_sites(f: Path) -> list[str]:
     return list(out)
 
 
+def _replace_text(f: Path, text: str) -> None:
+    """Write a whole file in one step through a temp file of its own: two writers at once never share one temp
+    file (ORCH-3854: a fixed `.tmp` let one writer move the other's half-written file into place)."""
+    fd, tmp = tempfile.mkstemp(prefix="." + f.name + ".", suffix=".tmp", dir=str(f.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(tmp, f)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+@contextlib.contextmanager
+def sites_lock(root: Path, timeout: float = 15.0):
+    """One change of the site lists at a time across processes (the dashboard and the orch browse command): hold
+    it from reading a list to saving it, so two changes at once both stay (ORCH-3854)."""
+    folder = _private(base(root) / "sites")
+    with open(folder / ".lock", "a+b") as f:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                _lock(f)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(
+                        "Another change to the site list is still being saved. Try again."
+                    ) from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock(f)
+
+
+if os.name == "nt":  # pragma: no cover - CI runs Windows separately
+    import msvcrt
+
+    def _lock(f) -> None:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+
+    def _unlock(f) -> None:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _lock(f) -> None:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(f) -> None:
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
 def _write_sites(f: Path, sites: list[str]) -> None:
     if len(set(sites)) > MAX_SITES:
         raise ValueError(f"a site list holds at most {MAX_SITES} sites")
     _private(f.parent)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"sites": sorted(set(sites))}, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, f)
+    _replace_text(f, json.dumps({"sites": sorted(set(sites))}, indent=1) + "\n")
 
 
 def load_ticket_sites(root: Path, tid: str) -> list[str]:
@@ -137,9 +195,7 @@ def save_workspace_sites(root: Path, sites: list[str]) -> None:
 
 
 def write_state(run: Path, doc: dict) -> None:
-    tmp = run / "state.tmp"
-    tmp.write_text(json.dumps(doc), encoding="utf-8")
-    os.replace(tmp, run / "state.json")
+    _replace_text(run / "state.json", json.dumps(doc))
 
 
 def read_state(run: Path) -> dict:
@@ -147,6 +203,56 @@ def read_state(run: Path) -> dict:
         return json.loads((run / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def _try_lock(fd: int) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def start_lock(run: Path, wait: float = 100.0, sleep=time.sleep, clock=time.monotonic):
+    """Only one broker start per ticket at a time: two `open` at once would start two brokers that delete each
+    other's profile and socket. Yields True once held, False when another start still holds it after `wait`
+    seconds (longer than one start may take). The operating system frees it when the holder dies."""
+    fd = os.open(run / "start.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = clock() + wait
+        got = _try_lock(fd)
+        while not got and clock() < deadline:
+            sleep(0.2)
+            got = _try_lock(fd)
+        try:
+            yield got
+        finally:
+            if got and sys.platform == "win32":
+                import msvcrt
+
+                with contextlib.suppress(OSError):
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    finally:
+        os.close(fd)  # closing frees the POSIX lock
+
+
+def broker_lock(run: Path) -> int | None:
+    """The running broker's lock, held from before it touches the profile or socket until it exits (the operating
+    system frees it then, also when it is killed). None: another broker of this ticket runs or is starting."""
+    fd = os.open(run / "broker.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    if _try_lock(fd):
+        return fd
+    os.close(fd)
+    return None
 
 
 def clean_leftovers(run: Path) -> None:

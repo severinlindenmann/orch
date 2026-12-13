@@ -16,6 +16,9 @@ What it writes, shaped like a real workspace (measured on the orch workspace on 
 - per ticket an artifacts folder with pictures and notes, evidence files and reviewed before/after pictures;
   the pictures come from a small pool of real-sized PNGs: on macOS as clones (own files, no extra disk, so
   50,000 tickets fit on a laptop), elsewhere as copies (--pictures link: hard links, which sync refuses);
+- the queued-input files of .orch/run/pending: about 45% of tickets got a message for a helper once (the orch
+  workspace on 10 Dec: 2,790 files for 6,091 tickets), each read by now (delivered). ORCH-3671: the dashboard
+  read them all once per open ticket on every state build, and the seed had none, so no check saw it;
 - live helper records in .orch/run/tickets for --live working tickets. Their pid is a stand-in process this
   script starts in its own session (a sleep of STAND_IN_SECONDS, printed as "live_pid"), so the dashboard shows
   them as running. Never the pid of a caller: orch stops a live run whose terminal session is gone, and that
@@ -45,6 +48,7 @@ STAND_IN_SECONDS = 6 * 3600  # longer than any measuring run; it ends by itself,
 MARK = "seeded.json"  # .orch/seeded.json: written by this script, so a second run may add to its own seed
 
 ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+PENDING_SHARE = 0.45  # tickets with a queued-input file (see the module text)
 
 # share of each status among all tickets (real workspace, 18 Nov)
 STATUS_MIX = [
@@ -230,6 +234,7 @@ class Seeder:
         self.ws = ws
         self.n = n
         self.rng = random.Random(seed)
+        self.prng = random.Random(f"pending-{seed}")  # pending files (ORCH-3671): same tickets as before
         self.live = live
         self.pictures_how = pictures
         self.now = now
@@ -439,6 +444,21 @@ class Seeder:
         self.files += 1
         self.bytes += len(text.encode("utf-8"))
 
+    def pending_file(self, t: dict) -> None:
+        """Delivered helper input for the ticket (see the module text), from its own random stream: the
+        tickets stay the same for the same --seed."""
+        if self.prng.random() >= PENDING_SHARE:
+            return
+        d = self.ws / ".orch" / "run" / "pending"
+        d.mkdir(parents=True, exist_ok=True)
+        lines = []
+        for _ in range(self.prng.randint(1, 3)):
+            pid = "p_" + "".join(self.prng.choice(ALPHABET) for _ in range(10))
+            item = {"id": pid, "at": t["updated_at"], "by": "human:owner", "kind": "message",
+                    "text": "Please go on with the next step.", "human": True, "delivered_at": t["updated_at"]}  # fmt: skip
+            lines.append(json.dumps(item) + "\n")
+        (d / f"{t['id']}.jsonl").write_text("".join(lines), encoding="utf-8")
+
     def live_record(self, t: dict, pid: int) -> None:
         d = self.ws / ".orch" / "run" / "tickets"
         d.mkdir(parents=True, exist_ok=True)
@@ -473,6 +493,7 @@ class Seeder:
                 self.live_record(t, pid)
                 live_left -= 1
             self.write_ticket(t)
+            self.pending_file(t)
             counts[t["status"]] = counts.get(t["status"], 0) + 1
         last = self.start_key + self.n
         (self.ws / ".orch" / "ticket-counter.json").write_text(json.dumps({"last": last}) + "\n", encoding="utf-8")

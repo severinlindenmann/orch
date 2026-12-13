@@ -273,6 +273,9 @@ class Relay:
         offline, never, pending = s.get("offline", {}), s.get("never", []), s.get("pending", [])
         c = self.db()
         for i, w in enumerate(ws):
+            # ORCH-3747: a workspace sends its orch version (X-Orch-Version) on every call, so each one that ever
+            # connected has one; one in eight is a release behind. A workspace not connected yet has none.
+            c.execute("UPDATE workspaces SET orch_version=? WHERE id=?", (None if i in never else ("34" if i % 8 == 3 else "35"), w["id"]))
             if i in never:
                 c.execute("UPDATE workspaces SET last_seen=NULL WHERE id=?", (w["id"],))
             elif i in offline:

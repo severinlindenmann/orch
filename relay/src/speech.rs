@@ -39,21 +39,33 @@ pub fn tts_failed(m: impl Into<String>) -> ApiError {
 
 // ---------- the text ----------
 
+/// A word that holds a link, or a view token or file key: the whole word becomes "link". A link may sit anywhere in a
+/// word (`(https://…)`, `"https://…"`, `<https://…>`, `see:https://…`) and its query or fragment may carry a view token
+/// (`?token=`) or a file key (`#k=`) that must never reach the speech provider (ORCH-3693). Marks are dropped before
+/// the check, so `https:*//…` is a link too.
+fn holds_link(w: &str) -> bool {
+    let probe: String = w
+        .chars()
+        .filter(|c| !matches!(c, '*' | '`'))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    probe.replace('#', "").contains("://") || probe.contains("token=") || probe.contains("#k=")
+}
+
 /// Strip links and markdown marks; whitespace runs become one space.
 fn clean(s: &str) -> String {
     let mut words: Vec<String> = vec![];
     for w in s.split_whitespace() {
-        let lw = w.to_ascii_lowercase();
-        if lw.starts_with("http://") || lw.starts_with("https://") {
+        if holds_link(w) {
             words.push("link".into());
-        } else {
-            let t: String = w
-                .chars()
-                .filter(|c| !matches!(c, '*' | '`' | '#'))
-                .collect();
-            if !t.is_empty() {
-                words.push(t);
-            }
+            continue;
+        }
+        let t: String = w
+            .chars()
+            .filter(|c| !matches!(c, '*' | '`' | '#'))
+            .collect();
+        if !t.is_empty() {
+            words.push(t);
         }
     }
     words.join(" ")

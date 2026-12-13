@@ -60,9 +60,12 @@ def test_status_and_page_show_the_warning(proj, run, rel):
     st = json.loads(run("relay", "status", "--json")[1])
     assert [x["id"] for x in st["idle_notices"]] == ["ph_a1b2c3d4e5", "ws_bern000001"]
     view = json.loads(run("relay", "view", "--json")[1])
-    assert view["notice"].startswith('The phone "My iPhone" (ph_a1b2c3d4e5)')
+    # ORCH-4022: the page hides ids (empty brackets), cuts at 200 characters and a person needs no command
+    n = view["notice"]
+    assert n.startswith('The phone "My iPhone" has had no contact')
     assert view["notice_tone"] == "warn"
-    assert "(1 more in orch relay status.)" in view["notice"]
+    assert "ph_" not in n and "()" not in n and "orch relay" not in n
+    assert n.endswith("1 more is removed soon too.") and len(n) <= 200
 
 
 def test_no_warning_no_notice(proj, run, rel):
@@ -130,3 +133,16 @@ def test_an_older_relay_without_a_phone_list_drops_nothing(proj, run, rel):
     snap = {"version": 2, "workspaces": {"schema": "orch.workspaces/1", "self": WS, "workspaces": []}}
     assert relay._drop_for_gone_phones(proj, snap, {PHONE["id"]: PHONE["name"]}) == ""
     assert outbox(proj) == ["m_aaaaaaaaaaaaaaa1"]
+
+
+def test_page_notice_of_a_browser_with_a_long_name_fits_the_page(proj, run, rel):
+    long = {"id": "ph_a1b2c3d4e5", "name": "Smoke r66 browser " * 6, "kind": "browser"}
+    other = {"id": "ph_z9y8x7w6v5", "name": "Work", "idle_warning": True, "idle_until": UNTIL}
+    connect(
+        run,
+        rel,
+        [{**long, "idle_warning": True, "idle_until": UNTIL}, other, {**other, "id": "ph_q1w2e3r4t5"}],
+    )
+    n = json.loads(run("relay", "view", "--json")[1])["notice"]
+    assert n.startswith('The browser "Smoke r66 browser') and "ph_" not in n and "()" not in n
+    assert len(n) <= 200 and n.endswith("2 more are removed soon too.")

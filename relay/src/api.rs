@@ -625,6 +625,30 @@ pub const UPLOADS_AT_ONCE: usize = 4;
 /// A whole workspace upload at most this long (100 MB at about 110 KB/s).
 const UPLOAD_TOTAL: std::time::Duration = std::time::Duration::from_secs(900);
 static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(UPLOADS_AT_ONCE);
+// ORCH-4009: uploads one workspace may have in flight (more are refused with 429 before the body is read) and
+// the slowest average upload speed once past the grace time (else 408) are settings: `state::upload_limits_from_env`.
+
+/// One of a workspace's uploads in flight; given back when the request ends, however it ends.
+struct WsUpload {
+    app: AppState,
+    ws: String,
+}
+
+impl Drop for WsUpload {
+    fn drop(&mut self) {
+        let mut live = self
+            .app
+            .ws_uploads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = live.get_mut(&self.ws) {
+            *n -= 1;
+            if *n == 0 {
+                live.remove(&self.ws);
+            }
+        }
+    }
+}
 
 async fn post_blob(
     State(app): State<AppState>,
@@ -645,6 +669,28 @@ async fn post_blob(
             return Err(too_large("Files can be at most 100 MB."));
         }
     }
+    // ORCH-4009: a workspace gets only a share of the slots, so one trickling workspace cannot block the others.
+    let _share = {
+        let mut live = app.ws_uploads.lock().unwrap_or_else(|e| e.into_inner());
+        let n = live.entry(me.clone()).or_insert(0);
+        if *n
+            >= app
+                .ws_uploads_per_workspace
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .max(1)
+        {
+            return Err(ApiError {
+                status: StatusCode::TOO_MANY_REQUESTS,
+                code: "rate_limited",
+                message: "Too many uploads at once. Try again when one has finished.".into(),
+            });
+        }
+        *n += 1;
+        WsUpload {
+            app: app.clone(),
+            ws: me.clone(),
+        }
+    };
     // ORCH-3729: at most UPLOADS_AT_ONCE uploads are held in memory at a time; the others wait their turn.
     // A slot is waited for only so long, and a slow or stalled upload gives its slot back (idle and total limits).
     let _turn = tokio::time::timeout(app.upload_wait(), UPLOADS.acquire())
@@ -659,19 +705,44 @@ async fn post_blob(
     let timeout = || ApiError {
         status: StatusCode::REQUEST_TIMEOUT,
         code: "request_timeout",
-        message: "The upload took too long. Try again.".into(),
+        message: "The upload was too slow or took too long. Try again.".into(),
     };
     // Stream the body; the cap is enforced while streaming. The buffer is sealed in place.
     let mut buf: Vec<u8> = Vec::new();
     let mut hasher = Sha256::new();
     let mut stream = body.into_data_stream();
+    // bytes per second; 0 = no floor
+    let min_bps = app
+        .ws_upload_min_bps
+        .load(std::sync::atomic::Ordering::Relaxed) as f64;
     loop {
         let left = UPLOAD_TOTAL.saturating_sub(started.elapsed());
-        let next = tokio::time::timeout(left.min(app.upload_idle()), stream.next())
+        let mut wait = left.min(app.upload_idle());
+        if min_bps > 0.0 {
+            // ORCH-4009: the next bytes must come before the average falls below the minimum speed (checked on
+            // the clock, not only when a chunk arrives, so a stalled upload cannot keep its slot until the idle
+            // limit)
+            let behind = app
+                .upload_grace()
+                .max(std::time::Duration::from_secs_f64(
+                    buf.len() as f64 / min_bps,
+                ))
+                .saturating_sub(started.elapsed());
+            wait = wait.min(behind);
+        }
+        let next = tokio::time::timeout(wait, stream.next())
             .await
             .map_err(|_| timeout())?;
         let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|_| invalid("Upload was interrupted."))?;
+        // ORCH-4009: too slow on average once past the grace time (a byte now and then): free the slot
+        let age = started.elapsed();
+        if min_bps > 0.0
+            && age >= app.upload_grace()
+            && ((buf.len() + chunk.len()) as f64) < min_bps * age.as_secs_f64()
+        {
+            return Err(timeout());
+        }
         if buf.len() + chunk.len() > MAX_BLOB {
             return Err(too_large("Files can be at most 100 MB."));
         }
@@ -682,7 +753,7 @@ async fn post_blob(
     let sha = hex::encode(hasher.finalize());
     let id = rand_id("b_", 16);
     crypto::seal_in_place(&app.key, &id, &mut buf);
-    tokio::fs::write(app.blob_path(&id), &buf)
+    store_blob(&app.blob_path(&id), &buf)
         .await
         .map_err(internal)?;
     drop(buf);
@@ -699,6 +770,20 @@ async fn post_blob(
         StatusCode::CREATED,
         Json(json!({"blob_id": id, "size": size, "sha256": sha})),
     ))
+}
+
+/// Write a blob whole or not at all (ORCH-3988): into a `.part` file first, then renamed. A write that fails part-way
+/// (a full disk) removes its part file, since the purge lists blobs from the database and would never find it.
+async fn store_blob(path: &std::path::Path, buf: &[u8]) -> std::io::Result<()> {
+    let part = path.with_extension("part");
+    let r = match tokio::fs::write(&part, buf).await {
+        Ok(()) => tokio::fs::rename(&part, path).await,
+        Err(e) => Err(e),
+    };
+    if r.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    r
 }
 
 async fn get_blob(
@@ -744,4 +829,33 @@ async fn refresh(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
     let c = app.db.lock().unwrap();
     let me = auth::workspace(&c, &h)?;
     Ok(Json(crate::shared::snapshot(&c, &app.key, &me)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::store_blob;
+
+    /// ORCH-3988: a blob write that fails leaves no file behind (no part file, no blob).
+    #[tokio::test]
+    async fn a_failed_blob_write_leaves_no_file() {
+        let d = tempfile::tempdir().unwrap();
+        let ok = d.path().join("b_ok");
+        store_blob(&ok, b"sealed").await.unwrap();
+        assert_eq!(std::fs::read(&ok).unwrap(), b"sealed");
+        // the last step fails (a folder sits at the blob's name): the written part is removed again
+        let taken = d.path().join("b_taken");
+        std::fs::create_dir(&taken).unwrap();
+        std::fs::write(taken.join("x"), b"").unwrap();
+        assert!(store_blob(&taken, b"sealed").await.is_err());
+        assert!(!d.path().join("b_taken.part").exists());
+        // the write itself fails (no folder): nothing is left
+        let gone = d.path().join("missing").join("b_x");
+        assert!(store_blob(&gone, b"sealed").await.is_err());
+        let mut names: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["b_ok", "b_taken"]);
+    }
 }

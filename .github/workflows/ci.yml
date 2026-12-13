@@ -470,6 +470,27 @@ jobs:
       - run: python3 scripts/ci_catch_up.py --repo "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
+  nightlies:
+    # The ci nightly starts the other nightlies that have no cron (ORCH-3909): quarantine, perf and w2w-phone, as
+    # "<workflow> (nightly)". Their own orch scripts (quarantine-nightly, perf-nightly, w2w-phone-nightly) were never
+    # allowed on the orch computer, so from 9 Dec nothing started them; the ci-nightly script is allowed and runs at
+    # 01:00 UTC. GITHUB_TOKEN may start workflow_dispatch runs. Never fails, not in gate.
+    if: inputs.nightly && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write  # gh workflow run
+    steps:
+      - run: |
+          for w in quarantine.yml perf.yml w2w-phone.yml; do
+            if gh workflow run "$w" --repo "$GITHUB_REPOSITORY" --ref develop -f nightly=true; then
+              echo "started $w (nightly)" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "could not start $w (nightly); its catch-up starts it after 26 h" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
   gate:
     if: "${{ always() && !(startsWith(github.head_ref, 'orch-queue/') && github.event.pull_request.head.repo.full_name == github.repository && vars.GROUP_CHECK == 'local' && contains(github.event.pull_request.body, 'orch-group-check: local')) }}"
     needs: [changes, light, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, publish, relay, transcription, mobile, clock, brand, dash-shots, perf]

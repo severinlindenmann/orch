@@ -150,3 +150,21 @@ def test_msgsig_every_case_family_is_there():
         "envelope_",
     ):
         assert any(n.startswith(family) for n in names), family
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in VEC["messages"] if c["expect_receiver"] == "bad_field"], ids=lambda c: c["name"]
+)
+def test_msgsig_only_what_a_newer_orch_adds_is_marked_newer(case):
+    """ORCH-3713: a workspace counts these as newer_format, never as Not valid (the vector's `newer`)."""
+    rx = case["receiver"]
+    with pytest.raises(msgsig.SigError) as e:
+        msgsig.receiver_check(
+            case["envelope"],
+            me=rx["me"],
+            accepted={o: [bytes.fromhex(k) for k in ks] for o, ks in rx["accepted"].items()},
+            now_ms=rx["now_ms"],
+            seen={tuple(s) for s in rx["seen"]},
+            groups=[tuple(g) for g in rx["groups"]],
+        )
+    assert e.value.newer is bool(case.get("newer")), case["note"]

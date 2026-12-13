@@ -232,13 +232,14 @@ test('the status line under Your helper: ready, working on a ticket, not running
   assert.equal(nodes(line(), n => n.attrs?.['data-action'] === 'start')[0].attrs.className, 'btn outline sm', 'starting is never the filled button');
   c.window.DashHelpers.helperStartReason = () => 'The Claude sign-in stopped working.';
   assert.match(line().textContent, /^Stopped · The Claude sign-in stopped working/);
-  assert.match(line().textContent, /See what to fix/);
-  // ORCH-3402: a helper never signed in here stopped nothing; the banner by the message box says its sign-in step
+  assert.doesNotMatch(line().textContent, /See what to fix/, 'ORCH-3732: the action is once, in the banner by the message box');
+  // ORCH-3402: a helper never signed in here stopped nothing; ORCH-3732: the banner by the message box says the one
+  // sentence of every page with its Sign in, the header only the state
   c.window.DashHelpers = {...require('../src/orch_dashboard/web/helpers.js'), helperRows:() => []};
   c.state.services = [];
   c.state.logins = {items:[{name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, sign_in:'codex login'}]};
-  assert.match(line().textContent, /^Not signed in yetSee what to fix$/);
-  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Codex is not signed in yet. Open a terminal and run codex login.');
+  assert.match(line().textContent, /^Not signed in yet$/);
+  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Codex is not signed in yet. Helpers start no new work until you sign in.');
 });
 test('files on a message are small cards that open the file from the Chat ticket', () => {
   const c = context();

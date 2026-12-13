@@ -274,6 +274,17 @@ def test_test_marks_better_when_the_description_fits(ws, inrun):
     assert cc.run_test(ws, pid)["tests"]["detail"][0]["result"] == "better"
 
 
+def test_test_says_same_when_skill_md_was_not_touched(ws, inrun):
+    other = {"files": [{"path": "notes/a.md", "after": "a\n"}]}
+    res = cc.run_test(ws, proposed(ws, change=other))
+    assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
+    (
+        ws / ".agents/skills/invoice-export/SKILL.md"
+    ).unlink()  # a skill with no SKILL.md is not made worse by a note
+    res = cc.run_test(ws, proposed(ws, change=other))
+    assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
+
+
 def test_test_after_the_skill_changed_is_stale(ws, inrun):
     pid = proposed(ws)
     (ws / ".agents/skills/invoice-export/SKILL.md").write_text(SKILL + "more\n")
@@ -453,6 +464,18 @@ def test_start_makes_a_read_only_ticket_and_lists_it(ws, fake, capsys):
     assert last["ticket"] == CHK and last["runs"] == 40 and last["found"] == 0
     fake.running = True
     assert cc.start(ws)["result"] == "busy"
+
+
+@pytest.mark.parametrize(
+    "uses,failed,refused,flagged",
+    [(2, 1, 0, False), (2, 2, 0, False), (5, 1, 0, True), (6, 1, 0, False), (4, 0, 1, True), (3, 3, 0, True)],
+)
+def test_finder_uses_the_pages_look_rule(ws, fake, uses, failed, refused, flagged):
+    """One rule (look.py, R4.3): the finder flags exactly what the page marks "look" (see test_health_thresholds)."""
+    fake.counts = {"runs": 9, "tickets": 3, "items": [{"kind": "skill", "name": "invoice-export",
+        "source": "workspace", "uses": uses, "failed": failed, "refused": refused}]}  # fmt: skip
+    kinds = [c["kind"] for c in cc.finder(ws)["candidates"]]
+    assert ("skill.fix" in kinds) is flagged
 
 
 def test_weekly_uses_automation(ws, fake):
