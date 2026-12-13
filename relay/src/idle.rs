@@ -386,6 +386,10 @@ fn fmt_day(t: i64) -> String {
 pub async fn sweep(app: &AppState, at: i64) -> Swept {
     let mut s = {
         let c = app.db.lock().unwrap();
+        // ORCH-3987: old partner log lines and expired waiting partners, here and not per partner call
+        if let Err(e) = crate::partners::sweep(&c) {
+            tracing::warn!("partner sweep failed: {e}");
+        }
         match sweep_db(&c, &app.key, at) {
             Ok(s) => s,
             Err(e) => {
