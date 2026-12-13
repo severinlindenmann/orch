@@ -129,8 +129,6 @@ def fallback_summary(text) -> str:
 # A link runs to the next space; a quote mark inside never ends it early (fail closed). Rust's
 # char::is_whitespace does not count \x1c-\x1f, Python's \s does: those stay inside a link here too.
 _PUSH_LINK = re.compile(r"https?://(?:[^\s]|[\x1c-\x1f])*", re.IGNORECASE)
-_PUSH_TOKEN = re.compile(r"apv_[A-Za-z0-9_%-]*")
-_PUSH_FILE_KEY = re.compile(r"#k=[A-Za-z0-9_%-]*")
 _LINK_END_MARKS = ".,;:!?)]>\"'`"
 
 
@@ -146,12 +144,11 @@ def _push_link(m: re.Match) -> str:
 
 
 def push_words(text: str) -> str:
-    """What a push may say: every http(s) link reads "link" (sentence marks after it stay), a bare app view
-    token "…" and a bare file key "#k=…"."""
-    out = _PUSH_TOKEN.sub("…", _PUSH_LINK.sub(_push_link, text))
-    out = _PUSH_FILE_KEY.sub("#k=…", out)
-    # any other spelling of them (another case, percent-encoded, twice encoded): no words at all
-    return "New message" if _holds_secret_mark(out.replace("#k=…", "")) else out
+    """What a push may say: every http(s) link reads "link" (sentence marks after it stay); an app view token
+    or file key left outside a link, in any spelling, leaves only "New message"."""
+    out = _PUSH_LINK.sub(_push_link, text)
+    # a token or file key outside a link, in any spelling: no words at all, never a partial cut
+    return "New message" if _holds_secret_mark(out) else out
 
 
 _PERCENT = re.compile(rb"%([0-9A-Fa-f]{2})")

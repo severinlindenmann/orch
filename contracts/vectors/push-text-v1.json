@@ -1,5 +1,5 @@
 {
- "about": "ORCH-3692: the words of a phone push and whether the workspace's envelope may ride in it. push_words: every http(s) link reads 'link' (a link runs to the next space), a bare app view token reads '…', a bare file key '#k=…'; a token or key in any other spelling (any case, any %XX escape decoded again and again) leaves only 'New message'. ride: the message bytes the envelope carries (compact JSON) may go in the push only when no text in them holds an app view token, a file key '#k=' (in any of those spellings) or a link with a query, fragment, user part or '~' address. Replayed by relay/tests/push_text_vectors.rs and workspace/tests/test_push_text_vectors.py.",
+ "about": "ORCH-3692: the words of a phone push and whether the workspace's envelope may ride in it. push_words: every http(s) link reads 'link' (a link runs to the next space), an app view token or file key left outside a link, in any spelling (any case, any %XX escape decoded again and again) leaves only 'New message'. ride: the message bytes the envelope carries (compact JSON) may go in the push only when no text in them holds an app view token, a file key '#k=' (in any of those spellings) or a link with a query, fragment, user part or '~' address. Replayed by relay/tests/push_text_vectors.rs and workspace/tests/test_push_text_vectors.py.",
  "words": [
   {
    "name": "no link",
@@ -44,7 +44,7 @@
   {
    "name": "a bare token",
    "text": "token apv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q here",
-   "push": "token … here"
+   "push": "New message"
   },
   {
    "name": "text before the link is not ASCII",
@@ -79,7 +79,7 @@
   {
    "name": "a bare file key",
    "text": "key #k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 here",
-   "push": "key #k=… here"
+   "push": "New message"
   },
   {
    "name": "a control mark that is no space in Rust",
@@ -129,7 +129,12 @@
   {
    "name": "an escape right after a cut key",
    "text": "key #k=%41Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 end",
-   "push": "key #k=… end"
+   "push": "New message"
+  },
+  {
+   "name": "an encoded key right after a bare token",
+   "text": "apv_x%23k=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9",
+   "push": "New message"
   }
  ],
  "envelope": [

@@ -1791,8 +1791,8 @@ pub async fn push_message(app: &AppState, q: &Value) {
 }
 
 /// The words of a push (ORCH-3692, contracts/vectors/push-text-v1.json): every `http://` or `https://` link
-/// reads "link" (sentence marks after it stay), a bare app view token "…" and a bare file key "#k=…"; a token
-/// or key in any other spelling (case, percent-encoded) leaves only "New message". A text to the person's own
+/// reads "link" (sentence marks after it stay); an app view token or file key left outside a link, in any
+/// spelling (case, percent-encoded), leaves only "New message". A text to the person's own
 /// phones carries whole links (A1, ORCH-3539) with their view token or file key; none of it goes to Apple.
 pub fn push_words(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1805,19 +1805,16 @@ pub fn push_words(text: &str) -> String {
         rest = &tail[link.len()..];
     }
     out.push_str(rest);
-    // a token or file key outside a link (the workspace's scan refuses one; the push never relies on it)
-    let out = cut_after(&out, "apv_", "…");
-    let out = cut_after(&out, "#k=", "#k=…");
-    // any other spelling of them (another case, percent-encoded, twice encoded): no words at all
-    if holds_secret_mark(&out.replace("#k=…", "")) {
+    // a token or file key outside a link, in any spelling (the workspace's scan refuses one; the push never
+    // relies on it): no words at all, never a partial cut that could leave part of it
+    if holds_secret_mark(&out) {
         return "New message".into();
     }
     out
 }
 
 /// Does `s` name an app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded
-/// again and again (`%2523k%253D`, `%61pv_`)? `apv_…` and `#k=…` as `push_words` cuts them are no longer marks.
-/// Still changing after 8 rounds of decoding counts as a mark (fail closed).
+/// again and again (`%2523k%253D`, `%61pv_`)? Still changing after 8 rounds of decoding counts as a mark (fail closed).
 fn holds_secret_mark(s: &str) -> bool {
     let mut t = s.as_bytes().to_vec();
     for round in 0..=8 {
@@ -1857,23 +1854,6 @@ fn percent_decoded(b: &[u8]) -> Vec<u8> {
         out.push(b[i]);
         i += 1;
     }
-    out
-}
-
-/// `text` with every `mark` and the token characters after it written as `with`.
-fn cut_after(text: &str, mark: &str, with: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(i) = rest.find(mark) {
-        out.push_str(&rest[..i]);
-        out.push_str(with);
-        let tail = &rest[i + mark.len()..];
-        let n = tail
-            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '%')))
-            .unwrap_or(tail.len());
-        rest = &tail[n..];
-    }
-    out.push_str(rest);
     out
 }
 
