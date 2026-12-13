@@ -373,24 +373,8 @@ def pwlogin_signed_in():
     return pwlogin.SIGNED_IN
 
 
-def test_orch_3706_wrong_tries_behind_the_proxy_count_per_person_address(live, monkeypatch):
-    """Behind the https proxy every request comes from the proxy's own address: the right-most X-Forwarded-For
-    entry keys the count, so one person's wrong tries never lock out another device."""
-    root, port = live
-    set_up(port, signin.setup_link(root))
-    monkeypatch.setattr(signin, "ADDR_MAX", 3)
-    bad = Browser(port)
-    bad.forwarded = "198.51.100.9"
-    for i in range(3):
-        assert (
-            bad.json("POST", "/signin/password", {"name": f"ghost{i}", "password": "wrong password!"})[0]
-            == 403
-        )
-    assert bad.json("POST", "/signin/password", {"name": "ghost9", "password": "wrong password!"})[0] == 429
-    good = Browser(port)
-    good.forwarded = "spoofed, 203.0.113.5"  # only the entry the proxy added counts
-    st, got = good.json("POST", "/signin/password", {"name": "Anna", "password": PW})
-    assert st == 200 and got.get("half")
+# ORCH-3716 (develop) dropped the per-address limit of wrong password tries, so its proxy test is gone; the
+# forwarded address is still read only from a proxy on this machine:
 
 
 def test_orch_3706_the_forwarded_address_counts_only_from_a_proxy_on_this_machine():

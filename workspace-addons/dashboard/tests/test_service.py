@@ -475,6 +475,9 @@ def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, m
     monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
     monkeypatch.setattr(service, "ident", lambda port, c: None)  # busy: no answer within 2 s
     monkeypatch.setattr(service, "ANSWER_WAIT", 0.3)
+    monkeypatch.setattr(
+        service, "listeners", lambda port: []
+    )  # stop's stale-port sweep sees nobody (ORCH-3781)
     assert service.running(ws) is None  # not proven: no sign-in link goes there
     assert (service._dir(ws) / "server.json").exists()  # but the record stays
     # still ours: start and status see it, so no second dashboard is started
