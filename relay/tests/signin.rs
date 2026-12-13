@@ -1642,6 +1642,110 @@ async fn outside_account_refusals() {
 }
 
 #[tokio::test]
+async fn reset_removes_linked_outside_accounts() {
+    // ORCH-3691: Reset is the admin's way to end every way in; a linked outside account is one
+    // (with second_factor: true it signs in alone), so it must not outlive a Reset.
+    let t = start().await;
+    let idp = idp::start().await;
+    providers_file(&t, &idp.issuer, true);
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let bert = person(&t, "Bert", json!({ &w.id: "member" })).await;
+    for p in [&anna, &bert] {
+        let to_idp = link_url(&t, &p.link_cookie).await;
+        *idp.mode.lock().unwrap() = idp::Mode {
+            sub: format!("sub-{}", p.id),
+            wrong_nonce: false,
+            aud: None,
+            kid: "k1".into(),
+        };
+        assert_eq!(
+            via_provider_url(&t, &to_idp, &p.link_cookie).await.status(),
+            200
+        );
+    }
+    let attempt = |sub: String| {
+        let (t, idp, w) = (&t, idp.clone(), &w);
+        async move {
+            *idp.mode.lock().unwrap() = idp::Mode {
+                sub,
+                wrong_nonce: false,
+                aud: None,
+                kid: "k1".into(),
+            };
+            let f = start_flow(t, w).await;
+            let r = page_get(t, &format!("/signin/{}/with/test", f.flow), None).await;
+            let ck = set_cookie(&r).unwrap();
+            via_provider(t, &r, &ck).await.status().as_u16()
+        }
+    };
+    // before the Reset the link alone signs Anna in
+    assert_eq!(attempt(format!("sub-{}", anna.id)).await, 303);
+    // a second link started in the old setup browser before the Reset
+    let pending_link = link_url(&t, &anna.link_cookie).await;
+
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/people/{}/reset", anna.id),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["links"], json!([]), "the admin page shows no link left");
+    // after it the old link is refused like an account nobody linked
+    assert_eq!(attempt(format!("sub-{}", anna.id)).await, 403);
+    let links = |who: &str| -> i64 {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM person_links WHERE person=?1",
+                [who],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(links(&anna.id), 0);
+    // someone else's link stays and still works
+    assert_eq!(links(&bert.id), 1);
+    assert_eq!(attempt(format!("sub-{}", bert.id)).await, 303);
+
+    // the link started before the Reset cannot be finished after it
+    *idp.mode.lock().unwrap() = idp::Mode {
+        sub: "sub-late".into(),
+        wrong_nonce: false,
+        aud: None,
+        kid: "k1".into(),
+    };
+    assert_eq!(
+        via_provider_url(&t, &pending_link, &anna.link_cookie)
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(links(&anna.id), 0);
+    // from the new setup link Anna links her account again, and it signs her in
+    let token = v["setup_url"].as_str().unwrap().split('#').nth(1).unwrap();
+    let anna2 = setup(&t, &anna.id, "Anna", token).await;
+    let to_idp = link_url(&t, &anna2.link_cookie).await;
+    *idp.mode.lock().unwrap() = idp::Mode {
+        sub: format!("sub-{}", anna.id),
+        wrong_nonce: false,
+        aud: None,
+        kid: "k1".into(),
+    };
+    assert_eq!(
+        via_provider_url(&t, &to_idp, &anna2.link_cookie)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(attempt(format!("sub-{}", anna.id)).await, 303);
+}
+
+#[tokio::test]
 async fn deleting_a_workspace_removes_its_rights_flows_and_codes() {
     let t = start().await;
     let w = t.add_ws("Gone").await;
