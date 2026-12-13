@@ -377,14 +377,14 @@ def _allowed(sec: dict, window: str, cap: int) -> int:
 
 
 def _held_line(w, tid: str | None) -> str | None:
-    """ORCH-4047: the review's ticket waits on a start hold whose reason is over or was not checked again
-    (startask.stale_line): the keeper names it, so a release does not wait on a wait nobody lifts."""
+    """ORCH-4047: the review's ticket waits on a start hold longer than a hold lasts (startask.stale_line):
+    the keeper names it, so a release does not wait on a wait nobody lifts."""
     if not tid:
         return None
     from orch import startask
 
     try:
-        return startask.stale_line(tickets.load(w.root, tid), w.root)
+        return startask.stale_line(tickets.load(w.root, tid))
     except Exception:  # noqa: BLE001 - a hold line is extra; the release check goes on
         return None
 

@@ -678,12 +678,12 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
 
 
 def _lift_holds(root: Path, now: float) -> list[dict]:
-    """ORCH-4047: a start hold an add-on put on a ticket (startask.hold) and never lifted is asked again once
-    it is old (startask.RECHECK_S); a hold whose reason is over goes, so the dispatcher below may start it."""
+    """ORCH-4047: a start hold an add-on put on a ticket (startask.hold) ends after startask.HOLD_S, so the
+    dispatcher below may start the ticket (and that start asks the add-ons again)."""
     from orch import startask
 
     try:
-        lines = startask.recheck(root, now)
+        lines = startask.expire(root, now)
     except Exception:  # noqa: BLE001 - a broken add-on never stops the watcher's own pass
         return []
     out = []

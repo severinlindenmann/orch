@@ -231,31 +231,35 @@ def test_lift_puts_the_ticket_back_and_leaves_other_waits(proj):
     assert tickets.load(proj, b)["waiting_on"]["ref"] == "the customer"
 
 
-def test_recheck_lifts_an_old_hold_when_the_addon_says_go(proj, asker):
+def test_expire_lifts_a_hold_older_than_30_minutes(proj, asker, monkeypatch):
     """ORCH-4047: 38 tickets kept "Waiting for: Monitor: Processor overloaded" for 36 h after it was fine."""
     old, fresh = _new(proj), _new(proj, "Fresh")
-    _held(proj, old, ago=startask.RECHECK_S + 60)
+    _held(proj, old, ago=startask.HOLD_S + 60)
     _held(proj, fresh)
-    asker({"go": False, "why": "Monitor: still busy."})
-    assert startask.recheck(proj) == []
-    assert tickets.load(proj, old)["status"] == "waiting"  # the reason is still true
-    assert startask.last_checks(proj)["hello"]["go"] is False
-    asker({"go": True})
+    real = startask._ask
+    monkeypatch.setattr(startask, "_ask", lambda *a: pytest.fail("expire asked an add-on (a go may switch)"))
     key = tickets.load(proj, old).get("key") or old
-    assert startask.recheck(proj) == [f"{key}: hello says new work may start again"]
-    assert tickets.load(proj, old)["waiting_on"] is None
-    assert tickets.load(proj, fresh)["status"] == "waiting"  # under 30 min: not asked yet
-    assert startask.recheck(proj, older=0) and tickets.load(proj, fresh)["waiting_on"] is None
+    assert startask.expire(proj) == [f"{key}: the hold ran for 30 minutes; the next start asks again"]
+    monkeypatch.setattr(startask, "_ask", real)
+    t = tickets.load(proj, old)
+    assert t["status"] == "open" and t["waiting_on"] is None
+    assert tickets.load(proj, fresh)["status"] == "waiting"  # under 30 min: it stays
+    asker({"go": False, "why": "Monitor: Processor overloaded (load 9 per core)."})
+    with pytest.raises(startask.Wait) as e:  # still true: the next start holds it again, with a fresh time
+        startask.ask(proj, old, "agent:automation", None, "generic", False)
+    startask.hold(proj, old, e.value)
+    assert startask.held_by(tickets.load(proj, old))[0] == "hello"
+    assert startask.expire(proj) == []
 
 
-def test_recheck_lifts_a_hold_of_an_addon_that_is_gone(proj):
+def test_expire_lifts_a_hold_of_an_addon_that_is_gone_at_once(proj):
     tid = _new(proj)
-    _held(proj, tid, ago=startask.RECHECK_S + 60, name="gone")
-    assert [line.split(": ", 1)[1] for line in startask.recheck(proj)] == ["gone is not on any more"]
+    _held(proj, tid, name="gone")
+    assert [line.split(": ", 1)[1] for line in startask.expire(proj)] == ["gone is not on any more"]
     assert tickets.load(proj, tid)["waiting_on"] is None
 
 
-def test_recheck_knows_a_hold_written_before_the_fix(proj, asker):
+def test_expire_knows_a_hold_written_before_the_fix(proj, asker):
     """The waits on file since 10 Dec have no `hold` field: their own history line names the add-on."""
     tid = _new(proj)
 
@@ -268,23 +272,18 @@ def test_recheck_knows_a_hold_written_before_the_fix(proj, asker):
 
     tickets.apply_op(proj, tid, op, by="agent:hello")
     assert startask.held_by(tickets.load(proj, tid), {"hello"})[0] == "hello"
-    asker({"go": True})
-    assert len(startask.recheck(proj)) == 1
+    assert startask.held_by(tickets.load(proj, tid)) is None  # without the add-on names: not known
+    assert len(startask.expire(proj)) == 1
     t = tickets.load(proj, tid)
     assert t["status"] == "ready" and t["waiting_on"] is None
 
 
-def test_stale_line_names_a_hold_that_is_over_or_not_checked(proj):
-    tid = _new(proj)
-    t = _held(proj, tid, ago=startask.RECHECK_S + 60)
-    assert "not checked again" in startask.stale_line(t, proj)
-    import time
-
-    startask._save_checks(proj, {"hello": {"at": time.time(), "go": False, "why": "busy"}})
-    assert startask.stale_line(t, proj) is None  # asked lately: still true
-    startask._save_checks(proj, {"hello": {"at": time.time(), "go": True, "why": ""}})
-    assert "but that is over" in startask.stale_line(t, proj)
-    assert startask.stale_line(_held(proj, _new(proj, "New")), proj) is None  # fresh
+def test_stale_line_names_a_hold_nothing_lifted(proj):
+    t = _held(proj, _new(proj), ago=startask.NAMED_S + 60)
+    assert "longer than a hold lasts" in startask.stale_line(t)
+    assert '"Monitor: Processor overloaded (load 9 per core)."' in startask.stale_line(t)
+    assert startask.stale_line(_held(proj, _new(proj, "New"), ago=startask.HOLD_S + 60)) is None
+    assert startask.stale_line(tickets.load(proj, _new(proj, "Free"))) is None
 
 
 def test_a_held_ticket_started_by_a_person_is_working(proj):

@@ -172,8 +172,8 @@ def ask(
 def hold(root: Path, tid: str, w: Wait) -> None:
     """The ticket shows Waiting with the reason. With a time, the usual time wake starts it again. Without
     one the wait is a start hold (ORCH-4047): it names the add-on that said wait, when, and the status the
-    ticket had, so the add-on can lift it when its reason ends (lift) and `orch run tend` asks the add-on
-    again once it is older than RECHECK_S (recheck)."""
+    ticket had, so the add-on can lift it when its reason ends (lift); `orch run tend` lifts it once it is
+    older than HOLD_S (expire) and the next start asks again."""
     if w.until:
         until = w.until
 
@@ -203,7 +203,7 @@ def hold(root: Path, tid: str, w: Wait) -> None:
 
 # ---------------------------------------------------------------- start holds end (ORCH-4047)
 
-RECHECK_S = 30 * 60  # a start hold older than this is asked again on each `orch run tend` pass
+HOLD_S = 30 * 60  # a start hold lasts this long; `orch run tend` lifts an older one (expire)
 BACK_TO = ("open", "ready")  # a lifted hold puts the ticket back where it was; anything else: Ready
 _ISO = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -285,109 +285,47 @@ def held(root: Path, names: set[str] | dict | None = None) -> list[tuple[dict, s
     return out
 
 
-def _checks_path(root: Path) -> Path:
-    return root / ".orch" / "run" / "start-holds.json"
-
-
-def last_checks(root: Path) -> dict:
-    """{add-on: {"at": epoch, "go": bool, "why": str}}: the last re-check answer per add-on (recheck)."""
-    try:
-        d = json.loads(_checks_path(root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return d if isinstance(d, dict) else {}
-
-
-def _save_checks(root: Path, d: dict) -> None:
-    from orch import runs
-
-    try:
-        _checks_path(root).parent.mkdir(parents=True, exist_ok=True)
-        runs._atomic(_checks_path(root), json.dumps(d, indent=1) + "\n")
-    except OSError:
-        pass
-
-
-def recheck(root: Path, now: float | None = None, older: float = RECHECK_S) -> list[str]:
-    """ORCH-4047: a start hold older than `older` seconds is asked again. The add-on that set it answers the
-    usual before-start question for the ticket; "go" lifts the hold, "wait" keeps it (and every other hold of
-    that add-on, so one pass asks each add-on at most once with a "wait"). An add-on that is gone or does not
-    answer any more cannot hold work: its holds are lifted too (R1.1). Returns one line per lifted ticket."""
+def expire(root: Path, now: float | None = None, older: float = HOLD_S) -> list[str]:
+    """ORCH-4047: a start hold lasts HOLD_S. An older one is lifted, so the ticket is back where it was and
+    the next start asks the add-ons again (a reason still true holds it again, with a fresh time). Asking here
+    instead would not be a plain question: an add-on may switch an account on a go. Also holds written before
+    ORCH-4047 (known by their history line) and holds of an add-on that is not on any more (R1.1: a missing
+    add-on never holds work). Returns one "<key>: <why>" line per lifted ticket."""
     import time
 
     now = time.time() if now is None else now
-    names = askers(root)
-    rows = held(root, set(names) | _known_holders(root))
-    if not rows:
-        return []
-    checks = last_checks(root)
-    stuck: set[str] = set()
+    names = set(askers(root))
     lines: list[str] = []
-    for t, name, since in rows:
-        if name in stuck or (since is not None and now - since < older):
+    for t, name, since in held(root, names):
+        if name in names and since is not None and now - since < older:
             continue
-        key = t.get("key") or t["id"]
-        m = names.get(name)
-        why = ""
-        if m is None:
-            why = f"{name} is not on any more"
-        else:
-            ans = _ask(root, name, m, _recheck_request(root, t["id"]))
-            if ans is None:
-                why = f"{name} did not answer, so it holds nothing"
-            elif ans["go"] is False:
-                stuck.add(name)
-                checks[name] = {"at": now, "go": False, "why": _clean(ans.get("why"), WHY_MAX)}
-                continue
-            else:
-                why = f"{name} says new work may start again"
-        checks[name] = {"at": now, "go": True, "why": why}
+        why = (
+            f"{name} is not on any more"
+            if name not in names
+            else f"the hold ran for {int(older // 60)} minutes; the next start asks again"
+        )
         if lift(root, t["id"], name, why, by="agent:helper-watcher"):
-            lines.append(f"{key}: {why}")
-    _save_checks(root, checks)
+            lines.append(f"{t.get('key') or t['id']}: {why}")
     return lines
 
 
-def _recheck_request(root: Path, tid: str) -> dict:
-    """The before-start question as an automatic start of this ticket would ask it."""
-    from orch import adapters
-
-    try:
-        agent = adapters.chosen(root)
-        found = adapters.found_names(root)
-    except Exception:  # noqa: BLE001 - no tool set up here: the add-on still answers for the ticket
-        agent, found = "", []
-    if agent and agent not in found:
-        found.append(agent)
-    return request(root, tid, "agent:helper-watcher", None, agent, False, found)
+NAMED_S = HOLD_S + 15 * 60  # `orch needs` names a hold this old: nothing lifted it (no `orch run tend`)
 
 
-def _known_holders(root: Path) -> set[str]:
-    """Add-ons that held work before (also ones that were turned off since): read from the holds on file."""
-    return set(last_checks(root))
-
-
-def stale_line(ticket: dict, root: Path, now: float | None = None, checks: dict | None = None) -> str | None:
-    """One plain line when the ticket waits on a start hold for RECHECK_S or more and its reason is over or
-    was not checked again (`orch needs`, the release keeper); None while the hold is fresh or still true.
-    Only holds written since ORCH-4047 are named here (older ones are lifted by recheck)."""
+def stale_line(ticket: dict, now: float | None = None) -> str | None:
+    """One plain line when the ticket still waits on a start hold that should have ended (`orch needs`, the
+    release keeper); None for any other ticket or a hold under NAMED_S. Only holds written since ORCH-4047."""
     import time
 
     now = time.time() if now is None else now
     h = held_by(ticket)
     if not h:
         return None
-    name, since = h
-    if since is not None and now - since < RECHECK_S:
+    since = h[1]
+    if since is not None and now - since < NAMED_S:
         return None
-    last = (last_checks(root) if checks is None else checks).get(name) or {}
-    at = last.get("at") if isinstance(last.get("at"), (int, float)) else None
-    if at is not None and (since is None or at >= since) and now - at < RECHECK_S and last.get("go") is False:
-        return None  # asked again lately: the reason is still true
     from orch.net import when
 
-    ref = (ticket.get("waiting_on") or {}).get("ref") or name
+    ref = (ticket.get("waiting_on") or {}).get("ref") or h[0]
     started = when(time.strftime(_ISO, time.gmtime(since))) if since else "a while"
-    if at is not None and last.get("go") is True and (since is None or at >= since):
-        return f'waits on "{ref}" since {started}, but that is over'
-    return f'waits on "{ref}" since {started}, not checked again'
+    return f'waits on "{ref}" since {started}, longer than a hold lasts'

@@ -125,12 +125,12 @@ def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[di
     return out
 
 
-def _hold_row(root: Path, t: dict, title: str, checks: dict) -> list[dict]:
-    """ORCH-4047: a ticket an add-on held from starting for over 30 minutes whose reason is over, or that
-    nobody asked again (no `orch run tend` pass), is named, with the start that lifts it."""
+def _hold_row(t: dict, title: str) -> list[dict]:
+    """ORCH-4047: a ticket an add-on held from starting longer than a hold lasts (nothing lifted it: no
+    `orch run tend` pass) is named, with the start that takes it on."""
     from orch import startask
 
-    line = startask.stale_line(t, root, checks=checks)
+    line = startask.stale_line(t)
     if not line:
         return []
     key = t.get("key") or t["id"]
@@ -157,9 +157,6 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
     resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
     seen = set(resting)
     shown = history.shown_json(root, _candidates(root, resting))  # every person field as proven here
-    from orch import startask
-
-    holds = startask.last_checks(root)  # the last answers to the start holds' re-check (ORCH-4047)
     for t in shown:
         seen.add(t["id"])
         back = (t.get("work") or {}).get("bring_back") or {}
@@ -221,7 +218,7 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
                 row["cli"] = cli
             rows.append(row)
         elif isinstance(w.get("hold"), str):
-            rows += _hold_row(root, t, title, holds)
+            rows += _hold_row(t, title)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:
