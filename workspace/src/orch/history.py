@@ -205,7 +205,7 @@ def _take_created(ticket: dict) -> dict[str, list]:
 
 
 def register_written(root: Path, ticket: dict) -> None:
-    """tickets._write, under the ticket lock, before the file is replaced: record the objects core created for
+    """tickets._write, under the ticket lock, after the file is replaced: record the objects core created for
     this ticket in this process (`created`). Only once sync is enabled. Never raises; a failure leaves them
     unverified (fail closed)."""
     try:

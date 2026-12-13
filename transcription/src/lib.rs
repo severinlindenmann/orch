@@ -32,7 +32,9 @@ async fn require_token(
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
     let e = app.tokens.check(h).ok_or_else(error::unauthorized)?;
-    if !app.tokens.take(&e) {
+    // only sending audio counts against the per-minute limit: polling a job's status or result, and deleting
+    // it, are cheap and must not starve the caller's own uploads
+    if req.method() == axum::http::Method::POST && !app.tokens.take(&e) {
         return Err(error::rate_limited());
     }
     req.extensions_mut().insert(Caller(e.id));

@@ -263,9 +263,12 @@ def _shown(v: float | None, unit: str) -> str:
     return f"{v:.2f} s" if unit == "s" else f"{v / 1024:.0f} KB"
 
 
-def regressions(cmds: dict[str, float], dash: dict | None, develop: dict) -> tuple[list[str], list[str]]:
+def regressions(
+    cmds: dict[str, float], dash: dict | None, develop: dict, floor_seconds: float = FLOOR_SECONDS
+) -> tuple[list[str], list[str]]:
     """(table lines, the rows more than 30% worse than develop in plain words). A row develop has no number for
-    (it failed there too, or it is new) is shown and never fails."""
+    (it failed there too, or it is new) is shown and never fails. A time also has to be more than `floor_seconds`
+    slower (page_times.py asks for more: one page differs by more between two develop runs)."""
     now, before = _numbers(cmds, dash), _numbers(develop.get("commands") or {}, develop.get("dash"))
     lines = ["| What | Measured | develop | Change |", "|---|---:|---:|---:|"]
     bad: list[str] = []
@@ -275,7 +278,7 @@ def regressions(cmds: dict[str, float], dash: dict | None, develop: dict) -> tup
         lines.append(f"| {name} | {_shown(v, unit)} | {_shown(b, unit)} | {change} |")
         if b is None:
             continue
-        floor = FLOOR_SECONDS if unit == "s" else FLOOR_BYTES
+        floor = floor_seconds if unit == "s" else FLOOR_BYTES
         if v is None:
             bad.append(f"{name} fails here but works on develop ({_shown(b, unit)})")
         elif v > b * REGRESSION and v - b > floor:

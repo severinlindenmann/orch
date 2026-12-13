@@ -174,3 +174,20 @@ def test_new_ticket_with_note_owner_due_is_one_history_line(proj, run):
 )
 def test_proof_size_text(n, want):
     assert tickets._size_text(n) == want
+
+
+@pytest.mark.parametrize("counter", [None, "{garbage", '{"last": "x"}'], ids=["missing", "garbage", "odd"])
+def test_lost_counter_and_broken_highest_ticket_never_reuse_its_number(proj, counter):
+    """ORCH-3978: the index skips a broken ticket file; with the counter gone too, its number stays taken."""
+    config.set_code(proj, "AB")
+    for title in ("one", "two"):
+        tickets.create(proj, title, "human:tester")
+    third = tickets.create(proj, "three", "human:tester")
+    p = tickets.ticket_path(proj, third["id"])
+    p.write_text(p.read_text(encoding="utf-8").replace('"title"', "title", 1), encoding="utf-8")
+    counter_file = proj / ".orch" / "ticket-counter.json"
+    if counter is None:
+        counter_file.unlink()
+    else:
+        counter_file.write_text(counter, encoding="utf-8")
+    assert tickets.create(proj, "four", "human:tester")["key"] == "AB-4"

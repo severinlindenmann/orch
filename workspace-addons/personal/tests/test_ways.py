@@ -241,3 +241,41 @@ def test_a_way_in_gets_words_with_spaces_quotes_and_umlauts_as_written(tmp_path)
     got = json.loads(out)
     assert code == 0 and got["argv"] == words
     assert got["in"]["values"] == values and os.path.samefile(got["cwd"], where)
+
+
+STDERR_FAIL = (
+    "import sys\nprint('stdout noise')\nprint('', file=sys.stderr)\n"
+    "print('Error: IMAP login failed for a@example.ch (AUTHENTICATIONFAILED)', file=sys.stderr)\n"
+    "print('second line', file=sys.stderr)\nsys.exit(1)\n"
+)
+SECRET_FAIL = "import sys\nprint('Login failed: password=hunter2hunter2Q9xZ', file=sys.stderr)\nsys.exit(1)\n"
+
+
+def test_failed_selfcheck_keeps_the_first_stderr_line_as_reason(cli, ws):
+    make_way(ws, selfcheck=[PY, "check.py"], files={"unread.py": UNREAD, "check.py": STDERR_FAIL})
+    jrun(cli, "ways", "on", "teams")
+    w = jrun(cli, "ways", "check", "teams")[1]["ways"][0]
+    assert w["status"] == "stopped"
+    assert w["reason"] == "Error: IMAP login failed for a@example.ch (AUTHENTICATIONFAILED)"
+    _code, out, _ = cli("ways")
+    assert "Its self-check failed with: Error: IMAP login failed" in out
+    (ws / ".orch/addons/personal/ways/teams/check.py").write_text(BROKEN, encoding="utf-8")
+    jrun(cli, "ways", "on", "teams")
+    w = jrun(cli, "ways", "check", "teams")[1]["ways"][0]
+    assert w["reason"] == "Teams web changed its page."  # no stderr: the first stdout line
+    (ws / ".orch/addons/personal/ways/teams/check.py").write_text(OK_CHECK, encoding="utf-8")
+    jrun(cli, "ways", "on", "teams")
+    assert jrun(cli, "ways", "check", "teams")[1]["ways"][0]["reason"] is None
+
+
+def test_reason_hides_secrets_and_is_capped(cli, ws):
+    make_way(ws, selfcheck=[PY, "check.py"], files={"unread.py": UNREAD, "check.py": SECRET_FAIL})
+    jrun(cli, "ways", "on", "teams")
+    w = jrun(cli, "ways", "check", "teams")[1]["ways"][0]
+    saved = (ws / ".orch/addons/personal/ways.json").read_text()
+    assert "hunter2" not in json.dumps(w) and "hunter2" not in saved
+    long = "import sys\nprint('x ' * 500, file=sys.stderr)\nsys.exit(1)\n"
+    (ws / ".orch/addons/personal/ways/teams/check.py").write_text(long, encoding="utf-8")
+    jrun(cli, "ways", "on", "teams")
+    w = jrun(cli, "ways", "check", "teams")[1]["ways"][0]
+    assert 0 < len(w["reason"]) <= 200

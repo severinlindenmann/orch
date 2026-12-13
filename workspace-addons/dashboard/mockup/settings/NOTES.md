@@ -276,6 +276,8 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - 7 Dec 2026 (ORCH-3402, persona walk): a login whose check never passed here (a helper tool found but never signed in)
   says `Not signed in yet` (amber chip, tone needs) with its sign-in step ("Open a terminal and run:" + the command and
   Copy), never `Needs renewing`; a Renew button reads `Sign in` for it. `Needs renewing` only after a login that once worked.
+  10 Dec 2026 (ORCH-3732): a helper tool orch can start the sign-in of (Claude, Codex) shows `Sign in` only, no command;
+  the command with Copy stays only for a connection orch cannot start (an `az login` check the person added).
 
 - Helper tab, last card: "Prepare tickets when I save" (ORCH-741), one switch, on by default; saves at once. Off: Save ticket keeps the ticket as written until Start. Only a person turns it on. The daily limit (30 by default) is named in the text and shown in Usage.
 - 19 Nov (ORCH-971): "Accept small finished work for me" and "Merge releases without my click" show only where the workspace has pull requests (a github.com remote on its folder, or the Pull requests add-on is on). A switch that is already on still shows so it can be turned off. The mockup shows a workspace with pull requests.

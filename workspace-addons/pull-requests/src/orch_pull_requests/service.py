@@ -61,6 +61,7 @@ def start(root: Path) -> int:
     argv = [sys.executable, "-I", "-P", "-m", "orch_pull_requests", "watch", "--root", str(root)]
     from orch.procs import service_start  # ORCH-2409: the one door for a long-running start
 
+    store.rotate_log(d / "watch.log")
     with open(d / "watch.log", "a", encoding="utf-8") as log:
         proc = service_start(
             root,

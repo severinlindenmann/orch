@@ -15,13 +15,11 @@ not what the readers fill in, so a Save is not refused just because the use was 
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
-import io
 import json
 from pathlib import Path
 
-from . import acts, store
+from . import acts, capture, store
 from .store import Refused
 
 # the verbs one Save may hold: rules only. Adding, removing, keys, checks and warnings stay their own click.
@@ -130,8 +128,7 @@ def runner(main, root_dir: str | None):
     """`run` for save(): one CLI command in this process, its printed JSON caught (only one answer may be printed)."""
 
     def run(words: list[str]) -> tuple[int, dict | None]:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
+        with capture.printed() as buf:  # this thread's prints only (ORCH-3839)
             code = main([*(["--dir", root_dir] if root_dir else []), *words, "--json"])
         try:
             answer = json.loads(buf.getvalue().strip().splitlines()[-1])

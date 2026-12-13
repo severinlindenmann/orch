@@ -1,9 +1,10 @@
 """`orch review`: the Review page, served by orch itself (no dashboard needed).
 
-Stdlib HTTP on 127.0.0.1, in the foreground, until a time of day or Ctrl-C. Loopback Host and Origin
-checks (orch_ui.origin), no proxy headers, and a plain localhost session: the server makes a random
-token at start, the browser is opened with it in the URL fragment (`#k=<token>`, never printed,
-never written to the run file), the page posts it once to /session and gets an HttpOnly
+Stdlib HTTP on 127.0.0.1, in the foreground, until a time of day or Ctrl-C. R4.1a: the only check is the
+sign-in, so the page works by host name, through a tunnel and behind a proxy (no loopback Host or proxy
+header rule); orch_ui.origin still refuses other websites (Origin, Sec-Fetch-Site). The sign-in: the
+server makes a random token at start, the browser is opened with it in the URL fragment (`#k=<token>`,
+never printed, never written to the run file), the page posts it once to /session and gets an HttpOnly
 SameSite=Strict cookie that every /api route needs. An answer runs `orch review answer ...` in a
 child, so the one place that decides is the core. The page files come from orch_ui's static folder
 (found by path only: the core never imports orch_ui) through a fixed allowlist, and the reviewed
@@ -145,14 +146,6 @@ class Session:
             return self.cookie
 
 
-def _host_ok(headers, port: int) -> bool:
-    return (headers.get("Host") or "").strip().lower() in (f"127.0.0.1:{port}", f"localhost:{port}")
-
-
-def _forwarded(headers) -> bool:
-    return any(k.lower().startswith("x-forwarded-") or k.lower() == "forwarded" for k in headers)
-
-
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     timeout = 10
 
@@ -187,21 +180,21 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     def _text(self, code: int, text: str):
         self._send(code, text.encode(), "text/plain; charset=utf-8")
 
-    def _origin_check(self, method: str, api: bool) -> str | None:
-        """Host + Origin (the kit's origin.py); a POST without Origin is refused too (the page sends one)."""
+    def _origin_check(self, method: str, api: bool, signed_in: bool) -> str | None:
+        """Host + Origin (the kit's origin.py); a POST without Origin is refused too (the page sends one).
+        `signed_in` (R4.1a): any well-formed host name passes; the page and its kit files carry nothing
+        private, and /session is the sign-in itself (its one-time token is checked next)."""
         check_request = _origin_check()
         if check_request is None:
             return NO_KIT
         if method == "POST" and self.headers.get("Origin") is None:
             return "This request was refused (no origin)."
-        return check_request(method, self.headers, self.port, api=api)
+        return check_request(method, self.headers, self.port, api=api, signed_in=signed_in)
 
     def _cookie_ok(self) -> bool:
         """This server's session cookie on this port (also what the files a frame or <img> loads send)."""
         s = self.session
-        if s is None or s.cookie is None or not _host_ok(self.headers, self.port):
-            return False
-        if _forwarded(self.headers):
+        if s is None or s.cookie is None:
             return False
         try:
             c = SimpleCookie(self.headers.get("Cookie") or "").get(COOKIE.format(port=self.port))
@@ -214,7 +207,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ GET
     def do_GET(self):
         path, _, query = self.path.partition("?")
-        why = self._origin_check("GET", path.startswith("/api/"))
+        api = path.startswith("/api/")
+        why = self._origin_check("GET", api, not api or self._cookie_ok())
         if why:
             return self._text(403, why)
         if path == "/":
@@ -281,7 +275,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path not in ("/session", "/api/answer"):
             return self._refuse(405, "not allowed")
-        why = self._origin_check("POST", True)
+        why = self._origin_check("POST", True, path == "/session" or self._cookie_ok())
         if why:
             return self._refuse(403, why)
         if (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):
@@ -311,7 +305,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return body if isinstance(body, dict) else None
 
     def _session(self, body: dict | None):
-        if self.session is None or _forwarded(self.headers) or not _host_ok(self.headers, self.port):
+        if self.session is None:
             return self._text(403, "forbidden")
         cookie = self.session.launch(body.get("token") if body else None)
         if not cookie:
@@ -545,7 +539,7 @@ def serve(args) -> int:
     url = f"http://127.0.0.1:{port}/"
     n = len(review.stack(root))
     print(f"{n} thing{'' if n == 1 else 's'} wait{'s' if n == 1 else ''} on you.")
-    print(f"Open: {url}   works on this computer until {until}")
+    print(f"Open: {url}   open until {until}")
     print(f"On a server? From your laptop: {tunnel_line(port)}   then open the link.")
     sys.stdout.flush()
     write_run_file(root, port, until, until_ts)

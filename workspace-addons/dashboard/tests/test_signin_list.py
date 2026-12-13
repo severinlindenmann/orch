@@ -163,3 +163,37 @@ def test_sign_out_everywhere_also_ends_insights(live):
     assert req(port, "POST", "/session/end", {"all": True}, **mac)[0] == 200
     assert not insights.can_act(headers, 8430)
     assert not insights.may_read(headers, 8430)
+
+
+def test_opening_the_dashboard_again_keeps_one_row_for_the_browser(live):
+    """ORCH-3715: a signed-in browser that opens the dashboard again (a new sign-in link) keeps its session:
+    one row in Settings > Sign-in, a new cookie secret and page key, the old ones refused."""
+    root, port = live
+    first = sign_in(root, port)
+    again = sign_in(root, port, cookie=first["cookie"], page=first["page"])
+    assert again["cookie"] != first["cookie"] and again["page"] != first["page"]
+    assert again["cookie"].split(".")[0] == first["cookie"].split(".")[0]  # same record, new secrets
+    st, _, body = req(port, "GET", "/session/list", **again)
+    assert st == 200, body
+    assert len(json.loads(body)["sessions"]) == 1
+    assert req(port, "GET", "/session/list", **first)[0] in (401, 403)
+    # a cookie without its page secret is not enough to keep a row: a new one
+    third = sign_in(root, port, cookie=again["cookie"])
+    assert third["cookie"].split(".")[0] != again["cookie"].split(".")[0]
+    # a browser with no cookie still gets its own row
+    other = sign_in(root, port, ua=PHONE)
+    assert other["cookie"] != first["cookie"]
+
+
+def test_another_browser_reusing_an_older_link_of_a_kept_session_still_ends_it(live):
+    """ORCH-3715 + ORCH-3773: a session kept across two links still ends when another browser opens the first."""
+    root, port = live
+    tok1 = pagelaunch.write_launch_token(root, "dashboard", life=pagelaunch.PRINTED_LIFE)
+    st, headers, body = req(port, "POST", "/session", {"token": tok1})
+    assert st == 200, body
+    first = {"cookie": next(v for k, v in headers if k.lower() == "set-cookie").split(";")[0]}
+    first["page"] = json.loads(body)["secret"]
+    kept = sign_in(root, port, **first)
+    assert kept["cookie"].split(".")[0] == first["cookie"].split(".")[0]
+    assert req(port, "POST", "/session", {"token": tok1}, ua=PHONE)[0] == 403  # another browser, old link
+    assert req(port, "GET", "/session/list", **kept)[0] in (401, 403)

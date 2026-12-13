@@ -190,6 +190,31 @@ def test_start_runner_passes_a_workspace_path_with_umlauts_as_one_argument(odd_w
     assert (store.folder(odd_ws) / "runner.log").is_file()
 
 
+def test_a_big_runner_log_is_rotated_and_two_old_files_are_kept(odd_ws, monkeypatch):
+    monkeypatch.setattr(store, "LOG_MAX", 10)
+    log = store.folder(odd_ws) / "runner.log"
+    log.parent.mkdir(parents=True)
+    monkeypatch.setattr(cli.subprocess, "Popen", lambda argv, cwd, **kw: None)
+    monkeypatch.setattr(cli, "runner_alive", lambda root: False)
+    for n in range(4):
+        log.write_text(f"run {n} " + "x" * 20, encoding="utf-8")
+        cli.start_runner(odd_ws)
+    one, two = log.with_name("runner.log.1"), log.with_name("runner.log.2")
+    assert log.read_text(encoding="utf-8") == ""  # the new start's own empty log
+    assert one.read_text(encoding="utf-8").startswith("run 3")
+    assert two.read_text(encoding="utf-8").startswith("run 2")
+    assert not log.with_name("runner.log.3").exists()
+
+
+def test_a_small_log_is_not_rotated_and_a_missing_one_is_fine(ws):
+    log = store.folder(ws) / "watch.log"
+    store.rotate_log(log)  # no file: no error
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("small", encoding="utf-8")
+    store.rotate_log(log)
+    assert log.read_text(encoding="utf-8") == "small" and not log.with_name("watch.log.1").exists()
+
+
 # -- the watcher -------------------------------------------------------------------------------------------
 def test_a_watcher_that_dies_at_its_start_is_said_plainly(odd_ws, monkeypatch):
     seen = {}
@@ -206,6 +231,26 @@ def test_a_watcher_that_dies_at_its_start_is_said_plainly(odd_ws, monkeypatch):
     with pytest.raises(Refused, match="did not start. See .*watch.log"):
         service.start(odd_ws)
     assert seen["argv"][-2:] == ["--root", str(odd_ws.resolve())] and "-I" in seen["argv"]
+
+
+def test_the_watcher_log_is_rotated_before_it_is_opened(odd_ws, monkeypatch):
+    monkeypatch.setattr(store, "LOG_MAX", 10)
+    log = store.folder(odd_ws) / "watch.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("y" * 50, encoding="utf-8")
+
+    class Dead:
+        def __init__(self, argv, cwd, **kw):
+            pass
+
+        def poll(self):
+            return 1
+
+    monkeypatch.setattr(service, "still_on", lambda root: True)
+    monkeypatch.setattr(service.subprocess, "Popen", Dead)
+    with pytest.raises(Refused):
+        service.start(odd_ws)
+    assert log.with_name("watch.log.1").read_text(encoding="utf-8") == "y" * 50
 
 
 def test_a_watcher_lock_with_a_garbled_owner_names_no_pid(ws):

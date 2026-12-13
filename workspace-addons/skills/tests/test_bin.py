@@ -452,3 +452,16 @@ def test_a_planted_record_with_links_deletes_nothing(walk, tmp_path):
     with pytest.raises(switches.Refused, match="earlier delete"):
         model.delete(ws, "skill:workspace:release-walk", "human:Anna")
     assert _files(folder) == before
+
+
+def test_a_page_look_never_hashes_the_bin_or_takes_its_lock(walk, monkeypatch):
+    """ORCH-3843: with only finished entries in the bin, a build reads no bin file and does not wait for the lock,
+    so a switch or a delete elsewhere is never refused meanwhile."""
+    ws, _folder, _ = walk
+    model.delete(ws, "skill:workspace:release-walk", "human:Anna")
+    monkeypatch.setattr(skill_bin, "_tree", lambda *_a, **_k: pytest.fail("the bin was hashed"))
+    with skill_bin.locked(ws):  # another change is being saved
+        monkeypatch.setattr(skill_bin, "locked", lambda *_a, **_k: pytest.fail("the lock was taken"))
+        data = model.build(ws)
+    assert [r["name"] for r in data["bin"]] == ["release-walk"]
+    assert skill_bin.recover(ws) == []  # recover itself skips an entry in the bin too

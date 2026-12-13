@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, tzinfo
 
-from croniter import croniter
+from croniter import CroniterError, croniter
+
+_NEVER = (CroniterError, ValueError, KeyError, OverflowError)  # e.g. 30 Feb: croniter cannot find the date
 
 
 def parse(ts: str | None) -> datetime | None:
@@ -12,7 +14,7 @@ def parse(ts: str | None) -> datetime | None:
         return None
     try:
         return datetime.fromisoformat(ts).astimezone(UTC)
-    except ValueError:
+    except (ValueError, TypeError):  # not a text (a number in a hand-edited ticket): no time (ORCH-3796)
         return None
 
 
@@ -21,7 +23,14 @@ def fmt(dt: datetime) -> str:
 
 
 def valid(expr: str) -> bool:
-    return isinstance(expr, str) and len(expr.split()) == 5 and croniter.is_valid(expr)
+    """Five fields croniter reads AND a date that comes (30 Feb, 31 Apr never do: ORCH-3795)."""
+    if not (isinstance(expr, str) and len(expr.split()) == 5 and croniter.is_valid(expr)):
+        return False
+    try:
+        croniter(expr, datetime(2000, 1, 1, tzinfo=UTC)).get_next(datetime)
+    except _NEVER:
+        return False
+    return True
 
 
 # Day 29-31 of the month: in a shorter month the run happens on that month's last day.
@@ -41,7 +50,10 @@ def last_due(expr: str, now: datetime, tz: tzinfo | None = None) -> datetime | N
     if not valid(expr):
         return None
     local = now.astimezone(tz or UTC)
-    return max(croniter(e, local).get_prev(datetime) for e in _exprs(expr)).astimezone(UTC)
+    try:
+        return max(croniter(e, local).get_prev(datetime) for e in _exprs(expr)).astimezone(UTC)
+    except _NEVER:
+        return None
 
 
 def is_due(expr: str, since: datetime, now: datetime, tz: tzinfo | None = None) -> bool:
@@ -54,4 +66,7 @@ def next_after(expr: str, now: datetime, tz: tzinfo | None = None) -> datetime |
     if not valid(expr):
         return None
     local = now.astimezone(tz or UTC)
-    return min(croniter(e, local).get_next(datetime) for e in _exprs(expr)).astimezone(UTC)
+    try:
+        return min(croniter(e, local).get_next(datetime) for e in _exprs(expr)).astimezone(UTC)
+    except _NEVER:
+        return None

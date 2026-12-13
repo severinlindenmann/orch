@@ -272,9 +272,14 @@ class Watch:
             size = tuple(int(x) for x in r.stdout.split())
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return
-        if len(size) == 2 and size != self.size:
-            self.size = size  # type: ignore[assignment]
-            self._push("size", json.dumps({"cols": size[0], "rows": size[1]}).encode())
+        if len(size) != 2:
+            return
+        # the new size and its event in one step: the reader thread (a layout notice) and resize() both land here,
+        # and a page that already sees the new size must also find its event (the 11 Dec develop ci, ORCH-3908)
+        with self.cond:
+            if size != self.size:
+                self.size = size  # type: ignore[assignment]
+                self._push("size", json.dumps({"cols": size[0], "rows": size[1]}).encode())
 
     def screen(self) -> tuple[dict, int] | None:
         """(the screen to draw, the seq it shows everything up to). None: the session is gone or did not answer."""

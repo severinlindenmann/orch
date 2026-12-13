@@ -711,6 +711,10 @@ if (typeof document !== "undefined") {
         return retryButton();
       }
       if (res.status === 410) return show("clock", "This file has expired", "It is no longer available. Ask the sender to share it again.");
+      if (res.status === 503) {
+        show("clock", "This file is temporarily unavailable", "Try again in a few minutes.");
+        return retryButton();
+      }
       if (!res.ok) return show("link", "This file isn’t available", "Check the link or ask the sender for a new one.");
       const blob = new Uint8Array(await res.arrayBuffer());
       let r;
