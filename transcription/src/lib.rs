@@ -18,6 +18,25 @@ use axum::Router;
 
 pub use api::{App, AppState};
 
+/// Resolves when the service should stop: Ctrl-C, or SIGTERM (a systemd stop, ORCH-3816 B), with which one. The
+/// SIGTERM handler is in place once this returns, so the signal never kills the process mid-write. Call inside the
+/// runtime. A job that was running reads `needs_key` on the next start (Jobs::open), as after any stop.
+pub fn shutdown_signal() -> impl std::future::Future<Output = &'static str> {
+    #[cfg(unix)]
+    let term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate());
+    async move {
+        #[cfg(unix)]
+        if let Ok(mut term) = term {
+            return tokio::select! {
+                _ = tokio::signal::ctrl_c() => "interrupt",
+                _ = term.recv() => "terminate",
+            };
+        }
+        let _ = tokio::signal::ctrl_c().await;
+        "interrupt"
+    }
+}
+
 /// The caller: its token's id (jobs belong to it, not to the name).
 #[derive(Clone, Debug)]
 pub struct Caller(pub String);
