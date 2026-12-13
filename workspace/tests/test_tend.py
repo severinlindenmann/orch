@@ -726,3 +726,139 @@ def test_a_start_hold_whose_reason_is_over_is_lifted_by_the_pass(proj, new_ticke
 
     monkeypatch.setattr(startask, "expire", broken)
     assert "lift" not in [a["action"] for a in tend.run(proj)["actions"]]  # a broken ask never stops the pass
+
+
+# ---------------------------------------------------------------- start when another ticket (ORCH-4060)
+
+
+def _waits(proj, tid):
+    t = tickets.load(proj, tid)
+    return t["status"], t.get("waiting_on")
+
+
+def test_a_wait_for_review_wakes_on_review_with_the_summary_and_results(proj, run, new_ticket, starts):
+    other, tid = new_ticket("Pricing page"), new_ticket("Announce it")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert _waits(proj, tid)[1]["on"] == "review"
+    tickets.apply_op(proj, other, lambda t: t.update(summary="Three plans, live on staging."), by="agent:x")
+    run("ref", "add", other, "https://github.com/o/r/pull/7")
+    _status(proj, other, "review")
+    assert _actions(tend.run(proj)) == [(tickets.load(proj, tid)["key"], "wake")]
+    text = next(i["text"] for i in runs.undelivered(proj, tid))
+    assert "«Pricing page»" in text and "is in Review now" in text
+    assert "Its summary: Three plans, live on staging." in text
+    assert "https://github.com/o/r/pull/7" in text
+    assert len(starts) == 1
+
+
+def test_a_wait_for_done_ignores_review_and_wakes_on_done(proj, run, new_ticket, starts):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}", "--event", "done")[0] == 0
+    _status(proj, other, "review")
+    assert tend.run(proj)["actions"] == [] and starts == []
+    _status(proj, other, "done")
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+    assert len(starts) == 1 and _waits(proj, tid) == ("active", None)
+    assert "is Done" in _history(proj, tid)[-1]
+
+
+def test_a_dropped_ticket_never_wakes_and_asks_the_person_once(proj, run, new_ticket, starts):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "dropped")
+    tend.run(proj)
+    tend.run(proj)
+    assert starts == []
+    t = tickets.load(proj, tid)
+    qs = [q for q in t["questions"] if q.get("kind") == "wait:start-when"]
+    assert len(qs) == 1 and qs[0]["options"] == ["Start anyway", "Drop it too"]
+    assert "was dropped" in qs[0]["text"] and t["status"] == "waiting"
+
+
+def test_start_anyway_starts_it_and_drop_it_too_drops_it(proj, run, new_ticket, starts):
+    other, a, b = new_ticket("crew"), new_ticket("a"), new_ticket("b")
+    for tid in (a, b):
+        assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "dropped")
+    tend.run(proj)
+    tickets.answer(proj, a, "q1", "Start anyway", "human:tester", "dashboard")
+    tickets.answer(proj, b, "q1", "Drop it too", "human:tester", "dashboard")
+    assert [s[0] for s in starts] == [a]
+    assert any("start" in i["text"] and "anyway" in i["text"] for i in runs.undelivered(proj, a))
+    assert tickets.load(proj, b)["status"] == "dropped"
+
+
+def test_an_old_wait_without_an_event_still_wakes_on_dropped(proj, new_ticket, starts):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    old = {"kind": "ticket", "ref": other}
+    tickets.apply_op(proj, tid, lambda t: t.update(status="waiting", waiting_on=old), by="agent:x")
+    _status(proj, other, "dropped")
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+    assert len(starts) == 1
+
+
+def test_two_passes_at_once_start_the_waiting_ticket_once(proj, run, new_ticket, starts, monkeypatch):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "review")
+    seen = tend.plan(proj, time.time())  # both passes looked before either acted
+    assert [r["action"] for r in seen] == ["wake"]
+    monkeypatch.setattr(tend, "plan", lambda root, now, **kw: [dict(r) for r in seen])
+    tend._run(proj, False, None)
+    tend._run(proj, False, None)
+    assert len(starts) == 1
+    assert len([i for i in runs.undelivered(proj, tid) if "is in Review now" in i["text"]]) == 1
+
+
+def test_a_click_that_clears_first_wins_and_the_pass_starts_nothing(
+    proj, run, new_ticket, starts, monkeypatch
+):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "review")
+    real = tend.plan
+
+    def plan_then_click(root, now, **kw):
+        out = real(root, now, **kw)
+        tickets.wait(root, tid, None, None, "human:tester", clear=True)  # Start now, between look and act
+        return out
+
+    monkeypatch.setattr(tend, "plan", plan_then_click)
+    tend.run(proj)
+    assert starts == []
+
+
+def test_an_unknown_ticket_asks_after_a_day_only(proj, run, new_ticket, starts):
+    tid = new_ticket("lead")
+    assert run("wait", tid, "--on", "ticket:t_gone99")[0] == 0
+    tend.run(proj)
+    assert tickets.load(proj, tid)["questions"] == []
+    w = {**tickets.load(proj, tid)["waiting_on"], "at": _since(25 * 3600)}
+    tickets.apply_op(proj, tid, lambda t: t.update(waiting_on=w), by="agent:x")
+    tend.run(proj)
+    q = tickets.load(proj, tid)["questions"][0]
+    assert "t_gone99 is not found" in q["text"] and q["options"] == ["Start anyway", "Remove the wait"]
+    assert starts == []
+
+
+def test_a_late_drop_it_too_never_drops_a_ticket_that_runs_meanwhile(proj, run, new_ticket, starts, child):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "dropped")
+    tend.run(proj)
+    _live(proj, tid, child(), idle_for=10)  # a person pressed Start now meanwhile
+    tickets.answer(proj, tid, "q1", "Drop it too", "human:tester", "dashboard")
+    assert tickets.load(proj, tid)["status"] != "dropped"
+    assert "changed nothing" in tickets.load(proj, tid)["history"][-1]["text"]
+
+
+def test_the_question_is_not_asked_once_the_wait_changed(proj, run, new_ticket):
+    from orch import startwhen
+
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    seen = tickets.load(proj, tid)
+    run("wait", tid, "--clear")  # cleared between the look and the question
+    with pytest.raises(tickets.Refused):
+        startwhen.ask(proj, seen, seen["waiting_on"], "dropped", other, tend.BY)
+    assert tickets.load(proj, tid)["questions"] == []

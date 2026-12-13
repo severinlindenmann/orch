@@ -308,3 +308,19 @@ def test_page_serves_the_card_script_and_markup(server):
     page = request(server, "/")[2].decode()
     assert 'id="checkup"' in page and "/web/checkup.js" in page
     assert page.index('id="checkup"') < page.index('id="overview"')  # the card sits above the overview
+
+
+@pytest.mark.parametrize("op", ["checkup.start", "checkup.test"])
+def test_ORCH_3806_start_gets_the_long_timeout_like_test(op, monkeypatch, tmp_path):
+    """Start reads the counts for its summary (~14 s at 4,469 runs): the 10 s write timeout cut it off."""
+    seen = {}
+
+    def fake(root, orch_bin, argv, timeout=None, deadline=None):
+        seen.update(timeout=timeout, room=deadline - actions.time.monotonic())
+        return 0, json.dumps({"ticket": "t_chk123", "result": "started"}), ""
+
+    monkeypatch.setattr(actions, "orch", fake)
+    args = {"id": PID} if op == "checkup.test" else {}
+    code, _, _ = actions.run_op(tmp_path, None, op, args)
+    assert code == 200
+    assert seen["timeout"] == actions.TEST_TIMEOUT and seen["room"] > actions.TEST_TIMEOUT

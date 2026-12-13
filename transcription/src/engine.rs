@@ -38,6 +38,13 @@ pub trait Engine: Send + Sync {
     }
 }
 
+/// Take a lock even when a thread panicked while holding it (ORCH-3816 E): what these locks guard stays valid after
+/// a panic (the model slot is only set after a load succeeded; voice detection starts afresh on every call), so a
+/// panic in one call must not refuse every later one until a restart.
+pub fn unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 type Loader = Box<dyn Fn() -> Result<Arc<dyn Engine>, String> + Send + Sync>;
 
 /// The model in memory only while it is used (scale to zero, ORCH-2644): the first transcription loads it,
@@ -66,7 +73,7 @@ impl OnDemand {
 
     /// The loaded engine, loading it now when needed (blocking: seconds).
     pub fn engine(&self) -> Result<Arc<dyn Engine>, String> {
-        let mut cur = self.current.lock().unwrap();
+        let mut cur = unpoisoned(&self.current);
         if let Some(e) = cur.as_ref() {
             return Ok(e.clone());
         }
@@ -84,7 +91,7 @@ impl OnDemand {
     }
 
     fn touch(&self) {
-        *self.last_used.lock().unwrap() = Instant::now();
+        *unpoisoned(&self.last_used) = Instant::now();
     }
 }
 
@@ -107,11 +114,11 @@ impl Engine for OnDemand {
         self.is_loaded.load(Ordering::SeqCst)
     }
     fn unload_if_idle(&self, idle: Duration) -> bool {
-        if self.last_used.lock().unwrap().elapsed() < idle {
+        if unpoisoned(&self.last_used).elapsed() < idle {
             return false;
         }
         let dropped = {
-            let mut cur = self.current.lock().unwrap();
+            let mut cur = unpoisoned(&self.current);
             self.is_loaded.store(false, Ordering::SeqCst);
             cur.take()
         };
@@ -244,9 +251,7 @@ mod whisper {
             let Some(v) = &self.vad else {
                 return Ok(vec![(0, samples.len())]);
             };
-            let mut v = v
-                .lock()
-                .map_err(|_| "voice detection is broken".to_string())?;
+            let mut v = super::unpoisoned(v);
             let segs = v
                 .segments_from_samples(vad_params(), samples)
                 .map_err(|e| format!("voice detection failed: {e}"))?;
