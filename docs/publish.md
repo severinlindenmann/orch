@@ -33,13 +33,16 @@ The link lasts 7 days unless you say `--days N` (up to 90) or `--permanent`. Put
 
 ## Check before sharing
 
-Run `orch publish check <path>` to run the upload secret check locally, without connecting or uploading.
+Run `orch publish check <path>` to run the upload checks locally, without connecting or uploading.
 A folder with `app.toml` is checked as an app; another folder is checked as a page bundle, and a file as a
-single file. The command uses the same file selection and scanner as uploading, reports files left out
-of page bundles, and returns a nonzero exit code on refusal. Content refusals list the affected files
-without printing secret values. `--json` gives a machine-readable result.
+single file. The command uses the same file selection and checks as uploading, reports files left out
+of page bundles, and returns a nonzero exit code on refusal. `--json` gives a machine-readable result.
+The file, folder and app names and every path inside are scanned for secrets; what is inside the files is
+not (owner decision ORCH-4021, R5.2: compressed video and pictures always looked like secrets). Secret-looking
+files (below) are still left out of page bundles, and a single file with such a name or in such a folder is
+refused (ORCH-4024).
 
-This checks the local files, not whether a deployed app's pages or pictures load. Publishing scans again
+This checks the local files, not whether a deployed app's pages or pictures load. Publishing checks the names again
 so edits made after checking cannot bypass the check.
 
 ## Keep a link, change what is behind it
@@ -471,9 +474,14 @@ font. The expiry comes from the `X-Orch-Expires-At` header of `/f/<id>/blob`. No
 | everything else (Word, Excel, PowerPoint, zip and other archives, programs) | card with the file name, kind and size, "No preview … yet", Download file |
 
 Folder format: `contracts/crypto.md` "Folder bundle" (vector `contracts/vectors/publish-bundle-v1.json`). The CLI
-leaves out dot files and folders (`.env`, `.git`), `node_modules`, `__pycache__`, symlinks and secret-looking files
+leaves out dot files and folders (`.env`, `.git`), `node_modules`, `__pycache__`, `secrets/` folders, symlinks and secret-looking files
 (`*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*.json`, `secrets.*`, ...), refuses
 names the viewer can't read (`\`, over 255 characters, not valid text), and prints the shared and left-out file names.
+An app (`orch publish app`) leaves out the same dot files and secret-looking files (its `secrets/` code folder stays in). A single file
+(`orch publish file <file>`, the dashboard's Share) follows the same rule and is refused instead (ORCH-4024): its own
+name, the name a link points to, and every folder on its way (inside the workspace counted from the workspace folder,
+outside it the whole path). Inside `.orch` only a ticket's files (`.orch/tickets/<id>/files/`) and the dashboard's
+upload folder (`.orch/run/share/`) are shared.
 
 How HTML stays safe (for security review):
 - The file page itself keeps a strict CSP: `script-src 'self'` (no inline, no eval), `img-src 'self' data: blob: https:` (https for images in markdown),

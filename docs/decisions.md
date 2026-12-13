@@ -3,6 +3,11 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-12 (ORCH-4021, owner): **orch publish no longer scans what is inside shared files for secrets** (R5.2
+  changed): every compressed video and some pictures were refused. The shared name, every path inside and the
+  `--note` are still scanned, and secret-looking files (dot files, keys, `credentials*.json`) stay left out of a
+  folder and an app. Relay sends, evidence writes and `orch secret scan` keep the full content scan. Owner picked
+  "remove completely" over "skip only media" (q1) and confirmed the R5.2 change (q2).
 - 2026-11-21 (ORCH-1036/ORCH-1273, owner): The workspace switcher keeps the person's own "Saved places" (dashboards,
   relay and publish pages) per browser and lists other networks because the person added them; this ends the 8 Nov
   rule that a workspace in another network is never listed. Places from a link are kept only after a tap; local
