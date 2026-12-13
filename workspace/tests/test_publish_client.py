@@ -11,7 +11,7 @@ import pytest
 from conftest import turn_on
 from fakes import WS
 
-from orch import publish
+from orch import publish, secretscan
 from orch.errors import Refused
 
 VEC_DIR = Path(__file__).resolve().parents[2] / "contracts/vectors"
@@ -532,6 +532,24 @@ def test_list_wording(proj, run, pub, fields, words):
         fields["public"] = not fields["auth"]  # the server sends `public` as well
     code, out, _ = run("publish", "list")
     assert f"running, {words}," in out
+
+
+def test_list_says_what_an_app_keeps_in_s3_only_when_the_server_does(proj, run, pub):
+    """ORCH-4026: a server that keeps big files in S3 sends `storage` per app; without it nothing changes."""
+    connect(run, pub)
+    make_app(proj)
+    run("publish", "app", "myapp")
+    code, out, _ = run("publish", "list")
+    assert code == 0 and "in S3" not in out
+    pub.apps["weekly-report"].setdefault("extra", {})["storage"] = {
+        "local_files": 3,
+        "local_bytes": 2048,
+        "s3_files": 2,
+        "s3_bytes": 50 * 1024 * 1024,
+        "s3": True,
+    }
+    code, out, _ = run("publish", "list")
+    assert code == 0 and "files: 3 on publish" in out and "2 in S3" in out
 
 
 def test_app_manifest_errors(proj, run, pub):
@@ -1263,7 +1281,7 @@ def test_utf16_file_with_a_secret_is_scanned_not_skipped():
 
 def test_token_on_a_chunk_boundary_is_found():
     line = ("y" * 99 + "\n") * 5000  # 500 KB per chunk of text
-    pad = "z" * (publish.CHUNK - 10)  # one long line: the token straddles the first cut
+    pad = "z" * (secretscan.MAX_BYTES - 10)  # one long line: the token straddles the first cut
     data = (pad + f" {PLANT}\n" + line).encode()
     with pytest.raises(Refused):
         publish.scan_files(None, [("min.js", data)])

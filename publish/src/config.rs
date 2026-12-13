@@ -9,6 +9,26 @@ pub struct Config {
     pub private_listen: Option<String>,
     pub private_url: Option<String>,
     pub max_file_mb: u64,
+    /// Upload bodies (files and app bundles) held in memory at the same time, over all workspaces (ORCH-4008).
+    pub uploads_at_once: usize,
+    /// How long an upload waits for its turn before the answer "busy" (503).
+    pub upload_wait_ms: u64,
+    /// A whole upload body at most this long; a slow or stalled one gives its turn back (408).
+    pub upload_secs: u64,
+    /// Seconds an upload may send nothing before it is ended (408).
+    pub upload_idle_secs: u64,
+    /// Slowest average upload speed in KB/s once past `upload_grace_secs` (else 408, checked on the clock), so a
+    /// trickle of bytes cannot hold a turn for the whole `upload_secs`; 0 = no floor. Lower it for honest slow
+    /// uplinks (32 KB/s is about 0.26 Mbit/s).
+    pub upload_min_kbps: u64,
+    pub upload_grace_secs: u64,
+    /// Uploads one workspace may read at the same time (a further one gets 429 before its body is read). Kept
+    /// well below `uploads_at_once` so a few workspaces cannot hold every turn: `from_env` caps it at a quarter.
+    pub uploads_per_workspace: usize,
+    /// Per workspace: most files, most stored file bytes and most apps (ORCH-4008; 0 = no limit).
+    pub workspace_max_files: i64,
+    pub workspace_max_mb: u64,
+    pub workspace_max_apps: i64,
     pub default_days: i64,
     pub max_days: i64,
     pub admin_token: String,
@@ -44,6 +64,10 @@ pub struct Config {
     pub domain_error: Option<String>,
     /// The note the server's once-a-day look for a newer version leaves (`update`); read only.
     pub update_note: PathBuf,
+    /// Big files in an S3 store (ORCH_PUBLISH_S3_*, ORCH-4026). None: everything stays on this disk.
+    pub s3: Option<crate::s3::S3Config>,
+    /// A refused ORCH_PUBLISH_S3_* setting: `validate` stops the start with it (fail closed).
+    pub s3_error: Option<String>,
 }
 
 /// One app served on its own host name: its own origin, so it runs without the shared-origin sandbox.
@@ -172,6 +196,16 @@ impl Config {
             private_listen: None,
             private_url: None,
             max_file_mb: 100,
+            uploads_at_once: 4,
+            upload_wait_ms: 5_000,
+            upload_secs: 900,
+            upload_idle_secs: 30,
+            upload_min_kbps: 32,
+            upload_grace_secs: 30,
+            uploads_per_workspace: 1,
+            workspace_max_files: 2_000,
+            workspace_max_mb: 5_120,
+            workspace_max_apps: 20,
             default_days: 7,
             max_days: 90,
             admin_token,
@@ -194,6 +228,8 @@ impl Config {
             domain_reserved: Vec::new(),
             domain_error: None,
             update_note: crate::update::NOTE_FILE.into(),
+            s3: None,
+            s3_error: None,
         }
     }
 
@@ -220,6 +256,18 @@ impl Config {
             .map(|v| v.trim().trim_end_matches('/').to_string())
             .filter(|v| !v.is_empty());
         c.max_file_mb = env_or("MAX_FILE_MB", c.max_file_mb);
+        c.uploads_at_once = env_or("UPLOADS_AT_ONCE", c.uploads_at_once).max(1);
+        c.upload_wait_ms = env_or("UPLOAD_WAIT_MS", c.upload_wait_ms);
+        c.upload_secs = env_or("UPLOAD_SECS", c.upload_secs).max(1);
+        c.upload_idle_secs = env_or("UPLOAD_IDLE_SECS", c.upload_idle_secs).max(1);
+        c.upload_min_kbps = env_or("UPLOAD_MIN_KBPS", c.upload_min_kbps).min(1 << 30);
+        // at least 1 s: with no grace time an upload whose first bytes are not already there would get 408
+        c.upload_grace_secs = env_or("UPLOAD_GRACE_SECS", c.upload_grace_secs).clamp(1, 3600);
+        c.uploads_per_workspace = env_or("UPLOADS_PER_WORKSPACE", c.uploads_per_workspace)
+            .clamp(1, (c.uploads_at_once / 4).max(1));
+        c.workspace_max_files = env_or("WORKSPACE_MAX_FILES", c.workspace_max_files);
+        c.workspace_max_mb = env_or("WORKSPACE_MAX_MB", c.workspace_max_mb).min(1 << 40);
+        c.workspace_max_apps = env_or("WORKSPACE_MAX_APPS", c.workspace_max_apps);
         c.default_days = env_or("DEFAULT_DAYS", c.default_days);
         c.max_days = env_or("MAX_DAYS", c.max_days);
         c.health_secs = env_or("HEALTH_SECS", c.health_secs);
@@ -262,6 +310,10 @@ impl Config {
             Ok(r) => c.domain_reserved = r,
             Err(e) => c.domain_error = Some(e),
         }
+        match crate::s3::from_env(var) {
+            Ok(s) => c.s3 = s,
+            Err(e) => c.s3_error = Some(e),
+        }
         if let Some(r) = var("APP_PORTS") {
             if let Some((a, b)) = r.split_once('-') {
                 if let (Ok(a), Ok(b)) = (a.parse(), b.parse()) {
@@ -279,6 +331,9 @@ impl Config {
             return Err(e.clone());
         }
         if let Some(e) = &self.domain_error {
+            return Err(e.clone());
+        }
+        if let Some(e) = &self.s3_error {
             return Err(e.clone());
         }
         if self.private_listen.is_some() != self.private_url.is_some() {

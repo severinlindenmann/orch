@@ -743,7 +743,9 @@ def _run_publish(args, root: Path, out) -> None:
         for f in r["files"]:
             nm = f.get("name") or "(unnamed file)"
             pin = "  (pinned)" if f.get("pinned") else ""
-            lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{pin}")
+            # only when the server keeps big files in S3 (ORCH-4026)
+            where = "  in S3" if f.get("stored") == "s3" else ""
+            lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
         for a in r["apps"]:
             vis = publish.describe(a)
             link = a.get("link") or a["url"]
@@ -751,6 +753,11 @@ def _run_publish(args, root: Path, out) -> None:
             lines.append(
                 f"app   {a['name']}  {a['status']}, {vis}, {_exp(a['expires_at'])}{pin}\n      {link}"
             )
+            st = a.get("storage")
+            if isinstance(st, dict) and (st.get("s3_files") or st.get("local_files")):
+                local = f"{st.get('local_files', 0)} on publish ({_size(st.get('local_bytes', 0))})"
+                in_s3 = f"{st.get('s3_files', 0)} in S3 ({_size(st.get('s3_bytes', 0))})"
+                lines.append(f"      files: {local}, {in_s3}")
         out(args, r, "\n".join(lines) or "Nothing shared yet. Try: orch publish file <path>")
     elif sub == "settings":
         r = publish.app_settings(
@@ -878,6 +885,8 @@ _STATE_WORDS = {
 
 # an old peer's unsigned message (ORCH-2764): plain words, and what to do
 _UNSIGNED = "unsigned refused: it needs an orch update"
+# a message from a newer orch with a field this one does not know (ORCH-3713): this computer needs the update
+_NEWER = "from a newer orch: update orch on this computer"
 
 
 def run_contacts(args, root: Path, out) -> None:
@@ -923,6 +932,7 @@ def run_contacts(args, root: Path, out) -> None:
             f"{_STATE_WORDS[c['state']]}"
             + (f"  ({c['held']} held)" if c["held"] else "")
             + (f"  ({c['unsigned']} {_UNSIGNED})" if c.get("unsigned") else "")
+            + (f"  ({c['newer']} {_NEWER})" if c.get("newer") else "")
             for c in items
         ]
         out(args, {"items": items}, "\n".join(lines) or "No workspaces yet. Run: orch relay refresh")

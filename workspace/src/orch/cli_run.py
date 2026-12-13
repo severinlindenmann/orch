@@ -439,7 +439,8 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
     runs.settle_orphan(root, tid)  # Working with no agent for a while: Ready (status matches reality)
     runs.check_start_timeout(root, tid)  # a start that never got an agent says why
     rec = runs.read(root, tid)
-    waiting = len(runs.undelivered(root, tid))
+    queued = runs.undelivered(root, tid)
+    waiting = len(queued)
     if not rec:
         # human_pending_ids: input a person wrote that waits for a run (the automation host starts one for it,
         # once per id). An agent's queued input is never in it.
@@ -449,7 +450,12 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         data["waiting_input"] = _waiting_input(root, tid)
         data["sent_input"] = _sent_input(root, tid)
         data["stop_held_ids"] = runs_live.stop_held(root, tid, human)  # a person stopped: no restart for them
-        line = [t for t, _ in runs_live.waiting_line(root)]
+        # ORCH-3671: only a ticket with a queued start that waits for a slot can be in the line, so only then
+        # is the whole line read (every pending file of the workspace). The dashboard asks this for 30 tickets
+        # on every state build; the line read for each of them was 94% of that (1.6 s at 2,800 pending files)
+        # and kept an idle dashboard near one full processor on a busy workspace.
+        slots = any(i.get("via") == "slots" for i in queued)
+        line = [t for t, _ in runs_live.waiting_line(root)] if slots else []
         if tid in line:  # ORCH-2296: its start waits in line; say why, and who starts it
             data["line"] = _line_place(root, tid, line)
             text = _line_text(n, data["line"])
@@ -845,6 +851,9 @@ def dispatch(args, root: Path) -> bool:
             if args.priority not in (None, "low") or args.mode not in (None, "oneshot"):
                 raise Refused("--prepare always runs one step at a time, in the low-priority line.")
             r = runs.start(root, tid, by, agent=agent, prepare=True)
+            if r.get("skipped") and r.get("signin"):  # the helper is signed out (ORCH-3774)
+                _out(args, r, f"Not prepared now. {r['skipped']}; it is prepared after the sign-in.")
+                return True
             if r.get("skipped"):  # a guard said no, without an AI call (ORCH-741)
                 _out(args, r, f"Not prepared: {r['skipped']}. The ticket stays as it is; Start still works.")
                 return True
