@@ -22,9 +22,10 @@ import pytest
 N = 10_000
 HEADROOM = 1.3  # fail on more than 30 % slower than the baseline ratio
 # A start reads ticket files on several threads, the yardstick on one: on a runner with few cores the start gains
-# less, so its ratio is higher (4-core CI, 10 Dec: first 11.5, restart 7.3 against 7.7 and 4.2 here). Below 8
-# cores the start ratios get this much more room; the bar still catches the minutes-long first load of 9 Dec.
-FEW_CORES_HEADROOM = 2.0
+# less, so its ratio is higher and swings between runs (4-core CI: restart 7.3 on 10 Dec, 9.0 on 13 Dec with the
+# same code as 3.7-4.2 here; first 11.5-12.2 against 7.7). Below 8 cores the start ratios get this much more room;
+# the bar still catches the minutes-long first load of 9 Dec (a ratio in the hundreds).
+FEW_CORES_HEADROOM = 3.0
 # ratio = best-of-2 seconds / best-of-3 seconds of the read yardstick. 10 Dec 2026, develop machine (12 cores,
 # load 6-9), the core in the server's process as in a real start, each start its own process, answers gzipped:
 # read 0.34-0.44 s, first start 2.6-3.4 s, restart 1.4-1.6 s, warm 0.04-0.05 s (live state 620 KB).
