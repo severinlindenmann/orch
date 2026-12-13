@@ -13,7 +13,8 @@ from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 
 def pytest_sessionfinish(session, exitstatus):
-    check_real_home(session)  # the real ~/.orch-tool, services jobs and programs a test left running (ORCH-4072)
+    # the real ~/.orch-tool, services jobs and programs a test left running (ORCH-4072)
+    check_real_home(session)
 
 
 @pytest.fixture
