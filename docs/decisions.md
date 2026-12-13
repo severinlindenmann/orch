@@ -204,6 +204,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   `ORCH_PUBLISH_DOMAIN_IPS`. A name is the app's only after a TXT code that proves the workspace controls it and
   addresses that are exactly the server's; the proxy gets https for a name only after the server said yes
   (`/_/ask-domain`, answered on the server itself only). The operator's `ORCH_PUBLISH_APP_HOSTS` stays as it is.
+  ORCH-3687 (security sweep 2026-12-10): the TXT code stays and is looked up again (every 6 h); 3 misses in a row
+  end the name, and a workspace whose code replaced the holder's takes it at once, so a lapsed or sold domain never
+  serves the old app under its new holder's name.
 - 2026-11-30 (ORCH-2517): **a phone writes numbers that are not whole as whole numbers** (contracts/msgsig.md,
   Numbers with a fraction). Degrees and pin spots go out in whole millionths (`lat_e6`, `lon_e6`, `x_e6`, `y_e6`),
   recording lengths in whole seconds, accuracy in whole metres; the message format of ORCH-1027 itself is unchanged

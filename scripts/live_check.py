@@ -64,6 +64,8 @@ RETRY_S = 5
 # addresses of other sites, no name lookup: does this machine reach the internet at all (said in the result)
 CONTROL = ["1.1.1.1", "9.9.9.9"]
 EXIT_UNREACHABLE = 3
+# Cloudflare's trace page answers with this machine's public address (ip=...), for the server team (13 Dec)
+OWN_ADDRESS_URL = "https://1.1.1.1/cdn-cgi/trace"
 # `orch` refuses every command for a few minutes while it updates itself (4 Dec 18:00): wait that out
 UPDATING_WAIT_S = 300
 UPDATING_POLL_S = 30
@@ -241,6 +243,21 @@ def reach(host: str, port: int = 443, timeout: float = TIMEOUT) -> str:
         return "no route" if e.errno in NO_ROUTE else (e.strerror or type(e).__name__).lower()
 
 
+def own_address() -> str:
+    """This machine's public address as other sites see it, or 'unknown': the server team can then look for
+    its packets at the given time (Management's ask, MGMT-101)."""
+    try:
+        _, body = fetch(
+            urllib.request.Request(OWN_ADDRESS_URL, headers={"User-Agent": "orch-live-check"}), 5, 1
+        )
+    except OSError:
+        return "unknown"
+    for line in body.decode("ascii", "replace").splitlines():
+        if line.startswith("ip="):
+            return line[3:].strip()[:45] or "unknown"
+    return "unknown"
+
+
 def network_line(bases: list[str]) -> tuple[str, bool]:
     """Which address timed out and whether other sites answer, since a connection error names only the
     last address tried (on GitHub's machines: 'Network is unreachable' from IPv6, which they lack, 12 Dec).
@@ -254,7 +271,9 @@ def network_line(bases: list[str]) -> tuple[str, bool]:
     if addrs:
         parts = [f"{a} {st}" for a, st in states.items()]
     parts += [f"other site {c} {reach(c)}" for c in CONTROL]
-    return "port 443 from here: " + ", ".join(parts), "reached" in states.values()
+    when = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%SZ")
+    head = f"this machine's address {own_address()} at {when}; port 443 from here: "
+    return head + ", ".join(parts), "reached" in states.values()
 
 
 def admin_ports_closed(hosts: str | list[str]) -> str:
