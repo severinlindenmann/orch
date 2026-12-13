@@ -283,6 +283,40 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
     return data
 
 
+FRESH_SECS = 180  # the watchers trust a read this long (the same round reads just before them)
+
+
+def _stamp(text) -> float | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    except ValueError:
+        return None
+
+
+def fresh(root: Path, at: float, max_age: float = FRESH_SECS) -> dict[str, dict]:
+    """{pull request key (owner/name#n, lower case): row} from prs.json, only of repositories read without an error
+    in the last max_age seconds before `at`. The Merge when green and failed-checks watchers look here first and ask
+    GitHub only when a row says they could have something to do (ORCH-3818: before, every linked open pull request
+    cost one or two GitHub reads every minute). {} when prs.json is missing or old: the watchers then ask GitHub."""
+    try:
+        data = load(root)
+    except Exception:  # noqa: BLE001 - an unreadable prs.json only costs the GitHub reads it would save
+        return {}
+    ok = set()
+    for repo, rec in data["repos"].items():
+        t = _stamp(rec.get("polled_at")) if isinstance(rec, dict) and not rec.get("error") else None
+        if t is not None and 0 <= at - t <= max_age:
+            ok.add(repo.lower())
+    out: dict[str, dict] = {}
+    for r in data["prs"].values():
+        if not isinstance(r, dict) or not isinstance(r.get("number"), int):
+            continue
+        repo = str(r.get("repo") or "").lower()
+        if repo in ok and isinstance(r.get("head_sha"), str) and r["head_sha"]:
+            out[f"{repo}#{r['number']}"] = r
+    return out
+
+
 KNOWN_MERGE = ("ready", "blocked", "behind", "conflict")
 
 
