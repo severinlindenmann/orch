@@ -13,6 +13,7 @@ class Node {
   prepend(...nodes) { const old = [...this.children]; for (const n of old) n.parent = null; this.children = []; this.append(...nodes, ...old); }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   get firstChild() { return this.children[0]; }
+  after(...nodes) { const p = this.parent, at = p.children.indexOf(this) + 1; for (const n of nodes) { n.parent?.children.splice(n.parent.children.indexOf(n), 1); n.parent = p; } p.children.splice(at, 0, ...nodes); }
   setAttribute(k, v) { this[k] = v; }
   removeAttribute(k) { delete this[k]; }
   addEventListener(k, fn) { (this.listeners[k] ||= []).push(fn); }
@@ -883,4 +884,63 @@ test('ORCH-3732: Start now stays off while a save runs, also when the state chan
   saveBtn(s).disabled = true;  // what the submit sets while it saves
   vm.runInContext('newTicketSay()', s.c);
   assert.equal(startNow(s).disabled, true);
+});
+
+// ORCH-4061 (owner picked variant C of draft ORCH-4055): Start after a ticket beside Add files
+const OTHERS = [
+  {id:'t_old001', key:'ORCH-11', title:'Old work', status:'active', created:'2026-12-01T10:00:00Z'},
+  {id:'t_new002', key:'ORCH-12', title:'Pricing page', status:'active', created:'2026-12-10T10:00:00Z'},
+  {id:'t_rev003', key:'ORCH-15', title:'Price list', status:'review', created:'2026-12-02T10:00:00Z'},
+  {id:'t_done04', key:'ORCH-9', title:'Finished', status:'done', created:'2026-12-11T10:00:00Z'}];
+const swHelpers = {DashHelpers:{scrubText:x => x, statusWord:s => ({active:'Working', review:'Review'})[s] || s}};
+const swToggle = s => walk(s.d).find(n => n.textContent === '＋ Start after a ticket');
+const swBox = s => walk(s.d).find(n => n.className === 'start-when');
+// the other tickets plus the one the form makes (so the form finds what it made), and every op sent
+function swSetup(settings, list = OTHERS) {
+  const items = [...list], calls = [];
+  const act = async (op, args) => { calls.push({op, args}); if (op === 'ticket.new') items.push({id:'new', title:args.title, status:'open'}); return {ok:true, state:{}}; };
+  return {...setupWith(settings, swHelpers, {tickets:() => items, act}), calls};
+}
+test('ORCH-4061: Start after a ticket sits in the file row, opens the block and Save waits without preparing', async () => {
+  const s = swSetup(HELPER);
+  const toggle = swToggle(s);
+  assert.ok(toggle, 'the button is offered');
+  assert.ok(toggle.parent.className.includes('new-ticket-file-bar'));
+  assert.equal(swBox(s).hidden, true);
+  await toggle.click();
+  const box = swBox(s), selects = walk(box).filter(n => n.tag === 'select');
+  assert.equal(box.hidden, false); assert.equal(toggle.hidden, true);
+  // open tickets only, newest first; the default event is in Review
+  assert.equal(selects[0].children.map(o => o.value).join(), 't_new002,t_rev003,t_old001');
+  assert.equal(selects[0].children[0].textContent, 'ORCH-12 · Pricing page · Working');
+  assert.equal(selects[1].value, 'review');
+  assert.match(text(box), /ORCH-12 is Working now\. This ticket waits; Claude starts when ORCH-12 is in Review/);
+  assert.equal(saveBtn(s).textContent, 'Save and wait');
+  assert.match(text(s.d), /Nothing starts now\. When it starts it may cost money\./);
+  assert.equal(startNow(s).parent.hidden, true, 'Start now steps aside');
+  s.input.value = 'Write the newsletter'; await s.input.fire('input');
+  await s.form.fire('submit');
+  const made = s.calls.find(x => x.op === 'ticket.new');
+  assert.equal(JSON.stringify(made.args.start_when), JSON.stringify({ref:'t_new002', on:'review'}));
+  assert.ok(!s.calls.some(x => x.op === 'run.start'), 'a waiting ticket is neither prepared nor started');
+});
+test('ORCH-4061: Remove takes the choice back; an other ticket already in Review starts it at once', async () => {
+  const s = swSetup(HELPER);
+  await swToggle(s).click();
+  await walk(swBox(s)).find(n => n.textContent === 'Remove').click();
+  assert.equal(swBox(s).hidden, true); assert.equal(saveBtn(s).textContent, 'Save ticket');
+  assert.equal(startNow(s).parent.hidden, false);
+  await swToggle(s).click();
+  const pick = walk(swBox(s)).find(n => n.tag === 'select');
+  pick.value = 't_rev003'; await pick.fire('change');
+  assert.match(text(swBox(s)), /ORCH-15 is already in Review: Claude starts as soon as you save\./);
+  assert.equal(saveBtn(s).textContent, 'Save and start');
+  s.input.value = 'Use the price list'; await s.input.fire('input');
+  await s.form.fire('submit');
+  assert.equal(s.calls.find(x => x.op === 'ticket.new').args.start_when, undefined);
+  assert.ok(s.calls.some(x => x.op === 'run.start' && !x.args.prepare), 'it starts as soon as it is saved');
+});
+test('ORCH-4061: no open ticket or no helper: no Start after a ticket', () => {
+  assert.equal(swToggle(swSetup(HELPER, [OTHERS[3]])), undefined);
+  assert.equal(swToggle(swSetup(null)), undefined);
 });

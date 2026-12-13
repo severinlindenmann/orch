@@ -2959,6 +2959,48 @@ function ticketMenuItem(icon, label, click, key, attrs = {}, after = null) {
   return node;
 }
 // ORCH-248: "Show me the plan first" stays visible on the ticket after it was made (the plan card only shows while the plan waits).
+// ORCH-4061 (owner picked variant C of draft ORCH-4055): a ticket that starts after another one. The waiting ticket says
+// after which and when, with Start now and Remove the wait (both a ticket.patch on the revision shown, so a wake by
+// the watcher meanwhile is never undone); the other ticket says what starts next. A dropped other ticket asks its one
+// question (the core's Start anyway / Drop it too) in the question card above. Styles: kit .wait-card.
+const START_WHEN_WORDS = {review:'is in Review', done:'is Done'};
+const startWhenEvent = w => START_WHEN_WORDS[w?.on] || 'is in Review or Done';
+const startWhenSame = (o, ref) => !!o && typeof ref === 'string' && ref !== '' && (o.id === ref || String(o.key || '').toLowerCase() === ref.toLowerCase());
+function startWhenLink(o, ref) {
+  return o ? h('a', {href:href(o.id)}, (o.key || o.id) + ' · ' + clean(o.title || '')) : h('span', {}, /^t_[a-z0-9]+$/.test(String(ref)) ? 'another ticket' : clean(ref));
+}
+function ticketStartWhenCard(t) {
+  const w = t.waiting_on || {};
+  let waits = null;  // a ticket in a chain both waits and has one waiting on it: both cards
+  if (t.status === 'waiting' && w.kind === 'ticket' && w.ref && !questions(t).length) {
+    // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
+    const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
+    const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
+    const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
+    const now = other ? (other.key || other.id) + ' is ' + window.DashHelpers.statusWord(other.status, other.started) + ' now.' : 'That ticket is not found here.';
+    const clear = async (start) => {
+      const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
+      if (!r?.ok) return;
+      if (!start) { window.orch.toast('The wait is removed. The ticket is in To do.', 'ok'); return; }
+      const run = await act('run.start', {ticket:t.id}, {quiet:true});
+      if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
+    };
+    waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
+      h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
+      h('p', {className:'meta'}, now),
+      h('div', {className:'actions'},
+        ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
+        ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
+  }
+  if (['done', 'dropped'].includes(t.status)) return waits;
+  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && (startWhenSame(t, o.waiting_on.ref)));
+  if (!next.length) return waits;
+  const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
+  const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
+  const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
+    h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
+  return waits ? [waits, nextCard] : nextCard;
+}
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
   const planned = array(t.questions).some(q => String(q.text || '').startsWith('Plan ready') && q.answer != null);
@@ -3091,6 +3133,7 @@ function detail(t) {
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
+    ticketStartWhenCard(t),
     ticketPlanFirstLine(t, !!planQ),
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
