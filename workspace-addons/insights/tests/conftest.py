@@ -22,9 +22,9 @@ def _fresh_counts():
     """Every test reads its own counts: the few seconds one answer is kept (ORCH-2288) never cross tests."""
     from orch_insights import server
 
-    server.forget_counts()
+    server.clear_kept()
     yield
-    server.forget_counts()
+    server.clear_kept()
 
 
 @pytest.fixture(autouse=True)
