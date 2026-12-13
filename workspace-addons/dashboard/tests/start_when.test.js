@@ -1,0 +1,68 @@
+'use strict';
+// ORCH-4061 (owner picked variant C of draft ORCH-4055): the ticket page shows a wait on another ticket.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const WEB = path.join(__dirname, '../src/orch_dashboard/web');
+const helpers = require(path.join(WEB, 'helpers.js'));
+const src = fs.readFileSync(path.join(WEB, 'pages/ticket.js'), 'utf8');
+const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false)});
+const text = n => !n ? '' : typeof n === 'string' ? n : (n.children || []).map(text).join('');
+const nodes = n => n && typeof n === 'object' ? [n, ...(n.children || []).flatMap(nodes)] : [];
+
+function ctx(all) {
+  const calls = [], toasts = [];
+  const c = {h, clean:v => String(v ?? ''), href:id => '#ticket/' + id, tickets:() => all, questions:t => (t.questions || []).filter(q => q.answer == null),
+    state:{settings:{agents:[{name:'claude', label:'Claude', chosen:true}, {name:'codex', label:'Codex'}]}}, window:{DashHelpers:helpers, orch:{toast:(...x) => toasts.push(x)}},
+    act:async (op, args) => { calls.push({op, args}); return {ok:true}; },
+    ticketButton:(label, cls, click, attrs = {}) => { const b = h('button', {className:'btn ' + cls, ...attrs}, label); b.onclick = click; return b; }};
+  vm.createContext(c);
+  vm.runInContext(src.slice(src.indexOf('const START_WHEN_WORDS'), src.indexOf('function ticketPlanFirstLine')), c);
+  return {c, calls, toasts};
+}
+const other = {id:'t_pri012', key:'ORCH-12', title:'Pricing page', status:'active'};
+const waiting = {id:'t_new061', key:'ORCH-61', title:'Newsletter', status:'waiting', revision:7, waiting_on:{kind:'ticket', ref:'ORCH-12', on:'review'}};
+
+test('the waiting ticket says after which ticket it starts, with Start now and Remove the wait', async () => {
+  const {c, calls, toasts} = ctx([other, waiting]);
+  const card = c.ticketStartWhenCard(waiting);
+  assert.equal(card.attrs.className, 'wait-card');
+  assert.equal(text(card.children[0]), 'Claude starts by itself when ORCH-12 · Pricing page is in Review. It gets that ticket’s summary and results.');
+  assert.equal(nodes(card).find(n => n.tag === 'a').attrs.href, '#ticket/t_pri012');
+  assert.equal(text(card.children[1]), 'ORCH-12 is Working now.');
+  const [start, remove] = nodes(card).filter(n => n.tag === 'button');
+  await start.onclick();
+  // the wait is cleared on the revision shown (a wake meanwhile wins), then the helper starts
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    {op:'ticket.patch', args:{ticket:'t_new061', data:{status:'ready'}, if_revision:7}}, {op:'run.start', args:{ticket:'t_new061'}}]);
+  calls.length = 0; await remove.onclick();
+  assert.deepEqual(calls.map(x => x.op), ['ticket.patch']);
+  assert.match(toasts.at(-1)[0], /The wait is removed/);
+});
+test('Done as the event, and a question open (dropped other ticket): the question card speaks instead', () => {
+  const {c} = ctx([other]);
+  const done = {...waiting, waiting_on:{kind:'ticket', ref:'t_pri012', on:'done'}};
+  assert.match(text(c.ticketStartWhenCard(done)), /^Claude starts by itself when ORCH-12 · Pricing page is Done\./);
+  assert.match(text(c.ticketStartWhenCard({...done, owner:'agent:codex'})), /^Codex starts by itself/);
+  assert.equal(c.ticketStartWhenCard({...done, questions:[{id:'q1', text:'ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?'}]}), null);
+});
+test('the other ticket says what starts next; nothing when nothing waits on it or it is finished', () => {
+  const second = {...waiting, id:'t_new062', key:'ORCH-62', title:'Flyer', waiting_on:{kind:'ticket', ref:'t_pri012', on:'done'}};
+  let {c} = ctx([other, waiting]);
+  const card = c.ticketStartWhenCard(other);
+  assert.equal(card.attrs.className, 'wait-card next');
+  assert.equal(text(card), 'Next: ORCH-61 · Newsletter starts when this is in Review.');
+  ({c} = ctx([other, waiting, second]));
+  assert.equal(text(c.ticketStartWhenCard(other)), 'Next: ORCH-61 · Newsletter, ORCH-62 · Flyer start when this is in Review or Done.');
+  assert.equal(c.ticketStartWhenCard({...other, status:'done'}), null);
+  ({c} = ctx([other]));
+  assert.equal(c.ticketStartWhenCard(other), null);
+});
+test('the status line names the event; an old wait keeps its words', () => {
+  const all = [other];
+  assert.equal(helpers.waitWords(waiting, all), 'Starts when ORCH-12 is in Review');
+  assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12', on:'done'}}, all), 'Starts when ORCH-12 is Done');
+  assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12'}}, all), 'Waits for ORCH-12');
+});

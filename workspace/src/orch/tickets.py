@@ -1535,7 +1535,7 @@ def create(
         from orch import startwhen
 
         ticket["status"], ticket["waiting_on"] = "waiting", dict(waiting_on)
-        add_history(ticket, by, startwhen.note(waiting_on), at=t)
+        add_history(ticket, by, startwhen.note(waiting_on, root), at=t)
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
     save(
@@ -5911,7 +5911,7 @@ def wait(
 
             startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
             w = startwhen.value(w["ref"], event or startwhen.DEFAULT)
-            note = startwhen.note(w)
+            note = startwhen.note(w, root)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)

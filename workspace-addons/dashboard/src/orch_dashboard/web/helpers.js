@@ -50,6 +50,8 @@
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
+      // ORCH-4061: a wait with an event says when it starts: "Starts when ORCH-12 is in Review"
+      if (w.on === 'review' || w.on === 'done') return 'Starts when ' + (other ? other.key || other.title : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');
     }
     // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone

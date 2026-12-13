@@ -147,6 +147,60 @@ function ticketFormPage(host) {
 }
 // The due date uses the shared date picker (kit/date.js: UI.date); a hidden input keeps the chosen day for the form.
 // New ticket (its own page, or a window where no page host is given) / edit ticket (a sheet).
+/* ORCH-4061 (owner picked variant C of draft ORCH-4055): "＋ Start after a ticket" sits in the row with Add files.
+   It opens one block: the ticket this one starts after (open tickets, newest first), when (is in Review, the default, or
+   is Done) and one line what happens. value() is null while it is not in use, else {ref, on, label, now}; now = the other
+   ticket is there already, so Save starts it. The core checks the rest (a loop, a dropped ticket). Styles: kit .start-when. */
+const START_WHEN_ON = {review:'is in Review', done:'is Done'};
+function ticketStartWhenChoices() {
+  const all = typeof tickets === 'function' ? tickets() : [];
+  return all.filter(o => o && o.id && !['done', 'dropped'].includes(o.status) && !o.role)
+    .sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
+}
+function ticketStartWhen(row, after, changed, who) {
+  const choices = ticketStartWhenChoices();
+  if (!choices.length) return null;  // nothing to start after: no button
+  const H = window.DashHelpers, name = o => o.key || o.id, word = o => H?.statusWord ? H.statusWord(o.status, o.started) : o.status;
+  const toggle = button('＋ Start after a ticket', 'btn outline sm new-ticket-start-when', () => use(true, true));
+  toggle.setAttribute('aria-expanded', 'false');
+  const box = el('div', 'start-when'); box.id = 'new-ticket-start-when-' + serial; box.hidden = true;
+  toggle.setAttribute('aria-controls', box.id);
+  const head = el('div', 'start-when-head'), remove = button('Remove', 'btn ghost sm', () => use(false, false));
+  head.append(el('h3', '', 'Start by itself when'), remove);
+  const pick = el('select', 'input'), when = el('select', 'input');
+  pick.id = box.id + '-ticket'; when.id = box.id + '-on';
+  for (const o of choices) { const opt = el('option', '', name(o) + ' · ' + clean(o.title || '').slice(0, 80) + ' · ' + word(o)); opt.value = o.id; pick.append(opt); }
+  for (const [k, words] of Object.entries(START_WHEN_ON)) { const opt = el('option', '', words); opt.value = k; when.append(opt); }
+  pick.value = choices[0].id; when.value = 'review';
+  const l1 = el('label', '', 'Ticket'), l2 = el('label', '', 'When it'); l1.htmlFor = pick.id; l2.htmlFor = when.id; l1.append(pick); l2.append(when);
+  const line = el('p', 'meta start-when-line'); line.setAttribute('role', 'status');
+  const fields = el('div', 'start-when-row'); fields.append(l1, l2);
+  box.append(head, fields, line);
+  row.append(toggle); after.after(box);
+  let on = false;
+  const other = () => choices.find(o => o.id === pick.value);
+  const value = () => {
+    const o = on ? other() : null;
+    if (!o) return null;
+    const ev = START_WHEN_ON[when.value] ? when.value : 'review';
+    return {ref:o.id, on:ev, label:name(o) + ' ' + START_WHEN_ON[ev], now:ev === 'done' ? o.status === 'done' : ['review', 'done'].includes(o.status)};
+  };
+  const say = () => {
+    const o = other(), v = value(), helper = who();
+    line.className = 'meta start-when-line' + (v?.now ? ' warn' : '');
+    line.textContent = !o ? '' : v?.now ? name(o) + ' is already ' + (o.status === 'done' ? 'Done' : 'in Review') + ': ' + helper + ' starts as soon as you save.'
+      : name(o) + ' is ' + word(o) + ' now. This ticket waits; ' + helper + ' starts when ' + name(o) + ' ' + START_WHEN_ON[when.value] + ' and gets its summary and results.';
+    changed();
+  };
+  const use = (yes, focus) => {
+    on = yes; box.hidden = !yes; toggle.hidden = yes; toggle.setAttribute('aria-expanded', String(yes));
+    if (yes) { [pick, when].forEach(x => window.UI?.select?.enhance?.(x)); window.UI?.select?.sync?.(); }
+    say();
+    if (focus) (pick.parentNode?.querySelector?.('button') || pick).focus?.(); else if (!yes) toggle.focus?.();
+  };
+  pick.addEventListener('change', say); when.addEventListener('change', say);
+  return {value, say};
+}
 function ticketForm(t, {host = null} = {}) {
   const onPage = !t && !!host;
   const {d, actions, close: pageClose} = onPage ? ticketFormPage(host) : dialog(t ? 'Edit ticket' : 'New ticket', t ? 'sheet' : 'dialog', t ? 'ticket-meta' : 'new-ticket');
@@ -171,6 +225,7 @@ function ticketForm(t, {host = null} = {}) {
     inputs.text.setCustomValidity(empty ? EMPTY_TICKET : '');
   };
   let sent = false, noHelper = false;
+  let startWhen = null, waitSent = null;  // ORCH-4061: the Start after a ticket block, and the wait the made ticket got
   // ORCH-3022 (owner picked draft A): a refusal for one password or token carries "Keep it as a key and save".
   // keepName is the name sent with the next press; secretSeen keeps the refused text out of the unsent draft.
   let keepName = '', secretSeen = false, offer = null;
@@ -272,7 +327,7 @@ function ticketForm(t, {host = null} = {}) {
       stepHelp.hidden = !steps.length;
       addStep.textContent = steps.length ? '＋ Add another part' : '＋ Split into parts';
       // the first press sits beside Add files; once there are parts, "Add another part" follows the last one
-      (steps.length ? stepFoot : fileBar).append(addStep);
+      if (steps.length) stepFoot.append(addStep); else attach.after(addStep);  // Start after a ticket stays last in the row
     };
     const newStep = () => {
       const step = {files:[]}, box = el('div', 'new-ticket-step'), top = el('div', 'new-ticket-step-row');
@@ -333,6 +388,9 @@ function ticketForm(t, {host = null} = {}) {
         helperBox.append(list);
       } else helperBox.append(el('p', 'new-ticket-helper-fixed', helpers[0].label));
     }
+    if (!noHelper) startWhen = ticketStartWhen(fileBar, hint, () => sayWhat(), () => {
+      const one = helpers.find(x => x.name === helperChoice()); return one && !/^helper$/i.test(one.label) ? one.label : 'Your helper';
+    });
     const dueInput = el('input'); dueInput.type = 'hidden'; dueInput.name = 'due'; dueInput.id = 'field-' + serial + '-due-value'; inputs.due = dueInput;
     const dueToggle = el('button', 'btn outline new-ticket-date-toggle', '▦ No date'); dueToggle.type = 'button'; dueToggle.id = 'field-' + serial + '-due';
     const dueLabel = el('label', '', 'Due date'); dueLabel.htmlFor = dueToggle.id;
@@ -410,6 +468,11 @@ function ticketForm(t, {host = null} = {}) {
       startFix.hidden = !fix;
       planLabel.hidden = !!off;
       planLabel.children[2].textContent = who + ' waits for your OK before work begins.';
+      // ORCH-4061: with Start after a ticket the ticket waits: Save says so and Start now steps aside
+      const sw = startWhen?.value();
+      if (startCell) startCell.hidden = !!sw;
+      submit.textContent = !sw ? 'Save ticket' : sw.now ? 'Save and start' : 'Save and wait';
+      if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This may cost money.' : 'Nothing starts now. When it starts it may cost money.';
     };
     if (!startBtn) {
       saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';
@@ -431,7 +494,8 @@ function ticketForm(t, {host = null} = {}) {
     // run now; the ticket then says "Not prepared yet" and Start still works.
     // An epic is not prepared: the person wrote its tickets already (core skips it too). With no helper there is
     // nobody to prepare it, so nothing is asked (the form says so, ORCH-1852).
-    if (!t && !startAfter && created && !epicMade && startBtn) { Promise.resolve(act('run.start', {ticket:created.id, prepare:true}, {quiet:true})).catch(() => {}); return false; }
+    // a ticket that waits on another one is never prepared (ORCH-4061)
+    if (!t && !startAfter && created && !epicMade && startBtn && !waitSent) { Promise.resolve(act('run.start', {ticket:created.id, prepare:true}, {quiet:true})).catch(() => {}); return false; }
     if (t || !startAfter || !created) return false;
     const run = await act('run.start', {ticket:created.id});
     if (run.ok && quiet) return true;  // the starting animation already says it
@@ -506,9 +570,11 @@ function ticketForm(t, {host = null} = {}) {
     updateValidity();
     if (!t && inputs.text.required) error.textContent = EMPTY_TICKET;
     if (!form.reportValidity() || submit.disabled || creationUnresolved) return;
+    const sw = !t && !created ? startWhen?.value() : null;
+    if (sw?.now) startAfter = true;  // the other ticket is there already: Save starts it (ORCH-4061)
     submit.disabled = true; error.textContent = ''; reload.hidden = true;
     // At once: the button that was pressed says what is happening (the helper start can take a while).
-    const busy = startAfter && startBtn && !startBtn.hidden ? startBtn : submit, busyText = busy.textContent;
+    const busy = startAfter && startBtn && !startBtn.hidden && !startCell?.hidden ? startBtn : submit, busyText = busy.textContent;
     busy.textContent = t || !startAfter ? 'Saving…' : 'Starting…'; busy.setAttribute('aria-busy', 'true'); if (startBtn) startBtn.disabled = true;
     const idle = () => { launch?.fail(); launch = null; form.hidden = false; heads().forEach(n => { n.hidden = false; }); busy.textContent = busyText; busy.removeAttribute?.('aria-busy'); busy.ariaBusy = null; if (startBtn) startBtn.disabled = creationUnresolved || startOff; };
     togetherDone = false; epicProblems = [];
@@ -547,7 +613,7 @@ function ticketForm(t, {host = null} = {}) {
         const previous = new Set(tickets().map(t => t.id));
         const planFirst = (startAfter || !startBtn) && !!planBox?.checked;
         const epic = epicMade = steps.some(step => ticketStepArgs(step.input.value, step.files, 'x'));
-        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]]))};
+        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]]))};
         // ORCH-185: the epic and its tickets go in ONE request (all checked before anything is made) when they fit; a
         // bigger set (many pictures) still goes one ticket at a time, as before.
         const filled = epic ? steps.filter(step => ticketStepArgs(step.input.value, step.files, 'x')) : [];
@@ -561,6 +627,7 @@ function ticketForm(t, {host = null} = {}) {
         // the ticket that was made instead of a second one.
         newActIdOnce = newActIdOnce || window.orchActId?.();
         result = await act('ticket.new', args, {id:newActIdOnce});  // one write, one history line
+        if (result.ok && args.start_when) waitSent = sw;
         if (result.ok) {
           if (result.state?.attached?.failed?.length) window.orch.toast('The ticket was created. Not saved: ' + result.state.attached.failed.join(', '), 'error');
           if (args.steps && result.state?.steps) {  // the tickets inside came with the same answer
@@ -599,7 +666,7 @@ function ticketForm(t, {host = null} = {}) {
       if (result.ok && created) {
         sent = true;
         if (onPage) { await launchInto(created); return; }
-        window.orch.toast(startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
+        window.orch.toast(waitSent ? 'Saved. It starts by itself when ' + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
         window.orch.close(d);
         await startNow();
         if (typeof href === 'function') location.hash = href(created.id);  // Start now and Save ticket both open the new ticket

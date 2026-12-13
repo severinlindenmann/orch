@@ -116,8 +116,11 @@ def value(ref: str, on: str) -> dict:
     return w
 
 
-def note(w: dict) -> str:
-    return f"Waiting on ticket {w['ref']}: starts when it is {event_words(w)}"
+def note(w: dict, root: Path | None = None) -> str:
+    """The history line. With root it names the other ticket by its key: a page hides bare ids (ORCH-4061)."""
+    other = _load(root, str(w["ref"])) if root is not None else None
+    name = _key(other) if other else w["ref"]
+    return f"Waiting on ticket {name}: starts when it is {event_words(w)}"
 
 
 # ---------------------------------------------------------------- the watcher's pass
