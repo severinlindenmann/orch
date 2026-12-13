@@ -5952,13 +5952,17 @@ def wait(
 def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:
     """Compare-and-clear under the ticket lock (ORCH-4060): clear the wait only while the ticket still
     waits on exactly `expected`. True for the one call that cleared it, so a start that follows happens
-    once, however many passes or clicks race for it."""
+    once, however many passes or clicks race for it. Like `wait --clear` (ORCH-4047) the ticket is back in
+    To do unless a helper still runs on it."""
+    from orch import runs  # runs imports tickets
+
+    back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
 
     def op(ticket):
         if ticket.get("status") != "waiting" or ticket.get("waiting_on") != expected:
             return NO_WRITE
         ticket["waiting_on"] = None
-        ticket["status"] = "active"
+        ticket["status"] = back
         add_history(ticket, by, line)
         return True
 
