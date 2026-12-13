@@ -38,7 +38,8 @@ import sys
 import time
 from pathlib import Path
 
-SHARED = Path("/Users/Shared/orch-locks")
+ENV_SHARED = "ORCH_HOST_SLOTS_SHARED"  # tests only: a stand-in for the shared folder (no real CI runner lock)
+SHARED = Path(os.environ.get(ENV_SHARED) or "/Users/Shared/orch-locks")
 CI_LOCK = "heavy"  # scripts/mac-runner/lock.sh: the runner's current job
 CI_LOCK_TTL_S = 150 * 60  # lock.sh's ORCH_LOCK_TTL_MIN default
 KINDS = ("tests", "browser")
