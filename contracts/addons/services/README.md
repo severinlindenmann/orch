@@ -26,7 +26,9 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
   `check`: `events` (times of failures in the last 10 minutes), `runs` (the platform's start count at the last pass),
   `healthy_since`, `failing`, `question` (`{ticket, id, open, asked_at, suggested?, answer?}`), `checked_at` (the
   last pass) and `recovered` (`{at, since}`: the pass that cleared failing and the start of the healthy run; cleared
-  when it fails again or is stopped). Fields are merged on every write
+  when it fails again or is stopped), `owner` (`{pid, port, own}`: whether that process listens on its port, true,
+  false or null when the computer cannot tell; list and the page reuse it while the last pass is recent and the pid
+  and port still match). Fields are merged on every write
   (new file + rename). Never log text: names and counts only.
 
 ## Platform entries (never sudo, never `User=`, never a system-wide folder; home = `Path.home()`)

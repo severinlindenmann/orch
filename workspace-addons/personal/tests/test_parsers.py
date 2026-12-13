@@ -1,6 +1,7 @@
 """Parsers that read text from outside (notes, calendar answers, step lines): CRLF, umlauts, odd Unicode (R1.6)."""
 
 import datetime as dt
+import json
 import os
 import unicodedata
 from pathlib import Path
@@ -129,6 +130,61 @@ def test_ics_uses_crlf_and_escapes_title() -> None:
     assert "DTSTART:20261118T080000Z" in lines
     assert "DTEND:20261118T083000Z" in lines
     assert lines.count("BEGIN:VEVENT") == 1
+
+
+def test_locked_update_loses_no_change_and_writes_nothing_on_refusal(tmp_path: Path) -> None:
+    import threading
+
+    f = tmp_path / "x" / "count.json"
+
+    def bump(d: dict) -> None:
+        d["n"] = d.get("n", 0) + 1
+
+    threads = [
+        threading.Thread(target=lambda: [store.locked_update(f, bump) for _ in range(10)]) for _ in range(6)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert json.loads(f.read_text(encoding="utf-8")) == {"n": 60}
+
+    def refuse(d: dict) -> None:
+        d["n"] = -1
+        raise store.Refused("no")
+
+    with pytest.raises(store.Refused):
+        store.locked_update(f, refuse)
+    assert json.loads(f.read_text(encoding="utf-8")) == {"n": 60}
+    assert not [p for p in f.parent.iterdir() if p.name.startswith(".tmp-")]
+
+
+def test_activity_log_keeps_the_newest_rows_through_the_locked_update(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    (root / ".orch").mkdir(parents=True)
+    for i in range(store.ACTIVITY_KEEP + 5):
+        store.log(root, "notes", f"row {i}", "agent:claude")
+    lines = (store.base(root) / "activity.jsonl").read_text(encoding="utf-8").splitlines()
+    assert (
+        len(lines) == store.ACTIVITY_KEEP
+        and json.loads(lines[-1])["what"] == f"row {store.ACTIVITY_KEEP + 4}"
+    )
+
+
+def test_used_and_settings_go_through_the_same_update(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    (root / ".orch").mkdir(parents=True)
+    store.add_part(root, "notes")
+    store.set_rules(root, "notes", "all", None, None)
+    assert store.settings(root)["parts"]["notes"]["read"] == "all"
+    with pytest.raises(store.Refused):
+        store.set_rules(root, "notes", "bogus", None, None)
+    assert store.settings(root)["parts"]["notes"]["read"] == "all"
+    store.mark_used(root, "t_abc123", "notes", "n1", "agent:x", "f.md")
+    store.mark_used(root, "t_abc123", "notes", "n1", "agent:x", "f.md")
+    assert store.used_on(root, "t_abc123", "notes") == {"n1"} and len(store.used(root)["t_abc123"]) == 1
+    store.forget_used(root, "notes")
+    assert store.used(root) == {}
 
 
 def test_activity_log_crlf_and_umlauts(tmp_path: Path, monkeypatch) -> None:

@@ -59,6 +59,8 @@ NOT_MAC = "Calendar reads the Calendar app on a Mac; this computer is not a Mac.
 _OWNER_CACHE: dict = {}  # the person's own view, in memory only, for a minute
 _OWNER_TTL = 60
 _LOCK = threading.Lock()
+SUGGEST_OPEN = 50  # open suggestions kept (the newest); a helper that keeps suggesting cannot grow the file
+SUGGEST_CLOSED = 50  # accepted and dismissed ones kept as a short history
 
 
 # --- reading ------------------------------------------------------------------------------------------------
@@ -323,13 +325,18 @@ def set_level(root: Path, ref: str, level: str) -> dict:
     """Person only (api checks). `ref` is a calendar id or its title as shown."""
     if level not in store.LEVELS:
         raise Refused(f"Helpers can use: {', '.join(store.LEVELS)}.")
-    data = store.settings(root)
-    p = data["parts"].get("calendar")
+    p = store.settings(root)["parts"].get("calendar")
     if not p:
         raise Refused("Add Calendar first: orch personal add calendar")
-    cid, title = _match(root, p, ref)
-    p["cals"][cid] = {"level": level, "title": title}
-    store.save(root, data)
+    cid, title = _match(root, p, ref)  # may run the reader: outside the file lock
+
+    def apply(data: dict) -> None:
+        part = data["parts"].get("calendar")
+        if not part:
+            raise Refused("Add Calendar first: orch personal add calendar")
+        part["cals"][cid] = {"level": level, "title": title}
+
+    store.update_settings(root, apply)
     _OWNER_CACHE.clear()
     return {"id": cid, "title": title, "level": level, "words": LEVEL_WORDS[level]}
 
@@ -356,12 +363,14 @@ def _match(root: Path, p: dict, ref: str) -> tuple[str, str]:
 def set_moves(root: Path, moves: str) -> dict:
     if moves not in store.MOVES:
         raise Refused(f"Add or move an event: {', '.join(store.MOVES)}.")
-    data = store.settings(root)
-    p = data["parts"].get("calendar")
-    if not p:
-        raise Refused("Add Calendar first: orch personal add calendar")
-    p["moves"] = moves
-    store.save(root, data)
+
+    def apply(data: dict) -> None:
+        p = data["parts"].get("calendar")
+        if not p:
+            raise Refused("Add Calendar first: orch personal add calendar")
+        p["moves"] = moves
+
+    store.update_settings(root, apply)
     return {"moves": moves, "words": MOVES_WORDS[moves]}
 
 
@@ -383,9 +392,7 @@ def add_outlook_way(root: Path) -> dict:
 
 
 def set_source(root: Path, source: str) -> dict:
-    data = store.settings(root)
-    p = data["parts"].get("calendar")
-    if not p:
+    if not store.settings(root)["parts"].get("calendar"):
         raise Refused("Add Calendar first: orch personal add calendar")
     if source != "app":
         slug = source.removeprefix("way:")
@@ -393,10 +400,16 @@ def set_source(root: Path, source: str) -> dict:
         if not w or w["part"] != "calendar":
             raise Refused(f"There is no calendar way in called {slug}. See them: orch personal ways")
         source = f"way:{slug}"
-    if source != p["source"]:
-        p["cals"] = {}  # another source has other calendars: every one starts at nothing again
-    p["source"] = source
-    store.save(root, data)
+
+    def apply(data: dict) -> None:
+        p = data["parts"].get("calendar")
+        if not p:
+            raise Refused("Add Calendar first: orch personal add calendar")
+        if source != p["source"]:
+            p["cals"] = {}  # another source has other calendars: every one starts at nothing again
+        p["source"] = source
+
+    store.update_settings(root, apply)
     _OWNER_CACHE.clear()
     return {"source": source}
 
@@ -598,6 +611,17 @@ def suggestions(root: Path) -> list[dict]:
     return [r for r in rows if isinstance(r, dict) and r.get("state") == "open"]
 
 
+def _prune(rows: list[dict]) -> list[dict]:
+    """Keep the newest SUGGEST_OPEN open suggestions and the newest SUGGEST_CLOSED accepted or dismissed ones."""
+
+    def newest(state_open: bool, keep: int) -> set[int]:
+        ids = [i for i, r in enumerate(rows) if (r.get("state") == "open") == state_open]
+        return set(ids[-keep:])
+
+    live = newest(True, SUGGEST_OPEN) | newest(False, SUGGEST_CLOSED)
+    return [r for i, r in enumerate(rows) if i in live]
+
+
 def suggest(root: Path, title: str, start: dt.datetime, minutes: int, by: str, ticket: str | None) -> dict:
     p = store.part(root, "calendar")
     if p["moves"] != "suggest":
@@ -621,21 +645,26 @@ def suggest(root: Path, title: str, start: dt.datetime, minutes: int, by: str, t
         "at": store.now(),
         "state": "open",
     }
-    with _LOCK:
-        rows = store._read_json(_sugg_file(root), [])
-        rows = [r for r in rows if isinstance(r, dict)][-99:] + [row]
-        store._atomic_write(_sugg_file(root), json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
+    store.locked_update(
+        _sugg_file(root), lambda rows: _prune([r for r in rows if isinstance(r, dict)] + [row]), []
+    )
     return row
 
 
 def close_suggestion(root: Path, sid: str, accept: bool) -> dict:
-    with _LOCK:
-        rows = [r for r in store._read_json(_sugg_file(root), []) if isinstance(r, dict)]
+    closed: list[dict] = []
+
+    def apply(rows: list) -> list:
+        rows = [r for r in rows if isinstance(r, dict)]
         row = next((r for r in rows if r.get("id") == sid and r.get("state") == "open"), None)
         if not row:
             raise Refused("That suggestion is no longer open.")
         row["state"] = "accepted" if accept else "dismissed"
-        store._atomic_write(_sugg_file(root), json.dumps(rows, ensure_ascii=False, indent=2) + "\n")
+        closed.append(row)
+        return rows
+
+    store.locked_update(_sugg_file(root), apply, [])
+    row = closed[0]
     if accept:
         _open_in_calendar(root, row)
     return row

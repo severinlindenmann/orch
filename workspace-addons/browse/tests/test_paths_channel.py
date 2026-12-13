@@ -142,7 +142,9 @@ def test_odd_or_wake_requests_are_dropped(tmp_path, raw):
     assert got == [None]
 
 
-def test_args_are_text_and_capped(tmp_path):
+def test_args_are_text_and_never_cut(tmp_path):
+    """ORCH-3854: the broker kept the first 20 words and dropped the rest without a word; `type` then said
+    'Typed into [3].' with half the text. Every word arrives now."""
     from multiprocessing.connection import Client
 
     listener, _wake = channel.listen(tmp_path)
@@ -152,13 +154,78 @@ def test_args_are_text_and_capped(tmp_path):
     t.start()
     try:
         with Client(info["address"], family=info["family"], authkey=bytes.fromhex(info["key"])) as c:
-            c.send_bytes(json.dumps({"cmd": "type", "args": [1, *range(30)]}).encode())
+            c.send_bytes(json.dumps({"cmd": "type", "args": [3, *(f"w{i}" for i in range(25))]}).encode())
             t.join(10)
             conn, cmd, args = got[0]
             conn.close()
     finally:
         channel.close(listener, tmp_path)
-    assert cmd == "type" and len(args) == 20 and args[:2] == ["1", "0"]
+    assert cmd == "type" and len(args) == 26 and args[:2] == ["3", "w0"] and args[-1] == "w24"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["w"] * (channel.MAX_ARGS + 1), ["x" * (channel.MAX_ARGS_CHARS + 1)]],
+    ids=["too many words", "too many characters"],
+)
+def test_too_long_args_are_refused_in_plain_words_on_both_sides(tmp_path, args):
+    from multiprocessing.connection import Client
+
+    assert channel.call(tmp_path, "type", args) == {"ok": False, "out": channel.TOO_LONG}
+    listener, _wake = channel.listen(tmp_path)
+    info = json.loads((tmp_path / "channel.json").read_text(encoding="utf-8"))
+    got = []
+    t = threading.Thread(target=lambda: got.append(channel.accept(listener)))
+    t.start()
+    try:
+        with Client(info["address"], family=info["family"], authkey=bytes.fromhex(info["key"])) as c:
+            c.send_bytes(json.dumps({"cmd": "type", "args": args}).encode())
+            t.join(10)
+            back = json.loads(c.recv_bytes())
+    finally:
+        channel.close(listener, tmp_path)
+    assert got == [None] and back == {"ok": False, "out": channel.TOO_LONG}
+
+
+def test_two_site_list_changes_at_once_both_stay(tmp_path):
+    """ORCH-3854: the dashboard and the orch browse command each read the list, added their site and saved through
+    one fixed temp file: one change was lost. Under sites_lock both stay."""
+    (tmp_path / ".orch").mkdir()
+    paths.save_workspace_sites(tmp_path, ["a.example"])
+    start = threading.Barrier(8)
+
+    def add(site):
+        start.wait(5)
+        with paths.sites_lock(tmp_path):
+            now = paths.load_workspace_sites(tmp_path)
+            time.sleep(0.02)  # wide open for the other writers without the lock
+            paths.save_workspace_sites(tmp_path, [*now, site])
+
+    threads = [threading.Thread(target=add, args=(f"s{i}.example",)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    assert len(paths.load_workspace_sites(tmp_path)) == 9
+    left = [p.name for p in (paths.base(tmp_path) / "sites").iterdir() if p.name.endswith(".tmp")]
+    assert left == []
+
+
+def test_state_writes_use_their_own_temp_file(tmp_path, monkeypatch):
+    """Two writers of state.json at once never move each other's half-written temp file into place."""
+    names = []
+    real = tempfile.mkstemp
+
+    def spy(*a, **kw):
+        fd, name = real(*a, **kw)
+        names.append(name)
+        return fd, name
+
+    monkeypatch.setattr(paths.tempfile, "mkstemp", spy)
+    paths.write_state(tmp_path, {"state": "a"})
+    paths.write_state(tmp_path, {"state": "b"})
+    assert len(set(names)) == 2 and paths.read_state(tmp_path) == {"state": "b"}
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
 
 
 def test_a_silent_broker_says_it_did_not_answer_and_the_slow_note_runs_once(tmp_path):

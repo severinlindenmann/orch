@@ -6,12 +6,13 @@ background process, service.py); `orch monitor tick` runs one look by hand (test
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, config, judge, owned, remote, sample, store, targets
+from . import act, api, catalogue, config, judge, owned, remote, sample, spikes, store, targets
 
 FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
@@ -31,6 +32,7 @@ class Memory:
         self.now_key = ""
         self.now_at = 0.0
         self.board = remote.Board()  # the other computers' looks (ORCH-3578)
+        self.spike_at = 0.0  # the last spike record (spikes.py, ORCH-4025)
 
 
 def _ended(root: Path, rule: dict, now: float) -> bool:
@@ -76,7 +78,9 @@ def tick(
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]}
     helper_pids |= owned.ancestors(os.getpid(), smp.procs)  # never Monitor's own parents
-    st["owned"] = owned.update(st["owned"], runs_now, smp.procs, now)
+    if smp.procs_ok:  # an unread program list keeps the launch records: the programs did not end
+        st["owned"] = owned.update(st["owned"], runs_now, smp.procs, now)
+    mem.spike_at = spikes.maybe_record(root, smp, st["owned"], now, mem.spike_at)
 
     folders = measure_folders(root, mem, now)
     services = {s["name"]: targets.service_up(s, smp.procs) for s in cfg["services"]}
@@ -96,6 +100,7 @@ def tick(
         orch_disk=od.id if od else None,
         computers=computers,
         looks=dict(mem.board.looks),
+        copy_roots=owned.copy_roots(root),
     )
 
     all_rules, bad = store.all_rules(root)
@@ -114,25 +119,30 @@ def tick(
             event, ep = judge.step(rule, tg["values"].get(rule["when"]["metric"]), episodes.get(key), now)
             act.handle(root, rule, tg, event, ep, st, ctx, now)
             episodes[key] = ep
-    # targets that went away (a program group whose programs ended): their episode and alert end too
-    for key in [k for k in episodes if k not in seen_keys]:
+    # targets that went away (a program group whose programs ended): their episode and alert end too. Not when
+    # the program list could not be read: its targets are unknown this look, not gone
+    for key in [k for k in episodes if k not in seen_keys and smp.procs_ok]:
         ep = episodes.pop(key)
         if ep.get("firing"):
-            st.get("alerts", {}).pop(key, None)
+            act.drop_proposal(st, st.get("alerts", {}).pop(key, None), root, "its programs ended")
             st.get("holds", {}).pop(key, None)
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
+    act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
     for f in act.force_pending(st, now):
         store.audit(root, {"do": "force", "pid": f["pid"], "name": f["name"], "ok": f.get("forced")})
 
     st["checked_at"] = now
+    if smp.errors:  # a system tool (df, ps ...) did not answer in time: the look goes on without its numbers
+        st["last_error"] = {"at": now, "error": "; ".join(smp.errors)[:300]}
     st["problems"] = cfg_bad + comp_bad + [f"{b['file']}: {b['error']}" for b in bad]
     doc = api.status_doc(root, smp, ctx, st, live=True, folders=folders, services=services)
     # Few disk writes for an always-on loop: state.json when something changed (or a 30 s heartbeat for
     # before-start), now.json when what a person sees changed (or every 30 s for the numbers).
     calm = {k: v for k, v in st.items() if k not in ("checked_at", "episodes")}  # the live numbers alone do not count
     calm["episodes"] = {k: {x: y for x, y in e.items() if x != "value"} for k, e in st.get("episodes", {}).items()}
+    calm["holds"] = {k: {x: y for x, y in h.items() if x != "seen"} for k, h in st.get("holds", {}).items()}
     text = json.dumps(calm, sort_keys=True, default=str)
     if text != mem.state_text or now - mem.state_at >= HEARTBEAT_S or now < mem.state_at:
         store.save_state(root, st)
@@ -152,6 +162,7 @@ def run_forever(root: Path, stop=None) -> None:
     try:
         _forever(root, mem, stop)
     finally:
+        store.drop_alive(root)
         mem.board.close()
 
 
@@ -162,7 +173,11 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         t0 = time.monotonic()
         try:
             tick(root, mem)
-        except Exception:  # noqa: BLE001 - one bad look never ends the loop
+        except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
             traceback.print_exc()
+            with contextlib.suppress(Exception):  # `orch monitor doctor` shows it
+                st = store.state(root)
+                st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}
+                store.save_state(root, st)
         cfg, _ = config.read(root)
         time.sleep(max(1.0, cfg["every_s"] - (time.monotonic() - t0)))

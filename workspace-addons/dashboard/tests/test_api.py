@@ -357,6 +357,12 @@ def test_artifact_list_comes_from_orch_and_drops_bad_rows(art):
     assert code == 200 and json.loads(body) == {
         "available": True,
         "files": [{"name": "notes.md", "size": 7, "mtime": "2026-11-06T16:05:00Z"}],
+        # ORCH-3603: what the phone sent, with sizes, for the chat's file rows
+        "phone": [
+            {"name": "evil.exe", "size": 2},
+            {"name": "roof.jpg", "size": 5},
+            {"name": "voice.m4a", "size": 10},
+        ],
     }
     assert _get(art, "/api/artifacts/..%2fx")[0] == 404 and _get(art, "/api/artifacts/t_x")[0] == 404
 
@@ -367,8 +373,35 @@ def test_artifact_list_says_unavailable_when_orch_cannot_list(ws, act_orch):
     assert ticketfiles.listing(ws, str(act_orch), "t_other000x") == {
         "available": False,
         "files": [],
+        "phone": [],
     }  # the fake exits 0 with no list
     assert ticketfiles.listing(ws, None, "t_other000x")["available"] is False
+
+
+def test_phone_files_list_names_and_sizes_but_no_links_dot_files_or_folders(tmp_path):
+    """ORCH-3603: the chat shows the size of what a phone sent; a link (file or folder) is never followed."""
+    from orch_dashboard import ticketfiles
+
+    d = tmp_path / ".orch" / "tickets" / "t_phone0001" / "files"
+    d.mkdir(parents=True)
+    (d / "roof.jpg").write_bytes(b"x" * 2048)
+    (d / "plan.pdf").write_bytes(b"%PDF")
+    (d / ".hidden").write_text("no")
+    (d / "sub").mkdir()
+    (tmp_path / "secret.txt").write_text("outside")
+    (d / "link.txt").symlink_to(tmp_path / "secret.txt")
+    assert ticketfiles.phone_files(tmp_path, "t_phone0001") == [
+        {"name": "plan.pdf", "size": 4},
+        {"name": "roof.jpg", "size": 2048},
+    ]
+    assert (
+        ticketfiles.phone_files(tmp_path, "../x") == []
+        and ticketfiles.phone_files(tmp_path, "t_none00001") == []
+    )
+    other = tmp_path / ".orch" / "tickets" / "t_phone0002"
+    other.mkdir()
+    (other / "files").symlink_to(d)  # a linked folder is not listed
+    assert ticketfiles.phone_files(tmp_path, "t_phone0002") == []
 
 
 def test_artifact_list_from_the_real_core_for_a_ticket_with_only_artifacts(tmp_path):
@@ -1424,3 +1457,51 @@ def test_talk_route_answers_for_a_ticket_id_only(art):
     assert code == 200 and json.loads(body) == {"available": False, "turns": [], "more": False}
     assert _get(art, "/api/talk/..%2fx")[0] == 404 and _get(art, "/api/talk/t_x")[0] == 404
     assert _get(art, "/api/talk/t_other000x", {"Sec-Fetch-Site": "cross-site"})[0] == 403
+
+
+def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
+    """ORCH-4019: the publish server gives an app with a host of its own (travel.example.org) that host as its
+    address, without /a/<name>. Copy link gives it (with the saved view token when the app needs one); anything
+    more than the bare https host, or a private app, still gets no link."""
+    from orch_dashboard import data
+
+    tok = "t" * 24
+    apps = [
+        {
+            "name": "travel",
+            "status": "running",
+            "reach": "public",
+            "auth": False,
+            "url": "https://travel.example.org",
+        },
+        {
+            "name": "keyed",
+            "reach": "public",
+            "auth": True,
+            "url": "https://keyed.example.org",
+            "link": f"https://keyed.example.org/?token={tok}",
+        },
+        {"name": "pathy", "reach": "public", "auth": False, "url": "https://travel.example.org/x"},
+        {"name": "plain-http", "reach": "public", "auth": False, "url": "http://travel.example.org"},
+        {"name": "no-token", "reach": "public", "auth": True, "url": "https://keyed.example.org"},
+        {"name": "inside", "reach": "private", "auth": False, "url": "https://travel.example.org"},
+        {
+            "name": "other-host",
+            "reach": "public",
+            "auth": True,
+            "url": "https://keyed.example.org",
+            "link": f"https://evil.example.org/?token={tok}",
+        },
+    ]
+    monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: True)
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": [], "apps": apps})
+    (tmp_path / ".orch" / "secrets").mkdir(parents=True)
+    (tmp_path / ".orch" / "secrets" / "publish.json").write_text(
+        json.dumps({"url": "https://pub.example.test"})
+    )
+    out = {a["name"]: a for a in data.load_links(tmp_path, "orch")["apps"]}
+    assert out["travel"]["copy"] is True and out["travel"]["link"] == "https://travel.example.org"
+    assert out["travel"]["url"] == "https://travel.example.org"
+    assert out["keyed"]["copy"] is True and out["keyed"]["link"] == f"https://keyed.example.org/?token={tok}"
+    for name in ("pathy", "plain-http", "no-token", "inside", "other-host"):
+        assert out[name]["copy"] is False and out[name]["link"] is None, name

@@ -294,3 +294,53 @@ def test_cleaning_up_never_touches_what_this_process_started(tmp_path):
     finally:
         mine.kill()
         mine.wait()
+
+
+def _deaf():
+    """A real process that ignores SIGTERM (only SIGKILL ends it); ready once it says so."""
+    code = (
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ok', flush=True); "
+        "time.sleep(60)"
+    )
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline().strip() == "ok"
+    return p
+
+
+def _reused_after_first_look(monkeypatch, pid):
+    """pid_started says the process started at one time when first read, and at another after: the number
+    was given to an unrelated process during the grace."""
+    seen = []
+
+    def started(p):
+        if p != pid:
+            return procs.pid_started(p)
+        seen.append(p)
+        return "2026-12-11T08:00:00Z" if len(seen) == 1 else "2026-12-11T09:30:00Z"
+
+    monkeypatch.setattr(runs, "pid_started", started)
+
+
+def test_a_pid_reused_during_the_grace_is_not_killed(monkeypatch):
+    """ORCH-3979: the tree kill (_end_pids: the processes a run started, read from the process table) waits
+    up to its grace, then SIGKILLs what is left. A pid whose start time changed meanwhile is another process
+    now: it survives. (kill_tree's own pid is the caller's child or checked by start time before the call.)"""
+    p = _deaf()
+    try:
+        _reused_after_first_look(monkeypatch, p.pid)
+        runs._end_pids([p.pid], 0.3)
+        with pytest.raises(subprocess.TimeoutExpired):  # still alive a second later: not ours any more
+            p.wait(1)
+    finally:
+        p.kill()
+        p.wait(5)
+
+
+def test_a_process_that_ignores_sigterm_is_still_killed_after_the_grace():
+    p = _deaf()
+    try:
+        runs._end_pids([p.pid], 0.3)
+        assert p.wait(5) == -signal.SIGKILL
+    finally:
+        if p.poll() is None:
+            p.kill()

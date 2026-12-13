@@ -20,7 +20,7 @@ more `computers` (section "Other computers").
 | `computer` | this one, and every computer added with `orch monitor computer add` | `cpu_pct` processor busy, `memory_pct` memory pressure, `load_per_core`, `helpers`, `swap_gb`, `down` (other computers: 1 when it does not answer) | tell, suggest, hold_starts (this one only) |
 | `disk` | every mounted volume (`df -kP`, Windows drives); `orch` = the one the workspace is on | `free_gb`, `free_pct`, `days_to_full` (only when it shrinks steadily over 6 h) | tell, suggest, hold_starts |
 | `folders` | a catalogue entry (below) | `size_gb`, `count` (that can go), `can_go_gb` | tell, suggest, clean |
-| `programs` | a pattern; `started_by: orch` = only programs with a launch record of a helper run | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` (a finished run left them, 10 min) | tell, suggest, stop |
+| `programs` | a pattern; `started_by: orch` = only programs with a launch record of a helper run | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` (a finished run left them, or they run from a deleted helper copy or test folder as a child of launchd; 10 min) | tell, suggest, stop |
 | `service` | `[monitor] services` in `.orch/config.toml`: a port or a process pattern | `down` | tell, suggest |
 
 Memory is **pressure** (memory that is not available; cache counts as free: macOS memorystatus level, Linux
@@ -56,8 +56,8 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 | b-load-busy | load per core > 1.0 for 5 min (clear 0.5, as devmon.sh; Windows has no load) | new helpers wait | on |
 | b-disk-reserve | orch disk < 10 GB free for 1 min (clear 12) | new helpers wait (also while `orch pause`) | on |
 | b-disk-low | orch disk < 20 GB free for 5 min | suggest | on |
-| b-disk-full-soon | orch disk full within 2 days for 30 min | suggest | on |
-| b-leftover-programs | programs a finished helper run left behind, 10 min | suggest (Stop them) | on |
+| b-disk-full-soon | orch disk full within 2 days for 30 min (never while more than 25% of it is free) | suggest | on |
+| b-leftover-programs | programs a finished helper run left behind, or programs of a deleted helper copy or test folder (`~/.orch-test`, `~/orch-wt`, orch's copies), 10 min | stop, politely, children first (owner 12 Dec, ORCH-4025) | **on** |
 | b-heavy-programs | more than 12 Simulator/xcodebuild/pytest/node/browser programs from helpers, 10 min | suggest | on |
 | b-test-homes | finished test folders in `~/.orch-test` | clean | **on** (q4) |
 | b-pytest-temp | old pytest temp folders | clean | **on** (q4) |
@@ -101,9 +101,12 @@ are made writable first. This takes over the hand-made bridge `~/orch-dev/script
   never list (system programs, the person's desktop, orch itself, the shared Simulator service). A person may allow
   one rule wider (`orch monitor rule wide <id>`; back to a try run).
 - **Polite, then force**: SIGTERM (Windows `taskkill`) to the program and what it started, children first; force after
-  20 seconds.
+  20 seconds (Windows `taskkill /T /F`; also when a console program refused the polite `taskkill`). On Windows the
+  start times come from the system (`GetProcessTimes`), so launch records and the check before a signal work there.
 - **Limits**: at most 3 actions an hour per rule, 10 stops an hour on the computer; a rule that hits its limit in two
   episodes in a row goes back to `trying` and says so on Home (self-brake).
+- **Suggestions** (the one-button cards) are dropped when their rule stops firing and after 24 hours; pressing one runs the same pause and limit checks as a rule's own action.
+- **Time budget**: all system tools (`ps`, `df`, `sysctl` ...) of one look share 20 seconds; a tool that does not answer is left out of that look and named by `orch monitor doctor`.
 - **`orch pause`** stops every stop and clean. It never lifts a hold (a full disk must still hold new starts).
 - **One action at a time** on the computer (a lock in the orch folder, across workspaces).
 - **Audit**: `.orch/addons/monitor/actions.jsonl`: the intent before, the result after, then a post-check. Program
@@ -111,7 +114,13 @@ are made writable first. This takes over the hand-made bridge `~/orch-dev/script
 - **Notice on the ticket** that started the programs: "Monitor stopped 2 program(s) this ticket's helper started
   (Simulator, 4.2 GB): rule 'No more than 2 Simulators'."
 - A missing or stopped Monitor never blocks work (R1.1): `before-start` answers go unless its loop runs and a hold
-  rule fires.
+  rule fires. A hold never outlives its cause (ORCH-3888): a loop that has not looked in 3 rounds holds nothing
+  and `before-start` starts it again (at most once in 10 minutes); a hold the loop did not confirm in 3 rounds does not
+  hold; a load hold lifts at `before-start` as soon as the load per core is under the rule's clear value.
+- **Load spikes** (ORCH-4025): when the load per core is over 2.5, the loop writes one record a minute at most to
+  `spikes.jsonl` (last 200): the load, programs by name and by processor (names only), programs per helper ticket,
+  other users' programs (the Mac CI runner) and the host slot holders (`orch.hostslots`).
+  `orch monitor spikes [-n 10] [--json]` shows them.
 
 ## CLI
 
@@ -129,6 +138,7 @@ orch monitor history [--span 1h|1d|30d]
 orch monitor clean --list | clean <entry|suggestion>
 orch monitor stop <suggestion>
 orch monitor start | stop | status | run      the background loop (orch start runs it)
+orch monitor doctor                   why it looks wrong: last failed look, size of its log and files
 orch monitor computers                other computers and their numbers
 orch monitor computer add <name> --ssh <host> | --winvm <clone> [--vm] [--production]
 orch monitor computer check|remove <name>

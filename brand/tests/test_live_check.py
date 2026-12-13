@@ -137,7 +137,7 @@ def test_every_public_address_is_checked(monkeypatch):
     line = lc.admin_ports_closed(addrs)
     assert f"{v6} not reachable from here" in line and v4b in line
     monkeypatch.setattr(lc, "port_open", lambda h, p, timeout=5: None)
-    with pytest.raises(AssertionError, match="no public address reachable"):
+    with pytest.raises(ConnectionError, match="no public address reachable"):
         lc.admin_ports_closed(addrs)
 
 
@@ -592,3 +592,100 @@ def test_relay_round_trip_names_a_held_message(monkeypatch):
         AssertionError, match="has not accepted.*contacts accept ws_a --fingerprint 'AAAA BBBB'"
     ):
         lc.relay_round_trip("a", "b", wait_s=0)
+
+
+def test_unreachable_error_is_no_connection_only():
+    import errno
+    import ssl
+    import urllib.error
+
+    assert lc.unreachable_error(TimeoutError("timed out"))
+    assert lc.unreachable_error(urllib.error.URLError(OSError(errno.ENETUNREACH, "Network is unreachable")))
+    assert lc.unreachable_error(ConnectionRefusedError())
+    assert lc.unreachable_error(socket.gaierror(-2, "Name or service not known"))
+    assert lc.unreachable_error(OSError(errno.ENETUNREACH, "Network is unreachable"))
+    # an answer, a TLS fault or a wrong body is a real failure
+    assert not lc.unreachable_error(urllib.error.HTTPError("u", 502, "bad", None, None))
+    assert not lc.unreachable_error(ssl.SSLCertVerificationError("has expired"))
+    assert not lc.unreachable_error(urllib.error.URLError(ssl.SSLCertVerificationError("expired")))
+    assert not lc.unreachable_error(AssertionError("/health answered 502"))
+    assert lc.check("x", lambda: (_ for _ in ()).throw(TimeoutError()))["unreachable"] is True
+    assert "unreachable" not in lc.check("x", lambda: 1 / 0)
+
+
+def _outside(monkeypatch, tmp_path, fail, ports=lambda hosts: "8410, 8411, 8412 closed"):
+    def down(*a, **k):
+        raise fail()
+
+    for f in ("health", "tls", "hsts", "admin_closed_on_site"):
+        monkeypatch.setattr(lc, f, down)
+    monkeypatch.setattr(lc, "public_addresses", lambda *b: ["192.0.2.1", "2001:db8::1"])
+    monkeypatch.setattr(lc, "admin_ports_closed", ports)
+    monkeypatch.setattr(
+        lc, "reach", lambda h, port=443, timeout=8: "reached" if h in lc.CONTROL else "timed out"
+    )
+    out = tmp_path / "r.json"
+    rc = lc.main(["--where", "outside", "--out", str(out)])
+    return rc, json.loads(out.read_text())
+
+
+def test_outside_machine_without_connection_exits_3(monkeypatch, tmp_path, capsys):
+    # 12 Dec 22:20: every IPv4 connection from the GitHub machine timed out, the next run passed
+    import errno
+
+    rc, res = _outside(monkeypatch, tmp_path, lambda: OSError(errno.ENETUNREACH, "Network is unreachable"))
+    assert rc == lc.EXIT_UNREACHABLE == 3
+    assert res["ok"] is False and res["unreachable"] is True
+    assert res["network"] == (
+        "port 443 from here: 192.0.2.1 timed out, 2001:db8::1 timed out, "
+        "other site 1.1.1.1 reached, other site 9.9.9.9 reached"
+    )
+    said = capsys.readouterr().out
+    assert "runs once more on another machine" in said and "192.0.2.1 timed out" in said
+
+
+def test_server_that_takes_the_connection_and_hangs_stays_exit_1(monkeypatch, tmp_path):
+    # a read timeout after the server accepted is the server, not the GitHub machine
+    monkeypatch.setattr(lc, "reach", lambda h, port=443, timeout=8: "reached")
+    for f in ("health", "tls", "hsts", "admin_closed_on_site"):
+        monkeypatch.setattr(lc, f, lambda b: (_ for _ in ()).throw(TimeoutError("read timed out")))
+    monkeypatch.setattr(lc, "public_addresses", lambda *b: ["192.0.2.1"])
+    monkeypatch.setattr(lc, "admin_ports_closed", lambda hosts: "closed")
+    out = tmp_path / "r.json"
+    assert lc.main(["--where", "outside", "--out", str(out)]) == 1
+    res = json.loads(out.read_text())
+    assert res["unreachable"] is False and "192.0.2.1 reached" in res["network"]
+
+
+def test_outside_real_failure_stays_exit_1(monkeypatch, tmp_path):
+    rc, res = _outside(monkeypatch, tmp_path, lambda: AssertionError("/health answered 502"))
+    assert rc == 1 and "unreachable" not in res
+
+    # one real failure among network ones is red too: the second machine would hide nothing
+    def open_(hosts):
+        raise AssertionError("open on the public address: relay admin (8412)")
+
+    rc, res = _outside(monkeypatch, tmp_path, lambda: TimeoutError(), ports=open_)
+    assert rc == 1
+
+
+def test_no_public_address_reachable_is_no_connection(monkeypatch):
+    monkeypatch.setattr(lc, "port_open", lambda h, p: None)
+    r = lc.check("ports", lambda: lc.admin_ports_closed(["192.0.2.1"]))
+    assert r["ok"] is False and r["unreachable"] is True
+
+
+def test_inside_never_exits_3(monkeypatch, tmp_path):
+    for f in ("health", "tls", "hsts", "admin_closed_on_site", "admin_open_private", "admin_gateway"):
+        monkeypatch.setattr(lc, f, lambda *a: (_ for _ in ()).throw(TimeoutError()))
+    assert lc.main(["--where", "inside", "--out", str(tmp_path / "r.json")]) == 1
+
+
+def test_workflow_tries_once_more_only_on_exit_3():
+    y = (ROOT / ".github" / "workflows" / "live-check.yml").read_text()
+    first, again = y.split("  outside-again:")
+    assert 'if [ "$rc" = 3 ]; then' in first and 'echo "again=true" >> "$GITHUB_OUTPUT"' in first
+    assert 'exit "$rc"' in first and "rc=${PIPESTATUS[0]}" in first
+    assert "needs: outside" in again and "needs.outside.outputs.again == 'true'" in again
+    assert "bash -o pipefail" in again  # exit 3 on the second machine is red
+    assert "name: live-check-again" in again

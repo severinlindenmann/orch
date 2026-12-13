@@ -154,6 +154,91 @@ def test_gh_fetch_errors_are_plain():
         gh.fetch("acme/app; rm -rf /")
 
 
+def _partial_gh(tmp_path, monkeypatch, body: dict, code: int = 1):
+    """A fake gh on PATH: prints `body` as GitHub's answer, exits `code` (gh exits 1 on any GraphQL error) and
+    writes the arguments it got, one per line, to args.txt."""
+    import os
+    import sys
+
+    (tmp_path / "answer.json").write_text(json.dumps(body))
+    script = tmp_path / "gh"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        f"d = pathlib.Path({str(tmp_path)!r})\n"
+        "(d / 'args.txt').write_text('\\n'.join(sys.argv[1:]))\n"
+        "sys.stdout.write((d / 'answer.json').read_text())\n"
+        "sys.stderr.write('gh: Could not resolve to a PullRequest with the number of 99999.\\n')\n"
+        f"sys.exit({code})\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}")
+    return tmp_path / "args.txt"
+
+
+def test_unknown_linked_number_keeps_the_rest(tmp_path, monkeypatch):
+    """ORCH-3814: a linked number that is no pull request (deleted, a typo, an issue) is gone; the open list and
+    the other linked ones are still read, though gh exits 1."""
+    body = {
+        "data": {"repository": {"viewerPermission": "WRITE", "open": {"nodes": [gql_pr(1)]}, "p99999": None,
+                                "p4": gql_pr(4, "MERGED")}},
+        "errors": [{"type": "NOT_FOUND", "path": ["repository", "p99999"],
+                    "message": "Could not resolve to a PullRequest with the number of 99999."}],
+    }  # fmt: skip
+    _partial_gh(tmp_path, monkeypatch, body)
+    got = gh.fetch("acme/app", [4, 99999])
+    assert [r["number"] for r in got["open"]] == [1]
+    assert sorted(got["linked"]) == [4]
+    assert got["own"] is True
+
+
+def test_an_error_outside_the_linked_numbers_still_fails(tmp_path, monkeypatch):
+    """An error on the open list (or one without a path) is no partial answer orch may trust: the repository is
+    marked unreadable as before, never shown with an empty open list."""
+    import pytest
+
+    body = {
+        "data": {"repository": {"viewerPermission": "WRITE", "open": None, "p4": gql_pr(4)}},
+        "errors": [{"type": "INTERNAL", "path": ["repository", "open"], "message": "Something went wrong"}],
+    }
+    _partial_gh(tmp_path, monkeypatch, body)
+    with pytest.raises(gh.GhError, match="could not be read just now"):
+        gh.fetch("acme/app", [4])
+    body["errors"] = [{"message": "API rate limit exceeded"}]
+    (tmp_path / "answer.json").write_text(json.dumps(body))
+    with pytest.raises(gh.GhError):
+        gh.fetch("acme/app", [4])
+    (tmp_path / "answer.json").write_text(json.dumps({"data": None, "errors": body["errors"]}))
+    with pytest.raises(gh.GhError):
+        gh.fetch("acme/app", [4])
+    gone = {"type": "NOT_FOUND", "path": ["repository", "p99999"], "message": "Could not resolve"}
+    for other in (
+        {
+            "type": "INTERNAL",
+            "path": ["repository", "p4"],
+            "message": "timeout",
+        },  # a pull request that exists
+        {"type": "NOT_FOUND", "path": ["repository", "p4", "commits"], "message": "inside one"},
+        {"type": "INTERNAL", "path": ["repository", "open"], "message": "open list"},
+    ):
+        body = {"data": {"repository": {"viewerPermission": "WRITE", "open": {"nodes": []}, "p4": None,
+                                        "p99999": None}}, "errors": [gone, other]}  # fmt: skip
+        (tmp_path / "answer.json").write_text(json.dumps(body))
+        with pytest.raises(gh.GhError):
+            gh.fetch("acme/app", [4, 99999])
+
+
+def test_owner_and_name_go_to_github_as_text(tmp_path, monkeypatch):
+    """-F would turn an owner or repository called true, null or 1234 into a JSON value: always -f."""
+    body = {"data": {"repository": {"viewerPermission": "READ", "open": {"nodes": []}}}}
+    args = _partial_gh(tmp_path, monkeypatch, body, code=0)
+    gh.fetch("1234/true", [])
+    sent = args.read_text().splitlines()
+    assert "-F" not in sent
+    assert sent[sent.index("owner=1234") - 1] == "-f"
+    assert sent[sent.index("name=true") - 1] == "-f"
+
+
 def test_closed_tickets_are_never_refreshed(prws):
     """The core refuses add-on writes to done/dropped tickets; asking every pass spams the refused-change check."""
     add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}], status="done")
@@ -170,6 +255,47 @@ def _dropped(prws, n, head):
 
     store.add(prws, PR.format(n), "t_aaaaa1", "test")
     store.set_state(prws, PR.format(n), store.OUT, "red group", red_head=head)
+
+
+# -- ORCH-3982: the page's pass ends a waiting merge queue entry GitHub shows merged (#1458) ----------------
+def _queued(root, *rows):
+    from orch_pull_requests import store
+
+    for n, state in rows:
+        store.add(root, PR.format(n), None, "agent:t", login="bot")
+        if state != store.WAITING:
+            store.set_state(root, PR.format(n), state, "in the group", group=PR.format(500))
+    return store
+
+
+def test_a_merged_row_ends_only_the_waiting_entry_and_leaves_the_running_one_to_the_runner(prws):
+    store = _queued(prws, (1, "waiting"), (2, "running"))
+    data = {"prs": {PR.format(n): {"state": "MERGED", "head_sha": f"{n:040d}"} for n in (1, 2)}}
+    assert poll.end_merged_in_queue(prws, data) == [PR.format(1)]
+    rows = {r["number"]: r for r in store.read(prws)}
+    assert rows[1]["state"] == "merged" and rows[1]["why"] == f"{PR.format(1)} is merged already."
+    assert rows[2]["state"] == "running" and rows[2]["why"] == "in the group"
+
+
+def test_a_cached_row_of_another_head_that_is_not_merged_does_not_end_it(prws):
+    """Waiting entries keep no head; GitHub's merged is final, so only a MERGED row ends one. A cached row of
+    an older or a newer head that is still open (or closed) leaves the entry in line."""
+    store = _queued(prws, (1, "waiting"), (2, "waiting"))
+    data = {"prs": {
+        PR.format(1): {"state": "OPEN", "head_sha": "e" * 40},
+        PR.format(2): {"state": "CLOSED", "head_sha": "f" * 40},
+        PR.format(3): {"state": "MERGED", "head_sha": "a" * 40},  # another pull request, not in line
+    }}  # fmt: skip
+    assert poll.end_merged_in_queue(prws, data) == []
+    assert [r["state"] for r in store.read(prws)] == ["waiting", "waiting"]
+
+
+def test_a_damaged_queue_file_never_stops_the_pass(prws):
+    from orch_pull_requests import store
+
+    store.folder(prws).mkdir(parents=True, exist_ok=True)
+    store._file(prws).write_text("{not json", encoding="utf-8")
+    assert poll.end_merged_in_queue(prws, {"prs": {PR.format(1): {"state": "MERGED"}}}) == []
 
 
 def test_queue_dropped_pull_request_stays_failed_until_a_new_commit(prws):

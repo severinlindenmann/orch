@@ -93,6 +93,7 @@ def today(root: Path, who: Who) -> dict:
                     "name": w["name"],
                     "title": f"{w['name']}: the way in stopped working",
                     "text": w["problem"] or "Its self-check failed.",
+                    "reason": w.get("reason"),
                     "action": "Try again",
                     "tone": "bad",
                     "fix_ticket": w.get("fix_ticket"),
@@ -227,6 +228,8 @@ def _when_words(iso: str) -> str:
         t = dt.datetime.fromisoformat(iso)
     except ValueError:
         return iso
+    if t.tzinfo is not None:
+        t = t.astimezone()  # the person's own time zone (this computer's), never the helper's offset or UTC
     return t.strftime("%a %d %b, %H:%M")
 
 
@@ -451,12 +454,46 @@ def meetings_agree(root: Path, who: Who, key: str, yes: bool) -> dict:
     return {"key": key, "state": row["state"], "title": row.get("title")}
 
 
-def meetings_delete(root: Path, who: Who, mid: str) -> dict:
+def meetings_delete(root: Path, who: Who, mid: str, from_tickets: bool = False) -> dict:
+    """Delete a meeting from Personal. `from_tickets`: also take the attached meeting (its file and the hand-over
+    note) off the tickets it was attached to; the tickets themselves stay. Off: the tickets keep their copy."""
     need_person(who, "delete a meeting")
     store.part(root, "meetings")
     m = meetings_mod.delete(root, mid)
-    store.log(root, "meetings", f"deleted “{m.get('title', '')}”", who.by)
-    return {"id": mid, "deleted": True, "title": m.get("title")}
+    parts = ("meetings", SUMMARY_ONLY)
+    tids = sorted({t for part in parts for t in store.tickets_using(root, part, mid)})
+    keys = _keys(root, tids)
+    off = []
+    if from_tickets:
+        for tid, files in store.drop_used(root, parts, mid).items():
+            for name in files:
+                _remove_attached(root, tid, name)
+            off.append(tid)
+    store.log(
+        root,
+        "meetings",
+        f"deleted “{m.get('title', '')}”" + (f" and took it off {len(off)} tickets" if off else ""),
+        who.by,
+    )
+    return {
+        "id": mid,
+        "deleted": True,
+        "title": m.get("title"),
+        "tickets": [keys.get(t, t) for t in tids],
+        "taken_off": [keys.get(t, t) for t in off],
+    }
+
+
+def _remove_attached(root: Path, tid: str, name: str) -> None:
+    """The file a meeting made on a ticket (its attached copy); a missing or odd one is left alone."""
+    d = root / ".orch" / "tickets" / tid / "artifacts"
+    f = d / name
+    if not name or name != Path(name).name or d.is_symlink() or f.is_symlink() or not f.is_file():
+        return
+    try:
+        f.unlink()
+    except OSError:
+        raise Refused("A ticket's file could not be removed. Close what holds it, then try again.") from None
 
 
 def meetings_summary(root: Path, who: Who, mid: str, summary: str, steps: list[dict]) -> dict:
@@ -484,6 +521,19 @@ def meetings_summary(root: Path, who: Who, mid: str, summary: str, steps: list[d
     if who.helper:
         store.log(root, "meetings", f"wrote the summary of “{m['title']}”", who.by, who.ticket)
     return {"id": mid, "summary": m["summary"], "steps": m["steps"]}
+
+
+def meetings_open_steps(root: Path, who: Who, mid: str) -> dict:
+    """The next steps that have no ticket yet, with their numbers; nothing is made (the CLI shows them first)."""
+    need_person(who, "make tickets from a meeting's next steps")
+    store.part(root, "meetings")
+    m = meetings_mod.load(root, mid)
+    return {
+        "id": mid,
+        "title": m.get("title", ""),
+        "steps": [s for s in m.get("steps") or [] if not s.get("ticket")],
+        "made": [],
+    }
 
 
 def meetings_tickets(root: Path, who: Who, mid: str, numbers: list[int] | None) -> dict:
@@ -944,6 +994,7 @@ def inbox_page(root: Path, who: Who, part: str, fresh: bool = False) -> dict:
                     "status",
                     "words",
                     "problem",
+                    "reason",
                     "last_worked",
                     "checked",
                     "helpers",
@@ -1511,12 +1562,34 @@ def calendar_week(root: Path, who: Who, frm: str | None = None, days: int = 7) -
         _shared_or_refuse(root)
         ans = cal_mod.read(root, day, days)
         lv = cal_mod.levels(root)  # read again after the source answered: a rule narrowed meanwhile applies
-        out = cal_mod.for_helper(ans, lv)
+        out = _calendar_scanned(root, cal_mod.for_helper(ans, lv))
         shared = ", ".join(f"{c['title']} ({c['uses'].lower()})" for c in out["calendars"]) or "no calendar"
         what = f"read {days} day{'s' if days != 1 else ''} from {day}: {shared}"
         store.log(root, "calendar", what, who.by, who.ticket)
         return out
     return cal_mod.for_owner(root, day, days)
+
+
+def _calendar_scanned(root: Path, out: dict) -> dict:
+    """Calendar text goes through the same secret check as notes and mail before a helper sees it: an event
+    whose title or people look like a secret shows as a plain busy block (its time stays true for free times),
+    a calendar whose name does is called "Calendar"."""
+    joined = "\n".join(
+        [
+            *(f"{e['calendar']} {e['title']} {' '.join(e.get('people') or [])}" for e in out["events"]),
+            *(c["title"] for c in out["calendars"]),
+        ]
+    )
+    if not _secret(root, joined):
+        return out
+    events = []
+    for e in out["events"]:
+        if _secret(root, f"{e['calendar']} {e['title']} {' '.join(e.get('people') or [])}"):
+            e = {**e, "title": "Busy", "calendar": "Calendar"}
+            e.pop("people", None)
+        events.append(e)
+    cals = [{**c, "title": "Calendar"} if _secret(root, c["title"]) else c for c in out["calendars"]]
+    return {**out, "events": events, "calendars": cals}
 
 
 def _shared_or_refuse(root: Path) -> None:
@@ -1562,7 +1635,10 @@ def calendar_calendars(root: Path, who: Who) -> dict:
     p = store.part(root, "calendar")
     if who.helper:
         rows = [
-            {"title": c["title"], "uses": cal_mod.LEVEL_WORDS[c["level"]]}
+            {
+                "title": "Calendar" if _secret(root, c["title"]) else c["title"],
+                "uses": cal_mod.LEVEL_WORDS[c["level"]],
+            }
             for c in p["cals"].values()
             if c["level"] != "nothing"
         ]

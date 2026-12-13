@@ -151,7 +151,7 @@ def test_a_process_can_be_an_add_ons_background_part(ws, monkeypatch):
     # the real probe reads orch's list of running add-ons: only this workspace's entry counts
     other = ws.parent / "other-ws"
     rows = [{"workspace": str(other), "addon": "demo-guard", "pid": os.getpid()}]
-    monkeypatch.setattr(services, "running", lambda: rows)
+    monkeypatch.setattr(services, "running", lambda **_: rows)
     probe = doctorpass.Probes(ws)
     assert probe.addon_runs("demo-guard") is False
     rows.append({"workspace": str(ws), "addon": "demo-guard", "pid": os.getpid()})
@@ -190,7 +190,7 @@ def test_the_background_probe_reads_this_workspaces_running_add_ons(ws, monkeypa
 
     monkeypatch.setattr(services, "_services", lambda root: {"demo-guard": {"background": True}})
     rows = [{"workspace": str(ws.parent / "other-ws"), "addon": "demo-guard", "pid": os.getpid()}]
-    monkeypatch.setattr(services, "running", lambda: rows)
+    monkeypatch.setattr(services, "running", lambda **_: rows)
     probe = doctorpass.Probes(ws)
     assert [(r["addon"], r["running"]) for r in probe.background()] == [("demo-guard", False)]
     rows.append({"workspace": str(ws.resolve()), "addon": "demo-guard", "pid": os.getpid()})

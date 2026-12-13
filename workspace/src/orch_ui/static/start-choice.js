@@ -74,7 +74,11 @@
     if (o.align) wrap.dataset.align = o.align;
     const whyLine = el('p', 'start-why');
     whyLine.hidden = true;
-    host.replaceChildren(wrap, whyLine);
+    /* o.fix(reason): the page's one way out of a greyed start (ORCH-3732: the Sign in button of a helper tool that
+       needs it), shown under the reason; null when the reason has none (already in line, no tool) */
+    const fixSlot = el('span', 'start-fix');
+    fixSlot.hidden = true;
+    host.replaceChildren(wrap, whyLine, fixSlot);
     let isOpen = false;
     let menuNow = null; /* the drawn caret menu: a redraw reads its open state, as its toggle event comes later */
     const toast = (text, kind, again) => (o.toast || (UI.toast ? (t, k, a) => UI.toast(t, a, k) : () => {}))(text, kind, again);
@@ -381,6 +385,9 @@
       whyLine.id = me + '-main-why';
       if (say) mb.setAttribute('aria-describedby', whyLine.id);
       else mb.removeAttribute('aria-describedby');
+      const fix = say && typeof o.fix === 'function' ? o.fix(say) : null;
+      if (fix) fixSlot.replaceChildren(fix); else fixSlot.replaceChildren();
+      fixSlot.hidden = !fix;
       if (focus) wrap.querySelector(focus)?.focus({preventScroll: true});
     }
     const off = starter.subscribe(e => {
