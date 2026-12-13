@@ -5,6 +5,7 @@ server's page secret)."""
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import subprocess
@@ -74,6 +75,10 @@ def chosen_person(root):
 KEPT_FRESH = 30.0  # seconds an answer is served without reading again
 KEPT_WAIT = 15.0  # seconds a request waits for a first answer (the dashboard gives an add-on 20 s)
 KEPT_TIMEOUT = 90  # seconds a kept read may take: it runs beside the requests, never in their way
+# ORCH-3806: a click used to drop every kept answer, so the next page waited 15 s for a 14 s read and came up blank.
+# Now it marks the answers it may change as old: the next read waits this long for the new answer, else shows the old.
+FORGOT_WAIT = 3.0
+CHECKUP_LIST = ("insights", "checkup", "list", "--json")
 COUNTS = ("record", "counts", "--days", "30", "--json")
 RETRIES = ("github", "retries", "--days", "30", "--json")
 WARM = (
@@ -82,8 +87,9 @@ WARM = (
     ("usage", "list", "--json"),
     ("insights", "week", "--json"),
     ("tokens", "--days", "30", "--json"),
-    ("insights", "checkup", "list", "--json"),
+    CHECKUP_LIST,
 )
+# time -inf: a click marked the answer old (it is shown only while a read renews it, see forget_counts)
 _KEPT: dict[tuple, tuple[float, object]] = {}
 _RENEWING: dict[tuple, dict] = {}
 _KEPT_LOCK = threading.Lock()
@@ -91,7 +97,13 @@ _KEPT_LOCK = threading.Lock()
 # `insights week` each take a processor for seconds): the next page opened while they ran, 0.4 s slower. Renewing
 # an answer the page already shows waits for this one lane; a first answer a request waits for never does.
 _RENEW_LANE = threading.Semaphore(1)
-_FORGOTTEN = [0]  # how many times a click forgot the kept answers
+_FORGOTTEN = [0]  # how many times a click forgot all kept answers
+_FORGOT_ARGV: dict[tuple, int] = {}  # how many times a click forgot the answers of one argv (ORCH-3806)
+
+
+def _generation(key) -> tuple:
+    """Changes when a click forgets this answer: a read that began before it is not kept."""
+    return (_FORGOTTEN[0], _FORGOT_ARGV.get(key[2], 0))
 
 
 def kept_read(root, orch_bin, argv, wait=None):
@@ -103,19 +115,25 @@ def kept_read(root, orch_bin, argv, wait=None):
         if hit and time.monotonic() - hit[0] < KEPT_FRESH:
             return hit[1]
         job = _RENEWING.get(key)
+        forgot = hit is not None and hit[0] == -math.inf
         # a request with no answer to show never waits for the lane: a renewal still queued there (a click forgot
-        # the answer it renews) gives way to a read of its own
-        if job is None or (hit is None and job["lane"]):
-            lane = hit is not None
+        # the answer it renews) gives way to a read of its own; nor does one a click marked old, and a read that
+        # began before that click is not waited for (its answer is not kept)
+        if job is None or job["generation"] != _generation(key) or ((hit is None or forgot) and job["lane"]):
+            lane = hit is not None and not forgot
             job = _RENEWING[key] = {
                 "done": threading.Event(),
                 "value": None,
-                "generation": _FORGOTTEN[0],
+                "generation": _generation(key),
                 "lane": lane,
             }
             threading.Thread(
                 target=_renew, args=(key, job, root, orch_bin, list(argv), lane), daemon=True
             ).start()
+    # a click may have changed it: a short wait for the new answer, else the old one, never a blank
+    if forgot:
+        job["done"].wait(min(FORGOT_WAIT, KEPT_WAIT if wait is None else wait))
+        return job["value"] if job["value"] is not None else hit[1]
     if hit:  # older than KEPT_FRESH: served while the read above renews it
         return hit[1]
     job["done"].wait(KEPT_WAIT if wait is None else wait)
@@ -129,7 +147,7 @@ def _renew(key, job, root, orch_bin, argv, in_lane=False):
                 # a click forgot the answers while this one waited: its result would not be kept, so no read
                 got = (
                     read_json(root, orch_bin, argv, KEPT_TIMEOUT)
-                    if job["generation"] == _FORGOTTEN[0]
+                    if job["generation"] == _generation(key)
                     else None
                 )
         else:
@@ -137,8 +155,11 @@ def _renew(key, job, root, orch_bin, argv, in_lane=False):
         job["value"] = got
         with _KEPT_LOCK:
             # a failed read is never kept, nor one that began before a click forgot the answers
-            if got is not None and job["generation"] == _FORGOTTEN[0]:
+            if got is not None and job["generation"] == _generation(key):
                 _KEPT[key] = (time.monotonic(), got)
+            elif got is None and _KEPT.get(key, (0,))[0] == -math.inf:
+                # the read after a click failed: the old answer is served as an older one (no wait), renewed later
+                _KEPT[key] = (time.monotonic() - KEPT_FRESH, _KEPT[key][1])
     except Exception:  # noqa: BLE001, S110 - a read that broke is an unknown answer, never a dead page server
         pass
     finally:
@@ -166,12 +187,34 @@ def read_counts(root, orch_bin=None):
     return kept_read(root, orch_bin, COUNTS)
 
 
-def forget_counts():
-    """A click may change what an answer says (a setting, a proposal): the next read asks again, and a read already
-    on its way when the click ended is not kept."""
+def forget_counts(only=None):
+    """A click may change what an answer says (a setting, a proposal): the answers it may change (`only`: these argv;
+    None: all) are marked old, so the next read asks again and shows the old answer until the new one is there; a read
+    already on its way when the click ended is not kept."""
+    with _KEPT_LOCK:
+        if only is None:
+            _FORGOTTEN[0] += 1
+        else:
+            for argv in only:
+                _FORGOT_ARGV[tuple(argv)] = _FORGOT_ARGV.get(tuple(argv), 0) + 1
+        for key, (_, value) in list(_KEPT.items()):
+            if only is None or key[2] in only:
+                _KEPT[key] = (-math.inf, value)
+
+
+def clear_kept():
+    """Drop every kept answer (tests start from nothing kept)."""
     with _KEPT_LOCK:
         _FORGOTTEN[0] += 1
         _KEPT.clear()
+
+
+def forget_after(op, code):
+    """ORCH-3806: only a click that may have changed something (done, or failed or cut off after the write) forgets.
+    A check-up click forgets the check-up list only: the run it starts shows in the counts at their next renewal."""
+    if code != 200 and code < 500:  # refused before anything ran (400, 403, 409 ...)
+        return
+    forget_counts((CHECKUP_LIST,) if isinstance(op, str) and op.startswith("checkup.") else None)
 
 
 def read_ticket_titles(root, orch_bin=None):
@@ -498,7 +541,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, str(e).encode())
         except actions.Unavailable as e:
             return self._send(503, str(e).encode())
-        forget_counts()
+        forget_after(body.get("op"), code)
         if code != 200:
             return self._send(code, text.encode())
         return self._json({"result": result})
