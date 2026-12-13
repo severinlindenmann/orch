@@ -2,8 +2,9 @@
 // it (body[data-live-layer] .shell-body, --live-pad); the master's own page padding for the bar (body[data-live-bar]
 // .page) came on top, so a page whose content ends above the bar still scrolled by about 72 px. Real dashboard web
 // files in Chromium (own browser, mock keychain), every request answered in memory, Focus on with no helper.
-// At 1440 with Focus open on the right (40 %) and at phone width (390): a page that fits above the bar has no vertical
-// scroll, and a long page ends with its normal gap above the bar (never under it, never twice the room).
+// At 1440 with Focus open on the right (40 %) and at phone width (390, the Live tab tapped: ORCH-3733): a page that
+// fits above the bar has no vertical scroll, and a long page ends with its normal gap above the bar (never under it,
+// never twice the room).
 // usage: [PW_DIR=..] [SHOTS_DIR=..] node --test e2e/dash_live_room.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -58,8 +59,10 @@ async function open(browser, {width, height, mode}) {
   const page = await context.newPage();
   const errors = []; page.on('pageerror', e => errors.push(String(e)));
   await page.goto(BASE + '/#tickets');
-  await page.waitForSelector('#live-bar', {timeout: 20000});
-  await page.waitForFunction(() => document.body.dataset.liveLayer && document.body.dataset.liveBar, null, {timeout: 10000});
+  await page.waitForFunction(() => document.body.dataset.liveLayer && document.body.dataset.liveBar, null, {timeout: 20000});
+  // ORCH-3733: a phone has one bottom bar; the Live bar stands above the tabs once its tab is tapped
+  if (await page.evaluate(() => document.body.dataset.liveTab === 'shut')) await page.click('#tabbar [data-tab="live"]');
+  await page.waitForSelector('#live-bar', {timeout: 10000});
   return {context, page, errors};
 }
 
