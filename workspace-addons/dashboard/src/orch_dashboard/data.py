@@ -1791,6 +1791,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             {
                 "name": r["name"],
                 "label": _label(r),  # the menu name from the add-on toml, same as the sidebar
+                "icon": _icon(r),  # its menu icon, for the All add-ons page (ORCH-3903)
                 "description": str(r.get("description") or "")[:200],
                 "active": r.get("active") is True,
                 "consent": _consent(r),
@@ -1812,6 +1813,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             {
                 "name": r["name"],
                 "label": _label(r),
+                "icon": _icon(r),
                 "description": str(r.get("description") or "")[:200],
                 "version": str(r.get("version") or "")[:20],
                 "recommended": r.get("recommended") is True,
@@ -1888,6 +1890,13 @@ def _label(r: dict) -> str:
     d = r.get("dashboard") if isinstance(r.get("dashboard"), dict) else None
     lab = d.get("label") if d else None
     return lab[:40] if isinstance(lab, str) and lab.strip() else r["name"].capitalize()
+
+
+def _icon(r: dict) -> str:
+    """The add-on's menu icon name (manifest dashboard.icon, else icon); "" when it has none or an odd one."""
+    d = r.get("dashboard") if isinstance(r.get("dashboard"), dict) else {}
+    ic = d.get("icon") or r.get("icon")
+    return ic if isinstance(ic, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,23}", ic) else ""
 
 
 def load_services(root: Path, orch_bin: str | None) -> list[dict]:
