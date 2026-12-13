@@ -407,10 +407,45 @@ def start(
         return _start(root, only, envs or {}, retire)
 
 
-def _older_files(m: dict, pid: int) -> bool:
+def _own_files(base: Path):
+    """The add-on's own files under its folder, as (relative path, full path): compiled caches and hidden
+    folders are not its files."""
+    for folder, subs, files in os.walk(base):
+        subs[:] = sorted(d for d in subs if d != "__pycache__" and not d.startswith("."))
+        for f in sorted(files):
+            if not f.endswith((".pyc", ".pyo")):
+                full = os.path.join(folder, f)
+                yield os.path.relpath(full, base), full
+
+
+def _files_digest(m: dict) -> str | None:
+    """One hash of the add-on's file names and contents, recorded when its service starts (ORCH-3744). None
+    when the folder can not be read."""
+    import hashlib
+
+    base = m.get("dir")
+    if not isinstance(base, Path):
+        return None
+    h = hashlib.sha256()
+    try:
+        for rel, full in _own_files(base):
+            h.update(rel.replace(os.sep, "/").encode("utf-8", "surrogateescape") + b"\0")
+            try:
+                with open(full, "rb") as fh:
+                    h.update(hashlib.file_digest(fh, "sha256").digest())
+            except OSError:  # one file that can not be read (gone, a broken link) still counts by its name
+                h.update(b"unreadable")
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def _older_files(m: dict, pid: int, files: str | None = None) -> bool:
     """True when a file of the add-on changed after its running process started (a hand-made fix, a dev copy):
     `orch start` leaves a running add-on as it is, so it still runs the old code (#1391). Compiled caches are
-    not its files."""
+    not its files. `files`: the hash of its files recorded when it started; when it is still the same, newer
+    file times only mean the same code was installed again (each `orch addon add` reinstalls every add-on,
+    and one whose code did not change is not restarted: ORCH-2744, ORCH-3744)."""
     base, started = m.get("dir"), procs.pid_started(pid)
     if not isinstance(base, Path) or not started:
         return False
@@ -419,17 +454,17 @@ def _older_files(m: dict, pid: int) -> bool:
     except ValueError:
         return False
     limit += procs.APPROX_SECONDS
-    for folder, subs, files in os.walk(base):
-        subs[:] = [d for d in subs if d != "__pycache__" and not d.startswith(".")]
-        for f in files:
-            if f.endswith((".pyc", ".pyo")):
-                continue
-            try:
-                if os.stat(os.path.join(folder, f)).st_mtime > limit:
-                    return True
-            except OSError:
-                continue
-    return False
+    newer = False
+    for _rel, full in _own_files(base):
+        try:
+            if os.stat(full).st_mtime > limit:
+                newer = True
+                break
+        except OSError:
+            continue
+    if not newer:
+        return False
+    return not (isinstance(files, str) and files == _files_digest(m))
 
 
 def _stop_low(root: Path, only: set[str] | None) -> None:
@@ -486,7 +521,9 @@ def _start(
         rows.append(row)
         if row["running"] and isinstance(row.get("pid"), int):
             old = next((e for e in before if e["workspace"] == str(root) and e["addon"] == name), None)
-            if old and old.get("pid") == row["pid"] and _older_files(m, row["pid"]):
+            same = bool(old and old.get("pid") == row["pid"])
+            files = old.get("files") if same and old else _files_digest(m)  # recorded when it started
+            if same and _older_files(m, row["pid"], files):
                 late = f"{name} runs older files than are installed; {addons.RESTART_BY_HAND} {root}"
                 row["warning"] = f"{row['warning']} {late}" if row.get("warning") else late
             if old and old.get("pid") == row["pid"] and old.get("env") and name not in envs:
@@ -503,6 +540,7 @@ def _start(
                     **({"url": row["url"]} if row.get("url") else {}),
                     "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "env": launch,
+                    **({"files": files} if isinstance(files, str) else {}),
                 }
             )
     _save(entries)
