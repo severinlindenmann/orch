@@ -143,16 +143,48 @@ def test_session_cookie_is_per_port_and_token_is_single_use(srv, ws):
     assert req(port, "POST", "/session", {"token": "x" * 30})[0] == 403
 
 
-def test_session_refused_through_a_proxy_or_foreign_host(srv, ws):
+def test_session_refused_from_another_website(srv, ws):
     port = srv.server_address[1]
     tok = TOKENS[port]
-    assert req(port, "POST", "/session", {"token": tok}, {"X-Forwarded-For": "1.2.3.4"})[0] == 403
-    assert req(port, "POST", "/session", {"token": tok}, {"Forwarded": "for=1.2.3.4"})[0] == 403
-    assert req(port, "POST", "/session", {"token": tok}, host="evil.example:80")[0] == 403
     assert req(port, "POST", "/session", {"token": tok}, {"Origin": "http://evil.example"})[0] == 403
+    assert req(port, "POST", "/session", {"token": tok}, host="evil.example:80")[0] == 403  # not its Origin
     assert req(port, "POST", "/session", {"token": tok}, origin=False)[0] == 403  # a POST needs an Origin
     assert req(port, "POST", "/session", {"token": tok}, {"Sec-Fetch-Site": "cross-site"})[0] == 403
     assert req(port, "POST", "/session", {"token": tok})[0] == 200  # none of the above spent it
+
+
+def test_signed_in_works_by_host_name_and_behind_a_proxy(srv, ws, card):
+    """ORCH-3717 / R4.1a: the only check is the sign-in. By another host name (another computer, a tunnel)
+    and behind a proxy that adds X-Forwarded-* / Forwarded, the person signs in, reads and answers."""
+    port = srv.server_address[1]
+    host = "review.example.org:8443"
+    proxy = {"X-Forwarded-For": "1.2.3.4", "X-Forwarded-Proto": "https", "Forwarded": "for=1.2.3.4"}
+    po = {**proxy, "Origin": f"http://{host}"}
+    assert req(port, "GET", "/", headers=proxy, host=host)[0] == 200  # the page itself
+    assert req(port, "POST", "/session", {"token": "x" * 32}, po, host=host)[0] == 403  # a wrong token
+    st, hd, body = req(port, "POST", "/session", {"token": TOKENS[port]}, po, host=host)
+    assert st == 200, body
+    ck = hd["Set-Cookie"].split(";")[0]
+    st, _, body = req(port, "GET", "/api/stack", headers={**proxy, "Cookie": ck}, host=host)
+    assert st == 200 and json.loads(body)["cards"], body
+    tid, qid, d = card
+    st, _, body = req(port, "POST", "/api/answer", answer_body(tid, qid, d), {**po, "Cookie": ck}, host=host)
+    assert st == 200, body
+    # without the cookie the same address is refused
+    assert req(port, "GET", "/api/stack", headers=proxy, host=host)[0] == 403
+    # the cookie stays on the host that signed in (no Domain), and other websites stay refused on any host
+    assert "domain=" not in hd["Set-Cookie"].lower()
+    for h in (
+        {"Origin": "http://evil.example"},
+        {"Origin": "null"},
+        {"Origin": f"https://{host}", "Sec-Fetch-Site": "cross-site"},
+    ):
+        st = req(port, "POST", "/api/answer", answer_body(tid, qid, d), {**h, "Cookie": ck}, host=host)[0]
+        assert st == 403, h
+    assert (
+        req(port, "GET", "/api/stack", headers={"Cookie": ck, "Sec-Fetch-Site": "cross-site"}, host=host)[0]
+        == 403
+    )
 
 
 def test_unauthed_api_is_refused(srv, ws, card):
@@ -185,17 +217,15 @@ def test_header_tricks_are_refused_even_with_a_session(srv, ws, card):
     tid, qid, d = card
     body = answer_body(tid, qid, d)
     bad = [
-        {"Cookie": ck, "X-Forwarded-For": "1.2.3.4"},
-        {"Cookie": ck, "Forwarded": "for=1.2.3.4"},
         {"Cookie": ck, "Origin": "http://evil.example"},
         {"Cookie": ck, "Origin": "null"},
         {"Cookie": ck, "Sec-Fetch-Site": "cross-site"},
     ]
     for h in bad:
         assert req(port, "POST", "/api/answer", body, h)[0] == 403, h
+    # another host name with this page's Origin: the Origin is not that host, refused
     assert req(port, "POST", "/api/answer", body, {"Cookie": ck}, host="localhost.evil.example:1")[0] == 403
-    assert req(port, "GET", "/api/stack", {"Cookie": ck}, host="evil.example:80")[0] == 403
-    assert req(port, "GET", "/api/stack", headers={"Cookie": ck, "Forwarded": "for=1.2.3.4"})[0] == 403
+    assert req(port, "GET", "/api/stack", headers={"Cookie": "x=1"}, host="evil.example:80")[0] == 403
     assert ws_seen[ws] == []  # no child ran
     assert tickets.load(ws, tid)["questions"][0]["answer"] is None
 
@@ -356,8 +386,10 @@ def test_file_route_serves_only_reviewed_copies(srv, ws, card):
     ):
         assert req(port, "GET", path, headers=h)[0] == 404, path
     assert req(port, "GET", q + "shot.png")[0] == 404  # no cookie
-    assert req(port, "GET", q + "shot.png", headers={"Cookie": ck, "Forwarded": "for=1.1.1.1"})[0] == 404
-    assert req(port, "GET", q + "shot.png", headers=h, host="evil.example:1")[0] == 403
+    assert req(port, "GET", q + "shot.png", host="evil.example:1")[0] == 403  # another host, no session
+    # R4.1a: signed in, by host name or through a proxy, the file comes
+    assert req(port, "GET", q + "shot.png", headers={"Cookie": ck, "Forwarded": "for=1.1.1.1"})[0] == 200
+    assert req(port, "GET", q + "shot.png", headers=h, host="review.example:443")[0] == 200
     assert req(port, "GET", q + "shot.png", headers={**h, "Sec-Fetch-Site": "cross-site"})[0] == 403
 
 
@@ -441,7 +473,7 @@ def test_serve_prints_lines_never_the_token_and_keeps_a_run_file(ws, run, card, 
     out, err = capsys.readouterr()
     lines = out.splitlines()
     assert lines[0] == "1 thing waits on you."
-    assert lines[1] == f"Open: http://127.0.0.1:{port}/   works on this computer until 23:59"
+    assert lines[1] == f"Open: http://127.0.0.1:{port}/   open until 23:59"
     assert lines[2].startswith(f"On a server? From your laptop: ssh -L {port}:127.0.0.1:{port} ")
     assert lines[2].endswith("   then open the link.")
     for _ in range(100):  # the run file is written before the browser opens (CI race)

@@ -23,6 +23,7 @@ Monitor's log.
 
     orch monitor                      # one sentence, four numbers, disks, helpers by ticket, what needs a look
     orch monitor rules                # what is watched; orch monitor log: what the rules did
+    orch monitor spikes               # the last load spikes and what ran then
 
 **You start something heavy** (Simulators, VMs, browsers, servers, long test runs): add a rule for it on your ticket.
 It ends with your ticket.

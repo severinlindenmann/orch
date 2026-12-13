@@ -543,7 +543,11 @@ def doc_entry(c: dict, look: dict | None, history: list, now: float) -> dict:
                            "helpers": None}, details={}, disks=[])  # fmt: skip
         return entry
     disks = [
-        {**d.to_dict(), "orch": False, "days_to_full": days_to_full(history, f"{c['name']}/{d.id}", d.free_gb, now)}
+        {
+            **d.to_dict(),
+            "orch": False,
+            "days_to_full": days_to_full(history, f"{c['name']}/{d.id}", d.free_gb, now, d.free_pct),
+        }
         for d in s.disks
     ]
     main = next((d for d in disks if d["id"] == "main"), disks[0] if disks else None)

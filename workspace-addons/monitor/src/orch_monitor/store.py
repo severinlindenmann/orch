@@ -4,6 +4,7 @@ day one (the hand-made guard's log grew to 140 MB, addendum point 2):
     rules/<id>.json      one rule a helper or person added (orch.monitor.rule/1)
     builtin.json         a person's changes to built-in rules: {id: {state?, when?, then?, limits?, tell?}}
     state.json           what the loop knows between ticks: rule episodes, action times, launch records, proposals
+    busy.json            written every few seconds while an action (a long clean) runs: Monitor is alive
     now.json             the last sample summary (what `now`, the page and the phone read when the loop runs)
     minutes.jsonl        one line a minute for a day        (at most MINUTES_KEEP lines)
     quarters.jsonl       one line every 15 minutes, 30 days (at most QUARTERS_KEEP lines)
@@ -17,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -110,6 +112,24 @@ def save_state(root: Path, s: dict) -> None:
 
 def save_now(root: Path, doc: dict) -> None:
     write_json(base(root) / "now.json", doc)
+    touch_alive(root)
+
+
+def touch_alive(root: Path) -> None:
+    """ORCH-3906: the core counts the Monitor as running while .orch/run/monitor/alive is fresh, also a loop that
+    `orch start` did not register (started by hand)."""
+    from . import runfiles
+
+    with contextlib.suppress(OSError, RuntimeError):
+        p = runfiles.run_dir(Path(root), "monitor") / "alive"
+        p.touch()
+        os.utime(p)
+
+
+def drop_alive(root: Path) -> None:
+    """The loop ends: no longer alive at once (not after the core's wait)."""
+    with contextlib.suppress(OSError):
+        (Path(root) / ".orch" / "run" / "monitor" / "alive").unlink()
 
 
 def now_doc(root: Path) -> dict | None:
@@ -288,6 +308,46 @@ def all_rules(root: Path) -> tuple[list[dict], list[dict]]:
 def find_rule(root: Path, rid: str) -> dict | None:
     rules, _ = all_rules(root)
     return next((r for r in rules if r["id"] == rid), None)
+
+
+# ---------------------------------------------------------------- alive while an action runs
+
+BUSY_EVERY_S = 10
+
+
+@contextlib.contextmanager
+def busy(root: Path, every: float = BUSY_EVERY_S):
+    """While an action runs (a cache prune may take minutes), say every few seconds that Monitor is alive, so
+    before-start does not read the loop as stopped and lift every hold (also the full-disk one)."""
+    p = base(root) / "busy.json"
+    done = threading.Event()
+
+    def say():
+        with contextlib.suppress(OSError, RuntimeError):
+            write_json(p, {"at": time.time(), "pid": os.getpid()})
+
+    def beat():
+        while not done.wait(every):
+            say()
+
+    say()  # at once, before the action starts
+
+    t = threading.Thread(target=beat, name="monitor-busy", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join(timeout=5)
+        with contextlib.suppress(OSError):
+            p.unlink()
+
+
+def busy_at(root: Path) -> float:
+    """When a running action last said Monitor is alive (0: none runs)."""
+    d = read_json(base(root) / "busy.json", {})
+    at = d.get("at") if isinstance(d, dict) else None
+    return float(at) if isinstance(at, (int, float)) else 0.0
 
 
 # ---------------------------------------------------------------- the machine-wide action lock

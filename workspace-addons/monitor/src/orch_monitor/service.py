@@ -106,6 +106,7 @@ def start(root: Path) -> int:
     from orch.procs import file_lock
 
     d = _dir(root)
+    runfiles.remove(d / STOPPED)  # started again: a loop that dies from now on may be started by before-start
     # ORCH-3995: one start at a time; a second one waits for the first and takes its loop (never two loops)
     with file_lock(d / "start.lock", START_WAIT_S + 5) as got:
         pid = running_pid(root)
@@ -158,4 +159,22 @@ def stop(root: Path) -> str:
         runfiles.remove(_dir(root) / "monitor.json")
         return "not verified"
     runfiles.remove(_dir(root) / "monitor.json")
+    mark_stopped(root)
     return "stopped"
+
+
+STOPPED = "stopped-on-purpose"  # `orch monitor stop` / `orch stop`: before-start never starts it again (ORCH-3888)
+
+
+def mark_stopped(root: Path) -> None:
+    try:
+        (_dir(root) / STOPPED).write_text(str(time.time()), encoding="utf-8")
+    except (OSError, RuntimeError):
+        pass
+
+
+def stopped_on_purpose(root: Path) -> bool:
+    try:
+        return (_dir(root) / STOPPED).exists()
+    except RuntimeError:
+        return False

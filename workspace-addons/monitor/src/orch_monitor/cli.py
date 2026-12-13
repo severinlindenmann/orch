@@ -705,19 +705,77 @@ def view_doc(root: Path) -> dict:
     }
 
 
-def before_start(root: Path) -> dict:
-    """{"go": false, "why"} while a built-in hold rule fires and the loop is running; else {"go": true}."""
-    st = store.state(root)
+RESTART_EVERY_S = 600  # before-start starts a dead loop again at most this often (ORCH-3888)
+
+
+def before_start(root: Path, now: float | None = None, load_now=None, restart=None) -> dict:
+    """{"go": false, "why"} while a hold rule fires, its loop is alive and its reason is still true; else go.
+
+    A hold never outlives its cause (ORCH-3888, 10 Dec: the loop died, its hold kept helpers waiting 1.5 h):
+    - the loop has not looked in 3 rounds: nothing holds (a missing Monitor never blocks work, R1.1), and the
+      start check starts the loop again (at most once in RESTART_EVERY_S);
+    - a hold the loop did not confirm in 3 rounds does not hold;
+    - a load hold whose load is now under the rule's clear value does not hold (read here, now).
+    """
     from . import config
 
+    now = time.time() if now is None else now
+    st = store.state(root)
     cfg, _ = config.read(root)
-    checked = st.get("checked_at") or 0
-    if time.time() - checked > cfg["every_s"] * 3 + 30:
-        return {"go": True}  # the loop does not run: nothing holds (a missing Monitor never blocks work, R1.1)
-    holds = list((st.get("holds") or {}).values())
+    from .loop import HEARTBEAT_S
+
+    stale = max(cfg["every_s"] * 3 + 30, 2 * HEARTBEAT_S + cfg["every_s"])  # state.json is saved every 30 s
+    busy = store.busy_at(root)  # a long clean keeps the holds on
+    checked = max(st.get("checked_at") or 0, busy)
+    if now - checked > stale:
+        (restart or _restart_loop)(root, now)
+        return {"go": True}
+    holds = [
+        h
+        for h in (st.get("holds") or {}).values()
+        if now - busy <= stale or now - (h.get("seen") or h.get("since") or 0) <= stale
+    ]
+    holds = [h for h in holds if not _load_cleared(root, h, load_now)]
     if not holds:
         return {"go": True}
     return {"go": False, "why": f"Monitor: {holds[0]['why'][:180]}"}
+
+
+def _load_cleared(root: Path, hold: dict, load_now=None) -> bool:
+    """True when the hold is about the load per core and the load is now under the rule's clear value."""
+    rule = store.find_rule(root, hold.get("rule") or "")
+    when = (rule or {}).get("when") or {}
+    if when.get("metric") != "load_per_core":
+        return False
+    from . import sample
+
+    if load_now is None:
+        ld = sample.load()
+        load_now = round(ld[0] / max(1, sample.cores()), 2) if ld else None
+    if load_now is None:
+        return False
+    line = when.get("clear", when.get("over"))
+    return isinstance(line, (int, float)) and load_now < line
+
+
+def _restart_loop(root: Path, now: float) -> None:
+    """Start a loop that died (once in RESTART_EVERY_S, a marker in Monitor's run folder); never fails the start."""
+    with contextlib.suppress(Exception):  # the start goes on either way
+        from . import runfiles, service
+
+        if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
+            return
+        d = runfiles.run_dir(root, "monitor")
+        with open(d / "restart.lock", "a+", encoding="utf-8") as lk:
+            import fcntl
+
+            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # two starts at once: only one tries
+            mark = d / "restart-tried"
+            with contextlib.suppress(OSError, ValueError):
+                if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:
+                    return
+            mark.write_text(str(now), encoding="utf-8")
+            service.start(root)
 
 
 def cmd_act(args, root: Path) -> int:
@@ -859,6 +917,8 @@ def parser() -> argparse.ArgumentParser:
     cp.add_argument("--winvm", help="a winvm clone (read only while it runs; never started)")
     cp.add_argument("--vm", action="store_true", help="it is a virtual computer, not a server")
     cp.add_argument("--production", action="store_true", help="a production server: rules only warn there")
+    sp = s("spikes", "the last load spikes and what ran then")
+    sp.add_argument("-n", type=int, default=10, help="how many (newest last)")
     s("view", "the dashboard tab (orch)")
     s("needs", "rows for orch needs (orch)")
     s("before-start", "may a new helper start now (orch)")
@@ -911,6 +971,15 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_stop_or_clean(args, root, "clean", args.target, actor(args.by))
         if args.cmd in ("start", "stop", "status", "run"):
             return cmd_loop(args, root)
+        if args.cmd == "spikes":
+            from . import spikes
+
+            rows = spikes.read(root, max(1, min(args.n, spikes.KEEP)))
+            text = "\n".join(spikes.words(r) for r in rows) or (
+                f"No load spike yet (a spike: more than {spikes.SPIKE_PER_CORE:g} a core)."
+            )
+            text += "\nNext: orch monitor log  (what the rules did)"
+            return emit(args, {"spikes": rows}, text)
         if args.cmd == "view":
             print(json.dumps(view_doc(root), ensure_ascii=False))
             return 0

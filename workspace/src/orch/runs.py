@@ -662,8 +662,23 @@ def _pending_add_locked(
     item["human"] = not tool and _human_author(by, via, kind, item.get("phone"))
     if via:
         item["via"] = via
+    if via == "slots":
+        # ORCH-4023: "at" has whole seconds and a file's mtime can be equal too (coarse clock), so two starts
+        # queued in the same moment stood in line by their random ticket ids; seq keeps the order they came in
+        item["seq"] = _next_seq()
     _pending_write(root, tid, items + [item])
     return item
+
+
+_SEQ = [0]
+_SEQ_LOCK = threading.Lock()
+
+
+def _next_seq() -> int:
+    """A wall-clock number in nanoseconds that only grows inside this process (a waiting line tie-breaker)."""
+    with _SEQ_LOCK:
+        _SEQ[0] = max(time.time_ns(), _SEQ[0] + 1)
+        return _SEQ[0]
 
 
 def pending_add(
@@ -2551,6 +2566,11 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         if p.get("state") == "waiting":  # it waited in line and the guard said no meanwhile: not stuck there
             tickets.set_prepare(root, tid, "not_prepared", "orch", why=why)
         return {"ticket": tid, "prepare": True, "skipped": why}
+    out = health_signed_out(root, agent)
+    if out:  # ORCH-3774: a prepare run that can only fail never starts; it is prepared after the sign-in
+        _drop_prepare_slot(root, tid)
+        tickets.set_prepare(root, tid, "waiting", "orch", why=out["line"], line=out["line"], signin=True)
+        return {"ticket": tid, "prepare": True, "skipped": out["line"], "signin": True}
     if prepare.used(root)["used"] >= prepare.used(root)["limit"]:  # also before it waits in line
         _drop_prepare_slot(root, tid)
         tickets.set_prepare(root, tid, "not_prepared", "orch", why=prepare.LIMIT_WHY)
@@ -2594,6 +2614,12 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         raise
     r["prepare"] = True
     return r
+
+
+def health_signed_out(root: Path, agent: str | None = None) -> dict | None:
+    from orch import health
+
+    return health.signed_out(root, agent)
 
 
 def _drop_prepare_slot(root: Path, tid: str) -> None:
