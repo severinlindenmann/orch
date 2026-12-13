@@ -1054,6 +1054,9 @@ function ticketActor(by, person, t) {
   const listed = window.DashHelpers.listedName && window.DashHelpers.listedName(person || by);
   if (listed) return listed;
   if (typeof chatDmName === 'function' && chatDmName(by)) return chatDmName(by);  // another workspace answered: its contact name
+  // ORCH-3739: a line another workspace's message made names that workspace, never its raw id
+  const relay = /^agent:relay from (\S+)$/.exec(by || '');
+  if (relay) return window.DashHelpers.relaySender(relay[1], state, t);
   return /^agent:/.test(by || '') || array(state.settings?.agents).some(a => a.name === by) ? window.DashHelpers.agentLabel(state.settings, {agent:String(by).replace(/^agent:/, '')}) : name(window.DashHelpers.personName(by, state));
 }
 // A small chip per proof worth opening: a file opens its preview, a PR or web address opens in a new tab.
@@ -1517,7 +1520,7 @@ const addonTag = e => {
 // Every line the Activity tab shows for a choice of All / People / Helper, newest first: the history lines the kit
 // has words for and the helper's runs. The tab's count, the Overview's last three and "Show all N" read this one list.
 function activityRows(t, actor = ticketHistoryActor) {
-  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me, state).map(v => [v.entry, v]));
+  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me, state, t).map(v => [v.entry, v]));
   const rows = ticketHistoryEntries(t, actor).filter(e => views.has(e)).map(e => ({at:Date.parse(e.at) || 0, iso:e.at, entry:e, view:views.get(e)}));
   for (const r of ticketRuns(t, actor)) rows.push({at:runAt(r), iso:new Date(runAt(r)).toISOString(), run:r});
   return rows.sort((a, b) => b.at - a.at);  // stable: the same time keeps the history's order
@@ -1619,7 +1622,7 @@ function conversationEntries(t, files = []) {
   });
   history.forEach(e => { const m = QUESTION_LINE.exec(String(e?.text || '').trim()); if (m && (shownQ.has(m[1]) || openQ.has(m[1]))) drop.add(e); });
   // 3. the other story lines, as the kit words them (same dedupe as Activity)
-  const views = window.DashHelpers.historyView(history, checklist, state?.me, state);
+  const views = window.DashHelpers.historyView(history, checklist, state?.me, state, t);
   const events = [];
   for (const view of views) {
     const e = view.entry;

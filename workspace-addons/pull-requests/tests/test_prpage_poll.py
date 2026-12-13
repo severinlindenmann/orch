@@ -257,6 +257,47 @@ def _dropped(prws, n, head):
     store.set_state(prws, PR.format(n), store.OUT, "red group", red_head=head)
 
 
+# -- ORCH-3982: the page's pass ends a waiting merge queue entry GitHub shows merged (#1458) ----------------
+def _queued(root, *rows):
+    from orch_pull_requests import store
+
+    for n, state in rows:
+        store.add(root, PR.format(n), None, "agent:t", login="bot")
+        if state != store.WAITING:
+            store.set_state(root, PR.format(n), state, "in the group", group=PR.format(500))
+    return store
+
+
+def test_a_merged_row_ends_only_the_waiting_entry_and_leaves_the_running_one_to_the_runner(prws):
+    store = _queued(prws, (1, "waiting"), (2, "running"))
+    data = {"prs": {PR.format(n): {"state": "MERGED", "head_sha": f"{n:040d}"} for n in (1, 2)}}
+    assert poll.end_merged_in_queue(prws, data) == [PR.format(1)]
+    rows = {r["number"]: r for r in store.read(prws)}
+    assert rows[1]["state"] == "merged" and rows[1]["why"] == f"{PR.format(1)} is merged already."
+    assert rows[2]["state"] == "running" and rows[2]["why"] == "in the group"
+
+
+def test_a_cached_row_of_another_head_that_is_not_merged_does_not_end_it(prws):
+    """Waiting entries keep no head; GitHub's merged is final, so only a MERGED row ends one. A cached row of
+    an older or a newer head that is still open (or closed) leaves the entry in line."""
+    store = _queued(prws, (1, "waiting"), (2, "waiting"))
+    data = {"prs": {
+        PR.format(1): {"state": "OPEN", "head_sha": "e" * 40},
+        PR.format(2): {"state": "CLOSED", "head_sha": "f" * 40},
+        PR.format(3): {"state": "MERGED", "head_sha": "a" * 40},  # another pull request, not in line
+    }}  # fmt: skip
+    assert poll.end_merged_in_queue(prws, data) == []
+    assert [r["state"] for r in store.read(prws)] == ["waiting", "waiting"]
+
+
+def test_a_damaged_queue_file_never_stops_the_pass(prws):
+    from orch_pull_requests import store
+
+    store.folder(prws).mkdir(parents=True, exist_ok=True)
+    store._file(prws).write_text("{not json", encoding="utf-8")
+    assert poll.end_merged_in_queue(prws, {"prs": {PR.format(1): {"state": "MERGED"}}}) == []
+
+
 def test_queue_dropped_pull_request_stays_failed_until_a_new_commit(prws):
     """ORCH-910: its own checks are green, but the queue's red-group verdict holds for that commit."""
     add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1), "status": "checks failed"}])
@@ -328,6 +369,24 @@ def test_a_repository_no_open_ticket_names_is_forgotten(prws):
     poll.once(prws, fetch=fake)
     data = poll.load(prws)
     assert list(data["repos"]) == ["acme/app"] and sorted(data["prs"]) == [PR.format(1)]
+
+
+def test_a_failed_ticket_list_keeps_the_last_read(prws):
+    """ORCH-3813: `orch ticket list` timed out on a busy machine. The pass read that as "no tickets" and wrote an
+    empty prs.json: the page went blank until the next good pass. Now the pass is skipped and the file kept."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}, {"url": PR.format(3)}])
+    fake = FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2), gql_pr(3, "MERGED")]})
+    poll.once(prws, fetch=fake)
+    before, asked = poll.state_file(prws).read_text(), len(refreshes(prws))
+    assert sorted(poll.load(prws)["prs"]) == [PR.format(1), PR.format(2), PR.format(3)]
+    (prws / "ticket-list-fails").write_text("")
+    fake.calls.clear()
+    res = poll.once(prws, fetch=fake)
+    assert res["skipped"] and res["repos"] == [] and res["refreshed"] == [] and res["prs"] == 3
+    assert fake.calls == [] and poll.state_file(prws).read_text() == before
+    assert len(refreshes(prws)) == asked
+    (prws / "ticket-list-fails").unlink()
+    assert sorted(poll.once(prws, fetch=fake)["repos"]) == ["acme/app"]
 
 
 def test_a_look_for_one_ticket_keeps_the_other_tickets_rows_of_another_project(prws):

@@ -13,6 +13,7 @@ import os
 import tempfile
 import threading
 import time
+import zlib
 from collections import OrderedDict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,6 +62,8 @@ SAVE_EVERY = 60.0
 SAVED_MAX_AGE = 24 * 3600.0
 # How long a first request waits for the saved copy to be read (the warm thread reads it before it builds)
 SAVED_READ_WAIT = 2.0
+# The keys a page's copy may set on its own (_served): left out of the kept bytes of a copy, added per answer
+PAGE_KEYS = ("now", "rev", "auto_update_note", "update_check")
 
 
 def _code_mark() -> str:
@@ -139,6 +142,8 @@ class StateCache:
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
         self.prints: OrderedDict[str, dict] = OrderedDict()
         self.prints_lock = threading.Lock()
+        self.body_lock = threading.Lock()
+        self.kept_body: tuple | None = None  # the encoded and compressed stored copy: see _kept()
         self.stored = threading.Condition(self.lock)  # told whenever a copy is stored (see _wait_build)
         self.built_began = 0.0  # when the last stored full build began (a quick copy leaves it)
         self.requested: float | None = None  # the last page request (get/fresh), not the start's warm build
@@ -453,6 +458,41 @@ class StateCache:
         if cur is None or base is None:
             return state
         return state_delta.delta(base, cur, state, have)
+
+    def body(self, served: dict, gzipped: bool) -> tuple[bytes, int]:
+        """The bytes of a whole copy for a page (gzip when asked) and their JSON size (ORCH-3569: every page load
+        encoded and gzipped the whole state again, 0.2-0.7 s for 17 MB). The stored copy is encoded and compressed
+        once without the keys a page's copy may set on its own (PAGE_KEYS, see _served); the page's values of those
+        are added at the end of each answer. A copy is never changed once stored (every store is a new dict)."""
+        with self.lock:
+            base = self.state
+        same = base is not None and all(
+            k in served and served[k] is v for k, v in base.items() if k not in PAGE_KEYS
+        )
+        if not same or any(k not in base and k not in PAGE_KEYS for k in served):
+            raw = json.dumps(served).encode()  # not a page's copy of the stored one: encoded whole
+            return (gzip.compress(raw, 3) if gzipped else raw), len(raw)
+        kept = self._kept(base)
+        own = {k: served[k] for k in PAGE_KEYS if k in served}
+        head = kept[1]
+        tail = ((b", " if own and head != b"{" else b"") + json.dumps(own).encode()[1:]) if own else b"}"
+        size = len(head) + len(tail)
+        if not gzipped:
+            return head + tail, size
+        packer = kept[2].copy()  # the stream as it stood after the stored copy: only the tail is compressed
+        return kept[3] + packer.compress(tail) + packer.flush(), size
+
+    def _kept(self, base: dict) -> tuple:
+        """(copy, its JSON without PAGE_KEYS and the closing brace, a gzip stream that has taken it, that stream's
+        bytes so far), made once per copy: one builder at a time, the others wait for it and take its result."""
+        with self.body_lock:
+            kept = self.kept_body
+            if kept is not None and kept[0] is base:
+                return kept
+            head = json.dumps({k: v for k, v in base.items() if k not in PAGE_KEYS}).encode()[:-1]
+            packer = zlib.compressobj(3, zlib.DEFLATED, 31)  # 31: a gzip stream
+            self.kept_body = (base, head, packer, packer.compress(head) + packer.flush(zlib.Z_SYNC_FLUSH))
+            return self.kept_body
 
     def kick(self, *_ignored, urgent=False, unless_busy=False):
         """A change (or an old copy): one background build; a change during that build makes one more after it.
