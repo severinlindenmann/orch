@@ -624,6 +624,7 @@ def _outside(monkeypatch, tmp_path, fail, ports=lambda hosts: "8410, 8411, 8412 
     monkeypatch.setattr(
         lc, "reach", lambda h, port=443, timeout=8: "reached" if h in lc.CONTROL else "timed out"
     )
+    monkeypatch.setattr(lc, "own_address", lambda: "198.51.100.7")
     out = tmp_path / "r.json"
     rc = lc.main(["--where", "outside", "--out", str(out)])
     return rc, json.loads(out.read_text())
@@ -636,17 +637,35 @@ def test_outside_machine_without_connection_exits_3(monkeypatch, tmp_path, capsy
     rc, res = _outside(monkeypatch, tmp_path, lambda: OSError(errno.ENETUNREACH, "Network is unreachable"))
     assert rc == lc.EXIT_UNREACHABLE == 3
     assert res["ok"] is False and res["unreachable"] is True
-    assert res["network"] == (
-        "port 443 from here: 192.0.2.1 timed out, 2001:db8::1 timed out, "
+    assert res["network"].startswith("this machine's address 198.51.100.7 at 20")
+    assert res["network"].endswith(
+        "; port 443 from here: 192.0.2.1 timed out, 2001:db8::1 timed out, "
         "other site 1.1.1.1 reached, other site 9.9.9.9 reached"
     )
     said = capsys.readouterr().out
     assert "runs once more on another machine" in said and "192.0.2.1 timed out" in said
 
 
+def test_own_address_from_the_trace_page(monkeypatch):
+    seen = []
+
+    def fetch(req, timeout, tries=2, headers=None):
+        seen.append((req.full_url, tries))
+        return 200, b"fl=1\nh=1.1.1.1\nip=198.51.100.7\nts=1\n"
+
+    monkeypatch.setattr(lc, "fetch", fetch)
+    assert lc.own_address() == "198.51.100.7"
+    assert seen == [(lc.OWN_ADDRESS_URL, 1)]
+    monkeypatch.setattr(lc, "fetch", lambda *a, **k: (_ for _ in ()).throw(TimeoutError()))
+    assert lc.own_address() == "unknown"
+    monkeypatch.setattr(lc, "fetch", lambda *a, **k: (200, b"no address here"))
+    assert lc.own_address() == "unknown"
+
+
 def test_server_that_takes_the_connection_and_hangs_stays_exit_1(monkeypatch, tmp_path):
     # a read timeout after the server accepted is the server, not the GitHub machine
     monkeypatch.setattr(lc, "reach", lambda h, port=443, timeout=8: "reached")
+    monkeypatch.setattr(lc, "own_address", lambda: "198.51.100.7")
     for f in ("health", "tls", "hsts", "admin_closed_on_site"):
         monkeypatch.setattr(lc, f, lambda b: (_ for _ in ()).throw(TimeoutError("read timed out")))
     monkeypatch.setattr(lc, "public_addresses", lambda *b: ["192.0.2.1"])
