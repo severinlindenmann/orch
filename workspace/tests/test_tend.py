@@ -227,7 +227,7 @@ def test_a_ticket_waiting_on_a_finished_ticket_is_started_again_once(proj, run, 
     assert [a["action"] for a in res["actions"]] == ["wake"]
     assert starts == [(tid, runs_live.AUTOMATION_BY, {})]
     assert any("is in Review now" in i["text"] for i in runs.undelivered(proj, tid))
-    assert tickets.load(proj, tid)["status"] == "active"
+    assert tickets.load(proj, tid)["status"] == "ready"  # ORCH-4047: To do; the fake start leaves it
     assert "Started the helper again" in _history(proj, tid)[-1]
     assert tend.run(proj)["actions"] == []  # never twice
 
@@ -260,7 +260,7 @@ def test_a_ticket_waiting_on_a_pr_wakes_only_when_it_is_merged(proj, run, new_ti
     assert any(
         f"{PR_URL}, which you waited on, is merged now" in i["text"] for i in runs.undelivered(proj, tid)
     )
-    assert tickets.load(proj, tid)["status"] == "active"
+    assert tickets.load(proj, tid)["status"] == "ready"  # ORCH-4047: To do; the fake start leaves it
     assert "is merged" in _history(proj, tid)[-1]
     assert tend.run(proj)["actions"] == []  # never twice
 
