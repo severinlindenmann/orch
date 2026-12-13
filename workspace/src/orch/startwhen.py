@@ -198,9 +198,6 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
     from orch import tickets
 
     text, options = question(t, why, other)
-    fresh = tickets.load(root, t["id"])
-    if fresh.get("status") != "waiting" or fresh.get("waiting_on") != w:
-        return False
     tickets.ask(
         root,
         t["id"],
@@ -209,7 +206,7 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
         None,
         by,
         kind=QUESTION_KIND,
-        start_when={"ref": str(w.get("ref") or ""), "why": why},
+        start_when={"ref": str(w.get("ref") or ""), "why": why, "expect": w},  # checked under the lock
     )
     return True
 
@@ -224,6 +221,12 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
 
     ans = q.get("answer")
     ref = str(sw.get("ref") or "")
+    t = tickets.load(root, tid)
+    rec = runs.read(root, tid)
+    if t.get("status") in ("review", "done", "dropped") or (rec and runs.state(rec) == "alive"):
+        # a late answer: someone started or finished it meanwhile; never drop or start it a second time
+        tickets.log(root, tid, f'Your answer "{ans}" changed nothing: the ticket moved on meanwhile.', "orch")
+        return None
     if ans == DROP:
         tickets.set_status(root, tid, "dropped", by)
         return None

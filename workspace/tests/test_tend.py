@@ -820,3 +820,26 @@ def test_an_unknown_ticket_asks_after_a_day_only(proj, run, new_ticket, starts):
     q = tickets.load(proj, tid)["questions"][0]
     assert "t_gone99 is not found" in q["text"] and q["options"] == ["Start anyway", "Remove the wait"]
     assert starts == []
+
+
+def test_a_late_drop_it_too_never_drops_a_ticket_that_runs_meanwhile(proj, run, new_ticket, starts, child):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "dropped")
+    tend.run(proj)
+    _live(proj, tid, child(), idle_for=10)  # a person pressed Start now meanwhile
+    tickets.answer(proj, tid, "q1", "Drop it too", "human:tester", "dashboard")
+    assert tickets.load(proj, tid)["status"] != "dropped"
+    assert "changed nothing" in tickets.load(proj, tid)["history"][-1]["text"]
+
+
+def test_the_question_is_not_asked_once_the_wait_changed(proj, run, new_ticket):
+    from orch import startwhen
+
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    seen = tickets.load(proj, tid)
+    run("wait", tid, "--clear")  # cleared between the look and the question
+    with pytest.raises(tickets.Refused):
+        startwhen.ask(proj, seen, seen["waiting_on"], "dropped", other, tend.BY)
+    assert tickets.load(proj, tid)["questions"] == []

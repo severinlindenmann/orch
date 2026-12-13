@@ -5134,8 +5134,11 @@ def ask(
 
     if add_workspace is not None:
         act = {**(act or {}), "add_workspace": add_workspace}
+    expect_wait = None
     if start_when is not None:
-        act = {**(act or {}), "start_when": dict(start_when)}
+        start_when = dict(start_when)
+        expect_wait = start_when.pop("expect", None)
+        act = {**(act or {}), "start_when": start_when}
     _guard_question(root, text, options, recommended, check)
     no_secret(
         root,
@@ -5197,6 +5200,10 @@ def ask(
                 return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         if check is not None:
             _item(ticket, check)
+        if start_when is not None and (
+            ticket.get("status") != "waiting" or ticket.get("waiting_on") != expect_wait
+        ):
+            raise Refused("The ticket no longer waits on that ticket: nothing to ask.")  # ORCH-4060, locked
         quoted = None
         if said_ref:  # copied from the record itself, on the locked ticket (ORCH-2183)
             from orch import cardcontext
