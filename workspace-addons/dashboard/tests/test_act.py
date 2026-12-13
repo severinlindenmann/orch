@@ -1149,7 +1149,8 @@ def test_people_ops_build_orch_people_commands():
 
     pid = "pr_k3f9q2m1xa"
     argv = build_argv("people.on", {"name": "Sev"})
-    assert argv[:4] == ["people", "on", "--name", "Sev"]
+    assert argv[:3] == ["people", "on", "--name=Sev"]
+    assert build_argv("people.on", {"name": "-Lea"})[:3] == ["people", "on", "--name=-Lea"]  # ORCH-3709
     argv = build_argv("people.add", {"name": "-Lea", "rights": ["decide", "write"], "revision": 3})
     assert argv[:6] == ["people", "add", "--rights", "write,decide", "--expect", "3"]
     assert argv[-2:] == ["--", "-Lea"]
@@ -1449,9 +1450,10 @@ def test_chat_move_validation():
     assert op({"id": "m_abcdefghij", "to": "chat"}) == (["chat", "move", "m_abcdefghij", "chat"], [], [])
     assert op({"id": "m_abcdefghij", "to": "new", "title": "Demo"}) == (
         ["chat", "move", "m_abcdefghij", "new"],
-        ["--title", "Demo"],
+        ["--title=Demo"],
         [],
     )
+    assert op({"id": "m_abcdefghij", "to": "new", "title": "-x"})[1] == ["--title=-x"]  # ORCH-3709
     for args in [
         {"id": "--help", "to": "chat"},
         {"id": "m_abcdefghij", "to": "--help"},
@@ -2336,10 +2338,9 @@ def test_run_once_and_the_allow_list_need_the_page_session(ws, monkeypatch):
     allow = actions.build_argv(
         "run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "sh tools/hello.sh"}
     )
-    assert (
-        allow[:4] == ["run", "allow", "t_abcdef", "j_abcdefghij"]
-        and allow[allow.index("--shown") + 1] == "sh tools/hello.sh"
-    )
+    assert allow[:4] == ["run", "allow", "t_abcdef", "j_abcdefghij"] and "--shown=sh tools/hello.sh" in allow
+    dash = {"ticket": "t_abcdef", "job": "j_abcdefghij", "shown": "-rf x"}  # ORCH-3709: never read as a flag
+    assert "--shown=-rf x" in actions.build_argv("run.allow", dash)
     with pytest.raises(actions.BadRequest):  # bound to the command the person saw in the confirm
         actions.build_argv("run.allow", {"ticket": "t_abcdef", "job": "j_abcdefghij"})
     with pytest.raises(actions.BadRequest):
@@ -2405,3 +2406,76 @@ def test_settings_say_what_one_preparation_costs(tmp_path):
     for d in (0.25, 0.3, 0.9):
         prepare.record_cost(ws, d)
     assert load_settings(ws, None)["prepare_cost"] == "about $0.30"
+
+
+def test_orch_3704_nul_lone_surrogate_and_odd_op_get_an_answer(act_server, act_orch):
+    """subprocess raises ValueError (NUL) or UnicodeEncodeError (lone surrogate): the page gets 400, never a
+    dropped request; an op that is not a string is 400 too (it was an unhashable TypeError)."""
+    for text_in in ("a\x00b", "a\ud800b"):
+        code = post(act_server, {"op": "log", "args": {"ticket": "t_abcdef", "text": text_in}})[0]
+        assert code == 400, text_in
+    allow = {"ticket": "t_abcdef", "job": "j_abcdefghij"}  # owner-only over HTTP: the argv check itself
+    for shown in ("a\x00b", "a\ud800b"):
+        with pytest.raises(actions.BadRequest, match="cannot be used"):
+            actions.build_argv("run.allow", {**allow, "shown": shown})
+    for op in (["x"], {"a": 1}, 3, None):
+        assert post(act_server, {"op": op, "args": {}})[0] == 400, op
+    note = {"text": "ok \ud800"}  # measured in UTF-8 bytes while the argv is built
+    args = {"ticket": "t_abcdef", "key": "q_abcdef", "verdict": "ok", "note": note}
+    assert post(act_server, {"op": "review.answer", "args": args})[0] == 400
+    assert acts(act_orch) == []
+
+
+def test_orch_3704_argv_ok_refuses_nul_and_lone_surrogates():
+    actions.argv_ok(["plain", "Übersicht ✓", 3])
+    for bad in ("a\x00", "\udc80"):
+        with pytest.raises(actions.BadRequest):
+            actions.argv_ok(["x", bad])
+
+
+@pytest.mark.real_signin
+def test_orch_3705_a_big_body_is_never_read_before_the_sign_in(act_server, act_orch):
+    """Headers only, no body sent: the refusal comes at once, so an unsigned upload never holds the big-read slot."""
+    port = int(act_server.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.putrequest("POST", "/api/act", skip_host=True, skip_accept_encoding=True)
+    for k, v in {
+        "Host": f"127.0.0.1:{port}",
+        "Origin": f"http://127.0.0.1:{port}",
+        "Content-Type": "application/json",
+        "X-Orch-Op": "ticket.new",
+        "Content-Length": "100000000",
+    }.items():
+        c.putheader(k, v)
+    c.endheaders()
+    r = c.getresponse()
+    assert r.status == 403 and r.read().decode().startswith("Sign in")
+    c.close()
+    assert acts(act_orch) == []
+
+
+def test_orch_3705_a_big_body_has_a_total_deadline_and_a_bounded_wait(monkeypatch):
+    import io
+    import time as _time
+
+    from orch_dashboard import server
+
+    class Trickle(io.RawIOBase):
+        def read1(self, k):
+            _time.sleep(0.02)
+            return b"x"
+
+    h = server.Handler.__new__(server.Handler)
+    h.rfile = Trickle()
+    monkeypatch.setattr(server, "BIG_GRACE", 0.1)
+    monkeypatch.setattr(server, "BIG_MIN_RATE", 10**9)
+    with pytest.raises(ValueError, match="too slow"):
+        h._read_body(10**6)
+    h.rfile = io.BufferedReader(io.BytesIO(b"y" * 200_000))
+    assert h._read_body(200_000) == b"y" * 200_000  # a whole body arrives in slices
+    monkeypatch.setattr(server, "BIG_WAIT", 0.05)
+    assert server._BIG_READS.acquire(timeout=1)
+    try:
+        assert h._read_body(10) is None  # the slot stays taken: busy, never a wait for hours
+    finally:
+        server._BIG_READS.release()

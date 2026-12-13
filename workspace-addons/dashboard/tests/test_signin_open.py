@@ -80,7 +80,7 @@ def test_the_kept_session_is_found_again_on_the_same_fallback_port(ws):
 
 
 def _running(monkeypatch, port=20123):
-    monkeypatch.setattr(service, "running", lambda root: {"pid": 1, "port": port})
+    monkeypatch.setattr(service, "running", lambda root, **k: {"pid": 1, "port": port})
 
 
 def test_open_opens_the_running_dashboard_with_a_one_time_sign_in(ws, monkeypatch, capsys):
@@ -123,7 +123,7 @@ def test_open_print_is_retired_and_prints_no_link(ws, monkeypatch, capsys, env, 
 
 
 def test_open_says_how_to_start_a_stopped_dashboard(ws, monkeypatch, capsys):
-    monkeypatch.setattr(service, "running", lambda root: None)
+    monkeypatch.setattr(service, "running", lambda root, **k: None)
     assert cli.main(["--dir", str(ws), "open"]) == 2
     assert "orch start" in capsys.readouterr().err
 
