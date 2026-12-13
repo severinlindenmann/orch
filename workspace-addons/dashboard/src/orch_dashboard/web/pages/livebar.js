@@ -407,11 +407,15 @@ if (typeof module === 'object' && module.exports) {
     const sheetOpen = () => ['bottom', 'full'].includes(document.getElementById('live-dock')?.dataset.mode);
     const tabShown = () => { const t = document.getElementById('tabbar'); return !!t && getComputedStyle(t).display !== 'none'; };
     function tabMark() {
-      const b = document.body, was = b.dataset.liveTab;
+      const b = document.body, was = b.dataset.liveTab, act = document.activeElement;
+      const inBar = !!act && act !== b && !!(bar.el?.contains(act) || document.getElementById('live-dock')?.contains(act));
       if (!bar.el || !tabShown()) { delete b.dataset.liveTab; bar.open = false; }  // wide again: the phone's open bar is forgotten
       else b.dataset.liveTab = bar.open || sheetOpen() ? 'open' : 'shut';
-      document.querySelector('#tabbar [data-tab="live"]')?.setAttribute('aria-expanded', String(b.dataset.liveTab === 'open'));
+      const tab = document.querySelector('#tabbar [data-tab="live"]');
+      tab?.setAttribute('aria-expanded', String(b.dataset.liveTab === 'open'));
       if (was === b.dataset.liveTab) return;
+      // the keyboard was in the bar or the sheet that is now put away (Esc, Minimise): it goes to the Live tab
+      if (tab && inBar && b.dataset.liveTab === 'shut' && !act.getClientRects().length) tab.focus({preventScroll:true});
       if (typeof liveLayerPad === 'function') liveLayerPad();  // the page's room below changes
       window.UI?.toastPlace?.();
     }
