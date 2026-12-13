@@ -1070,6 +1070,10 @@
   "name": "monitor",
   "needs": true,
   "orch_api": 1,
+  "page": {
+   "label": "Open Monitor",
+   "path": "/"
+  },
   "recommended": true,
   "requires": [],
   "run": "orch_monitor",
