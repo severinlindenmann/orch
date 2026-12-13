@@ -7,9 +7,12 @@ background process, service.py); `orch monitor tick` runs one look by hand (test
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
+import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from . import act, api, catalogue, config, judge, owned, remote, sample, spikes, store, targets
@@ -155,9 +158,56 @@ def tick(
     return doc
 
 
+TEST_LOOP_ENV = "ORCH_MONITOR_TEST_LOOP"  # "1": a test may run a real loop for a test folder (ORCH-4072)
+
+
+def test_folder(root: Path) -> bool:
+    """True for a workspace in a test's temp folder (pytest's pytest-of-<user>/pytest-<n>/...) or a loop started
+    from inside a running test (pytest sets PYTEST_CURRENT_TEST and the start passes its environment on)."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    with contextlib.suppress(OSError, RuntimeError):
+        root = Path(root).resolve()
+    parts = Path(root).parts
+    return any(a.startswith("pytest-of-") and re.fullmatch(r"pytest-\d+", b) for a, b in itertools.pairwise(parts))
+
+
+def leash(root: Path) -> Callable[[], bool] | None:
+    """A loop for a test folder ends when the test that started it is gone (ORCH-4072, 13 Dec: 53 loops of temp
+    workspaces ran up to 12 h after their tests and drove the load to 500 on 12 cores). Its stop check: the
+    parent changed (the test process ended, the loop was handed to launchd) or the folder was deleted.
+    None for a real workspace: its loop runs until `orch monitor stop`."""
+    if not test_folder(root):
+        return None
+    parent = os.getppid()
+    folder = Path(root)
+    return lambda: os.getppid() != parent or not folder.is_dir()
+
+
+def code_stamp() -> str:
+    """The installed code of this add-on (its files' times and sizes). A loop started before an update still runs
+    the old code: on 13 Dec the loop of 10 Dec had no spike recorder (installed 12 Dec), and `orch monitor spikes`
+    said "No load spike yet" at load 500. The loop starts itself again when the stamp changes."""
+    here = Path(__file__).resolve().parent
+    parts = []
+    for f in sorted(here.glob("*.py")):
+        with contextlib.suppress(OSError):
+            st = f.stat()
+            parts.append(f"{f.name}:{st.st_mtime_ns}:{st.st_size}")
+    return "|".join(parts)
+
+
+CODE_EVERY_S = 60  # how often the loop compares its code stamp
+
+
+class Updated(Exception):
+    """The add-on's code changed under the running loop: the process starts itself again (same pid, new code)."""
+
+
 def run_forever(root: Path, stop=None) -> None:
     """The background loop. Each look is guarded: one that fails is logged and the next one runs (no restart loop
-    of its own: the process is started only by `orch monitor start` / `orch start`, ORCH-2372)."""
+    of its own: the process is started only by `orch monitor start` / `orch start`, ORCH-2372). Raises Updated
+    when the add-on's code changed under it (the caller starts the new code)."""
     mem = Memory()
     try:
         _forever(root, mem, stop)
@@ -169,8 +219,18 @@ def run_forever(root: Path, stop=None) -> None:
 def _forever(root: Path, mem: Memory, stop) -> None:
     import traceback
 
+    leashed = leash(root)
+    stamp, stamp_at = code_stamp(), time.monotonic()
     while not (stop and stop()):
+        if leashed and leashed():
+            print("the test that started this loop is gone: ending (ORCH-4072)", flush=True)
+            return
         t0 = time.monotonic()
+        # Windows has no exec in place: there the next start runs the new code
+        if os.name != "nt" and t0 - stamp_at >= CODE_EVERY_S:
+            stamp_at = t0
+            if code_stamp() != stamp:
+                raise Updated()
         try:
             tick(root, mem)
         except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
@@ -180,4 +240,10 @@ def _forever(root: Path, mem: Memory, stop) -> None:
                 st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}
                 store.save_state(root, st)
         cfg, _ = config.read(root)
-        time.sleep(max(1.0, cfg["every_s"] - (time.monotonic() - t0)))
+        end = time.monotonic() + max(1.0, cfg["every_s"] - (time.monotonic() - t0))
+        while leashed and time.monotonic() < end - 1:  # a test's loop ends within a second of its test
+            if leashed():
+                break
+            time.sleep(1.0)
+        else:
+            time.sleep(max(0.0, end - time.monotonic()))
