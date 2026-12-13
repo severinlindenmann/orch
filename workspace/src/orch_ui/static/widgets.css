@@ -940,8 +940,13 @@ a.helper-title:hover{text-decoration:underline}
 
 /* Phone bottom bar (ORCH-73, owner 16 Nov): below 721 px the side menu and top bar give way to one bar at the bottom,
    Home · Tickets · Review · More, with the one needs-you number on Review. More opens the side menu (data-open=true on
-   .sidebar), which brings the top bar back with it. UI.tabbar builds it; .tabbar-sample shows it inline in the gallery. */
+   .sidebar). The top bar stays, slim (ORCH-3904): Home icon, the Search icon (.topbar-search), New ticket. UI.tabbar builds it; .tabbar-sample shows it inline in the gallery. */
 .tabbar{display:none}
+/* the top bar's Search icon: only on a phone with the menu closed (the open menu has its own Search row) */
+.topbar-search{display:none}
+/* the gallery's phone top bar (always shown, inline) */
+.topbar.topbar-sample{position:static;max-width:390px;border:1px solid var(--border);border-radius:var(--r2)}
+.topbar.topbar-sample .topbar-search{display:inline-flex}
 .tabbar>a,.tabbar>button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0;min-height:var(--touch);padding:var(--s3) var(--s1) var(--s2);border:0;background:none;color:var(--text-muted);font:inherit;font-size:var(--fs-meta);text-decoration:none;cursor:pointer}
 .tabbar>a:hover,.tabbar>button:hover{color:var(--text)}
 .tabbar>a[aria-current=page],.tabbar>button[aria-expanded=true],.tabbar>button[data-current]{color:var(--text);font-weight:500}
@@ -952,7 +957,12 @@ a.helper-title:hover{text-decoration:underline}
 @media(max-width:720px){
   .tabbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--surface);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
   .tabbar.tabbar-sample{position:static;z-index:auto}
-  body:has(>.tabbar) .sidebar:not([data-open=true]),body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar,body:has(>.tabbar) .btn.mobile-menu{display:none}
+  body:has(>.tabbar) .sidebar:not([data-open=true]),body:has(>.tabbar) .btn.mobile-menu{display:none}
+  /* ORCH-3904 (owner pick A on ORCH-3699): the phone keeps a slim top bar, Home icon, Search and New ticket; what only
+     helps beside the open menu (.menu-open-only: the page name, Chat, the Test version mark) waits for More */
+  body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar .menu-open-only{display:none}
+  body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-actions{margin-left:auto}
+  body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-search:not([hidden]){display:inline-flex}
   body:has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom))}
   body:has(>.tabbar) .toasts{bottom:calc(var(--touch) + var(--s4) + env(safe-area-inset-bottom))}
 }
@@ -1542,8 +1552,9 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   html:has(>body[data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--touch) + var(--s8) + var(--s7))}
   body[data-live-bar]:not([data-live-layer]):has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s8) + var(--s7) + env(safe-area-inset-bottom))}
   /* ORCH-1698: a full-height add-on page ends above the phone tabs and the live bar, not under them; the empty Chat grows with its suggestions */
-  body:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
-  body[data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
+  /* ORCH-3904: the phone's slim top bar stays above it too */
+  body:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - 1px - env(safe-area-inset-bottom))}
+  body[data-live-bar]:has(>.tabbar) iframe.embed.embed-shell{height:calc(100dvh - var(--topbar-height) - var(--touch) - var(--s3) - var(--s2) - var(--s8) - 2px - env(safe-area-inset-bottom))}
   .chat-page:has(.chat-welcome){height:auto}
 }
 @media(prefers-reduced-motion:reduce){.lbar-cnt{transition:none}}
