@@ -579,7 +579,6 @@ def test_recheck_ends_a_session_whose_right_is_gone(tws):
     assert _row(tws, s["sid"]) is None
 
 
-
 # ---- a budget of starts per client address (ORCH-3684) ------------------------------------------------
 
 
