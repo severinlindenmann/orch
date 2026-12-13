@@ -449,6 +449,60 @@ def test_cli_stop_that_windows_refused_is_an_error_not_a_note(ws, monkeypatch, c
     }
 
 
+def test_orch_3703_ident_never_goes_through_an_http_proxy(monkeypatch):
+    """A company proxy in HTTP_PROXY (no NO_PROXY for 127.0.0.1) never sees the dashboard's own check."""
+    srv = _echo_server(lambda path: {"pid": 4242, "mac": "m"})
+    try:
+        for k in ("HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(k, "http://127.0.0.1:9")  # nothing answers there
+        for k in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(k, raising=False)
+        assert service.ident(srv.server_address[1], "ab" * 16) == {"pid": 4242, "mac": "m"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="stops by signal on POSIX; never a made-up pid on a Windows runner"
+)
+def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, monkeypatch):
+    rec = {"pid": 4242, "port": 8430, "nonce": "a" * 32, "started": "original"}
+    service.runfiles.write_json(service._dir(ws) / "server.json", rec)
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: "original")
+    monkeypatch.setattr(service, "alive", lambda pid: True)
+    monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
+    monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
+    monkeypatch.setattr(service, "ident", lambda port, c: None)  # busy: no answer within 2 s
+    monkeypatch.setattr(service, "ANSWER_WAIT", 0.3)
+    monkeypatch.setattr(
+        service, "listeners", lambda port: []
+    )  # stop's stale-port sweep sees nobody (ORCH-3781)
+    assert service.running(ws) is None  # not proven: no sign-in link goes there
+    assert (service._dir(ws) / "server.json").exists()  # but the record stays
+    # still ours: start and status see it, so no second dashboard is started
+    assert service.running(ws, slow_ok=True) == {"pid": 4242, "port": 8430, "slow": True}
+    assert service.start(ws) == {"pid": 4242, "port": 8430}
+    assert service.running(ws, patient=True) is None
+    assert service.stop(ws) == "not verified" and kills == []  # never signalled without the proof
+    assert (service._dir(ws) / "server.json").exists()  # a later stop can still find it
+    # once it answers with the proof, it stops
+    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
+    assert service.stop(ws) == "stopped" and kills == [(4242, 15)]
+
+
+def test_orch_3703_a_wrong_answer_still_drops_the_record(ws, kills, monkeypatch):
+    rec = {"pid": 4242, "port": 8430, "nonce": "a" * 32, "started": "original"}
+    service.runfiles.write_json(service._dir(ws) / "server.json", rec)
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: "original")
+    monkeypatch.setattr(service, "alive", lambda pid: True)
+    monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
+    monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
+    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": "0" * 64})
+    assert service.running(ws) is None
+    assert not (service._dir(ws) / "server.json").exists()
+
+
 # ORCH-3781: an old dashboard of this workspace that holds its port without a valid record is ended by stop and
 # restart; anything else on the port is never signalled.
 
@@ -556,7 +610,7 @@ def test_a_reused_pid_is_not_signalled(ws, monkeypatch, kills):
 def test_start_names_an_old_dashboard_on_its_kept_port(ws, monkeypatch):
     import orch.procs
 
-    monkeypatch.setattr(service, "running", lambda root: None)
+    monkeypatch.setattr(service, "running", lambda root, **k: None)
     monkeypatch.setattr(orch.procs, "wait_port_free", lambda port, timeout=5.0: False)
     monkeypatch.setattr(service, "stale_holder", lambda root, port: [4242])
     with pytest.raises(RuntimeError, match="old dashboard of this workspace.*orch dashboard restart"):
