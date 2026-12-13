@@ -390,6 +390,20 @@ test('an unsure item gets one card with up to three tickets, New ticket and Keep
   const chip = nodes(box, n => n.attrs?.['data-chat-action'] === 'jump-unsure');
   assert.equal(chip.length, 1); assert.match(chip[0].textContent, /1 needs you/);
 });
+// ORCH-3929: a sent message shows in the thread at once, dimmed, with "Sending"
+test('a message just sent is a pending row with its text and a Sending state', () => {
+  const c = context();
+  const row = c.chatPendingRow({id:'out-1', text:'hello there', files:[], at:'2026-12-11T10:00:00Z'});
+  assert.match(row.textContent, /hello there/);
+  assert.match(row.textContent, /Sending/);
+});
+test('a sent message row says Sent until the thread lists the same words, then goes', () => {
+  const c = context(), ui = vm.runInContext('chatUi', c);
+  ui.outgoing.set('chat', {id:'out-2', text:'hi', files:[], at:'2026-12-11T10:00:00Z', sent:true});
+  assert.match(c.chatOutgoing('chat', [])[0].textContent, /Sent/);
+  assert.equal(c.chatOutgoing('chat', [{by:'you', text:'hi', at:'2026-12-11T10:00:01Z'}]), null);
+  assert.equal(ui.outgoing.has('chat'), false);
+});
 // ORCH-3707: Send kept the box open; what was typed during the send is never wiped, and another chat's box is left alone.
 test('words typed while a message is being sent stay in the box', async () => {
   const c = context();
