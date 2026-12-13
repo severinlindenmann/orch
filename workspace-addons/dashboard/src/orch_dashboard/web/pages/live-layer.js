@@ -539,7 +539,10 @@ function liveLayerDo(act, after) {
   liveLayer = next;
   liveLayerWrite(liveLayerStore(), next, liveLayerWs);
   liveLayerPaint();
-  if (after) document.querySelector('#live-dock ' + after)?.focus({preventScroll:true});
+  const to = after ? document.querySelector('#live-dock ' + after) : null;
+  to?.focus({preventScroll:true});
+  // ORCH-3733: on a phone the bar is put away behind its tab when the layer goes back to it: the keyboard goes there
+  if (to && document.activeElement !== to) document.querySelector('#tabbar [data-tab="live"]')?.focus({preventScroll:true});
   if (act.type === 'beside') liveBesideSay(next);
   liveLayerTell(next, true);
 }
