@@ -3,8 +3,9 @@
 // empty page. Which screen comes from GET /signin/door:
 // - the relay door (ORCH-3033), when the owner pinned it: only "Sign in with <relay>" (UI.doorRelay); a relay that
 //   cannot be reached is said in one line, never a silent fallback to another door. Back from the relay the server
-//   leaves this page's key in a short cookie (orch_relay_page): session.js (the first script) moves it into this
-//   page's storage and drops the cookie.
+//   leaves a one-time code in a short cookie (orch_relay_code): session.js (the first script) drops the cookie and
+//   trades the code, with the verifier the start kept in this page's storage, for this page's key
+//   (POST /signin/relay/key, ORCH-3724).
 // - the password door (ORCH-3035), once someone here signs in with a password: name + password, then the
 //   authenticator code or a recovery code (UI.doorPassword). After a sign-in with a recovery code the page asks for a
 //   new authenticator at once. A setup or invite link (`#setup=`) opens the setup steps (UI.doorSetup).
@@ -78,12 +79,28 @@
   }
 
   // the door through the relay (ORCH-3033): one button; the browser goes to the relay and comes back signed in
+  // ORCH-3724: a random verifier kept in this page's own storage (per origin, never a cookie); the start carries its
+  // sha256, and session.js needs the verifier to trade the way back's one-time code for the page key.
+  async function relayCheck() {
+    try {
+      const v = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)));
+      localStorage.setItem('orch_relay_verifier', v);
+      return Array.from(d, x => x.toString(16).padStart(2, '0')).join('');
+    } catch (e) { return ''; }  // no secure context or no storage: no relay sign-in in this browser
+  }
+
   function showRelay(relay, notice) {
     if (!window.UI?.doorRelay) return false;
     mount(UI.doorRelay({
       name: relay.name || '',
       notice: typeof notice === 'string' ? notice : null,
-      onStart: async () => { const a = await answer('/signin/relay/start', {}); if (a.why) return a.why; location.assign(a.data.url); return null; },
+      onStart: async () => {
+        const check = await relayCheck();
+        if (!check) return 'This browser cannot sign in here. Open the https address of this dashboard.';
+        const a = await answer('/signin/relay/start', {check}); if (a.why) return a.why; location.assign(a.data.url); return null;
+      },
     }), 'account');
     return true;
   }
