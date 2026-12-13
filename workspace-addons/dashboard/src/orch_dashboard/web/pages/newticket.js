@@ -198,11 +198,11 @@ function ticketStartWhen(row, after, changed, who) {
       : name(o) + ' is ' + word(o) + ' now. This ticket waits; ' + helper + ' starts when ' + name(o) + ' ' + START_WHEN_ON[when.value] + ' and gets its summary and results.';
     changed();
   };
-  const use = (yes, focus) => {
+  const use = (yes, moveTo) => {
     on = yes; box.hidden = !yes; toggle.hidden = yes; toggle.setAttribute('aria-expanded', String(yes));
     if (yes) { fill(); [pick, when].forEach(x => window.UI?.select?.enhance?.(x)); window.UI?.select?.sync?.(); }
     say();
-    if (focus) (pick.parentNode?.querySelector?.('button') || pick).focus?.(); else if (!yes) toggle.focus?.();
+    if (moveTo) (pick.parentNode?.querySelector?.('button') || pick).focus(); else if (!yes) toggle.focus();
   };
   pick.addEventListener('change', say); when.addEventListener('change', say);
   return {value, say};
