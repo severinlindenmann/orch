@@ -1669,6 +1669,11 @@ function convDay(entry) { return entry.at == null ? 'Earlier' : ticketHistoryDay
 const convTime = entry => entry.at == null ? null : h('time', {className:'meta', datetime:new Date(entry.at).toISOString()},
   (iso => entry.at > Date.now() + 86400000 || !window.UI?.clock ? time(iso) : window.UI.clock(iso))(new Date(entry.at).toISOString()));
 // "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
+// Same rule as ticketFileEntries: a folder with a web page in it is ONE site, so chat and Files tab count alike.
+function foldSiteFiles(files) {
+  const dirs = new Set(files.filter(f => f.file.name.includes('/') && viewerKind(f.file.name) === 'page').map(f => f.file.name.slice(0, f.file.name.lastIndexOf('/') + 1)));
+  return files.filter(f => viewerKind(f.file.name) === 'page' || ![...dirs].some(d => f.file.name.startsWith(d)));
+}
 function convFiles(t, files, max = 3) {
   return [files.slice(0, max).map(f => ticketFileRow(t, f.kind, f.file)),
     files.length > max ? h('p', {className:'meta'}, '+ ' + (files.length - max) + ' more on the Files tab') : null];
@@ -1694,10 +1699,10 @@ function convEntry(t, x) {
       h('p', {}, 'Added a file'), convFiles(t, x.files.map(file => ({kind:'artifacts', file}))));
   }
   if (x.kind === 'files') {
-    const n = x.files.length;
+    const shown = foldSiteFiles(x.files), n = shown.length;  // the Files tab's count: a web page's folder is one site
     return h('article', {className:'history-msg', 'data-key':'history-files-' + x.files[0].file.name},
       h('div', {className:'history-msg-h'}, h('b', {}, 'Helper'), h('span', {className:'grow'}), convTime(x)),
-      h('p', {}, x.label ? 'Added ' + (n === 1 ? 'a file' : n + ' files') + ' · ' + x.label : 'Added ' + (n === 1 ? 'a file' : n + ' files')), convFiles(t, x.files));
+      h('p', {}, x.label ? 'Added ' + (n === 1 ? 'a file' : n + ' files') + ' · ' + x.label : 'Added ' + (n === 1 ? 'a file' : n + ' files')), convFiles(t, shown));
   }
   if (x.kind === 'run') {
     return h('div', {className:'history-event', 'data-key':'history-run-' + x.run.id},
