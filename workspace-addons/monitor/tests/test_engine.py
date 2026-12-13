@@ -20,7 +20,7 @@ def P(pid, ppid, name, age=1000.0, rss=1024.0):
     return Proc(pid, ppid, UID, rss, 5.0, age, name, name)
 
 
-def smp(t, mem_avail=8.0, free=100.0, procs=()):
+def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True):
     return Sample(
         t=t,
         cores=4,
@@ -32,6 +32,7 @@ def smp(t, mem_avail=8.0, free=100.0, procs=()):
         swap_used_gb=0.0,
         disks=[Disk("main", "/", "Main disk", False, 400.0, free)],
         procs=list(procs),
+        procs_ok=procs_ok,
     )
 
 
@@ -87,6 +88,29 @@ def test_pause_never_lifts_a_disk_hold(env, monkeypatch):
     assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
 
 
+def test_a_rule_file_or_override_with_a_wrong_type_never_stops_the_tick(env):
+    """ORCH-3989: limits as a number or metric as a list raised a plain Python error in every tick."""
+    root = env["root"]
+    good = {"title": "x", "watch": {"computer": "this"}, "then": {"do": "tell"}}
+    for rid, extra in (
+        ("r_badlim01", {"when": {"metric": "cpu_pct", "over": 90}, "limits": 5}),
+        ("r_badmet01", {"when": {"metric": ["count"], "over": 2}}),
+    ):
+        (store.rules_dir(root) / f"{rid}.json").write_text(json.dumps({**good, "id": rid, **extra}))
+    (store.base(root) / "builtin.json").write_text(
+        json.dumps({"b-disk-reserve": {"limits": 5}, "b-disk-low": {"when": {"metric": ["free_gb"]}}})
+    )
+    tick(env, T0, free=5.0)
+    doc = tick(env, T0 + 61, free=5.0)  # the built-ins still run: the disk reserve holds new helpers
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+    problems = store.state(root)["problems"]
+    assert any(p.startswith("r_badlim01.json: limits is an object") for p in problems)
+    assert any(p.startswith("r_badmet01.json: A computer rule measures one of") for p in problems)
+    assert any(p.startswith("builtin.json (b-disk-reserve)") for p in problems)
+    assert any(p.startswith("builtin.json (b-disk-low)") for p in problems)
+    assert (store.base(root) / "now.json").is_file()
+
+
 def _sim_rule(root, tid, state="trying", **kw):
     r = rules.validate(
         {
@@ -117,6 +141,24 @@ def _sims(env):
         P(12, 10, "Simulator", age=300),
         P(30, 1, "Simulator", age=5000),
     ]
+
+
+def test_an_unread_program_list_keeps_launch_records_episodes_and_alerts(env):
+    """ps failed or took too long (an empty list): the programs did not end, so nothing about them is dropped."""
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"])
+    tick(env, T0, procs=procs)
+    before = store.state(env["root"])
+    assert before["owned"] and any(k.startswith("r_sim00001|") for k in before["episodes"])
+    env["runs"][:] = []  # the helper finished: its programs keep their ticket only through the launch records
+    tick(env, T0 + 60, procs=(), procs_ok=False)
+    after = store.state(env["root"])
+    assert set(after["owned"]) == set(before["owned"])
+    assert set(after["episodes"]) == set(before["episodes"])
+    assert after.get("alerts", {}) == before.get("alerts", {})
+    tick(env, T0 + 120, procs=())  # a list that WAS read and holds none of them: now they are gone
+    gone = store.state(env["root"])
+    assert gone["owned"] == {} and not any(k.startswith("r_sim00001|") for k in gone["episodes"])
 
 
 def test_try_run_records_and_stops_nothing(env):

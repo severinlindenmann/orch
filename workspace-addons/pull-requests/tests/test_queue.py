@@ -146,7 +146,7 @@ class FakeGitHub:
                 "baseRefName": p.get("base", "develop"), "reviewDecision": p.get("review", ""),
                 "isCrossRepository": p.get("fork", False),
                 "headRefOid": p.get("head", f"{n:040d}"), "number": n, "title": f"Change {n}",
-                "files": [{"path": x} for x in p.get("files", ("src/app.py",))],
+                "files": [x if isinstance(x, dict) else {"path": x} for x in p.get("files", ("src/app.py",))],
                 "closingIssuesReferences": [{"number": 100 + n, "repository": {"name": "app", "owner": {"login": "acme"}}}]}  # fmt: skip
 
     def own_checks_failed(self, u):

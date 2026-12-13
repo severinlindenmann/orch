@@ -80,6 +80,7 @@ class Sample:
     disks: list[Disk]
     procs: list[Proc]
     errors: list[str] = field(default_factory=list)  # system tools that did not answer in this look's time budget
+    procs_ok: bool = True  # False: the program list could not be read (ps failed or took too long), not "none run"
 
     @property
     def memory_pct(self) -> float | None:
@@ -191,6 +192,9 @@ def _read(path: str) -> str:
 # ---------------------------------------------------------------- processor
 
 
+ONE_SHOT_WAIT_S = 0.25
+
+
 class CpuMeter:
     """Processor busy in percent between two reads (Linux /proc/stat, Windows GetSystemTimes). macOS has no cheap
     counter without a native module: there it is the sum of the process table's %CPU over the cores (what `top`
@@ -217,8 +221,26 @@ class CpuMeter:
         idle = nums[3] + (nums[4] if len(nums) > 4 else 0)  # idle + iowait
         return idle, sum(nums[:8])
 
+    def _from_table(self) -> bool:
+        return MAC or (not WINDOWS and not os.path.exists("/proc/stat"))
+
+    def prime(self) -> None:
+        """A first read of the counters (Linux, Windows), so the next read has something to compare with."""
+        if not self._from_table():
+            self._prev = self._times()
+
+    def read_now(self, procs: list[Proc], cores: int) -> float | None:
+        """One look without the loop (ORCH-3995: the first read of a new meter was always None on Linux and
+        Windows, so a dry run never saw a cpu_pct rule): primed before, and read once more after a short wait
+        when the counters had not moved yet."""
+        v = self.read(procs, cores)
+        if v is None and not self._from_table() and self._prev is not None:
+            time.sleep(ONE_SHOT_WAIT_S)
+            v = self.read(procs, cores)
+        return v
+
     def read(self, procs: list[Proc], cores: int) -> float | None:
-        if MAC or (not WINDOWS and not os.path.exists("/proc/stat")):
+        if self._from_table():
             if not procs:
                 return None
             return round(min(100.0, sum(p.cpu for p in procs) / max(1, cores)), 1)
@@ -564,11 +586,17 @@ def processes_windows(now: float | None = None) -> list[Proc]:
 
 
 def processes() -> list[Proc]:
+    return read_processes() or []
+
+
+def read_processes() -> list[Proc] | None:
+    """The program list, or None when it could not be read. A real list is never empty (it holds this program
+    itself), so an empty one means the tool failed or took too long: unknown, not "nothing runs"."""
     if WINDOWS:
-        return processes_windows()
+        return processes_windows() or None
     # -ww: Linux ps cuts args at 80 columns when piped, so a pattern late in a long line was never seen
     exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
-    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
+    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15)) or None
 
 
 # ---------------------------------------------------------------- one sample
@@ -581,24 +609,28 @@ def cores() -> int:
 def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
     """One look. The system tools share one time budget (TICK_BUDGET_S): a tool that hangs or is out of time leaves
     its numbers empty and is named in `errors`; the rest of the look goes on."""
+    one_shot = meter is None  # a dry run or `orch monitor` without the loop: no earlier read to compare with
     meter = meter or CpuMeter()
     b = Budget(TICK_BUDGET_S)
     token = _budget.set(b)
     try:
-        procs = processes() if with_procs else []
+        if one_shot:
+            meter.prime()
+        procs = read_processes() if with_procs else []
         n = cores()
         total, avail, level, swap = memory()
         return Sample(
             t=time.time(),
             cores=n,
-            cpu_pct=meter.read(procs, n),
+            cpu_pct=meter.read_now(procs, n) if one_shot else meter.read(procs, n),
             load=load(),
             memory_total_gb=total,
             memory_available_gb=avail,
             pressure_level=level,
             swap_used_gb=swap,
             disks=disks(),
-            procs=procs,
+            procs=procs or [],
+            procs_ok=procs is not None,
             errors=b.errors,
         )
     finally:

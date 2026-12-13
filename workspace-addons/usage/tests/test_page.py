@@ -582,3 +582,37 @@ def test_an_older_lease_line_never_says_switching_while_it_is_off(ws):
     assert texts == ["Ws watches the accounts now (Pilatus stopped)", "Pilatus watches the accounts now"]
     switching.set_switching(ws, "human:owner", True)
     assert [r["text"] for r in page.history_rows(ws)][-2] == "Pilatus switches the accounts now"
+
+
+# ORCH-3732: the helper tool is not signed in: Usage says the dashboard's one sentence (helpers.js) and offers its
+# Sign in, instead of "Nothing to do for you"; a tool not used here, or one that works, says nothing.
+def test_signed_out_helper_tool_is_one_sentence(monkeypatch, tmp_path):
+    from orch import health
+
+    row = {
+        "name": "codex",
+        "label": "Codex",
+        "kind": "login",
+        "state": "renew",
+        "worked": False,
+        "helper": "codex",
+        "chosen": True,
+    }
+    monkeypatch.setattr(health, "last", lambda root: {"schema": "orch.health/1", "items": [row]})
+    out = page._signed_out(tmp_path)
+    assert out == {
+        "label": "Codex",
+        "never": True,
+        "text": "Codex is not signed in yet. Helpers start no new work until you sign in.",
+    }
+    js = (Path(page.__file__).parents[3] / "dashboard/src/orch_dashboard/web/helpers.js").read_text()
+    assert f"const SIGN_IN_WHY = '{page.SIGN_IN_WHY}';" in js, "the same sentence as the dashboard"
+    monkeypatch.setattr(
+        health, "last", lambda root: {"schema": "orch.health/1", "items": [{**row, "worked": True}]}
+    )
+    assert page._signed_out(tmp_path)["text"] == "The Codex login stopped working."
+    for other in ({**row, "chosen": False}, {**row, "state": "works"}):
+        monkeypatch.setattr(health, "last", lambda root, o=other: {"schema": "orch.health/1", "items": [o]})
+        assert page._signed_out(tmp_path) is None
+    monkeypatch.setattr(health, "last", lambda root: None)
+    assert page._signed_out(tmp_path) is None
