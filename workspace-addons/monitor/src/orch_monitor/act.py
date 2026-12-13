@@ -3,7 +3,8 @@
     tell         an alert on Home (and the phone for holds and nearly-full disks); a line on the ticket it names
     suggest      a proposal card on Home with one button (stop these programs / clean this entry), a line on the
                  starter's ticket; nothing changes until a person (or the helper, for its own run) presses it
-    hold_starts  new helper starts wait (`orch monitor before-start`), lifted by itself when the rule clears
+    hold_starts  new helper starts wait (`orch monitor before-start`), lifted by itself when the rule clears;
+                 the tickets it held go back from Waiting then (loop.lift_waits, ORCH-4047)
     stop         the programs a helper started: polite stop (SIGTERM / taskkill) first, force after 20 s,
                  children first; a notice on the ticket that started them
     clean        one catalogue entry (catalogue.py), never a path

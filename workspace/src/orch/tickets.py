@@ -2265,8 +2265,10 @@ def mark_working(root: Path, tid: str, by: str, agent_label: str) -> None:
         ticket["started"] = True
         w = ticket.get("waiting_on") or {}
         if ticket["status"] not in ("open", "ready", "review") and not (
-            ticket["status"] == "waiting" and (w.get("start") is True or w.get("signin") is True)
-        ):  # a start that was waiting for a sign-in (wait_for_start, wait_for_signin) is Working again
+            ticket["status"] == "waiting"
+            and (w.get("start") is True or w.get("signin") is True or isinstance(w.get("hold"), str))
+        ):  # a start that was waiting for a sign-in (wait_for_start, wait_for_signin) or held by an add-on
+            # (startask.hold, ORCH-4047) is Working again
             return NO_WRITE if was_started else None
         ticket["status"] = "active"
         ticket["waiting_on"] = None
@@ -5873,6 +5875,11 @@ def wait(
     if clear:
         if until or on:
             raise Refused("--clear cannot be combined with --until or --on.")
+        from orch import runs  # runs imports tickets
+
+        # ORCH-4047: a cleared wait hands the ticket back to the dispatcher (To do); Working only while a
+        # helper still runs on it, else it showed Working with no run and nothing ever started it
+        back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
 
         def op(ticket):
             from orch import parked
@@ -5890,7 +5897,7 @@ def wait(
                 return
             ticket["waiting_on"] = None
             if ticket["status"] == "waiting":
-                ticket["status"] = "active"
+                ticket["status"] = back
             add_history(ticket, by, "Wait cleared")
 
         return apply_op(root, tid, op, by=by)[0]
@@ -5945,13 +5952,17 @@ def wait(
 def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:
     """Compare-and-clear under the ticket lock (ORCH-4060): clear the wait only while the ticket still
     waits on exactly `expected`. True for the one call that cleared it, so a start that follows happens
-    once, however many passes or clicks race for it."""
+    once, however many passes or clicks race for it. Like `wait --clear` (ORCH-4047) the ticket is back in
+    To do unless a helper still runs on it."""
+    from orch import runs  # runs imports tickets
+
+    back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
 
     def op(ticket):
         if ticket.get("status") != "waiting" or ticket.get("waiting_on") != expected:
             return NO_WRITE
         ticket["waiting_on"] = None
-        ticket["status"] = "active"
+        ticket["status"] = back
         add_history(ticket, by, line)
         return True
 
