@@ -1,5 +1,5 @@
 {
- "about": "ORCH-3692: the words of a phone push and whether the workspace's envelope may ride in it. push_words: every http(s) link reads 'link', a bare app view token reads '…', a bare file key '#k=…'; a link runs to the next space; a token or key in any other spelling (case, percent-encoded) leaves only 'New message'. ride: the envelope (base64url of the signed message bytes, compact JSON) may go in the push only when no text in the message holds an app view token, a file key '#k=' (any case or percent-encoding) or a link with a query, fragment, user part or '~' address. Replayed by relay/tests/push_text_vectors.rs and workspace/tests/test_push_text_vectors.py.",
+ "about": "ORCH-3692: the words of a phone push and whether the workspace's envelope may ride in it. push_words: every http(s) link reads 'link' (a link runs to the next space), a bare app view token reads '…', a bare file key '#k=…'; a token or key in any other spelling (any case, any %XX escape decoded again and again) leaves only 'New message'. ride: the message bytes the envelope carries (compact JSON) may go in the push only when no text in them holds an app view token, a file key '#k=' (in any of those spellings) or a link with a query, fragment, user part or '~' address. Replayed by relay/tests/push_text_vectors.rs and workspace/tests/test_push_text_vectors.py.",
  "words": [
   {
    "name": "no link",
@@ -115,12 +115,27 @@
    "name": "an encoded key inside a link is masked with the link",
    "text": "https://files.example/f/x%23k%3DKk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 ok",
    "push": "link ok"
+  },
+  {
+   "name": "an encoded letter in a bare key",
+   "text": "key #%6B=Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9",
+   "push": "New message"
+  },
+  {
+   "name": "an encoded letter in a bare token",
+   "text": "t %61pv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q",
+   "push": "New message"
+  },
+  {
+   "name": "an escape right after a cut key",
+   "text": "key #k=%41Kk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9 end",
+   "push": "key #k=… end"
   }
  ],
  "envelope": [
   {
    "name": "no link",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -135,7 +150,7 @@
   },
   {
    "name": "plain pull request link",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -150,7 +165,7 @@
   },
   {
    "name": "app link with its view token",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -165,7 +180,7 @@
   },
   {
    "name": "file link with its key",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -180,7 +195,7 @@
   },
   {
    "name": "key on a later line",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -195,7 +210,7 @@
   },
   {
    "name": "link with user part",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -210,7 +225,7 @@
   },
   {
    "name": "capability address",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -225,7 +240,7 @@
   },
   {
    "name": "v2 summary with a token",
-   "signed": {
+   "message": {
     "schema": "orch.msg/2",
     "id": "m_aaaaaaaaaaaaaaaa",
     "kind": "message",
@@ -236,7 +251,7 @@
   },
   {
    "name": "a bare token in a nested field",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -254,12 +269,12 @@
   },
   {
    "name": "not JSON",
-   "signed_raw": "not json at all",
+   "message_raw": "not json at all",
    "ride": false
   },
   {
    "name": "a quote before the file key",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -274,7 +289,7 @@
   },
   {
    "name": "a bare file key",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -289,7 +304,7 @@
   },
   {
    "name": "sentence question mark after a plain link",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -304,7 +319,7 @@
   },
   {
    "name": "a percent-encoded file key in a link path",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -319,7 +334,7 @@
   },
   {
    "name": "a twice encoded file key",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -334,7 +349,7 @@
   },
   {
    "name": "a token in capitals",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -349,7 +364,7 @@
   },
   {
    "name": "a plain link with an encoded space",
-   "signed": {
+   "message": {
     "schema": "orch.msg/1",
     "id": "m_aaaaaaaaaaaaaaaa",
     "from": "ws_abcdefghij",
@@ -361,6 +376,36 @@
     }
    },
    "ride": true
+  },
+  {
+   "name": "an encoded letter in a key",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "https://files.example/f/x%23%6B%3DKk9Kk9Kk9Kk9Kk9Kk9Kk9Kk9"
+    }
+   },
+   "ride": false
+  },
+  {
+   "name": "an encoded letter in a token",
+   "message": {
+    "schema": "orch.msg/1",
+    "id": "m_aaaaaaaaaaaaaaaa",
+    "from": "ws_abcdefghij",
+    "to": "ph_abcdefghij",
+    "type": "text",
+    "created_at": "2026-12-13T08:00:00Z",
+    "body": {
+     "text": "t %61pv_Pz4Pz4Pz4Pz4Pz4Pz4Pz4q"
+    }
+   },
+   "ride": false
   }
  ]
 }

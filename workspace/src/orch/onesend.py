@@ -129,8 +129,8 @@ def fallback_summary(text) -> str:
 # A link runs to the next space; a quote mark inside never ends it early (fail closed). Rust's
 # char::is_whitespace does not count \x1c-\x1f, Python's \s does: those stay inside a link here too.
 _PUSH_LINK = re.compile(r"https?://(?:[^\s]|[\x1c-\x1f])*", re.IGNORECASE)
-_PUSH_TOKEN = re.compile(r"apv_[A-Za-z0-9_-]*")
-_PUSH_FILE_KEY = re.compile(r"#k=[A-Za-z0-9_-]*")
+_PUSH_TOKEN = re.compile(r"apv_[A-Za-z0-9_%-]*")
+_PUSH_FILE_KEY = re.compile(r"#k=[A-Za-z0-9_%-]*")
 _LINK_END_MARKS = ".,;:!?)]>\"'`"
 
 
@@ -154,17 +154,22 @@ def push_words(text: str) -> str:
     return "New message" if _holds_secret_mark(out.replace("#k=…", "")) else out
 
 
-_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_PERCENT = re.compile(rb"%([0-9A-Fa-f]{2})")
 
 
 def _holds_secret_mark(s: str) -> bool:
-    """An app view token or a file key in any spelling: any (ASCII) case, `#` and `=` percent-encoded, `%`
-    encoded again (`%2523k%253D`)."""
-    t = s.translate(_ASCII_LOWER)
-    while (u := t.replace("%25", "%")) != t:
+    """An app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded again and
+    again (`%2523k%253D`, `%61pv_`). Still changing after 8 rounds of decoding counts as a mark."""
+    t = s.encode("utf-8", "surrogatepass")
+    for _ in range(9):
+        low = t.lower()  # bytes: ASCII only, as Rust's to_ascii_lowercase
+        if b"#k=" in low or b"apv_" in low:
+            return True
+        u = _PERCENT.sub(lambda m: bytes([int(m.group(1), 16)]), t)
+        if u == t:
+            return False
         t = u
-    t = t.replace("%23", "#").replace("%3d", "=").replace("%5f", "_")
-    return "#k=" in t or "apv_" in t
+    return True
 
 
 def _text_holds_link_secret(s: str) -> bool:
@@ -174,11 +179,21 @@ def _text_holds_link_secret(s: str) -> bool:
     return any(re.search(r"[?#@~]", after) for after in links)
 
 
-def envelope_may_ride(signed: bytes) -> bool:
-    """May the envelope over these signed message bytes ride in a push? No when any text in the message
-    holds an app view token or a link with a query, fragment, user part or `~` address, or it is not JSON."""
+def envelope_may_ride(env) -> bool:
+    """May this envelope ride in a push? Only when it carries readable message bytes that may (below)."""
+    from orch import msgsig
+
     try:
-        m = json.loads(signed)
+        return message_may_ride(msgsig.read_envelope(env).signed)
+    except msgsig.SigError:
+        return False
+
+
+def message_may_ride(raw: bytes) -> bool:
+    """The message bytes an envelope carries may go to Apple: JSON in which no text holds an app view token,
+    a file key or a link with a query, fragment, user part or `~` address."""
+    try:
+        m = json.loads(raw)
     except (ValueError, UnicodeDecodeError):
         return False
 

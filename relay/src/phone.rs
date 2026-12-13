@@ -1815,22 +1815,49 @@ pub fn push_words(text: &str) -> String {
     out
 }
 
-/// Does `s` name an app view token or a file key in any spelling: any case, `#` and `=` percent-encoded,
-/// `%` encoded again (`%2523k%253D`)? `apv_…` and `#k=…` as `push_words` cuts them are no longer marks.
+/// Does `s` name an app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded
+/// again and again (`%2523k%253D`, `%61pv_`)? `apv_…` and `#k=…` as `push_words` cuts them are no longer marks.
+/// Still changing after 8 rounds of decoding counts as a mark (fail closed).
 fn holds_secret_mark(s: &str) -> bool {
-    let mut t = s.to_ascii_lowercase();
-    loop {
-        let u = t.replace("%25", "%");
+    let mut t = s.as_bytes().to_vec();
+    for round in 0..=8 {
+        let low = t.to_ascii_lowercase();
+        if contains(&low, b"#k=") || contains(&low, b"apv_") {
+            return true;
+        }
+        let u = percent_decoded(&t);
         if u == t {
-            break;
+            return false;
+        }
+        if round == 8 {
+            return true;
         }
         t = u;
     }
-    let t = t
-        .replace("%23", "#")
-        .replace("%3d", "=")
-        .replace("%5f", "_");
-    t.contains("#k=") || t.contains("apv_")
+    true
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// `b` with every `%XX` (two hex digits) written as its byte, one round.
+fn percent_decoded(b: &[u8]) -> Vec<u8> {
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
 }
 
 /// `text` with every `mark` and the token characters after it written as `with`.
@@ -1842,7 +1869,7 @@ fn cut_after(text: &str, mark: &str, with: &str) -> String {
         out.push_str(with);
         let tail = &rest[i + mark.len()..];
         let n = tail
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '%')))
             .unwrap_or(tail.len());
         rest = &tail[n..];
     }
@@ -1874,16 +1901,16 @@ fn link_len(s: &str) -> usize {
 /// a user part or a `~` capability address (where a view token, a file key `#k=` or a password sits), and no
 /// when its message cannot be read. A plain link (a pull request address) keeps it.
 pub fn envelope_may_ride(env: &Value) -> bool {
-    let Some(raw) = env["signed"]
+    env["signed"]
         .as_str()
         .and_then(crate::msgsig::b64url_decode_strict)
-    else {
-        return false;
-    };
-    match serde_json::from_slice::<Value>(&raw) {
-        Ok(m) => !holds_link_secret(&m),
-        Err(_) => false,
-    }
+        .is_some_and(|raw| message_may_ride(&raw))
+}
+
+/// The message bytes an envelope carries may go to Apple (contracts/vectors/push-text-v1.json): JSON in which
+/// no text holds a link secret.
+pub fn message_may_ride(raw: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(raw).is_ok_and(|m| !holds_link_secret(&m))
 }
 
 fn holds_link_secret(v: &Value) -> bool {
