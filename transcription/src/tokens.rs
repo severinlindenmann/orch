@@ -1,6 +1,7 @@
 //! Sign-in: `Authorization: Bearer ort_<43 chars>`. Tokens are made by the admin on the service machine
 //! (`orch-transcription token add <name>`), shown once, stored as a SHA-256 hash only in `<data>/tokens.json`.
-//! The running service reads the file on every check, so add and remove work at once, without a restart.
+//! The running service looks at the file on every check, so add and remove work at once, without a restart: it reads
+//! it again whenever its change time, size or file changed, else it uses the list it read last (ORCH-3816 D).
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -34,6 +35,27 @@ struct File {
 pub struct Tokens {
     path: PathBuf,
     rate: Mutex<HashMap<String, (i64, u32)>>,
+    /// The list as last read, with the file's stamp at that time.
+    cache: Mutex<Option<(Stamp, Vec<Entry>)>>,
+    /// How often the file was read (tests check the cache with it).
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+/// What tells a changed tokens.json apart: modification time, size and, on unix, the file itself and its status
+/// change time (set by the system on every write, no tool can set it back). Every `token` command renames a new file
+/// into place; a hand edit in place still changes the status time.
+type Stamp = (SystemTime, u64, u64, i64, i64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let (ino, ct, ctn) = {
+        use std::os::unix::fs::MetadataExt;
+        (m.ino(), m.ctime(), m.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let (ino, ct, ctn) = (0, 0, 0);
+    Some((m.modified().ok()?, m.len(), ino, ct, ctn))
 }
 
 pub fn now() -> i64 {
@@ -105,14 +127,30 @@ impl Tokens {
         Tokens {
             path: data_dir.join("tokens.json"),
             rate: Mutex::new(HashMap::new()),
+            cache: Mutex::new(None),
+            reads: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
-    /// The current list, read from the file on every call (a few hundred bytes): a removed token can never
-    /// stay valid through a cache. Err when the file cannot be read: sign-in then refuses everyone, and the
-    /// job cleanup keeps the jobs (it must not read "no tokens" into a broken file).
+    /// The current list. The file is looked at on every call and read again when it changed, so a removed token
+    /// never stays valid. Err when the file cannot be read: sign-in then refuses everyone, and the job cleanup
+    /// keeps the jobs (it must not read "no tokens" into a broken file).
     pub fn read(&self) -> Result<Vec<Entry>, String> {
-        read(&self.path)
+        let Some(before) = stamp(&self.path) else {
+            return read(&self.path);
+        };
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((s, list)) = cache.as_ref() {
+            if *s == before {
+                return Ok(list.clone());
+            }
+        }
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let list = read(&self.path)?;
+        // kept only when the file did not change while it was read
+        *cache = (stamp(&self.path) == Some(before)).then(|| (before, list.clone()));
+        Ok(list)
     }
 
     /// The list for showing and sign-in; a broken file gives an empty list (refuses everyone).
@@ -152,7 +190,7 @@ impl Tokens {
     /// Count one call for `e`; false when it is over its per-minute limit.
     pub fn take(&self, e: &Entry) -> bool {
         let t = now();
-        let mut m = self.rate.lock().unwrap();
+        let mut m = self.rate.lock().unwrap_or_else(|e| e.into_inner());
         let r = m.entry(e.id.clone()).or_insert((t, 0));
         if t - r.0 >= 60 {
             *r = (t, 0);
@@ -252,6 +290,39 @@ mod tests {
             assert!(t.add(n, 30).is_err(), "{n}");
         }
         assert!(t.add("zero", 0).is_err());
+    }
+
+    #[test]
+    fn the_list_is_read_again_only_when_the_file_changed() {
+        // ORCH-3816 D: no file read per request, yet a change (another process: `token remove`) counts at once
+        use std::sync::atomic::Ordering::Relaxed;
+        let d = tempfile::tempdir().unwrap();
+        let t = Tokens::open(d.path());
+        let cli = Tokens::open(d.path());
+        let a = cli.add("a", 30).unwrap();
+        let b = cli.add("b", 30).unwrap();
+        for _ in 0..5 {
+            assert!(t.check(Some(&format!("Bearer {a}"))).is_some());
+        }
+        assert_eq!(t.reads.load(Relaxed), 1, "read once, then from memory");
+        assert!(cli.remove("b").unwrap());
+        assert!(t.check(Some(&format!("Bearer {b}"))).is_none());
+        assert_eq!(t.reads.load(Relaxed), 2);
+        // a hand edit in place, same size, with the old modification time put back: still seen at once
+        let p = d.path().join("tokens.json");
+        let when = std::fs::metadata(&p).unwrap().modified().unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let ha = t.list().into_iter().find(|e| e.name == "a").unwrap().hash;
+        let swapped = text.replace(&ha, &"0".repeat(64));
+        assert_eq!(swapped.len(), text.len());
+        let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        std::io::Write::write_all(&mut &f, swapped.as_bytes()).unwrap();
+        f.set_modified(when).unwrap();
+        drop(f);
+        assert!(t.check(Some(&format!("Bearer {a}"))).is_none());
+        // a broken file refuses everyone, never the old list
+        std::fs::write(&p, b"{broken").unwrap();
+        assert!(t.read().is_err());
     }
 
     #[test]
