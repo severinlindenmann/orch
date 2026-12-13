@@ -34,15 +34,19 @@ def _at(value):
 
 
 def done_at(root, ticket):
-    """When the ticket last moved to Done: its newest history line that says so, else its last change."""
+    """When the ticket moved to Done: its own done_at, else its newest history line that says so, else unknown
+    (None: a later note on an old done ticket is not a finish)."""
     from orch import history
 
+    at = _at(ticket.get("done_at"))
+    if at:
+        return at
     for h in reversed(history.lines(root, ticket)):
         if isinstance(h, dict) and DONE_LINE.fullmatch(str(h.get("text", ""))):
             at = _at(h.get("at"))
             if at:
                 return at
-    return _at(ticket.get("updated_at"))
+    return None
 
 
 def _counted(ticket):

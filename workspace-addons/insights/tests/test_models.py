@@ -211,3 +211,8 @@ def test_tickets_without_owner_count_for_the_chosen_person():
         ("anna", 1, 1, "–", "–"),
     ]
     assert build_team(usage(seconds=1, team=rows[:1]))["people"][0]["name"] == "No owner"
+
+
+def test_a_text_cost_does_not_break_the_team_view():
+    team = build_models(usage(seconds=3600, cost="41.8", finished=2, stuck=0, team=[]))["team"]
+    assert team["cost"] == "–" and team["note"] == "No cost recorded yet"

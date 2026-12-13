@@ -7,7 +7,7 @@ import sys
 import pytest
 from conftest import FakeSession, calls
 from test_overview import request
-from test_settings import link, person
+from test_settings import link, person, post
 
 from orch_insights import actions
 from orch_insights.checkup import build_checkup, build_show
@@ -296,6 +296,18 @@ def test_light_listing_asks_no_orch(ws, monkeypatch):
     monkeypatch.setattr(checkup_core, "orchcall", lambda *a, **k: pytest.fail(f"orch called: {a}"))
     out = checkup_core.listing(ws, light=True)
     assert out["running"] is False and out["weekly"] == "unavailable" and out["proposals"] == []
+
+
+@pytest.mark.parametrize(
+    ("op", "args"),
+    [("checkup.accept", {"id": PID}), ("checkup.start", {}), ("checkup.weekly", {"value": "on"})],
+)
+def test_checkup_click_without_the_sign_in_runs_nothing(start_server, core, fake_session, op, args):
+    srv = start_server(orch_bin=core, session=fake_session)
+    # a page-looking request (Host, Origin, Sec-Fetch-Site all right) but no sign-in: no page secret
+    code, _, _ = post(srv, {"op": op, "args": args})
+    assert code == 403
+    assert calls(core) == []
 
 
 def test_session_is_a_fake_session_class():

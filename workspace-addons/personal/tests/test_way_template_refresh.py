@@ -19,11 +19,13 @@ def test_refresh_unchanged_copy_preserves_on_and_off(ws, monkeypatch, name):
     original = ways._template_files
     monkeypatch.setattr(ways, "_template_files", lambda n: files if n == name else original(n))
     ways._update(ws, name, on=True, fingerprint=before)
+    ways.reset_template_refresh()  # the shipped files changed "since the process started"
     row = next(r for r in ways.status(ws) if r["way"] == name)
     assert row["on"] and not row["changed"]
     assert (dest / "new.py").read_bytes() == files["new.py"]
     ways._update(ws, name, on=False)
     files["new.py"] = b"print('updated again')\n"
+    ways.reset_template_refresh()
     assert not next(r for r in ways.status(ws) if r["way"] == name)["on"]
     assert (dest / "new.py").read_bytes() == files["new.py"]
 
@@ -80,3 +82,21 @@ def test_current_templates_have_known_legacy_hashes():
         for fname, body in sorted(ways._template_files(name).items()):
             h.update(fname.encode() + b"\0" + body + b"\0")
         assert h.hexdigest() in known[name]
+
+
+def test_refresh_runs_once_per_process_and_workspace(ws, monkeypatch):
+    ways.add_template(ws, "companion")
+    ways.reset_template_refresh()
+    calls = []
+    original = ways._install_template
+    monkeypatch.setattr(ways, "_install_template", lambda *a, **k: (calls.append(a[1]), original(*a, **k))[1])
+    for _ in range(4):
+        ways.found(ws)
+        ways.status(ws)
+    first = len(calls)
+    assert first >= 1 and set(calls) >= {"companion"}
+    ways.found(ws)
+    assert len(calls) == first  # no re-read, no re-fingerprint on later calls
+    ways.reset_template_refresh()
+    ways.found(ws)
+    assert len(calls) > first

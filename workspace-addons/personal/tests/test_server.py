@@ -284,6 +284,21 @@ def test_the_page_hands_some_days_of_a_chat_to_a_ticket(server, ws, fake_orch):
     assert one["tickets"] == {"t_abc123": "DM1-12"}
 
 
+def test_a_crash_answers_500_and_a_bad_rules_part_is_refused(server, ws, monkeypatch):
+    from orch_personal import api
+
+    assert act(server, "add", {"part": "notes"})[0] == 200
+    code, d = act(server, "rules", {"part": "bogus", "read": "all"})
+    assert code == 409 and "Reload the page" in d["error"]
+    assert act(server, "rules", {"part": "notes", "read": "never"})[0] == 200
+    monkeypatch.setattr(api, "today", lambda *a: (_ for _ in ()).throw(RuntimeError("boom")))
+    code, body = call(server, "GET", "/api/today")
+    assert code == 500 and "Try again" in json.loads(body)["error"]
+    monkeypatch.setattr(api, "add_part", lambda *a: (_ for _ in ()).throw(OSError("disk")))
+    code, d = act(server, "add", {"part": "meetings"})
+    assert code == 500 and "Try again" in d["error"]
+
+
 @pytest.mark.parametrize("owner", ["Sev", ""])
 def test_a_signed_in_person_who_is_not_the_owner_is_told_whose_personal_it_is(server, monkeypatch, owner):
     """ORCH-3948: the dashboard vouches only for the owner's ways in (X-Orch-Person); another signed-in person

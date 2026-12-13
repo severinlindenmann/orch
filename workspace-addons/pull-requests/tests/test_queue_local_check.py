@@ -647,3 +647,28 @@ def test_intentional_github_handoff_is_counted_separately(ws, check_repo, monkey
     assert counts["broken" if mode == "shadow" else "fell_back"] == 2
     assert "1 GitHub only" in localcheck.text(summary)
     assert summary["shadow"]["groups"] == summary["local"]["groups"] == 0
+
+
+def test_the_check_starts_with_this_python_and_keeps_the_windows_env(tmp_path, monkeypatch):
+    """ORCH-3824 (R1.6): no python3 by name, and SYSTEMROOT / PATHEXT reach the check (Windows)."""
+    monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
+    monkeypatch.setenv("PATHEXT", ".EXE;.CMD")
+    calls = []
+
+    class Git:
+        def worktree_add(self, copy, sha):
+            (copy / "scripts").mkdir(parents=True)
+            (copy / localcheck.WORDS_SCRIPT).write_text("")
+
+        def worktree_remove(self, copy):
+            pass
+
+    def fake_call(args, cwd, env, timeout, stop=None, low=False):
+        calls.append((args, env))
+        return 0, "", ""
+
+    monkeypatch.setattr(localcheck, "_call", fake_call)
+    res = localcheck._run(Git(), "a" * 40, "a" * 40, ["check"], 60, time.monotonic())
+    assert res.verdict == localcheck.GREEN
+    assert calls[0][0][0] == sys.executable
+    assert all(e["SYSTEMROOT"] == "C:\\Windows" and e["PATHEXT"] == ".EXE;.CMD" for _, e in calls)

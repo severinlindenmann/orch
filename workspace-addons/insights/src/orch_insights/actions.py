@@ -308,10 +308,10 @@ def run_op(
     request carries the page session (a settings change or a delete is refused without it); `read(*argv)` is the
     server's read of a CLI answer (None when it fails)."""
     argv = build_argv(op, args)
+    if not session:
+        raise NeedsPerson(PERSON)  # every op changes something: the sign-in is the only check (R4.1a)
     if op.startswith("checkup."):
         return _checkup(root, orch_bin, op, args, argv, read)
-    if not session:
-        raise NeedsPerson(PERSON)
     if op == "settings.set":
         deadline = time.monotonic() + TOTAL_BUDGET
         if not _LOCK.acquire(timeout=LOCK_WAIT):
