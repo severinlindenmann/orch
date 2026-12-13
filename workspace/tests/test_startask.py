@@ -271,8 +271,8 @@ def test_expire_knows_a_hold_written_before_the_fix(proj, asker):
         )
 
     tickets.apply_op(proj, tid, op, by="agent:hello")
-    assert startask.held_by(tickets.load(proj, tid), {"hello"})[0] == "hello"
-    assert startask.held_by(tickets.load(proj, tid)) is None  # without the add-on names: not known
+    assert startask.held_by(tickets.load(proj, tid), {"hello"}, proj)[0] == "hello"
+    assert startask.held_by(tickets.load(proj, tid), {"hello"}) is None  # without the root: not read
     assert len(startask.expire(proj)) == 1
     t = tickets.load(proj, tid)
     assert t["status"] == "ready" and t["waiting_on"] is None

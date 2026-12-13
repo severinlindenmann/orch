@@ -220,20 +220,25 @@ def _ts(iso: object) -> float | None:
         return None
 
 
-def held_by(ticket: dict, names: set[str] | dict | None = None) -> tuple[str, float | None] | None:
+def held_by(
+    ticket: dict, names: set[str] | dict | None = None, root: Path | None = None
+) -> tuple[str, float | None] | None:
     """(add-on, since) when the ticket is Waiting on a start hold, else None. A hold written before
     ORCH-4047 has no `hold` field: it is known by its own history line ("Waiting: <why>" by agent:<add-on>,
-    the add-on one of `names`, the add-ons that answer before a start)."""
+    the add-on one of `names`, the add-ons that answer before a start; read as shown in `root`, so a synced
+    line nobody can prove here never counts)."""
     w = ticket.get("waiting_on")
     if ticket.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") != "external":
         return None
     name = w.get("hold")
     if isinstance(name, str) and _NAME.fullmatch(name):
         return name, _ts(w.get("at"))
-    if not names or not isinstance(w.get("ref"), str):
+    if not names or root is None or not isinstance(w.get("ref"), str):
         return None
+    from orch import history
+
     want = f"Waiting: {w['ref']}"
-    for h in reversed(ticket.get("history") or []):
+    for h in reversed(history.lines(root, ticket)):
         by = str(h.get("by") or "")
         if h.get("text") == want and by.startswith("agent:") and by[6:] in names:
             return by[6:], _ts(h.get("at"))
@@ -248,7 +253,7 @@ def lift(root: Path, tid: str, name: str, why: str, by: str | None = None) -> bo
     names = {name}
 
     def op(ticket):
-        h = held_by(ticket, names)
+        h = held_by(ticket, names, root)
         if not h or h[0] != name:
             return tickets.NO_WRITE
         w = ticket.get("waiting_on") or {}
@@ -279,7 +284,7 @@ def held(root: Path, names: set[str] | dict | None = None) -> list[tuple[dict, s
             t = tickets.load(root, r["id"])
         except (tickets.Refused, OSError):
             continue
-        h = held_by(t, names)
+        h = held_by(t, names, root)
         if h:
             out.append((t, h[0], h[1]))
     return out
