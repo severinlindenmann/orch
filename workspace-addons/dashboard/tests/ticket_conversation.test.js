@@ -225,5 +225,5 @@ test('chat "Added N files" counts a web page folder as one site, like the Files 
   c.ticketFileRow = (t, kind, file) => ({tag:'row', attrs:{}, children:[file.name]});
   const files = ['drafts/index.html', ...Array.from({length:9}, (_, i) => 'drafts/p' + i + '-390.png'), 'notes.md'].map(name => ({kind:'artifacts', file:{name}}));
   const card = run(c, 'convEntry(t, x)', {t:{id:'t'}, x:{kind:'files', at:1, files}});
-  assert.match(text(card), /Added 3 files/);  // the site, one loose file... plus none hidden twice
+  assert.match(text(card), /Added 2 files/);  // 11 files: one site + notes.md, as the Files tab lists them
 });
