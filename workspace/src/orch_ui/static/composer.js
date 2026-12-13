@@ -13,7 +13,10 @@
    layout:'box' is the Chat message box (ORCH-2171, option A of lane chat-messenger): one framed box with the words on
    top (it grows as you type), the added files inside it, and one line under them with Attach (clip and word) on the
    left and the hint ("Enter to send") and Send on the right. Send is dimmed while there is nothing to send.
-   attach:false (box only) leaves Attach out: a chat that takes no files (a group, another workspace). */
+   attach:false (box only) leaves Attach out: a chat that takes no files (a group, another workspace).
+   optimistic:true (ORCH-3929): Send empties the box at once and the words and files go back only when sending fails;
+   the line under the box says Sending… then Sent, or nothing with sendingText:'' (a chat that shows the message itself
+   in its thread while it goes out). */
 (()=>{'use strict';window.UI=window.UI||{};
 const DEMO_EXT=['png','jpg','jpeg','webp','pdf','txt','md','csv','docx','xlsx'];
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -48,14 +51,14 @@ const onEnter=e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();
 target.addEventListener('dragenter',onEnter);target.addEventListener('dragover',onOver);target.addEventListener('dragleave',onLeave);target.addEventListener('drop',onDrop);
 let voice=null;if(options.voice&&UI.voiceRecorder){voice=UI.voiceRecorder({lang:options.lang,onError:m=>{error.textContent=m},onDone:(file,words)=>{add([file]);if(words){field.value=(field.value.trim()?field.value.replace(/\s+$/,'')+'\n':'')+'Voice note: '+words;field.dispatchEvent(new Event('input',{bubbles:true}))}}});if(voice){const slot=root.querySelector('[data-voice-slot]');slot.replaceWith(voice.button)}}
 function clear(){field.value='';files=[];draw();options.onDraft?.('')}
-async function send(stop){if(busy)return;if(files.some(f=>f.progress<100||f.failed)){error.textContent='Wait for the files to finish uploading.';return}if(!field.value.trim()&&!files.length){error.textContent=options.emptyError||'Write an instruction or attach a file.';field.focus();return}
+async function send(stop){if(busy){if(options.optimistic)error.textContent=options.busyText||'Still sending the last message. Send this one in a moment.';return}if(files.some(f=>f.progress<100||f.failed)){error.textContent='Wait for the files to finish uploading.';return}if(!field.value.trim()&&!files.length){error.textContent=options.emptyError||'Write an instruction or attach a file.';field.focus();return}
 error.textContent='';const sent=files.slice(),message={text:field.value,files:files.map(({name,size,type,url})=>({name,size,type,url})),interrupt:stop};
 if(!options.onSend){UI.toast?.('Attached to this ticket in the demo.');clear();demoStatus(stop);return}
 if(options.optimistic){/* the box empties at once; the status line says Sending… then Sent; a failure puts the words and files back */
 const was=field.value;files=files.filter(f=>!sent.includes(f));field.value='';options.onDraft?.('');busy=true;draw();field.focus();clearTimeout(sentTimer);
-delivery.dataset.state='sending';delivery.textContent=options.sendingText||'Sending…';
+const quiet=options.sendingText==='';if(!quiet){delivery.dataset.state='sending';delivery.textContent=options.sendingText||'Sending…'}
 let r;try{r=await options.onSend(message)}catch(err){r={ok:false,text:String(err?.message||err)}}finally{busy=false;ready()}
-if(r&&r.ok){delivery.dataset.state='sent';delivery.textContent=r.text||'Sent';sentTimer=setTimeout(()=>{delivery.textContent='';delete delivery.dataset.state},2500);return}
+if(r&&r.ok){if(quiet)return;delivery.dataset.state='sent';delivery.textContent=r.text||'Sent';sentTimer=setTimeout(()=>{delivery.textContent='';delete delivery.dataset.state},2500);return}
 delivery.textContent='';delete delivery.dataset.state;if(!(r&&r.dropFiles))files=sent.concat(files);if(field.value.trim())field.value=was+'\n'+field.value;else field.value=was;draw();options.onDraft?.(field.value);error.textContent=(r&&r.text)||'That did not work. Try again.';return}
 let result;busy=true;draw();delivery.textContent=options.sendingText||'';
 try{result=await options.onSend(message)}catch(err){result={ok:false,text:String(err?.message||err)}}finally{busy=false}

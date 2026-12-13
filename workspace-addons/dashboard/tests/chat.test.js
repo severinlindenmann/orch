@@ -396,3 +396,10 @@ test('a message just sent is a pending row with its text and a Sending state', (
   assert.match(row.textContent, /hello there/);
   assert.match(row.textContent, /Sending/);
 });
+test('a sent message row says Sent until the thread lists the same words, then goes', () => {
+  const c = context(), ui = vm.runInContext('chatUi', c);
+  ui.outgoing.set('chat', {id:'out-2', text:'hi', files:[], at:'2026-12-11T10:00:00Z', sent:true});
+  assert.match(c.chatOutgoing('chat', [])[0].textContent, /Sent/);
+  assert.equal(c.chatOutgoing('chat', [{by:'you', text:'hi', at:'2026-12-11T10:00:01Z'}]), null);
+  assert.equal(ui.outgoing.has('chat'), false);
+});

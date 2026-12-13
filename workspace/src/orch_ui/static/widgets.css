@@ -3671,6 +3671,11 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 @media (max-width:480px){.subagent-teaser{margin-left:12px}.subagent-sub{white-space:normal}}
 
 /* ORCH-3929: a message just sent lands in the thread dimmed, with its dots, then the real row replaces it */
+.msg-state.sent{color:var(--success)}
 .msg-pending{opacity:.65;animation:msg-land .4s cubic-bezier(.2,.8,.2,1)}
 @keyframes msg-land{from{transform:translateY(40px) scale(.96);opacity:0}to{transform:none;opacity:.65}}
-@media(prefers-reduced-motion:reduce){.msg-pending{animation:none}}
+/* the three moving dots of a message on its way (Chat's own .chat-dots look, for every page) */
+.msg-dots{display:inline-flex;gap:4px}.msg-dots i{height:4px;width:4px;border-radius:50%;background:currentColor;animation:msg-dot 1s infinite alternate}
+.msg-dots i:nth-child(2){animation-delay:.2s}.msg-dots i:nth-child(3){animation-delay:.4s}.msg-state:has(.msg-dots)::before{display:none}
+@keyframes msg-dot{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
+@media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}

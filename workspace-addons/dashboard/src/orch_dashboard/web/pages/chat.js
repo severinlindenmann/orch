@@ -408,9 +408,18 @@ const CHAT_GROUP_MS = 5 * 60 * 1000;
 // row takes its place when the server has it.
 function chatPendingRow(o) {
   const row = chatMessage({id:o.id, by:'you', at:o.at, text:o.text, files:array(o.files).map(x => ({name:x.name, size:x.size}))}, null, null, 0, true, 0,
-    h('p', {className:'msg-state', role:'status', 'data-key':'msg-state'}, h('span', {className:'chat-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')), 'Sending'));
-  row.classList?.add('msg-pending');
+    o.sent ? h('p', {className:'msg-state sent', role:'status', 'data-key':'msg-state'}, 'Sent')
+      : h('p', {className:'msg-state', role:'status', 'data-key':'msg-state'}, h('span', {className:'msg-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')), 'Sending'));
+  if (!o.sent) row.classList?.add('msg-pending');
   return row;
+}
+// The row of the message on its way, until the thread lists it (same words, by you, not older than the Send)
+function chatOutgoing(id, messages) {
+  const o = chatUi.outgoing.get(id);
+  if (!o) return null;
+  const since = (Date.parse(o.at) || 0) - 5000;  // a little room for the server's clock
+  if (messages.some(m => m?.by === 'you' && String(m.text || '').trim() === o.text && (Date.parse(m.at) || since) >= since)) { chatUi.outgoing.delete(id); return null; }
+  return [chatPendingRow(o)];
 }
 function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
   const key = 'message-' + (m.id || index), mine = m.by === 'you';
@@ -613,7 +622,7 @@ function chatThread(g) {
       messages.length || failed.length ? rows : !g && !phoneOnly && !readOnly ? chatWelcome(earlierInWelcome ? chatPast(true) : null) : chatText('p', 'chat-empty', phoneOnly ? 'Nothing from your phone today.' : readOnly ? 'No messages.' : 'No messages yet. Say hello below.'),
       failed.map(f => chatMessage({id:f.id, by:'you', at:f.at, text:f.text, files:f.files.map(x => ({name:x.name, size:x.size}))}, null, null, 0, true, 0,
         chatState('failed', 'Not sent. Check the connection.', f.id))),
-      chatUi.outgoing.has(g?.id || 'chat') ? [chatPendingRow(chatUi.outgoing.get(g?.id || 'chat'))] : null,
+      chatOutgoing(g?.id || 'chat', all),
       thinking.map(w => chatThinking(w))),
     readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : null : chatComposer(g));
 }
@@ -650,7 +659,7 @@ function mountChatBoxes(main) {
     host.id = 'chat-box-' + String(id).replace(/[^A-Za-z0-9_-]/g, '_');
     const composer = window.UI.composer(host, {...box, voice:false, layout:host.dataset.layout === 'row' ? 'row' : 'box', attach, interrupt:false, enterSends:true, sendLabel:'Send', hint:'Enter to send',
       label:host.dataset.label, placeholder:host.dataset.label, maxLength:Number(host.dataset.max) || 2000, attachLabel:'Attach',
-      emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'Sending…', optimistic:true,
+      emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'', optimistic:true,
       draft:chatUi.drafts[id] || '', onDraft:v => { chatUi.drafts[id] = v; }, sendAttrs:{'data-key':'send'}, fieldAttrs:{'data-thread':id},
       onSend:message => chatBoxSend(id, message)});
     if (host.dataset.blocked === 'yes') host.querySelector('[type=submit]')?.setAttribute('disabled', '');
@@ -757,16 +766,20 @@ async function chatOperation(op, args, failure) {
 async function chatSend() {
   const g = chatGroup(), id = g?.id || 'chat';
   if (snapshot || g?.done || g?.closed || chatUi.sending.has(id) || (!g && chatHelperBlocked())) return {ok:false, text:''};
-  const text = String(chatUi.drafts[id] || '').trim(), files = g ? [] : array(chatUi.outFiles);
+  const raw = chatUi.drafts[id], text = String(raw || '').trim(), files = g ? [] : array(chatUi.outFiles);
   if (!text && !files.length) return {ok:false, text:''};
   chatUi.sending.add(id); chatUi.outgoing.set(id, {id:'out-' + Date.now().toString(36), text, files, at:new Date().toISOString()}); render();
   const ok = g ? await chatOperation('group.say', {ticket:g.ticket, text}, 'Could not send to the group.') : await chatSay(text, files);
-  chatUi.sending.delete(id); chatUi.outgoing.delete(id);
+  chatUi.sending.delete(id);
+  // sent: the row stays (Sent) until the thread lists the message itself, at most 15 s; not sent: it goes
+  const out = chatUi.outgoing.get(id);
+  if (ok && out) { out.sent = true; setTimeout(() => { if (chatUi.outgoing.get(id) === out) { chatUi.outgoing.delete(id); render(); } }, 15000); }
+  else chatUi.outgoing.delete(id);
   if (!g && !ok) chatUi.failed.push({id:'f' + Date.now().toString(36), text, files, at:new Date().toISOString()});
   if (ok || !g) {
     if (ok && !g) chatUi.newConversation = false;
-    chatUi.drafts[id] = '';
-    const field = document.querySelector('.chat-page .chat-draft'); if (field) { field.value = ''; field.style.height = ''; }
+    // words typed while it was on its way stay (the box emptied at Send: ORCH-3929)
+    if (chatUi.drafts[id] === raw) { chatUi.drafts[id] = ''; const field = document.querySelector('.chat-page .chat-draft'); if (field) { field.value = ''; field.style.height = ''; } }
   }
   render();
   return ok || !g ? {ok:true, text:''} : {ok:false, text:'Not sent. Try again.'};
