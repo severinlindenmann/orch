@@ -106,8 +106,16 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS app_domains(
             app TEXT PRIMARY KEY, host TEXT NOT NULL, workspace TEXT NOT NULL,
-            added_at TEXT NOT NULL, verified_at TEXT, checked_at TEXT, problem TEXT);
-         CREATE INDEX IF NOT EXISTS app_domains_host ON app_domains(host);",
+            added_at TEXT NOT NULL, verified_at TEXT, checked_at TEXT, problem TEXT,
+            proof_checked_at TEXT, proof_misses INTEGER NOT NULL DEFAULT 0);
+         CREATE INDEX IF NOT EXISTS app_domains_host ON app_domains(host);
+         CREATE TABLE IF NOT EXISTS s3_objects(
+            key TEXT PRIMARY KEY, kind TEXT NOT NULL, owner TEXT NOT NULL, version TEXT NOT NULL,
+            path TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, moved_at TEXT NOT NULL,
+            UNIQUE(kind, owner, version, path));
+         CREATE TABLE IF NOT EXISTS s3_deletes(
+            key TEXT PRIMARY KEY, since TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS s3_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);",
     )?;
     // Older databases: add the profile columns (ignore "duplicate column"). Existing rows count as written by the workspace.
     for col in [
@@ -123,6 +131,29 @@ pub fn open(path: &std::path::Path) -> rusqlite::Result<Connection> {
         "show_on_shared_pages INTEGER NOT NULL DEFAULT 1",
     ] {
         let _ = c.execute(&format!("ALTER TABLE workspaces ADD COLUMN {col}"), []);
+    }
+    // Older databases: files get their stored blob bytes (ORCH-4008; the claimed size is the best guess for
+    // old rows). One transaction: the column never exists without its values.
+    {
+        let tx = c.unchecked_transaction()?;
+        if tx
+            .execute(
+                "ALTER TABLE files ADD COLUMN stored INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .is_ok()
+        {
+            tx.execute("UPDATE files SET stored=size", [])?;
+        }
+        tx.commit()?;
+    }
+    // Older databases: own domains get the proof re-check (ORCH-3687). Old verified rows have no proof_checked_at,
+    // so the next sweep looks their proof up.
+    for col in [
+        "proof_checked_at TEXT",
+        "proof_misses INTEGER NOT NULL DEFAULT 0",
+    ] {
+        let _ = c.execute(&format!("ALTER TABLE app_domains ADD COLUMN {col}"), []);
     }
     // Older databases: apps get a reach (existing rows stay public).
     let _ = c.execute(
@@ -322,12 +353,41 @@ fn file_from(r: &Row) -> rusqlite::Result<FileRow> {
     })
 }
 
-pub fn insert_file(c: &Connection, f: &FileRow) -> rusqlite::Result<()> {
-    c.execute(
-        "INSERT INTO files(id,workspace,size,created_at,expires_at) VALUES(?1,?2,?3,?4,?5)",
-        params![f.id, f.workspace, f.size, f.created_at, f.expires_at],
+/// Inserts the file only while its workspace exists (a workspace deleted during the upload gets no file):
+/// `false` when the workspace is gone.
+/// `stored` is the blob's length on disk (the quota counts it, never the claimed `size`).
+pub fn insert_file(c: &Connection, f: &FileRow, stored: i64) -> rusqlite::Result<bool> {
+    let n = c.execute(
+        "INSERT INTO files(id,workspace,size,created_at,expires_at,stored)
+         SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS(SELECT 1 FROM workspaces WHERE id=?2)",
+        params![
+            f.id,
+            f.workspace,
+            f.size,
+            f.created_at,
+            f.expires_at,
+            stored
+        ],
     )?;
-    Ok(())
+    Ok(n == 1)
+}
+
+/// A workspace's files: how many and their stored bytes, leaving out the file `except` (a replace).
+pub fn file_use(c: &Connection, workspace: &str, except: &str) -> rusqlite::Result<(i64, i64)> {
+    c.query_row(
+        "SELECT count(*), coalesce(sum(stored),0) FROM files WHERE workspace=?1 AND id<>?2",
+        params![workspace, except],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
+
+/// How many apps a workspace owns.
+pub fn app_count(c: &Connection, workspace: &str) -> rusqlite::Result<i64> {
+    c.query_row(
+        "SELECT count(*) FROM apps WHERE workspace=?1",
+        [workspace],
+        |r| r.get(0),
+    )
 }
 
 pub fn get_file(c: &Connection, id: &str) -> rusqlite::Result<Option<FileRow>> {
@@ -347,8 +407,11 @@ pub fn update_file_expiry(c: &Connection, id: &str, expires_at: &str) -> rusqlit
     Ok(())
 }
 
-pub fn update_file_size(c: &Connection, id: &str, size: i64) -> rusqlite::Result<()> {
-    c.execute("UPDATE files SET size=?2 WHERE id=?1", params![id, size])?;
+pub fn update_file_size(c: &Connection, id: &str, size: i64, stored: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE files SET size=?2, stored=?3 WHERE id=?1",
+        params![id, size, stored],
+    )?;
     Ok(())
 }
 
@@ -381,6 +444,27 @@ pub fn expired_files(c: &Connection, now: &str) -> rusqlite::Result<Vec<String>>
         c.prepare("SELECT id FROM files WHERE expires_at IS NOT NULL AND expires_at<=?1")?;
     let v = st
         .query_map([now], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+/// Every file row (the big-files mover walks them).
+pub fn all_files(c: &Connection) -> rusqlite::Result<Vec<FileRow>> {
+    let mut st = c.prepare("SELECT id,workspace,size,created_at,expires_at FROM files")?;
+    let v = st
+        .query_map([], file_from)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+/// Workspace ids that still own files or apps but have no workspace row (a delete that was cut off, ORCH-4010).
+pub fn orphan_workspaces(c: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare(
+        "SELECT workspace FROM files WHERE workspace NOT IN (SELECT id FROM workspaces)
+         UNION SELECT workspace FROM apps WHERE workspace NOT IN (SELECT id FROM workspaces)",
+    )?;
+    let v = st
+        .query_map([], |r| r.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(v)
 }
@@ -478,9 +562,14 @@ pub struct DomainRow {
     /// The last DNS check and what was wrong then (None = all good).
     pub checked_at: Option<String>,
     pub problem: Option<String>,
+    /// When the TXT proof of a verified name was last looked up, and how many lookups in a row missed it
+    /// (ORCH-3687): a name whose proof stays gone stops being the app's.
+    pub proof_checked_at: Option<String>,
+    pub proof_misses: i64,
 }
 
-const DOMAIN_COLS: &str = "app,host,workspace,added_at,verified_at,checked_at,problem";
+const DOMAIN_COLS: &str =
+    "app,host,workspace,added_at,verified_at,checked_at,problem,proof_checked_at,proof_misses";
 
 fn domain_from(r: &Row) -> rusqlite::Result<DomainRow> {
     Ok(DomainRow {
@@ -491,6 +580,8 @@ fn domain_from(r: &Row) -> rusqlite::Result<DomainRow> {
         verified_at: r.get(4)?,
         checked_at: r.get(5)?,
         problem: r.get(6)?,
+        proof_checked_at: r.get(7)?,
+        proof_misses: r.get(8)?,
     })
 }
 
@@ -531,19 +622,49 @@ pub fn put_domain(
 }
 
 /// Stores a DNS check, only while the row is still the one that was checked (same app, host and workspace).
-/// `good` sets `verified_at` once; a bad check keeps it.
+/// A good check sets `verified_at` once; a bad check keeps it. `proof`: whether the TXT proof was looked up
+/// now and found (Some(true)), looked up and missing (Some(false)), or not looked up (None).
 pub fn set_domain_check(
     c: &Connection,
     d: &DomainRow,
     now: &str,
     problem: Option<&str>,
+    proof: Option<bool>,
 ) -> rusqlite::Result<usize> {
     c.execute(
         "UPDATE app_domains SET checked_at=?4, problem=?5,
-           verified_at=CASE WHEN ?5 IS NULL THEN COALESCE(verified_at,?4) ELSE verified_at END
+           verified_at=CASE WHEN ?5 IS NULL THEN COALESCE(verified_at,?4) ELSE verified_at END,
+           proof_checked_at=CASE WHEN ?6 IS NULL THEN proof_checked_at ELSE ?4 END,
+           proof_misses=CASE WHEN ?6 IS NULL THEN proof_misses WHEN ?6 THEN 0 ELSE proof_misses+1 END
          WHERE app=?1 AND host=?2 AND workspace=?3",
+        params![d.app, d.host, d.workspace, now, problem, proof],
+    )
+}
+
+/// The name is no longer the app's (ORCH-3687): its proof stayed gone, or another workspace proved it holds
+/// the name now. The row stays, unverified, with `problem` saying why; nothing is served on the name from then
+/// on. Only while the row is still the verified one that was checked.
+pub fn drop_domain_verified(
+    c: &Connection,
+    d: &DomainRow,
+    now: &str,
+    problem: &str,
+) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE app_domains SET verified_at=NULL, checked_at=?4, problem=?5, proof_checked_at=NULL,
+           proof_misses=0
+         WHERE app=?1 AND host=?2 AND workspace=?3 AND verified_at IS NOT NULL",
         params![d.app, d.host, d.workspace, now, problem],
     )
+}
+
+/// Every verified own domain (for the proof re-check of the hourly sweep).
+pub fn verified_domains(c: &Connection) -> rusqlite::Result<Vec<DomainRow>> {
+    let mut q = c.prepare(&format!(
+        "SELECT {DOMAIN_COLS} FROM app_domains WHERE verified_at IS NOT NULL ORDER BY app"
+    ))?;
+    let rows = q.query_map([], domain_from)?;
+    rows.collect()
 }
 
 pub fn delete_domain_of(c: &Connection, app: &str) -> rusqlite::Result<usize> {
@@ -606,4 +727,180 @@ pub fn decode_cursor(after: Option<&str>) -> Result<Option<i64>, ()> {
             .map(Some)
             .ok_or(()),
     }
+}
+
+// ---- big files in S3 (ORCH-4026)
+
+/// One file that lives in S3: a shared file (`kind` "file", `owner` = file id, version and path empty) or a file
+/// of a static app (`kind` "app", `owner` = app name, `version` = the app's code folder, `path` below it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3Object {
+    pub key: String,
+    pub kind: String,
+    pub owner: String,
+    pub version: String,
+    pub path: String,
+    pub size: i64,
+    pub sha256: String,
+    pub moved_at: String,
+}
+
+fn s3_from(r: &Row) -> rusqlite::Result<S3Object> {
+    Ok(S3Object {
+        key: r.get(0)?,
+        kind: r.get(1)?,
+        owner: r.get(2)?,
+        version: r.get(3)?,
+        path: r.get(4)?,
+        size: r.get(5)?,
+        sha256: r.get(6)?,
+        moved_at: r.get(7)?,
+    })
+}
+
+const S3_COLS: &str = "key,kind,owner,version,path,size,sha256,moved_at";
+
+pub fn s3_insert(c: &Connection, o: &S3Object) -> rusqlite::Result<()> {
+    c.execute(
+        &format!("INSERT INTO s3_objects({S3_COLS}) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)"),
+        params![o.key, o.kind, o.owner, o.version, o.path, o.size, o.sha256, o.moved_at],
+    )?;
+    // a key that was queued for deletion and is written again is no longer to delete
+    c.execute("DELETE FROM s3_deletes WHERE key=?1", [&o.key])?;
+    Ok(())
+}
+
+pub fn s3_get(
+    c: &Connection,
+    kind: &str,
+    owner: &str,
+    version: &str,
+    path: &str,
+) -> rusqlite::Result<Option<S3Object>> {
+    c.query_row(
+        &format!(
+            "SELECT {S3_COLS} FROM s3_objects WHERE kind=?1 AND owner=?2 AND version=?3 AND path=?4"
+        ),
+        params![kind, owner, version, path],
+        s3_from,
+    )
+    .optional()
+}
+
+/// Every object of one owner (a file id or an app name).
+pub fn s3_of(c: &Connection, kind: &str, owner: &str) -> rusqlite::Result<Vec<S3Object>> {
+    let mut st = c.prepare(&format!(
+        "SELECT {S3_COLS} FROM s3_objects WHERE kind=?1 AND owner=?2"
+    ))?;
+    let v = st
+        .query_map(params![kind, owner], s3_from)?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+pub fn s3_all_keys(c: &Connection) -> rusqlite::Result<std::collections::HashSet<String>> {
+    let mut st = c.prepare("SELECT key FROM s3_objects UNION SELECT key FROM s3_deletes")?;
+    let v = st
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<std::collections::HashSet<String>, _>>()?;
+    Ok(v)
+}
+
+/// Objects in S3, their bytes, and keys waiting for deletion.
+pub fn s3_totals(c: &Connection) -> rusqlite::Result<(i64, i64, i64)> {
+    c.query_row(
+        "SELECT (SELECT COUNT(*) FROM s3_objects), (SELECT COALESCE(SUM(size),0) FROM s3_objects),
+                (SELECT COUNT(*) FROM s3_deletes)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+}
+
+pub fn s3_count(c: &Connection) -> rusqlite::Result<i64> {
+    c.query_row("SELECT COUNT(*) FROM s3_objects", [], |r| r.get(0))
+}
+
+/// Drops the pointers and queues their objects for deletion (same connection, so it can run inside the caller's
+/// lock). `keep_version`: for apps, the code folder whose objects stay (the live version).
+pub fn s3_drop(
+    c: &Connection,
+    kind: &str,
+    owner: &str,
+    keep_version: Option<&str>,
+) -> rusqlite::Result<usize> {
+    let gone: Vec<S3Object> = s3_of(c, kind, owner)?
+        .into_iter()
+        .filter(|o| keep_version.is_none_or(|k| o.version != k))
+        .collect();
+    let now = crate::util::now();
+    for o in &gone {
+        c.execute("DELETE FROM s3_objects WHERE key=?1", [&o.key])?;
+        s3_queue_delete(c, &o.key, &now)?;
+    }
+    Ok(gone.len())
+}
+
+pub fn s3_queue_delete(c: &Connection, key: &str, now: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR IGNORE INTO s3_deletes(key,since) VALUES(?1,?2)",
+        params![key, now],
+    )?;
+    Ok(())
+}
+
+pub fn s3_deletes(c: &Connection, limit: usize) -> rusqlite::Result<Vec<String>> {
+    let mut st = c.prepare("SELECT key FROM s3_deletes ORDER BY since LIMIT ?1")?;
+    let v = st
+        .query_map([limit as i64], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(v)
+}
+
+pub fn s3_delete_done(c: &Connection, key: &str) -> rusqlite::Result<()> {
+    // a key written again meanwhile (a pointer exists) is never deleted: the pointer wins
+    c.execute("DELETE FROM s3_deletes WHERE key=?1", [key])?;
+    Ok(())
+}
+
+/// A refused delete goes to the back of the queue; after 10 tries it leaves the queue (the leftover check then
+/// counts the object). True when it left.
+pub fn s3_delete_failed(c: &Connection, key: &str, now: &str) -> rusqlite::Result<bool> {
+    c.execute(
+        "UPDATE s3_deletes SET tries=tries+1, since=?2 WHERE key=?1",
+        params![key, now],
+    )?;
+    let n = c.execute("DELETE FROM s3_deletes WHERE key=?1 AND tries>=10", [key])?;
+    Ok(n > 0)
+}
+
+/// Every pointer as (kind, owner, version, path): the mover reads them once per pass.
+pub fn s3_pointer_set(
+    c: &Connection,
+) -> rusqlite::Result<std::collections::HashSet<(String, String, String, String)>> {
+    let mut st = c.prepare("SELECT kind,owner,version,path FROM s3_objects")?;
+    let v = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(v)
+}
+
+pub fn s3_meta_get(c: &Connection, k: &str) -> rusqlite::Result<Option<String>> {
+    c.query_row("SELECT v FROM s3_meta WHERE k=?1", [k], |r| r.get(0))
+        .optional()
+}
+
+pub fn s3_meta_set(c: &Connection, k: &str, v: &str) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO s3_meta(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+        params![k, v],
+    )?;
+    Ok(())
+}
+
+pub fn s3_is_pointer(c: &Connection, key: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM s3_objects WHERE key=?1)",
+        [key],
+        |r| r.get(0),
+    )
 }

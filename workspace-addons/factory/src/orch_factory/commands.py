@@ -5,12 +5,12 @@ import re
 
 from . import authority, handover, orchcli
 from .render import START_OPTIONS, question_text
-from .store import Refused, Store, digest
+from .store import Refused, Store, digest, factory_ext
 
 
 def order_ticket(root, order):
     ticket = orchcli.ticket(root, order)
-    if ticket.get("ext", {}).get("factory", {}).get("role") != "order":
+    if factory_ext(ticket).get("role") != "order":
         raise Refused("This ticket is not a Factory order.", "invalid")
     return ticket
 
@@ -143,7 +143,7 @@ def start_act(root, order, by):
 
 def _adopt(root, store, ticket_id, data):
     ticket = orchcli.ticket(root, ticket_id)
-    ext = ticket.get("ext", {}).get("factory")
+    ext = factory_ext(ticket)
     if ext:
         if ext.get("role") == "order":
             return {"order": ticket["id"], "draft": None, "adopted": False}  # already an order: idempotent
@@ -300,7 +300,7 @@ def take_back_superseded(root, store, order, kind, why):
 
 
 def describe(store, ticket):
-    ext = ticket.get("ext", {}).get("factory", {})
+    ext = factory_ext(ticket)
     qs = authority.questions(store, ticket)
     return {
         "order": ticket["id"],
@@ -322,12 +322,12 @@ def listing(root):
     store = Store(root)
     result = []
     for t in orchcli.tickets(root):
-        if t.get("ext", {}).get("factory", {}).get("role") != "order":
+        if factory_ext(t).get("role") != "order":
             continue
         try:
             result.append(describe(store, t))
         except Refused as error:
-            ext = t.get("ext", {}).get("factory", {})
+            ext = factory_ext(t)
             result.append(
                 {
                     "order": t["id"],

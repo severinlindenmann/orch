@@ -1320,6 +1320,26 @@
     }
    },
    "spoken": ""
+  },
+  {
+   "name": "links-in-brackets-quotes-angles",
+   "body": {
+    "text": "Done (https://pub.example/a/demo/?token=apv_FAKE1) and \"https://pub.example/f/f_1#k=FAKE2\" or <HTTPS://pub.example/a/b/?token=apv_FAKE3>, [x](https://pub.example/f/f_2#k=FAKE4) 'https://pub.example/a/c/?token=apv_FAKE5'.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "Done link and link or link link link"
+  },
+  {
+   "name": "link-glued-to-a-word",
+   "body": {
+    "text": "See:https://pub.example/a/x/?token=apv_FAKE6 or ftp://files.example/y, https:*//pub.example/f/f_3#k=FAKE7 pub.example/a/z/?token=apv_FAKE8 now.",
+    "speak": {
+     "lang": "en"
+    }
+   },
+   "spoken": "link or link link link now."
   }
  ],
  "artifact_ids": [

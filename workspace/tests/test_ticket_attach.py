@@ -462,3 +462,42 @@ def test_cli_attach_feedback_and_request_keep_a_pdf_and_office_documents(proj, r
         monkeypatch.setattr(sys, "stdin", In2())
         code, out, err = run("ticket", "attach", tid, "--name", hint, "--request", "--by", "human:t")
         assert code != 0
+
+
+@pytest.mark.parametrize("name", ["overview.html", "data.zip", "query.sql"])
+def test_cli_attach_of_a_file_already_in_the_artifacts_folder_says_so(proj, run, monkeypatch, name):
+    # ORCH-3940: a helper attached the HTML page it had written into artifacts/ and was refused; every file
+    # there is on the ticket already, whatever its type
+    import io
+
+    tid = _new(run)
+    d = proj / ".orch" / "tickets" / tid / "artifacts"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_bytes(b"<p>made by the helper</p>")
+
+    class In:
+        buffer = io.BytesIO(b"<p>made by the helper</p>")
+
+    monkeypatch.setattr(sys, "stdin", In())
+    code, out, _ = run(
+        "ticket", "attach", tid, "--name", f".orch/tickets/{tid}/artifacts/{name}", "--by", "agent:x"
+    )
+    assert code == 0 and f"Already on the ticket under Files: {name}" in out
+    assert [f["name"] for f in tickets.artifacts_list(proj, tid)] == [name]
+    assert not any(h["text"].startswith("Attached ") for h in tickets.load(proj, tid)["history"])
+
+
+def test_cli_attach_of_other_bytes_under_that_name_is_still_checked(proj, run, monkeypatch):
+    import io
+
+    tid = _new(run)
+    d = proj / ".orch" / "tickets" / tid / "artifacts"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "page.html").write_bytes(b"<p>one</p>")
+
+    class In:
+        buffer = io.BytesIO(b"<p>two</p>")
+
+    monkeypatch.setattr(sys, "stdin", In())
+    code, _, err = run("ticket", "attach", tid, "--name", "page.html", "--by", "agent:x")
+    assert code == 2 and "it shows on the ticket by itself" in err

@@ -447,6 +447,27 @@ test('a diff box names each file once above its lines and marks a risky line red
   assert.equal(diff.querySelectorAll('.doc-line').length, 4);
 });
 
+// ORCH-3934: a Markdown file on a card (orch ask --plan --file steps.md) is shown formatted, through the file viewer's
+// Markdown renderer with the file's text (its blank-line paragraphs joined again); other text stays plain paragraphs.
+test('a .md file on a card is rendered as Markdown; a .txt file and a page without the file viewer stay paragraphs', () => {
+  const load = FileViewer => { const UI = {statusIcon: () => new N('span')};
+    vm.runInNewContext(readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8'), {window: {UI, FileViewer}, document: doc, setTimeout, clearTimeout, performance, console, Promise});
+    return UI; };
+  const got = [], FileViewer = {renderMd: src => { got.push(src); return Object.assign(new N('article'), {className: 'fv-md'}); }};
+  const paras = ['# Setup steps', '## 1. In Proton\n1. Settings\n2. Filters', '```sh\nsudo sh setup.sh\n```'];
+  const box = load(FileViewer).docBox({type: 'doc', heading: 'setup-steps-2026-12-11.md', paras}, 'h3');
+  assert.deepEqual(got, [paras.join('\n\n')], 'the file text goes to the renderer once, paragraphs joined by a blank line');
+  assert.deepEqual(box.children.map(c => c.tag), ['h3', 'article'], 'the file name, then the rendered note');
+  assert.equal(box.children[0].textContent, 'setup-steps-2026-12-11.md');
+  assert.ok(box.querySelector('.fv-md'));
+  assert.equal(box.querySelectorAll('p').length, 0, 'no raw paragraphs next to the rendered note');
+  const txt = load(FileViewer).docBox({type: 'doc', heading: 'log.txt', paras: ['# not a heading']}, 'h3');
+  assert.equal(txt.querySelectorAll('p').length, 1);
+  assert.equal(got.length, 1, 'a .txt file is never rendered as Markdown');
+  const bare = load(undefined).docBox({type: 'doc', heading: 'notes.md', paras: ['a', 'b']}, 'h4');
+  assert.deepEqual(bare.querySelectorAll('p').map(n => n.textContent), ['a', 'b'], 'without the file viewer: plain paragraphs');
+});
+
 // ORCH-1847: a plain, reversible question (orch marks it one_tap) is answered with one tap on its named answer, as on
 // Home; a deck of one card drops the count, bar, All and "1 of 1" row; many cards keep them.
 const supplier = (id = 's', extra = {}) => ({id, kind: 'choice', kindLabel: 'Choose', ticket: 'PIL-2', ticketTitle: 'Answer the supplier about the delivery date', oneTap: true, title: 'The supplier can deliver on Tuesday or Thursday. Which day?',
@@ -879,4 +900,30 @@ test('ORCH-3597: two cards the Reviewer marked ready give two different rows, an
   const l2 = new N('div'); one.d.drawList(l2);
   assert.equal(l2.querySelectorAll('.review-row-title')[0].textContent, 'The banner is drawn.');
   assert.equal(one.host.querySelector('.swipe-ticket').textContent, 'Banner');
+});
+
+// ORCH-3775 (UX audit 10 Dec r2): the finish card counts each answer by what it was, never "approved" (L2); a question
+// you answered counts as answered; a line with 0 is not shown
+const tallyLines = host => host.querySelector('.tally').children.map(s => s.textContent);
+test('ORCH-3775: one plain question answered: the finish card says 1 answered and nothing else', async () => {
+  const {host} = deck([supplier()]);
+  tap(host, 'Thursday'); await wait(160);
+  assert.ok(host.querySelector('.swipe-done'), 'the finish card shows');
+  assert.deepEqual(tallyLines(host), ['1 answered']);
+  assert.doesNotMatch(host.querySelector('.swipe-done').textContent, /approv|\b0 /i);
+});
+test('ORCH-3775: results count in plain words (no yes-word), one line per kind of answer, no zero lines', async () => {
+  const {host, okBtn, noBtn} = deck([draft('a'), draft('b'), draft('c')]);
+  okBtn.click(); await wait(160);
+  host.querySelector('.swipe-act.ok').click(); await wait(160);
+  host.querySelector('.swipe-act.no').click(); await wait(160);
+  assert.deepEqual(tallyLines(host), ['2 look good', '1 not done']);
+  assert.doesNotMatch(host.querySelector('.swipe-done').textContent, /approv/i);
+  assert.ok(noBtn);
+});
+test('ORCH-3775: the finish card words of widgets.js hold no yes-word', () => {
+  const src = readFileSync(new URL('../static/widgets.js', import.meta.url), 'utf8');
+  const start = src.indexOf(' const TALLY='), end = src.indexOf(' /* drag */', start);
+  assert.ok(start > 0 && end > start);
+  assert.doesNotMatch(src.slice(start, end), /approv/i);
 });

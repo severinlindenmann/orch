@@ -774,6 +774,37 @@ def main(argv: list[str] | None = None) -> int:
         "--all-tests", action="store_true", help="--group: every not-slow workspace test, not the picked ones"
     )
     a = ap.parse_args(argv)
+    slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
+    try:
+        return _main(a)
+    finally:
+        if slot is not None:
+            slot.release()
+
+
+def host_slot(first: bool = False):
+    """One host test slot for the whole set (orch.hostslots, ORCH-4007): its pytest runs use it (they run below
+    this process) and WORKERS comes down to the host's budget. The merge queue's own check waits first in line.
+    Never on GitHub's machines; a failure here only prints a line."""
+    global WORKERS
+    if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+        return None
+    try:
+        try:
+            from orch import hostslots
+        except ImportError:
+            sys.path.insert(0, str(ROOT / "workspace" / "src"))
+            from orch import hostslots
+        d = hostslots.folder()
+        WORKERS = max(1, min(WORKERS, hostslots.limits(d)["workers"]))
+        say = lambda line: print(line, flush=True)  # noqa: E731
+        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first)
+    except Exception as e:  # noqa: BLE001 - the check runs anyway
+        print(f"local check: host test slot not used ({e.__class__.__name__}: {e})", flush=True)
+        return None
+
+
+def _main(a) -> int:
     if a.group:
         files = changed(a.base)
         only = github_only(files)

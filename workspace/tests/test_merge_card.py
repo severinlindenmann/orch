@@ -1002,3 +1002,52 @@ def test_a_phone_answer_tries_only_a_short_while(monkeypatch):
     q = {"action": {"merge": PR, "head": HEAD}, "card": {"kind": "link", "open": PR, "ok_label": "Merge"}}
     review._merge_first(None, "t1", q, {"action": "approve"}, "human:pat", "phone")
     assert seen == [{"retry_for": ghmerge.RETRY_PHONE}]
+
+
+# -- ORCH-3982: a checks list GitHub did not give (or gave in a shape nobody can judge) ---------------------
+def _rollup_answer(monkeypatch, gh, rc, out, err=""):
+    """The `gh pr view --json statusCheckRollup` read answers rc/out/err; every other call goes to gh."""
+
+    def run(argv, env=None, **kw):
+        if argv[1:3] == ["pr", "view"] and argv[4:] == ["--json", "statusCheckRollup"]:
+            gh.calls.append(argv[1:])
+            return subprocess.CompletedProcess(argv, rc, out, err)
+        return gh(argv, env=env, **kw)
+
+    monkeypatch.setattr(ghmerge.subprocess, "run", run)
+
+
+UNREAD = [
+    (1, "", "GraphQL: Resource not accessible by integration (repository.pullRequest)"),
+    (0, "not json at all", ""),
+    (0, json.dumps([1, 2]), ""),  # a list, not the object gh prints
+    (0, json.dumps({"statusCheckRollup": "SUCCESS"}), ""),
+    (0, json.dumps({"statusCheckRollup": [1, "x"]}), ""),  # entries that are no check
+    (0, json.dumps({"statusCheckRollup": []}), ""),  # no checks at all
+]
+
+
+@pytest.mark.parametrize("rc, out, err", UNREAD)
+def test_an_unread_checks_list_goes_on_and_github_decides(monkeypatch, gh, rc, out, err):
+    """Pinned: without excused checks an unread or empty list never stops the click (None); GitHub's branch
+    rules then decide at the merge. With excused checks (a release's exceptions) it never merges."""
+    _rollup_answer(monkeypatch, gh, rc, out, err)
+    assert ghmerge._unfinished_checks("/fake/bin/gh", PR, head=HEAD) is None
+    excused = frozenset({("ci / flaky", "FAILURE")})
+    assert ghmerge._unfinished_checks("/fake/bin/gh", PR, excused, HEAD) == (
+        "GitHub could not be read right before the merge"
+    )
+
+
+@pytest.mark.parametrize("rc, out, err", UNREAD)
+def test_an_unread_checks_list_merges_only_when_github_has_no_required_checks(monkeypatch, gh, rc, out, err):
+    """The click merges while the checks could not be read only when GitHub's rules let it: a repository
+    with required checks refuses the merge, and the card says GitHub's words and stays open."""
+    _rollup_answer(monkeypatch, gh, rc, out, err)
+    assert ghmerge.merge(PR, HEAD) == {"login": "pat-gh", "already": False}
+    assert gh.state == "MERGED" and len(gh.merges) == 1
+    gh.state, gh.merge_rc = "OPEN", 1
+    gh.merge_err = 'GraphQL: Required status check "build" is expected. (mergePullRequest)'
+    with pytest.raises(ghmerge.MergeFailed, match="Required status check"):
+        ghmerge.merge(PR, HEAD)
+    assert gh.state == "OPEN"

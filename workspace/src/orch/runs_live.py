@@ -705,6 +705,8 @@ def start_live(
     model_hint: str | None = None,
     over_limit: bool = False,
     start: dict | None = None,
+    start_opts: dict | None = None,
+    retry_of: str | None = None,
 ) -> dict:
     cur = runs.read(root, tid)
     mine = cur is not None and runs.state(cur) == "alive"
@@ -730,8 +732,9 @@ def start_live(
         skip=mine or over_limit or tickets.is_manager(root, tid) or tickets.is_general(root, tid),
     ):  # fmt: skip
         rec, copy_notes = runs.claim_routed(
-            root, tid, by, name, "live", take_over=take_over, busy_text=busy_text
-        )
+            root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
+            **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
+        )  # fmt: skip
     run = rec["run"]
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     # never blocks a start: a screen the tool still shows is explained by check_starting
@@ -2118,6 +2121,13 @@ def _answer_held(root: Path, tid: str) -> bool:
 
 
 def _start_for_answer(root: Path, tid: str, by: str) -> dict | None:
+    from orch import health
+
+    out = health.signed_out(root)
+    if out:  # ORCH-3774: no run that can only fail; the ticket waits for the sign-in and goes on after it
+        with contextlib.suppress(Exception):
+            tickets.wait_for_signin(root, tid, out["line"], "orch")
+        return None
     try:
         return runs.start(root, tid, by)  # [workspace] agent, never the asker's tool (ORCH-2270)
     except Refused as e:  # no agent set, sessions full (queued), ...: the answer is saved either way
@@ -2235,6 +2245,12 @@ def attach(root: Path, tid: str, watch: bool) -> None:
     os.execvpe(tmux_prog(), ["tmux", *rest], env)  # the program found also off PATH; its name stays tmux
 
 
+NOT_STOPPED = (
+    "orch could not stop the helper: taskkill.exe is missing from the Windows system folder. "
+    "Close the helper's window or end its process in Task Manager, then run the stop again."
+)
+
+
 def _close(root: Path, rec: dict, interrupt: bool) -> None:
     """End the agent, its tmux session and the claim. The work done stays; so does the session id."""
     tid, run = rec["ticket"], rec["run"]
@@ -2268,8 +2284,8 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
         now = runs.read(root, tid)
         if now and now["run"] != run:
             return
-        if runs._running(pid, started):
-            runs.kill_tree(pid)
+        if runs._running(pid, started) and runs.kill_tree(pid) is False:  # Windows without taskkill.exe
+            raise Refused(NOT_STOPPED)  # the claim stays: the helper still runs, never "Stopped"
     if tree:
         with contextlib.suppress(Exception):
             runs._end_pids([p for p in tree if p not in (rec.get("pid"), rec.get("agent_pid"))], 2.0)
@@ -2564,10 +2580,6 @@ def cleanup(root: Path) -> list[str]:
             continue
         if tickets.is_manager(root, tid):
             continue  # ORCH-147: the Manager is always on; only the person stops it or starts it fresh
-        if _runs_check_wait(rec):
-            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
-        if _keeps_busy(root, rec):
-            continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         try:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):
@@ -2576,7 +2588,13 @@ def cleanup(root: Path) -> list[str]:
         # the full hour, so Continue on a Review ticket keeps its session (fb4). Attention keeps the hour.
         short = live.get("state") == "idle" and _finished(root, tid) and _crowded(root)
         lim = min(limit, FINISHED_IDLE_SECONDS) if short else limit
-        if (idle > lim or _done_for(root, tid, limit)) and _claim_close(root, rec, short and idle <= limit):
+        if not (idle > lim or _done_for(root, tid, limit)):
+            continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
+        if _runs_check_wait(rec):
+            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
+        if _keeps_busy(root, rec):
+            continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
+        if _claim_close(root, rec, short and idle <= limit):
             try:
                 _close(root, rec, interrupt=False)
             except Exception:  # the close failed: input may go in again; the next cleanup tries again
@@ -2804,7 +2822,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     for f in files:
         tid = f.stem
         items = _slot_items(root, tid, f, now)
-        if not items or runs.read(root, tid):
+        if not items or runs.held(root, tid):
             continue
         if _status(root, tid) in ("done", "dropped"):
             # ORCH-2295: a closed ticket never starts by itself (ORCH-247), so it holds no place in line
@@ -2854,7 +2872,7 @@ def start_waiting(root: Path) -> list[str]:
         if _full(root) or _held(root):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        if not items or runs.read(root, tid):
+        if not items or runs.held(root, tid):
             continue
         if auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go

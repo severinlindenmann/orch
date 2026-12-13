@@ -13,6 +13,7 @@ the person's desktop, orch itself, shared services such as the Simulator service
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -173,3 +174,76 @@ def still_same(pid: int, start: float) -> bool:
     except ValueError:
         return False
     return abs(t - start) <= START_SLACK_S
+
+
+# ---------------------------------------------------------------- programs of deleted copies (ORCH-4025)
+# A program a helper left behind before Monitor saw it (or whose run record is gone) has no launch record. What
+# still marks it: it runs from a helper copy or a test folder that was deleted since (a click-through server of a
+# removed worktree, a debug relay built there). Such a program can never work again; it is left over once it is
+# a child of launchd/init and older than LEFTOVER_AFTER_S. Its children go with it (stop_programs).
+
+
+def copy_roots(root: Path | None = None) -> list[Path]:
+    """Folders whose sub-folders are throwaway copies: orch's helper copies, test homes, ~/orch-wt."""
+    home = Path(os.path.expanduser("~"))
+    out = [home / ".orch-test", home / "orch-wt"]
+    if root is not None:
+        with contextlib.suppress(Exception):  # an older orch: the two folders above only
+            from orch import worktrees
+
+            d = worktrees.copies_dir(Path(root))
+            if d is not None:
+                out.append(d)
+    return out
+
+
+INTERPRETER = re.compile(r"^(python[0-9.]*|Python|node|bash|sh|zsh|ruby|perl|deno|bun)$")
+
+
+def _program_paths(args: str) -> list[str]:
+    """The paths a command line runs from: the program file, the script an interpreter runs (its first argument
+    that is not an option) and uv's --project folder. A file named only as data (an editor opening a file) is
+    not one of them."""
+    toks = (args or "").split()
+    if not toks:
+        return []
+    out = [toks[0]]
+    if INTERPRETER.match(os.path.basename(toks[0])):
+        nxt = next((t for t in toks[1:] if not t.startswith("-")), None)
+        if nxt:
+            out.append(nxt)
+    for i, t in enumerate(toks):
+        if t == "--project" and i + 1 < len(toks):
+            out.append(toks[i + 1])
+        elif t.startswith("--project="):
+            out.append(t.split("=", 1)[1])
+    return out
+
+
+def gone_copy(args: str, roots: list[Path], exists=os.path.exists) -> str | None:
+    """The deleted copy folder a program runs from (root/<name> no longer there), else None."""
+    for tok in _program_paths(args):
+        if not tok.startswith(os.sep):
+            continue
+        for r in roots:
+            rs = str(r).rstrip(os.sep) + os.sep
+            if tok.startswith(rs):
+                name = tok[len(rs) :].split(os.sep, 1)[0]
+                if name and name not in (".", "..") and exists(str(r)) and not exists(rs + name):
+                    return rs + name
+    return None
+
+
+def deleted_copy_programs(
+    table: list[Proc], helper_pids: set[int], roots: list[Path], now: float, exists=os.path.exists
+) -> list[tuple[Proc, str]]:
+    """[(program, its deleted folder)]: children of launchd/init of this user, older than LEFTOVER_AFTER_S, not
+    protected, that run from a deleted copy (their children are stopped with them, so only the top one)."""
+    out = []
+    for p in table:
+        if p.ppid != 1 or p.age_s is None or p.age_s < LEFTOVER_AFTER_S or protected(p, helper_pids):
+            continue
+        gone = gone_copy(p.args, roots, exists)
+        if gone:
+            out.append((p, gone))
+    return out
