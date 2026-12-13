@@ -338,16 +338,18 @@ def test_one_address_cannot_use_up_the_workspace_sign_in_budget(live):
     root, port, relay = live
     _on(root)
     caller = Browser(port, addr="203.0.113.9")
-    got = [caller.req("POST", "/signin/relay/start", {})[0] for _ in range(25)]
+    got = [caller.req("POST", "/signin/relay/start", {"check": _check("v" * 43)})[0] for _ in range(25)]
     ok = [r for r in got if r.status == 200]
     assert len(ok) == signin_relay.ADDR_STARTS[0][1]
     over = [r for r in got if r.status != 200]
     assert all(r.status == 429 and int(r.getheader("Retry-After")) > 0 for r in over)
     assert len(relay.flows) == len(ok)  # the relay was asked only within the budget (it allows 20 open)
-    r, out = Browser(port, addr="203.0.113.9").req("POST", "/signin/relay/start", {})
+    r, out = Browser(port, addr="203.0.113.9").req("POST", "/signin/relay/start", {"check": _check("v" * 43)})
     assert r.status == 429 and b"Too many sign-in attempts came from here" in out
     # a left-most X-Forwarded-For entry is the caller's own words: only the proxy's (right-most) one counts
-    r, _ = Browser(port, addr="198.51.100.1, 203.0.113.9").req("POST", "/signin/relay/start", {})
+    r, _ = Browser(port, addr="198.51.100.1, 203.0.113.9").req(
+        "POST", "/signin/relay/start", {"check": _check("v" * 43)}
+    )
     assert r.status == 429
     person = Browser(port, addr="198.51.100.7")
     code, state = relay.sign_in(_start(person))
@@ -390,7 +392,10 @@ def test_the_client_address(peer, xff, host, want):
 def test_callers_with_no_known_address_share_one_budget_under_the_relays(live):
     root, port, relay = live
     _on(root)
-    hidden = [Browser(port).req("POST", "/signin/relay/start", {})[0].status for _ in range(25)]
+    hidden = [
+        Browser(port).req("POST", "/signin/relay/start", {"check": _check("v" * 43)})[0].status
+        for _ in range(25)
+    ]
     assert hidden.count(200) == signin_relay.UNKNOWN_STARTS[0][1] and set(hidden) == {200, 429}
     assert len(relay.flows) < 20  # the relay still has room
     person = Browser(port, addr="198.51.100.7")
