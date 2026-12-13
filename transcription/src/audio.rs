@@ -48,8 +48,27 @@ pub fn hint_for(content_type: &str) -> Option<&'static str> {
     })
 }
 
+/// Decoded audio: 16 kHz mono samples, and where the recording breaks off when it does (ORCH-3800).
+#[derive(Debug, PartialEq)]
+pub struct Decoded {
+    pub samples: Vec<f32>,
+    /// Seconds from the start where a read error ended the audio before its declared end. None = whole.
+    pub cut_at: Option<f64>,
+}
+
 /// Decode `data` to 16 kHz mono. `max_seconds` caps the decoded length.
 pub fn decode(data: Vec<u8>, ext: &str, max_seconds: f64) -> Result<Vec<f32>, AudioError> {
+    decode_full(data, ext, max_seconds).map(|d| d.samples)
+}
+
+/// How much shorter than its declared length the audio may end and still count as whole (encoder padding,
+/// rounding of the container's duration).
+const CUT_SLACK_SECS: f64 = 0.5;
+
+/// Decode `data` to 16 kHz mono and say where it breaks off. A read error after the first packet keeps what was
+/// decoded so far. It counts as a cut when the container declares a length the audio falls short of; without a
+/// declared length, only a plain end of data (a tail cut while writing) is not a cut, any other error is.
+pub fn decode_full(data: Vec<u8>, ext: &str, max_seconds: f64) -> Result<Decoded, AudioError> {
     let mss = MediaSourceStream::new(Box::new(Cursor::new(data)), Default::default());
     let mut hint = Hint::new();
     hint.with_extension(ext);
@@ -65,6 +84,7 @@ pub fn decode(data: Vec<u8>, ext: &str, max_seconds: f64) -> Result<Vec<f32>, Au
         .default_track(TrackType::Audio)
         .ok_or(AudioError::Unreadable)?;
     let track_id = track.id;
+    let declared = declared_secs(track);
     let params = track
         .codec_params
         .as_ref()
@@ -82,13 +102,21 @@ pub fn decode(data: Vec<u8>, ext: &str, max_seconds: f64) -> Result<Vec<f32>, Au
     let mut frames: u64 = 0;
     let mut rate: u32 = 0;
     let mut buf: Vec<f32> = Vec::new();
+    // The read error that ended the audio early: Some(true) = a plain end of data, Some(false) = anything else.
+    let mut stopped: Option<bool> = None;
     loop {
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
             Ok(None) => break,
-            // A truncated tail ends the stream; what was decoded so far still counts.
-            Err(SymError::IoError(_)) => break,
-            Err(_) if frames > 0 => break,
+            // What was decoded so far still counts; whether it is a cut is decided below.
+            Err(SymError::IoError(e)) => {
+                stopped = Some(e.kind() == std::io::ErrorKind::UnexpectedEof);
+                break;
+            }
+            Err(_) if frames > 0 => {
+                stopped = Some(false);
+                break;
+            }
             Err(_) => return Err(AudioError::Unreadable),
         };
         if packet.track_id != track_id {
@@ -97,6 +125,9 @@ pub fn decode(data: Vec<u8>, ext: &str, max_seconds: f64) -> Result<Vec<f32>, Au
         let ab = match decoder.decode(&packet) {
             Ok(ab) => ab,
             Err(SymError::DecodeError(_)) => continue,
+            // A damaged packet in the middle (the AAC decoder says "unexpected end of bitstream"): skip it like a
+            // decode error instead of losing the whole recording; before the first frame it is unreadable.
+            Err(SymError::IoError(_)) if frames > 0 => continue,
             Err(_) => return Err(AudioError::Unreadable),
         };
         let spec = ab.spec();
@@ -130,7 +161,32 @@ pub fn decode(data: Vec<u8>, ext: &str, max_seconds: f64) -> Result<Vec<f32>, Au
         return Err(AudioError::Unreadable);
     }
     out.extend(resample(&mono, rate, RATE));
-    Ok(out)
+    let got = frames as f64 / rate as f64;
+    let cut = match (stopped, declared) {
+        (None, _) => false,
+        (Some(_), Some(d)) => got + CUT_SLACK_SECS < d,
+        (Some(eof), None) => !eof,
+    };
+    Ok(Decoded {
+        samples: out,
+        cut_at: cut.then(|| (got * 100.0).floor() / 100.0),
+    })
+}
+
+/// The length the container declares for the track, in seconds, when it declares one.
+fn declared_secs(track: &symphonia::core::formats::Track) -> Option<f64> {
+    let rate = track
+        .codec_params
+        .as_ref()
+        .and_then(|p| p.audio())
+        .and_then(|a| a.sample_rate);
+    if let (Some(n), Some(r)) = (track.num_frames, rate) {
+        if r > 0 {
+            return Some(n as f64 / r as f64);
+        }
+    }
+    let (tb, d) = (track.time_base?, track.duration?);
+    tb.calc_duration(d).map(|t| t.as_secs_f64())
 }
 
 /// Windowed-sinc low-pass, then linear interpolation. Good enough for speech; no extra dependency.
@@ -236,5 +292,80 @@ mod tests {
         assert_eq!(hint_for("audio/m4a"), Some("m4a"));
         assert_eq!(hint_for("audio/webm"), Some("webm"));
         assert_eq!(hint_for("text/plain"), None);
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    fn secs(d: &Decoded) -> f64 {
+        d.samples.len() as f64 / RATE as f64
+    }
+
+    #[test]
+    fn whole_recordings_are_not_cut() {
+        for (f, ext) in [
+            ("jfk.m4a", "m4a"),
+            ("jfk.webm", "webm"),
+            ("jfk.ogg", "ogg"),
+            ("jfk.aac", "aac"),
+            ("jfk.wav", "wav"),
+        ] {
+            let d = decode_full(fixture(f), ext, 600.0).unwrap();
+            assert_eq!(d.cut_at, None, "{f}");
+            assert!(secs(&d) > 10.9, "{f}: {}", secs(&d));
+        }
+    }
+
+    #[test]
+    fn a_container_damaged_in_the_middle_says_where_it_breaks_off() {
+        // ORCH-3800: before, this was done with half the audio and nothing said so
+        let mut d = fixture("jfk.webm");
+        let n = d.len();
+        for b in &mut d[n / 2..n / 2 + 64] {
+            *b = 0xff;
+        }
+        let out = decode_full(d, "webm", 600.0).unwrap();
+        let at = out.cut_at.expect("the cut is named");
+        assert!(at > 1.0 && at < 10.0, "{at}");
+        assert!((secs(&out) - at).abs() < 0.02, "{} vs {at}", secs(&out));
+    }
+
+    #[test]
+    fn a_file_shorter_than_its_declared_length_is_cut() {
+        // the WAV header declares 11 s; the data stops at about 6.6 s
+        let d = fixture("jfk.wav");
+        let out = decode_full(d[..d.len() * 6 / 10].to_vec(), "wav", 600.0).unwrap();
+        let at = out.cut_at.expect("the cut is named");
+        assert!(at > 6.0 && at < 7.0, "{at}");
+    }
+
+    #[test]
+    fn a_damaged_packet_is_skipped_not_the_whole_recording_lost() {
+        // the AAC decoder fails one packet: the rest still decodes
+        let mut d = fixture("jfk.aac");
+        let n = d.len();
+        for b in &mut d[n / 2..n / 2 + 64] {
+            *b = 0xff;
+        }
+        let out = decode_full(d, "aac", 600.0).unwrap();
+        assert!(secs(&out) > 10.0, "{}", secs(&out));
+    }
+
+    #[test]
+    fn a_tail_without_a_declared_length_is_not_called_a_cut() {
+        // an ADTS stream has no length: a plain end of data reads as the end
+        let d = fixture("jfk.aac");
+        let out = decode_full(d[..d.len() * 6 / 10].to_vec(), "aac", 600.0).unwrap();
+        assert_eq!(out.cut_at, None);
     }
 }

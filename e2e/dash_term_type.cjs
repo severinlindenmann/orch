@@ -5,6 +5,7 @@
 const path = require('path');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
+const { signIn } = require('./signin.cjs');  // waits out the sign-in page's reload (ORCH-4056)
 const [base, launch, tid, text] = process.argv.slice(2);
 const T = 30000;
 
@@ -18,8 +19,7 @@ const T = 30000;
   const term = `${pane} .term`;
   const state = () => p.evaluate(s => { const t = document.querySelector(s); return t ? { state: t.dataset.state, typing: t.dataset.typing, say: t.closest('.live-pane')?.querySelector('.term-say')?.textContent || '', focus: !!t.contains(document.activeElement) } : null; }, term);
   try {
-    await p.goto(launch);  // sign in the way a person does
-    await p.waitForFunction(() => !location.hash.includes('launch=') && !!localStorage.length, null, { timeout: 15000 });
+    await signIn(p, launch);  // sign in the way a person does
     await p.goto(base + '/#addon/focus/t/' + tid);  // what `orch focus open <ticket>` prints
     await p.waitForSelector(pane, { timeout: T });
     out.steps.push('the session pane');

@@ -55,9 +55,29 @@ def test_a_ticket_that_fails_is_named_and_the_others_are_kept(made):
         {"steps": [{"title": "T"}] * 51},
         {"steps": ["not a ticket"]},
         {"epic": False},
+        {"steps": [{"title": "a"}, {"title": "b", "keep_key": "shop-hook"}]},  # ORCH-3708
+        {"steps": [{"title": "a", "steps": [{"title": "c"}]}]},  # ORCH-3708
     ],
 )
 def test_the_list_is_checked(made, bad):
     with pytest.raises(actions.BadRequest):
         actions.epic_new(None, "orch", epic(**bad), True)
     assert made == []
+
+
+def test_orch_3708_a_step_refused_for_the_sign_in_is_named_and_the_rest_are_made(monkeypatch):
+    log = []
+
+    def fake_run_op(root, orch_bin, op, args, session=False):
+        log.append(args)
+        if args.get("title") == "Needs person":
+            raise actions.NeedsPerson(actions.SIGNIN)
+        return 200, "", {"id": "t_epic001" if args.get("epic") else f"t_child{len(log):03d}"}
+
+    monkeypatch.setattr(actions, "run_op", fake_run_op)
+    status, _, out = actions.epic_new(
+        None, "orch", epic(steps=[{"title": "Needs person"}, {"title": "Fine"}]), True
+    )
+    assert status == 200
+    assert [f["index"] for f in out["steps"]["failed"]] == [0]
+    assert [m["index"] for m in out["steps"]["made"]] == [1]

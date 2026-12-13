@@ -775,6 +775,20 @@ def _ticket_parsers(sub, common):
     t = sub.add_parser("ticket", help="tickets").add_subparsers(dest="sub", required=True)
     x = t.add_parser("new", parents=[common], help="make a ticket")
     x.add_argument("title", nargs="?")
+    x.add_argument(
+        "--start-when",
+        metavar="KEY",
+        help="it waits and starts by itself when this other ticket is in Review (or Done, with --event "
+        "done); no Prepare",
+    )
+    x.add_argument(
+        "--event", choices=("review", "done"), help="with --start-when: in Review (default) or Done"
+    )
+    x.add_argument(
+        "--workspace",
+        metavar="NAME",
+        help="with --start-when: the ticket is one of this connected workspace (private relay)",
+    )
     x.add_argument("--parent", metavar="ID", help="make it a sub-ticket of this ticket")
     x.add_argument("--owner", help="who owns it (a name)")
     x.add_argument(
@@ -1005,6 +1019,16 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--on", metavar="KIND:REF", help="ticket:<key>, pr:<address>, question:<q1> or external:<what>"
     )
+    x.add_argument(
+        "--event",
+        choices=("review", "done"),
+        help="with --on ticket:<key>: start when that ticket is in Review (default) or Done",
+    )
+    x.add_argument(
+        "--workspace",
+        metavar="NAME",
+        help="with --on ticket:<key>: the ticket is one of this connected workspace (private relay)",
+    )
     x.add_argument("--clear", action="store_true", help="stop waiting")
     x = t.add_parser("changes", parents=[common], help="send a ticket in Review back with a note (a person)")
     x.add_argument("id")
@@ -1028,6 +1052,16 @@ def _remaining_parsers(sub, common):
     x.add_argument("--until", metavar="TIME", help="a time, e.g. 2026-12-04T09:00 (your local time)")
     x.add_argument(
         "--on", metavar="KIND:REF", help="ticket:<key>, pr:<address>, question:<q1> or external:<what>"
+    )
+    x.add_argument(
+        "--event",
+        choices=("review", "done"),
+        help="with --on ticket:<key>: start when that ticket is in Review (default) or Done",
+    )
+    x.add_argument(
+        "--workspace",
+        metavar="NAME",
+        help="with --on ticket:<key>: the ticket is one of this connected workspace (private relay)",
     )
     x.add_argument("--clear", action="store_true", help="stop waiting")
 
@@ -1658,6 +1692,22 @@ def run(args: argparse.Namespace) -> None:
         elif title is None:  # the same usage error as before the title became optional
             sys.stderr.write(_EXAMPLES["orch ticket new"] + "\n")
             raise SystemExit(2)
+        start_when = None
+        if args.event and not args.start_when:
+            raise Refused("--event goes with --start-when <key>.")
+        if args.workspace and not args.start_when:
+            raise Refused("--workspace goes with --start-when <key>.")
+        if args.start_when and args.workspace:  # ORCH-4062: a ticket of another workspace, asked by relay
+            from orch import startwhen, watch
+
+            start_when = watch.value(root, args.start_when, args.workspace, args.event or startwhen.DEFAULT)
+        elif args.start_when:  # ORCH-4060: checked before anything is made
+            from orch import startwhen
+
+            ev = args.event or startwhen.DEFAULT
+            ref = tickets.resolve_cli(root, args.start_when, json_output=getattr(args, "json", False))
+            startwhen.check(root, None, ref, ev)
+            start_when = startwhen.value(ref, ev)
         kept = None
         if args.keep_key is not None:  # ORCH-3022: keep the text's password or token as a key for this ticket
             from orch import keepkey, renew
@@ -1679,11 +1729,17 @@ def run(args: argparse.Namespace) -> None:
             epic=args.epic,
             release=args.release,
             human_review=None if args.human_review is None else args.human_review == "yes",
+            waiting_on=start_when,
         )
         if kept is not None:
             keepkey.store(root, args.keep_key, kept, t, by())
             kept = None  # the value is in the key store now; nothing here holds it any more
             t = {**t, "kept_key": args.keep_key}
+        watch_line = ""
+        if start_when and start_when.get("workspace"):  # the ticket is kept: now the watch goes
+            from orch import watch
+
+            watch_line = watch.send_watch(root, t["id"])
         part = f" (sub-ticket of: {_lookup(root, args.parent)['title']})" if args.parent else ""
         _out(
             args,
@@ -1693,7 +1749,9 @@ def run(args: argparse.Namespace) -> None:
                 f". Kept the key {args.keep_key}; the text says [key {args.keep_key}]."
                 if args.keep_key
                 else ""
-            ),
+            )
+            + (f". {_start_when_line(root, start_when)}" if start_when else "")
+            + (f". {watch_line}" if watch_line else ""),
         )
     elif cmd == "ticket" and sub == "tree":
         top = visible(root, tickets.load(root, args.id))
@@ -1999,7 +2057,16 @@ def run(args: argparse.Namespace) -> None:
             else shown.get("notice") or f"{t['id']} changed (revision {t['revision']})",
         )
     elif (cmd == "ticket" and sub == "wait") or cmd == "wait":
-        t = tickets.wait(root, args.id, args.until, args.on, by(), args.clear)
+        t = tickets.wait(
+            root,
+            args.id,
+            args.until,
+            args.on,
+            by(),
+            args.clear,
+            getattr(args, "event", None),
+            getattr(args, "workspace", None),
+        )
         _out(
             args,
             t,
@@ -2010,7 +2077,8 @@ def run(args: argparse.Namespace) -> None:
                 f" until {net.when(t['waiting_on']['until'])} (local time)"
                 if args.until
                 else f" on {args.on}"
-            ),
+            )
+            + (f". {t['watch_note']}" if t.get("watch_note") else ""),
         )
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
@@ -2654,10 +2722,30 @@ def _resolve_keys(args: argparse.Namespace, root: Path | None) -> None:
                 [tickets.resolve_cli(root, v, json_output=js) if isinstance(v, str) else v for v in val],
             )
     on = getattr(args, "on", None)
-    if cmd in ("ticket", "wait") and isinstance(on, str) and on.startswith("ticket:"):
+    if (
+        cmd in ("ticket", "wait")
+        and isinstance(on, str)
+        and on.startswith("ticket:")
+        and not getattr(args, "workspace", None)  # ORCH-4062: a key of another workspace stays as written
+    ):
         args.on = "ticket:" + tickets.resolve_cli(
             root, on[len("ticket:") :], json_output=getattr(args, "json", False)
         )
+
+
+def _start_when_line(root: Path, w: dict) -> str:
+    from orch import startwhen
+
+    if w.get("workspace"):
+        from orch import watch
+
+        return f"Waiting: it starts by itself when {watch.other_words(root, w)} is {startwhen.event_words(w)}"
+    try:
+        other = tickets.load(root, w["ref"])
+        name = other.get("key") or other["id"]
+    except Exception:  # noqa: BLE001 - the stored ref then
+        name = w["ref"]
+    return f"Waiting: it starts by itself when {name} is {startwhen.event_words(w)}"
 
 
 def _sub_word(argv: list[str]) -> str:

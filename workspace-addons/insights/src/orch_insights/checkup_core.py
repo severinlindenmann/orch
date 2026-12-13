@@ -437,9 +437,13 @@ def from_draft(draft: dict, ctx: dict) -> dict:
 # ------------------------------------------------------------------------------------------------ propose
 
 
-def checkup_tickets(root: Path) -> list[str]:
-    t = _state(root).get("tickets")
+def _tickets_of(st: dict) -> list[str]:
+    t = st.get("tickets")
     return [x for x in t if isinstance(x, str)] if isinstance(t, list) else []
+
+
+def checkup_tickets(root: Path) -> list[str]:
+    return _tickets_of(_state(root))
 
 
 def caller_ticket(root: Path) -> tuple[str, str]:
@@ -851,12 +855,38 @@ def listing(root: Path, light: bool = False) -> dict:
     }
 
 
+# ORCH-3806: every manual check-up made a ticket and every page read asked `run status` of each one (60 s each).
+KEEP_TICKETS = 5  # the newest check-up tickets kept in checkups.json (a proposal must come from one of them)
+LOOK_TICKETS = 2  # the newest ones asked whether a check-up runs, beside the weekly and the last one
+STATUS_TIMEOUT = 10
+STARTING_FOR = (
+    60  # seconds a Start claim holds (past the page's 55 s for a Start); a click inside it is "busy"
+)
+
+
+def _watched(st: dict) -> list[str]:
+    """The check-up tickets a run can be on: the weekly one, the last started one and the newest few."""
+    tickets = _tickets_of(st)
+    last = st.get("last") if isinstance(st.get("last"), dict) else {}
+    out = []
+    for tid in (st.get("weekly_ticket"), last.get("ticket"), *reversed(tickets[-LOOK_TICKETS:])):
+        if isinstance(tid, str) and tid not in out:
+            out.append(tid)
+    return out
+
+
 def _running(root: Path, st: dict) -> bool:
-    for tid in checkup_tickets(root):
-        s = orchcall(root, "run", "status", tid)
+    for tid in _watched(st):
+        s = orchcall(root, "run", "status", tid, timeout=STATUS_TIMEOUT)
         if isinstance(s, dict) and s.get("running") is True:
             return True
     return False
+
+
+def _starting(st: dict) -> bool:
+    claim = st.get("starting")
+    at = claim.get("at") if isinstance(claim, dict) else None
+    return isinstance(at, (int, float)) and 0 <= time.time() - at < STARTING_FOR
 
 
 def show(root: Path, pid: str) -> dict:
@@ -934,11 +964,24 @@ NOTE = (
 )
 
 
+def _remember(st: dict, tid: str) -> None:
+    """Add tid as the newest; keep the newest few, and always the weekly and the last one (a run on them proposes)."""
+    last = st.get("last") if isinstance(st.get("last"), dict) else {}
+    keep = {st.get("weekly_ticket"), last.get("ticket"), tid}
+    tickets = [*(t for t in _tickets_of(st) if t != tid), tid]
+    st["tickets"] = [t for i, t in enumerate(tickets) if t in keep or i >= len(tickets) - KEEP_TICKETS]
+
+
 def _ensure_ticket(root: Path, weekly: bool = False) -> str:
+    """The one check-up ticket: the weekly one, else the newest check-up ticket that still exists; a new one only
+    when there is none (ORCH-3806: a new ticket per Start piled up)."""
     st = _state(root)
-    tid = st.get("weekly_ticket")
-    if tid and not _ticket(root, tid):
-        tid = None
+    tickets = _tickets_of(st)
+    tid = None
+    for cand in (st.get("weekly_ticket"), *reversed(tickets[-LOOK_TICKETS:])):
+        if isinstance(cand, str) and _ticket(root, cand):
+            tid = cand
+            break
     if not tid:
         made = orchcall(root, "ticket", "new", TITLE, "--note", NOTE)
         tid = made.get("id") if isinstance(made, dict) else None
@@ -946,28 +989,62 @@ def _ensure_ticket(root: Path, weekly: bool = False) -> str:
             raise CheckupError("The check-up ticket could not be made.", "not_available")
     with _lock(root):
         st = _state(root)
-        tickets = [t for t in st.get("tickets") or [] if isinstance(t, str)]
-        if tid not in tickets:
-            tickets.append(tid)
-        st["tickets"] = tickets
+        _remember(st, tid)
         if weekly:
             st["weekly_ticket"] = tid
         _save_state(root, st)
     return tid
 
 
-def start(root: Path) -> dict:
-    tid = _ensure_ticket(root)
-    if _running(root, {}):
-        return {"ticket": tid, "result": "busy"}
-    f = finder(root)
-    orchcall(root, "ticket", "summary", tid, finder_text(f))
-    if orchcall(root, "run", "start", tid, "--fresh", "--mode", "oneshot") is None:
-        raise CheckupError("The check-up could not be started.", "not_available")
+def _claim(root: Path) -> str | None:
+    """Take the Start claim in checkups.json under the lock: its token, or None when another Start holds it (a
+    double click)."""
     with _lock(root):
         st = _state(root)
-        st["last"] = {"ticket": tid, "at": _now(), "runs": f["runs"], "tickets": f["tickets"]}
+        if _starting(st):
+            return None
+        token = secrets.token_hex(8)
+        st["starting"] = {"at": time.time(), "token": token}
         _save_state(root, st)
+    return token
+
+
+def _unclaim(root: Path, token: str, last: dict | None = None) -> None:
+    """Give back this Start's own claim (never one a later Start took after this one ran out) and keep `last`."""
+    with _lock(root):
+        st = _state(root)
+        claim = st.get("starting")
+        if isinstance(claim, dict) and claim.get("token") == token:
+            del st["starting"]
+        if last is not None:
+            st["last"] = last
+        _save_state(root, st)
+
+
+def _busy(root: Path) -> dict:
+    watched = _watched(_state(root))
+    return {"ticket": watched[0] if watched else None, "result": "busy"}
+
+
+def start(root: Path) -> dict:
+    """One check-up at a time: a Start while one runs, or while another Start is on its way, answers busy."""
+    token = _claim(root)
+    if token is None:
+        return _busy(root)
+    # the claim first, then the look for a running one: a click that comes after another's run started sees it
+    if _running(root, _state(root)):
+        _unclaim(root, token)
+        return _busy(root)
+    last = None
+    try:
+        tid = _ensure_ticket(root)
+        f = finder(root)
+        orchcall(root, "ticket", "summary", tid, finder_text(f))
+        if orchcall(root, "run", "start", tid, "--fresh", "--mode", "oneshot") is None:
+            raise CheckupError("The check-up could not be started.", "not_available")
+        last = {"ticket": tid, "at": _now(), "runs": f["runs"], "tickets": f["tickets"]}
+    finally:
+        _unclaim(root, token, last)
     return {"ticket": tid, "result": "started"}
 
 

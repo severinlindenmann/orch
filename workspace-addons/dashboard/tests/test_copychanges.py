@@ -39,3 +39,29 @@ def test_refuses_unknown_names(tmp_path):
     assert copychanges.listing(tmp_path, "../x") == {"files": []}
     assert copychanges.diff(tmp_path, "t_abc123", "../../etc/passwd")[0] == 404
     assert copychanges.diff(tmp_path, "t_abc123", "README")[0] == 404
+
+
+def test_orch_3709_a_name_with_glob_characters_shows_only_its_own_diff(tmp_path):
+    make(tmp_path)
+    git(tmp_path, "checkout", "-q", "orch/t_abc123")
+    (tmp_path / "r[ab].txt").write_text("own\n")
+    (tmp_path / "ra.txt").write_text("other\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "more")
+    git(tmp_path, "checkout", "-q", "-")
+    code, data = copychanges.diff(tmp_path, "t_abc123", "r[ab].txt")
+    assert code == 200 and "+own" in data["diff"] and "+other" not in data["diff"]
+
+
+def test_orch_3709_a_cut_name_is_never_asked_for_by_its_shown_form(tmp_path):
+    make(tmp_path)
+    git(tmp_path, "checkout", "-q", "orch/t_abc123")
+    long = "x" * 240 + ".txt"  # long enough with its folder to be cut at 300
+    (tmp_path / ("d" * 70)).mkdir()
+    (tmp_path / ("d" * 70) / long).write_text("cut\n")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-qm", "long")
+    git(tmp_path, "checkout", "-q", "-")
+    shown = next(f for f in copychanges.listing(tmp_path, "t_abc123")["files"] if f["path"].startswith("d"))
+    assert shown["exact"] is False
+    assert copychanges.diff(tmp_path, "t_abc123", shown["path"])[0] == 404
