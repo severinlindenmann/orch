@@ -4,11 +4,15 @@ The owner's workspace has about 6,000 tickets (1.7 GB); after a dashboard restar
 This builds a workspace of 10,000 realistic tickets (most finished with a long history, some open with questions)
 and times /api/state on a fresh server: the very first start (no index yet), a restart (index kept) and a warm
 answer. CI machines differ in speed, so every time is divided by the time this machine takes to read and parse the
-same ticket files once (the "read" yardstick). The test fails only when a ratio grows more than 30 % over the
-ratio in BASELINE (more on a runner with few cores, see FEW_CORES_HEADROOM), so a real slowdown shows and a slow runner
-does not. Every start runs in its own process (a
-restart keeps only what is on disk, no in-memory copy). After a deliberate change of the state build, measure again
-(`ORCH_STATE_SCALE_PRINT=1`) and write the new ratios here, with the reason."""
+same ticket files once (the "read" yardstick).
+
+Two bars. In every test run (CI runs it next to other test workers and in the clock jobs, where one start took 6 s
+at a read yardstick of 0.2 s) it fails only on fixed CEILINGS that catch the class of bug the owner hit (a first
+load of minutes), never on runner noise. The strict bar, a ratio more than 30 % over BASELINE, only runs alone:
+`ORCH_STATE_SCALE_STRICT=1` (by hand, before and after a change of the state build); shared CI runners swung
+3.7 -> 30 on the same code (13 Dec). Every start runs in its own process (a restart keeps only what is on disk, no
+in-memory copy). After a deliberate change of the state build, measure again (`ORCH_STATE_SCALE_PRINT=1`) and
+write the new ratios here, with the reason."""
 
 import json
 import os
@@ -34,6 +38,10 @@ BASELINE = {
     "restart": 4.2,
     "warm": 0.12,
 }  # ratios measured 6.8-7.7, 3.7-4.15, 0.10-0.11 (6 runs)
+# seconds at 10,000 tickets, the bar of every test run: 2-4x the slowest shared CI run seen (first 6.1 s, restart
+# 4.7 s, warm 0.04 s), far under the minutes of 9 Dec.
+CEILING = {"first": 20.0, "restart": 15.0, "warm": 1.0}
+STRICT = os.environ.get("ORCH_STATE_SCALE_STRICT") == "1"
 FLOOR = (
     0.25  # seconds: an answer faster than this always passes, so scheduler noise cannot fail a fast answer
 )
@@ -164,6 +172,13 @@ def test_first_answer_with_ten_thousand_tickets(big_ws):
             f"\nread yardstick {yard:.2f} s ({os.cpu_count()} cores); "
             + ", ".join(f"{k} {got[k]:.2f} s = {ratios[k]:.2f}" for k in got)
         )
+    if not STRICT:  # a shared runner: only the fixed ceilings
+        slow = {k: round(got[k], 2) for k in got if got[k] > CEILING[k]}
+        assert not slow, (
+            f"/api/state with {N} tickets took longer than the ceiling: {slow} s vs {CEILING} "
+            f"(times {got}, ratios {ratios}, read yardstick {yard:.2f} s, {os.cpu_count()} cores)"
+        )
+        return
     room = {k: HEADROOM for k in got}
     if (os.cpu_count() or 1) < 8:
         room.update(first=FEW_CORES_HEADROOM, restart=FEW_CORES_HEADROOM)
