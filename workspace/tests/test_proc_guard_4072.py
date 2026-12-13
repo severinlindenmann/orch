@@ -8,6 +8,8 @@ import time
 import proc_guard
 import pytest
 
+# the guard looks with POSIX ps and is a no-op on Windows (leftovers() returns [] there)
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX ps; the guard is off on Windows")
 ROWS = [
     (500, 1, 500, "python -m orch_monitor --dir /private/tmp/pytest-of-me/pytest-41/test_a0/ws run"),
     (501, 1, 501, "python -m orch_monitor --dir /private/tmp/pytest-of-me/pytest-412/test_a0/ws run"),
@@ -38,7 +40,6 @@ def test_children_of_the_test_process_are_found_but_never_its_parents():
     assert sorted(pid for pid, _, _ in found) == [700, 701]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX ps")
 def test_sweep_stops_a_real_leftover_program_with_its_group(tmp_path):
     marker = tmp_path / "pytest-999"  # named like a pytest temp folder
     marker.mkdir()
