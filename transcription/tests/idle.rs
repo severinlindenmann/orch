@@ -251,3 +251,30 @@ fn a_plain_engine_never_unloads() {
     assert!(f.loaded());
     assert!(!f.unload_if_idle(Duration::ZERO));
 }
+
+#[test]
+fn a_panic_while_loading_does_not_block_the_model_until_a_restart() {
+    // ORCH-3816 E: before, the panic poisoned the model's lock and every later call failed until a restart
+    let panics = Arc::new(AtomicUsize::new(1));
+    let p = panics.clone();
+    let e = OnDemand::new(
+        "model.bin".into(),
+        |c| c == "en",
+        Box::new(move || {
+            if p.load(Ordering::SeqCst) > 0 {
+                p.fetch_sub(1, Ordering::SeqCst);
+                panic!("the model file broke mid-load");
+            }
+            Ok(Arc::new(FakeEngine::default()) as Arc<dyn Engine>)
+        }),
+    );
+    let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e.engine()));
+    assert!(first.is_err(), "the first load panicked");
+    assert!(!e.loaded());
+    let t = e
+        .transcribe(&[0.1; 16_000], Some("en"))
+        .expect("the next call loads the model and works");
+    assert_eq!(t.text, "hello world");
+    assert!(e.loaded());
+    assert!(e.unload_if_idle(Duration::ZERO));
+}
