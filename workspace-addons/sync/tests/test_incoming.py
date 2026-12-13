@@ -77,7 +77,20 @@ def test_ticket_deletion(ready, tmp_path):
     assert "ticket-deletion" in {p.code for p in incoming.check(ready).problems}
 
 
-@pytest.mark.parametrize("total,deleted,blocked", [(5, 1, False), (5, 2, True), (100, 6, True)])
+@pytest.mark.parametrize(
+    "total,deleted,blocked",
+    [
+        (5, 1, False),
+        (5, 2, False),
+        (4, 1, False),
+        (9, 5, False),
+        (10, 3, True),
+        (100, 6, True),
+        (8, 6, True),
+        (3, 3, True),  # the other computer empties a ticket: a person confirms it
+        (1, 1, False),
+    ],
+)
 def test_artifact_deletions(ready, total, deleted, blocked):
     entries = [("100644", ART + str(i), b"x") for i in range(total)]
     repo.git(ready, "update-ref", "HEAD", commit_tree(ready, entries))

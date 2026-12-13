@@ -1457,3 +1457,51 @@ def test_talk_route_answers_for_a_ticket_id_only(art):
     assert code == 200 and json.loads(body) == {"available": False, "turns": [], "more": False}
     assert _get(art, "/api/talk/..%2fx")[0] == 404 and _get(art, "/api/talk/t_x")[0] == 404
     assert _get(art, "/api/talk/t_other000x", {"Sec-Fetch-Site": "cross-site"})[0] == 403
+
+
+def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
+    """ORCH-4019: the publish server gives an app with a host of its own (travel.example.org) that host as its
+    address, without /a/<name>. Copy link gives it (with the saved view token when the app needs one); anything
+    more than the bare https host, or a private app, still gets no link."""
+    from orch_dashboard import data
+
+    tok = "t" * 24
+    apps = [
+        {
+            "name": "travel",
+            "status": "running",
+            "reach": "public",
+            "auth": False,
+            "url": "https://travel.example.org",
+        },
+        {
+            "name": "keyed",
+            "reach": "public",
+            "auth": True,
+            "url": "https://keyed.example.org",
+            "link": f"https://keyed.example.org/?token={tok}",
+        },
+        {"name": "pathy", "reach": "public", "auth": False, "url": "https://travel.example.org/x"},
+        {"name": "plain-http", "reach": "public", "auth": False, "url": "http://travel.example.org"},
+        {"name": "no-token", "reach": "public", "auth": True, "url": "https://keyed.example.org"},
+        {"name": "inside", "reach": "private", "auth": False, "url": "https://travel.example.org"},
+        {
+            "name": "other-host",
+            "reach": "public",
+            "auth": True,
+            "url": "https://keyed.example.org",
+            "link": f"https://evil.example.org/?token={tok}",
+        },
+    ]
+    monkeypatch.setattr(data, "publish_connected", lambda root, orch_bin: True)
+    monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": [], "apps": apps})
+    (tmp_path / ".orch" / "secrets").mkdir(parents=True)
+    (tmp_path / ".orch" / "secrets" / "publish.json").write_text(
+        json.dumps({"url": "https://pub.example.test"})
+    )
+    out = {a["name"]: a for a in data.load_links(tmp_path, "orch")["apps"]}
+    assert out["travel"]["copy"] is True and out["travel"]["link"] == "https://travel.example.org"
+    assert out["travel"]["url"] == "https://travel.example.org"
+    assert out["keyed"]["copy"] is True and out["keyed"]["link"] == f"https://keyed.example.org/?token={tok}"
+    for name in ("pathy", "plain-http", "no-token", "inside", "other-host"):
+        assert out[name]["copy"] is False and out[name]["link"] is None, name

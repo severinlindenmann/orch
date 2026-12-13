@@ -109,3 +109,63 @@ def test_check_does_not_cache_a_pass(proj):
 def test_missing_path_has_next_step(proj):
     with pytest.raises(Refused, match="Give an existing path"):
         publish.check(proj, proj / "missing")
+
+
+# ORCH-4024 (security review of ORCH-4021): a single file follows the folder's left-out rule by name, so a
+# lone .env or key file is never shared unchecked now that contents are not scanned.
+@pytest.mark.parametrize(
+    "name",
+    [".env", ".env.production", "id_rsa", "id_ed25519.pub", "server.pem", "tls.key", "credentials.json"],
+)
+def test_a_single_secret_looking_file_is_refused(proj, name):
+    path = proj / name
+    path.write_text("TOKEN=abc\n")
+    for step in (lambda: publish.check(proj, path), lambda: publish.share_file(proj, path, None, False)):
+        with pytest.raises(Refused) as e:
+            step()
+        assert "never shares" in str(e.value) and "abc" not in str(e.value)
+
+
+def test_a_single_env_file_is_refused_by_the_cli(proj, run):
+    turn_on(proj, "publish")
+    (proj / ".env").write_text("DB_PASS=hunter2\n")
+    code, out, err = run("publish", "check", str(proj / ".env"))
+    assert code != 0 and "never shares" in out + err and "hunter2" not in out + err
+
+
+@pytest.mark.parametrize(
+    "rel", [".orch/secrets/keys.json", ".orch/config.toml", "secrets/db.txt", ".ssh/config", "a/.git/HEAD"]
+)
+def test_a_file_in_a_left_out_folder_is_refused(proj, rel):
+    path = proj / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x")
+    with pytest.raises(Refused, match="never shares"):
+        publish.check(proj, path)
+
+
+def test_a_link_to_a_key_file_is_refused(proj):
+    (proj / "id_rsa").write_text("x")
+    (proj / "notes.txt").symlink_to(proj / "id_rsa")
+    with pytest.raises(Refused, match="never shares"):
+        publish.check(proj, proj / "notes.txt")
+
+
+def test_ticket_files_and_dashboard_uploads_under_orch_still_share(proj):
+    for rel in (".orch/tickets/t_abc123/files/report.pdf", ".orch/run/share/s-x1/photo.jpg", "docs/plan.md"):
+        path = proj / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+        assert publish.check(proj, path) == {"ok": True, "kind": "file"}, rel
+    bad = proj / ".orch/tickets/t_abc123/files/.env"
+    bad.write_text("x")
+    with pytest.raises(Refused, match="never shares"):
+        publish.check(proj, bad)
+
+
+def test_a_folder_leaves_out_a_secrets_folder(proj):
+    folder = proj / "site"
+    (folder / "secrets").mkdir(parents=True)
+    (folder / "index.html").write_text("<p>Hello</p>")
+    (folder / "secrets" / "db.txt").write_text("x")
+    assert publish.check(proj, folder)["files"] == ["index.html"]

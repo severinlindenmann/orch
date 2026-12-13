@@ -368,6 +368,21 @@ def _mark_pinned(root: Path, r: dict) -> dict:
 APP_KEEP = ("name", "stack", "reach", "auth", "public", "url", "stable_url", "expires_at", "updated_at")
 
 
+def _remember_app(root: Path, app: dict) -> None:
+    """A deployed app goes on the Publish list kept on this computer at once (no key in it), so its address is
+    known before the next list: the own phones get its private-network link whole (ORCH-3999). Best effort."""
+    if not isinstance(app, dict) or not NAME_RE.match(str(app.get("name", ""))):
+        return
+    try:
+        raw = net.read_json(_ledger_path(root), {})
+        raw = raw if isinstance(raw, dict) else {}  # every other key of the list stays as it is
+        row = {k: app[k] for k in APP_KEEP if k in app}
+        raw["apps"] = [a for a in _ledger(root)["apps"] if a.get("name") != row["name"]] + [row]
+        net.write_json(_ledger_path(root), raw, True)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
 def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
     """The server's list is the truth: the record follows it (new files in, stopped or ended files out)."""
     import datetime as dt
@@ -442,6 +457,61 @@ SECRET_NAMES = re.compile(
 )
 
 
+# folders whose files never go into a share, beside SKIP_DIRS and every folder whose name starts with "."
+SECRET_DIRS = {"secrets"}
+# the two places under .orch where orch itself keeps files a person shares: a ticket's files and the
+# dashboard's upload folder (.orch/tickets/<id>/files/..., .orch/run/share/...)
+_ORCH_SHARE_ROOTS = (("tickets", None, "files"), ("run", "share"))
+LEFT_OUT = (
+    "Nothing was shared: this file looks like a key or a secrets file (a name such as .env or id_rsa, or a "
+    "folder such as .orch, .ssh or secrets), and orch never shares those. Put what you want to share in a "
+    "file with a plain name and share that."
+)
+
+
+def _left_out_name(name: str) -> bool:
+    """The file names a folder share leaves out (ORCH-4021, R5.2)."""
+    return name.startswith(".") or name in SKIP_DIRS or bool(SECRET_NAMES.match(name))
+
+
+def _left_out_dir(name: str) -> bool:
+    return name.startswith(".") or name in SKIP_DIRS or name.lower() in SECRET_DIRS
+
+
+def _orch_share_rest(parts: tuple[str, ...]) -> tuple[str, ...] | None:
+    """Inside the workspace's .orch: the folders below one of orch's own share places, else None."""
+    for want in _ORCH_SHARE_ROOTS:
+        if len(parts) >= len(want) and all(w is None or w == p for w, p in zip(want, parts, strict=False)):
+            return parts[len(want) :]
+    return None
+
+
+def _left_out_file(root: Path | None, path: Path) -> bool:
+    """ORCH-4024: a single file follows the folder rule. Its own name, the name it links to and every folder
+    on the way (inside the workspace from the workspace folder, else the whole path) must be ones a folder
+    share would keep. Inside .orch only a ticket's files and the dashboard's upload folder are shared."""
+    real = path.resolve()
+    if _left_out_name(path.name) or _left_out_name(real.name):
+        return True
+    for p in {path.absolute(), real}:
+        dirs: tuple[str, ...] = p.parent.parts[1:]
+        if root is not None:
+            for top in {root.absolute(), root.resolve()}:
+                try:
+                    dirs = p.parent.relative_to(top).parts
+                except ValueError:
+                    continue
+                if dirs[:1] == (".orch",):
+                    rest = _orch_share_rest(dirs[1:])
+                    if rest is None:
+                        return True
+                    dirs = rest
+                break
+        if any(_left_out_dir(d) for d in dirs):
+            return True
+    return False
+
+
 def _bundle_path(rel: str) -> str:
     """Refuses names the viewer would reject (crypto.md reader rules)."""
     try:
@@ -499,7 +569,7 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
         raise Refused("This folder is the workspace root. Share a folder inside it.")
     files, skipped = [], []
     for dirpath, dirs, names in os.walk(folder):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
         for f in sorted(names):
             p = Path(dirpath) / f
             if p.is_symlink() or f in SKIP_DIRS or f.startswith(".") or not p.is_file():
@@ -583,6 +653,8 @@ def _file_content(root: Path, path: Path, shown: dict) -> tuple[bytes, str]:
     else:
         content = path.read_bytes()
         scan_names(root, [], path.name)  # the name only: contents are not scanned (ORCH-4021, R5.2)
+        if _left_out_file(root, path):  # ORCH-4024: what a folder share leaves out is never shared alone
+            raise Refused(LEFT_OUT)
         mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return content, mime
 
@@ -1296,7 +1368,10 @@ def domain_text(app: dict) -> str:
             f"Give it one with: orch publish domain {name} <your domain>"
         )
     if d.get("status") == "ready":
-        return f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays)."
+        return (
+            f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays).\n"
+            "Keep its TXT entry: the server looks it up again now and then."
+        )
     lines = [f"{d['host']} is waiting for its DNS entries."]
     if d.get("problem"):
         lines.append(_plain(str(d["problem"]), 400))
@@ -1479,7 +1554,7 @@ def pack(
     scanned: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
             for f in sorted(files):
                 p = Path(dirpath) / f
                 rel = p.relative_to(folder).as_posix()
@@ -1572,6 +1647,7 @@ def deploy(
     if res.get("view_token"):
         tokens[m["name"]] = res["view_token"]
         net.write_json(_tokens_path(root), tokens, True)
+    _remember_app(root, {**res, "name": res.get("name") or m["name"]})
     if not needs_link:
         res["link"] = res.get("stable_url") or res["url"]
     elif tokens.get(m["name"]):

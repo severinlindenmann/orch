@@ -258,5 +258,4 @@
 /* the ticket inside Review's panel is narrow: its buttons keep their words on one line (three fit, a fourth wraps under) */
 .review-ticket .ticket-page .ticket-strip .ticket-bar{grid-template-columns:repeat(auto-fit,minmax(152px,1fr))}
 
-/* ORCH-2627: a tab row that scrolls sideways shows a fade at the edge that has more (CSS only, no script) */
-.ticket-page .ticket-tabs{background:linear-gradient(90deg,var(--bg) 30%,transparent) 0 0/28px 100% no-repeat local,linear-gradient(270deg,var(--bg) 30%,transparent) 100% 0/28px 100% no-repeat local,linear-gradient(90deg,rgba(128,128,128,.4),transparent) 0 0/10px 100% no-repeat scroll,linear-gradient(270deg,rgba(128,128,128,.4),transparent) 100% 0/10px 100% no-repeat scroll}
+/* ORCH-2627 / ORCH-3742: a tab row that scrolls sideways shows a fade and a chevron at the cut edge: .tabs in components.css */

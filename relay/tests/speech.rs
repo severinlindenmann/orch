@@ -130,6 +130,27 @@ async fn off_without_key_then_makes_audio_caches_and_counts() {
     assert!(!String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).contains("ID3fake"));
 }
 
+/// ORCH-3693: own phones get app links with their view token and file links with their key inside text (#4475). A
+/// link in brackets, quotes or angle brackets must still become "link" before the text leaves for the speech
+/// provider, so neither the token nor the key reaches it.
+#[tokio::test]
+async fn links_in_brackets_quotes_and_angles_never_reach_the_speaker() {
+    let r = rig().await;
+    r.key();
+    let text = "Done (https://pub.example/a/demo/?token=apv_FAKE1) and \
+                \"https://pub.example/f/f_1#k=FAKE2\" or <HTTPS://pub.example/a/b/?token=apv_FAKE3>, \
+                [x](https://pub.example/f/f_2#k=FAKE4) 'https://pub.example/a/c/?token=apv_FAKE5'.";
+    let id = r.speak_text(json!({"text": text, "speak": {"lang": "en"}}));
+    r.get(&id, None, 10.0, "always").await.unwrap();
+    let calls = r.sp.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let sent = &calls[0].1;
+    assert_eq!(sent, "Done link and link or link link link");
+    for s in ["FAKE", "token", "k=", "://", "pub.example"] {
+        assert!(!sent.contains(s), "{s} reached the speaker: {sent}");
+    }
+}
+
 #[tokio::test]
 async fn language_voice_and_summary() {
     let r = rig().await;

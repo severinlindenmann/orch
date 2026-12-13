@@ -18,6 +18,15 @@ enum ConversationRules {
     static func distanceToEnd(_ g: ScrollGeometry) -> CGFloat {
         distanceToEnd(contentHeight: g.contentSize.height, offset: g.contentOffset.y, containerHeight: g.containerSize.height)
     }
+    /// ORCH-3999 (owner 11 Dec): an empty band between the last message and the message box. The list rests past its
+    /// end (the keyboard went, the line above the box went, a row took a smaller height) and nothing scrolled it back.
+    /// True when more than 24 pt of nothing shows below the end of a list that is longer than its window.
+    static func blankBelowEnd(contentHeight: CGFloat, offset: CGFloat, containerHeight: CGFloat, bottomInset: CGFloat) -> Bool {
+        contentHeight > containerHeight && distanceToEnd(contentHeight: contentHeight, offset: offset, containerHeight: containerHeight) + bottomInset < -24
+    }
+    static func blankBelowEnd(_ g: ScrollGeometry) -> Bool {
+        blankBelowEnd(contentHeight: g.contentSize.height, offset: g.contentOffset.y, containerHeight: g.containerSize.height, bottomInset: g.contentInsets.bottom)
+    }
     /// The list has reached its end: the jump row goes and what is shown counts as read.
     static func reachedEnd(_ distance: CGFloat) -> Bool { distance <= 24 }
     /// The person has scrolled away from the end. The gap to `reachedEnd` is wider than the jump row is high (56 pt):
@@ -170,11 +179,12 @@ struct ConversationView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var viewing: ArtifactItem?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reply: ReplyPreview?
     @State private var tasksShown = false
     @State private var foundShown = false
     @State private var atBottom = true
+    /// The list is not being dragged, flung or animated (ORCH-3999: only then is an empty band below the end closed).
+    @State private var listResting = true
     @State private var loaded = false
     @State private var scrolledQuestion: String?
     @State private var seenIncoming: Set<String> = []
@@ -599,7 +609,14 @@ struct ConversationView: View {
                     if reached && !atBottom { atBottom = true; rememberRead() }
                 }
                 .onScrollPhaseChange { _, phase, context in
+                    listResting = phase == .idle
                     if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) { atBottom = false }
+                    // ORCH-3999: a list left past its end at rest goes back to its end (one jump, never a glide)
+                    if phase == .idle && ConversationRules.blankBelowEnd(context.geometry) { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                }
+                // the band can also open with no scroll at all (keyboard, the line above the box, a row that got smaller)
+                .onScrollGeometryChange(for: Bool.self) { ConversationRules.blankBelowEnd($0) } action: { _, blank in
+                    if blank && listResting { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
                 }
                 .onChange(of: items.last?.rowID) { _, _ in
                     switch ConversationRules.followEnd(atBottom: atBottom, lastIsMine: items.last?.side == .me) {
@@ -779,9 +796,12 @@ struct ConversationView: View {
         // Done: a later return to this chat must not jump back to the question.
         DispatchQueue.main.async { if model.focusedQuestion == focus { model.focusedQuestion = nil; scrolledQuestion = nil } }
     }
+    /// A jump, never an animated scroll (ORCH-3434). The rows are lazy and their heights are estimates until they are
+    /// laid out: an animated scroll to a row far away re-aims at every frame as rows appear and get their real height,
+    /// and could keep doing that without end. The app then stood still at full CPU with an animation that never ended
+    /// (the Add the workspace refused, a sent photo: a new own message arrived while the chat was not at its end).
     private func scroll(_ proxy: ScrollViewProxy, to id: String, anchor: UnitPoint) {
-        if reduceMotion { proxy.scrollTo(id, anchor: anchor) }
-        else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: anchor) } }
+        proxy.scrollTo(id, anchor: anchor)
     }
     private func rowDay(_ row: Row) -> String {
         guard isGeneral else { return dayKey(row.at) }

@@ -84,7 +84,7 @@ LEAN_OPS = ("chat.send_ws", "chat.sync_ws", "workspace.propose", "session.pin", 
 # Not chat.say: the Chats page shows the sent line from the ticket itself, so it keeps the quick re-read.
 MESSAGE_OPS = ("run.send", "run.continue")
 # ops that name a ticket but change more than it (settings, add-ons, the workspace): answered with a full build
-WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start")
+WIDE_OPS = ("addon.act", "addon.set", "addon.uninstall", "addon.start", "update.start", "dashboard.restart")
 # Settings choices that change only what Settings (or the phone switch) shows: answered at once with the Settings
 # values read again, the full build follows in the background (ORCH-227: a choice took 4 to 12 s to show)
 SETTINGS_OPS = (
@@ -112,6 +112,20 @@ MID_BODY = (
 MID_OPS = ("addon.act", "app.env.set")  # app.env.set: an 8 KB value may double when escaped as JSON
 BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.share")
 _BIG_READS = threading.BoundedSemaphore(1)
+
+
+def state_timing(t0: float, wait: float, diff: float, enc: float, end: float, raw: int, gzipped: bool) -> str:
+    """Server-Timing for /api/state (ORCH-3569): where an answer's time went, seen in the browser's waterfall.
+    wait = for a state build, diff = only what changed, json = encode, gzip = compress (only when it ran);
+    raw = bytes before gzip. For a whole copy `json` is all of it: the kept bytes plus this page's own keys."""
+    ms = lambda a, b: f"{max(0.0, (b - a) * 1000):.1f}"
+    parts = [f"wait;dur={ms(t0, wait)}", f"diff;dur={ms(wait, diff)}", f"json;dur={ms(diff, enc)}"]
+    if gzipped:
+        parts.append(f"gzip;dur={ms(enc, end)}")
+    parts.append(f'raw;desc="{raw} bytes"')
+    return ", ".join(parts)
+
+
 KIT_NAME = re.compile(r"(?:samples/)?[A-Za-z0-9][A-Za-z0-9._-]*")  # one file name, or one under samples/
 KIT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -206,6 +220,9 @@ FRAME_DEST = ("script", "style", "font", "image")  # what a sandboxed add-on pag
 FRAME_CODE_DIRS = ("/kit/", "/web/")  # where a page orch ships keeps its program files
 FILE_CSP = "sandbox; default-src 'none'; img-src 'self' data: blob:; style-src 'self'; media-src 'self'; frame-ancestors 'self'"
 PROXY_BODY = 16384
+# Shipped add-ons whose own page the owner opens with any of their ways in (password, remote), not only the sign-in
+# link (ORCH-3948): Personal holds the owner's own notes, mail and calendar.
+OWNER_VOUCH = ("personal",)
 
 
 def _sandboxed(csp: str | None) -> bool:
@@ -297,7 +314,147 @@ def versioned_page(html: bytes) -> bytes:
             return m.group(0)  # address, checked as before; the page itself never fails for one file
         return m.group(1) + m.group(2) + b"?v=" + content_tag(body)[:VERSION_LEN].encode() + m.group(3)
 
-    return ASSET_REF.sub(one, html)
+    return ASSET_REF.sub(one, bundled_page(html))
+
+
+# ORCH-3569 step 4: the page loaded 68 script files one by one (over the private address 0.3-1.5 s each, cold). A run
+# of plain `<script src>` tags in a row is sent as one file `bundle-<hash>.js` (the same files joined in their order),
+# kept for good like a versioned file. Joined, files share one script: only files of one mode go together (strict
+# ones with strict ones), and a file starts a new bundle when it declares a top-level function, const, let or class
+# whose name a file before it in the bundle declares too or tests with `typeof` (one script hoists functions and
+# holds a later `const` in its dead zone; apart, each file ran before the next one existed). A file with attributes
+# (defer) or that looks at document.currentScript keeps its own tag. 68 tags -> 14 requests. One difference stays:
+# an uncaught error at the top level of a file now stops the rest of its bundle (the page is broken either way).
+BUNDLE_NAME = re.compile(rf"bundle-[0-9a-f]{{{VERSION_LEN}}}\.js")
+SCRIPT_TAG = re.compile(rb'<script src="([A-Za-z0-9_][A-Za-z0-9_./-]*\.js)"></script>')
+_LEAD = re.compile(rb"(?:\s+|//[^\n]*\n|/\*.*?\*/)*", re.DOTALL)
+_TOP_FUNC = re.compile(rb"^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)", re.MULTILINE)
+_TOP_LEX = re.compile(rb"^(?:const|let|class)\s+([A-Za-z_$][\w$]*)", re.MULTILINE)
+_TOP_LEX_PATTERN = re.compile(rb"^(?:const|let)\s*[{\[]([^}\]=]*)[}\]]", re.MULTILINE)
+_TYPEOF = re.compile(rb"typeof\s*\(?\s*([A-Za-z_$][\w$]*)")
+_IDENT = re.compile(rb"[A-Za-z_$][\w$]*")
+_BUNDLES: dict[str, tuple[bytes, tuple[str, ...]]] = {}  # bundle name -> (its body, its files in order)
+_BUNDLES_LOCK = threading.Lock()
+_BUNDLES_MAX = 64  # the newest used; a page has about a dozen, an update in between adds new ones
+_REMADE = {"at": 0.0}  # when an unknown bundle name last made the bundles again (at most every REMAKE_GAP)
+REMAKE_GAP = 10.0
+
+
+def _strict(body: bytes) -> bool:
+    """The file starts (after a byte order mark and comments) with the 'use strict' directive: it runs in strict
+    mode on its own."""
+    body = body.removeprefix(b"\xef\xbb\xbf")
+    rest = body[_LEAD.match(body).end() :]
+    return rest.startswith((b"'use strict'", b'"use strict"')) and rest[12:].lstrip(b" \t")[:1] in (
+        b";",
+        b"\n",
+        b"\r",
+        b"",
+    )
+
+
+def _names(body: bytes) -> tuple[set, set, set]:
+    """(top-level functions, top-level const/let/class, names tested with typeof) of a file. Top level = written at
+    the start of a line, the style of every page file."""
+    lex = set(_TOP_LEX.findall(body))
+    for group in _TOP_LEX_PATTERN.findall(
+        body
+    ):  # const {a, b: c} = ...: a and c (b is a key, also harmless here)
+        lex.update(_IDENT.findall(group))
+    return set(_TOP_FUNC.findall(body)), lex, set(_TYPEOF.findall(body))
+
+
+def _bundle(names: tuple, bodies: tuple, *_rest) -> bytes:
+    """One script tag for files that run one after the other: their bodies joined (`;` between, so a file that ends
+    without one cannot run into the next), kept under the name of its content hash."""
+    body = b"\n;\n".join(bodies) + b"\n"
+    name = f"bundle-{content_tag(body)[:VERSION_LEN]}.js"
+    with _BUNDLES_LOCK:
+        _BUNDLES.pop(name, None)  # the newest at the end: the oldest unused go first
+        _BUNDLES[name] = (body, tuple(names))
+        while len(_BUNDLES) > _BUNDLES_MAX:
+            _BUNDLES.pop(next(iter(_BUNDLES)))
+    return f'<script src="{name}"></script>'.encode()
+
+
+def _close(pieces: list, group: list) -> None:
+    """The group so far as one tag: a bundle of two or more files, or the one file's own tag."""
+    if group:
+        pieces.append(_bundle(*zip(*group)) if len(group) > 1 else group[0][2])
+        group.clear()
+
+
+def bundled_page(html: bytes) -> bytes:
+    """The page with each run of plain script tags (only white space between them) sent as few bundles."""
+    out, at = [], 0
+    tags = list(SCRIPT_TAG.finditer(html))
+    i = 0
+    while i < len(tags):
+        j = i + 1
+        while j < len(tags) and not html[tags[j - 1].end() : tags[j].start()].strip():
+            j += 1
+        run = tags[i:j]
+        out.append(html[at : run[0].start()])
+        pieces: list[bytes] = []
+        group: list[tuple] = []
+        kind, funcs, lexes, tested = None, set(), set(), set()
+
+        for m in run:
+            name = m.group(1).decode()
+            try:
+                body = page_asset(name)
+            except Exception:  # noqa: BLE001 - a missing file keeps its own tag (and its 404), as before
+                body = None
+            if body is None or b"currentScript" in body:
+                _close(pieces, group)
+                pieces.append(m.group(0))
+                kind = None
+                continue
+            mode = _strict(body)
+            f, lx, ty = _names(body)
+            if group and (mode != kind or (f | lx) & (funcs | lexes) or lx & tested):
+                _close(pieces, group)
+            if not group:
+                kind, funcs, lexes, tested = mode, set(), set(), set()
+            funcs |= f
+            lexes |= lx
+            tested |= ty
+            group.append((name, body, m.group(0)))
+        _close(pieces, group)
+        out.append(b"\n".join(pieces))
+        at = run[-1].end()
+        i = j
+    out.append(html[at:])
+    return b"".join(out)
+
+
+def _bundle_entry(name: str) -> tuple[bytes, tuple[str, ...]] | None:
+    """A bundle this process made; after a restart the page's bundles are made again from the current files, at most
+    every REMAKE_GAP seconds (a made-up name costs a lookup, not a read of every page file)."""
+    with _BUNDLES_LOCK:
+        got = _BUNDLES.get(name)
+        if got is not None:
+            return got
+        now = time.monotonic()
+        if now - _REMADE["at"] < REMAKE_GAP:
+            return None
+        _REMADE["at"] = now
+    for page in ("index.html", "signin.html"):
+        with contextlib.suppress(Exception):
+            bundled_page(web_file(page))
+    with _BUNDLES_LOCK:
+        return _BUNDLES.get(name)
+
+
+def bundle_body(name: str) -> bytes | None:
+    got = _bundle_entry(name)
+    return got[0] if got else None
+
+
+def bundle_parts(name: str) -> tuple[str, ...]:
+    """The files a bundle joins, in order (empty for a name that is no bundle of this process)."""
+    got = _bundle_entry(name)
+    return got[1] if got else ()
 
 
 def page_asset(name: str) -> bytes:
@@ -373,10 +530,10 @@ def _typing_allowed(root, plain: bool = False) -> bool:
 
 
 def _link_msg(session, name: str) -> bytes:
-    from orch.pagesession import REVOKED_MSG, WATCH_ONLY_MSG
+    """The words for the browser whose sign-in link was refused. Never that someone else used it: this browser
+    is the one that opened it again (ORCH-3773); only a browser whose session that ended hears so (_refused_text)."""
+    from orch.pagesession import WATCH_ONLY_MSG
 
-    if session.revoked:
-        return REVOKED_MSG.encode()
     if getattr(session, "active", True) is False:  # a helper started this server: watch-only
         return WATCH_ONLY_MSG.encode()
     from orch.pagesession import LOGIN_LINE
@@ -446,7 +603,78 @@ BROWSE_OWN = {
 
 
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
-    timeout = 10  # a short body must not hold a thread
+    timeout = 10  # a short body must not hold a thread (and a connection idle this long is closed)
+    # ORCH-3907: a connection carries more than one request. Over the private network every new connection to
+    # this server cost one more round trip (about 40 ms) and a proxy (Caddy) dialled one for each of the ~100
+    # requests of a page: 160-180 ms per request over the proxy, 1-2 ms here. Only an answer that says its length
+    # keeps the connection open (an event stream or any other answer without one closes it, as before), and only
+    # with a core that reads a request's unread body away (ReadsWholeBody): otherwise its rest would be read as
+    # the next request.
+    protocol_version = "HTTP/1.1" if hasattr(ReadsWholeBody, "_drain") else "HTTP/1.0"
+    # How long a kept connection waits for its next request: longer than a proxy keeps an idle one (Caddy: 2
+    # min), so the proxy always gives it up first and never sends a request (a POST it cannot repeat) into
+    # the moment this side closes it. Reading a request itself keeps the short `timeout`.
+    keep_idle = 130
+
+    def handle(self):
+        self.close_connection = True
+        self._one_request()
+        while not self.close_connection:
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(self.keep_idle)
+            self._one_request()
+
+    def _one_request(self):
+        self._answered = None  # None: no request came; False (parse_request): one came, not answered yet
+        self.handle_one_request()
+        if self._answered is False:
+            # a request that got no answer (a path that returned without one): the page must see the connection
+            # end, as with HTTP/1.0, instead of waiting for an answer on a kept connection
+            self.close_connection = True
+
+    def parse_request(self):
+        self._sized = self._answered = False
+        with contextlib.suppress(OSError):  # the request line came: the rest of it gets the short wait
+            self.connection.settimeout(self.timeout)
+        ok = super().parse_request()
+        if ok and self.headers.get("Transfer-Encoding"):
+            self.close_connection = (
+                True  # a body in chunks is never read here: its rest must not be a request
+            )
+        return ok
+
+    def send_response(self, code, message=None):
+        if getattr(self, "_answered", False):
+            self.close_connection = True  # a second answer to one request: the connection carries no more
+        self._sized, self._answered = False, True
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-length":
+            self._sized = True
+        elif keyword.lower() == "connection" and value.lower() == "close":
+            self._said_close = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        if not getattr(
+            self, "_answered", False
+        ):  # an interim answer (100 Continue): not the request's answer
+            return super().end_headers()
+        if not getattr(self, "_sized", False):
+            self.close_connection = True  # no length (an event stream): its end is the close
+        if getattr(self.rfile, "left", 0) > 0:
+            self.close_connection = (
+                True  # a body not read (a refusal): ReadsWholeBody closes after it, say so now
+            )
+        if (
+            self.close_connection
+            and self.request_version == "HTTP/1.1"
+            and not getattr(self, "_said_close", False)
+        ):
+            super().send_header("Connection", "close")  # the other side must not send a next request on it
+        self._said_close = False
+        super().end_headers()
 
     def __init__(self, *a, root: Path, orch_bin: str | None, puller: ViewPuller, session=None, **kw):
         self.root, self.orch_bin, self.puller, self.session = root, orch_bin, puller, session
@@ -721,11 +949,29 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return True
 
     def _launch_session(self) -> bool:
-        """The sign-in link's session (not a token login): only it may vouch for the person to an add-on's own
-        page server, since the vouch cannot carry a token browser's profile yet."""
+        """The sign-in link's session (not a password or remote sign-in)."""
         if getattr(self, "session", None) is None:
             return False
         return self.session.can_act(self.headers, self._page_port())
+
+    def _vouch_person(self, addon: str) -> bool:
+        """May the dashboard vouch to an add-on's own page server that the person sent this (VOUCH_HEADER)? The
+        sign-in link's session or its frame pass; and for the add-ons in OWNER_VOUCH only (Personal, the owner's
+        own notes and mail), the owner's own password or remote sign-in or its frame pass (ORCH-3948). The vouch
+        carries no name, so it speaks only for the owner: another person's sign-in gets the read vouch."""
+        frame = getattr(self, "_frame", None)
+        if frame is not None:
+            if not frame[1]:
+                return False
+            if not getattr(self, "_frame_owner", None):
+                return True
+            return self._owner_page(addon) and tokenlogin.is_owner(self, getattr(self, "_frame_tok", None))
+        if self._launch_session():
+            return True
+        return self._owner_page(addon) and tokenlogin.is_owner(self, tokenlogin.current(self, need_page=True))
+
+    def _owner_page(self, addon: str) -> bool:
+        return addon in OWNER_VOUCH and self._shipped(addon)
 
     def _pass_tag(self) -> str:
         return framepass.pass_tag(
@@ -740,7 +986,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         the dashboard for new ones."""
         self._frame, self._frame_cors, self._frame_bad = None, False, False
         # per request, as the frame pass above (ORCH-1035): the token login and the profile of THIS request only
-        self._frame_owner = self._frame_person = None
+        self._frame_owner = self._frame_person = self._frame_tok = None
         self.__dict__.pop("_tok_cache", None)
         actions.REQUEST_PERSON.set(None)
         header = self.headers.get(framepass.FRAME_HEADER)
@@ -784,6 +1030,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if owner:
                 alive = tokenlogin.alive(self, owner)
                 ok = alive is not None
+                self._frame_tok = alive
                 self._frame_person = tokenlogin.label_of(self, alive) if alive else None
         if ok:
             self._frame, self._frame_cors = hit, True
@@ -967,14 +1214,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 q for q in query.split("&") if unquote_plus(q.split("=", 1)[0]) != framepass.FRAME_PARAM
             )
         up = {"Host": f"127.0.0.1:{port}", "X-Forwarded-Prefix": f"/addon/{name}"}
-        frame = getattr(self, "_frame", None)
-        # the person signed in here: vouch for them to the add-on's own page server (a sign-in link's session or its
-        # frame pass; never a token login's, since the vouch cannot carry its profile yet, ORCH-1035)
-        if (
-            (frame[1] and not getattr(self, "_frame_owner", None))
-            if frame is not None
-            else self._launch_session()
-        ):
+        # the person signed in here: vouch for them to the add-on's own page server (_vouch_person: the sign-in
+        # link, or for Personal the owner's own password or remote sign-in, ORCH-3948)
+        if self._vouch_person(name):
             from orch.pagesession import VOUCH_HEADER, vouch_key
 
             key = vouch_key(self.root, create=True)
@@ -1378,7 +1620,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 # time for builds) is only for tabs nobody looks at: opens counted as idle waited for the slow
                 # builds and made every warm page two to three times slower in the perf check.
                 self.server.state_cache.active()
+            t0 = time.perf_counter()
             state, age = self.server.state_cache.fresh() if fresh else self.server.state_cache.get()
+            t_wait = time.perf_counter()
             rev = str(state.get("rev") or "")
             # X-Orch-Boot: which run of the dashboard this is (a lost click's "unknown" from another run = forgotten)
             hdr = {"X-State-Age-Ms": str(int(age * 1000)), "X-Orch-Boot": self.server.act_ids.boot}
@@ -1391,13 +1635,27 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 )
             # a revision the page held a moment ago: only what changed since then (ORCH-517)
             out = self.server.state_cache.answer(state, "" if fresh else have)
-            body = json.dumps(out).encode()
-            if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
-                import gzip
+            t_diff = time.perf_counter()
+            zip_ok = "gzip" in (self.headers.get("Accept-Encoding") or "")
+            if out is state:  # the whole copy: its bytes are made once per copy, not per page load
+                body, raw = self.server.state_cache.body(state, zip_ok)
+                t_json = time.perf_counter()
+                if zip_ok:
+                    hdr["Content-Encoding"] = "gzip"
+                    hdr["Vary"] = "Accept-Encoding"
+            else:
+                body = json.dumps(out).encode()
+                t_json = time.perf_counter()
+                raw = len(body)
+                if raw > 1024 and zip_ok:
+                    import gzip
 
-                body = gzip.compress(body, 3)
-                hdr["Content-Encoding"] = "gzip"
-                hdr["Vary"] = "Accept-Encoding"
+                    body = gzip.compress(body, 3)
+                    hdr["Content-Encoding"] = "gzip"
+                    hdr["Vary"] = "Accept-Encoding"
+            hdr["Server-Timing"] = state_timing(
+                t0, t_wait, t_diff, t_json, time.perf_counter(), raw, "Content-Encoding" in hdr
+            )
             return self._send(200, body, "application/json", hdr)
         if path == "/api/tickets":  # one page of tickets, searched and filtered here (ORCH-523)
             from . import ticketpages
@@ -1601,6 +1859,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path.startswith("/styleguide/"):  # the same master kit as kit/, with the gallery as its front page
             path = "/kit/" + (path[len("/styleguide/") :] or "gallery.html")
         name = {"/": "index.html"}.get(path, path.lstrip("/"))
+        if BUNDLE_NAME.fullmatch(name):  # the page's scripts joined (bundled_page): its name is its version
+            body = bundle_body(name)
+            if body is None:
+                return self._send(404, b"not found", "text/plain")
+            return self._send_static(body, TYPES[".js"], query="v=" + name[7 : 7 + VERSION_LEN])
         if name.startswith("kit/"):  # the master kit, served from orch_ui (no copy next to the page)
             got = kit_file(name[4:])
             if got is None:
@@ -1608,7 +1871,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|start|ticketchat|live|soft|addon-add|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2134,9 +2397,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if self.session is None:
             return self._send(403, b"forbidden", "text/plain")
         token = body.get("token") if isinstance(body, dict) else None
-        cookie = self.session.launch(token, tokenlogin.device(self))
+        from orch.pagesession import KEPT
+
+        cookie = self.session.launch(token, tokenlogin.device(self), self.headers, self._page_port())
         if not cookie:
             return self._send(403, _link_msg(self.session, "dashboard"), "text/plain; charset=utf-8")
+        if cookie == KEPT:  # this browser is signed in already (its own link opened again): it stays as it is
+            return self._send(
+                200, json.dumps({"kept": True}).encode(), "application/json", {"Cache-Control": "no-store"}
+            )
         # the cookie plus the page secret (PAGE_HEADER); the page keeps the secret in its localStorage
         from orch.pagesession import set_cookie_header
 
@@ -2201,6 +2470,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._proxy("POST", px.group(1), px.group(2), "")
         _PORTS.clear()  # an action may start, stop or restart add-ons: every port is looked up live next time
         self.puller.forget()  # and change what an add-on's view says: the next open pulls it again
+        sessionlist.forget()  # and start, stop or reopen a session: its ticket's list is read again
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
         try:
@@ -2349,6 +2619,20 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     actions.human_env(self.root, self.orch_bin),
                     session=self.session,
                     to=to,
+                )
+                return self._send(code, text.encode(), "text/plain; charset=utf-8")
+            if (
+                body.get("op") == "dashboard.restart"
+            ):  # Restart dashboard in Settings (a person only, ORCH-3781)
+                from . import update
+
+                if not session:
+                    raise actions.NeedsPerson(actions.SIGNIN)
+                code, text = update.start_restart(
+                    self.root,
+                    self.orch_bin,
+                    actions.human_env(self.root, self.orch_bin),
+                    session=self.session,
                 )
                 return self._send(code, text.encode(), "text/plain; charset=utf-8")
             if body.get("op") == "tools.update":  # Update on one tool in Settings (a person only)

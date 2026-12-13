@@ -8,6 +8,7 @@ import shutil
 import pytest
 
 from orch import adapters, addons, ticketindex, tickets
+from orch.errors import Refused
 
 FIX = "fix the JSON by hand, or delete the file to drop the ticket"
 
@@ -152,3 +153,15 @@ def test_a_hand_written_question_without_answer_fields_can_be_asked_and_answered
     p.write_text(json.dumps(t), encoding="utf-8")
     code, out, err = run("ticket", "show", tid)
     assert code == 0 and "Done by hand?" in out, err
+
+
+@pytest.mark.parametrize("text", [TYPO, EMPTY])
+def test_save_refuses_over_a_broken_file_and_keeps_it(broken, proj, text):
+    """ORCH-3978: tickets.save never counts an unreadable file as unchanged: refused, the bytes stay."""
+    tid, _, p = broken(text)
+    before = p.read_bytes()
+    ticket = {"schema": "orch.ticket/1", "id": tid, "title": "x", "status": "open", "revision": 1}
+    with pytest.raises(Refused) as e:
+        tickets.save(proj, ticket)
+    assert FIX in str(e.value) and p.name in str(e.value)
+    assert p.read_bytes() == before

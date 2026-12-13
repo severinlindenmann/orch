@@ -484,7 +484,8 @@ OUTBOUND = {
     ("net.py", "profile"): {"refuse_if_secret_in"},  # relay and publish profile description and tags
     # refuse_if_secret runs it on the file and every unpacked member
     ("secretscan.py", "_scan_bytes"): {"find"},
-    ("secretscan.py", "refuse_if_secret"): {"_scan_bytes"},
+    ("secretscan.py", "refuse_if_secret"): {"scan_file"},
+    ("secretscan.py", "scan_file"): {"_scan_bytes", "_unpacked"},  # one scan of file bytes (ORCH-3718)
     ("secretscan.py", "refuse_if_secret_in"): {"find"},
 }
 # functions that put bytes on the wire without scanning themselves, because their caller did (the scanned

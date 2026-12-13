@@ -367,6 +367,18 @@ def test_settings_splits_installed_and_available(ws, monkeypatch):
     f = out["available"][0]
     assert (f["name"], f["label"], f["recommended"], f["background"]) == ("factory", "Factory", True, True)
     assert f["description"] == "Shows the plan." and "Adds a dashboard tab: Factory" in f["consent"]
+    # ORCH-3903: the All add-ons page draws each row with its menu icon; none (or an odd name) is ""
+    assert f["icon"] == "link" and [a["icon"] for a in out["addons"]] == ["", ""]
+
+
+def test_settings_row_icon_is_a_plain_name():
+    """The icon name goes to the page as a kit icon name only: no markup, no odd characters."""
+    from orch_dashboard import data
+
+    assert data._icon({"dashboard": {"icon": "bolt"}}) == "bolt"
+    assert data._icon({"icon": "share"}) == "share"
+    assert data._icon({"dashboard": {"icon": "<svg onload=x>"}}) == ""
+    assert data._icon({"dashboard": "x", "icon": 3}) == ""
 
 
 def test_settings_rows_say_what_can_be_removed_and_the_label_is_never_lower_case(ws, monkeypatch):

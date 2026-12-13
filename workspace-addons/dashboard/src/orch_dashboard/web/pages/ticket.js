@@ -1054,6 +1054,9 @@ function ticketActor(by, person, t) {
   const listed = window.DashHelpers.listedName && window.DashHelpers.listedName(person || by);
   if (listed) return listed;
   if (typeof chatDmName === 'function' && chatDmName(by)) return chatDmName(by);  // another workspace answered: its contact name
+  // ORCH-3739: a line another workspace's message made names that workspace, never its raw id
+  const relay = /^agent:relay from (\S+)$/.exec(by || '');
+  if (relay) return window.DashHelpers.relaySender(relay[1], state, t);
   return /^agent:/.test(by || '') || array(state.settings?.agents).some(a => a.name === by) ? window.DashHelpers.agentLabel(state.settings, {agent:String(by).replace(/^agent:/, '')}) : name(window.DashHelpers.personName(by, state));
 }
 // A small chip per proof worth opening: a file opens its preview, a PR or web address opens in a new tab.
@@ -1517,7 +1520,7 @@ const addonTag = e => {
 // Every line the Activity tab shows for a choice of All / People / Helper, newest first: the history lines the kit
 // has words for and the helper's runs. The tab's count, the Overview's last three and "Show all N" read this one list.
 function activityRows(t, actor = ticketHistoryActor) {
-  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me, state).map(v => [v.entry, v]));
+  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me, state, t).map(v => [v.entry, v]));
   const rows = ticketHistoryEntries(t, actor).filter(e => views.has(e)).map(e => ({at:Date.parse(e.at) || 0, iso:e.at, entry:e, view:views.get(e)}));
   for (const r of ticketRuns(t, actor)) rows.push({at:runAt(r), iso:new Date(runAt(r)).toISOString(), run:r});
   return rows.sort((a, b) => b.at - a.at);  // stable: the same time keeps the history's order
@@ -1619,7 +1622,7 @@ function conversationEntries(t, files = []) {
   });
   history.forEach(e => { const m = QUESTION_LINE.exec(String(e?.text || '').trim()); if (m && (shownQ.has(m[1]) || openQ.has(m[1]))) drop.add(e); });
   // 3. the other story lines, as the kit words them (same dedupe as Activity)
-  const views = window.DashHelpers.historyView(history, checklist, state?.me, state);
+  const views = window.DashHelpers.historyView(history, checklist, state?.me, state, t);
   const events = [];
   for (const view of views) {
     const e = view.entry;
@@ -2111,7 +2114,42 @@ function ghRepo(t) {
   for (const other of others) { const m = ghUrls(other)[0]; if (m) return m[1]; }
   return null;
 }
+// ORCH-3940: a file of this ticket named in plain text (a summary, a message: "Overview page added (x.html)") opens
+// that file; before, the name was text only and the person did not find the file. Only names the Files tab lists.
+function fileLinkTargets(t) {
+  if (snapshot || typeof resultFiles !== 'function') return [];
+  const seen = new Set(), out = [];
+  for (const {kind, file} of resultFiles(t)) {
+    const name = String(file?.name || '');
+    if (!/[^./]\.[A-Za-z0-9]{1,8}$/.test(name) || seen.has(name)) continue;  // a name with a type (x.html), never a plain word
+    seen.add(name); out.push({kind, name});
+  }
+  return out.sort((a, b) => b.name.length - a.name.length);  // the longer name first: "a-2.html" before "a.html"
+}
+// `whole` and `from`..`to`: the part of the whole text looked at; the edges are read in the whole text, so a name
+// right after a link just made is still seen as part of a longer word.
+function linkFileNames(t, whole, targets = fileLinkTargets(t), from = 0, to = whole.length) {
+  if (!targets.length || from >= to) return from < to ? [whole.slice(from, to)] : [];
+  const edge = c => !c || !/[\w.\-/]/.test(c);  // the name is not part of a longer word or path
+  for (const f of targets) {
+    const end = i => i + f.name.length;
+    const fits = i => end(i) <= to && edge(whole[i - 1]) && (edge(whole[end(i)]) || (whole[end(i)] === '.' && edge(whole[end(i) + 1])));
+    let at = whole.indexOf(f.name, from);
+    while (at >= 0 && end(at) <= to && !fits(at)) at = whole.indexOf(f.name, at + 1);
+    if (at < 0 || end(at) > to) continue;
+    const a = h('a', {href:fileUrl(t.id, f.kind, f.name), 'data-key':'file-link-' + f.name}, f.name);
+    a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); previewFile(t.id, f.kind, f.name); });
+    return [...linkFileNames(t, whole, targets, from, at), a, ...linkFileNames(t, whole, targets, end(at), to)];
+  }
+  return [whole.slice(from, to)];
+}
 function linkRefs(t, value) {
+  const out = linkGhRefs(t, value), targets = fileLinkTargets(t);
+  if (!targets.length) return out;  // nothing to link: what it gave before (a string stays a string)
+  const linked = (Array.isArray(out) ? out : [out]).flatMap(x => typeof x === 'string' && x ? linkFileNames(t, x, targets) : [x]);
+  return linked.length === 1 && typeof linked[0] === 'string' ? linked[0] : linked;
+}
+function linkGhRefs(t, value) {
   const s = clean(value);
   if (!/(^|[^\w&/])#\d/.test(s)) return s;
   const repo = ghRepo(t);
@@ -3367,6 +3405,8 @@ function mountQuestion(host, q, context = {}) {
   let sendAnswer;
   const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text)}, {
     plain:context.plain === true,
+    compact:context.compact === true,
+    fill:context.fill === true,
     // ORCH-3069: Discard settles a question that no longer matters; the helper is told and the ticket can move on
     discard: async () => {
       const lock = context.lock || host.dataset.key;

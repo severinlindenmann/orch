@@ -322,7 +322,7 @@
     const buttons = open ? `<div class="x-decide"><button type="button" class="btn primary" data-v2-decide="allow_once" data-item="${esc(m.id)}"${dis}>Allow once</button><button type="button" class="btn" data-v2-decide="no" data-item="${esc(m.id)}"${dis}>No</button>
       <details class="x-more" data-more="${esc(m.id)}"${F.moreOpen === m.id ? ' open' : ''}><summary class="btn ghost"${dis ? ' aria-disabled="true"' : ''}>More…</summary><div class="x-more-pop">${scopes.map(([k, w]) => `<button type="button" class="btn" data-v2-decide="always" data-scope="${k}" data-item="${esc(m.id)}"${dis}>${esc(w)}</button>`).join('')}</div></details></div>` : '';
     return `<section class="qcard" aria-label="Command" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}${esc(who)} wants to ${esc(DOES[m.subtype] || 'do something here')}</p>
-      <h3>${esc(c.title || m.summary)}</h3><p class="meta">In ${esc(target)} · ${esc(tkt)}</p>${c.task ? `<p class="x-pre x-task">${esc(c.task)}</p>` : ''}<p class="meta">Spending money always asks you.</p>${detailsFold(m)}${buttons}${cardFoot(m, open)}${settledLine(m)}</section>`;
+      <h3>${esc(c.title || m.summary)}</h3><p class="meta">In ${esc(target)} · ${esc(tkt)}</p>${c.task ? `<p class="x-pre x-task">${esc(c.task)}</p>` : ''}${detailsFold(m)}${buttons}${cardFoot(m, open)}${settledLine(m)}</section>`;
   }
   // "Read on the phone" under the last line another reader of this person saw (§12.6: shows the others' marks).
   function othersRead(chat) {

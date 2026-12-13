@@ -595,6 +595,126 @@ async fn apps_workspace_delete_during_deploy_and_upload_leaves_nothing() {
     assert!(left.is_empty(), "blob left behind: {left:?}");
 }
 
+/// ORCH-4010: a workspace with a static app and a file; returns (workspace, file id).
+async fn ws_with_app_and_file(t: &T) -> ((String, String), String) {
+    let ws = t.workspace("A", all_rights()).await;
+    let r = deploy(
+        t,
+        &ws,
+        "gone",
+        &[
+            ("app.toml", &STATIC_TOML.replace("site", "gone")),
+            ("index.html", "hi"),
+        ],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let w = orch_publish::db::get_workspace(&t.st.db.lock().unwrap(), &ws.0)
+        .unwrap()
+        .unwrap();
+    let f = orch_publish::files::upload(&t.st, &w, orch_publish_blob(), None, None).unwrap();
+    (ws, f["id"].as_str().unwrap().to_string())
+}
+
+fn left_of(t: &T, ws: &str) -> (bool, usize) {
+    let c = t.st.db.lock().unwrap();
+    (
+        orch_publish::db::get_app(&c, "gone").unwrap().is_some(),
+        orch_publish::db::file_ids_of(&c, ws).unwrap().len(),
+    )
+}
+
+/// ORCH-4010: a delete cut off after the workspace row went (restart, error) can be finished with a second
+/// DELETE instead of a 404, and the files of the gone workspace are not served meanwhile.
+#[tokio::test]
+async fn apps_cut_off_workspace_delete_can_be_finished() {
+    let t = setup();
+    let (ws, fid) = ws_with_app_and_file(&t).await;
+    // what is left after a delete stopped right after its first step
+    orch_publish::db::delete_workspace(&t.st.db.lock().unwrap(), &ws.0).unwrap();
+    assert_eq!(left_of(&t, &ws.0), (true, 1));
+    for path in [format!("/f/{fid}"), format!("/f/{fid}/blob")] {
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 404, "{path} still served");
+    }
+    let uri = format!("/admin/api/workspaces/{}", ws.0);
+    // the preview the CLI asks for first still answers, with what is left
+    let r = t
+        .adm("GET", &format!("{uri}/removal"), serde_json::Value::Null)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        r.json()["removes"],
+        serde_json::json!({"files": 1, "apps": 1})
+    );
+    let r = t.adm("DELETE", &uri, serde_json::Value::Null).await;
+    assert_eq!(r.status, 204, "{}", r.text());
+    assert_eq!(left_of(&t, &ws.0), (false, 0));
+    assert!(std::fs::read_dir(t.dir.path().join("files"))
+        .unwrap()
+        .next()
+        .is_none());
+    // nothing left: now it is an unknown workspace
+    let r = t.adm("DELETE", &uri, serde_json::Value::Null).await;
+    assert_eq!(r.status, 404, "{}", r.text());
+    let r = t
+        .adm("GET", &format!("{uri}/removal"), serde_json::Value::Null)
+        .await;
+    assert_eq!(r.status, 404, "{}", r.text());
+}
+
+/// ORCH-4010: the hourly sweep finishes a cut-off delete on its own.
+#[tokio::test]
+async fn apps_sweep_removes_what_a_deleted_workspace_left() {
+    let t = setup();
+    let (ws, _) = ws_with_app_and_file(&t).await;
+    let other = t.workspace("B", all_rights()).await;
+    let r = deploy(
+        &t,
+        &other,
+        "site",
+        &[("app.toml", STATIC_TOML), ("index.html", "x")],
+        "",
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    orch_publish::db::delete_workspace(&t.st.db.lock().unwrap(), &ws.0).unwrap();
+    orch_publish::sweep::sweep(&t.st).await;
+    assert_eq!(left_of(&t, &ws.0), (false, 0));
+    let c = t.st.db.lock().unwrap();
+    assert!(
+        orch_publish::db::get_app(&c, "site").unwrap().is_some(),
+        "other workspace kept"
+    );
+    assert!(orch_publish::db::orphan_workspaces(&c).unwrap().is_empty());
+}
+
+/// ORCH-4010: an admin client that gives up while the delete waits for a running deploy does not stop it.
+#[tokio::test]
+async fn apps_workspace_delete_finishes_when_the_client_gives_up() {
+    let t = setup();
+    let (ws, _) = ws_with_app_and_file(&t).await;
+    // a deploy of the app is running (it holds the name lock)
+    let nl = orch_publish::apps::name_lock(&t.st, "gone");
+    let held = nl.lock().await;
+    let uri = format!("/admin/api/workspaces/{}", ws.0);
+    let cut = tokio::time::timeout(
+        std::time::Duration::from_millis(300),
+        t.adm("DELETE", &uri, serde_json::Value::Null),
+    )
+    .await;
+    assert!(cut.is_err(), "the delete should still wait for the deploy");
+    drop(held);
+    for _ in 0..100 {
+        if left_of(&t, &ws.0) == (false, 0) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the delete stopped halfway: {:?}", left_of(&t, &ws.0));
+}
+
 fn orch_publish_blob() -> axum::body::Bytes {
     axum::body::Bytes::from(vector_blob())
 }

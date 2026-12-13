@@ -248,8 +248,22 @@
     return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440));
   }
 
-  function historyWho(by, me, st) {
+  /* ORCH-3739: a line another workspace's message made ("agent:relay from ws_<id>") names that workspace: the name core
+     stored with the ticket (ext.relay.from_name), else the name of the group member or contact, else "Another
+     workspace"; a phone's text reads "Phone". Never the raw id. */
+  function relaySender(id, st, ticket) {
+    const rel = ticket && ticket.ext && ticket.ext.relay, s = st || {};
+    if (/^ph_/.test(id)) return 'Phone';
+    if (rel && rel.from === id && typeof rel.from_name === 'string' && rel.from_name.trim()) return rel.from_name.trim().slice(0, 100);
+    const groups = s.groups && typeof s.groups === 'object' ? s.groups : {};
+    const known = ['hosted', 'joined'].flatMap(k => arr(groups[k])).flatMap(g => [...arr(g && g.members), ...arr(g && g.connectable)])
+      .find(m => m && m.ws === id && typeof m.name === 'string' && m.name.trim());
+    return known ? known.name.trim().slice(0, 100) : 'Another workspace';
+  }
+  function historyWho(by, me, st, ticket) {
     const b = String(by || '');
+    const relay = /^agent:relay from (\S+)$/.exec(b);
+    if (relay) return relaySender(relay[1], st, ticket);
     if ((me && b === me) || isOwnLine(b, st)) return 'You';
     if (listedName(b)) return listedName(b);
     if (/^human:/.test(b) && PERSON_ID.test(b.slice(6))) return 'Someone';  // an id without its name (a shared copy)
@@ -257,7 +271,7 @@
   }
   /* The history of a ticket as plain rows {entry, who, line, sentence}. Person actions on the status or fields become one
      sentence ("You asked for changes: <note>"); the "Change: <note>" task that went with it is folded into that sentence. */
-  function historyView(entries, checklist, me, st) {
+  function historyView(entries, checklist, me, st, ticket) {
     const list = dedupeHistory(entries, checklist), out = [];
     const noteFor = (entry) => {
       const at = Date.parse(entry && entry.at) || 0;
@@ -272,7 +286,7 @@
     for (const e of list) {
       const text = String((e && e.text) || '').trim(), by = String((e && e.by) || '');
       // a line stamped with a person (people list on) reads as that person's name; "You" stays "You"
-      const who = (me && by === me) ? 'You' : (listedName(e && e.person) || historyWho(by, me, st));
+      const who = (me && by === me) ? 'You' : (listedName(e && e.person) || historyWho(by, me, st, ticket));
       let sentence = null, m;
       if (by.startsWith('human:')) {
         if ((m = /^Asked for changes(?:: ([\s\S]*))?$/.exec(text))) {
@@ -596,7 +610,16 @@
     return laneReorder(arr(pins), name, dir < 0 ? shown[to] : (shown[to + 1] ?? null));
   }
   const plainFileName = value => String(value || '').split(/[\\/]/).pop().replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
-  const cleanOutcome = value => String(value || '').replace(/\b\d+(?:\.\d+)?\s*(?:[KMGT]?i?B|bytes?)\b/gi, '').replace(/(?:[\w-]+\/)*[\w-]+\.(?:md|txt|html?|csv|json|pdf|png|jpe?g|webp)\b/gi, name => plainFileName(name)).replace(/^[\s✓✔·—,:;-]+|[\s·—,:;-]+$/g, '').replace(/\s+/g, ' ').trim();
+  /* ORCH-3739: a note never shows orch command text. "Sent via orch relay send Management as reply to m_<id>." reads
+     "Sent to Management as a reply."; any other command a helper names ("ran `orch check done`", "via orch ask") is
+     left out with its "via"/"with". A message id after "reply to" goes with it (never a dangling "reply to ."). */
+  const plainCommands = value => String(value || '')
+    .replace(/\b(?:via|with|using|through|by)\s+`?orch relay send\s+([A-Z][\w-]*)`?/g, 'to $1')
+    .replace(/\s+as (?:a )?reply to(?:\s+(?:message\s+)?m_[a-z0-9]{4,})?(?=\s*(?:[.,;:)]|$))/g, ' as a reply')
+    .replace(/\s*\b(?:via|with|using|through|by running|ran|run)?\s*`orch\s[^`]*`/g, '')
+    .replace(/\s*\b(?:via|with|using|through|by running)\s+orch(?:\s+[a-z][a-z-]*){1,2}\b/g, '')
+    .replace(/\s+([.,;:])/g, '$1');
+  const cleanOutcome = value => plainCommands(value).replace(/\b\d+(?:\.\d+)?\s*(?:[KMGT]?i?B|bytes?)\b/gi, '').replace(/(?:[\w-]+\/)*[\w-]+\.(?:md|txt|html?|csv|json|pdf|png|jpe?g|webp)\b/gi, name => plainFileName(name)).replace(/^[\s✓✔·—,:;-]+|[\s·—,:;-]+$/g, '').replace(/\s+/g, ' ').trim();
   const resolved = task => !!(task.done || task.wont_do);
   function outcome(task) {
     if (task.wont_do) return "";
@@ -841,11 +864,17 @@
     return arr(logins && logins.items).filter(i => i && ['works', 'soon', 'renew', 'unreachable', 'unchecked'].includes(i.state))
       .map(i => ({...i, kind:needKind(i), stops:arr(i.stops).filter(t => t && t.id)}));
   }
+  /* ORCH-3732: the one sentence for a helper tool that is not signed in, the same on Home, Chat, ticket, New ticket,
+     Live and Usage ("<tool> is not signed in yet. Helpers start no new work until you sign in."), always next to the one
+     Sign in action (pages/renew.js signInAction). It never names a terminal or a command. */
+  const SIGN_IN_WHY = 'Helpers start no new work until you sign in.';
+  // The helper tool's own failed login (the chosen one, or the named helper's), else null.
+  const helperSignedOut = (logins, helper = '') => needItems(logins).find(i => i.helper && (helper ? i.helper === helper : i.chosen)
+    && ['renew', 'unreachable'].includes(i.state)) || null;
   // Only a helper's own failed login blocks a start; unrelated connections do not.
   function helperStartReason(logins, helper = '') {
-    const item = needItems(logins).find(i => i.helper && (helper ? i.helper === helper : i.chosen)
-      && ['renew', 'unreachable'].includes(i.state));
-    if (needNever(item)) return (needStoppedLine(item) + ' ' + needFix(item)).trim();
+    const item = helperSignedOut(logins, helper);
+    if (needNever(item)) return needStoppedLine(item) + ' ' + SIGN_IN_WHY;
     return item ? 'The ' + needName(item) + (item.state === 'unreachable' ? ' cannot be reached.' : ' stopped working.') : '';
   }
   /* Home: what runs out soon (a row in Needs you) and what stopped working (the red banner). */
@@ -1205,5 +1234,5 @@
     next.tickets = order.map(id => byId.get(id));
     return next;
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
+  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS};
 });

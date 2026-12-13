@@ -51,6 +51,13 @@ def test_fixtures_cover_every_format_and_several_jpeg_qualities():
 
 
 @pytest.mark.parametrize("name", CASES)
+def test_the_old_check_refused_the_screenshot(name):
+    """What the whole-file check did before: every reading of the whole file with every rule."""
+    data = shot(name)
+    assert any(secretscan.find(t, None, strict=False, shape=True) for t in secretscan._views(data)), name
+
+
+@pytest.mark.parametrize("name", CASES)
 def test_a_plain_screenshot_is_attached(name, tmp_path):
     data = shot(name)
     assert picturedata.label_view(data) is not None

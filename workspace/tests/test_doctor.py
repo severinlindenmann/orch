@@ -246,7 +246,9 @@ def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, m
     assert "1 thing to fix." in out and "claude auth login" in out, out
     _saved_logins(monkeypatch, [{"name": "codex", "state": "renew", "helper": "codex", "stops": []}])
     (r,) = _problems(proj)
-    assert r["next"] == "Open a terminal and run: codex login" and "No new work" not in r["fact"], r
+    # ORCH-3732: Codex signs in from the dashboard too (login.json renew), so doctor names that first
+    assert r["next"] == "Press Renew on dashboard Home, or open a terminal and run: codex login", r
+    assert "No new work" not in r["fact"], r
     for state in ("works", "soon", "unchecked"):
         _saved_logins(monkeypatch, [{**item, "state": state}])
         assert not _problems(proj), state
@@ -258,9 +260,10 @@ def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run,
     """The same list orch status reads (services.workspace_rows): on here, nothing in the running list."""
     assert run("init")[0] == 0
     monkeypatch.setattr(addons, "active_manifests", lambda root: {"dashboard": {"background": True}})
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
     r = _only(proj, "background of dashboard")
     assert r["next"] == "Run: orch start"
     here = str(proj.resolve())
-    monkeypatch.setattr(services, "running", lambda: [{"addon": "dashboard", "workspace": here, "pid": 1}])
+    rows = [{"addon": "dashboard", "workspace": here, "pid": 1}]
+    monkeypatch.setattr(services, "running", lambda **_: rows)
     assert not _problems(proj)
