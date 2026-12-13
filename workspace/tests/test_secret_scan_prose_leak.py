@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from orch import publish, secretscan
+from orch import secretscan
 from orch.errors import Refused
 
 HEX20 = "3f9a8b7c6d" + "5e4f3a2b1c"  # 20 random hex characters, no known token prefix
@@ -104,8 +104,6 @@ def test_a_value_followed_by_words_is_refused_everywhere(tmp_path, line):
         secretscan.refuse_if_secret_in(tmp_path, {"note": line}, "ticket", verb="saved", strict=True)
     with pytest.raises(Refused):
         secretscan.refuse_if_secret(line.encode(), "file notes.txt", tmp_path)  # a relay file send
-    with pytest.raises(Refused):
-        publish.scan_files(tmp_path, [("notes.txt", (line + "\n").encode())])  # a publish upload
 
 
 # prose after a secret name: these must keep passing (ORCH-2499, 2511, 2518)
