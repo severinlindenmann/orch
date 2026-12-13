@@ -170,7 +170,10 @@ def ask(
 
 
 def hold(root: Path, tid: str, w: Wait) -> None:
-    """The ticket shows Waiting with the reason. With a time, the usual time wake starts it again."""
+    """The ticket shows Waiting with the reason. With a time, the usual time wake starts it again. Without
+    one the wait is a start hold (ORCH-4047): it names the add-on that said wait, when, and the status the
+    ticket had, so the add-on can lift it when its reason ends (lift); `orch run tend` lifts it once it is
+    older than HOLD_S (expire) and the next start asks again."""
     if w.until:
         until = w.until
 
@@ -181,11 +184,153 @@ def hold(root: Path, tid: str, w: Wait) -> None:
     else:
 
         def op(ticket):
+            was = ticket.get("status")
             ticket["status"] = "waiting"
-            ticket["waiting_on"] = {"kind": "external", "ref": w.why}
+            ticket["waiting_on"] = {
+                "kind": "external",
+                "ref": w.why,
+                "hold": w.name,
+                "at": tickets.now(),
+                "was": was if was in BACK_TO else "ready",
+            }
             tickets.add_history(ticket, f"agent:{w.name}", f"Waiting: {w.why}")
 
     w_now = (tickets.load(root, tid).get("waiting_on") or {}).get("ref")
     if w_now == w.why:
         return  # already waiting for this reason: one history line, not one per try
     tickets.apply_op(root, tid, op, by=f"agent:{w.name}")
+
+
+# ---------------------------------------------------------------- start holds end (ORCH-4047)
+
+HOLD_S = 30 * 60  # a start hold lasts this long; `orch run tend` lifts an older one (expire)
+BACK_TO = ("open", "ready")  # a lifted hold puts the ticket back where it was; anything else: Ready
+_ISO = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _ts(iso: object) -> float | None:
+    import calendar
+    import time
+
+    if not isinstance(iso, str):
+        return None
+    try:
+        return float(calendar.timegm(time.strptime(iso[:19] + "Z", _ISO)))
+    except ValueError:
+        return None
+
+
+def held_by(
+    ticket: dict, names: set[str] | dict | None = None, root: Path | None = None
+) -> tuple[str, float | None] | None:
+    """(add-on, since) when the ticket is Waiting on a start hold, else None. A hold written before
+    ORCH-4047 has no `hold` field: it is known by its own history line ("Waiting: <why>" by agent:<add-on>,
+    the add-on one of `names`, the add-ons that answer before a start; read as shown in `root`, so a synced
+    line nobody can prove here never counts)."""
+    w = ticket.get("waiting_on")
+    if ticket.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") != "external":
+        return None
+    name = w.get("hold")
+    if isinstance(name, str) and _NAME.fullmatch(name):
+        return name, _ts(w.get("at"))
+    if not names or root is None or not isinstance(w.get("ref"), str):
+        return None
+    from orch import history
+
+    want = f"Waiting: {w['ref']}"
+    for h in reversed(history.lines(root, ticket)):
+        by = str(h.get("by") or "")
+        if h.get("text") == want and by.startswith("agent:") and by[6:] in names:
+            return by[6:], _ts(h.get("at"))
+        if h.get("text", "").startswith("Waiting") or h.get("text") == "Wait cleared":
+            return None  # the newest wait line is someone else's
+    return None
+
+
+def lift(root: Path, tid: str, name: str, why: str, by: str | None = None) -> bool:
+    """End the start hold `name` put on the ticket: it is back in the status it had (Ready by default), one
+    history line. Any other wait (a question, a person's own wait) is left as it is. True when lifted."""
+    names = {name}
+
+    def op(ticket):
+        h = held_by(ticket, names, root)
+        if not h or h[0] != name:
+            return tickets.NO_WRITE
+        w = ticket.get("waiting_on") or {}
+        was = w.get("was")
+        ticket["status"] = was if was in BACK_TO else "ready"
+        ticket["waiting_on"] = None
+        tickets.add_history(ticket, by or f"agent:{name}", f"No longer waiting: {why}")
+        return True
+
+    try:
+        return tickets.apply_op(root, tid, op, by=by or f"agent:{name}")[1] is True
+    except (tickets.Refused, FileNotFoundError):
+        return False
+
+
+def held(root: Path, names: set[str] | dict | None = None) -> list[tuple[dict, str, float | None]]:
+    """Every ticket Waiting on a start hold: (ticket, add-on, since). Only Waiting tickets with an outside
+    wait are read in full (the index says which)."""
+    from orch import ticketindex
+
+    names = set(askers(root)) if names is None else set(names)
+    out = []
+    for r in ticketindex.rows(root):
+        w = r.get("waiting_on") or {}
+        if r.get("status") != "waiting" or w.get("kind") != "external":
+            continue
+        try:
+            t = tickets.load(root, r["id"])
+        except (tickets.Refused, OSError):
+            continue
+        h = held_by(t, names, root)
+        if h:
+            out.append((t, h[0], h[1]))
+    return out
+
+
+def expire(root: Path, now: float | None = None, older: float = HOLD_S) -> list[str]:
+    """ORCH-4047: a start hold lasts HOLD_S. An older one is lifted, so the ticket is back where it was and
+    the next start asks the add-ons again (a reason still true holds it again, with a fresh time). Asking here
+    instead would not be a plain question: an add-on may switch an account on a go. Also holds written before
+    ORCH-4047 (known by their history line) and holds of an add-on that is not on any more (R1.1: a missing
+    add-on never holds work). Returns one "<key>: <why>" line per lifted ticket."""
+    import time
+
+    now = time.time() if now is None else now
+    names = set(askers(root))
+    lines: list[str] = []
+    for t, name, since in held(root, names):
+        if name in names and since is not None and now - since < older:
+            continue
+        why = (
+            f"{name} is not on any more"
+            if name not in names
+            else f"the hold ran for {int(older // 60)} minutes; the next start asks again"
+        )
+        if lift(root, t["id"], name, why, by="agent:helper-watcher"):
+            lines.append(f"{t.get('key') or t['id']}: {why}")
+    return lines
+
+
+NAMED_S = HOLD_S + 15 * 60  # `orch needs` names a hold this old: nothing lifted it (no `orch run tend`)
+
+
+def stale_line(ticket: dict, now: float | None = None) -> str | None:
+    """One plain line when the ticket still waits on a start hold that should have ended (`orch needs`, the
+    release keeper); None for any other ticket or a hold under NAMED_S. Only holds written since ORCH-4047."""
+    import time
+
+    now = time.time() if now is None else now
+    h = held_by(ticket)
+    if not h:
+        return None
+    since = h[1]
+    if since is not None and now - since < NAMED_S:
+        return None
+    from orch.net import when
+
+    ref = (ticket.get("waiting_on") or {}).get("ref") or h[0]
+    started = when(time.strftime(_ISO, time.gmtime(since))) if since else "a while"
+    return f'waits on "{ref}" since {started}, longer than a hold lasts'
