@@ -24,7 +24,10 @@ def slots(tmp_path, monkeypatch):
     d = tmp_path / "slots"
     monkeypatch.setenv(hostslots.ENV_DIR, str(d))
     monkeypatch.delenv(hostslots.ENV_OFF, raising=False)
-    monkeypatch.setattr(hostslots, "SHARED", tmp_path / "shared")  # no real CI runner lock
+    # no real CI runner lock, here and in every `python -m orch.hostslots` the test starts: on the Mac runner
+    # the job's own lock is an ancestor of the test, so a child would take it as its slot (ORCH-4065)
+    monkeypatch.setenv(hostslots.ENV_SHARED, str(tmp_path / "shared"))
+    monkeypatch.setattr(hostslots, "SHARED", tmp_path / "shared")
     return hostslots.folder()
 
 
@@ -168,6 +171,28 @@ def test_off_gives_an_empty_slot_at_once(slots, monkeypatch):
     finally:
         p.kill()
         p.wait()
+
+
+def test_a_started_command_never_sees_the_real_ci_runner_lock(slots, tmp_path):
+    """ORCH-4065: on the Mac runner the job's lock (an ancestor) let `run` and `hold` skip their slot."""
+    lock = tmp_path / "shared" / "heavy"
+    lock.mkdir(parents=True)
+    (lock / "holder").write_text(f"tag=mac-runner pid={os.getpid()} since=2026-12-13\n")  # an ancestor
+    code = "from orch import hostslots; print(hostslots.SHARED); print(hostslots.inherited('tests'))"
+    env = {**os.environ, "PYTHONPATH": SRC}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=30)
+    shared, inh = out.stdout.splitlines()
+    assert shared == str(tmp_path / "shared"), out.stderr
+    assert "mac-runner" in inh  # the stand-in is the one it reads
+    (lock / "holder").unlink()
+    st = subprocess.run(
+        [sys.executable, "-m", "orch.hostslots", "status", "--json"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+    )
+    assert '"ci_job": null' in st.stdout, st.stdout
 
 
 def test_command_line_status_and_run(slots):
