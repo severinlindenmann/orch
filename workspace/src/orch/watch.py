@@ -4,12 +4,14 @@ Workspace Ops waits on MKT-7 of workspace Marketing. Four relay message kinds ca
 the two workspaces with a `watch` part (contracts/relay-api.md "Watching a ticket of another workspace"):
 
 - watch   (Ops -> Marketing)  {ticket: "MKT-7", on: review|done, for: "OPS-61"}: only the two keys go.
-- event   (Marketing -> Ops)  {ticket, event: review|done|dropped, status, at, for, title?}
-- ack     (Ops -> Marketing)  {ticket, event, for}: Marketing stops sending that event.
+- event   (Marketing -> Ops)  {ticket, event: review|done|dropped, status, at, for, re, title?}; `re` is the
+                              id of the watch message it answers, so an event of an older watch never fits.
+- ack     (Ops -> Marketing)  {ticket, event, for}: Marketing stops sending that event. Only for an event of a
+                              watch Ops sent and still has; anything else gets no answer.
 - unwatch (Ops -> Marketing)  {ticket, for}: the wait is gone (removed, dropped, changed, started).
 
-Each text also carries `update: {kind: note}`, so an orch that does not know `watch` only notes one quiet line
-and never starts a helper on it.
+Each text also carries `update: {kind: note}` and the sender's ticket, so an orch that does not know `watch`
+only notes one quiet line and never starts a helper on it.
 
 Marketing takes a watch only when its person allowed it for that contact (the Always action `watch_ticket`,
 off by default; scope the whole workspace or one ticket), never when MKT-7 itself waits on OPS-61 (through
@@ -140,11 +142,9 @@ def _read(root: Path) -> dict:
     return d if isinstance(d, dict) else {}
 
 
-def _body(text: str, part: dict, update: bool = True) -> dict:
-    b = {"text": text, "watch": {"v": 1, **part}}
-    if update:
-        b["update"] = {"kind": "note"}
-    return b
+def _body(text: str, part: dict) -> dict:
+    """Every watch text carries the quiet marker: an orch that does not know `watch` never starts a helper."""
+    return {"text": text, "watch": {"v": 1, **part}, "update": {"kind": "note"}}
 
 
 def send_watch(root: Path, tid: str) -> str:
@@ -159,20 +159,26 @@ def send_watch(root: Path, tid: str) -> str:
     if not _key(key):
         raise Refused("This ticket has no ticket key to send. Give the workspace a ticket code first.")
     part = {"kind": "watch", "ticket": w["ref"], "on": w.get("on") or "review", "for": key}
+    mid = relay.new_id()  # an event must name this message (`re`): an older watch's event never fits
+    r = {"tid": t["id"], "for": key, "ref": w["ref"], "workspace": ws, "at": w.get("at"), "mid": mid}
+
+    def rec(d):
+        d["sent"] = [x for x in d["sent"] if x.get("tid") != t["id"]]
+        d["sent"].append(r)
+
+    _edit(root, rec)  # first: an event that comes back at once finds the record
     try:
-        m = relay._message(root, ws, "text", _body(f"{key} waits on your {w['ref']}.", part), ticket=t["id"])
+        text = f"{key} waits on your {w['ref']}."
+        m = relay._message(root, ws, "text", _body(text, part), ticket=t["id"], mid=mid)
     except Refused as e:
+
+        def drop(d):
+            d["sent"] = [x for x in d["sent"] if x != r]
+
+        _edit(root, drop)
         line = f"Could not tell {_name(root, ws)} about the wait: {e}"
         tickets.log(root, tid, line, BY)
         return line
-
-    def rec(d):
-        d["sent"] = [r for r in d["sent"] if r.get("tid") != t["id"]]
-        d["sent"].append(
-            {"tid": t["id"], "for": key, "ref": w["ref"], "workspace": ws, "at": w.get("at"), "mid": m["id"]}
-        )
-
-    _edit(root, rec)
     if m.get("sent") is False:
         return f"The watch waits in the outbox and goes to {_name(root, ws)} as soon as the relay is reached."
     word = WORDS.get(part["on"], "finished")
@@ -341,8 +347,9 @@ def _got_watch(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
     if t is None:
         return f"{no} (no such ticket here)", None, []
     if grants.fits(root, frm, ACTION, ticket=t["id"]) is None:
+        # no ready-made command in the note: allowing is the person's choice (the Always list)
         return (
-            f"{no}: {who} may not watch tickets here. Allow it with: orch relay always add {frm} {ACTION}",
+            f"{no}: {who} may not watch tickets here (the person can allow it on the Always list)",
             None,
             [],
         )
@@ -360,9 +367,7 @@ def _got_watch(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
         r = tk.setdefault("ext", {}).setdefault("relay", {})
         ws_ = [x for x in r.get("watchers", []) if isinstance(x, dict)]
         old = next((x for x in ws_ if x.get("workspace") == frm and x.get("for") == for_), None)
-        if old is not None:
-            if old.get("on") == on:
-                return tickets.NO_WRITE
+        if old is not None:  # asked again (a new wait over there): a fresh start, also after a give-up
             old.update(on=on, at=entry["at"], mid=m["id"])
             old.pop("sent", None)
         else:
@@ -440,25 +445,30 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
     who = _name(root, frm)
     if not (ref and for_ and ev in EVENTS):
         return f"an event from {who} that could not be read: ignored", None, []
+    re_ = part.get("re") if isinstance(part.get("re"), str) else ""
     t = _find(root, for_)
     w = t.get("waiting_on") if t else None
+    state = _read(root)
+    seen_key = f"{t['id'] if t else ''}|{frm}|{ref}|{ev}|{re_}"
+    told = t is not None and seen_key in state.get("seen", [])
     ack_part = {"kind": "ack", "ticket": ref, "event": ev, "for": for_}
-    # the same ack whether or not a ticket here waits on it (no ticket, no marker): the sender learns nothing
-    # about this workspace's keys from it; only an orch that sent an event reads it
-    ack = ("send", frm, None, _body(f"Got it: {ref} is {WORDS[ev]}.", ack_part, update=False))
+    ack = ("send", frm, t["id"] if t else None, _body(f"Got it: {ref} is {WORDS[ev]}.", ack_part))
+    if told:  # sent again (our ack did not reach them yet): confirmed again, nothing more
+        return f"{who}: {ref} is {WORDS[ev]} (told already)", t["id"], [ack]
+    r = next(
+        (x for x in state.get("sent", []) if isinstance(x, dict) and t and x.get("tid") == t["id"]), None
+    )
     if not (
         t is not None
-        and t.get("status") == "waiting"
-        and isinstance(w, dict)
-        and w.get("kind") == "ticket"
-        and w.get("workspace") == frm
-        and w.get("ref") == ref
+        and r is not None
+        and _same_wait(t, r)
+        and r.get("workspace") == frm
+        and r.get("ref") == ref
+        and r.get("mid") == re_
     ):
-        # nothing here waits on it (any more): confirmed all the same, so the other side stops sending
-        return f"{who}: {ref} is {WORDS[ev]}; nothing here waits on it", None, [ack]
-    seen_key = f"{t['id']}|{frm}|{ref}|{ev}|{w.get('at')}"
-    if seen_key in _read(root).get("seen", []):
-        return f"{who}: {ref} is {WORDS[ev]} (told already)", t["id"], [ack]
+        # not for a watch this workspace sent and still has: no answer at all (nothing to learn from it, and
+        # no ack for every made-up event); the other side gives up after its retries
+        return f"{who}: {ref} is {WORDS[ev]}; nothing here waits on it", None, []
 
     def mark(d):
         d["seen"] = [*d["seen"], seen_key][-SEEN_KEEP:]
@@ -514,7 +524,7 @@ def _send_event(root: Path, t: dict, x: dict, ev: str) -> bool:
 
     key = t.get("key") or t["id"]
     part = {"kind": "event", "ticket": key, "event": ev, "status": t.get("status"), "at": tickets.now(),
-            "for": x["for"]}  # fmt: skip
+            "for": x["for"], "re": str(x.get("mid") or "")}  # fmt: skip
     title = clean_title(t.get("title"))
     if title:
         part["title"] = title  # the default share: title and status only, never the summary or files
@@ -545,17 +555,17 @@ def _tell_watchers(root: Path, now: float) -> list[str]:
                     _set_sent(root, t["id"], x, None)
                 continue
             if sent and sent.get("event") == ev:
-                if sent.get("gave_up"):
-                    continue
                 first, last, n = (
                     float(sent.get("first", 0)),
                     float(sent.get("last", 0)),
                     int(sent.get("n", 1)),
                 )
-                if now - first >= GIVE_UP:
+                if (
+                    now - first >= GIVE_UP
+                ):  # the entry goes: it never fills the limits; a new watch starts over
                     who = _name(root, x["workspace"])
-                    _set_sent(root, t["id"], x, {**sent, "gave_up": True},
-                              f"{who} did not answer: told {n} times that this is {WORDS[ev]}")  # fmt: skip
+                    line = f"{who} did not answer: told {n} times that this is {WORDS[ev]}"
+                    _drop_watcher(root, t, x["workspace"], x["for"], line)
                     continue
                 if now - last < BACKOFF[min(n - 1, len(BACKOFF) - 1)]:
                     continue
@@ -617,8 +627,9 @@ def _take_back_gone(root: Path) -> list[str]:
             part = {"kind": "unwatch", "ticket": r["ref"], "for": r["for"]}
             text = f"{r['for']} no longer waits on {r['ref']}."
             with contextlib.suppress(Refused, OSError):
-                relay._message(root, r["workspace"], "text", _body(text, part, update=t is not None),
-                               ticket=t["id"] if t is not None else None)  # fmt: skip
+                # always the quiet marker (an older orch never starts a helper on it), with our ticket id even
+                # when that ticket is gone: the marker needs one
+                relay._message(root, r["workspace"], "text", _body(text, part), ticket=str(r.get("tid")))
                 out.append(str(r.get("tid")))
 
         def drop(d, r=r):
@@ -631,7 +642,11 @@ def _take_back_gone(root: Path) -> list[str]:
 def sync(root: Path, now: float | None = None) -> dict:
     """One pass, from the relay inbox: tell watchers about events (with back-off) and take back watches whose
     wait is gone. A program, no AI call."""
+    from orch import relay
+
     now = _now() if now is None else now
-    told = _tell_watchers(root, now)
-    back = _take_back_gone(root)
-    return {"told": told, "taken_back": back}
+    try:
+        with relay.locked(root, wait=0, name="watch-pass.lock"):  # one pass at a time: never sent twice
+            return {"told": _tell_watchers(root, now), "taken_back": _take_back_gone(root)}
+    except Refused:
+        return {"told": [], "taken_back": [], "busy": True}
