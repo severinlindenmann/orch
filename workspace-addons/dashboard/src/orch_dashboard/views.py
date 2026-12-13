@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
 import signal
@@ -81,7 +82,7 @@ def _tone(v):
 
 
 def _link(v):
-    return isinstance(v, str) and len(v) <= 500 and bool(_LINK.match(v))
+    return isinstance(v, str) and len(v) <= 500 and bool(_LINK.fullmatch(v))
 
 
 def _chip(c):
@@ -97,16 +98,17 @@ def _keys_only(d, allowed):
 
 def _action(a):
     """{op, args}: flat scalars only; never a command line (extra keys such as `command` break the view)."""
-    if not (_keys_only(a, ("op", "args")) and isinstance(a.get("op"), str) and _OP.match(a["op"])):
+    if not (_keys_only(a, ("op", "args")) and isinstance(a.get("op"), str) and _OP.fullmatch(a["op"])):
         return False
     args = a.get("args", {})
     return (
         isinstance(args, dict)
         and len(args) <= 6
         and all(
-            _KEY.match(str(k))
+            _KEY.fullmatch(str(k))
             and (
-                isinstance(v, (bool, int, float))
+                isinstance(v, bool)
+                or _finite(v)
                 or (isinstance(v, str) and len(v) <= 200 and "<" not in v and ">" not in v)
             )
             for k, v in args.items()
@@ -173,7 +175,7 @@ def _ticket_ref_ok(t):
     return (
         _keys_only(t, ("id", "key", "title", "status"))
         and isinstance(t.get("id"), str)
-        and bool(re.match(r"^t_[a-z0-9]{6,16}$", t["id"]))
+        and bool(re.fullmatch(r"^t_[a-z0-9]{6,16}$", t["id"]))
         and _display(t, "title")
         and _opt_text(t, "key", 24)
         and _opt(t, "status", _chip)
@@ -301,7 +303,7 @@ def _split_item_ok(it):
     return (
         _keys_only(it, ("id", "title", "state", "action", "question", "panel"))
         and isinstance(it.get("id"), str)
-        and bool(_SPLIT_ID.match(it["id"]))
+        and bool(_SPLIT_ID.fullmatch(it["id"]))
         and _display(it, "title", 80)
         and _chip(it.get("state"))
         and _opt(it, "action", _split_button_ok)
@@ -324,7 +326,7 @@ def _split_ok(b):
     return (
         _keys_only(b, ("type", "title", "param", "empty", "groups"))
         and _opt_text(b, "title", 60)
-        and _opt(b, "param", lambda v: isinstance(v, str) and bool(re.match(r"^[a-z]{1,12}$", v)))
+        and _opt(b, "param", lambda v: isinstance(v, str) and bool(re.fullmatch(r"^[a-z]{1,12}$", v)))
         and _opt(b, "empty", _empty)
         and isinstance(groups, list)
         and len(groups) <= 4
@@ -341,11 +343,16 @@ def _split_ok(b):
 
 
 def _by_key(v, ok):
-    return isinstance(v, dict) and len(v) <= 6 and all(_KEY.match(str(k)) and ok(x) for k, x in v.items())
+    return isinstance(v, dict) and len(v) <= 6 and all(_KEY.fullmatch(str(k)) and ok(x) for k, x in v.items())
+
+
+def _finite(v) -> bool:
+    """A JSON number: never NaN or Infinity (json.dumps sends them as words no browser parses, ORCH-3709)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
 def _num(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+    return _finite(v) and v >= 0
 
 
 def _chart_ok(b):
@@ -444,9 +451,7 @@ def _block_ok(b) -> bool:
     if t == "stat":
         v = b.get("value")
         return (
-            _display(b, "label", 40)
-            and (_display(b, "value", 24) or (isinstance(v, (int, float)) and not isinstance(v, bool)))
-            and _opt(b, "tone", _tone)
+            _display(b, "label", 40) and (_display(b, "value", 24) or _finite(v)) and _opt(b, "tone", _tone)
         )
     if t == "list":
         items = b.get("items")
@@ -472,8 +477,8 @@ def _block_ok(b) -> bool:
                     lambda i: (
                         _display(i, "title")
                         and _opt_text(i, "subtitle")
-                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_TAG.match(v)))
-                        and _opt(i, "icon", lambda v: isinstance(v, str) and bool(_ICON.match(v)))
+                        and _opt(i, "tag", lambda v: isinstance(v, str) and bool(_TAG.fullmatch(v)))
+                        and _opt(i, "icon", lambda v: isinstance(v, str) and bool(_ICON.fullmatch(v)))
                         and _opt(i, "when", _when)
                         and _opt(
                             i,
@@ -503,7 +508,7 @@ def _block_ok(b) -> bool:
             and all(
                 isinstance(d, dict)
                 and isinstance(d.get("date"), str)
-                and _DATE.match(d["date"])
+                and _DATE.fullmatch(d["date"])
                 and isinstance(d.get("items"), list)
                 and len(d["items"]) <= 20
                 and all(
@@ -512,7 +517,7 @@ def _block_ok(b) -> bool:
                         ("title",),
                         lambda i: (
                             _display(i, "title", 80)
-                            and _opt(i, "time", lambda v: isinstance(v, str) and bool(_HM.match(v)))
+                            and _opt(i, "time", lambda v: isinstance(v, str) and bool(_HM.fullmatch(v)))
                             and _opt_text(i, "every", 24)
                             and _opt_text(i, "note", 60)
                         ),
@@ -533,7 +538,9 @@ def _block_ok(b) -> bool:
                 _item_ok(
                     i,
                     ("at", "text"),
-                    lambda i: isinstance(i["at"], str) and bool(_TIME.match(i["at"])) and _display(i, "text"),
+                    lambda i: (
+                        isinstance(i["at"], str) and bool(_TIME.fullmatch(i["at"])) and _display(i, "text")
+                    ),
                 )
                 for i in items
             )
@@ -558,14 +565,14 @@ def _block_ok(b) -> bool:
             and _opt(b, "more", _int)
             and _meta(b)
             and _opt(b, "compact", lambda v: isinstance(v, bool))
-            and _opt(b, "filter", lambda v: isinstance(v, str) and bool(_KEY.match(v)))
+            and _opt(b, "filter", lambda v: isinstance(v, str) and bool(_KEY.fullmatch(v)))
             and _opt(b, "fold", lambda v: _int(v) and 1 <= v <= 100)
         ):
             return False
         if not all(
             isinstance(c, dict)
             and isinstance(c.get("key"), str)
-            and _KEY.match(c["key"])
+            and _KEY.fullmatch(c["key"])
             and _display(c, "label", 24)
             and c.get("type") in COL_TYPES
             for c in cols
@@ -583,12 +590,7 @@ def _block_ok(b) -> bool:
                 r, "actions", lambda v: isinstance(v, list) and len(v) <= 4 and all(map(_row_action_ok, v))
             )
             and all(
-                _KEY.match(str(k))
-                and (
-                    v is None
-                    or (isinstance(v, (int, float)) and not isinstance(v, bool))
-                    or _display(r["cells"], k)
-                )
+                _KEY.fullmatch(str(k)) and (v is None or _finite(v) or _display(r["cells"], k))
                 for k, v in r["cells"].items()
             )
             for r in rows
@@ -648,7 +650,7 @@ TRUST_STATES = ("new_key", "changed", "not_accepted", "not_valid", "withdrawn", 
 
 
 def _fp(v):
-    return isinstance(v, str) and bool(_FP.match(v))
+    return isinstance(v, str) and bool(_FP.fullmatch(v))
 
 
 def _contact_ok(c):
@@ -670,7 +672,7 @@ def _contact_ok(c):
             ),
         )
         and isinstance(c.get("id"), str)
-        and bool(_PEER.match(c["id"]))
+        and bool(_PEER.fullmatch(c["id"]))
         and _display(c, "name", 60)
         and _opt_text(c, "relay_name", 60)
         and c.get("kind") in ("workspace", "phone")
@@ -680,7 +682,7 @@ def _contact_ok(c):
         and _int(c.get("held"))
         and _opt(c, "refused", _int)
         and all(
-            _opt(c, k, lambda v: isinstance(v, str) and bool(_TIME.match(v)))
+            _opt(c, k, lambda v: isinstance(v, str) and bool(_TIME.fullmatch(v)))
             for k in ("accepted_at", "withdrawn_at")
         )
     )
@@ -714,7 +716,7 @@ def _message_ok(m):
     return (
         _keys_only(m, ("id", "who", "at", "text", "file", "task", "state", "note"))
         and isinstance(m.get("id"), str)
-        and bool(_MID.match(m["id"]))
+        and bool(_MID.fullmatch(m["id"]))
         and m.get("who") in ("you", "them")
         and _display(m, "at", 40)
         and _opt_text(m, "text")
@@ -745,7 +747,7 @@ def _conversation_ok(c):
     return (
         _keys_only(c, ("id", "name", "about", "last", "badge", "offline", "messages"))
         and isinstance(c.get("id"), str)
-        and bool(_WS.match(c["id"]))
+        and bool(_WS.fullmatch(c["id"]))
         and _display(c, "name", 60)
         and _opt_text(c, "about", 80)
         and _opt_text(c, "last", 60)
@@ -794,11 +796,11 @@ def _zones(z):
     reps = z.get("repeats", {}) if isinstance(z, dict) else None
     return (
         _keys_only(z, ("new", "repeats"))
-        and _opt(z, "new", lambda v: isinstance(v, str) and bool(_ZONE.match(v)))
+        and _opt(z, "new", lambda v: isinstance(v, str) and bool(_ZONE.fullmatch(v)))
         and isinstance(reps, dict)
         and len(reps) <= 500
         and all(
-            isinstance(k, str) and _ZONE_TID.match(k) and isinstance(x, str) and _ZONE.match(x)
+            isinstance(k, str) and _ZONE_TID.fullmatch(k) and isinstance(x, str) and _ZONE.fullmatch(x)
             for k, x in reps.items()
         )
     )
@@ -810,7 +812,7 @@ _ICON = re.compile(r"^[a-z][a-z-]{0,23}$")
 
 def _when(w):
     return _keys_only(w, ("at", "ends")) and all(
-        w.get(k) is None or (isinstance(w[k], str) and bool(_TIME.match(w[k]))) for k in ("at", "ends")
+        w.get(k) is None or (isinstance(w[k], str) and bool(_TIME.fullmatch(w[k]))) for k in ("at", "ends")
     )
 
 
@@ -826,7 +828,7 @@ def _find(f):
             _keys_only(x, ("label", "tag"))
             and _display(x, "label", 20)
             and isinstance(x.get("tag"), str)
-            and bool(_TAG.match(x["tag"]))
+            and bool(_TAG.fullmatch(x["tag"]))
             for x in filters
         )
     )
@@ -839,7 +841,7 @@ def check_view(v) -> dict | None:
         isinstance(v, dict)
         and v.get("schema") == "orch.addon-view/1"
         and isinstance(v.get("generated_at"), str)
-        and _TIME.match(v["generated_at"])
+        and _TIME.fullmatch(v["generated_at"])
         and isinstance(v.get("blocks"), list)
         and len(v["blocks"]) <= 40
         and _opt_text(v, "notice")

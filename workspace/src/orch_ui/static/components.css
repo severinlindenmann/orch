@@ -863,3 +863,22 @@ a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px
 .more-below.more-page:hover{border-color:var(--text-muted)}
 @media(max-width:720px){.more-below.more-page{left:50%;bottom:calc(var(--touch) + var(--s5) + env(safe-area-inset-bottom))}}
 @media(min-width:1280px){.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page){justify-content:center}.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page)>:not(.chev){display:none}}
+
+/* Start after a ticket (ORCH-4061, owner picked variant C of draft ORCH-4055).
+   .start-when: the New ticket block (which ticket, when it starts, one line what happens).
+   .wait-card: on the ticket page, the waiting ticket ("Starts when ORCH-12 is in Review", Start now, Remove the wait),
+   .next on the other ticket ("Next: ORCH-61 starts when this is in Review"), .attn when the other ticket was dropped. */
+.start-when { display: grid; gap: var(--s3); padding: var(--s4); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-2); }
+.start-when[hidden] { display: none; }
+.start-when-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.start-when-head h3 { margin: 0; font-size: var(--fs-body); }
+.start-when-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 12rem); gap: var(--s3); align-items: end; }
+.start-when-row label { display: grid; gap: var(--s2); min-width: 0; }
+.start-when-line { margin: 0; }
+.start-when-line.warn { color: var(--warning); }
+.wait-card { display: grid; gap: var(--s2); padding: var(--s4); border: 1px solid var(--border); border-left: 3px solid var(--paused); border-radius: var(--radius-card); background: var(--surface-2); }
+.wait-card.attn { border-left-color: var(--warning); }
+.wait-card.next { border-left-color: var(--working); }
+.wait-card p { margin: 0; }
+.wait-card .actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+@media (max-width: 640px) { .start-when-row { grid-template-columns: 1fr; } }

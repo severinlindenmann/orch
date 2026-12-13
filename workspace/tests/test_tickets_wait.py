@@ -16,7 +16,11 @@ def test_a_wait_on_a_ticket_stores_the_event_and_when_it_was_set(proj, run, new_
     assert code == 0
     w = tickets.load(proj, tid)["waiting_on"]
     assert w["kind"] == "ticket" and w["ref"] == other and w["on"] == "done" and w["at"]
-    assert "starts when it is Done" in tickets.load(proj, tid)["history"][-1]["text"]
+    line = tickets.load(proj, tid)["history"][-1]["text"]
+    assert "starts when it is Done" in line
+    key = tickets.load(proj, other).get("key")
+    if key:  # ORCH-4061: the line names the other ticket by its key (a page hides bare ids)
+        assert f"Waiting on ticket {key}:" in line
 
 
 def test_waiting_on_itself_is_refused(proj, run, new_ticket):
