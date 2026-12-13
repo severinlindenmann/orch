@@ -1572,6 +1572,8 @@ def _views(window: bytes):
     """Every reading of a window of bytes that could show a secret: UTF-8, Latin-1, and UTF-16 (either byte
     order, either alignment). No guessing which one the file "really" is: all of them are scanned."""
     yield window.decode("utf-8", "replace")
+    if b"\0" in window:  # NULs dropped: ASCII inside UTF-32 at any alignment, NUL-padded database fields
+        yield window.replace(b"\0", b"").decode("utf-8", "replace")
     yield window.decode("latin-1")
     for off in (0, 1):
         part = window[off : len(window) - ((len(window) - off) % 2)]
@@ -1665,6 +1667,7 @@ def _scan_bytes(
     code: bool = False,
     markup: bool = False,
     style: bool = False,
+    test: bool = False,
 ) -> list[dict]:
     """The hits of the first window and reading that has any, lines counted from the file's start."""
     from orch import pngpixels
@@ -1689,6 +1692,7 @@ def _scan_bytes(
                         labels=labels,
                         code=code,
                         shape=True,
+                        test=test,
                         markup=markup and not start,
                         style=style and not start,
                     )
@@ -1698,6 +1702,36 @@ def _scan_bytes(
             if start + step >= len(blob):
                 break
     return []
+
+
+def scan_file(
+    data: bytes,
+    root: Path | None = None,
+    *,
+    name: str | None = None,
+    strict: bool = False,
+    test: bool = False,
+) -> tuple[list[dict], bool]:
+    """(hits, inside) for one file: the one scan every door uses for file bytes (relay sends, publish uploads,
+    `orch secret scan`; R4.3, ORCH-3718). The file itself, then what is packed inside it (zip, docx and the
+    like, gzip, tar; nested, within one unpack budget), each in overlapping windows read in every encoding
+    (_views). name picks the code, page, style sheet and test-file readings for the file itself, never for
+    what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan cannot run
+    (a container over the budget too): callers refuse, never pass."""
+    for blob in _unpacked(data, [_UNPACK_LIMIT]):
+        own = blob is data
+        found = _scan_bytes(
+            blob,
+            root,
+            strict,
+            code=is_code(name) and own,
+            markup=is_markup(name) and own,
+            style=is_style(name) and own,
+            test=test and own,
+        )
+        if found:
+            return found, not own
+    return [], False
 
 
 def refuse_if_secret(
@@ -1718,22 +1752,8 @@ def refuse_if_secret(
     unpacked from it. Every file is read with the
     value-shape rule (find(shape=True)). The refusal names the file and the line (ORCH-2511), never the
     value."""
-    found: list[dict] = []
-    inside = False
     try:
-        for blob in _unpacked(data, [_UNPACK_LIMIT]):
-            own = blob is data
-            found = _scan_bytes(
-                blob,
-                root,
-                strict,
-                code=is_code(name) and own,
-                markup=is_markup(name) and own,
-                style=is_style(name) and own,
-            )
-            if found:
-                inside = not own
-                break
+        found, inside = scan_file(data, root, name=name, strict=strict)
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
         raise Refused(
             f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."

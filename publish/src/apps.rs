@@ -208,13 +208,75 @@ fn choose_port(st: &State) -> ApiResult<u16> {
 
 /// The lock of one app name: a deploy holds it from start to end, a delete takes it before the global
 /// `app_lock` (always in this order), the hourly sweep skips an app whose lock is taken.
-pub fn name_lock(st: &State, name: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-    st.app_names
+/// The map entry goes when its last user drops the returned handle (ORCH-4008: a deploy of every
+/// random name no longer grows the map until restart).
+pub fn name_lock(st: &State, name: &str) -> NameLock {
+    let lock = st
+        .app_names
         .lock()
         .unwrap()
         .entry(name.to_string())
         .or_default()
-        .clone()
+        .clone();
+    NameLock {
+        st: st.clone(),
+        name: name.to_string(),
+        lock: Some(lock),
+    }
+}
+
+/// A handle on one app name's lock (see `name_lock`); `lock()` / `try_lock()` through Deref.
+pub struct NameLock {
+    st: State,
+    name: String,
+    lock: Option<std::sync::Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl std::ops::Deref for NameLock {
+    type Target = tokio::sync::Mutex<()>;
+    fn deref(&self) -> &Self::Target {
+        self.lock.as_ref().expect("name lock")
+    }
+}
+
+impl Drop for NameLock {
+    fn drop(&mut self) {
+        // every clone and every drop of a handle happens under the map lock, so the count is exact here
+        let mut m = self.st.app_names.lock().unwrap();
+        if let Some(l) = self.lock.take() {
+            // 2 = the map's own and this one: nobody else holds or waits for the name
+            if std::sync::Arc::strong_count(&l) == 2
+                && m.get(&self.name)
+                    .is_some_and(|e| std::sync::Arc::ptr_eq(e, &l))
+            {
+                m.remove(&self.name);
+            }
+            drop(l);
+        }
+    }
+}
+
+/// The workspace's app count (ORCH-4008): a new app name past `workspace_max_apps` is refused. Checked
+/// before the bundle is read and again in the deploy under the app lock.
+pub fn app_quota(st: &State, w: &Workspace, name: &str) -> ApiResult<()> {
+    let max = st.cfg.workspace_max_apps;
+    if max <= 0 {
+        return Ok(());
+    }
+    let c = st.db.lock().unwrap();
+    if db::get_app(&c, name)?.is_some_and(|a| a.workspace == w.id) {
+        return Ok(());
+    }
+    if db::app_count(&c, &w.id)? >= max {
+        return Err(ApiError::new(
+            507,
+            "quota_exceeded",
+            format!(
+                "This workspace already has {max} apps, the most it may keep. Delete one first."
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A free app port, kept out of `choose_port` until the returned guard is dropped. Chosen under the global
@@ -364,11 +426,12 @@ async fn start_and_check(
     })
 }
 
-/// One workspace's place in `State::deploys`, given back when its deploy task ends.
-struct DeploySlot(State, String);
+/// One workspace's place in `State::deploys`, given back when its deploy task ends. Taken before the
+/// bundle is read (ORCH-4008).
+pub struct DeploySlot(State, String);
 
 impl DeploySlot {
-    fn take(st: &State, ws: &str) -> ApiResult<Self> {
+    pub fn take(st: &State, ws: &str) -> ApiResult<Self> {
         if !st.deploys.lock().unwrap().insert(ws.to_string()) {
             return Err(ApiError::new(
                 429,
@@ -392,13 +455,13 @@ impl Drop for DeploySlot {
 /// and uploads again cannot pile up builds behind the app lock.
 pub async fn deploy(
     st: &State,
+    slot: DeploySlot,
     w: &Workspace,
     name: &str,
     bytes: Bytes,
     expires_at: Option<String>,
     new_token: bool,
 ) -> ApiResult<Value> {
-    let slot = DeploySlot::take(st, &w.id)?;
     let (st, w, name) = (st.clone(), w.clone(), name.to_string());
     tokio::spawn(async move {
         let _slot = slot;
@@ -428,6 +491,7 @@ async fn deploy_now(
             return Err(ApiError::conflict("This app name is already taken."));
         }
         if existing.is_none() {
+            app_quota(st, w, name)?;
             // a new app never inherits the variables of an older app with the same name (fail closed)
             crate::appenv::remove(&st.cfg, name).map_err(|_| {
                 ApiError::internal("The old variables of this name could not be cleared.")
@@ -705,6 +769,9 @@ async fn deploy_inner(
             }
         }
     }
+    // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
+    let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
+    crate::bigfiles::nudge(st);
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
@@ -826,14 +893,19 @@ fn stable_url(st: &State, a: &AppRow) -> Option<String> {
 }
 
 pub fn app_json(st: &State, a: &AppRow) -> Value {
-    json!({
+    let mut v = json!({
         "name": a.name, "stack": a.stack, "store": a.store, "public": a.public,
         "reach": a.reach, "auth": !a.public,
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
         "stable_url": stable_url(st, a),
         "domain": crate::domains::of_app(st, &a.name, &a.workspace),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
-    })
+    });
+    // what is on the publish disk and what is in S3, only while big files go to S3 (ORCH-4026)
+    if let Some(s) = crate::bigfiles::app_storage(st, a) {
+        v["storage"] = s;
+    }
+    v
 }
 
 /// The app's own variables (ORCH-2484): names and set times only, never values.
@@ -967,7 +1039,15 @@ pub async fn remove(st: &State, name: &str) {
     rm_tree(&st.cfg.app_root(name)).await;
     let _ = std::fs::remove_file(st.cfg.log_path(name));
     let _ = crate::appenv::remove(&st.cfg, name);
-    let _ = db::delete_app(&st.db.lock().unwrap(), name);
+    // the row and its files in S3 go in one step (the big-files mover checks the row under the same lock)
+    let queued = {
+        let c = st.db.lock().unwrap();
+        let _ = db::delete_app(&c, name);
+        db::s3_drop(&c, "app", name, None).unwrap_or(0)
+    };
+    if queued > 0 {
+        crate::bigfiles::nudge(st);
+    }
 }
 
 /// Hands an app to another workspace (admin only, ORCH-2844). Its name, code, data and variables stay where
@@ -1529,7 +1609,7 @@ async fn handle_inner(st: State, name: String, rest: String, req: Request) -> Re
         return paused_page();
     }
     if app.stack == "static" {
-        return serve_static(&app, &rest).await;
+        return serve_static(&st, &app, &rest, range_of(&req)).await;
     }
     proxy(&st, &app, &rest, &query, req, false).await
 }
@@ -1792,7 +1872,7 @@ async fn host_inner(
         let Some(path) = percent_decode(&rest) else {
             return text(404, "Not found.");
         };
-        return serve_static(app, &path).await;
+        return serve_static(st, app, &path, range_of(&req)).await;
     }
     proxy(st, app, &rest, &query, req, true).await
 }
@@ -2230,7 +2310,7 @@ fn wake_fail(st: &State, name: &str, why: String) -> Box<Response> {
     wake_503()
 }
 
-fn content_type(p: &FsPath) -> &'static str {
+pub(crate) fn content_type(p: &FsPath) -> &'static str {
     match p.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "html" | "htm" | "md" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
@@ -2250,20 +2330,49 @@ fn content_type(p: &FsPath) -> &'static str {
     }
 }
 
-async fn serve_static(app: &AppRow, rest: &str) -> Response {
+/// The Range header of a request (passed on for files in S3).
+fn range_of(req: &Request) -> Option<String> {
+    req.headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// A static app's file. `st` finds a big file the mover put in S3 (ORCH-4026): it streams from there, or
+/// for pictures, audio and video of an app open to everyone, the browser gets a short presigned redirect.
+async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String>) -> Response {
     let root = PathBuf::from(&app.code_dir);
     let mut p = root.clone();
+    let mut parts = Vec::new();
     for c in rest.split('/').filter(|c| !c.is_empty()) {
         if c == ".." || c.starts_with('.') {
             return text(404, "Not found.");
         }
         p.push(c);
+        parts.push(c);
     }
     if p.is_dir() {
         let h = p.join("index.html");
         p = if h.is_file() { h } else { p.join("index.md") };
     }
-    if p == root.join("app.toml") || !p.is_file() {
+    if p == root.join("app.toml") {
+        return text(404, "Not found.");
+    }
+    if !p.is_file() {
+        if st.s3.is_some() && !parts.is_empty() {
+            if let Some(o) = crate::bigfiles::app_object(st, app, &parts.join("/")) {
+                let open = app.public && app.reach != "private";
+                return crate::bigfiles::serve_object(
+                    st,
+                    &o,
+                    crate::bigfiles::media_type(&p),
+                    range.as_deref(),
+                    open,
+                    false,
+                )
+                .await;
+            }
+        }
         return text(404, "Not found.");
     }
     if p.extension().is_some_and(|e| e == "md") {

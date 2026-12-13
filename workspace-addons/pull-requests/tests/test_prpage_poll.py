@@ -154,6 +154,91 @@ def test_gh_fetch_errors_are_plain():
         gh.fetch("acme/app; rm -rf /")
 
 
+def _partial_gh(tmp_path, monkeypatch, body: dict, code: int = 1):
+    """A fake gh on PATH: prints `body` as GitHub's answer, exits `code` (gh exits 1 on any GraphQL error) and
+    writes the arguments it got, one per line, to args.txt."""
+    import os
+    import sys
+
+    (tmp_path / "answer.json").write_text(json.dumps(body))
+    script = tmp_path / "gh"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys\n"
+        f"d = pathlib.Path({str(tmp_path)!r})\n"
+        "(d / 'args.txt').write_text('\\n'.join(sys.argv[1:]))\n"
+        "sys.stdout.write((d / 'answer.json').read_text())\n"
+        "sys.stderr.write('gh: Could not resolve to a PullRequest with the number of 99999.\\n')\n"
+        f"sys.exit({code})\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}")
+    return tmp_path / "args.txt"
+
+
+def test_unknown_linked_number_keeps_the_rest(tmp_path, monkeypatch):
+    """ORCH-3814: a linked number that is no pull request (deleted, a typo, an issue) is gone; the open list and
+    the other linked ones are still read, though gh exits 1."""
+    body = {
+        "data": {"repository": {"viewerPermission": "WRITE", "open": {"nodes": [gql_pr(1)]}, "p99999": None,
+                                "p4": gql_pr(4, "MERGED")}},
+        "errors": [{"type": "NOT_FOUND", "path": ["repository", "p99999"],
+                    "message": "Could not resolve to a PullRequest with the number of 99999."}],
+    }  # fmt: skip
+    _partial_gh(tmp_path, monkeypatch, body)
+    got = gh.fetch("acme/app", [4, 99999])
+    assert [r["number"] for r in got["open"]] == [1]
+    assert sorted(got["linked"]) == [4]
+    assert got["own"] is True
+
+
+def test_an_error_outside_the_linked_numbers_still_fails(tmp_path, monkeypatch):
+    """An error on the open list (or one without a path) is no partial answer orch may trust: the repository is
+    marked unreadable as before, never shown with an empty open list."""
+    import pytest
+
+    body = {
+        "data": {"repository": {"viewerPermission": "WRITE", "open": None, "p4": gql_pr(4)}},
+        "errors": [{"type": "INTERNAL", "path": ["repository", "open"], "message": "Something went wrong"}],
+    }
+    _partial_gh(tmp_path, monkeypatch, body)
+    with pytest.raises(gh.GhError, match="could not be read just now"):
+        gh.fetch("acme/app", [4])
+    body["errors"] = [{"message": "API rate limit exceeded"}]
+    (tmp_path / "answer.json").write_text(json.dumps(body))
+    with pytest.raises(gh.GhError):
+        gh.fetch("acme/app", [4])
+    (tmp_path / "answer.json").write_text(json.dumps({"data": None, "errors": body["errors"]}))
+    with pytest.raises(gh.GhError):
+        gh.fetch("acme/app", [4])
+    gone = {"type": "NOT_FOUND", "path": ["repository", "p99999"], "message": "Could not resolve"}
+    for other in (
+        {
+            "type": "INTERNAL",
+            "path": ["repository", "p4"],
+            "message": "timeout",
+        },  # a pull request that exists
+        {"type": "NOT_FOUND", "path": ["repository", "p4", "commits"], "message": "inside one"},
+        {"type": "INTERNAL", "path": ["repository", "open"], "message": "open list"},
+    ):
+        body = {"data": {"repository": {"viewerPermission": "WRITE", "open": {"nodes": []}, "p4": None,
+                                        "p99999": None}}, "errors": [gone, other]}  # fmt: skip
+        (tmp_path / "answer.json").write_text(json.dumps(body))
+        with pytest.raises(gh.GhError):
+            gh.fetch("acme/app", [4, 99999])
+
+
+def test_owner_and_name_go_to_github_as_text(tmp_path, monkeypatch):
+    """-F would turn an owner or repository called true, null or 1234 into a JSON value: always -f."""
+    body = {"data": {"repository": {"viewerPermission": "READ", "open": {"nodes": []}}}}
+    args = _partial_gh(tmp_path, monkeypatch, body, code=0)
+    gh.fetch("1234/true", [])
+    sent = args.read_text().splitlines()
+    assert "-F" not in sent
+    assert sent[sent.index("owner=1234") - 1] == "-f"
+    assert sent[sent.index("name=true") - 1] == "-f"
+
+
 def test_closed_tickets_are_never_refreshed(prws):
     """The core refuses add-on writes to done/dropped tickets; asking every pass spams the refused-change check."""
     add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}], status="done")

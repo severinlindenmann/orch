@@ -171,7 +171,9 @@ def _mac(root: Path, stamp: str) -> str:
             os.link(tmp, kf)  # whole or not there: a reader never sees a half-written key
         except FileExistsError:
             if kf.stat().st_size != 32:
-                os.replace(tmp, kf)
+                from orch import procs
+
+                procs.replace(tmp, kf)  # waits out a reader holding it on Windows (ORCH-3981)
         finally:
             with contextlib.suppress(OSError):
                 tmp.unlink()
@@ -453,7 +455,7 @@ def replace_key(root: Path, name: str, value: str, by: str | None = None) -> dic
 def after(root: Path, name: str) -> dict:
     """Check every login again (the warning goes away by itself) and, when this one works now, let the
     tickets that wait only for it go on. {state, ends_at, went_on}."""
-    doc = health.check(root)
+    doc = health.check(root, go_on=False)  # this one says which tickets went on
     row = next((r for r in doc["items"] if r.get("name") == name), None)
     st = (row or {}).get("state")
     went: list[str] = []
@@ -464,9 +466,21 @@ def after(root: Path, name: str) -> dict:
 
 def _waits_for_login(t: dict) -> bool:
     w = t.get("waiting_on") or {}
-    return (
-        t.get("status") == "waiting" and w.get("start") is True and "login" in str(w.get("ref") or "").lower()
-    )
+    if t.get("status") != "waiting":
+        return False
+    return w.get("signin") is True or (w.get("start") is True and "login" in str(w.get("ref") or "").lower())
+
+
+def waits_for_signin(t: dict) -> bool:
+    """ORCH-3774: a ticket that waits only for the helper's sign-in (an answer or a Save while signed out)."""
+    w = t.get("waiting_on") or {}
+    return _prepare_waits_for_signin(t) or (t.get("status") == "waiting" and w.get("signin") is True)
+
+
+def _prepare_waits_for_signin(t: dict) -> bool:
+    """ORCH-3774: Save while the helper was signed out: the ticket is prepared once the sign-in works."""
+    p = t.get("prepare") if isinstance(t.get("prepare"), dict) else {}
+    return t.get("status") == "open" and p.get("state") == "waiting" and p.get("signin") is True
 
 
 def go_on(root: Path, helper: str | None) -> list[str]:
@@ -480,6 +494,10 @@ def go_on(root: Path, helper: str | None) -> list[str]:
     went = []
     for t in tickets.list_all(root):
         try:
+            if _prepare_waits_for_signin(t):
+                if adapters.load(adapters.chosen(root), root)["adapter"] == helper:
+                    runs.start(root, t["id"], runs_live.AUTOMATION_BY, prepare=True)
+                continue
             if not _waits_for_login(t):
                 continue
             tid = t["id"]

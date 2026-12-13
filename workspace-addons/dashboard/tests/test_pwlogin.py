@@ -139,7 +139,9 @@ def test_set_up_sign_in_and_stay_signed_in_from_another_device(live):
     # a second browser on the network address: both steps, then signed in as Anna for 30 days (renewed on use)
     b, out = sign_in(port, key=key)
     assert out["person"] == "Anna" and not out["recovered"]
-    assert b.max_age == dashlogin.CAP_DAYS * 86400 or b.max_age >= dashlogin.IDLE_DAYS * 86400 - 5
+    # the cookie lives to the hard cap; the server record ends it sooner without use (R4.1a, ORCH-3714):
+    # a cookie of IDLE_DAYS from sign-in would be dropped on day 30 although every day's use renewed the record
+    assert b.max_age == dashlogin.CAP_DAYS * 86400
     st, me = b.json("GET", "/session/me")
     assert me["login"] == "password" and me["person"] == "Anna" and me["sid"]
     rows = dashlogin.list_sessions(root)

@@ -936,3 +936,70 @@ def test_the_regular_check_brings_old_entries_up_to_date_once_when_it_starts(cli
     assert svc_cli.refresh_pass(ws) == [
         "Web preview: could not bring its entry up to date (launchctl said no)."
     ]
+
+
+# ---------------------------------------------------------------- ORCH-3853: parallel adds, file trouble
+
+
+def test_a_second_add_of_the_same_id_at_the_same_moment_is_refused(cli, ws, fake, monkeypatch):
+    """Two adds both passed the 'is it free' look: the one that saves second is refused and changes nothing."""
+    from orch_services import store
+
+    assert _add(cli, "web")[0] == 0
+    path = ws / ".orch/addons/services/services/web.json"
+    first = path.read_bytes()
+    fake.calls.clear()
+    monkeypatch.setattr(
+        store, "exists", lambda root, sid: False
+    )  # the other add's look came before this save
+    code, out = jrun(cli, "add", "Other", "--id", "web", "--", "python3", "-m", "other")
+    assert code == 2 and "already a service web" in out["error"]
+    assert path.read_bytes() == first and ("install", "web") not in fake.calls
+    assert not [p for p in path.parent.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_store_create_has_one_winner(ws):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from orch_services import store
+
+    def one(i):
+        try:
+            store.create(ws, {"schema": store.SCHEMA, "id": "web", "name": f"n{i}", "command": ["x"]})
+            return i
+        except store.Refused:
+            return None
+
+    with ThreadPoolExecutor(8) as ex:
+        won = [i for i in ex.map(one, range(8)) if i is not None]
+    assert len(won) == 1
+    assert store.get(ws, "web")["name"] == f"n{won[0]}"
+
+
+def test_remove_says_so_when_the_record_cannot_be_deleted(cli, ws, fake, monkeypatch):
+    from orch_services import store
+
+    assert _add(cli, "web")[0] == 0
+
+    def deny(root, sid):
+        raise PermissionError(13, "Permission denied", str(ws / f"{sid}.json"))
+
+    monkeypatch.setattr(store, "delete", deny)
+    code, out = jrun(cli, "remove", "web")
+    assert code == 2
+    assert "Stopped and removed the job of Web preview" in out["error"] and "web.json" in out["error"]
+
+
+def test_a_file_orch_may_not_change_is_one_sentence_not_a_traceback(cli, ws, fake, monkeypatch):
+    from orch_services import store
+
+    assert _add(cli, "web")[0] == 0
+
+    def deny(root, rec):
+        raise PermissionError(13, "Permission denied", str(ws / "web.json"))
+
+    monkeypatch.setattr(store, "save", deny)
+    code, out, err = cli("important", "web", "on")
+    assert code == 2 and out == ""
+    assert err.startswith("Refused: orch could not read or change the file web.json (Permission denied)")
+    assert "Traceback" not in err

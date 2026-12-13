@@ -317,7 +317,7 @@ for s, err in sent:
         got = b""
         while chunk := s.recv(65536):
             got += chunk
-        if got.startswith(b"HTTP/1.0 200"):
+        if got.startswith((b"HTTP/1.0 200", b"HTTP/1.1 200")):  # ORCH-3907: answered as 1.1, closed for 1.0
             ok += 1
         else:
             bad, first = bad + 1, first or repr(got[:40])

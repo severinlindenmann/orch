@@ -77,6 +77,7 @@ class Sample:
     swap_used_gb: float | None
     disks: list[Disk]
     procs: list[Proc]
+    procs_ok: bool = True  # False: the program list could not be read (ps failed or took too long), not "none run"
 
     @property
     def memory_pct(self) -> float | None:
@@ -439,19 +440,76 @@ def program_name(args: str) -> str:
     return (re.split(r"[\\/]", first)[-1] or first)[:80]
 
 
-def processes() -> list[Proc]:
-    if WINDOWS:
+def _win_started(pid: int) -> float | None:
+    """Windows: when a process started (epoch seconds, GetProcessTimes), else None (gone, or not ours to open).
+    Without it no program would have an age: Monitor could not tell orch's programs and stop rules skipped all."""
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)  # own handle: never change the shared windll's types
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.GetProcessTimes.restype = wintypes.BOOL
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        c, e, kt, ut = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(h, *(ctypes.byref(x) for x in (c, e, kt, ut))):
+            return None
+        ticks = (c.dwHighDateTime << 32) | c.dwLowDateTime
+        return ticks / 1e7 - 11644473600 if ticks else None
+    finally:
+        k.CloseHandle(h)
+
+
+def _win_table() -> list[tuple[int, int, str]]:
+    from orch.procs import _win_processes  # (pid, ppid, exe name) from the system snapshot
+
+    return _win_processes()
+
+
+def processes_windows(now: float | None = None) -> list[Proc]:
+    """Every process with its age, so launch records and the start-time check before a stop work on Windows."""
+    now = time.time() if now is None else now
+    try:
+        table = _win_table()
+    except (ImportError, OSError, ValueError, AttributeError):
+        return []
+    starts: dict[int, float | None] = {}
+    for pid, _ppid, _name in table:
         try:
-            from orch.procs import _win_processes  # (pid, ppid, exe name) from the system snapshot
-        except ImportError:
-            return []
-        try:
-            return [Proc(pid, ppid, None, 0.0, 0.0, None, name[:80], name) for pid, ppid, name in _win_processes()]
+            st = _win_started(pid) if pid > 4 else None  # 0 idle, 4 System: never opened
         except (OSError, ValueError, AttributeError):
-            return []
+            st = None
+        if st is not None and st > now + 1:  # started after the snapshot: the pid was reused in between
+            st = None
+        starts[pid] = st
+    out = []
+    for pid, ppid, name in table:
+        st, pst = starts[pid], starts.get(ppid)
+        # Windows keeps a child's parent pid after the parent ended, and that pid may be reused: a link counts only
+        # when the parent's start is known and not after the child's, else a stranger could look like orch's child.
+        if pst is None or st is None or pst > st + 1:
+            ppid = 0
+        age = max(0.0, now - st) if st is not None else None
+        out.append(Proc(pid, ppid, None, 0.0, 0.0, age, name[:80], name))
+    return out
+
+
+def processes() -> list[Proc]:
+    return read_processes() or []
+
+
+def read_processes() -> list[Proc] | None:
+    """The program list, or None when it could not be read. A real list is never empty (it holds this program
+    itself), so an empty one means the tool failed or took too long: unknown, not "nothing runs"."""
+    if WINDOWS:
+        return processes_windows() or None
     # -ww: Linux ps cuts args at 80 columns when piped, so a pattern late in a long line was never seen
     exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
-    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
+    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15)) or None
 
 
 # ---------------------------------------------------------------- one sample
@@ -463,7 +521,7 @@ def cores() -> int:
 
 def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
     meter = meter or CpuMeter()
-    procs = processes() if with_procs else []
+    procs = read_processes() if with_procs else []
     n = cores()
     total, avail, level, swap = memory()
     return Sample(
@@ -476,5 +534,6 @@ def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
         pressure_level=level,
         swap_used_gb=swap,
         disks=disks(),
-        procs=procs,
+        procs=procs or [],
+        procs_ok=procs is not None,
     )

@@ -34,7 +34,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | an AI tool working | its adapter label (Claude, Codex, ...) | `agent:<tool>` | Bot, Agent, Agents (the screen word is helper; add-on texts are word-checked too) |
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
-| the phone's place with each workspace's pinned pages and dashboard (owner pick D1, ORCH-3542) | Start (bottom bar: Chats, Start); Open dashboard | `pins`, `dashboard_url` (relay) | Launcher |
+| the phone's place with each workspace's pinned pages and dashboard (owner pick D1, ORCH-3542) | Start (bottom bar: Chats, Start); Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
 | another workspace | its name (landing-site) | `ws_...` | Peer, Node |
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |
 | outside item | its tool's name + its own word ("GitHub issue", "Jira issue") | web reference | "Issue" alone |
@@ -49,7 +49,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a login, connection or key that is fine | Works | - | Working well |
 | a login that ends in a few days | Runs out soon · <date> | - | Expires, Ends in |
 | a login that stopped working | Needs renewing | - | Expired, Login ended |
-| a login whose check never passed here (a helper tool found but never signed in; ORCH-3402) | Not signed in yet ("Codex is not signed in yet." + its sign-in step; button Sign in) | `orch logins` | Stopped working, Needs renewing, Expired, Logged out |
+| a login whose check never passed here (a helper tool found but never signed in; ORCH-3402, ORCH-3732) | Not signed in yet ("Codex is not signed in yet. Helpers start no new work until you sign in." on every page; button Sign in) | `orch logins` | Stopped working, Needs renewing, Expired, Logged out, Open a terminal |
 | a connection that does not answer | Cannot be reached | - | Offline, Not answering |
 | a connection the helper tool did not test this time (ORCH-3154; never a warning) | Not checked | - | Unknown, Skipped |
 | start a new login for a tool | Renew (button) | - | Re-authenticate, Log in again |
