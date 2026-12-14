@@ -53,3 +53,8 @@ def test_a_code_alone_after_a_line_that_names_one():
         "4000 trips loaded",
     ]
     assert hide_lines(["loaded:", FAKE]) == ["loaded:", FAKE]
+
+
+def test_a_code_alone_on_the_first_line_read_is_hidden():
+    """Security review: the line before the window is not known (more blank lines than the context), so fail closed."""
+    assert hide_lines(["", FAKE, "next"]) == ["", "••••••", "next"]

@@ -94,8 +94,8 @@ def _names_code_at_end(line: str) -> bool:
 
 def hide_lines(lines: list[str]) -> list[str]:
     """Every line through hide_line; a code alone on a line counts after a line that names one (blank lines between
-    are skipped)."""
-    out, named = [], False
+    are skipped), and as the first line read, whose line before is not known."""
+    out, named = [], True  # fail closed: before the first line read, a `Your code:` may have been cut off
     for ln in lines:
         out.append(hide_line(ln, named))
         if ln.strip():
