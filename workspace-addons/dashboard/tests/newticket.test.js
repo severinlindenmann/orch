@@ -290,7 +290,7 @@ test('helper choice: only the helpers this workspace has, by name only, distinct
   assert.equal(hs[0].description, undefined, 'owner, 25 Nov: no "good at" line');
   assert.equal(c.ticketHelpers(null).length, 0);
 });
-test('several helpers: a short list, each once, no "good at" line; a non-default choice is the owner and names the lines. One helper: its name. None: no box', async () => {
+test('several helpers: a short list, each once, no "good at" line; a non-default choice is the owner and names the lines. One helper or none: no box', async () => {
   const s = setupWith({agents:[{name:'claude', label:'Claude', chosen:true}, {name:'codex', label:'Codex', description:'Websites and code'}, {name:'copilot', label:'Copilot', found:false}]});
   const radios = walk(s.d).filter(n => n.name === 'helper');
   assert.deepEqual(radios.map(r => r.value), ['claude', 'codex'], 'a helper not found here is not offered');
@@ -299,18 +299,18 @@ test('several helpers: a short list, each once, no "good at" line; a non-default
   assert.doesNotMatch(text(box), /Websites and code/);
   assert.match(text(box), /^HelperClaudeDefaultCodex$/);
   const lines = () => walk(s.d).filter(n => n.className.includes('new-ticket-what')).map(n => n.textContent);
-  assert.deepEqual(lines(), ['Goes to Tickets. Claude may prepare a short plan; no work starts.', 'Claude begins at once. This may cost money.']);
+  assert.deepEqual(lines(), ['Saving uses a little paid helper time: your helper writes a short plan. The work does not start.', 'Your helper begins at once. This uses paid helper time.']);
   radios[0].checked = false; radios[1].checked = true; await radios[1].fire('change');
-  assert.deepEqual(lines(), ['Goes to Tickets. Codex may prepare a short plan; no work starts.', 'Codex begins at once. This may cost money.']);
-  assert.match(text(walk(s.d).find(n => n.className.includes('new-ticket-plan'))), /Codex waits for your OK before work begins\./);
+  assert.deepEqual(lines(), ['Saving uses a little paid helper time: your helper writes a short plan. The work does not start.', 'Your helper begins at once. This uses paid helper time.']);
+  assert.match(text(walk(s.d).find(n => n.className.includes('new-ticket-plan'))), /Your helper waits for your OK before work begins\./);
   s.input.value = 'Work'; await s.input.fire('input'); await s.form.fire('submit');
   assert.equal(s.calls[0].args.owner, 'agent:codex');
   const one = setupWith({agents:[{name:'claude', label:'Claude'}]});
   assert.equal(walk(one.d).some(n => n.name === 'helper'), false);
-  assert.equal(walk(one.d).find(n => n.className === 'new-ticket-helper-fixed').textContent, 'Claude');
+  assert.equal(walk(one.d).some(n => n.className === 'new-ticket-helper-fixed' || n.className.includes('new-ticket-helper')), false, 'ORCH-3743: one helper, no box with its tool name');
   const same = setupWith({agents:[{name:'helper', label:'Helper'}]});
   assert.equal(walk(same.d).some(n => n.className === 'new-ticket-helper-fixed' || n.className.includes('new-ticket-helper')), false, 'no dead Helper / Helper row');
-  assert.match(text(walk(same.d).find(n => n.className.includes('new-ticket-what'))), /^Goes to Tickets\. Your helper may prepare/);
+  assert.match(text(walk(same.d).find(n => n.className.includes('new-ticket-what'))), /^Saving uses a little paid helper time: your helper writes a short plan\./);
   const none = setupWith({agents:[]});
   assert.equal(walk(none.d).some(n => n.name === 'helper' || n.className === 'new-ticket-helper-fixed'), false);
   assert.match(text(walk(none.d).find(n => n.className.includes('new-ticket-what'))), /No helper is set up yet, so nothing starts/);
@@ -727,8 +727,8 @@ test('ORCH-1852: with a helper, Start now stays explicit with its cost said; Sav
   const s = pageSetup({prepare:true});
   const [saveCell, startCell] = requestRow(s).children;
   assert.deepEqual([saveCell, startCell].map(cell => cell.children.map(n => n.textContent)), [
-    ['Save ticket', 'Goes to Tickets. Claude may prepare a short plan; no work starts.'],
-    ['Start now', 'Claude begins at once. This may cost money.', '', '']], 'each button with its own line right under it');
+    ['Save ticket', 'Saving uses a little paid helper time: your helper writes a short plan. The work does not start.'],
+    ['Start now', 'Your helper begins at once. This uses paid helper time.', '', '']], 'each button with its own line right under it');
   assert.ok(walk(startCell).some(n => n.name === 'plan_first'), 'Show me the plan first sits under Start now');
   assert.deepEqual(buttonsOf(requestRow(s)), ['Save ticket', 'Start now', 'Cancel'], 'side by side: the filled default first, the costly choice outlined beside it, Cancel last');
   assert.doesNotMatch(startNow(s).className, /primary/);
@@ -740,11 +740,11 @@ test('ORCH-1852: with a helper, Start now stays explicit with its cost said; Sav
   await s.form.fire('submit');  // what the browser does next: a submit with no Start now press
   assert.deepEqual(s.calls.map(x => x.op + (x.args.prepare ? ':prepare' : '')), ['ticket.new', 'run.start:prepare']);
   const off = pageSetup({prepare:false});
-  assert.match(text(whatOf(off)), /^Goes to Tickets as you wrote it\. Nothing starts\./);
+  assert.match(text(whatOf(off)), /^Costs nothing\. Goes to Tickets as you wrote it; nothing starts\./);
 });
 test('ORCH-3411: Save ticket says what one preparation costs while preparing is on, nothing when it is off', () => {
   const on = pageSetup({settings:{...HELPER, prepare_on_save:true, prepare_cost:'about $0.50'}});
-  assert.equal(text(whatOf(on)), 'Goes to Tickets. Claude may prepare a short plan (about $0.50); no work starts.');
+  assert.equal(text(whatOf(on)), 'Saving costs about $0.50: your helper writes a short plan. The work does not start.');
   const off = pageSetup({settings:{...HELPER, prepare_on_save:false, prepare_cost:'about $0.50'}});
   assert.doesNotMatch(text(whatOf(off)), /\$/, 'off: nothing is prepared, so no cost');
 });
@@ -862,8 +862,8 @@ test('ORCH-3732: signed out, Start now is off with the sentence and Sign in; no 
   radios[0].checked = true; await radios[0].fire('change');
   const lines = () => walk(s.d).filter(n => n.className.includes('new-ticket-what')).map(n => n.textContent);
   assert.equal(startNow(s).disabled, true, 'Start now is off while Codex is not signed in');
-  assert.equal(lines()[1], 'Codex is not signed in yet. Helpers start no new work until you sign in.');
-  assert.equal(lines()[0], 'Goes to Tickets as you wrote it. Nothing starts until you sign in.', 'no plan or cost promised');
+  assert.equal(lines()[1], 'Your helper is not signed in yet. Helpers start no new work until you sign in.');
+  assert.equal(lines()[0], 'Costs nothing. Goes to Tickets as you wrote it; nothing starts until you sign in.', 'no plan or cost promised');
   assert.equal(startNow(s)['aria-describedby'], 'new-ticket-start-why');
   const fix = walk(s.d).find(n => n.className === 'start-fix');
   assert.equal(fix.hidden, false); assert.equal(text(fix), 'Sign in');
@@ -871,7 +871,7 @@ test('ORCH-3732: signed out, Start now is off with the sentence and Sign in; no 
   assert.doesNotMatch(text(s.d), /terminal|codex login/i);
   radios[0].checked = false; radios[1].checked = true; await radios[1].fire('change');
   assert.equal(startNow(s).disabled, false, 'Claude is signed in: Start now works');
-  assert.equal(lines()[1], 'Claude begins at once. This may cost money.');
+  assert.equal(lines()[1], 'Your helper begins at once. This uses paid helper time.');
   assert.equal(walk(s.d).find(n => n.className === 'start-fix').hidden, true);
 });
 // Outside review (ORCH-3732): a state change while a save runs never turns Start now back on (no second start).
@@ -914,9 +914,9 @@ test('ORCH-4061: Start after a ticket sits in the file row, opens the block and 
   assert.equal(selects[0].children.map(o => o.value).join(), 't_new002,t_rev003,t_old001');
   assert.equal(selects[0].children[0].textContent, 'ORCH-12 · Pricing page · Working');
   assert.equal(selects[1].value, 'review');
-  assert.match(text(box), /ORCH-12 is Working now\. This ticket waits; Claude starts when ORCH-12 is in Review/);
+  assert.match(text(box), /ORCH-12 is Working now\. This ticket waits; your helper starts when ORCH-12 is in Review/);
   assert.equal(saveBtn(s).textContent, 'Save and wait');
-  assert.match(text(s.d), /Nothing starts now\. When it starts it may cost money\./);
+  assert.match(text(s.d), /Costs nothing now\. When it starts it uses paid helper time\./);
   assert.equal(startNow(s).parent.hidden, true, 'Start now steps aside');
   s.input.value = 'Write the newsletter'; await s.input.fire('input');
   await s.form.fire('submit');
@@ -933,7 +933,7 @@ test('ORCH-4061: Remove takes the choice back; an other ticket already in Review
   await swToggle(s).click();
   const pick = walk(swBox(s)).find(n => n.tag === 'select');
   pick.value = 't_rev003'; await pick.fire('change');
-  assert.match(text(swBox(s)), /ORCH-15 is already in Review: Claude starts as soon as you save\./);
+  assert.match(text(swBox(s)), /ORCH-15 is already in Review: your helper starts as soon as you save\./);
   assert.equal(saveBtn(s).textContent, 'Save and start');
   s.input.value = 'Use the price list'; await s.input.fire('input');
   await s.form.fire('submit');

@@ -239,7 +239,7 @@ test('the status line under Your helper: ready, working on a ticket, not running
   c.state.services = [];
   c.state.logins = {items:[{name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, sign_in:'codex login'}]};
   assert.match(line().textContent, /^Not signed in yet$/);
-  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Codex is not signed in yet. Helpers start no new work until you sign in.');
+  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Your helper is not signed in yet. Helpers start no new work until you sign in.');
 });
 test('files on a message are small cards that open the file from the Chat ticket', () => {
   const c = context();

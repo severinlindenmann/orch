@@ -89,7 +89,8 @@ function liveWallSummary(sessions, total, tiles) {
   return out;
 }
 // "1 session", "2 sessions"
-function liveWallSessions(n) { return n + (n === 1 ? ' session' : ' sessions'); }
+// ORCH-3743 (R7.5): the person counts helpers, not sessions
+function liveWallSessions(n) { return n + (n === 1 ? ' helper' : ' helpers'); }
 // What the wall shows under its filter: the bands, or one state (loading, error, empty, no match). An error only before
 // the first answer: a read that fails later keeps the sessions on the wall (the next read tries again by itself).
 function liveWallView(ready, failed, total, shown) {
@@ -238,7 +239,7 @@ function liveWallResults(s) {
   return t && typeof resultsHost === 'function' ? resultsHost(t.id, {key:'wall-results-' + s.id, max:typeof RESULTS_TILE === 'number' ? RESULTS_TILE : 1, cls:'wall-results', label:'Results of ' + liveWallLabel(s)}) : null;
 }
 function liveWallLine(s, pinned) {
-  const meta = [liveTool(s), liveWarm(s)].filter(Boolean), now = liveNow(s);
+  const meta = [liveWarm(s)].filter(Boolean), now = liveNow(s);
   const said = now && ![s.word, LIVE_WALL_WORD[s.status]].includes(now) ? now : '';  // "Idle" once, not twice
   return h('div', {className:'wall-line', 'data-s':s.status, 'data-key':'wall-tile-' + s.id, 'data-tile':s.id, 'data-wall-extra':s.wall === 'need' ? '1' : null},
     liveWallOpen(s, 'wall-lopen', liveWallStat(s), h('span', {className:'wall-key'}, s.key || ''), h('span', {className:'wall-tt'}, liveName(s)),
@@ -247,7 +248,7 @@ function liveWallLine(s, pinned) {
     liveWallStart(s), liveWallTicketLink(s), liveWallPin(s, pinned), ...liveWallEnd(s));
 }
 const LIVE_WALL_BANDS = [
-  ['pin', 'Pinned', 'Nothing is pinned. Pin a session to keep it here.'],
+  ['pin', 'Pinned', 'Nothing is pinned. Pin a helper to keep it here.'],
   ['need', 'Needs you and working', 'Nothing needs you and no helper is working right now.'],
   ['queue', 'In line', ''],
   ['idle', 'Idle and no session', 'Nothing is idle right now.'],
@@ -258,7 +259,7 @@ function liveWallEmpty(id, empty, b) {
   const pinned = Array.isArray(b?.pin) ? b.pin : [];
   const idle = pinned.filter(s => (s.status === 'idle' || s.status === 'closed') && !liveWallAsks(s)).length;
   const busy = pinned.length - idle - pinned.filter(s => s.status === 'in-line').length;
-  if (id === 'idle') return idle ? (idle === 1 ? 'The idle session is pinned above.' : 'The idle sessions are pinned above.') : 'Nothing is idle right now.';
+  if (id === 'idle') return idle ? (idle === 1 ? 'The idle helper is pinned above.' : 'The idle helpers are pinned above.') : 'Nothing is idle right now.';
   if (id === 'need' && busy) return 'Nothing needs you outside Pinned.';
   return empty;
 }
@@ -335,11 +336,11 @@ function liveWallBody() {
   const view = liveWallView(ready, !!window.LiveSessions?.failed, b.total, b.shown);
   // loading: the shape of the tiles, not a line of text (UX checklist E1)
   if (view === 'wait') return h('div', {className:'wall-tiles', 'data-key':'wall-wait', 'aria-busy':'true'},
-    h('p', {className:'sr-only', role:'status'}, 'Loading the sessions…'), [1, 2, 3].map(() => h('div', {className:'skeleton sk-card', 'aria-hidden':'true'})));
-  if (view === 'error') return liveWallNote('wall-error', 'The sessions did not load', 'orch did not answer just now. It tries again by itself.', 'error', 'Try again', 'data-wall-retry');
-  if (view === 'empty') return window.UI?.pageEmpty ? window.UI.pageEmpty({title:'No sessions yet', text:'A session shows here as soon as a helper starts work on a ticket.', dataKey:'wall-empty'})
-    : liveWallNote('wall-empty', 'No sessions yet', 'A session shows here as soon as a helper starts work on a ticket.', 'empty');
-  if (view === 'nomatch') return liveWallNote('wall-nomatch', 'No session matches “' + ui.f.trim() + '”', 'Try another word, or show all sessions again.', 'empty', 'Clear filter', 'data-wall-clear');
+    h('p', {className:'sr-only', role:'status'}, 'Loading the helpers…'), [1, 2, 3].map(() => h('div', {className:'skeleton sk-card', 'aria-hidden':'true'})));
+  if (view === 'error') return liveWallNote('wall-error', 'The helpers did not load', 'orch did not answer just now. It tries again by itself.', 'error', 'Try again', 'data-wall-retry');
+  if (view === 'empty') return window.UI?.pageEmpty ? window.UI.pageEmpty({title:'No helpers yet', text:'A helper shows here as soon as it starts work on a ticket.', dataKey:'wall-empty'})
+    : liveWallNote('wall-empty', 'No helpers yet', 'A helper shows here as soon as it starts work on a ticket.', 'empty');
+  if (view === 'nomatch') return liveWallNote('wall-nomatch', 'No helper matches “' + ui.f.trim() + '”', 'Try another word, or show all helpers again.', 'empty', 'Clear filter', 'data-wall-clear');
   return h('div', {className:'wall-bands', 'data-key':'wall-bands', 'data-many':many ? '1' : null},
     // with a filter, a band without a match is left out: its "nothing here" line would not be true (ORCH-2045)
     LIVE_WALL_BANDS.filter(([id]) => !['pin', 'queue'].includes(id) || b[id].length).filter(([id]) => b[id].length || !ui.f.trim())
@@ -352,7 +353,7 @@ function liveWall() {
   return h('div', {className:'wall', 'data-key':'live-wall'},
     h('div', {className:'wall-body', 'data-key':'wall-head'}, liveWallHead()),
     h('div', {className:'wall-tools', 'data-key':'wall-tools'},
-      h('label', {className:'sr-only', for:'wall-filter'}, 'Filter sessions'),
+      h('label', {className:'sr-only', for:'wall-filter'}, 'Filter helpers'),
       h('input', {className:'input', id:'wall-filter', type:'search', placeholder:'Filter by name, ticket or status', autocomplete:'off', value:ui.f, 'data-wall-filter':'1'})),
     h('div', {className:'wall-body', 'data-key':'wall-body'}, liveWallBody()));
 }
