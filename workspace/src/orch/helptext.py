@@ -321,7 +321,10 @@ NEXT = {
     "ticket status": "orch ticket list",
     "ticket show": 'orch check add <ticket> "<step>"  (one task per step)',
     "ticket tree": "orch ticket show <ticket>",
-    "check done": 'orch ticket summary <ticket> "<where things stand>"  (when every task is done)',
+    "check done": (
+        'orch ticket summary <ticket> "<where things stand>"  '
+        "(at most 200 characters, when every task is done)"
+    ),
     "github expert": "orch ticket list",
     "github release": "orch review list  (what still waits for the owner)",
     "ref wait": "orch ticket show <ticket>",

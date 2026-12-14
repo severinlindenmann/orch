@@ -1800,7 +1800,9 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
         f'orch check done {tid} <task id> --summary "<what came out, one line>" '
         '--note "<what you did and how you know it works>". '
         f'When you stop, use orch ticket summary {tid} "<what was done and what is left>"'
-        " in plain words. Record checks with orch check record, so the next run and the person can see "
+        " in plain words, at most 200 characters (details go in a step note or a file on the ticket); "
+        f'to finish, orch ticket status {tid} done --summary "<that line>" does both in one command. '
+        "Record checks with orch check record, so the next run and the person can see "
         "whether they still pass.",
         "When the ticket reaches Review, orch sends its summary and files to the person by itself: "
         "add no task for that and don't write that it was sent. "
