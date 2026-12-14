@@ -1471,8 +1471,11 @@ def create(
     release: bool = False,
     human_review: bool | None = None,
     waiting_on: dict | None = None,
+    ready: bool = False,
 ) -> dict:
-    """`waiting_on` (ORCH-4060, `ticket new --start-when`): made Waiting in the same write, so it never sits
+    """`ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
+    start could not (a ticket in Backlog is never started by automation, ORCH-2502).
+    `waiting_on` (ORCH-4060, `ticket new --start-when`): made Waiting in the same write, so it never sits
     in Backlog where Prepare would start on it.
     `human_review`: the Human review needed switch (ORCH-424); None = the workspace default (on, or off
     while the Auto Reviewer is on: config.auto_reviewer_on).
@@ -1536,6 +1539,9 @@ def create(
 
         ticket["status"], ticket["waiting_on"] = "waiting", dict(waiting_on)
         add_history(ticket, by, startwhen.note(waiting_on, root), at=t)
+    elif ready:
+        ticket["status"] = "ready"
+        add_history(ticket, by, "Status open -> ready", at=t)
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
     save(
