@@ -54,7 +54,7 @@ def _actor(explicit: str | None) -> str:
     if explicit is not None and (explicit.startswith("-") or explicit.partition(":")[2].startswith("-")):
         # `--by --json` or `--by=-x`: an option where a name belongs, never a name (ORCH-3870)
         raise Refused(
-            "--by needs a name after it, such as human:anna or agent:claude; it cannot start with '-'."
+            "--by needs a name after it, such as human:anna or agent:<tool>; it cannot start with '-'."
         )
     if explicit:
         if not store.valid_actor(explicit) or explicit == store.USAGE:
