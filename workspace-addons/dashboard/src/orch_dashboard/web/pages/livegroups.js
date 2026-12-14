@@ -206,12 +206,14 @@ function liveMsgComposer(sess, stopped = false) {
       // ORCH-3929: the message shows in the chat at once, dimmed with "Sending", until the send is through
       const note = typeof liveChatNote === 'function' ? liveChatNote(sess.id, message.text, {pending:true}) : null;
       if (note && typeof liveLayerFill === 'function') liveLayerFill();
+      // ORCH-3977: a send that takes long says so on its line (the connection is slow), not only moving dots
+      const slow = note && typeof liveLayerFill === 'function' ? setTimeout(() => liveLayerFill(), (typeof LIVE_SEND_SLOW === 'number' ? LIVE_SEND_SLOW : 6000) + 100) : null;
       let r;
       try { r = sess.kind ? await liveSessionSend(sess, message) : await ticketTalkSend(sess.id, message); }
-      finally { if (note) liveChatDrop(sess.id, note); }
+      finally { if (slow) clearTimeout(slow); if (note) liveChatDrop(sess.id, note); }
       if (!r.ok) { if (note && typeof liveLayerFill === 'function') liveLayerFill(); return r; }
       if ((message.files || []).length && typeof resultsForgetFiles === 'function') resultsForgetFiles(sess.id);  // the sent files show in Results (ORCH-1616)
-      if (typeof liveChatNote === 'function') { liveChatNote(sess.id, r.said || message.text); if (typeof liveLayerFill === 'function') liveLayerFill(); }  // shows in the chat at once
+      if (typeof liveChatNote === 'function') { liveChatNote(sess.id, r.said || message.text, {done:true}); if (typeof liveLayerFill === 'function') liveLayerFill(); }  // shows in the chat at once, as Sent
       window.orch?.toast?.('Sent to ' + who() + '.', 'ok');
       return {ok:true, text:''};
     }});
