@@ -141,6 +141,24 @@ def restart(port: int, root: Path | None = None, delay: float = 0.3) -> bool:
     return True
 
 
+UPDATED_HEADER = "X-Orch-Updated"  # on a 503 for a data request: the page reloads (ORCH-3967)
+
+
+def answer_data(handler) -> bool:
+    """At the top of a data request (/api/...): when the install changed, the page that asks is the new one
+    and this process still runs the old code (ORCH-3967: an old server gave new page code its old state, and
+    Settings > Add-ons stayed empty). Answer 503 with UPDATED_HEADER and restart; the page reloads and gets the
+    'restarting' page. False (answered normally) when no restart is possible here, as before."""
+    if not changed():
+        return False
+    port = getattr(handler.server, "page_port", None) or handler.server.server_address[1]
+    if not (restart(port, getattr(handler, "root", None)) or _state["restarting"]):
+        return False
+    body = b'{"error": "orch was updated; the dashboard restarts", "updated": true}'
+    handler._send(503, body, "application/json", {UPDATED_HEADER: "1", "Retry-After": "2"})
+    return True
+
+
 def answer(handler) -> bool:
     """At the top of a page request: when the install changed, send the 'restarting' page and restart.
     True = answered (the caller returns)."""
