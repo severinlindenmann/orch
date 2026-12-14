@@ -87,3 +87,13 @@ def test_it_builds_with_xcode_27_or_later():
     guard = script.index("--show-sdk-version")
     assert guard < script.index("tf-next-build.py")  # stops before a build number is taken
     assert "TF_MIN_SDK:-27" in script
+
+
+def test_it_revokes_the_signing_certificate_it_made():
+    # ORCH-4121: each fresh Mac made a new development certificate; ten runs filled the account and R83 failed
+    snap = WF.index("tf_certs.py snapshot")
+    assert snap < WF.index("sh mobile/scripts/testflight.sh") < WF.index("tf_certs.py revoke-new")
+    assert re.search(r"- name: Revoke the signing certificate this run made\n\s+if: always\(\)\n", WF)
+    assert WF.index("tf_certs.py revoke-new") < WF.index("- name: Remove the key")  # needs the key
+    for block in _run_blocks():
+        assert "tf_certs.py prune" not in block.split("::warning::")[0]  # the wide cleanup is by hand only
