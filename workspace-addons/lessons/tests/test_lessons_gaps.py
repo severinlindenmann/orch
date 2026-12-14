@@ -305,3 +305,23 @@ def test_edit_review_and_remove_wait_for_the_lessons_lock(cli, ws, monkeypatch, 
     call()
     assert not lock.exists()
     assert (not p.exists()) if verb == "rm" else p.read_text(encoding="utf-8") != before
+
+
+def test_the_lesson_limit_is_named_in_help_and_skill(capsys):
+    # ORCH-3557: 26 refusals in a week for a lesson too long or with < >: the limit is named before it is hit
+    from pathlib import Path
+
+    from orch_lessons import cli
+
+    skill = (Path(cli.__file__).parent / "skills" / "orch-lessons" / "SKILL.md").read_text(encoding="utf-8")
+    assert cli.LIMIT_LINE in skill
+    assert str(store.MAX_TEXT) in cli.LIMIT_LINE and "< or >" in cli.LIMIT_LINE
+    for cmd in ("add", "edit"):
+        with pytest.raises(SystemExit):
+            cli.main([cmd, "--help"])
+        assert cli.LIMIT_LINE in " ".join(capsys.readouterr().out.split())
+    with pytest.raises(store.Refused, match=f"at most {store.MAX_TEXT} characters"):
+        store.clean_text("x" * (store.MAX_TEXT + 1))
+    assert store.clean_text("x" * store.MAX_TEXT)
+    with pytest.raises(store.Refused, match="< and >"):
+        store.clean_text("a <b> c")

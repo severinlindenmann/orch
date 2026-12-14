@@ -139,7 +139,7 @@ def test_a_long_question_is_refused_with_the_next_step(proj, run, new_ticket):
         "ask", tid, long, "--option", "It worked", "--option", "Something did not work", "--by", "agent:x"
     )
     assert code != 0
-    assert "one short sentence" in err and "ticket summary" in err
+    assert "one short sentence" in err and "step note" in err
     assert tickets.load(proj, tid)["questions"] == []
 
 

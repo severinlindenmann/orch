@@ -79,18 +79,19 @@ def test_record_output_reads_a_log_in_the_tickets_own_copy(proj, run, tid, tmp_p
     monkeypatch.chdir(copy)  # the helper works in the copy: a relative path
     assert tickets._output_tail(proj, "logs/e2e.log", tid).endswith("3 passed\n")
     monkeypatch.chdir(proj)
-    for bad in (
-        other / "logs" / "e2e.log",  # another ticket's copy
-        copy / ".." / "T-other" / "logs" / "e2e.log",
-        copy / ".env",  # the file rules hold inside the copy
-        copy / "logs" / "token.log",
-        copy / "logs",
-        copy / "logs" / "none.log",
+    for bad, why in (  # ORCH-3557: each refusal says why, and where the log may go
+        (other / "logs" / "e2e.log", "was not found inside this workspace"),  # another ticket's copy
+        (copy / ".." / "T-other" / "logs" / "e2e.log", "was not found inside this workspace"),
+        (copy / ".env", "starts with a dot"),  # the file rules hold inside the copy
+        (copy / "logs" / "token.log", "looks like a key, secret, token"),
+        (copy / "logs", "is not a plain file"),
+        (copy / "logs" / "none.log", "was not found inside this workspace"),
     ):
         code, out, err = record(bad)
-        assert (
-            code == 2 and "plain log file inside this workspace or this ticket's own working copy" in err
-        ), bad
+        assert code == 2 and why in err and "Write the log to a plain file in the workspace" in err, (
+            bad,
+            err,
+        )
     if hasattr(os, "symlink") and os.name != "nt":
         os.symlink(other / "logs" / "e2e.log", copy / "logs" / "link.log")  # a link out of the copy
         assert record(copy / "logs" / "link.log")[0] == 2
@@ -105,3 +106,15 @@ def test_record_output_secret_in_a_copy_log_is_refused(proj, run, tid, tmp_path,
     code, out, err = run("check", "record", tid, "c1", "--cmd", "x", "--output", str(copy / "run.log"))
     assert code == 2 and "hunter2" not in out + err
     assert not read(proj, tid)["checklist"][0].get("evidence")
+
+
+def test_record_output_in_the_tickets_files_folder_says_why(proj, run, tid):
+    # ORCH-3543: 19 refusals for a log in .orch/tickets/<id>/artifacts said only "must be a plain log file"
+    files = proj / ".orch" / "tickets" / tid / "artifacts"
+    files.mkdir(parents=True, exist_ok=True)
+    (files / "test.log").write_text("3 passed\n", encoding="utf-8")
+    code, out, err = run(
+        "check", "record", tid, "c1", "--cmd", "pytest", "--exit", "0", "--output", str(files / "test.log")
+    )
+    assert code == 2 and "under .orch (also a ticket's files folder)" in err, err
+    assert "Write the log to a plain file in the workspace, e.g. logs/test.log" in err
