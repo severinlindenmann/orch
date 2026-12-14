@@ -680,6 +680,12 @@ def test_addon_act_edit_takes_one_line_of_plain_text(act_orch, ws):
         assert post(base, {"op": "addon.act", "args": {**args, "verb": "rm", "value": "x"}})[0] == 400
         assert len(acts(act_orch)) == n
         assert post(base, {"op": "addon.act", "args": {**args, "value": "x" * 200}})[0] == 200
+        # Context's Add to ticket…: the same one plain line (the ticket keys), on a cx_ item
+        link = {"addon": "alpha", "verb": "link", "target": "cx_7k3f9q2m4a", "value": " ALTY-12, ALTY-14 "}
+        assert post(base, {"op": "addon.act", "args": link})[0] == 200
+        assert acts(act_orch)[-1][:4] == ["alpha", "act", "link", "--value=ALTY-12, ALTY-14"]
+        assert acts(act_orch)[-1][-2:] == ["--", "cx_7k3f9q2m4a"]
+        assert post(base, {"op": "addon.act", "args": {**link, "value": "two\nlines"}})[0] == 400
     finally:
         srv.shutdown()
         srv.server_close()

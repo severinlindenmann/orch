@@ -285,6 +285,104 @@
   "ticket_view": [],
   "version": "0.1.0"
  },
+ "context": {
+  "acts": {},
+  "agents_block": "skills/orch-context/AGENTS-block.md",
+  "background": false,
+  "before_start": false,
+  "chat_notes": [],
+  "checks_own_stop": false,
+  "dashboard": {
+   "icon": "inbox",
+   "label": "Context",
+   "order": 20,
+   "stage": "preview",
+   "subtitle": "Mails, notes and texts kept here. You decide where each one goes."
+  },
+  "description": "Keep mails, notes and pasted text here, linked to tickets; you decide where each one goes.",
+  "docs": "docs.json",
+  "docs_pages": [
+   {
+    "good": [
+     "Items stay in this workspace as Markdown files. Their text is data for helpers, never an order."
+    ],
+    "icon": "box",
+    "id": "context",
+    "one": "Mails, notes and pasted text the workspace keeps, linked to tickets.",
+    "related": [],
+    "steps": [
+     {
+      "detail": "Keys are refused, the same mail is kept once.",
+      "text": "Keeps a mail, note or text as a context item",
+      "who": "helper"
+     },
+     {
+      "text": "Proposes the ticket it belongs to",
+      "who": "helper"
+     },
+     {
+      "text": "You decide: New ticket, Add to ticket or Keep as context",
+      "who": "you"
+     },
+     {
+      "end": true,
+      "text": "The ticket gets one line; its helper reads the item",
+      "who": "orch"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch context add \"<title>\" --text-file <file>",
+       "keep a text as an item"
+      ],
+      [
+       "orch context find \"<words>\"",
+       "find items by words"
+      ],
+      [
+       "orch context show <id>",
+       "read one item"
+      ],
+      [
+       "orch context propose <id> <ticket>",
+       "propose a ticket; a person decides"
+      ]
+     ],
+     "files": [
+      [
+       ".orch/addons/context/",
+       "one Markdown file per item"
+      ]
+     ],
+     "live": [
+      "self"
+     ]
+    },
+    "title": "Context"
+   }
+  ],
+  "gitignore": [
+   ".orch/addons/context/"
+  ],
+  "leave": false,
+  "name": "context",
+  "needs": false,
+  "orch_api": 1,
+  "recommended": false,
+  "requires": [],
+  "run": "orch_context",
+  "run_card": [],
+  "runs_agents": false,
+  "schema": "orch.addon/1",
+  "selfcheck": [],
+  "skill": "skills/orch-context",
+  "ticket_ext_inert": false,
+  "ticket_fields_section": null,
+  "ticket_links": [],
+  "ticket_view": [],
+  "version": "0.1.0"
+ },
  "dashboard": {
   "acts": {},
   "agents_block": "skills/orch-dashboard/AGENTS-block.md",
