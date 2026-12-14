@@ -810,6 +810,7 @@ def dispatch(args, root: Path) -> bool:
                 take_over=args.take_over,
                 busy_text=args.text,
                 hand=not args.pid,  # no process of orch's: never judged as a failed start (ORCH-3658)
+                claimant=None if args.pid else runs.claimant(),  # run tend frees it once gone (ORCH-4073)
             )
         except runs.Busy as e:
             e.extra["claimed"] = False
