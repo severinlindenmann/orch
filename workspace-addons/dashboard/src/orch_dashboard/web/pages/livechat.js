@@ -16,6 +16,7 @@
 const LIVE_CHAT_MAX = 60;       // rows kept, the newest
 const LIVE_CHAT_TEXT = 600;     // characters of one message; a longer question reads in full on the ticket
 const LIVE_VIEW_KEY = 'orch.live.view';
+const LIVE_SEND_SLOW = 6000;    // ms a send may take before its line says the connection is slow (ORCH-3977)
 
 function liveChatTime(at) {
   const ms = Date.parse(at || '');
@@ -171,7 +172,10 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
   for (const m of Array.isArray(sent) ? sent : []) {
     if (!m || !clean0(m.text) || !Number.isFinite(liveChatTime(m.at)) || (!m.pending && said.has(clean0(m.text)))) continue;
     const part = liveChatSplit(m.text), who = m.by && !mine(m.by) ? liveChatWho(m.by) : '';
-    rows.push({w:'y', text:liveChatCut(part.text), at:m.at, sent:true, ...(m.pending ? {pending:true} : {}), ...(who ? {who} : {}), ...(part.files.length ? {files:part.files} : {})});
+    // ORCH-3977: on its way it says Sending (Still sending once it takes long), through it says Sent until orch lists it
+    const slow = m.pending && Date.now() - liveChatTime(m.at) > LIVE_SEND_SLOW;
+    rows.push({w:'y', text:liveChatCut(part.text), at:m.at, sent:true, ...(m.pending ? {pending:true} : {}), ...(slow ? {slow:true} : {}),
+      ...(!m.pending && m.done ? {done:true} : {}), ...(who ? {who} : {}), ...(part.files.length ? {files:part.files} : {})});
   }
   if (real) for (const x of talk.turns) {
     // ORCH-3564: a subagent the helper started is one small card (UI.subagent), never a "You" message
@@ -234,20 +238,44 @@ let liveViews = null;
 const liveChatSent = new Map();  // messages sent from this page, per session, until the page reloads
 const liveTalk = new Map();      // ticket id -> {at, data, busy}: the real conversation, read again every few seconds
 const LIVE_TALK_EVERY = 4000;
+// ORCH-3977: a read that hangs (a bad connection) is given up after this, so the next one can go; the chat keeps what
+// it shows. The server answers an unchanged conversation with 304 and no body (no-cache: the browser asks with its tag).
+const LIVE_TALK_WAIT = 15000;
 function liveTalkLoad(id, box) {
   const hit = liveTalk.get(id);
   if (hit && (hit.busy || Date.now() - hit.at < LIVE_TALK_EVERY)) return;
   // only a ticket id has a conversation to read (the server answers 404 to anything else): the chat is the summary
   if (!/^t_[a-z0-9]{6,16}$/.test(String(id))) { liveTalk.set(id, {at:Date.now(), data:{available:false, turns:[]}, busy:false}); return; }
   liveTalk.set(id, {at:Date.now(), data:hit?.data || null, busy:true});
-  fetch('/api/talk/' + encodeURIComponent(id)).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
+  const stop = typeof AbortController === 'function' ? new AbortController() : null;
+  const limit = stop ? setTimeout(() => stop.abort(), LIVE_TALK_WAIT) : null;
+  fetch('/api/talk/' + encodeURIComponent(id), {cache:'no-cache', ...(stop ? {signal:stop.signal} : {})})
+    .then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
+    if (limit) clearTimeout(limit);
     // a failed read keeps what the chat shows; the first one shows the summary
     liveTalk.set(id, {at:Date.now(), data:data && typeof data === 'object' ? data : hit?.data || {available:false}, busy:false});
     // the box asked for, or when a redraw (a reload's first state, a status change) replaced it while orch read, the
     // one on the page now (ORCH-2661: the answer landed on the old box, the label came only with the next change)
     const now = liveChatBoxNow(id, box);
     if (now && !now.hidden) liveChatFill(now);
+    liveTalkAgain(id, now);
   });
+}
+// ORCH-3977: the next read comes by itself while the session's chat is on the page, shown or behind the terminal (a
+// redraw of the layer came only when the session list changed: a quiet helper's chat stood still); none while the
+// tab is not looked at, and none once the pane is closed.
+const liveTalkNext = new Map();
+function liveTalkAgain(id, box) {
+  if (typeof setTimeout !== 'function') return;
+  clearTimeout(liveTalkNext.get(id));
+  if (!box) { liveTalkNext.delete(id); return; }
+  liveTalkNext.set(id, setTimeout(() => {
+    liveTalkNext.delete(id);
+    const now = liveChatBoxNow(id, box);
+    if (!now) return;
+    if (typeof document === 'object' && document.visibilityState === 'hidden') return liveTalkAgain(id, now);
+    if (!now.hidden) liveChatFill(now); else liveTalkLoad(id, now);
+  }, LIVE_TALK_EVERY + 50));
 }
 // The chat box of this session on the page now: the one asked for while it is still there, else its newest copy.
 function liveChatBoxNow(id, box) {
@@ -302,7 +330,7 @@ async function liveRunPlain(cmd) {
   return r.ok ? {ok:true, id} : {ok:false, text:String(r.text || 'The terminal did not take it. Try again.'), told:!!r.status};
 }
 function liveChatNote(id, text, o = {}) {  // shows at once; orch's own list takes over on the next poll
-  const list = liveChatSent.get(id) || [], item = {text, at:new Date().toISOString(), ...(o.pending ? {pending:true} : {})};
+  const list = liveChatSent.get(id) || [], item = {text, at:new Date().toISOString(), ...(o.pending ? {pending:true} : {}), ...(o.done ? {done:true} : {})};
   list.push(item);
   liveChatSent.set(id, list.slice(-20));
   return item;
@@ -634,7 +662,9 @@ function liveChatRow(r, tid = '') {
   const widgets = !!(r.step && tid && typeof resultsHost === 'function' && typeof window === 'object' && window.UI?.result);
   const links = widgets ? [] : (r.links || []).map(l => h('a', {className:'live-link', href:l.href, target:'_blank', rel:'noopener'}, l.label));
   return h('div', {className:'live-chat-msg' + (r.pending ? ' msg-pending' : ''), 'data-w':r.w},
-    r.pending ? h('span', {className:'meta msg-state', role:'status'}, h('span', {className:'msg-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')), 'You · Sending')
+    r.pending ? h('span', {className:'meta msg-state', role:'status'}, h('span', {className:'msg-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')),
+      r.slow ? 'You · Still sending, the connection is slow' : 'You · Sending')
+      : r.done ? h('span', {className:'meta msg-state sent', role:'status'}, 'You · Sent' + (stamp ? ' · ' + stamp : ''))
       : h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
       : (r.w === 'h' && r.text ? liveChatParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
@@ -676,9 +706,18 @@ function liveChatFill(box) {
     (t.checklist || []).map(c => c && (c.done ? 1 : 0) + (c.state || '') + (Array.isArray(c.evidence) ? c.evidence.length : 0)).join(','), (t.history || []).filter(e => /^Merged /.test(String(e?.text || ''))).length].join('\u0003');
   const sigs = [src + '\u0003' + tsig, ...rows.map(r => [r.w, r.at, r.text, (r.links || []).map(l => l.href).join(' '), (r.files || []).join('/'), r.step || '',
     (r.did || []).map(s => (s.id || '') + ':' + s.state + (s.note ? ':' + JSON.stringify(s.note) : '')).join(',') + '/' + (r.didMore || 0), (r.out || []).map(o => o.url || o.where + '/' + o.name).join(','), r.long ? r.turn : '',
-    r.old ? 'old' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
+    r.old ? 'old' : '', r.pending ? 'p' + (r.slow ? 's' : '') : r.done ? 'd' : '', r.w === 'n' ? [r.state, r.end, r.name, r.teaser, r.since, r.text, JSON.stringify(r.tech || null)].join('\u0003') : '', r.job ? [r.job.state, r.job.exit, r.job.lines.join('\n'), JSON.stringify(r.job.allow || null)].join('\u0003') : ''].join('\u0001'))];
   const was = box.liveChatSigs, sig = sigs.join('\u0002');
   if (was && was.join('\u0002') === sig && box.dataset.sig) return;
+  // new rows at the end only: they are added, so a focused link or a selection in the older rows stays
+  const added = !!was && was.length > 1 && sigs.length > was.length && was.every((x, i) => x === sigs[i]);
+  // ORCH-3977: copy always works: while the person selects text in the chat, a redraw that would write rows again
+  // waits until the selection ends (at most LIVE_CHAT_HOLD, so the chat never stands still for long)
+  if (!added && box.dataset.sig && liveChatSelecting(box)) {
+    if (!box.liveHeldAt) box.liveHeldAt = Date.now();
+    if (Date.now() - box.liveHeldAt < LIVE_CHAT_HOLD) { liveChatLater(box); return; }
+  }
+  box.liveHeldAt = 0;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;
   box.dataset.sig = '1';
   box.liveChatSigs = sigs;
@@ -695,8 +734,7 @@ function liveChatFill(box) {
     }, true);
   }
   const lastSame = was && was.length === sigs.length && sigs.length > 1 && was.slice(0, -1).every((x, i) => x === sigs[i]);
-  // new rows at the end only: they are added, so a focused link or a selection in the older rows stays
-  if (was && was.length > 1 && sigs.length > was.length && was.every((x, i) => x === sigs[i])) for (const r of rows.slice(was.length - 1)) box.append(liveChatRow(r, id));
+  if (added) for (const r of rows.slice(was.length - 1)) box.append(liveChatRow(r, id));
   // only the newest row changed (the helper is at work: one more step): that row alone is drawn again
   else if (lastSame && box.lastElementChild && rows.length) box.lastElementChild.replaceWith(liveChatRow(rows[rows.length - 1], id));
   else {
@@ -711,6 +749,27 @@ function liveChatFill(box) {
   if (typeof resultsFillAll === 'function') resultsFillAll(box);
   if (end) box.scrollTop = box.scrollHeight;
   liveChatFollow(box);
+}
+// ORCH-3977: text the person selected in this chat (to copy it): a redraw then waits, see liveChatFill
+const LIVE_CHAT_HOLD = 30000;
+function liveChatSelecting(box) {
+  const sel = typeof document === 'object' && typeof document.getSelection === 'function' ? document.getSelection() : null;
+  if (!sel || sel.isCollapsed || !sel.rangeCount || typeof box.contains !== 'function') return false;
+  return box.contains(sel.anchorNode) || box.contains(sel.focusNode);
+}
+const liveChatHeld = new Set();
+let liveChatHeldWatch = false;
+function liveChatLater(box) {
+  liveChatHeld.add(box);
+  if (liveChatHeldWatch || typeof document !== 'object' || typeof document.addEventListener !== 'function') return;
+  liveChatHeldWatch = true;
+  // the selection ended (a click elsewhere, Esc): the chat catches up at once
+  document.addEventListener('selectionchange', () => {
+    for (const b of [...liveChatHeld]) {
+      if (!b.isConnected) liveChatHeld.delete(b);
+      else if (!liveChatSelecting(b)) { liveChatHeld.delete(b); if (!b.hidden) liveChatFill(b); }
+    }
+  });
 }
 // The newest message stays whole (ORCH-1361, draft D). While the chat is at its end it stays there when its size
 // changes (the message box grows with files, the question card comes or goes, the layer is resized). When the pane is
@@ -756,6 +815,9 @@ function liveViewApply(body) {
   body.dataset.liveView = term ? 'term' : 'chat';
   if (pre && !term) pre.hidden = true;
   if (!term) liveChatFill(box);
+  // ORCH-3977: the conversation is read on while the terminal shows, so Chat shows the newest messages the moment it
+  // is picked (it was read only in Chat: switching back showed old messages, the new ones came seconds later at once)
+  else if (typeof fetch === 'function') liveTalkLoad(box.dataset.liveChat, box);
 }
 if (typeof window === 'object' && typeof document === 'object' && !(typeof module === 'object' && module.exports)) {
   document.addEventListener('click', e => {
