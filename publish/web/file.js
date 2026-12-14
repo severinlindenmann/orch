@@ -426,10 +426,11 @@ if (typeof document !== "undefined") {
     }
 
     // HTML and folder pages run in a sandboxed frame (opaque origin: no access to this page, the #k= key,
-    // cookies or storage). It gets the decrypted files by postMessage; see web/frame.js.
+    // cookies or storage). It gets the decrypted files by postMessage; see web/frame.js. Popups (outside links open
+    // in a new tab), downloads and alert() are allowed; same origin, top navigation and forms never (ORCH-4145).
     function htmlFrame(pkg, name) {
       const f = document.createElement("iframe");
-      f.setAttribute("sandbox", "allow-scripts");
+      f.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals");
       f.setAttribute("referrerpolicy", "no-referrer");
       f.setAttribute("title", "Preview of " + name);
       f.src = "/_/frame.html";

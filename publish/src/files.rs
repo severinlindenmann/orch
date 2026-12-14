@@ -242,6 +242,12 @@ pub async fn page(St(st): St<State>, Path(id): Path<String>) -> Response {
     h.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     h.insert("content-security-policy", HeaderValue::from_static(CSP));
     h.insert("cache-control", HeaderValue::from_static("no-store"));
+    // A tab the preview frame opens (an outside link, window.open) gets no handle on this page, so it can never
+    // send this tab to another site (ORCH-4145: the frame may open popups now).
+    h.insert(
+        "cross-origin-opener-policy",
+        HeaderValue::from_static("same-origin"),
+    );
     r
 }
 

@@ -487,19 +487,27 @@ How HTML stays safe (for security review):
 - The file page itself keeps a strict CSP: `script-src 'self'` (no inline, no eval), `img-src 'self' data: blob: https:` (https for images in markdown),
   `media-src blob:`, `frame-src 'self' blob:`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`,
   `frame-ancestors 'none'`. All markdown, code and table output is built from escaped text; no file byte becomes markup.
-- HTML runs only in `<iframe sandbox="allow-scripts" src="/_/frame.html">`: no `allow-same-origin` (opaque origin:
-  it cannot read the file page, its `#k=` key, cookies, storage or other files), no top navigation, no popups, no forms.
+- HTML runs only in `<iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads
+  allow-modals" src="/_/frame.html">`: no `allow-same-origin` (opaque origin: it cannot read the file page, its `#k=`
+  key, cookies, storage or other files), no top navigation, no forms. Popups are allowed so links to other sites open
+  in a new tab (ORCH-4145); the file page sends `Cross-Origin-Opener-Policy: same-origin`, so such a tab, also one the
+  page's script opens with `window.open`, gets no handle on it (it cannot send the file page to another site).
   The key is never sent to the frame; the frame gets only the decrypted files by `postMessage` after it says ready,
   and it accepts one message, only from its parent.
 - `/_/frame.html` has its own CSP: `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:;
   style-src 'unsafe-inline' blob: https:; img-src blob: data: https:; font-src blob: data: https:; media-src blob: data:;
-  connect-src blob: data: https:; form-action 'none'; base-uri 'self'; frame-ancestors 'self'; sandbox allow-scripts`
-  (the `sandbox` directive keeps the opaque origin even if some page frames or opens it without the attribute). Inline scripts and eval are allowed there
+  connect-src blob: data: https:; frame-src https:; form-action 'none'; base-uri 'self'; frame-ancestors 'self';
+  sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals`
+  (the `sandbox` directive keeps the opaque origin even if some page frames or opens it without the attribute).
+  `frame-src https:` lets embedded https pages show (Google Maps works). An embed inherits the opaque origin, so video
+  players that need their own (YouTube, Vimeo) stay blank; that would need the frame on a host name of its own. Inline scripts and eval are allowed there
   because shared pages need them; https: lets pages that load a CDN script, style or font work (the page can then
   reach the internet, like any web page the user opens, but it holds nothing but its own content).
 - Inside the frame, `frame.js` writes the page with `document.write` and serves the folder's files: relative `src`,
   `href`, CSS `url()` and `@import` become blob: URLs, and `fetch()` / `XMLHttpRequest` of a relative path answer
-  from the folder. Not supported: ES module imports between files (`import "./x.js"`), service workers.
+  from the folder. Links to other pages of the folder open them in the frame; links to other sites (`http(s):`, `//`,
+  `mailto:`, `tel:`), also ones the page's script makes later, get `target="_blank" rel="noopener noreferrer"`.
+  Not supported: ES module imports between files (`import "./x.js"`), service workers.
 - The PDF frame is not sandboxed (Chrome's viewer refuses sandboxed frames). It is shown only when the bytes start
   with `%PDF-` (else the download card), and its blob is always typed `application/pdf` by the page, never by the
   sender, so it cannot become an HTML document. Same for images and media.
