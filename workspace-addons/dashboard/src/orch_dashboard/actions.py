@@ -1215,11 +1215,10 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
         raise NeedsPerson(SIGNIN)
     group = "b_" + secrets.token_hex(8)
     calls: list[tuple[list[str], bytes | None]] = []
-    if text.strip() and not files:
+    if text.strip():  # the words are their own item of the group: their own call, never lost with a file
         calls.append(([f"--text={text}"], None))
-    for i, (name, raw) in enumerate(files):
-        flags = [f"--stdin={name}"] + ([f"--text={text}"] if i == 0 and text.strip() else [])
-        calls.append((flags, raw))
+    for name, raw in files:
+        calls.append(([f"--stdin={name}"], raw))
     out: dict = {"batch": group, "items": [], "failed": []}
     for flags, raw in calls:
         r = None

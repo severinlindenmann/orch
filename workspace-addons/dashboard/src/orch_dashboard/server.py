@@ -2518,12 +2518,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         from orch.errors import Refused
 
         try:
-            p = inbox_drop.file_path(self.root, mid, name)
+            p, inline = inbox_drop.file_info(self.root, mid, name)
             raw = p.read_bytes()
         except (Refused, OSError):
             return self._send(404, b"not found", "text/plain")
         mime = inbox_drop._mime(raw[:200000], name)
-        inline = mime in inbox_drop.INLINE
+        inline = inline and mime in inbox_drop.INLINE
         safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
             "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',

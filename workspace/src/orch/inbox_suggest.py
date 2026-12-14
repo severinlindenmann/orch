@@ -166,9 +166,12 @@ def reachable(root: Path, item: dict, every: list[dict] | None = None) -> list[d
     elif src == "call" and isinstance(item.get("point"), dict):
         allowed = None  # ORCH-3062: a point of the owner's own call (inbox_points) may reach any open ticket
     elif src == "computer" and item.get("reason") == "drop":
-        allowed = (
-            None  # ORCH-4001: a person's own drop at this computer (CLI, dashboard) may reach any ticket
-        )
+        # ORCH-4001: a person's own drop at this computer (CLI, dashboard) may reach any ticket; a helper's
+        # drop gets no guess (it is not the person's own way in)
+        first = (item.get("earlier") or [item])[0]
+        if not str(first.get("by") or "").startswith("human:"):
+            return None
+        allowed = None
     else:
         return None
     own = (item.get("ticket") or {}).get("id")  # the item's own new ticket is not a place to move it to
@@ -387,7 +390,8 @@ def _sort(root: Path, res: dict, item: dict, t: dict | None, score: int) -> None
 
     try:
         if item.get("reason") == "drop":  # ORCH-4001: the note and its files, never a helper start
-            got = inbox_drop.put(root, [item["id"]], t["id"], how="guess", by="orch")
+            # the whole group that still waits goes together: one note (a drop is matched as one group)
+            got = inbox_drop.put(root, [item.get("batch") or item["id"]], t["id"], how="guess", by="orch")
             got = {**got, "put": bool(got.get("put"))}
         else:
             got = inbox_place.put(root, item["id"], t["id"], how="guess", by="orch")

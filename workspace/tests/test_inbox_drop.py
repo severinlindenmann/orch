@@ -329,3 +329,38 @@ def test_cli_inbox_commands(proj, run):
     mid = json.loads(out)["items"][0]["id"]
     assert run("inbox", "delete", mid)[0] == 0 and mid in run("inbox", "list", "--bin")[1]
     assert run("inbox", "restore", mid)[0] == 0 and mid in run("inbox", "list")[1]
+
+
+def test_an_item_whose_file_cannot_go_on_the_ticket_stays_waiting(proj, monkeypatch):
+    """Review: a file the ticket refuses is never lost: its item stays in the Inbox with the file."""
+    tid = _ticket(proj, "Kitchen")
+    r = _drop3(proj)
+    real = tickets.attach
+
+    def attach(root, t, name, data, by, **kw):
+        if name == "plan.txt":
+            raise Refused("not allowed here")
+        return real(root, t, name, data, by, **kw)
+
+    monkeypatch.setattr(tickets, "attach", attach)
+    p = inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)
+    txt = next(x["id"] for x in r["items"] if x.get("name") == "plan.txt")
+    assert p["waiting"] == [txt] and txt not in p["put"] and len(p["put"]) == 2
+    assert _row(proj, txt)["reason"] == "drop" and inbox_drop.files_dir(proj, txt).is_dir()
+    assert "Not saved on the ticket" in _chat(proj, tid)[0]["text"]
+
+
+def test_a_helpers_drop_gets_no_guess_and_a_sure_guess_puts_the_whole_group(proj, monkeypatch):
+    tid = _ticket(proj, "Kitchen offer Meier")
+    key = tickets.load(proj, tid)["key"]
+    config.set_sort_mode(proj, "suggest")
+    config.set_sort_on(proj, "computer")
+    helper = inbox_drop.drop(proj, text="kitchen offer meier tiles", by="agent:claude")
+    assert inbox_suggest.reachable(proj, _row(proj, helper["items"][0]["id"])) is None
+    mine = inbox_drop.drop(proj, [("k.jpg", JPEG)], text="kitchen offer meier grout", by=ME)
+    answer = json.dumps({"ticket": key, "score": 95, "why": "kitchen"})
+    monkeypatch.setattr(inbox_suggest, "ask", lambda root, text: (answer, 0.0))
+    inbox_suggest.run(proj)
+    assert all((_row(proj, x["id"])["ticket"] or {}).get("id") == tid for x in mine["items"])
+    assert len(_chat(proj, tid)) == 1, "one note for the group"
+    assert _row(proj, helper["items"][0]["id"])["reason"] == "drop"

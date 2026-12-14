@@ -58,6 +58,7 @@ LIMITS = {
     "webhook": (100, 250 * 1024**2),
     "workspace": (100, 250 * 1024**2),
 }
+SOURCE_TIMES = 3  # all senders of one source together get 3 times one sender's daily room
 INLINE = ("image/png", "image/jpeg", "image/webp", "image/gif")  # safe to show on a page (orch's own sniff)
 HOW = ("guess", "agent", "named", "person")
 WAITING, BIN = ("drop",), ("deleted", "expired")
@@ -123,6 +124,16 @@ def _has_secret(text: str) -> bool:
         return True
 
 
+def _text_of(data: bytes) -> str | None:
+    """The words of a file that is text (any name: JSON, CSV, a log, a key file), else None."""
+    if b"\x00" in data[:8192] or len(data) > 2 * 1024 * 1024:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def item_id(source: str, frm: str, kind: str, data: bytes) -> str:
     """The content hash: the same part from the same sender again (a retry) is the same item."""
     h = hashlib.sha256()
@@ -148,14 +159,21 @@ def _is_drop(e: dict) -> bool:
 
 
 def _check_limit(root: Path, rows: dict[str, dict], source: str, frm: str, n: int, size: int) -> None:
+    """Per sender and day, and per source in total (SOURCE_TIMES the sender's cap: a new sender name
+    gets no new room)."""
     day = tickets.now()[:10]
-    items, nbytes = 0, 0
+    items, nbytes, all_n, all_b = 0, 0, 0, 0
     for e in rows.values():
-        if _is_drop(e) and e.get("source") == source and e.get("from") == frm and e["came_at"][:10] == day:
-            items += 1
-            nbytes += sum(int(f.get("size") or 0) for f in e.get("files") or [])
+        if not (_is_drop(e) and e.get("source") == source and e["came_at"][:10] == day):
+            continue
+        size_e = sum(int(f.get("size") or 0) for f in e.get("files") or [])
+        all_n, all_b = all_n + 1, all_b + size_e
+        if e.get("from") == frm:
+            items, nbytes = items + 1, nbytes + size_e
     cap_n, cap_b = LIMITS[source]
-    if items + n > cap_n or nbytes + size > cap_b:
+    full = items + n > cap_n or nbytes + size > cap_b
+    full = full or all_n + n > cap_n * SOURCE_TIMES or all_b + size > cap_b * SOURCE_TIMES
+    if full:
         raise Refused(
             f"The Inbox is full for {frm or source} today ({items} items, {nbytes // (1024 * 1024)} MB). "
             "Try again tomorrow, or put or delete what waits: orch inbox list"
@@ -275,7 +293,7 @@ def drop(
             mime = _mime(data, name)
             f = {"name": name, "size": len(data), "mime": mime, "sha256": hashlib.sha256(data).hexdigest()}
             body.update({"name": name, "size": len(data), "mime": mime})
-            if mime.startswith("text/") and _has_secret(data.decode("utf-8", "replace")):
+            if _text_of(data) is not None and _has_secret(_text_of(data) or ""):
                 line["secret"] = True
             _write_file(root, mid, name, data)
             line["files"] = [f]
@@ -487,7 +505,9 @@ def put(root: Path, refs: list[str], ref: str, *, how: str, by: str, reason: str
     if not todo:
         res["why_not"] = "they were on this ticket already"
         return res
+    kept: list[dict] = []
     for e in todo:
+        bad = False
         for name, p in _saved(root, e):
             try:
                 res["files"].append(
@@ -495,9 +515,16 @@ def put(root: Path, refs: list[str], ref: str, *, how: str, by: str, reason: str
                 )
             except (Refused, OSError, ValueError) as err:
                 res["failed"].append(f"{name} ({str(err).splitlines()[0][:80]})")
+                bad = True  # the item stays waiting in the Inbox with its file: nothing is lost
         for f in e.get("files") or []:
             if not (files_dir(root, e["id"]) / str(f.get("name"))).is_file():
                 res["failed"].append(f"{f.get('name')} (no longer in the Inbox)")
+        if not bad:
+            kept.append(e)
+    res["waiting"] = [e["id"] for e in todo if e not in kept]
+    todo = kept
+    if not todo:
+        raise Refused("None of the files could be saved on the ticket: " + "; ".join(res["failed"]))
     note = _note(root, todo, res["files"], res["failed"], how)
     wrote: list[str] = []
 
@@ -747,14 +774,26 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     }
 
 
+def file_info(root: Path, mid: str, name: str) -> tuple[Path, bool]:
+    """(path, inline) of a file the item lists, for the dashboard: inline only for a picture orch recognised
+    in an item with no secret. Refused for anything else (a temp file, a name the item does not list)."""
+    e = next((x for x in inbox_sorted.items(root) if x["id"] == mid), None)
+    f = next((x for x in (e or {}).get("files") or [] if x.get("name") == name), None)
+    if e is None or f is None or not _is_drop(e):
+        raise Refused("That file is not in the Inbox.")
+    p = file_path(root, mid, name)
+    return p, f.get("mime") in INLINE and not e.get("secret")
+
+
 def file_path(root: Path, mid: str, name: str) -> Path:
-    """The Inbox copy of one item's file (for the dashboard), or Refused."""
+    """The Inbox copy of one item's file, or Refused."""
     d = files_dir(root, mid)
     p = d / str(name)
     if (
         "/" in str(name)
         or "\\" in str(name)
         or str(name) in ("", ".", "..")
+        or str(name).startswith(".")
         or d.is_symlink()
         or not p.is_file()
         or p.is_symlink()

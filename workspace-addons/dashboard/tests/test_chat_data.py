@@ -398,12 +398,13 @@ def test_inbox_list_and_files_are_read_only_and_previews_are_safe(ws, orch, monk
         return None if view not in ("waiting", "bin") else {"view": view, "groups": [], "counts": {}}
 
     monkeypatch.setattr(data, "load_inbox", fake)
-    pic_id, page_id = "m_" + "a" * 16, "m_" + "b" * 16
+    from orch import inbox_drop
+
     pic = b"\xff\xd8\xff\xe1Exif GPS 47.37N\xff\xd9"
-    for mid, name, raw in ((pic_id, "IMG 1.jpg", pic), (page_id, "x.html", b"<script>alert(1)</script>")):
-        d = ws / ".orch" / "inbox" / "files" / mid
-        d.mkdir(parents=True)
-        (d / name).write_bytes(raw)
+    r = inbox_drop.drop(ws, [("IMG 1.jpg", pic), ("x.html", b"<script>alert(1)</script>")], by="human:t")
+    pic_id, page_id = (x["id"] for x in r["items"])
+    (inbox_drop.files_dir(ws, pic_id) / ".x.part").write_bytes(b"half")
+    (inbox_drop.files_dir(ws, pic_id) / "extra.jpg").write_bytes(pic)
     (ws / ".orch" / "secret.txt").write_text("no")
     srv = make_server(ws, 0, orch_bin=orch)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -427,6 +428,8 @@ def test_inbox_list_and_files_are_read_only_and_previews_are_safe(ws, orch, monk
         for bad in (
             f"/api/inbox/file/{pic_id}/..%2F..%2Fsecret.txt",
             f"/api/inbox/file/{pic_id}/nope.jpg",
+            f"/api/inbox/file/{pic_id}/.x.part",
+            f"/api/inbox/file/{pic_id}/extra.jpg",  # a file the item does not list
             "/api/inbox/file/m_short/IMG%201.jpg",
         ):
             with pytest.raises(urllib.error.HTTPError):

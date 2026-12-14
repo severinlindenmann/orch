@@ -2596,18 +2596,19 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
     monkeypatch.setattr(actions, "_run", fake)
     monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
     pic = b"\xff\xd8\xff\xe1Exif GPS"
-    code, _, out = actions.run_op(
+    code, _, _out = actions.run_op(
         tmp_path,
         "/bin/orch",
         "inbox.drop",
         {"text": "Kitchen", "files": [{"name": "a.jpg", "data": base64.b64encode(pic).decode()}]},
         session=True,
     )
-    assert code == 200 and len(out["items"]) == 1 and len(calls) == 1
-    argv, stdin = calls[0]
-    assert stdin == pic, "the bytes as they are"
-    assert "--stdin=a.jpg" in argv and "--text=Kitchen" in argv
-    assert any(a.startswith("--group=b_") for a in argv)
+    assert code == 200 and len(calls) == 2, "the words, then each file"
+    (words, _), (argv, stdin) = calls
+    assert "--text=Kitchen" in words and stdin == pic, "the bytes as they are"
+    assert "--stdin=a.jpg" in argv and not any(a.startswith("--text") for a in argv)
+    groups = {a for c, _ in calls for a in c if a.startswith("--group=b_")}
+    assert len(groups) == 1, "one group for the whole drop"
     with pytest.raises(actions.BadRequest):
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "", "files": []}, session=True)
     with pytest.raises(actions.BadRequest):
