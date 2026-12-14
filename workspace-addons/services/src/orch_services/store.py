@@ -16,6 +16,8 @@ from pathlib import Path, PurePosixPath
 
 from orch import statefile
 
+from .logrotate import LOG_LIMIT, older_log, rotate_log
+
 SCHEMA = "orch.services.service/1"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -85,6 +87,11 @@ def read_log_path(root: Path, sid: str, wid: str | None = None) -> Path:
     return best if mtime(best) > mtime(places[0]) else places[0]
 
 
+def rotate_logs(root: Path, sid: str, wid: str | None = None, limit: int = LOG_LIMIT) -> list[Path]:
+    """Rotate every place the job may write its log (see _earlier_log_paths). Returns the logs rotated."""
+    return [log for log in _earlier_log_paths(root, sid, wid) if rotate_log(log, limit)]
+
+
 def home_dir(wid: str) -> Path:
     """macOS: the folder a job of a workspace on an external disk runs from (launchd cannot start it there)."""
     return Path.home() / "Library" / "Application Support" / "orch" / wid
@@ -113,6 +120,9 @@ def set_aside_old_log(root: Path, sid: str, wid: str | None = None) -> Path | No
                 f"The old log of an earlier service {sid} could not be moved aside ({e.strerror or e}). "
                 "Close what has it open and try again, or pick another id."
             ) from e
+        with contextlib.suppress(OSError):  # its older part goes along (ORCH-3871)
+            if older_log(log).is_file():
+                os.replace(older_log(log), dest.with_name(dest.name + ".1"))
         if log == shown:
             moved = dest
     return moved

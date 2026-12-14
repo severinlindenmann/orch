@@ -1,8 +1,8 @@
 """`orch record tail | query | counts | settings | delete-detail` (contracts/activity.md, counts.md).
 
 Every view reads the record through these commands (add-ons never read the files). The views write nothing
-(but `settings` may record a lowered retention value) and need no proof. `delete-detail`
-is a person's own decision (op `record.delete_detail`, invariant H1).
+(but `settings` may record a lowered retention value, and `counts` keeps its local memory, counts_memo) and
+need no proof. `delete-detail` is a person's own decision (op `record.delete_detail`, invariant H1).
 """
 
 import argparse
@@ -12,6 +12,7 @@ import contextlib
 import heapq
 import io
 import json
+import os
 import re
 import sys
 import time
@@ -20,7 +21,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import inventory, record
+from orch import counts_memo, inventory, record
 from orch.errors import Refused
 
 SUBCOMMANDS = ("tail", "query", "counts", "settings", "delete-detail", "hook")
@@ -974,6 +975,32 @@ def _window(args) -> tuple[str, str]:
 def run_model(run: str, events: list[dict], *, root=None, problem: bool = False, sees_of=None) -> dict:
     """One run as counts.md sees it: ticket, day started, what its agent tool can report, uses. `complete` is
     false when the run had lines changed, removed or unchecked (activity.md, Authenticated record)."""
+    return _model_of(run, run_summary(events), root=root, problem=problem, sees_of=sees_of)
+
+
+def _model_of(run: str, summary: dict, *, root=None, problem: bool = False, sees_of=None) -> dict:
+    """run_model from a run's summary: what its agent tool reports is asked now (it depends on this computer,
+    so it is never kept in the counts memory)."""
+    items = counts_memo.uses(summary)  # a copy: callers change uses, the memory keeps its own
+    sees = summary["sees"]
+    if sees is None:  # no capability list was written: what its agent tool reports, and what it used
+        harness = summary["harness"]
+        reports = sees_of(harness) if sees_of else tool_sees(root, harness)
+        known = reports + _ORCH_SEES if harness else ()
+        sees = sorted(set(known) | {i["kind"] for i in items})
+    return {
+        "run": run,
+        "complete": not problem,
+        "ticket": summary["ticket"],
+        "day": summary["day"],
+        "sees": list(sees),
+        "partial": summary["partial"],
+        "uses": items,
+    }
+
+
+def run_summary(events: list[dict]) -> dict:
+    """What counts needs of one run, from its lines alone (ORCH-3589: the part the counts memory keeps)."""
     uses: dict[tuple, dict] = {}
     sees = None
     partial = False
@@ -1010,18 +1037,13 @@ def run_model(run: str, events: list[dict], *, root=None, problem: bool = False,
         else:
             result = "unknown"
         items.append({**e["used"], "result": result, "at": e["at"]})
-    if sees is None:  # no capability list was written: what its agent tool reports, and what it used
-        harness = next((e.get("harness") for e in events if e.get("harness")), None)
-        reports = sees_of(harness) if sees_of else tool_sees(root, harness)
-        known = reports + _ORCH_SEES if harness else ()
-        sees = sorted(set(known) | {i["kind"] for i in items})
     first = events[0]["at"] if events else None
     return {
-        "run": run,
-        "complete": not problem,
         "ticket": events[0].get("ticket") if events else None,
+        "first": first,
         "day": first[:10] if first else None,
         "sees": sees,
+        "harness": next((e.get("harness") for e in events if e.get("harness")), None),
         "partial": partial,
         "uses": items,
     }
@@ -1159,6 +1181,50 @@ def _per_day(runs: list[dict], day_from: str, day_to: str) -> list[dict]:
     return out
 
 
+# --- the counts memory (ORCH-3589): what it keeps and when, in counts_memo.py ---
+def _summaries(root: Path, runs: list[str], ticket):
+    """(summary per counted run, problems): what _events and run_summary give, the summary of a run whose file
+    is as it was when it was last read clean taken from the counts memory (see above)."""
+    use_memo = ticket is None and os.name != "nt"
+    dirs = record._quick_dirs(root) if use_memo and counts_memo.stamp() else None
+    kept = counts_memo.load(root, dirs) if dirs is not None else {}
+    keep: dict = {}
+    out: dict = {}
+    problems: list = []
+    for run in runs:
+        look = record._quick(root, run) if dirs is not None else None
+        ident = list(look[0]) if look is not None and look[1] is None else None  # no pending writes
+        entry = kept.get(run)
+        if ident is not None and counts_memo.entry_ok(entry) and entry["id"] == ident:
+            keep[run] = entry
+            if entry["s"] is not None:
+                out[run] = entry["s"]
+            continue
+        settled = ident is not None and counts_memo.settled(ident)  # before the read (a same-tick write)
+        by_run, found = _events(root, [run], ticket)
+        problems += found
+        if any(p.legacy for p in found):  # a run made before orch checked it is never counted
+            continue
+        # nor its lines from before protection
+        events = [e for e in by_run.get(run, []) if record.is_sealed(e)]
+        summary = run_summary(events) if events else None
+        if summary is not None:
+            out[run] = summary
+        kept_form = counts_memo.pack(summary)
+        if (
+            ident is not None
+            and kept_form is not False
+            and not found
+            and settled
+            and record._quick(root, run) == look
+            and record._quick_dirs(root) == dirs
+        ):
+            keep[run] = {"id": ident, "s": kept_form}
+    if dirs is not None and keep != kept:
+        counts_memo.save(root, dirs, keep)
+    return out, problems
+
+
 def counts(root: Path, args) -> dict:
     from orch import config
 
@@ -1167,20 +1233,17 @@ def counts(root: Path, args) -> dict:
     day_from, day_to = _window(args)
     models = []
     drain_spooled(root)
-    by_run, unavailable = _events(root, _known(root), args.ticket)
     seen: dict = {}  # what each agent tool's collector reports, asked once per tool
-    unchecked = {p["run"] for p in unavailable if p.legacy}
+    summaries, unavailable = _summaries(root, _known(root), args.ticket)
     flagged = {p["run"] for p in unavailable}
-    for run, events in by_run.items():
-        if run in unchecked:  # a run made before orch checked it is never counted
+    for run, summary in summaries.items():
+        if not day_from <= summary["day"] <= day_to:  # outside the window: only its first line (_since)
+            models.append({"first": summary["first"], "day": summary["day"]})
             continue
-        events = [e for e in events if record.is_sealed(e)]  # nor its lines from before protection
-        if not events:
-            continue
-        model = run_model(
-            run, events, root=root, problem=run in flagged, sees_of=lambda h: tool_sees(root, h, seen)
+        model = _model_of(
+            run, summary, root=root, problem=run in flagged, sees_of=lambda h: tool_sees(root, h, seen)
         )
-        model["first"] = events[0]["at"]
+        model["first"] = summary["first"]
         models.append(model)
     since, meta_problem = _since(root, models)
     unavailable += meta_problem
