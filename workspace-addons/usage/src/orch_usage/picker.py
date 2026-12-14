@@ -127,12 +127,15 @@ def _load(root: Path) -> dict:
 
 
 def _save(root: Path, starts: dict) -> None:
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
     d = store.ensure(root)
     d.mkdir(parents=True, exist_ok=True)
     body = (
         json.dumps({"schema": SCHEMA, "starts": starts}, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
     )
-    computer._replace(_path(root), body, ".starts.")
+    # a failed write leaves no temp file; Windows: a reader holding the file open is waited out
+    statefile.write_text(_path(root), body)
 
 
 def _iso(t: datetime) -> str:
