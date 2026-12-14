@@ -30,6 +30,9 @@ if sys.argv[1:2] == ["before-start"]:
     text = p.read_text() if p.exists() else '{"go": true}'
     if text == "crash":
         sys.exit(1)
+    if text == "slow":
+        import time
+        time.sleep(30)
     print(text)
 """
 
@@ -162,7 +165,10 @@ def test_no_or_bad_answer_starts_as_usual_with_one_note(proj, asker, bad):
 
 
 def test_slow_addon_starts_as_usual(proj, asker, monkeypatch):
-    monkeypatch.setattr(startask, "TIMEOUT", 0.01)
+    # an add-on that really is slow: with only a short limit, a fast Mac runner's Python started and answered
+    # within it and no note came (ORCH-3900)
+    asker("slow")
+    monkeypatch.setattr(startask, "TIMEOUT", 0.5)
     out, notes = startask.ask(proj, _new(proj), "agent:automation", None, "generic", False)
     assert out == {} and "starts as usual" in notes[0]
 
