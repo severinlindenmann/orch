@@ -1,0 +1,18 @@
+# Context: mails, notes and pasted text kept in the workspace, linked to none, one or several tickets.
+schema = "orch.addon/1"
+orch_api = 1
+name = "context"
+version = "0.1.0"
+description = "Keep mails, notes and pasted text here, linked to tickets; you decide where each one goes."
+docs = "docs.json"                         # its pages on the Documentation page (contracts/docs-pages.md)
+run = "orch_context"                       # orch context <args>  ->  python -m orch_context <args>
+skill = "skills/orch-context"
+agents_block = "skills/orch-context/AGENTS-block.md"
+gitignore = [".orch/addons/context/"]      # mails and notes are often private (contract, Where it lives)
+
+[dashboard]
+label = "Context"
+subtitle = "Mails, notes and texts kept here. You decide where each one goes."
+icon = "inbox"
+order = 20
+stage = "preview"
