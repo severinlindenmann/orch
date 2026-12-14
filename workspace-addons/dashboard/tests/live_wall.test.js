@@ -58,9 +58,9 @@ test('the summary line reads right: "1 needs you", "3 need you", "Nobody needs y
   assert.equal(wall.liveWallSummary(many, 3, 3)[0].text, '3 need you');
   assert.equal(wall.liveWallSummary(many, 3, 0)[0].text, '3 need you', 'no tile to name');
   assert.equal(wall.liveWallSummary([sess('b', 'B', 'working')], 0, 0)[0].text, 'Nobody needs you');
-  assert.equal(wall.liveWallSessions(1), '1 session');
-  assert.equal(wall.liveWallSessions(24), '24 sessions');
-  assert.equal(wall.liveWallSessions(0), '0 sessions');
+  assert.equal(wall.liveWallSessions(1), '1 helper');
+  assert.equal(wall.liveWallSessions(24), '24 helpers');
+  assert.equal(wall.liveWallSessions(0), '0 helpers');
 });
 
 test('the peek: the last three lines that say something; none while a question waits or nothing is live', () => {
@@ -148,20 +148,20 @@ test('an idle session that asks counts as needs you in the summary, the band and
 // ORCH-1695: plain words ("1 session · 0 helper places in use" was jargon); without a limit the counts above say it
 test('the line under the summary says how many helpers work of how many may', () => {
   const W = require('../src/orch_dashboard/web/pages/livewall.js');
-  assert.equal(W.liveWallTotal(24, {used:8, max:8}), '24 sessions · 8 of 8 helpers working');
-  assert.equal(W.liveWallTotal(1, {used:1, max:1}), '1 session · 1 of 1 helper working');
-  assert.equal(W.liveWallTotal(1, {used:0, max:null}), '1 session');
-  assert.equal(W.liveWallTotal(5, {used:3, max:null}), '5 sessions');
+  assert.equal(W.liveWallTotal(24, {used:8, max:8}), '24 helpers · 8 of 8 helpers working');
+  assert.equal(W.liveWallTotal(1, {used:1, max:1}), '1 helper · 1 of 1 helper working');
+  assert.equal(W.liveWallTotal(1, {used:0, max:null}), '1 helper');
+  assert.equal(W.liveWallTotal(5, {used:3, max:null}), '5 helpers');
   assert.equal(W.liveWallPlaces({used:1, max:null}), '1 helper working', 'the New menu\'s line (ORCH-1660)');
   assert.equal(W.liveWallPlaces({used:3, max:8}), '3 of 8 helpers working');
-  assert.equal(W.liveWallTotal(5, null), '5 sessions');
+  assert.equal(W.liveWallTotal(5, null), '5 helpers');
   assert.doesNotMatch(W.liveWallTotal(3, {used:1, max:4}), /place/);
 });
 test('ORCH-1687: an empty band never contradicts the header or the Pinned band', () => {
   const term = {id:'s1', status:'idle', kind:'terminal'};
   const b = wall.liveWallBands([term], ['s1'], '', null);
   assert.equal(b.idle.length, 0);
-  assert.equal(wall.liveWallEmpty('idle', 'x', b), 'The idle session is pinned above.');
+  assert.equal(wall.liveWallEmpty('idle', 'x', b), 'The idle helper is pinned above.');
   assert.equal(wall.liveWallEmpty('idle', 'x', wall.liveWallBands([], [], '', null)), 'Nothing is idle right now.');
   assert.equal(wall.liveWallEmpty('need', 'Nothing needs you and no helper is working right now.', b), 'Nothing needs you and no helper is working right now.');
   const busy = wall.liveWallBands([{id:'t1', status:'working'}], ['t1'], '', null);
@@ -242,7 +242,7 @@ test('ORCH-2063: a search opens a folded band that holds the match, for that sea
       title:('Quarterly partner newsletter for the northern region: check every figure against the sales sheet, part ' + n + ' ').padEnd(200, 'x')};
   });
   const c = vm.createContext({h, state:{workspace:'Pilatus'}, ticketOf:() => null, array:v => Array.isArray(v) ? v : [], iconEl:n => h('svg', {'data-icon':n}),
-    liveName:s => s.title, liveNow:s => s.word, liveTool:() => '', liveWarm:() => '', liveMeta:() => [],
+    liveName:s => s.title, liveNow:s => s.word, liveWarm:() => '', liveMeta:() => [],
     window:{addEventListener() {}, localStorage:{getItem:k => mem.get(k) ?? null, setItem:(k, v) => mem.set(k, String(v))},
       LiveSessions:{ready:true, list, pins:['t_5003']}},
     document:{addEventListener:(type, fn) => { on[type] = fn; }, querySelector:() => null}});
@@ -281,7 +281,7 @@ test('ORCH-2063: a search opens a folded band that holds the match, for that sea
   type('ORCH-5003');
   assert.deepEqual(band('pin').ids, ['t_5003'], 'a pinned match stays in Pinned');
   type('zzqx nothing');
-  assert.match(JSON.stringify(band('idle').root), /No session matches “zzqx nothing”/, 'a true zero-result search says so');
+  assert.match(JSON.stringify(band('idle').root), /No helper matches “zzqx nothing”/, 'a true zero-result search says so');
   type('');
   fold('idle', false);
   assert.deepEqual(JSON.parse(mem.get('orch.live.wall')).Pilatus.col, {}, 'outside a search a fold click is saved as before');
@@ -346,7 +346,7 @@ test('a ticket nobody started is not counted as a session and reads Not started 
   const c = wall.liveWallCounts(list);
   assert.equal(c.total, 2, 'only the working session and the one that ran before');
   assert.equal(c.closed, 1);
-  assert.equal(wall.liveWallTotal(wall.liveWallCounts([never]).total), '0 sessions');
+  assert.equal(wall.liveWallTotal(wall.liveWallCounts([never]).total), '0 helpers');
   assert.equal(ls.liveNow(never), 'Not started yet.');
   assert.deepEqual(ls.liveMeta(never), [], 'never "closed, you can continue it later"');
   assert.deepEqual(ls.liveMeta(list[2]), ['closed, you can continue it later'], 'one that ran keeps its words');

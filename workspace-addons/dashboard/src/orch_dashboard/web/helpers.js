@@ -874,10 +874,11 @@
   const helperSignedOut = (logins, helper = '') => needItems(logins).find(i => i.helper && (helper ? i.helper === helper : i.chosen)
     && ['renew', 'unreachable'].includes(i.state)) || null;
   // Only a helper's own failed login blocks a start; unrelated connections do not.
+  // ORCH-3743 (R7.5): it says "Your helper", never the tool's name; the sign-in window names the tool.
   function helperStartReason(logins, helper = '') {
     const item = helperSignedOut(logins, helper);
-    if (needNever(item)) return needStoppedLine(item) + ' ' + SIGN_IN_WHY;
-    return item ? 'The ' + needName(item) + (item.state === 'unreachable' ? ' cannot be reached.' : ' stopped working.') : '';
+    if (needNever(item)) return 'Your helper is not signed in yet. ' + SIGN_IN_WHY;
+    return item ? (item.state === 'unreachable' ? 'Your helper cannot be reached.' : 'Your helper\'s sign-in stopped working.') : '';
   }
   /* Home: what runs out soon (a row in Needs you) and what stopped working (the red banner). */
   function needWarnings(logins) {
