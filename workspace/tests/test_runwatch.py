@@ -857,9 +857,26 @@ def test_the_sessions_own_git_watcher_is_never_a_command_it_waits_on():
         ("gh pr create --base develop --draft", True),
         ("gh pr checks 12 --watch", False),  # waits on purpose
         ("gh run watch 123", False),
+        ("git -C /x/wt -c core.hooksPath=/dev/null push origin HEAD", True),
+        ("gh api repos/o/r/pulls", True),
+        ("git rebase --exec 'make test' main", False),  # long on purpose
+        ("git bisect run ./t.sh", False),
+        ("git clone https://example.com/big.git", False),
+        ("gh auth login", False),
+        ("gh run download 12", False),
         ("uv run pytest -q", False),
         ("bash ~/x/pr-green.sh 12", False),
     ],
 )
 def test_hang_prone_is_a_git_or_gh_step_that_should_end_soon(cmd, want):
     assert runwatch.hang_prone(cmd) is want
+
+
+def test_a_real_command_next_to_a_git_daemon_in_one_shell_still_counts():
+    table = [
+        (AGENT, 1, 900, "claude --session-id abc"),
+        (900, AGENT, 300, "/bin/zsh -c source /h/s.sh && eval 'uv run pytest -q'"),
+        (901, 900, 299, "uv run pytest -q"),
+        (902, 900, 299, WATCHER_GIT),
+    ]
+    assert [c["label"] for c in runwatch.tool_commands(AGENT, table)] == ["pytest"]

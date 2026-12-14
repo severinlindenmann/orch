@@ -111,20 +111,40 @@ def _is_session_helper(cmd: str) -> bool:
     return any(w in _SESSION_DAEMONS for w in text.split())
 
 
-GIT_PROGRAMS = {"git", "git.exe", "gh", "gh.exe"}
+# The network steps that should end in minutes (review ORCH-4101: never a rebase --exec, bisect run, gc or a
+# slow clone of something big, never `gh auth login` or a download)
+_GIT_NET = {"push", "fetch", "pull", "ls-remote"}
+_GH_NET = {"pr", "api", "issue", "repo", "release"}
+_ARG_FLAGS = {"-c", "-C", "--git-dir", "--work-tree", "-R", "--repo"}
 
 
 def hang_prone(cmd: str) -> bool:
-    """A git or gh command that should end by itself in minutes (a push, a fetch, `gh pr create`), so one
-    running for long with the helper idle has likely hung. `gh ... --watch` and `gh run watch` wait on
-    purpose."""
-    words = [w for w in cmd.split() if "=" not in w or w.startswith("-")]
-    first = next(
-        (_base(w).lower() for w in words if not w.startswith("-") and _base(w) not in _INTERPRETERS), ""
-    )
-    if first not in GIT_PROGRAMS:
+    """A git or gh network step that should end by itself in minutes (git push/fetch/pull, gh pr create,
+    gh api), so one running for long with the helper idle has likely hung. `--watch` waits on purpose."""
+    words = cmd.split()
+    prog = ""
+    rest: list[str] = []
+    for i, w in enumerate(words):
+        b = _base(w).lower()
+        if b in ("git", "git.exe", "gh", "gh.exe"):
+            prog, rest = b.removesuffix(".exe"), words[i + 1 :]
+            break
+        if not (w.startswith("-") or "=" in w or b in _INTERPRETERS or b in ("run", "exec")):
+            return False  # another program first (`uv run pytest`)
+    if not prog or any(w in ("watch", "--watch", "-w") for w in rest):
         return False
-    return not ("watch" in words or "--watch" in words)
+    skip = False
+    for w in rest:
+        if skip:
+            skip = False
+            continue
+        if w in _ARG_FLAGS:
+            skip = True
+            continue
+        if w.startswith("-"):
+            continue
+        return w in (_GIT_NET if prog == "git" else _GH_NET)
+    return False
 
 
 def label(cmd: str) -> str:
@@ -229,9 +249,8 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
     for pid, _ppid, secs, cmd in kids.get(agent_pid, []):
         if not _is_tool_shell(cmd) or _is_session_helper(cmd):
             continue
-        under = sorted(kids.get(pid, []))  # lowest pid first: the left end of a pipeline, the main program
-        if any(_is_session_helper(r[3]) for r in under):
-            continue
+        # lowest pid first: the left end of a pipeline, the main program; never a session helper under it
+        under = sorted(r for r in kids.get(pid, []) if not _is_session_helper(r[3]))
         # the work the shell started; a nested `sh -c` wrapper is looked through once
         inner = next((r for r in under if not _is_tool_shell(r[3])), None)
         if inner is None and under:
