@@ -15,7 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 from orch.errors import Refused as CoreRefused
 from orch.net import when as local_when
 
-from . import repo
+from . import problems, repo
 from .settings import DEFAULTS, minutes
 
 ACT_VERBS = (
@@ -23,6 +23,7 @@ ACT_VERBS = (
     "check",
     "set",
     "now",
+    "look-again",
     "use-public",
     "keep-mine",
     "keep-theirs",
@@ -84,7 +85,7 @@ def status_line(s):
     return (
         f"Sync: {s['mode']}, every {s['interval']} minutes, {run}. Last synced: {local_when(s['last_ok']) if s['last_ok'] else 'never'}. "
         f"Paused: {'yes' if s['paused'] else 'no'}."
-        + (f" Problem: {repo.problem(s['last_error']) or s['last_error']}" if s["last_error"] else "")
+        + (f" Problem: {problems.status_line(s['last_error']) or s['last_error']}" if s["last_error"] else "")
         + (
             f" {address_change_text(s['address_change'])} Undo: orch sync address undo. Keep: orch sync address keep."
             if s.get("address_change")
@@ -460,7 +461,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="orch sync")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("set", "status", "now", "start", "stop", "needs", "run", "view"):
+    for name in ("set", "status", "now", "look-again", "start", "stop", "needs", "run", "view"):
         p = sub.add_parser(name)
         p.add_argument("--json", action="store_true")
         if name == "set":
@@ -582,6 +583,12 @@ def main(argv=None):
             loop.note(root, last_error=None)
             print(json.dumps(result) if args.json else str(result))
             return 2 if result.get("last_error") else 0
+        elif args.cmd == "look-again":  # ORCH-3868: drop a pause (or a fixed storage problem) and check again
+            from .act import look_again
+
+            result = look_again(root, settings)
+            print(json.dumps(result) if args.json else result["text"])
+            return 0
         elif args.cmd == "address":
             result = answer_address_change(root, settings, args.answer == "undo", args)
             if not args.json:

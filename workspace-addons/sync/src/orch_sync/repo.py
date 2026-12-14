@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from orch import home as orch_home
 from orch import safegit
 
+from . import problems
 from .paths import NEVER_SYNCED
 
 
@@ -29,43 +30,12 @@ NEEDS_NETWORK = "Sync needs an https or ssh address."
 GIT_FAILED = "Sync could not update its copy of the files. It tries again on its own; if this stays, run: orch sync status"
 
 
-# ORCH-3834 (R8.4): a failed push, fetch or ls-remote is one of these kinds, never only "offline". Each one has the
-# status line (Backup page, `orch sync status`) with its one next step, and the short line of the sync history.
-REMOTE_PROBLEMS = {
-    "offline": (
-        "Sync can't reach the other place right now. It tries again on its own",
-        "could not reach your storage",
-    ),
-    "timeout": (
-        "Your storage took too long to answer. Sync tries again on its own",
-        "your storage took too long to answer",
-    ),
-    "auth": (
-        (
-            "Your storage did not accept the sign-in. Sign in to it with git on this computer"
-            " (or renew the token), then sync again"
-        ),
-        "your storage did not accept the sign-in",
-    ),
-    "not-found": (
-        "Nothing was found at the Backup address. Check the address, and that your sign-in may see it",
-        "nothing found at the Backup address",
-    ),
-    "rejected": (
-        "Your storage refused the backup (a rule there blocks it). Allow changes to the orch-state branch there",
-        "your storage refused the backup",
-    ),
-}
-
-
-def problem(error):
-    """The status line with its next step for a remote kind other than plain offline; None otherwise (offline keeps
-    the page's own words)."""
-    return REMOTE_PROBLEMS[error][0] if error in REMOTE_PROBLEMS and error != "offline" else None
+# ORCH-3834 (R8.4): a failed push, fetch or ls-remote is one kind of problems.LIST (ORCH-3868: the one list behind
+# status, Needs and history), never only "offline".
 
 
 class RemoteFailed(Refused):
-    """A push, fetch or ls-remote that failed: `kind` is a key of REMOTE_PROBLEMS. The message stays GIT_FAILED,
+    """A push, fetch or ls-remote that failed: `kind` is a kind of problems.LIST. The message stays GIT_FAILED,
     so a caller that only knows Refused says what it said before."""
 
     def __init__(self, kind):
@@ -93,10 +63,14 @@ _REJECTED = re.compile(rb"\[remote rejected\]|hook declined|protected branch", r
 def classify(stderr):
     """The kind of a failed network call from git's English stderr: auth, not-found, rejected or offline."""
     text = bytes(stderr or b"")[-16384:]
-    for kind, pattern in (("auth", _AUTH), ("not-found", _NOT_FOUND), ("rejected", _REJECTED)):
+    for kind, pattern in (
+        (problems.AUTH, _AUTH),
+        (problems.NOT_FOUND, _NOT_FOUND),
+        (problems.REJECTED, _REJECTED),
+    ):
         if pattern.search(text):
             return kind
-    return "offline"
+    return problems.OFFLINE
 
 
 CONFIG = re.compile(
@@ -366,7 +340,7 @@ def git(
             return result
         except subprocess.TimeoutExpired as e:
             if args[0] in NETWORK:
-                raise RemoteFailed("timeout") from e
+                raise RemoteFailed(problems.TIMEOUT) from e
             raise Refused(GIT_FAILED) from e
         except (OSError, subprocess.SubprocessError) as e:
             raise Refused(GIT_FAILED) from e
@@ -702,6 +676,24 @@ def fetch(root, timeout=None):
     git(root, "fetch", "--no-tags", "origin", f"+refs/heads/orch-state:{ref}", timeout=timeout)
 
 
+def remote_tip(root, timeout=None):
+    """ORCH-3868: the commit the remote's state branch points at, or None when it has none, by one probe (no
+    fetch). Raises RemoteFailed like fetch when the remote can't be asked."""
+    probe = git(
+        root,
+        "ls-remote",
+        "--exit-code",
+        "origin",
+        "refs/heads/orch-state",
+        timeout=NET_TIMEOUT if timeout is None else timeout,
+        allowed_codes=(0, 2),
+    )
+    if probe.returncode == 2:
+        return None
+    first = probe.stdout.split(b"\t", 1)[0].strip().decode("ascii", "replace")
+    return first if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", first) else None
+
+
 def push(root, head, remote=None, timeout=None):
     """Push `head` as the state branch. True when the remote took it; False when it refused it as not a fast
     forward (someone pushed first: fetch and merge again). Read from git's --porcelain lines on stdout (flag
@@ -725,7 +717,7 @@ def push(root, head, remote=None, timeout=None):
         return True
     # a `!` line that is not a plain [rejected] (a hook, a protected branch: "[remote rejected]") is refused there
     if any(line.startswith(b"!\t") for line in lines):
-        raise RemoteFailed("rejected")
+        raise RemoteFailed(problems.REJECTED)
     raise RemoteFailed(classify(pushed.stderr))
 
 

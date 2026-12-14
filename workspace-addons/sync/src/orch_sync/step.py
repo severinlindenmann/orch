@@ -14,7 +14,8 @@ from jsonschema import Draft202012Validator, FormatChecker
 from orch import procs, syncgate, tickets
 from orch.errors import Refused as CoreRefused
 
-from . import cli, history, incoming, merge, paths, pause, records, repo, scan
+from . import cli, history, incoming, merge, paths, pause, records, repo, scan, stagecache
+from . import problems as storage
 
 MB = 1_000_000
 
@@ -920,16 +921,19 @@ def _run(root, reason, now, remote_allowed):
         previous, unreadable = {}, True
     paused = pause.verified_pause(root, previous)  # a planted or edited pause is none: look again
     previous = {**previous, "paused": paused}
-    if paused:
+    forced = pause.take_look_again(root)  # ORCH-3868: a person's Look again checks everything again
+    looked = paused if forced else None
+    if paused and not forced:
         # ORCH-3830: a pause with no file to choose has no answer here; a remote change is its way out
         nothing_to_choose = paused.get("kind") == pause.HISTORY or not paused["files"]
         if not (nothing_to_choose and _remote_moved(root, paused, remote_allowed)):
             return previous
-        previous = {**previous, "paused": None}  # the remote changed: look again
+    if paused:
+        previous = {**previous, "paused": None}  # Look again, or the remote changed: look again
     state = previous | {"last_error": None, "skipped": [], "notices": [], "reason": reason}
     if unreadable:
         state["notices"].append("The sync state file could not be read; sync started it again")
-    remote = started = None
+    remote = started = seen = None
     try:
         repo.local_dir(root)
         settings = cli.DEFAULTS | cli.read(root, "settings")
@@ -944,6 +948,13 @@ def _run(root, reason, now, remote_allowed):
             cli.confirmed_remote(
                 root, settings
             )  # settings.json is agent-writable: only the address a person chose
+        seen = stagecache.look(root)
+        idle = None if forced or unreadable else _idle(root, seen, previous, settings, network)
+        if idle:  # ORCH-3868: nothing changed since the last clean pass: no git at all
+            state.update(last_ok=now, skipped=list(previous.get("skipped") or []))
+            write(root, "run/sync/state.json", encoded(state))
+            history.record(root, now, idle, idle, None)
+            return state
         repo.ensure(root)
         repo.recover(root)
         started = oid(root, "HEAD")  # for the history line: what this pass changed
@@ -960,7 +971,7 @@ def _run(root, reason, now, remote_allowed):
                     raise  # a refused remote is reported as it is, never as offline
                 except repo.Refused as e:
                     # ORCH-3834: the kind (offline, auth, not-found, timeout ...) is reported after the local merge
-                    offline = getattr(e, "kind", None) or "offline"
+                    offline = getattr(e, "kind", None) or storage.OFFLINE
                 if not offline:
                     remote = oid(root, "refs/remotes/origin/orch-state")
                     last = state.get("remote_sha") if state.get("remote_url") == url else None
@@ -1105,12 +1116,12 @@ def _run(root, reason, now, remote_allowed):
                 except repo.RemoteRefused:
                     raise
                 except repo.Refused as e:
-                    raise repo.Refused(getattr(e, "kind", None) or "offline") from None
+                    raise repo.Refused(getattr(e, "kind", None) or storage.OFFLINE) from None
                 if pushed:
                     state.update(remote_sha=head, remote_url=url)
                     break
                 if attempt:  # rejected twice: someone keeps pushing first; next tick
-                    raise repo.Refused("offline")
+                    raise repo.Refused(storage.OFFLINE)
         state["last_ok"] = now
         if cli.read(root, "delete-files"):  # a whole pass went through: a person's Delete them is used up
             write(root, "run/sync/delete-files.json", encoded({}))
@@ -1118,6 +1129,7 @@ def _run(root, reason, now, remote_allowed):
         state["last_error"] = str(e)
         if isinstance(e, pause.Pause):
             pause.capture(root, state, e, remote, now)
+            pause.kept_since(state, looked)
         if isinstance(e, Busy):
             repo.safe(root, "run/sync/pending.json").unlink(missing_ok=True)
     except Exception as e:  # noqa: BLE001 - Fable A4/B14: hostile data must never crash every tick unseen
@@ -1134,7 +1146,48 @@ def _run(root, reason, now, remote_allowed):
     state.update(ahead=int(counts[0]), behind=int(counts[1]))
     write(root, "run/sync/state.json", encoded(state))
     history.record(root, now, started, head, state["last_error"])
+    try:
+        clean = state["last_error"] is None and not state.get("unapplied") and head
+        blobs = {p: e[1] for p, e in entries(root, head).items()} if clean else None
+    except Exception:  # noqa: BLE001 - only the cache: the next pass is a full one
+        blobs = None
+    if blobs is not None:
+        stagecache.save(root, seen, head, blobs)
+        _full[str(root)] = time.monotonic()
+    else:
+        stagecache.forget(root)
     return state
+
+
+FULL_EVERY = (
+    3600.0  # seconds: an idle shortcut never stands in for a full pass (every check) longer than this
+)
+_full = {}  # {workspace: monotonic time of this process's last full pass}: in memory, no file can fake it
+
+
+def _idle(root, seen, previous, settings, network):
+    """ORCH-3868: the commit of the last clean pass when this pass has nothing to do: every file it would stage,
+    every control file and the state repository are as that pass left them, and (remote) the remote still points
+    at that commit (one probe, no fetch). None = do the full pass, which also reports any problem."""
+    if previous.get("last_error") or previous.get("unapplied") or not previous.get("last_ok"):
+        return None
+    # only a process that did a full pass itself within FULL_EVERY (the loop): a one-off `orch sync now` always does
+    # the full pass, and a planted or hand-dated cache hides a change for an hour at most
+    last = _full.get(str(root))
+    if last is None or time.monotonic() - last > FULL_EVERY:
+        return None
+    head = stagecache.unchanged(root, seen)
+    if not head:
+        return None
+    if network:
+        if previous.get("remote_url") != settings.get("remote") or previous.get("remote_sha") != head:
+            return None
+        try:
+            if repo.remote_tip(root) != head:
+                return None
+        except (ValueError, OSError):
+            return None
+    return head
 
 
 def _case_names(root, head, problems):
