@@ -561,7 +561,7 @@ pub fn admin_remove(st: &State, app: &str) -> ApiResult<bool> {
 
 /// Where a request goes by its Host.
 pub enum Route {
-    /// The publish server itself answers: its own name, or no name at all (an address, `localhost`).
+    /// The publish server itself answers: its own name, or no name at all (no Host, an address, `localhost`).
     Publish,
     /// A verified domain: only its app answers.
     App(AppHost),
@@ -584,8 +584,16 @@ pub fn route(st: &State, host_header: &str) -> Route {
         .trim_end_matches(']')
         .parse::<IpAddr>()
         .is_ok();
-    let Some(host) = host_name(&h).filter(|_| !is_address) else {
+    // one plain label (`localhost`, a name on the private network) can never be an own domain
+    let label = h.strip_suffix('.').unwrap_or(&h);
+    let one_label = !label.contains('.') && host_name(&format!("{label}.x")).is_some();
+    // no Host at all; a Host such as `:443` that is empty only once its port is gone fails closed below
+    if host_header.is_empty() || is_address || one_label {
         return Route::Publish;
+    }
+    // a name the check refuses (a bad port, `_`, an empty label, anything odd) fails closed, never the publish site
+    let Some(host) = host_name(&h) else {
+        return Route::Closed;
     };
     if host == st.cfg.public_host() {
         return Route::Publish;

@@ -223,12 +223,11 @@ async fn app_host_route(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let host = req
-        .headers()
-        .get(axum::http::header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .or_else(|| req.uri().host())
-        .unwrap_or("");
+    // a Host that is there but not plain text is not "no Host": `_` fails the name check (closed)
+    let host = match req.headers().get(axum::http::header::HOST) {
+        Some(h) => h.to_str().unwrap_or("_"),
+        None => req.uri().host().unwrap_or(""),
+    };
     if let Some(ah) = st.cfg.app_host(host).cloned() {
         return apps::serve_host(st, ah, req).await;
     }
