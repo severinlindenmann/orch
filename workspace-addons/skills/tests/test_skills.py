@@ -253,11 +253,13 @@ def test_page_server_answers_with_the_model(ws):
 
     from orch_skills import server
 
-    srv = server.make_server(ws, 0, nonce="")
+    srv = server.make_server(ws, 0, nonce="", vouch=lambda: ("person-word", None))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         port = srv.server_address[1]
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/page", headers={"Host": f"127.0.0.1:{port}"})
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/page", headers={"Host": f"127.0.0.1:{port}", "X-Orch-Person": "person-word"}
+        )
         with urllib.request.urlopen(req, timeout=5) as r:
             body = json.loads(r.read())
         assert body["schema"] == "orch.skills-page/1" and body["skills"]
@@ -265,6 +267,103 @@ def test_page_server_answers_with_the_model(ws):
             assert b"skills.js" in r.read()
     finally:
         srv.shutdown()
+
+
+def _status(port, path, headers):
+    import http.client
+
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        c.request("GET", path, headers=headers)
+        r = c.getresponse()
+        return r.status, r.read()
+    finally:
+        c.close()
+
+
+def test_page_server_data_needs_the_sign_in_not_the_host(ws):
+    """R4.1a (ORCH-3874): the sign-in (the dashboard's vouch) is the only check for the data. This computer's own
+    address without it is refused; with it another host name (a proxy, another computer) is let in."""
+    import threading
+
+    from orch_skills import server
+
+    srv = server.make_server(ws, 0, nonce="", vouch=lambda: ("person-word", "reader-word"))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        local = {"Host": f"127.0.0.1:{port}"}
+        other = {"Host": "orch.example.net:8443"}
+        st, body = _status(port, "/api/page", local)
+        assert st == 403 and body.startswith(b"Sign in to ")
+        assert _status(port, "/api/page", {**local, "X-Orch-Person": "wrong-word"})[0] == 403
+        assert _status(port, "/api/page", {**local, "X-Orch-Reader": ""})[0] == 403
+        assert _status(port, "/api/page", other)[0] == 403
+        for word in ({"X-Orch-Person": "person-word"}, {"X-Orch-Reader": "reader-word"}):
+            st, body = _status(port, "/api/page", {**other, **word})
+            assert st == 200 and json.loads(body)["schema"] == "orch.skills-page/1"
+            assert _status(port, "/api/page", {**local, **word})[0] == 200
+        # each word only in its own header
+        assert _status(port, "/api/page", {**other, "X-Orch-Person": "reader-word"})[0] == 403
+        assert _status(port, "/api/page", {**other, "X-Orch-Reader": "person-word"})[0] == 403
+        # a cross-site page still cannot read the data, signed in or not (the browser fence)
+        assert (
+            _status(port, "/api/page", {**other, "X-Orch-Reader": "reader-word", "Sec-Fetch-Site": "cross-site"})[0]
+            == 403
+        )
+        # the page shell opens without the sign-in (its data asks for it)
+        assert _status(port, "/", local)[0] == 200
+        assert _status(port, "/", {**other, "X-Orch-Person": "person-word"})[0] == 200
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_page_server_without_vouch_keys_lets_nobody_read(ws):
+    import threading
+
+    from orch_skills import server
+
+    srv = server.make_server(ws, 0, nonce="", vouch=lambda: (None, None))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        assert _status(port, "/api/page", {"Host": f"127.0.0.1:{port}", "X-Orch-Person": "anything"})[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_page_server_takes_the_dashboards_real_words(tmp_path, monkeypatch):
+    """The real keys of orch.pagesession, as the dashboard's proxy sends them (no stand-in)."""
+    import threading
+
+    from orch import addons
+    from orch import home as home_mod
+    from orch.pagesession import read_vouch_key, vouch_key
+
+    from orch_skills import server
+
+    acct = tmp_path / "acct"
+    root = acct / ".orch-test" / "ws"
+    (root / ".orch").mkdir(parents=True)
+    (acct / ".orch-test" / "home").mkdir()
+    monkeypatch.setattr(addons, "real_home", lambda: acct)
+    monkeypatch.setenv("ORCH_HOME", str(acct / ".orch-test" / "home"))
+    monkeypatch.setattr(home_mod, "install_kind", lambda: "test")
+    person, reader = vouch_key(root, create=True), read_vouch_key(root)
+    assert person and reader
+    srv = server.make_server(root, 0, gather=lambda _root: {"schema": "orch.skills-page/1"}, nonce="")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        port = srv.server_address[1]
+        other = {"Host": "orch.example.net"}
+        assert _status(port, "/api/page", {**other, "X-Orch-Person": person})[0] == 200
+        assert _status(port, "/api/page", {**other, "X-Orch-Reader": reader})[0] == 200
+        assert _status(port, "/api/page", {"Host": f"127.0.0.1:{port}"})[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_the_manifest_is_valid():
