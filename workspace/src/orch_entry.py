@@ -237,23 +237,62 @@ def main():
         return 0
     if argv[:1] == ["work-check"] and "--hook" in argv:  # a tool's reminder hook: silent, never an error
         return 0
-    sys.stderr.write("orch is still updating, try again in a moment.\\n")
+    text = "orch is still updating, try again in a moment."
+    try:  # the same line as orch_entry while the finisher holds the marker: its step and time (ORCH-4096)
+        homes = home_candidates()
+        if any(updating(home) for home in homes):
+            text = still_updating(homes)
+        else:  # no update runs, yet orch's files are missing: say what to do (R8.4)
+            text = "orch is still updating or its last update did not finish. "
+            text += "Try again in a moment; " + REINSTALL
+    except Exception:  # noqa: BLE001 - the stand-in never shows a traceback
+        pass
+    sys.stderr.write(text + "\\n")
     if "--json" in argv:  # a script parses stdout: an error object, never plain text (ORCH-3398)
-        sys.stdout.write('{"error": "orch is still updating, try again in a moment.", "updating": true}\\n')
+        import json
+
+        sys.stdout.write(json.dumps({"error": text, "updating": True}, ensure_ascii=False) + "\\n")
     return 3
 """
 
+REINSTALL_WIN = (
+    "if this stays, install orch again in PowerShell: "
+    "irm https://raw.githubusercontent.com/severinlindenmann/orch/main/install.ps1 | iex"
+)
+REINSTALL_POSIX = (
+    "if this stays, install orch again: "
+    "curl -fsSL https://raw.githubusercontent.com/severinlindenmann/orch/main/install.sh | sh"
+)
+STAND_IN_PARTS = (
+    real_home,
+    marker_path,
+    step_path,
+    _took,
+    still_updating,
+    strict,
+    home_candidates,
+    alive,
+    updating,
+)
+
 
 def stand_in_source() -> str:
-    """orch's stand-in while a reinstall replaces orch: is_record_hook copied from here, and a main that says
-    "still updating". Built when written (rarely), so the hook rule has one source."""
+    """orch's stand-in while a reinstall replaces orch: the marker check and step line and is_record_hook
+    copied from here, and a main that says "still updating" like orch_entry. Built when written (rarely), so
+    each rule has one source. Stdlib only: it runs while orch's own files are gone."""
     import inspect
 
-    head = f'"""orch\'s stand-in while a reinstall replaces orch ({STAND_IN_TAG})."""\nimport sys\n\n\n'
-    return head + inspect.getsource(is_record_hook) + STAND_IN_MAIN
+    reinstall = REINSTALL_WIN if sys.platform == "win32" else REINSTALL_POSIX
+    head = (
+        f'"""orch\'s stand-in while a reinstall replaces orch ({STAND_IN_TAG})."""\n'
+        "import os\nimport stat\nimport sys\nimport time\nfrom pathlib import Path\n\n"
+        f"MAX_AGE = {MAX_AGE!r}\nREINSTALL = {reinstall!r}\n\n\n"
+    )
+    parts = [inspect.getsource(f) for f in (*STAND_IN_PARTS, is_record_hook)]
+    return head + "\n\n".join(parts) + STAND_IN_MAIN
 
 
-STAND_IN_TAG = "orch_entry stand-in v4; no package owns it"
+STAND_IN_TAG = "orch_entry stand-in v5; no package owns it"
 STAND_IN_PTH = "zz-orch-stand-in.pth"
 
 
@@ -287,11 +326,18 @@ def ensure_stand_in() -> None:
 WAIT_S = 90.0
 
 
+def default_wait() -> float:
+    """On Windows a waiting orch runs from the very tool folder the finisher must replace: it held the folder,
+    uv failed "Access is denied" halfway and orch was broken for the retry (ORCH-4096). There it answers at
+    once; elsewhere it waits out the short in-place swap."""
+    return 0.0 if sys.platform == "win32" else WAIT_S
+
+
 def wait_limit() -> float:
     try:
-        return max(0.0, min(float(os.environ.get("ORCH_UPDATE_WAIT", WAIT_S)), 600.0))
+        return max(0.0, min(float(os.environ.get("ORCH_UPDATE_WAIT", default_wait())), 600.0))
     except ValueError:
-        return WAIT_S
+        return default_wait()
 
 
 def wait_out(homes: list[Path], limit: float, tell: bool) -> bool:

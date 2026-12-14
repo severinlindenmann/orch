@@ -29,7 +29,7 @@ from pathlib import Path
 
 from orch import keepold
 from orch.keepold import STILL_OLD, backup_tool, discard_backup, plain_reason, restore_tool  # noqa: F401
-from orch_entry import marker_path, step_path, updating
+from orch_entry import marker_path, stand_in_source, step_path, updating
 
 # The finisher. Kept free of orch imports: it runs while orch's own files are being replaced.
 FINISHER = r'''
@@ -420,6 +420,24 @@ def _restore_blocked(env):
         and _test_holder() is not None
 
 
+def stand_in():
+    """uv failed halfway: orch's tool folder lost its files (orch_entry too, and the stand-in orch_entry
+    writes in that folder) while an orch started meanwhile still held Scripts. Until the old orch is back or
+    the next try installs the new one, every orch call printed "No module named 'orch_entry'". Put the
+    stand-in where the console script looks first, so it says "still updating" like orch --version
+    (ORCH-4096). Only into a tool folder that is still there; best effort."""
+    s = job.get("stand_in")
+    if not s or os.path.exists(s["path"]) or not os.path.isdir(s["env"]):
+        return
+    try:
+        os.makedirs(os.path.dirname(s["path"]), exist_ok=True)
+        with open(s["path"] + ".tmp", "w", encoding="utf-8") as f:
+            f.write(s["source"])
+        os.replace(s["path"] + ".tmp", s["path"])
+    except OSError:
+        pass
+
+
 def put_back(kept):
     """Put the old orch back after uv failed. An orch started during the replace (the person ran a command
     right after the install line) holds the tool folder, and Windows refuses to remove or rename it while it
@@ -433,6 +451,7 @@ def put_back(kept):
     while True:
         if not _restore_blocked(kept["env"]) and restore_tool(kept, 0):
             return True
+        stand_in()  # a failed put-back can drop more of the folder
         if time.time() - start >= wait:
             return False
         if time.time() - start >= grace and (last_stop is None or time.time() - last_stop >= 5):
@@ -479,6 +498,7 @@ def reinstall_once(last):
         r = subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
+        stand_in()
         restored = put_back(kept)
         result("fail: " + plain_reason("took too long", restored))
         return 1
@@ -488,6 +508,7 @@ def reinstall_once(last):
         return None
     detail = (r.stderr or r.stdout).strip()[-1500:]
     say("uv failed: " + detail)
+    stand_in()
     restored = put_back(kept)
     say("the old orch was put back" if restored else "the old orch could NOT be put back")
     if not last and locked_failure(detail):
@@ -748,6 +769,7 @@ def start(home: Path, uv_argv: list[str], then: list[list[str]], cwd: Path, done
         "pending": str(home / "finish.pending"),
         "updating": str(marker_path(home)),
         "step": str(step_path(home)),
+        "stand_in": _stand_in(env_dir),
     }
     # In orch's own folder, not %TEMP% (which can be shared, e.g. C:\Windows\Temp for tasks).
     d = home / "finish"
@@ -784,6 +806,18 @@ def start(home: Path, uv_argv: list[str], then: list[list[str]], cwd: Path, done
         mark.unlink(missing_ok=True)
         raise RuntimeError(f"could not start the finisher: {e}") from e
     return log_path(home)
+
+
+def _stand_in(env_dir: Path) -> dict | None:
+    """Where the finisher puts orch_entry's stand-in when uv fails halfway: this tool folder's site-packages
+    (the console script imports orch_entry from there), with its source. None: none (best effort)."""
+    try:
+        import sysconfig
+
+        site = Path(sysconfig.get_paths()["purelib"])
+        return {"env": str(env_dir), "path": str(site / "orch_entry.py"), "source": stand_in_source()}
+    except (KeyError, OSError, TypeError):
+        return None
 
 
 def _then_name(argv: list[str]) -> str:
