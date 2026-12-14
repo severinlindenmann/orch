@@ -243,7 +243,9 @@ jobs:
       # folder (as in workspace.yml, ORCH-32)
       - run: echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/sync-venv" >> "$GITHUB_ENV"
       - run: uv sync
-      - run: git config --system --get core.autocrlf || true  # Git for Windows' own setting, shown in the log
+      # what the tests meet, shown in the log: Git for Windows' own autocrlf and Python's default text encoding
+      - run: git config --system --get core.autocrlf || true
+      - run: uv run python -c "import locale; print(locale.getpreferredencoding(False))"
       - run: uv run pytest -q tests/test_windows.py tests/test_view_time.py
   services:
     if: inputs.services

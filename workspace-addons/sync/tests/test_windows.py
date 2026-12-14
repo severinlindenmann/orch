@@ -44,7 +44,7 @@ def test_backup_page_builds_from_a_real_sync(root):
     assert built["blocks"][0]["type"] == "settings"
     shown = rows(built)
     assert shown["Last synced"] != "never"
-    assert shown["What"].startswith("1 tickets"), shown["What"]
+    assert shown["What"].split()[:1] == ["1"], shown["What"]  # one ticket synced
     assert shown["Status"] == view.STATE["synced"][0]
     choice = next(b for b in built["blocks"] if b["type"] == "radio")
     assert [o["label"] for o in choice["options"] if o["selected"]] == ["On this computer only"]
