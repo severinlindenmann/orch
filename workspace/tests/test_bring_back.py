@@ -1085,7 +1085,9 @@ def test_existing_base_marker_lines_are_allowed(repo):
     git(repo, "commit", "-qm", "example marker")
     copy = make(repo)
     (copy / "example").write_text("text\n=======\n=======\n")
-    assert finish(repo, repo.tids[0])["state"] == "merged"
+    back = finish(repo, repo.tids[0])
+    # the whole record, reason too: once 'waiting' on Windows CI with no reason shown (ORCH-3900, #5012)
+    assert back["state"] == "merged", back
 
 
 def test_copy_update_uses_short_timeout(done_copy, monkeypatch):

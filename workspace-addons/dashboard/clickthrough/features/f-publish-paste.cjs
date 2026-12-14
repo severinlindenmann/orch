@@ -15,6 +15,10 @@ module.exports = {
     await until(s => (s.addons || []).some(a => a.name === 'publish'), 'Publish turned on');
     await open('#addon/publish');
     const box = page.locator('[data-key="link-connect-text"]');
+    // the Publish view an earlier click-through left (f-links: connected) is served while a fresh one is pulled behind
+    // it (ORCH-3584); the box came only with the page's own next view check, 15-30 s later, and a first try failed at
+    // 30 s (ORCH-3900). Reloading every few seconds shows the fresh view as soon as it is there.
+    for (let end = Date.now() + 30000; Date.now() < end && !(await box.waitFor({ timeout: 3000 }).then(() => true, () => false));) await reload();
     await box.waitFor({ timeout: 30000 }).catch(async () => { throw new Error('no paste box on the Publish page:\n' + (await text()).slice(0, 600)); });
     must(!/terminal/i.test(await text()), 'the Publish page still sends the person to a terminal');
 
