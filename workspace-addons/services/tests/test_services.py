@@ -787,6 +787,31 @@ def test_state_files_that_are_not_an_object_or_a_time_read_as_empty(ws):
     assert store.read_state(ws, "web")["running"] is True and store.last_change(ws, "web")
 
 
+def test_state_with_a_byte_order_mark_reads_and_parallel_updates_keep_every_field(ws):
+    """ORCH-3851 A: a state file saved by Notepad (BOM) still reads; the checker and a person writing other fields
+    at the same moment never undo each other (one lock per service)."""
+    import threading
+
+    from orch_services import store
+
+    p = store.state_path(ws, "web")
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"\xef\xbb\xbf" + json.dumps({"note": "Í"}, ensure_ascii=False).encode())
+    assert store.read_state(ws, "web") == {"note": "Í"}
+
+    def bump(key):
+        for i in range(15):
+            store.update_state(ws, "web", **{key: i})
+
+    threads = [threading.Thread(target=bump, args=(k,)) for k in ("a", "b", "c")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert store.read_state(ws, "web") == {"note": "Í", "a": 14, "b": 14, "c": 14}
+    assert sorted(x.name for x in p.parent.iterdir()) == ["web.json"]
+
+
 def test_a_platform_tool_that_is_missing_or_hangs_is_one_sentence(monkeypatch):
     import subprocess
 

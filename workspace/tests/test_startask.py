@@ -20,7 +20,7 @@ SCHEMA = json.loads(
 )
 
 ASK_MAIN = """\
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 root = Path(os.environ["ORCH_ROOT"])
 if sys.argv[1:2] == ["before-start"]:
@@ -30,9 +30,8 @@ if sys.argv[1:2] == ["before-start"]:
     text = p.read_text() if p.exists() else '{"go": true}'
     if text == "crash":
         sys.exit(1)
-    if text == "slow":
-        import time
-        time.sleep(30)
+    if text == "hang":
+        time.sleep(60)  # never answers in time; the core kills it at its timeout
     print(text)
 """
 
@@ -165,12 +164,12 @@ def test_no_or_bad_answer_starts_as_usual_with_one_note(proj, asker, bad):
 
 
 def test_slow_addon_starts_as_usual(proj, asker, monkeypatch):
-    # an add-on that really is slow: with only a short limit, a fast Mac runner's Python started and answered
-    # within it and no note came (ORCH-3900)
-    asker("slow")
+    # The add-on blocks instead of racing a tiny timeout: on a busy runner the clock starts after the add-on
+    # was spawned, so a quick add-on could still answer inside 0.01 s and no note was written (ORCH-3887).
+    asker("hang")
     monkeypatch.setattr(startask, "TIMEOUT", 0.5)
     out, notes = startask.ask(proj, _new(proj), "agent:automation", None, "generic", False)
-    assert out == {} and "starts as usual" in notes[0]
+    assert out == {} and len(notes) == 1 and "starts as usual" in notes[0]
 
 
 def test_wait_answer_raises_with_plain_words(proj, asker):
