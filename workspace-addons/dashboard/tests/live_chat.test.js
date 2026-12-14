@@ -346,3 +346,21 @@ test('a subagent notice turn is one card row with its fields, never your message
   assert.equal(cards[1].sub, 'toolu_02');
   assert.ok(!rows.some(r => r.w === 'y' && /Verify ADF/.test(r.text || '')));
 });
+
+// ORCH-3929: a message on its way shows at once as your line marked pending; orch's own list takes over when it lists it
+test('a pending message from this page is a pending You line until orch lists the same words', () => {
+  const local = [{text: 'Look at the login page', at: '2026-11-19T15:00:00Z', pending: true}];
+  const rows = plain(C.liveChatModel(ticket(), 'human:lume', C.liveChatMine({}, local)));
+  const mine = rows.filter(r => r.w === 'y' && r.text === 'Look at the login page');
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].pending, true);
+  const listed = C.liveChatMine({sent_input: [{text: 'Look at the login page', at: '2026-11-19T15:00:02Z'}]}, local);
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].pending, undefined);
+});
+test('a pending message with the same words as an older one still shows', () => {
+  const local = [{text: 'yes', at: '2026-11-19T15:00:00Z', pending: true}];
+  const mine = C.liveChatMine({sent_input: [{text: 'yes', at: '2026-11-19T14:00:00Z'}]}, local);
+  assert.equal(mine.length, 2);
+  assert.equal(mine[1].pending, true);
+});
