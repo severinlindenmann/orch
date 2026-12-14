@@ -85,6 +85,16 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--digest", metavar="D", required=True, help="the card as it was shown")
     x.add_argument("--confirmed", action="store_true", help="the person confirmed a command not orch's")
     x.add_argument("--via", default="cli", metavar="WORD", help="where the click comes from")
+    x.add_argument(
+        "--terminal",
+        action="store_true",
+        help="open the command in the page's terminal, waiting for Enter (a command orch did not check)",
+    )
+
+    # ORCH-3600: what the terminal window Run in terminal opened runs (its one-time code is in ORCH_CARDRUN)
+    x = s.add_parser("termrun", parents=[common], help=argparse.SUPPRESS)
+    x.add_argument("ticket")
+    x.add_argument("key")
 
     # ORCH-865: what the terminal window Run it now opened runs (its one-time code is in ORCH_SIGNIN)
     x = s.add_parser("signin", parents=[common], help=argparse.SUPPRESS)
@@ -932,7 +942,7 @@ def _run(args, root: Path) -> None:
     if via == "phone":  # a phone runs it through the relay (relay._apply_run), never this command
         raise ReviewError("needs_person", runcard.PERSON_REFUSAL)
     res = _guard(runcard.run, root, t["id"], args.key, args.digest, by=who, person=granted, via=via,
-                 confirmed=args.confirmed)  # fmt: skip
+                 confirmed=args.confirmed, terminal=args.terminal)  # fmt: skip
     if res["answered"]:
         import contextlib
 
@@ -965,6 +975,29 @@ def _signin(args, root: Path) -> None:
 
     rc = runcard.signin(root, t["id"], args.key, nonce, say=lambda s: print(s, flush=True), wait=wait)
     args._exit = rc
+
+
+def _termrun(args, root: Path) -> None:
+    """`orch review termrun TICKET q3` (ORCH-3600), only in the terminal window a card's Run in terminal
+    opened: shows the command, waits for Enter, runs it here and answers the card when it ends with exit
+    0."""
+    import select
+
+    from orch import runcard
+
+    t = _ticket(root, args)
+    if not KEY_RE.fullmatch(args.key) or args.key == "review":
+        raise ReviewError("not_found", f"'{args.key[:20]}' is not a question of {t['id']}.")
+    nonce = os.environ.pop(runcard.CARDRUN_ENV, None)  # the command it runs never sees it
+
+    def wait() -> None:  # the window stays until Enter (or 2 minutes), so the person reads how it went
+        print("\nPress Enter to close this window.", flush=True)
+        with contextlib.suppress(OSError, ValueError):
+            select.select([sys.stdin], [], [], 120)
+
+    args._exit = runcard.termrun(
+        root, t["id"], args.key, nonce, say=lambda s: print(s, flush=True), wait=wait
+    )
 
 
 # ------------------------------------------------------------------ show, wait, link
@@ -1114,6 +1147,7 @@ def dispatch(args, root: Path) -> bool:
         "answer": _answer,
         "run": _run,
         "signin": _signin,
+        "termrun": _termrun,
         "wait": _wait,
         "link": _link,
         "tend": _tend,
