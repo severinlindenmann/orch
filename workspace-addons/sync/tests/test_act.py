@@ -218,7 +218,8 @@ def test_secret_row_without_a_file_to_leave_out_offers_no_answer_buttons(root, m
     monkeypatch.setattr(pause, "verified_pause", lambda *a: paused)
     rows = needs.rows(root)
     assert [r["kind"] for r in rows] == ["sync:secret"]
-    assert "answer" not in rows[0] and not rows[0].get("actions")
+    # no answer to choose; only ORCH-3868's Look again (once the secret is out of the file, the pause ends)
+    assert "answer" not in rows[0] and [a["label"] for a in rows[0]["actions"]] == ["Look again"]
 
 
 def refused(root, capsys, *args):

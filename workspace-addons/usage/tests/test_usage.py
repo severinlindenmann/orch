@@ -448,3 +448,12 @@ def test_a_limit_past_80_percent_is_one_warning_with_the_fix_on_the_command_line
     assert (
         got["near_fix"]["period"] == "week" and got["near_fix"]["value"] == "100%"
     )  # the page's button (ORCH-2522)
+
+
+def test_a_by_value_that_starts_with_a_dash_is_refused(cli, fake_switcher, ws):
+    """ORCH-3870: an option where a name belongs (`--by=--json`, `--by human:-x`) is never written as who."""
+    jrun(cli, "list")
+    for bad in ("--json", "-x", "human:-x", "agent:--force"):
+        code, d = jrun(cli, "limit", "first", "70", f"--by={bad}")
+        assert code == 2 and "cannot start with '-'" in d["error"], bad
+    assert not any(r.get("who", "").endswith(("-x", "--force")) for r in store.history(ws))

@@ -297,18 +297,28 @@ def test_the_page_server_gives_the_item_as_json(ws):
 
     it = _item(ws, "instructions", "AGENTS.md")
     (ws / "AGENTS.md").write_text(HOSTILE)
-    srv = server.make_server(ws, 0, nonce="")
+    srv = server.make_server(ws, 0, nonce="", vouch=lambda: (None, "reader-word"))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     port = srv.server_address[1]
     try:
         c = http.client.HTTPConnection("127.0.0.1", port)
         c.request("GET", "/api/item/" + it["edit"]["id"], headers={"Host": f"127.0.0.1:{port}"})
         r = c.getresponse()
+        r.read()
+        assert r.status == 403  # this computer's address is no sign-in (R4.1a)
+        c.request(
+            "GET",
+            "/api/item/" + it["edit"]["id"],
+            headers={"Host": f"127.0.0.1:{port}", "X-Orch-Reader": "reader-word"},
+        )
+        r = c.getresponse()
         body = r.read()
         assert r.status == 200, body
         assert r.getheader("Content-Type") == "application/json"
         assert json.loads(body)["text"] == HOSTILE
-        c.request("GET", "/api/item/../AGENTS.md", headers={"Host": f"127.0.0.1:{port}"})
+        c.request(
+            "GET", "/api/item/../AGENTS.md", headers={"Host": f"127.0.0.1:{port}", "X-Orch-Reader": "reader-word"}
+        )
         r = c.getresponse()
         r.read()
         assert r.status == 404
