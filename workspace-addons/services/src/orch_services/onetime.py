@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 
 MASK = "••••••"
+CONTEXT = 20  # lines read before a shown window, so a code alone on its first line still has its `Your code:`
 
 # a word that names a one-time code, in the languages helpers' services mail in (Anmeldecode, passcode, kód...)
 _CODE_WORD = (

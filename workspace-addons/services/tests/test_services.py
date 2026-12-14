@@ -1137,3 +1137,13 @@ def test_masked_tail_hides_one_time_codes_for_every_reader(ws, stored_keys):
     for got in (tail_masked(ws, log, 50), mask_lines(ws, list(FAKE_SIGNIN_MAIL))):
         text = "\n".join(got)
         assert FAKE_CODE not in text and FAKE_LINK_TOKEN not in text, got
+
+
+def test_a_code_alone_on_the_first_shown_line_is_still_hidden(cli, ws, stored_keys):
+    """Security review: --lines 1 cut off the `Your code:` line before the code, so the code was shown."""
+    _add(cli)
+    log = ws / ".orch/addons/services/logs/web.log"
+    log.write_text("Your code:\n\n" + FAKE_CODE + "\n", encoding="utf-8")
+    for n in ("1", "2"):
+        code, out = jrun(cli, "log", "web", "--lines", n)
+        assert code == 0 and FAKE_CODE not in "\n".join(out["lines"]) and out["lines"][-1] == "••••••", out

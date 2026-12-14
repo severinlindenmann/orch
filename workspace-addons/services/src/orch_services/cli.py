@@ -383,7 +383,9 @@ def tail_masked(root: Path, path: Path, lines: int) -> list[str]:
         got = got[1:]  # the first line may be cut
     if got and got[-1] == "":
         got = got[:-1]
-    return mask_lines(root, got[-lines:])
+    return mask_lines(root, got[-(lines + onetime.CONTEXT) :])[
+        -lines:
+    ]  # context: a code alone after `Your code:`
 
 
 def _scanner():
@@ -818,8 +820,9 @@ def _log_lines(root: Path, rec: dict, n: int) -> list[str]:
         tool = shutil.which("journalctl")
         if not tool:
             return []
-        cp = drivers.run_tool([tool, "--user", "-u", a["entry"], "-n", str(n), "-o", "cat", "--no-pager"])
-        return mask_lines(root, cp.stdout.splitlines()[-n:]) if cp.returncode == 0 else []
+        k = n + onetime.CONTEXT
+        cp = drivers.run_tool([tool, "--user", "-u", a["entry"], "-n", str(k), "-o", "cat", "--no-pager"])
+        return mask_lines(root, cp.stdout.splitlines()[-k:])[-n:] if cp.returncode == 0 else []
     return []
 
 
