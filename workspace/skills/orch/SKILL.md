@@ -244,7 +244,8 @@ rules hold for any work: taxes, a campaign, a trip, a website. Ask yourself what
 | them to do something in person | `--run "<a sign-in or a command only they can run>"` | Try it yourself |
 | nothing: you only report | nothing | no card: `orch ticket summary` |
 
-- The question is one short sentence (at most 40 words). Steps and details go in the ticket summary or a file on a card.
+- The question is one short sentence (at most 40 words). Steps and details go in a step note or a file on a card (the
+  ticket summary is at most 200 characters).
 - Finished work is never asked about: set the ticket to Review. The Reviewer looks first; only what it leaves reaches
   the person (in Reviewer mode "propose" it proposes and the person clicks).
 - `orch ask` refuses a question longer than 40 words and a report of a state ("the helper is offline", "for your
@@ -377,9 +378,10 @@ person updates a tool (Settings > About & updates); a check file may add an `upd
 
 **End of every run**
 
-    orch ticket summary <id> "<what was done and what is left>"      # at most 200 characters
+    orch ticket summary <id> "<what was done and what is left>"      # at most 200 characters; details in a step note or a file
     orch ticket outcome <id> --changed "<what changed>" --why "<why>" [--not-included "<what was left out>"]   # each at most 300 characters; shown on the Notes page
     orch ticket status <id> done                         # only when every step has evidence and the summary is written (refused without one)
+    orch ticket status <id> done --summary "<what was done and what is left>"   # or write the summary and finish in one command
 
 When the ticket reaches Review, orch sends its summary and files to the person by itself: add no task for that and don't write that it was sent. Answering a person's message is still your job.
 

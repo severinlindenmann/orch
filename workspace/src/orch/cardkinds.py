@@ -165,7 +165,7 @@ def refuse_bad_question(text: str, options: list[str], card: bool) -> None:
     if words > QUESTION_WORDS_MAX:
         raise Refused(
             f"A question is one short sentence (at most {QUESTION_WORDS_MAX} words; this one has {words}). "
-            "Put the steps or details in the ticket summary or a file on a card, and ask in one sentence."
+            "Put the steps or details in a step note or a file on a card, and ask in one sentence."
         )
     if card:
         return
