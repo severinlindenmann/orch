@@ -1200,6 +1200,10 @@ def settle_orphan(root: Path, tid: str, at: float | None = None) -> bool:
             return False
         if at - _parse(t["updated_at"]) < ORPHAN_GRACE_SECONDS:
             return False
+        from orch import holders
+
+        if holders.working(root, tid, at):
+            return False  # ORCH-3558: a session of its own (no run, no claim) works on it right now
         from orch import diag_incident
 
         diag_incident.capture(

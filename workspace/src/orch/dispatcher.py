@@ -40,11 +40,12 @@ import contextlib
 import json
 import math
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
 
-from orch import brake, config, runs, runs_live, tickets
+from orch import brake, config, holders, runs, runs_live, tickets
 from orch.errors import Refused
 
 BY = "agent:dispatcher"
@@ -305,6 +306,8 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "a person stopped its helper"
     if runs.held(root, tid):  # a dead record is no helper (ORCH-3720)
         return "a helper is on it"
+    if holders.working(root, tid):  # ORCH-3558: its start is refused anyway, on every pass
+        return "a session of its own works on it"
     if any(isinstance(v, dict) and v.get("role") == "crew" for v in (t.get("ext") or {}).values()):
         if not _factory_work(t, root):
             return "its run is not active"
@@ -338,6 +341,23 @@ def working(root: Path) -> int:
     return len(runs_live.helpers_alive(root))
 
 
+NOT_STARTED = "The dispatcher could not start a helper here:"
+
+
+def _same(a: str, b: str) -> bool:
+    """The same reason, whatever times and minutes it names ("last write 15:48, 16 min ago")."""
+    return re.sub(r"\d+", "#", a) == re.sub(r"\d+", "#", b)
+
+
+def _said(root: Path, tid: str, line: str) -> bool:
+    """ORCH-3558: the dispatcher's last line on the ticket already says this, so a ticket refused on every
+    pass gets the line once (on 13 Dec one ticket got the same line every five minutes)."""
+    for h in reversed(tickets.load(root, tid).get("history") or []):
+        if h.get("by") == BY:
+            return _same(str(h.get("text") or ""), line)
+    return False
+
+
 def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) -> dict:
     """One pass: {"on", "running", "target", ..., "started": [{"ticket", "key", "rank"}], "would": [...]}."""
     if not config.dispatcher_on(root):
@@ -366,7 +386,9 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
             break
         except Exception as e:  # noqa: BLE001 - the reason goes into the history; the next pick may start
             with contextlib.suppress(Exception):
-                tickets.log(root, c["ticket"], f"The dispatcher could not start a helper here: {e}", BY)
+                line = f"{NOT_STARTED} {e}"
+                if not _said(root, c["ticket"], line):
+                    tickets.log(root, c["ticket"], line, BY)
             continue
         res["started"].append(c)
         with contextlib.suppress(Exception):
