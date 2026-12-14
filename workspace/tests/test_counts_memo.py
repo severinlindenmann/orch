@@ -77,10 +77,14 @@ def test_a_changed_run_is_read_again(ws, capsys, reads):
 
 
 def test_same_size_rewrite_and_replace_are_read_again(ws, capsys, reads):
-    answer(capsys)
     path = record_dir(ws) / "runs" / f"{RUN_B}.jsonl"
+    # `reads` turns the 2 s settle guard off, so the rewrite below may fall in the same clock tick as the
+    # file's last write (coarse timestamps on some runners): put the modify time 10 s back first.
+    old = path.stat().st_mtime_ns - 10 * 10**9
+    os.utime(path, ns=(old, old))
+    answer(capsys)
     raw = path.read_bytes()
-    path.write_bytes(raw.replace(b"boom", b"bang"))  # same size, same inode: the change time moves
+    path.write_bytes(raw.replace(b"boom", b"bang"))  # same size, same inode: the modify and change time move
     reads.clear()
     got = answer(capsys)
     assert reads == [RUN_B] and got == fresh(ws, capsys)
