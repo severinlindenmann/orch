@@ -238,7 +238,8 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   password word (`n_seq_tokens = T / B;`), and a count of at most six digits after a plural name (`sessions=87%`,
   `"sessions": 12,`, `max_tokens: 4096`; sessions, keys, tokens, cookies or sigs, alone or after max, min, n, num,
   total, active, open, used or count; ORCH-3556: `session=12`, `sessions=1234567`, `sessions=12ab`, `secrets=1234`,
-  `wifi_keys=123456` and `sessions=12,<more>` stay refused, and the scan goes on after the count). Each must
+  `wifi_keys=123456`, `sessions=12,<more>` and after `:` a count with a word after it (`tokens: 4096 <value>`) stay
+  refused, and the scan goes on after the count). Each must
   be the whole value: `token = %s<more>`,
   `token: %d <value>`, `sessions: ORCH-2700 <value>`, `password: ADMIN-2024` and `pw: x` stay refused. After `=`
   only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,

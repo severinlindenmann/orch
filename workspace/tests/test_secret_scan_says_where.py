@@ -71,6 +71,7 @@ def test_a_count_after_a_plural_name_is_no_secret(text):
         "wifi_keys=123456",  # a kind of key, not a count
         "sessions=123456,Zk9fQ2xLmP4vT8",  # glued after the comma: one value
         "tokens: 1234|xK9mQ2vLp7Rt",
+        "tokens: 4096 " + TOKEN,  # after `:` the rest of the line is the value
         "otp: 123456",
         f"sessions=12 token={TOKEN}",  # the scan goes on after the count
         json.dumps({"sessions": 12, "token": TOKEN}),

@@ -252,6 +252,7 @@ _CODE_WORDS = frozenset({"otp", "totp", "code", "passcode", "pincode"})
 # follow (`12,Zk9f...` stays a value). The scan goes on after it. `session=12`, `pin: 1234`,
 # `sessions=12ab`, `sessions=1234567` stay values.
 _COUNT_NAMES = frozenset({"sessions", "keys", "tokens", "cookies", "sigs"})
+_COUNT_CLOSE = frozenset(",;|)]}\"'`")
 _COUNT_WORDS = frozenset({"max", "min", "n", "num", "total", "active", "open", "used", "count"})
 _COUNT = re.compile(
     r"(?P<q>[\"']?+)[0-9]{1,6}+(?:\.[0-9]{1,4}+)?+%?+(?P=q)"
@@ -298,7 +299,11 @@ def _no_secret_shape(text: str, head) -> int | None:
     if whole and (m := _ONE_LETTER.match(text, pos, end)) is not None:
         return m.end()
     if _count_name(head.group(1)) and (m := _COUNT.match(text, pos, end)) is not None:
-        return m.end()
+        # after `:` the value is the rest of the line: past the count only what closes a field, a cell or a
+        # list may come next (`tokens: 4096 <value>` stays a value; `"sessions": 12, "ok": 1` is a count)
+        rest = text[m.end() : end].lstrip(" \t\r")
+        if not colon or not rest or rest[0] in _COUNT_CLOSE:
+            return m.end()
     return None
 
 
