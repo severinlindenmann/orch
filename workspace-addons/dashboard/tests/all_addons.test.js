@@ -84,3 +84,26 @@ test('an add-on page status line keeps its tone as a kit dot: good green, warnin
   assert.match(settings, /h\('span', \{className:'dot-' \+ tone, 'aria-hidden':'true'\}\)/);
   assert.match(settings, /span\.dataset\.tone = tone \|\| 'neutral'/);
 });
+
+// ORCH-4100: the Live tile said 'Nobody working now' while the menu's Live row said '46 working': the page was drawn
+// before the Live bar's list arrived and only the menu's row followed the list. Now the tile's line follows it too.
+test('the Live tile says the same number as the menu and follows the Live bar list', () => {
+  const {addonsLiveLine} = require('../src/orch_dashboard/web/pages/addons.js');
+  assert.equal(addonsLiveLine(46), '46 working');
+  assert.equal(addonsLiveLine(0), 'Nobody working now');
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+  assert.match(app, /window\.DashSearch\?\.working\?\.\(\) \|\| 0, text = n \? n \+ ' working'/);  // the menu's source
+  const vm = require('node:vm');
+  const handlers = {}, tile = {dataset:{find:'live Live Nobody working now'}};
+  const line = {textContent:'Nobody working now', closest:() => tile};
+  let working = 46;
+  const window = {addEventListener:(k, f) => { handlers[k] = f; }, DashSearch:{working:() => working}};
+  const document = {querySelectorAll:q => q === '[data-key="addons-live-line"]' ? [line] : []};
+  vm.runInNewContext(fs.readFileSync(path.join(WEB, 'pages', 'addons.js'), 'utf8'), {window, document});
+  handlers['orch:live-sessions']();
+  assert.equal(line.textContent, '46 working');
+  assert.equal(tile.dataset.find, 'live Live 46 working');
+  working = 0;
+  handlers['orch:live-sessions']();
+  assert.equal(line.textContent, 'Nobody working now');
+});

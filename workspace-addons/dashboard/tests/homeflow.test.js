@@ -189,7 +189,7 @@ test('ORCH-3401: a stopped login is ONE blocked thing: the card number and "N bl
   const base = {needs_you:{stopped:0, queue:[], items:[]}, in_progress:['o1'], not_started:[]};
   const c = homeCtx([{id:'o1', title:'Plan the trip', status:'active'}], [], {logins:{items:[login]}, counts:{...base, blocked}});
   const page = c.home();
-  assert.match(text(key(page, 'blocked')), /^Blocked now1The Codex login stopped working\./);
+  assert.match(text(key(page, 'blocked')), /^Blocked now1Your helper's sign-in stopped working\./);
   assert.equal(text(key(page, 'blocked-count')), '1');
   // the login and a blocked ticket with no row of its own: 2 in both places, the ticket as one line with Show
   const two = {count:2, items:[...blocked.items, {kind:'ticket', ticket:'o1', why:'quiet'}], tickets:['o1']};
@@ -273,7 +273,7 @@ test('W-017: day one is "Write your first ticket" with one filled New ticket; a 
   assert.ok(!key(other, 'needs-card') && !key(other, 'working-card') && !key(other, 'done-today') && !key(other, 'all-tickets'), 'nothing else on day one');
   // the chosen tool is signed out: one line with one button above the first step
   const own = homeCtx([], [], {logins:{items:[login('codex', true)]}}).home(), row = key(own, 'login-stopped-codex');
-  assert.equal(text(row), 'The Codex login stopped working.Helpers start no new work.Sign in');
+  assert.equal(text(row), "Your helper's sign-in stopped working.Helpers start no new work.Sign in");
   assert.equal(nodes(row).filter(n => n.tag === 'button' || n.tag === 'a').length, 1);
   assert.equal(key(own, 'login-stopped-codex-sign-in').attrs.href, '#settings/agent');
   assert.doesNotMatch(text(own), /terminal|this computer|codex login\b(?! stopped)|\brun\b/i);

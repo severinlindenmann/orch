@@ -466,7 +466,11 @@ function loginStoppedRow(item) {
     : n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '';
   const own = snapshot || typeof renewButton !== 'function' ? null : never && typeof signInAction === 'function' ? signInAction(item, key) : renewButton(item, {key});
   const action = snapshot ? null : own || (item.state === 'renew' ? h('a', {className:'btn outline sm', href:'#settings/agent', 'data-key':key + '-sign-in'}, 'Sign in') : loginAction(item, key));
-  return blockedRow(key, 'login', h('strong', {}, clean(window.DashHelpers.needStoppedLine(item))), why, action, {'data-login':'stopped', 'data-never':never ? 'yes' : null});
+  // ORCH-3743 (R7.5): a helper tool's row says "Your helper", the same words as New ticket, Chat and Live
+  const tool = item.helper && item.helper === item.name && !item.approve;  // the helper tool's own sign-in
+  const line = !tool ? window.DashHelpers.needStoppedLine(item) : item.state === 'unreachable' ? 'Your helper cannot be reached.'
+    : never ? 'Your helper is not signed in yet.' : 'Your helper\'s sign-in stopped working.';
+  return blockedRow(key, 'login', h('strong', {}, clean(line)), why, action, {'data-login':'stopped', 'data-never':never ? 'yes' : null});
 }
 // Tickets waiting in line for a helper, and why none starts now (ORCH-266: the computer looked busy and nothing said so).
 // One short line, never the list of waiting tickets (ORCH-1100: 112 links filled the screen; owner picked design B).

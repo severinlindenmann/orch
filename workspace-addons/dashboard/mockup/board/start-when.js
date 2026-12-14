@@ -12,7 +12,7 @@ const TICKETS=[
   {key:'ORCH-21',title:'Photos for the new chairs',status:'Needs you'}];
 const EVENTS={review:'is in Review',done:'is Done'};
 const find=k=>TICKETS.find(t=>t.key===k)||TICKETS[0];
-const helper=()=>(document.querySelector('[name=helper]:checked')||{}).value||'Your helper';
+const helper=()=>'your helper';  // ORCH-3743: never the tool's name
 const saveBtn=$('#save-btn'),saveLine=$('[data-save-line]');let savedLine=saveLine.textContent,on=false;
 function setURL(k,v){const u=new URL(location.href);if(v==null)u.searchParams.delete(k);else u.searchParams.set(k,v);try{history.replaceState(null,'',u)}catch{}}
 const already=(t,e)=>e==='review'?t.status==='Review':false;
@@ -35,7 +35,7 @@ function say(){
   const t=find(sel.value),e=ev.value,who=helper(),now=already(t,e);
   line.className='meta start-when-line'+(now?' warn':'');
   line.textContent=now?t.key+' is already in Review: '+who+' starts as soon as you save.':t.key+' is '+t.status+' now. This ticket waits; '+who+' starts when '+t.key+' '+EVENTS[e]+' and gets its summary and results.';
-  if(on){saveBtn.textContent=now?'Save and start':'Save and wait';saveLine.textContent=now?who+' begins at once. This may cost money.':'Nothing starts now. When it starts it may cost money.'}
+  if(on){saveBtn.textContent=now?'Save and start':'Save and wait';saveLine.textContent=now?'Your helper begins at once. This uses paid helper time.':'Costs nothing now. When it starts it uses paid helper time.'}
 }
 function use(yes){
   on=yes;box.hidden=!yes;btn.hidden=yes;btn.setAttribute('aria-expanded',String(yes));

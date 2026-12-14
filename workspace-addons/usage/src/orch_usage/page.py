@@ -328,9 +328,10 @@ def _signed_out(root: Path) -> dict | None:
             continue
         label = str(r.get("label") or r.get("name") or "").strip()
         if r.get("state") == "renew" and r.get("worked") is False:
-            return {"label": label, "never": True, "text": f"{label} is not signed in yet. {SIGN_IN_WHY}"}
-        stopped = " cannot be reached." if r.get("state") == "unreachable" else " stopped working."
-        return {"label": label, "never": False, "text": f"The {label} login{stopped}"}
+            # ORCH-3743 (R7.5): "Your helper", never the tool's name; the same words as the dashboard (helpers.js)
+            return {"label": label, "never": True, "text": f"Your helper is not signed in yet. {SIGN_IN_WHY}"}
+        stopped = " cannot be reached." if r.get("state") == "unreachable" else "'s sign-in stopped working."
+        return {"label": label, "never": False, "text": f"Your helper{stopped}"}
     return None
 
 

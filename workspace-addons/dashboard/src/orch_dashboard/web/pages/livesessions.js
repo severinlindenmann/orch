@@ -41,10 +41,6 @@ function liveNow(s) {
   // a word of its own ("On hold", "Blocked") is on the status already: no second line for it
   return s.status === 'working' && ['', 'Working'].includes(String(s.word || '')) ? 'No step started yet.' : '';
 }
-// "Tool · Model", or one of them, or ''
-function liveTool(s) {
-  return [s?.tool, s?.model].filter(x => typeof x === 'string' && x).join(' · ');
-}
 // How long it stays, in plain words (ORCH-1684: no "stays warm", no "the conversation is kept")
 function liveWarm(s) {
   if (!s) return '';
@@ -53,9 +49,10 @@ function liveWarm(s) {
   if (s.status === 'in-line') return 'starts when a place is free';
   return s.status === 'needs-you' ? 'stays open while it waits for you' : 'stays open while it works';
 }
-// The meta line of a pane or tile: tool and model, open time, how long it stays
+// The meta line of a tile: open time, how long it stays. No tool or model name on the wall (ORCH-3743, R7.5: "helper"
+// at level 1); the opened session shows its model.
 function liveMeta(s) {
-  return [liveTool(s), Number.isFinite(s?.open_seconds) ? 'open ' + liveDur(s.open_seconds) : '', liveWarm(s)].filter(Boolean);
+  return [Number.isFinite(s?.open_seconds) ? 'open ' + liveDur(s.open_seconds) : '', liveWarm(s)].filter(Boolean);
 }
 // The name a session shows (tile, pane, chip, list): the person's own name, else its title (ORCH-361).
 function liveName(s) {
@@ -101,7 +98,7 @@ function liveBarRows(sessions, pins, groups) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {liveDur, liveNow, liveTool, liveWarm, liveMeta, liveBarRows, liveName, livePinIds, LIVE_STATUS_BAR};
+  module.exports = {liveDur, liveNow, liveWarm, liveMeta, liveBarRows, liveName, livePinIds, LIVE_STATUS_BAR};
 } else {
   (() => {
     const store = {list:[], groups:[], ready:false, sig:'', timer:0, busy:false, pending:{}, moved:false};

@@ -374,10 +374,11 @@ function ticketForm(t, {host = null} = {}) {
     fileBar.append(chips, attach);
     fields.append(status, fileBar, picker, fileError, hint, help, stepHelp, stepList, stepFoot); updateAttachments(); renumber();
     // Helper (owner, 25 Nov): only the helpers this workspace really has, by name only (no "good at" lines). Several:
-    // a short list to pick from; one: its name; one that is just called "Helper", or none: no box at all.
+    // a short list to pick from; one, or none: no box at all (ORCH-3743, R7.5: the page says "helper", the tool's
+    // name is in Settings > Helper).
     helpers = ticketHelpers(typeof state !== 'undefined' && state ? state.settings : null);
     noHelper = helpers.length === 0;
-    const noHelperRow = helpers.length === 1 && /^helper$/i.test(helpers[0].label);
+    const noHelperRow = helpers.length === 1;
     if (helpers.length && !noHelperRow) {
       helperBox = el('section', 'form-fields new-ticket-helper');
       helperBox.append(el('h2', 'new-ticket-side-title', 'Helper'));
@@ -394,9 +395,7 @@ function ticketForm(t, {host = null} = {}) {
         helperBox.append(list);
       } else helperBox.append(el('p', 'new-ticket-helper-fixed', helpers[0].label));
     }
-    if (!noHelper) startWhen = ticketStartWhen(fileBar, hint, () => sayWhat(), () => {
-      const one = helpers.find(x => x.name === helperChoice()); return one && !/^helper$/i.test(one.label) ? one.label : 'Your helper';
-    });
+    if (!noHelper) startWhen = ticketStartWhen(fileBar, hint, () => sayWhat(), () => 'your helper');
     const dueInput = el('input'); dueInput.type = 'hidden'; dueInput.name = 'due'; dueInput.id = 'field-' + serial + '-due-value'; inputs.due = dueInput;
     const dueToggle = el('button', 'btn outline new-ticket-date-toggle', '▦ No date'); dueToggle.type = 'button'; dueToggle.id = 'field-' + serial + '-due';
     const dueLabel = el('label', '', 'Due date'); dueLabel.htmlFor = dueToggle.id;
@@ -447,7 +446,8 @@ function ticketForm(t, {host = null} = {}) {
   if (!t) {
     // Save ticket and Start now side by side, each with one line under it saying what it does with the helper
     // picked on the right (owner, ORCH-2162 option A); Cancel last.
-    const whoName = () => { const one = helpers.find(x => x.name === helperChoice()); return one && !/^helper$/i.test(one.label) ? one.label : 'Your helper'; };
+    // ORCH-3743 (UX audit 10 Dec, finding 12; R7.5): the lines say "Your helper", never the tool's name
+    const whoName = () => 'Your helper';
     const prepares = !(typeof state !== 'undefined' && state && state.settings?.prepare_on_save === false);
     const saveLine = el('p', 'meta new-ticket-what'), startLine = el('p', 'meta new-ticket-what'), startFix = el('span', 'start-fix');
     startFix.hidden = true;
@@ -455,9 +455,11 @@ function ticketForm(t, {host = null} = {}) {
     sayWhat = () => {
       if (!startBtn) return;
       const who = whoName();
-      // ORCH-3411: what one preparation costs, so Save is not a hidden spend (owner 8 Dec, option A)
+      // ORCH-3411: what one preparation costs, so Save is not a hidden spend (owner 8 Dec, option A); ORCH-3743: said
+      // plainly first, whether it costs or not ("Saving costs about $0.50" / "Costs nothing")
       const cost = typeof state !== 'undefined' && state?.settings?.prepare_cost;
-      saveLine.textContent = prepares ? 'Goes to Tickets. ' + who + ' may prepare a short plan' + (cost ? ' (' + cost + ')' : '') + '; no work starts.' : 'Goes to Tickets as you wrote it. Nothing starts.';
+      saveLine.textContent = prepares ? (cost ? 'Saving costs ' + cost + ': ' : 'Saving uses a little paid helper time: ') + who.toLowerCase() + ' writes a short plan. The work does not start.'
+        : 'Costs nothing. Goes to Tickets as you wrote it; nothing starts.';
       // ORCH-3732: the picked helper tool is not signed in: Start now is off, with the one sentence and Sign in under it
       const logins = typeof state !== 'undefined' ? state?.logins : null, H = window.DashHelpers;
       const off = H?.helperStartReason ? H.helperStartReason(logins, helperChoice()) : '';
@@ -466,9 +468,9 @@ function ticketForm(t, {host = null} = {}) {
       startBtn.disabled = !!(startOff || submit.disabled);  // a save in flight (or a ticket not yet made sure of) keeps it off: no second start
       startLine.id = 'new-ticket-start-why';
       if (off) startBtn.setAttribute('aria-describedby', startLine.id); else startBtn.removeAttribute('aria-describedby');
-      startLine.textContent = off || who + ' begins at once. This may cost money.';
+      startLine.textContent = off || who + ' begins at once. This uses paid helper time.';
       // nothing is prepared while the tool is not signed in: Save ticket says so, no cost promised (picture critique)
-      if (off) saveLine.textContent = 'Goes to Tickets as you wrote it. Nothing starts until you sign in.';
+      if (off) saveLine.textContent = 'Costs nothing. Goes to Tickets as you wrote it; nothing starts until you sign in.';
       const fix = off && item && typeof signInAction === 'function' ? signInAction(item, 'new-ticket-sign-in') : null;
       if (fix) startFix.replaceChildren(fix); else startFix.replaceChildren();
       startFix.hidden = !fix;
@@ -478,7 +480,7 @@ function ticketForm(t, {host = null} = {}) {
       const sw = startWhen?.value();
       if (startCell) startCell.hidden = !!sw;
       submit.textContent = !sw ? 'Save ticket' : sw.now ? 'Save and start' : 'Save and wait';
-      if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This may cost money.' : 'Nothing starts now. When it starts it may cost money.';
+      if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This uses paid helper time.' : 'Costs nothing now. When it starts it uses paid helper time.';
     };
     if (!startBtn) {
       saveLine.textContent = 'Goes to Tickets. No helper is set up yet, so nothing starts. ';

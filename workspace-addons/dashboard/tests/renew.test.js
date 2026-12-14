@@ -189,7 +189,7 @@ test('ORCH-3732: Sign in is outlined and opens the sign-in window; a tool orch c
 test('ORCH-3732: the notice says the one sentence with Sign in, never a terminal; nothing when signed in', () => {
   const {c} = context(() => ({state:'none'}));
   const n = c.signInNotice({items:[NEVER]}, 'chat-sign-in');
-  assert.equal(n.text, 'Codex is not signed in yet. Helpers start no new work until you sign in.Sign in');
+  assert.equal(n.text, 'Your helper is not signed in yet. Helpers start no new work until you sign in.Sign in');
   assert.doesNotMatch(n.text, /terminal|codex login/i);
   assert.equal(n.attrs['data-key'], 'chat-sign-in');
   assert.equal(c.signInNotice({items:[{...NEVER, state:'works'}]}, 'x'), null);

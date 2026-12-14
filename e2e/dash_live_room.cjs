@@ -30,7 +30,7 @@ function playwright() {
   return require(path.join(require('node:child_process').execFileSync('npm', ['root', '-g'], {encoding: 'utf8'}).trim(), 'playwright'));
 }
 
-async function open(browser, {width, height, mode}) {
+async function open(browser, {width, height, mode, sessions = [], late = 0, hash = '#tickets'}) {
   const state = JSON.parse(fs.readFileSync(FIX, 'utf8'));
   delete state._note; delete state.chat_activity; delete state.act_answer;
   state.addons.push(FOCUS);
@@ -46,7 +46,10 @@ async function open(browser, {width, height, mode}) {
     const json = body => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(body)});
     if (url.origin !== BASE) return route.abort();
     if (url.pathname === '/api/state') return json(state);
-    if (url.pathname === '/api/sessions') return json({sessions: [], lines: 8, age_ms: 0});
+    if (url.pathname === '/api/sessions') {
+      if (late) await new Promise(r => setTimeout(r, late));  // the list arrives after the page is drawn (ORCH-4100)
+      return json({sessions, lines: 8, age_ms: 0});
+    }
     if (url.pathname === '/api/act') return json(state);
     if (url.pathname === '/api/events') return route.fulfill({status: 204, body: ''});
     if (url.pathname.startsWith('/api/')) return route.fulfill({status: 404, body: ''});
@@ -58,7 +61,7 @@ async function open(browser, {width, height, mode}) {
   });
   const page = await context.newPage();
   const errors = []; page.on('pageerror', e => errors.push(String(e)));
-  await page.goto(BASE + '/#tickets');
+  await page.goto(BASE + '/' + hash);
   await page.waitForFunction(() => document.body.dataset.liveLayer && document.body.dataset.liveBar, null, {timeout: 20000});
   // ORCH-3733: a phone has one bottom bar; the Live bar stands above the tabs once its tab is tapped
   if (await page.evaluate(() => document.body.dataset.liveTab === 'shut')) await page.click('#tabbar [data-tab="live"]');
@@ -112,3 +115,21 @@ for (const size of [{name: '1440, Focus open on the right (40 %)', width: 1440, 
     } finally { await browser.close(); }
   });
 }
+
+// ORCH-4100 (e2e round 11): the All add-ons page said 'Nobody working now' on the Live tile while the menu's Live row
+// said '46 working'. The page was drawn before the Live bar's list arrived and only the menu followed the list. Here the
+// list comes 1.5 s late: once the menu says 3 working, the tile says the same.
+test('All add-ons: the Live tile says the same working number as the menu', {timeout: 120_000}, async () => {
+  fs.mkdirSync(OUT, {recursive: true});
+  const browser = await headless.launch(playwright().chromium);
+  try {
+    const sessions = ['a', 'b', 'c', 'd'].map((id, i) => ({id, key: 'PIL-' + (i + 1), title: 'Ticket ' + id, status: i < 3 ? 'working' : 'idle', word: 'Working', agent: 'claude'}));
+    const {page, errors} = await open(browser, {width: 1280, height: 900, mode: 'bar', sessions, late: 1500, hash: '#addons'});
+    const tile = page.locator('[data-key="addons-tile-focus"] [data-key="addons-live-line"]');
+    await tile.waitFor({timeout: 20000});
+    await page.waitForFunction(() => document.querySelector('#side-nav [data-key="nav-live-working"]')?.textContent === '3 working', null, {timeout: 20000});
+    await page.screenshot({path: path.join(OUT, 'live-room-addons-1280.png')});
+    assert.equal(await tile.innerText(), '3 working', 'the Live tile says the same number as the menu');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

@@ -339,7 +339,7 @@ def test_wait_ends_with_the_refusal_and_hooks_never_wait(monkeypatch, tmp_path):
     began = time.monotonic()
     assert orch_entry.main() == 3
     assert time.monotonic() - began < 5  # a tool's hook answers at once
-    for bad, want in (("x", orch_entry.WAIT_S), ("-3", 0.0), ("9999", 600.0)):
+    for bad, want in (("x", orch_entry.default_wait()), ("-3", 0.0), ("9999", 600.0)):
         monkeypatch.setenv("ORCH_UPDATE_WAIT", bad)
         assert orch_entry.wait_limit() == want
 
@@ -356,3 +356,52 @@ def test_stand_in_prints_json_with_json(tmp_path):
     r = subprocess.run([sys.executable, "-c", run], capture_output=True, text=True, timeout=10)
     assert r.returncode == 3
     assert json.loads(r.stdout)["updating"] is True
+
+
+def test_windows_answers_at_once_while_the_finisher_replaces_orch(monkeypatch):
+    """ORCH-4096 (R82 walk): on Windows a waiting orch ran from the tool folder the finisher must replace, so
+    uv failed "Access is denied" halfway. There a call answers at once; elsewhere it waits out the swap."""
+    monkeypatch.delenv("ORCH_UPDATE_WAIT", raising=False)
+    monkeypatch.setattr(orch_entry.sys, "platform", "win32")
+    assert orch_entry.wait_limit() == 0.0
+    monkeypatch.setattr(orch_entry.sys, "platform", "darwin")
+    assert orch_entry.wait_limit() == orch_entry.WAIT_S
+
+
+def _stand_in(tmp_path, *argv):
+    src = tmp_path / "standin.py"
+    src.write_text(orch_entry.stand_in_source(), encoding="utf-8")
+    run = (
+        f"import sys, runpy; sys.argv = ['orch', *{list(argv)!r}]; "
+        f"m = runpy.run_path({str(src)!r}); sys.exit(m['main']())"
+    )
+    env = dict(os.environ, ORCH_HOME=str(tmp_path), ORCH_HOME_STRICT="1")
+    return subprocess.run(
+        [sys.executable, "-I", "-S", "-c", run], capture_output=True, text=True, timeout=10, env=env
+    )
+
+
+def test_stand_in_says_the_finishers_step_like_orch_version(tmp_path):
+    """ORCH-4096: while orch's package is missing, the stand-in gives the same one line as orch_entry: the
+    finisher's step and time while it holds the marker, else what to do. Never a traceback."""
+    import json
+
+    orch_entry.marker_path(tmp_path).write_text(str(os.getpid()))
+    now = time.time()
+    step = {
+        "n": 1,
+        "of": 1,
+        "label": "replacing orch: download and install",
+        "since": now - 5,
+        "began": now - 5,
+    }
+    orch_entry.step_path(tmp_path).write_text(json.dumps(step))
+    r = _stand_in(tmp_path, "ticket", "list")
+    want = orch_entry.still_updating([tmp_path])
+    assert r.returncode == 3 and r.stdout == "" and r.stderr == want + "\n", r.stderr
+    assert want.startswith("orch is still updating: step 1 of 1, replacing orch")
+    orch_entry.marker_path(tmp_path).unlink()  # the finisher ended, orch's files are still missing
+    r = _stand_in(tmp_path, "start", "--json")
+    assert r.returncode == 3 and "Traceback" not in r.stderr and r.stderr.count("\n") == 1
+    assert "last update did not finish" in r.stderr and "install orch again" in r.stderr
+    assert json.loads(r.stdout)["error"] == r.stderr.strip()
