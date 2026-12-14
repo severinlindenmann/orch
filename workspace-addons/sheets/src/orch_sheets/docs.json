@@ -131,6 +131,10 @@
       "read the shared copy"
      ],
      [
+      "orch sheets pull <sheet> --preview",
+      "see what pull brings in"
+     ],
+     [
       "orch sheets pull <sheet>",
       "bring the shared copy here"
      ],

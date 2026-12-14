@@ -4,7 +4,8 @@
 - `.orch/addons/sheets/sheets.json`: per sheet id its path, title, ticket (id and key), revision and whether it is
   shared by link (written by the share command, ORCH-3173).
 - `.orch/addons/sheets/changes.jsonl`: one line per change {at, sheet, by, ticket, what, ref, old, new, rev}. A write
-  of more than BULK_LOG cells is one line {what: "cells", ref: "<A1:J100>", count, text} (ORCH-3849). The file is read
+  of several cells is one line {what: "cells", ref: "<A1:J100>", count, text, cells?} (ORCH-3849, ORCH-3872; `cells`
+  holds each cell's old and new text up to BULK_LOG cells). The file is read
   from its end (TAIL_BYTES) and cut back to its newest lines once it passes LOG_BYTES.
 
 The page (ORCH-3172) uses list_sheets, overview, read_sheet, set_cell and changes. The orch sheets commands
@@ -30,7 +31,9 @@ STATE = Path(".orch") / "addons" / "sheets"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _lock = threading.Lock()  # one writer in this process; the commands take the same lock (ORCH-3170)
 KEEP_CHANGES = 5000  # lines the page and the commands read back
-BULK_LOG = 50  # a write that changes more cells is logged as one line for the range (ORCH-3849)
+BULK_LOG = (
+    50  # a several-cell line keeps each cell's old and new text up to this many cells (ORCH-3849, 3872)
+)
 LOG_TEXT = 500  # a typed text is kept this short in the log (the sheet holds the whole text)
 TAIL_BYTES = 2 * 1024 * 1024  # a read takes at most this much from the end of the log
 LOG_BYTES = 4 * 1024 * 1024  # past this size the log is cut back to its newest lines
@@ -202,6 +205,42 @@ def list_sheets(root: Path) -> list[dict]:
     return out
 
 
+# Spreadsheet files orch does not open (ORCH-3872): they sit in the sheets folder but are not on the page, so the
+# page says so instead of leaving them out without a word.
+OTHER_SHEETS = (".xls", ".xlsm", ".xlsb", ".xltx", ".xltm", ".ods", ".numbers", ".csv", ".tsv")
+MAX_SKIPPED = 50
+
+
+def skipped(root: Path) -> list[dict]:
+    """The files a person would expect on the Sheets page that are not there, each {path, why} in plain words:
+    another spreadsheet format in the sheets folder, an .xlsx there that is a link, and a registered sheet whose
+    file is gone. Excel's own lock files (~$...) and hidden files are no one's sheets and are left out."""
+    root = Path(root)
+    out: list[dict] = []
+    folder = root / FOLDER
+    if folder.is_dir() and not folder.is_symlink():
+        for f in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
+            if f.name.startswith((".", "~$")):
+                continue
+            suffix = f.suffix.lower()
+            rel = f"{FOLDER}/{f.name}"
+            if suffix == ".xlsx" and f.is_symlink():
+                out.append(
+                    {
+                        "path": rel,
+                        "why": "a link to a file elsewhere: put the file itself in the sheets folder",
+                    }
+                )
+            elif suffix in OTHER_SHEETS and (f.is_file() or f.is_symlink()):
+                out.append({"path": rel, "why": "only .xlsx files open here: save as .xlsx in Excel"})
+    for sid, meta in _registry(root).items():
+        if not (ID_RE.match(sid) and isinstance(meta, dict)) or not isinstance(meta.get("path"), str):
+            continue
+        if _inside(root, meta["path"]) is None:
+            out.append({"path": meta["path"], "why": "the file is gone"})
+    return out[:MAX_SKIPPED]
+
+
 def get(root: Path, sid: str) -> dict | None:
     if not isinstance(sid, str) or not ID_RE.match(sid):
         return None
@@ -310,20 +349,35 @@ def _cut(path: Path) -> None:
             os.unlink(tmp)
 
 
-def _bulk_entry(changed: list[str]) -> dict:
-    """One log line for many changed cells: the range around them and how many."""
-    cells = [book.parse_ref(r) for r in changed]
+def cell_entries(base: dict, items: list[dict]) -> list[dict]:
+    """The change-list lines for one write of cells ({ref, old, new} each, in the order written): one cell is one
+    line with its old and new text; several cells are ONE line (ORCH-3872) naming them, or the range around them
+    and how many; up to BULK_LOG of them keep each cell's old and new text in `cells` (ORCH-3849: a bigger write
+    keeps only the range, so the log and the lock stay short)."""
+    if not items:
+        return []
+    if len(items) == 1:
+        c = items[0]
+        return [{**base, "what": "cell", "ref": c["ref"], "old": c.get("old"), "new": c.get("new")}]
+    refs = [c["ref"] for c in items]
+    cells = [book.parse_ref(r) for r in refs]
     rows = [r for r, _ in cells]
     cols = [c for _, c in cells]
     first = f"{book.col_name(min(cols))}{min(rows)}"
     last = f"{book.col_name(max(cols))}{max(rows)}"
     ref = first if first == last else f"{first}:{last}"
-    return {
-        "what": "cells",
-        "ref": ref,
-        "count": len(changed),
-        "text": f"changed {len(changed):,} cells in {ref}",
-    }
+    n = len(refs)
+    text = f"changed {', '.join(refs[:-1])} and {refs[-1]}" if n <= 4 else f"changed {n:,} cells in {ref}"
+    entry = {**base, "what": "cells", "ref": ref, "count": n, "text": text}
+    if n <= BULK_LOG:
+        entry["cells"] = [
+            {"ref": c["ref"], **{k: _short(c.get(k)) for k in ("old", "new") if k in c}} for c in items
+        ]
+    return [entry]
+
+
+def _short(text):
+    return text[:LOG_TEXT] + "…" if isinstance(text, str) and len(text) > LOG_TEXT else text
 
 
 def overview(root: Path) -> dict:
@@ -332,6 +386,7 @@ def overview(root: Path) -> dict:
     today = [c for c in _all_changes(root) if c["at"] >= day]
     return {
         "sheets": sheets,
+        "skipped": skipped(root),
         "count": len(sheets),
         "shared": sum(1 for s in sheets if s["shared"]),
         "changes_today": len(today),
@@ -450,13 +505,9 @@ def set_cells(
         reg[sid] = cur
         _write_registry(root, reg)
         base = {"sheet": sid, "by": by, "ticket": meta.get("ticket_key") or meta.get("ticket"), "tab": index}
-        if len(changed) > BULK_LOG:  # one line for a big write: the log and the lock stay short (ORCH-3849)
-            entries = [{**base, **_bulk_entry(changed), "rev": revision}]
-        else:
-            entries = [
-                {**base, "what": "cell", "ref": ref, "old": old[ref], "new": new[ref], "rev": revision}
-                for ref in changed
-            ]
+        entries = cell_entries(
+            {**base, "rev": revision}, [{"ref": r, "old": old[r], "new": new[r]} for r in changed]
+        )
         record_many(root, entries)
         out["rev"] = revision
         return out

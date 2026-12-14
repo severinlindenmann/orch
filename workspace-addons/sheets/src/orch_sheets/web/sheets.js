@@ -92,8 +92,11 @@
     try { o = await api('/api/overview'); } catch (e) { return failed(e, tabPage); }
     document.title = 'Sheets · orch';
     const top = UI.pageTop({ title: 'Sheets', tag: 'Preview', text: 'Excel files you and the helpers work on. Shared ones have a private link.', actions: o.count ? [newButton(false)] : [] });
+    // files a person put in the sheets folder that the page does not show: say so instead of leaving them out (ORCH-3872)
+    const left = o.skipped || [];
+    const notice = left.length ? [skippedNotice(left)] : [];
     if (!o.count) {
-      return show([top, UI.pageEmpty({ title: 'No sheets yet', text: 'Ask a helper on a ticket ("make a budget sheet"), or put an .xlsx file in the sheets folder.', step: { label: 'New sheet', onClick: e => newSheet(e.currentTarget) } })]);
+      return show([top, ...notice, UI.pageEmpty({ title: 'No sheets yet', text: 'Ask a helper on a ticket ("make a budget sheet"), or put an .xlsx file in the sheets folder.', step: { label: 'New sheet', onClick: e => newSheet(e.currentTarget) } })]);
     }
     const stats = el('div', 'stat-row sheet-stats');
     stats.append(UI.stat('Sheets in this workspace', o.count), UI.stat('Shared by link', o.shared),
@@ -121,7 +124,19 @@
     recent.append(el('h2', '', 'Recent changes'));
     recent.append(o.recent.length ? changeList(o.recent, { short: false }) : el('p', 'meta', 'No changes yet. Changes by you and the helpers show up here.'));
     const split = el('div', 'sheet-split'); split.append(listCard, recent);
-    show([top, stats, split]);
+    show([top, ...notice, stats, split]);
+  }
+  function skippedNotice(left) {
+    // one sentence per reason, naming its files (at most 3, then how many more)
+    const name = p => String(p).split('/').pop();
+    const groups = new Map();
+    left.forEach(x => { if (!groups.has(x.why)) groups.set(x.why, []); groups.get(x.why).push(name(x.path)); });
+    const shown = [...groups].map(([why, files]) => {
+      const list = files.slice(0, 3).join(', ') + (files.length > 3 ? ' and ' + (files.length - 3) + ' more' : '');
+      return list + ': ' + why + '.';
+    });
+    const what = left.length === 1 ? '1 file is not shown.' : left.length + ' files are not shown.';
+    return UI.pageNotice({ what, still: shown.join(' '), dataKey: 'sheets-skipped' });
   }
 
   // ---------- one sheet ----------
@@ -136,6 +151,8 @@
     // a change names one cell (B3) or a range (I2:I6); every cell in it is marked
     (S.data.changes || []).forEach(c => {
       if (!c.ref || !c.who || c.who.kind !== 'helper' || now - c.at >= HOUR || (c.tab || 0) !== S.tab) return;
+      // one line for several cells names each of them (ORCH-3872): mark those, not the whole range around them
+      if (Array.isArray(c.cells)) { c.cells.forEach(x => { if (x && colIndex(String(x.ref))) set.add(String(x.ref)); }); return; }
       const [a, b] = String(c.ref).split(':'); const p = colIndex(a), q = colIndex(b || a);
       if (!p || !q) return;
       for (let r = Math.min(p.r, q.r); r <= Math.max(p.r, q.r) && r - p.r < 500; r++)

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from . import book, safety, store
+from . import book, names, safety, store
 from . import chart as c
 
 
@@ -58,14 +58,15 @@ def add_parser(sub: Any) -> argparse.ArgumentParser:
 
 
 def find_sheet(root: Path, sid: str) -> tuple[Path, dict]:
-    """The sheet's .xlsx and its store entry (id, title, rev, ticket). A name is found the way the other sheet
-    commands find it (its id, or the id of a title: 'Travel Budget' -> travel-budget). Refused in plain words when
-    unknown."""
-    meta = store.get(root, sid if store.ID_RE.match(sid or "") else store.slug(sid or ""))
-    path = store._inside(root, meta["path"]) if meta else None
-    if meta is None or path is None:
-        known = ", ".join(s["id"] for s in store.list_sheets(root)) or "none yet"
-        raise c.ChartError(f"There is no sheet '{sid}' in this workspace. Sheets: {known}.")
+    """The sheet's .xlsx and its store entry (id, title, rev, ticket), found by names.sheet like every other sheet
+    command finds it. Refused in plain words when unknown."""
+    try:
+        meta = names.sheet(root, sid)
+    except names.NotFound as e:
+        raise c.ChartError(str(e)) from None
+    path = store._inside(root, meta["path"])
+    if path is None:
+        raise c.ChartError(f"The file of {meta['id']} is gone ({meta['path']}).")
     return path, meta
 
 
@@ -157,11 +158,9 @@ def run(args: argparse.Namespace, root: Path) -> tuple[int, dict | str]:
     name = args.sheet
     path, meta = find_sheet(root, name)
     if args.by:  # stored on the chart and in the change list: the same check as every other sheet command
-        from . import commands
-
         try:
-            args.by = commands._actor(args.by)
-        except commands.Refused as e:
+            args.by = names.actor(args.by)
+        except names.BadActor as e:
             raise c.ChartError(str(e)) from None
 
     if args.remove:

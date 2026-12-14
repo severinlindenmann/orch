@@ -48,7 +48,7 @@ server):
 - From then on the shared copy counts: read and write it with `--remote`
   (`orch sheets range travel-budget A1:I9 --remote --json`, `orch sheets set ... --remote`). A local `set` is
   refused with code `shared`.
-- Bring the partner's changes here: `orch sheets pull travel-budget`.
+- Bring the partner's changes here: `orch sheets pull travel-budget` (first `--preview` says what it brings in: "3 changes from Anna, 1 formula").
 - New links (every old one stops): `orch sheets share travel-budget --reset`. Stop sharing (brings the shared copy
   back first): `orch sheets unshare travel-budget`.
 - Never put the link itself on a ticket or in a note: it holds the key. The ticket gets the address without it.

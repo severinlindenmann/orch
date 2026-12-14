@@ -694,6 +694,112 @@ def _defuse(root: Path, remote: bytes, local: bytes) -> tuple[bytes, list[str]]:
     return bytes(model.to_xlsx()), made
 
 
+def _by(c: dict) -> str:
+    by = c.get("by")
+    return (by if isinstance(by, str) and by else "link:Someone")[:80]
+
+
+def _is_ref(ref) -> bool:
+    try:
+        book.parse_ref(ref)
+    except (ValueError, AttributeError, TypeError):
+        return False
+    return True
+
+
+def _link_lines(sid: str, fresh: list[dict]) -> list[dict]:
+    """The link's own change lines (one per cell, oldest first) as this workspace's change list keeps them: the
+    cells one person wrote in one revision become one line (store.cell_entries)."""
+    groups: dict[tuple, list[dict]] = {}
+    for c in fresh:
+        if _is_ref(c.get("ref")):
+            groups.setdefault((c["rev"], _by(c), c.get("tab")), []).append(c)
+    out: list[dict] = []
+    for (rev, by, tab), items in groups.items():
+        base = {"sheet": sid, "by": by, "rev": rev, **({"tab": tab} if tab is not None else {})}
+        if "at" in items[-1]:
+            base["at"] = items[-1]["at"]
+        out += store.cell_entries(base, [{k: c[k] for k in ("ref", "old", "new") if k in c} for c in items])
+    return out
+
+
+def _link_changes(root: Path, sid: str) -> list:
+    raw, _ = _call(root, sid, "api/changes")
+    try:
+        items = json.loads(raw).get("changes") or []
+    except (ValueError, AttributeError):
+        items = []
+    return items if isinstance(items, list) else []
+
+
+def _fresh(items: list, pulled: int) -> list[dict]:
+    """The link's change lines newer than the last pull, oldest first (the link lists them newest first)."""
+    return [
+        c
+        for c in reversed(items)
+        if isinstance(c, dict) and isinstance(c.get("rev"), int) and c["rev"] > pulled
+    ]
+
+
+def _person(by: str) -> str:
+    """How an author reads in the preview: the typed name of someone on the link, else a helper or you."""
+    if by.startswith("link:"):
+        return by[5:].strip()[:40] or "someone"
+    if by.startswith("agent:") or by == "helper":
+        return "a helper"
+    return "you"
+
+
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def pull_preview(root: Path, sid: str) -> dict:
+    """What `pull` would bring in, changing nothing here: the changes on the link since the last pull, by person
+    (oldest first), how many are formulas, which formulas would be made plain text, and whether the file here was
+    changed outside orch since (pull keeps a backup of it). `text` says it in one line: '3 changes from Anna,
+    1 formula' (ORCH-3872)."""
+    meta = store.get(root, sid)
+    if meta is None:
+        raise Refused(f"There is no sheet called {sid}.", "not_found")
+    data, rev = remote_file(root, sid)
+    items = _link_changes(root, sid)
+    cur = store._registry(root).get(sid)
+    cur = cur if isinstance(cur, dict) else {}
+    pulled = int(cur.get("pulled_rev", cur.get("rev") or 0))
+    fresh = [c for c in _fresh(items, pulled) if _is_ref(c.get("ref"))]
+    people: dict[str, int] = {}
+    for c in fresh:
+        name = _person(_by(c))
+        people[name] = people.get(name, 0) + 1
+    formulas = sum(1 for c in fresh if isinstance(c.get("new"), str) and c["new"].startswith("="))
+    path = store._inside(root, meta["path"])
+    local = path.read_bytes() if path is not None else b""
+    _, made_plain = _defuse(root, data, local)
+    outside = bool(cur.get("fingerprint")) and safety.fingerprint(local) != cur.get("fingerprint")
+    if fresh:
+        parts = [
+            (_count(n, "change") + " from " if i == 0 else f"{n} from ") + name
+            for i, (name, n) in enumerate(people.items())
+        ]
+        text = ", ".join(parts) + (f", {_count(formulas, 'formula')}" if formulas else "")
+    elif rev > pulled:
+        text = f"The shared copy is at revision {rev}; no cell changes are listed for it"
+    else:
+        text = "Nothing new on the link since the last pull"
+    return {
+        "sheet": sid,
+        "revision": rev,
+        "since": pulled,
+        "changes": len(fresh),
+        "by": [{"name": name, "changes": n} for name, n in people.items()],
+        "formulas": formulas,
+        "made_plain": made_plain,
+        "changed_here": outside,
+        "text": text,
+    }
+
+
 def pull(root: Path, sid: str) -> dict:
     """The shared copy becomes the file here (a backup of the old one first) at the shared revision, and who
     changed what on the link comes into this workspace's change list."""
@@ -703,11 +809,7 @@ def pull(root: Path, sid: str) -> dict:
     data, rev = remote_file(root, sid)
     if safety.parts(data):
         raise Refused("The shared copy has parts orch cannot keep. Nothing was changed here.", "refused")
-    raw, _ = _call(root, sid, "api/changes")
-    try:
-        items = json.loads(raw).get("changes") or []
-    except (ValueError, AttributeError):
-        items = []
+    items = _link_changes(root, sid)
     with store.writing(root):
         path = store._inside(root, meta["path"])
         if path is None:
@@ -723,22 +825,10 @@ def pull(root: Path, sid: str) -> dict:
         cur.update(rev=rev, fingerprint=safety.fingerprint(data), pulled_rev=rev, backup=backup)
         reg[sid] = cur
         store._write_registry(root, reg)
-        fresh = [
-            c
-            for c in reversed(items)
-            if isinstance(c, dict) and isinstance(c.get("rev"), int) and c["rev"] > pulled
-        ]
-        store.record_many(  # one write for every line (ORCH-3849)
+        fresh = _fresh(items, pulled)
+        store.record_many(  # one write for every line (ORCH-3849); one line per write on the link (ORCH-3872)
             root,
-            [
-                {k: c[k] for k in ("at", "tab", "ref", "old", "new", "rev") if k in c}
-                | {
-                    "sheet": sid,
-                    "by": (c.get("by") if isinstance(c.get("by"), str) else "link:Someone")[:80],
-                    "what": "cell",
-                }
-                for c in fresh
-            ]
+            _link_lines(sid, fresh)
             + (
                 [
                     {

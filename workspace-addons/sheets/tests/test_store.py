@@ -262,11 +262,30 @@ def test_a_big_write_is_one_log_line_in_one_write(ws, monkeypatch):
     [c] = store.changes(ws, SID)
     assert (c["what"], c["ref"], c["count"], c["rev"]) == ("cells", "A20:J39", 200, 1)
     assert c["text"] == "changed 200 cells in A20:J39" and c["who"]["kind"] == "helper"
-    # a few cells still get a line each, from one write
+    assert "cells" not in c  # past BULK_LOG only the range is kept
+    # a few cells are one line too (ORCH-3872), each cell's old and new text kept
     opened.clear()
     store.set_cells(ws, SID, 0, {"A20": "x", "B20": "y"}, by="agent:claude")
     assert len(opened) == 1
-    assert [(c["what"], c["ref"]) for c in store.changes(ws, SID)][:2] == [("cell", "B20"), ("cell", "A20")]
+    [c, _] = store.changes(ws, SID)
+    assert (c["what"], c["ref"], c["count"], c["text"]) == ("cells", "A20:B20", 2, "changed A20 and B20")
+    assert c["cells"] == [{"ref": "A20", "old": "20", "new": "x"}, {"ref": "B20", "old": "40", "new": "y"}]
+
+
+def test_one_set_of_several_cells_is_one_line_in_the_page_and_history(ws, capsys):
+    """ORCH-3872: orch sheets set A1:C1 wrote three lines; it is one line now, and one cell stays one line."""
+    store.set_cells(ws, SID, 0, {"K1": "a", "L1": "b", "M1": "c", "N1": "d", "O1": "e"}, by="agent:claude")
+    store.set_cells(ws, SID, 0, {"K2": "only"}, by="human:mara")
+    store.set_cells(
+        ws, SID, 0, {"K1": "a", "L3": "z"}, by="agent:claude"
+    )  # K1 is unchanged: one cell changed
+    lines = store.changes(ws, SID)
+    assert [(c["what"], c["ref"]) for c in lines] == [("cell", "L3"), ("cell", "K2"), ("cells", "K1:O1")]
+    assert lines[2]["text"] == "changed 5 cells in K1:O1" and lines[2]["count"] == 5
+    assert [x["new"] for x in lines[2]["cells"]] == ["a", "b", "c", "d", "e"]
+    long = "x" * (store.LOG_TEXT + 10)
+    store.set_cells(ws, SID, 0, {"K5": long, "L5": "y"}, by="agent:claude")
+    assert store.changes(ws, SID)[0]["cells"][0]["new"] == long[: store.LOG_TEXT] + "…"
 
 
 def test_the_log_is_read_from_its_end_and_kept_small(ws, monkeypatch):
@@ -315,3 +334,46 @@ def test_the_tail_keeps_a_line_that_starts_right_at_the_cut(tmp_path):
     assert store._tail(log, 10) == ["bbbb", "cccc"]  # bbbb starts exactly 10 bytes from the end
     assert store._tail(log, 9) == ["cccc"]  # a cut line is dropped
     assert store._tail(log, 100) == ["aaaa", "bbbb", "cccc"]
+
+
+def test_files_the_page_does_not_show_are_named_with_why(ws):
+    """ORCH-3872: an .xls, a .csv, a link and a registered sheet whose file is gone were left out without a word."""
+    folder = ws / "sheets"
+    (folder / "Budget 2025.xls").write_bytes(b"old excel")
+    (folder / "bank.csv").write_text("a,b\n")
+    (folder / "notes.txt").write_text("not a sheet")  # not a spreadsheet: no one expects it on the page
+    (folder / "~$travel-budget.xlsx").write_bytes(b"Excel's lock file")
+    (folder / ".hidden.xls").write_bytes(b"x")
+    (folder / "elsewhere.xlsx").symlink_to(folder / "travel-budget.xlsx")
+    state = ws / ".orch" / "addons" / "sheets"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "sheets.json").write_text(json.dumps({"gone": {"path": "sheets/gone.xlsx"}}), encoding="utf-8")
+    left = store.skipped(ws)
+    assert left == [
+        {"path": "sheets/bank.csv", "why": "only .xlsx files open here: save as .xlsx in Excel"},
+        {"path": "sheets/Budget 2025.xls", "why": "only .xlsx files open here: save as .xlsx in Excel"},
+        {
+            "path": "sheets/elsewhere.xlsx",
+            "why": "a link to a file elsewhere: put the file itself in the sheets folder",
+        },
+        {"path": "sheets/gone.xlsx", "why": "the file is gone"},
+    ]
+    assert store.overview(ws)["skipped"] == left
+    assert [s["id"] for s in store.list_sheets(ws)] == [SID]
+
+
+def test_nothing_skipped_means_an_empty_list(ws):
+    assert store.skipped(ws) == [] and store.overview(ws)["skipped"] == []
+
+
+def test_orch_sheets_list_names_the_skipped_files(ws, capsys, monkeypatch):
+    from orch_sheets.cli import main
+
+    (ws / "sheets" / "old.xls").write_bytes(b"x")
+    assert main(["--dir", str(ws), "list"]) == 0
+    out = capsys.readouterr().out
+    assert "Not shown (1): sheets/old.xls: only .xlsx files open here: save as .xlsx in Excel" in out
+    assert main(["--dir", str(ws), "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["skipped"] == [
+        {"path": "sheets/old.xls", "why": "only .xlsx files open here: save as .xlsx in Excel"}
+    ]

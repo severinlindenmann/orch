@@ -7,12 +7,11 @@ backup, refusal of files with parts orch would lose)."""
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 from pathlib import Path
 
-from . import book, orchcli, safety, share, store
+from . import book, names, orchcli, safety, share, store
 
 BIG_SHEET = 200_000  # filled cells: a local sheet above this still works but is slow (ORCH-3169)
 MAX_RANGE = 100_000  # cells one range/set may cover
@@ -28,11 +27,11 @@ class Refused(Exception):
 
 
 def _sid(root: Path, name: str) -> dict:
-    sid = store.slug(name) if not store.ID_RE.match(name or "") else name
-    meta = store.get(root, sid)
-    if meta is None:
-        raise Refused(f"There is no sheet called {name}. See the sheets with orch sheets list.", "not_found")
-    return meta
+    """The sheet a typed name means (names.sheet: id, title or file name)."""
+    try:
+        return names.sheet(root, name)
+    except names.NotFound as e:
+        raise Refused(str(e), "not_found") from None
 
 
 def _path(root: Path, meta: dict) -> Path:
@@ -117,49 +116,12 @@ def _value(model, tab: int, r: int, c: int):
     return book.value(model, tab, r, c)
 
 
-# The one rule for who did something is orch core's (orch.personid, ORCH-3473): agent:<tool> or human:<name or
-# sign-in id>, letters of any language. This copy only serves an install without the core next to it; a core test
-# keeps it equal to the core's.
-_ACTOR_RULE = re.compile(r"(agent|human):(?! )[\w .@'-]{1,64}(?<! )")
-
-
-def valid_actor(who) -> bool:
-    """`who` may be written as who did something (the core's rule)."""
-    try:
-        from orch import personid
-    except ImportError:
-        import unicodedata
-
-        return isinstance(who, str) and bool(_ACTOR_RULE.fullmatch(unicodedata.normalize("NFC", who)))
-    return personid.valid_actor(who)
-
-
-def login_actor(user) -> str:
-    """`human:<computer login>` cleaned to the core's rule (umlauts kept), never empty."""
-    try:
-        from orch import personid
-    except ImportError:
-        name = re.sub(r"[^\w.@'-]", "_", user if isinstance(user, str) else "")[:64]
-        return "human:" + (name or "user")
-    return personid.login_actor(user)
-
-
 def _actor(explicit: str | None) -> str:
-    if explicit:
-        link = explicit.startswith("link:") and re.fullmatch(r"link:[A-Za-z0-9_.@ -]{1,64}", explicit)
-        if not (link or valid_actor(explicit)):
-            raise Refused(f"'{explicit}' is not a valid name for who made the change.", "invalid")
-        return explicit
-    agent = os.environ.get("ORCH_AGENT")
-    if os.environ.get("ORCH_RUN") or agent:
-        return "agent:" + (re.sub(r"[^A-Za-z0-9_.@-]", "_", agent or "helper")[:64] or "helper")
+    """Who makes this change (names.actor), refused in the commands' words."""
     try:
-        import getpass
-
-        user = getpass.getuser()
-    except Exception:  # noqa: BLE001
-        user = "user"
-    return login_actor(user)
+        return names.actor(explicit)
+    except names.BadActor as e:
+        raise Refused(str(e), "invalid") from None
 
 
 def _ticket(root: Path, ref: str) -> tuple[str, str | None]:
@@ -195,7 +157,13 @@ def cmd_list(root: Path, args) -> tuple[dict, str]:
         )
         or "No sheets yet."
     )
-    return {"sheets": sheets}, text + "\nNext: orch sheets range <sheet> A1:J20  (or orch sheets new <name>)"
+    left = store.skipped(root)
+    if left:
+        text += f"\nNot shown ({len(left)}): " + "; ".join(f"{x['path']}: {x['why']}" for x in left)
+    return (
+        {"sheets": sheets, "skipped": left},
+        text + "\nNext: orch sheets range <sheet> A1:J20  (or orch sheets new <name>)",
+    )
 
 
 def cmd_new(root: Path, args) -> tuple[dict, str]:
@@ -488,8 +456,33 @@ def cmd_unshare(root: Path, args) -> tuple[dict, str]:
     )
 
 
+def _preview_text(sid: str, out: dict) -> str:
+    lines = [f"On the link of {sid} since the last pull: {out['text']}."]
+    cells = out.get("made_plain") or []
+    if cells:
+        lines.append(
+            f"Safety: {_count_formulas(len(cells))} reach outside the sheet (links, web or other programs); pull "
+            f"makes them plain text: {', '.join(cells[:10])}{' and more' if len(cells) > 10 else ''}."
+        )
+    if out.get("changed_here"):
+        lines.append("The file here was changed outside orch since; pull keeps a backup of it first.")
+    lines.append(
+        f"Next: orch sheets pull {sid}"
+        if out["revision"] > out["since"] or out["changes"]
+        else "Nothing to pull."
+    )
+    return "\n".join(lines)
+
+
+def _count_formulas(n: int) -> str:
+    return "1 formula" if n == 1 else f"{n} formulas"
+
+
 def cmd_pull(root: Path, args) -> tuple[dict, str]:
     meta = _sid(root, args.sheet)
+    if getattr(args, "preview", False):
+        out = share.pull_preview(root, meta["id"])
+        return out, _preview_text(meta["id"], out)
     out = share.pull(root, meta["id"])
     return out, (
         f"Brought the shared copy of {meta['id']} here (revision {out['revision']}, {out['changes']} new change(s))."
@@ -562,6 +555,7 @@ def add_parsers(sub) -> None:
     p.add_argument("sheet")
     p = sub.add_parser("pull", help="Bring the shared copy of a sheet here (with who changed what).")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--preview", action="store_true", help="only say what pull would bring in; change nothing")
     p.add_argument("sheet")
     p = sub.add_parser("history", help="Who changed which cells, newest first.")
     p.add_argument("--limit", type=int, default=20)

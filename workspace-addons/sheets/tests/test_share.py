@@ -524,3 +524,62 @@ def test_unshare_with_a_broken_list_closes_nothing(ws, pub, cli):
     code, err = cli("unshare", "travel-budget", "--discard")
     assert code == 2 and "nothing was changed" in err["error"]
     assert out["app"] in pub.apps
+
+
+def test_pull_preview_says_what_comes_in_and_changes_nothing(ws, pub, cli):
+    """ORCH-3872: before pull, one line says what it brings in ('3 changes from Anna, 1 formula')."""
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    _, sheet = call(url + "api/sheet", key)
+    code, res = call(
+        url + "api/set",
+        key,
+        {"cells": {"E3": "600", "F3": "=E3*2", "G3": "7"}, "rev": sheet["rev"], "name": "Anna"},
+    )
+    assert code == 200
+    cli("set", "travel-budget", "H3", "550", "--remote")
+    before = (ws / "sheets" / "travel-budget.xlsx").read_bytes()
+    log = ws / ".orch" / "addons" / "sheets" / "changes.jsonl"
+    log_before = log.read_bytes()
+    code, pre = cli("pull", "travel-budget", "--preview")
+    assert code == 0, pre
+    assert pre["text"] == "3 changes from Anna, 1 from a helper, 1 formula"
+    assert pre["changes"] == 4 and pre["formulas"] == 1 and pre["made_plain"] == []
+    assert pre["by"] == [{"name": "Anna", "changes": 3}, {"name": "a helper", "changes": 1}]
+    assert pre["changed_here"] is False and pre["revision"] == sheet["rev"] + 2
+    # nothing here changed
+    assert (ws / "sheets" / "travel-budget.xlsx").read_bytes() == before and log.read_bytes() == log_before
+    # pull brings the same; the link's write of three cells is ONE line here (ORCH-3872)
+    _, res = cli("pull", "travel-budget")
+    assert res["changes"] == 4
+    _, hist = cli("history", "travel-budget")
+    anna = [c for c in hist["changes"] if c["by"] == "link:Anna"]
+    assert len(anna) == 1 and anna[0]["what"] == "cells" and anna[0]["count"] == 3
+    assert anna[0]["text"] == "changed E3, F3 and G3"
+    assert [c["new"] for c in anna[0]["cells"]] == ["600", "=E3*2", "7"]
+    # and after it, the preview has nothing new
+    _, pre = cli("pull", "travel-budget", "--preview")
+    assert pre["changes"] == 0 and pre["text"] == "Nothing new on the link since the last pull"
+
+
+def test_pull_preview_names_formulas_it_makes_plain_and_an_outside_change(ws, pub, cli, capsys):
+    from orch_sheets.cli import main
+
+    cli("set", "travel-budget", "K1", "x")  # orch knows the file's fingerprint from its own write
+    _, out = cli("share", "travel-budget")
+    url, key = opened(out["link"])
+    _, sheet = call(url + "api/sheet", key)
+    call(
+        url + "api/set",
+        key,
+        {"cells": {"E3": '=HYPERLINK("https://evil.example","x")'}, "rev": sheet["rev"], "name": "Anna"},
+    )
+    with open(ws / "sheets" / "travel-budget.xlsx", "ab") as f:  # changed outside orch after sharing
+        f.write(b"\0")
+    _, pre = cli("pull", "travel-budget", "--preview")
+    assert pre["text"] == "1 change from Anna, 1 formula"
+    assert pre["made_plain"] == ["Budget!E3"] and pre["changed_here"] is True
+    assert main(["pull", "travel-budget", "--preview"]) == 0
+    words = capsys.readouterr().out
+    assert "1 change from Anna, 1 formula." in words and "plain text: Budget!E3" in words
+    assert "keeps a backup" in words and "Next: orch sheets pull travel-budget" in words

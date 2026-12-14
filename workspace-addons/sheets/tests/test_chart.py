@@ -495,7 +495,7 @@ def test_page_functions_and_the_real_command(workspace, capsys):
 @pytest.mark.parametrize(
     "argv, words",
     [
-        (["nope", "--json"], "no sheet 'nope'"),
+        (["nope", "--json"], "no sheet called nope. Sheets here: travel-budget"),
         (["travel-budget", "--title", "x"], "say its kind"),
         (["travel-budget", "--png", "x.png"], "which chart to draw"),
         (["travel-budget", "--remove"], "which chart to remove"),
