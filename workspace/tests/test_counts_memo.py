@@ -127,6 +127,22 @@ def test_a_linked_memory_file_is_not_read(ws, capsys, reads):
     assert not memo.is_symlink()  # replaced by a file of its own, the link's target untouched
 
 
+def test_a_memory_others_may_write_or_a_linked_folder_is_not_used(ws, capsys, reads, tmp_path):
+    first = answer(capsys)
+    memo = counts_memo.path(ws)
+    memo.chmod(0o622)
+    reads.clear()
+    assert answer(capsys) == first and sorted(reads) == [RUN_A, RUN_B]
+    cache = memo.parent
+    real = tmp_path / "elsewhere"
+    cache.rename(real)
+    cache.symlink_to(real)
+    before = (real / memo.name).read_bytes()
+    reads.clear()
+    assert answer(capsys) == first and sorted(reads) == [RUN_A, RUN_B]
+    assert (real / memo.name).read_bytes() == before  # never written through the link
+
+
 def test_a_file_changed_just_now_is_not_kept(ws, capsys, reads, monkeypatch):
     monkeypatch.setattr(counts_memo, "_SETTLED_NS", 10**12)
     answer(capsys)

@@ -1,9 +1,8 @@
 """`orch record tail | query | counts | settings | delete-detail` (contracts/activity.md, counts.md).
 
 Every view reads the record through these commands (add-ons never read the files). The views write nothing
-(but `settings` may record a lowered retention value, and `counts` keeps its local memory, counts_memo) and need no
-proof. `delete-detail`
-is a person's own decision (op `record.delete_detail`, invariant H1).
+(but `settings` may record a lowered retention value, and `counts` keeps its local memory, counts_memo) and
+need no proof. `delete-detail` is a person's own decision (op `record.delete_detail`, invariant H1).
 """
 
 import argparse
@@ -1187,7 +1186,7 @@ def _summaries(root: Path, runs: list[str], ticket):
     """(summary per counted run, problems): what _events and run_summary give, the summary of a run whose file
     is as it was when it was last read clean taken from the counts memory (see above)."""
     use_memo = ticket is None and os.name != "nt"
-    dirs = record._quick_dirs(root) if use_memo else None
+    dirs = record._quick_dirs(root) if use_memo and counts_memo.stamp() else None
     kept = counts_memo.load(root, dirs) if dirs is not None else {}
     keep: dict = {}
     out: dict = {}
@@ -1201,6 +1200,7 @@ def _summaries(root: Path, runs: list[str], ticket):
             if entry["s"] is not None:
                 out[run] = entry["s"]
             continue
+        settled = ident is not None and counts_memo.settled(ident)  # before the read (a same-tick write)
         by_run, found = _events(root, [run], ticket)
         problems += found
         if any(p.legacy for p in found):  # a run made before orch checked it is never counted
@@ -1215,7 +1215,7 @@ def _summaries(root: Path, runs: list[str], ticket):
             ident is not None
             and kept_form is not False
             and not found
-            and counts_memo.settled(ident)
+            and settled
             and record._quick(root, run) == look
             and record._quick_dirs(root) == dirs
         ):

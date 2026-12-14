@@ -33,18 +33,36 @@ def path(root: Path) -> Path:
 _STAMP: list = []
 
 
-def stamp() -> str:
-    """Which orch made a summary: the code that reads and sums a run (record.py, this file). Another orch
-    (an update, a downgrade) starts the memory over."""
+def stamp() -> str | None:
+    """Which orch made a summary: the code that reads and sums a run (record.py, cli_record.py, this file).
+    Another orch (an update, a downgrade) starts the memory over. None (no memory) when that code cannot be
+    read as files."""
     if not _STAMP:
         import hashlib
 
         h = hashlib.sha256(f"v{_V}".encode())
         here = Path(__file__).parent
-        for name in ("record.py", "cli_record.py", "counts_memo.py"):
-            h.update((here / name).read_bytes())
-        _STAMP.append(h.hexdigest()[:32])
+        try:
+            for name in ("record.py", "cli_record.py", "counts_memo.py"):
+                h.update((here / name).read_bytes())
+            _STAMP.append(h.hexdigest()[:32])
+        except OSError:
+            _STAMP.append(None)
     return _STAMP[0]
+
+
+def _ours(info, *, folder: bool) -> bool:
+    """A plain folder or file of this user that nobody else may write (no link: lstat or O_NOFOLLOW)."""
+    kind = stat.S_ISDIR if folder else stat.S_ISREG
+    owner = not hasattr(os, "geteuid") or info.st_uid == os.geteuid()
+    return kind(info.st_mode) and owner and not info.st_mode & 0o022
+
+
+def _folder_ok(root: Path) -> bool:
+    try:
+        return _ours(os.lstat(path(root).parent), folder=True)
+    except OSError:
+        return False
 
 
 _FIELDS = ("kind", "name", "action", "source", "version", "result", "at")  # one use, kept as a row of these
@@ -53,13 +71,15 @@ _FIELDS = ("kind", "name", "action", "source", "version", "result", "at")  # one
 def load(root: Path, dirs) -> dict:
     """The kept summaries {run: entry}, or {} when the file is missing or anything about it is off."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    if not _folder_ok(root):
+        return {}
     try:
         fd = os.open(path(root), flags)
     except OSError:
         return {}
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX:
+        if not _ours(st, folder=False) or st.st_size > _MAX:
             return {}
         with os.fdopen(fd, "rb", closefd=False) as f:
             packed = f.read(_MAX + 1)
@@ -156,7 +176,10 @@ def save(root: Path, dirs, runs: dict) -> None:
         return
     tmp = None
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.parent.exists():
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not _folder_ok(root):
+            return  # a link, another user's folder or one others may write: no memory
         fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")  # mode 0600
         with os.fdopen(fd, "wb") as f:
             f.write(data)
