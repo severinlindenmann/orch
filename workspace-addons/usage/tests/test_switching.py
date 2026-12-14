@@ -2,6 +2,7 @@
 names a fake (or a missing one) through ORCH_USAGE_SWITCHER."""
 
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -533,6 +534,17 @@ def test_loop_reads_its_pace_from_config_and_survives_a_bad_look(cli, ws, monkey
     ]
 
 
+def _ended(pid: int) -> bool:
+    """The process is gone; our own child is reaped first (a zombie still answers a signal-0 probe)."""
+    if os.name != "nt":
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return True
+        except ChildProcessError:
+            pass  # not our child, or reaped already
+    return not service.alive(pid)
+
+
 def test_start_status_stop(ws, cli):
     pid = service.start(ws)
     try:
@@ -542,10 +554,12 @@ def test_start_status_stop(ws, cli):
         assert code == 0 and d["running"] is True and d["pid"] == pid
     finally:
         assert service.stop(ws) == "stopped"
-    for _ in range(30):
-        if service.running_pid(ws) is None:
-            break
-        time.sleep(0.1)
+        # stop sends SIGTERM and drops the record at once: wait for the process itself to end, or the
+        # session guard finds it still exiting on a slow runner (ORCH-4136)
+        end = time.monotonic() + 15
+        while not _ended(pid) and time.monotonic() < end:
+            time.sleep(0.1)
+    assert _ended(pid)
     assert jrun(cli, "status")[0] == 1
     assert service.stop(ws) == "not running"
 
@@ -690,6 +704,33 @@ def test_each_look_writes_the_budget_of_the_accounts_that_are_on(cli, switcher, 
     # ORCH-2878: the 5-hour reset too, so orch's held starts go on by themselves at that reset
     assert all(isinstance(r.get("short_resets_at"), str) for r in rows)
     assert "example.test" not in switching.budget_path(ws).read_text()
+
+
+def test_state_files_go_through_the_shared_helper(ws, monkeypatch):
+    """ORCH-3851 A: Usage's small state files read a byte order mark and other letters on every OS, and a write
+    waits out a Windows reader holding the file (a fake: os.replace refuses twice) and leaves no temp file."""
+    import os
+
+    from orch import procs
+
+    p = switching.memory_path(ws)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b"\xef\xbb\xbf" + json.dumps({"last": {"who": "Íris"}}, ensure_ascii=False).encode())
+    assert switching._read(p) == {"last": {"who": "Íris"}}
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    real, calls = os.replace, []
+
+    def busy(src, dst):
+        calls.append(dst)
+        if len(calls) < 3:
+            raise PermissionError(13, "in use")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", busy)
+    switching._write(p, {"last": {"who": "Ánna"}})
+    assert len(calls) == 3 and switching._read(p) == {"last": {"who": "Ánna"}}
+    assert not [x for x in p.parent.iterdir() if x.name.startswith(".tmp-")]
 
 
 def _start_switch_during_the_look(ws, monkeypatch, label, where):

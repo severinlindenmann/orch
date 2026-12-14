@@ -919,6 +919,10 @@ def check_pass(root: Path) -> tuple[list[dict], list[str], int]:
     wid = _workspace_id(root)
     out, said = [], []
     for rec in recs:
+        if (
+            os.name != "nt" and _adopted(rec) is None
+        ):  # Windows: the keeper rotates before each start (ORCH-3871)
+            store.rotate_logs(root, rec["id"], wid)
         try:
             _same_kind(drv, rec)
             res = watch.check_one(root, drv, rec, _spec(root, rec, wid, strict=False))

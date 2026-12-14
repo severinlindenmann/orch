@@ -118,6 +118,11 @@ OPTIONS = (
     "core.protectHFS=true",
     "commit.gpgsign=false",
     "core.symlinks=false",
+    # ORCH-3869: staging reads the files through git (update-index --add), which would apply the person's
+    # core.autocrlf (Git for Windows turns it on system-wide): a CRLF ticket went out as LF, and with safecrlf a
+    # file of mixed line endings failed every pass. Sync keeps the exact bytes.
+    "core.autocrlf=false",
+    "core.safecrlf=false",
 )
 # safegit empties core.sshCommand (it never talks to a network); an EMPTY sshCommand would be run as a shell
 # command, so sync's network calls name git's own default, `ssh` from the sanitized PATH. GIT_SSH_COMMAND, if

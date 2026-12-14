@@ -94,6 +94,59 @@ def _is_tool_shell(cmd: str) -> bool:
     return any(w.startswith("-") and "c" in w[1:] and not w.startswith("--") for w in words[1:3])
 
 
+# ORCH-4101: the agent tool starts its own file watcher (`git ... fsmonitor--daemon run`) per session,
+# in a shell that ties it to the session's input and ends it with `kill 0` when that closes:
+#   /bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & ...
+# It is not a command the helper runs and never ends while the session lives; counted as one, the helper
+# showed "waiting: git (running 54 min)" and run tend kept its slot for good.
+_SESSION_DAEMONS = ("fsmonitor--daemon",)
+
+
+def _is_session_helper(cmd: str) -> bool:
+    """A process the agent tool keeps for the whole session (the watcher wrapper above, a git daemon): never
+    a command the helper waits on."""
+    text = " ".join(cmd.split())
+    if "exec 3<&0" in text and "kill 0" in text:
+        return True
+    return any(w in _SESSION_DAEMONS for w in text.split())
+
+
+# The network steps that should end in minutes (review ORCH-4101: never a rebase --exec, bisect run, gc or a
+# slow clone of something big, never `gh auth login` or a download)
+_GIT_NET = {"push", "fetch", "pull", "ls-remote"}
+_GH_NET = {"pr", "api", "issue", "repo", "release"}
+_ARG_FLAGS = {"-c", "-C", "--git-dir", "--work-tree", "-R", "--repo"}
+
+
+def hang_prone(cmd: str) -> bool:
+    """A git or gh network step that should end by itself in minutes (git push/fetch/pull, gh pr create,
+    gh api), so one running for long with the helper idle has likely hung. `--watch` waits on purpose."""
+    words = cmd.split()
+    prog = ""
+    rest: list[str] = []
+    for i, w in enumerate(words):
+        b = _base(w).lower()
+        if b in ("git", "git.exe", "gh", "gh.exe"):
+            prog, rest = b.removesuffix(".exe"), words[i + 1 :]
+            break
+        if not (w.startswith("-") or "=" in w or b in _INTERPRETERS or b in ("run", "exec")):
+            return False  # another program first (`uv run pytest`)
+    if not prog or any(w in ("watch", "--watch", "-w") for w in rest):
+        return False
+    skip = False
+    for w in rest:
+        if skip:
+            skip = False
+            continue
+        if w in _ARG_FLAGS:
+            skip = True
+            continue
+        if w.startswith("-"):
+            continue
+        return w in (_GIT_NET if prog == "git" else _GH_NET)
+    return False
+
+
 def label(cmd: str) -> str:
     """A short, safe name for a command: the program's file name, or the script's when the program is an
     interpreter (`bash ~/x/pr-green.sh 12 repo` -> pr-green.sh). Arguments are never shown (they may carry
@@ -194,9 +247,10 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
         kids.setdefault(row[1], []).append(row)
     out = []
     for pid, _ppid, secs, cmd in kids.get(agent_pid, []):
-        if not _is_tool_shell(cmd):
+        if not _is_tool_shell(cmd) or _is_session_helper(cmd):
             continue
-        under = sorted(kids.get(pid, []))  # lowest pid first: the left end of a pipeline, the main program
+        # lowest pid first: the left end of a pipeline, the main program; never a session helper under it
+        under = sorted(r for r in kids.get(pid, []) if not _is_session_helper(r[3]))
         # the work the shell started; a nested `sh -c` wrapper is looked through once
         inner = next((r for r in under if not _is_tool_shell(r[3])), None)
         if inner is None and under:
@@ -209,6 +263,8 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
                 "seconds": secs,
                 "pid": pid,
                 "check_wait": bool(inner) and is_check_wait(inner[3]),
+                "hang_prone": bool(inner) and hang_prone(inner[3]),
+                "step_seconds": inner[2] if inner else secs,  # the program's own age (`tests && git push`)
             }
         )
     out.sort(key=lambda d: -(d["seconds"] or 0))
@@ -275,6 +331,9 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
                     "label": c["label"],
                     "doing": c.get("doing") or doing(c["label"]),
                     "seconds": c["seconds"],
+                    "pid": c.get("pid"),
+                    "hang_prone": bool(c.get("hang_prone")),
+                    "step_seconds": c.get("step_seconds"),
                 }
             )
         from orch import bgwork

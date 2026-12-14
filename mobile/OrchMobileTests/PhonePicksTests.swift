@@ -45,14 +45,14 @@ final class PhonePicksTests: XCTestCase {
         XCTAssertEqual(model.outbox.items.filter { $0.kind == .answer && $0.questionMessageId == q.id && $0.isWaiting }.count, 0)
     }
 
-    func testAPermissionKeepsItsUndoWindowWhenTheAppLeaves() async throws {
+    func testAPermissionAlsoGoesAtOnceWhenTheAppLeaves() async throws {
         let model = await ready()
         model.undoDelay = .seconds(600)
         guard let q = model.questions.first(where: { $0.isAllow }) else { return }   // the sample has none: nothing to check
         model.chooseAnswer(q, q.message.body.options[0])
         model.sendChosenAnswersNow()
-        try? await Task.sleep(for: .milliseconds(200))
-        XCTAssertNotNil(model.pendingAnswers[q.id], "Face ID cannot show while the app is away")
+        await until { model.answers[q.id] != nil }
+        XCTAssertNil(model.pendingAnswers[q.id], "no Face ID on the phone (ORCH-3696): an Allow leaves with the others")
     }
 
     func testChoosingAgainAfterARefusalDropsTheRefusedAnswer() async throws {

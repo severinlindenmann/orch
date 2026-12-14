@@ -825,6 +825,7 @@ def _trace_on(monkeypatch):
 def test_fallback_trace_is_off_without_the_env_switch(proj, monkeypatch):
     h = addons.real_home()
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     monkeypatch.delenv("ORCH_HOME_STRICT")
     for value in (None, "", "0"):
         if value is None:
@@ -841,6 +842,7 @@ def test_fallback_trace_marker_file_in_the_real_home_has_no_effect(proj, monkeyp
     the env switch on the trace is the same with or without it; the marker is left as it was."""
     h = addons.real_home()
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     monkeypatch.delenv("ORCH_HOME_STRICT")
     (h / ".orch-tool").mkdir()
     (h / ".orch-tool" / ".trace-fallbacks").write_text("1", encoding="utf-8")
@@ -888,6 +890,7 @@ def test_fallback_trace_never_writes_into_the_real_home(proj, monkeypatch, tmp_p
     with pytest.raises(Refused, match="is not a trusted folder"):  # ORCH-2410: refused, no fallback
         addons.home()
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     assert addons.home() == h / ".orch-tool"
     assert _listing(h) == before  # no new file, no rotation, no touched folder
     assert not (h / ".orch-tool").exists()
@@ -901,6 +904,7 @@ def test_fallback_trace_is_off_when_the_temp_folder_is_inside_the_real_home(proj
     h = addons.real_home()
     _trace_on(monkeypatch)
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     monkeypatch.delenv("ORCH_HOME_STRICT")
     (h / "tmp").mkdir()
     monkeypatch.setattr(addons, "_trace_log_path", lambda: h / "tmp" / "orch-fallback-trace.log")
@@ -913,6 +917,7 @@ def test_fallback_trace_logs_only_real_subcommands_and_never_blocks(proj, monkey
     h = addons.real_home()
     _trace_on(monkeypatch)
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     monkeypatch.delenv("ORCH_HOME_STRICT")
     for argv, cmd in (
         (["orch", "sk-abc123def", "hunter2"], "orch"),  # word-shaped secrets are not subcommands
@@ -934,6 +939,7 @@ def test_fallback_trace_unset_has_the_fields_and_never_argument_values(proj, mon
     h = addons.real_home()
     _trace_on(monkeypatch)
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     monkeypatch.delenv("ORCH_HOME_STRICT")
     monkeypatch.setattr(
         sys,
@@ -988,6 +994,7 @@ def test_fallback_trace_is_bounded_over_256kb_without_rotating(proj, monkeypatch
     h = addons.real_home()
     _trace_on(monkeypatch)
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     monkeypatch.delenv("ORCH_HOME_STRICT")
     log = addons._trace_log_path()
     log.write_text("x" * (256 * 1024 + 1), encoding="utf-8")
@@ -1001,6 +1008,7 @@ def test_fallback_trace_does_not_follow_a_symlink_and_fixes_the_mode(proj, monke
     h = addons.real_home()
     _trace_on(monkeypatch)
     monkeypatch.delenv("ORCH_HOME")
+    monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
     monkeypatch.delenv("ORCH_HOME_STRICT")
     d = h / ".orch-tool"
     log = addons._trace_log_path()
@@ -1021,6 +1029,7 @@ def test_fallback_trace_does_not_follow_a_symlink_and_fixes_the_mode(proj, monke
     d2 = h / "x2"
     d2.mkdir()
     monkeypatch.setattr(addons, "real_home", lambda: d2)
+    monkeypatch.setenv("HOME", str(d2))
     (d2 / ".orch-tool").symlink_to(other)
     addons.home()
     assert list(other.iterdir()) == []
@@ -1031,6 +1040,7 @@ def test_strict_refuses_unset_empty_real_and_bare_home(proj, monkeypatch):
     for strict in ("1", "true", "yes"):  # anything but empty or 0 is on
         monkeypatch.setenv("ORCH_HOME_STRICT", strict)
         monkeypatch.delenv("ORCH_HOME", raising=False)
+        monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
         with pytest.raises(Refused, match="not set"):
             addons.home()
         for v, msg in (
@@ -1046,6 +1056,7 @@ def test_strict_refuses_unset_empty_real_and_bare_home(proj, monkeypatch):
     for off in ("0", ""):
         monkeypatch.setenv("ORCH_HOME_STRICT", off)
         monkeypatch.delenv("ORCH_HOME", raising=False)
+        monkeypatch.setenv("HOME", str(addons.real_home()))  # HOME elsewhere is refused (ORCH-4116)
         assert addons.home() == h / ".orch-tool"  # non-strict: unchanged
 
 

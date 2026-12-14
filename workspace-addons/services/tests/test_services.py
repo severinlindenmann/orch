@@ -787,6 +787,31 @@ def test_state_files_that_are_not_an_object_or_a_time_read_as_empty(ws):
     assert store.read_state(ws, "web")["running"] is True and store.last_change(ws, "web")
 
 
+def test_state_with_a_byte_order_mark_reads_and_parallel_updates_keep_every_field(ws):
+    """ORCH-3851 A: a state file saved by Notepad (BOM) still reads; the checker and a person writing other fields
+    at the same moment never undo each other (one lock per service)."""
+    import threading
+
+    from orch_services import store
+
+    p = store.state_path(ws, "web")
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"\xef\xbb\xbf" + json.dumps({"note": "Í"}, ensure_ascii=False).encode())
+    assert store.read_state(ws, "web") == {"note": "Í"}
+
+    def bump(key):
+        for i in range(15):
+            store.update_state(ws, "web", **{key: i})
+
+    threads = [threading.Thread(target=bump, args=(k,)) for k in ("a", "b", "c")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert store.read_state(ws, "web") == {"note": "Í", "a": 14, "b": 14, "c": 14}
+    assert sorted(x.name for x in p.parent.iterdir()) == ["web.json"]
+
+
 def test_a_platform_tool_that_is_missing_or_hangs_is_one_sentence(monkeypatch):
     import subprocess
 
@@ -1003,3 +1028,54 @@ def test_a_file_orch_may_not_change_is_one_sentence_not_a_traceback(cli, ws, fak
     assert code == 2 and out == ""
     assert err.startswith("Refused: orch could not read or change the file web.json (Permission denied)")
     assert "Traceback" not in err
+
+
+def test_a_log_is_rotated_at_its_limit_and_keeps_one_older_part(ws):
+    """ORCH-3871: at the limit the log is copied to <id>.log.1 and emptied in place (a running program appends on)."""
+    from orch_services import store
+
+    log = ws / "svc.log"
+    log.write_bytes(b"a" * 99)
+    assert store.rotate_log(log, limit=100) is False and log.stat().st_size == 99
+    log.write_bytes(b"first\n" + b"a" * 100)
+    assert store.rotate_log(log, limit=100) is True
+    assert store.older_log(log).read_bytes() == b"first\n" + b"a" * 100
+    assert "earlier lines are in svc.log.1" in log.read_text(encoding="utf-8")
+    with open(log, "ab") as f:  # what the program writes next lands in the same file
+        f.write(b"second\n" + b"b" * 100)
+    assert store.rotate_log(log, limit=100) is True
+    assert (
+        b"second" in store.older_log(log).read_bytes() and b"first" not in store.older_log(log).read_bytes()
+    )
+    assert sorted(p.name for p in ws.iterdir() if p.name.startswith(("svc", ".svc"))) == [
+        "svc.log",
+        "svc.log.1",
+    ]
+    assert store.rotate_log(ws / "missing.log", limit=1) is False
+
+
+def test_the_regular_check_rotates_a_big_log(cli, ws, monkeypatch):
+    from orch_services import cli as svc_cli
+    from orch_services import store
+
+    assert _add(cli)[0] == 0
+    monkeypatch.setattr(store, "LOG_LIMIT", 1000)
+    monkeypatch.setattr(store.rotate_log, "__defaults__", (1000,))
+    monkeypatch.setattr(store.rotate_logs, "__defaults__", (None, 1000))
+    log = ws / ".orch/addons/services/logs/web.log"
+    log.write_text("x" * 2000, encoding="utf-8")
+    svc_cli.check_pass(ws)
+    assert (ws / ".orch/addons/services/logs/web.log.1").stat().st_size == 2000
+    assert log.stat().st_size < 200
+
+
+def test_a_removed_services_older_log_part_goes_aside_too(cli, ws):
+    assert _add(cli)[0] == 0
+    logs = ws / ".orch/addons/services/logs"
+    (logs / "web.log").write_text("new\n", encoding="utf-8")
+    (logs / "web.log.1").write_text("older\n", encoding="utf-8")
+    assert jrun(cli, "remove", "web")[0] == 0
+    assert _add(cli)[0] == 0
+    assert not (logs / "web.log.1").exists()
+    [kept] = (logs / "removed").glob("web-*.log.1")
+    assert kept.read_text(encoding="utf-8") == "older\n"

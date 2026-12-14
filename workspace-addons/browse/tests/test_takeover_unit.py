@@ -292,3 +292,106 @@ def test_the_send_site_belongs_to_one_hold_of_one_page():
     c.allow_sends("p2", c.epoch, "site.test", ["site.test"])
     c.give("p2", c.epoch)
     assert c.send_site is None and c.may_send_to("site.test") is None
+
+
+# ---------------------------------------------------------------- the hold's bookkeeping (ORCH-3873, was broker.py)
+
+
+def _person(c, page="p1"):
+    c.take(page, c.epoch)
+    c.settled(c.epoch)
+    return c
+
+
+def test_sends_are_counted_per_hold_and_flushed_once():
+    c = _person(Control(Clock()))
+    assert c.sent("site.test") == 1 and c.sent("site.test") == 2 and c.sent("one.test") == 1
+    assert c.hold_ended() is None  # still driving: nothing settled
+    c.give("p1", c.epoch)
+    assert c.hold_ended() == "While a person had the browser they sent forms: 2 to site.test."
+    assert c.hold_ended() is None and c.sends == {}  # once
+
+
+def test_a_single_send_needs_no_closing_line():
+    c = _person(Control(Clock()))
+    c.sent("site.test")
+    assert c.flush_sends() is None and c.sends == {}
+
+
+def test_stopped_sends_become_the_helpers_lines_after_the_hold():
+    c = _person(Control(Clock()))
+    c.stopped_unpicked("b.test")
+    c.stopped_unpicked("a.test")
+    c.stopped_unpicked("a.test")
+    c.lost("p1")  # paused: the hold ended
+    c.hold_ended()
+    lines = c.person_lines()
+    assert lines == [takeover.stopped_line("a.test", 2), takeover.stopped_line("b.test", 1)]
+    assert c.person_lines() == []  # once each
+
+
+def test_person_lines_put_the_used_line_first():
+    clock = Clock(1000.0)
+    c = _person(Control(clock))
+    c.stopped_unpicked("a.test")
+    clock.t = 1060.0
+    c.give("p1", c.epoch)
+    c.hold_ended()
+    lines = c.person_lines()
+    assert lines[0].startswith("A person used the browser from") and "1 send to a.test" in lines[1]
+
+
+def test_form_sends_are_let_through_or_stopped_once_each():
+    c = Control(Clock())
+    c.form_asked("https://a.test/?q=1", True)
+    c.form_asked("https://b.test/?q=2", False)
+    assert c.take_allowed_form("https://a.test/?q=1") and not c.take_allowed_form("https://a.test/?q=1")
+    assert not c.take_allowed_form("https://b.test/?q=2")
+    assert c.take_stopped_form("https://b.test/?q=2") and not c.take_stopped_form("https://b.test/?q=2")
+    for i in range(150):
+        c.form_asked(f"https://a.test/?q={i}", True)
+    assert len(c.allowed_navs) == 100  # bounded
+
+
+def test_only_web_addresses_are_kept_for_give_back():
+    c = Control(Clock())
+    c.saw_address("https://shop.test/cart?x=1")
+    c.saw_address("chrome-error://chromewebdata/")
+    c.saw_address("about:blank")
+    assert c.last_web_url == "https://shop.test/cart?x=1"
+    assert takeover.origin_of(c.last_web_url) == ("https://shop.test/", "shop.test")
+
+
+def test_quiet_counts_waiting_helper_commands_and_a_person_driving():
+    c = Control(Clock())
+    assert c.quiet()
+    c.wait_begin()
+    assert not c.quiet()
+    c.wait_end()
+    c.wait_end()  # never below zero
+    assert c.waiting == 0 and c.quiet()
+    _person(c)
+    assert not c.quiet()
+    c.lost("p1")
+    assert c.state == "paused" and c.quiet()
+
+
+def test_cancel_marks_only_the_step_it_stopped():
+    c = Control(Clock())
+    c.take("p1", 0)
+    step, other = object(), object()
+    with pytest.raises(Refused):
+        c.cancel_begin("p2", c.epoch, step)  # not the holder: nothing marked
+    assert not c.resetting and not c.was_cancelled(step)
+    c.cancel_begin("p1", c.epoch, step)
+    assert c.resetting and c.was_cancelled(step) and not c.was_cancelled(other)
+    c.cancel_end()
+    c.step_ended()
+    assert not c.resetting and not c.was_cancelled(step)
+    c.cancel_begin("p1", c.epoch, None)  # no step running: nothing to mark
+    assert not c.was_cancelled(None)
+
+
+def test_control_owns_the_pressed_keys_and_the_rate():
+    c = Control(Clock())
+    assert isinstance(c.pressed, Pressed) and isinstance(c.rate, Rate)

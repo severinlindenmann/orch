@@ -1973,7 +1973,7 @@ def test_a_secret_stop_puts_one_card_per_line_on_the_role_ticket(tmp_path, monke
     first = rk.cut_now(w, st, {"main": MAIN}, "ORCH-79")
     again = rk.cut_now(w, st, {"main": MAIN}, "ORCH-79")
     assert len(asked) == 1 and asked[0][0] == "ORCH-79"
-    assert "line 4" in asked[0][1] and "- ORCH-447 x [hidden]" in asked[0][1]
+    assert "line 4" in asked[0][1] and "- ORCH-447 x [hidden]" in " ".join(asked[0][2:])
     assert "card on the role ticket" in first[-1] and len(again) == 1
     st["release"]["secret_card"] = None
     rk.cut_now(w, st, {"main": MAIN}, None)  # no role (a dry look): no card
@@ -2771,12 +2771,127 @@ def test_existing_deploy_card_is_recovered_without_asking_twice(tmp_path, monkey
     assert dep["qid"] == "q8" and w.did == []
 
 
-def test_failed_deploy_card_retries_are_bounded(tmp_path):
+def test_failed_deploy_card_waits_before_the_next_try(tmp_path):
     w = rk.World(None, cfg(tmp_path), {})
     dep = {"n": 61, "what": "relay", "sha": DEV}
     for _ in range(5):
         rk.deploy_answered(w, {}, "ORCH-79", dep)
-    assert dep["ask_attempts"] == 3 and len(w.did) == 3
+    assert dep["ask_attempts"] == 1 and len(w.did) == 1  # one try a pass at most, then the wait
+
+
+# ---- ORCH-4076: the deploy card of release 80 and later was refused (49 words) and the keeper gave up
+def refused(text="Refused: A question is one short sentence (at most 40 words; this one has 49)."):
+    return subprocess.CompletedProcess([], 2, stdout="", stderr=text + "\n")
+
+
+def real_world(tmp_path, monkeypatch, answers):
+    """A World that really asks (no sim, not dry): each ask takes the next answer from `answers`."""
+    w = rk.World(None, cfg(tmp_path))
+    asked = []
+    monkeypatch.setattr(w, "ask", lambda args: asked.append(args) or answers.pop(0))
+    monkeypatch.setattr(w, "ticket", lambda role: {"questions": []})
+    monkeypatch.setattr(w, "running", lambda part, sha: None)
+    return w, asked
+
+
+R82 = {
+    "publish": {
+        "ready": True,
+        "needs": [
+            "new settings: ORCH_PUBLISH_, ORCH_PUBLISH_S3_, ORCH_PUBLISH_S3_APPS, ORCH_PUBLISH_S3_BUCKET, "
+            "ORCH_PUBLISH_S3_CA_FILE, ORCH_PUBLISH_S3_ENDPOINT"
+        ],
+        "path": "/x/publish-r82/orch-publish",
+        "sha256": "2" * 64,
+        "prod": "b" * 64,
+    },
+    "relay": {
+        "ready": False,
+        "why": 'fetch failed: gh run list --repo: Get "https://api.github.com/repos/o/r/actions/workflows/'
+        'ci.yml": dial tcp 20.250.',
+    },
+}
+
+
+def test_the_release_82_deploy_card_is_one_short_question_with_the_servers_as_facts():
+    from orch import cardkinds, tickets
+
+    args = rk.deploy_card_args("ORCH-79", {"n": 82, "what": "publish and relay", "prep": R82})
+    q = args[1]
+    assert q == "Release 82 changed the publish and relay server. Deploy it to production now?"
+    assert len(q.split()) <= cardkinds.QUESTION_WORDS_MAX
+    facts = [args[i + 1] for i, a in enumerate(args) if a == "--fact"]
+    assert 2 <= len(facts) <= tickets.FACTS_MAX and all(len(f) <= tickets.BECAUSE_MAX for f in facts)
+    assert any("ORCH_PUBLISH_S3_ENDPOINT" in f for f in facts) and any("relay server" in f for f in facts)
+    # the answer is still found by the question's first words
+    assert (
+        rk.deploy_answer(
+            {"questions": [{"id": "q1", "text": q, "answer": "Later", "answered_by": "human:o"}]}, 82
+        )
+        == "Later"
+    )
+
+
+def test_the_deploy_and_secret_cards_are_saved_by_orch_ask_itself(proj, run):
+    """The keeper's words through the real `orch ask`: the release 82 card was refused at 49 words."""
+    code, out, _ = run("ticket", "new", "Release keeper", "--json", "--by", "agent:x")
+    tid = json.loads(out)["id"]
+    args = rk.deploy_card_args(tid, {"n": 82, "what": "publish and relay", "prep": R82})
+    code, out, err = run("ask", *args, "--by", "agent:release-keeper")
+    assert code == 0, err
+    assert rk._asked_id(subprocess.CompletedProcess([], code, out, err))
+    hit = {"line": 4, "words": "a password or secret value", "shown": "- ORCH-447 x [hidden]"}
+    w = rk.World(None, cfg(proj))
+    got = []
+    w.ask = lambda a: got.append(a) or subprocess.CompletedProcess(a, 0, "", "")
+    rk.secret_card(w, {"n": 35}, tid, hit)
+    code, _, err = run("ask", *got[0], "--json", "--by", "agent:release-keeper")
+    assert code == 0, err
+
+
+def test_fact_lines_cut_long_lines_between_words_and_keep_at_most_four():
+    long = " ".join(["word"] * 120)  # 599 characters
+    out = rk.fact_lines([long, long])
+    assert len(out) == rk.FACTS_MAX and all(len(f) <= rk.FACT_MAX for f in out)
+    assert out[-1].endswith("...") and not any(f.startswith(" ") or f.endswith(" w") for f in out)
+    assert rk.fact_lines(["", "  a   b "]) == ["a b"]
+
+
+def test_a_refused_deploy_card_falls_back_to_the_card_without_facts(tmp_path, monkeypatch):
+    w, asked = real_world(
+        tmp_path,
+        monkeypatch,
+        [refused("Refused: A --fact is one line"), subprocess.CompletedProcess([], 0, '{"id":"q4"}', "")],
+    )
+    dep = {"n": 82, "what": "publish and relay", "sha": DEV, "prep": R82}
+    assert rk.deploy_answered(w, {}, "ORCH-79", dep) == ["deploy: deploy card asked"]
+    assert dep["qid"] == "q4" and "ask_error" not in dep and "ask_next" not in dep
+    assert "--fact" in asked[0] and "--fact" not in asked[1]
+
+
+def test_a_deploy_card_not_saved_keeps_the_reason_and_is_retried_after_growing_waits(tmp_path, monkeypatch):
+    w, asked = real_world(tmp_path, monkeypatch, [refused() for _ in range(10)])
+    dep = {"n": 80, "what": "publish and relay", "sha": DEV, "prep": R82}
+    out = rk.deploy_answered(w, {}, "ORCH-79", dep)
+    assert "at most 40 words" in dep["ask_error"] and "Refused:" not in dep["ask_error"]
+    assert "it will be retried" in out[0] and len(asked) == 2  # the card, then the card without facts
+    assert "next try" in rk.deploy_answered(w, {}, "ORCH-79", dep)[0] and len(asked) == 2
+    waits = []
+    for _ in range(4):  # the wait is over: the next pass tries again; never given up after three
+        dep["ask_next"] = (rk.now() - rk.timedelta(seconds=1)).isoformat()
+        before = rk.now()
+        rk.deploy_answered(w, {}, "ORCH-79", dep)
+        waits.append(round((rk.ts(dep["ask_next"]) - before).total_seconds() / 60))
+    assert dep["ask_attempts"] == 5 and len(asked) == 10
+    assert waits == [60, 240, 240, 240]
+
+
+def test_a_deploy_done_by_hand_while_the_card_was_not_saved_ends_the_wait(tmp_path, monkeypatch):
+    w, asked = real_world(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(w, "running", lambda part, sha: {"at": "2026-12-14T06:37:00+00:00"})
+    st = {"deploy": {"n": 82, "what": "publish and relay", "sha": DEV, "ask_attempts": 3, "ask_error": "x"}}
+    out = rk.deploy_answered(w, st, "ORCH-79", st["deploy"])
+    assert st["deploy"] is None and asked == [] and "already runs release 82" in out[0]
 
 
 # ORCH-3322: at most one walk set a day; a later cut that day relies on the day's set
@@ -2825,9 +2940,11 @@ def test_the_merge_card_names_the_walked_release_it_relies_on(tmp_path):
     )
     rk.pass_once(w, st, "ORCH-79", None)
     assert "card:release 32" in w.did and not [d for d in w.did if d.startswith("ticket:")]
-    q = w.asked[0][1]
-    assert q.startswith("Merge release 32 into main? No walks of its own")
-    assert f"release 31 (commit {OLDCUT[:12]})" in q and "install (ORCH-1)" in q
+    ask = w.asked[0]
+    assert ask[1] == "Merge release 32 into main?"  # one short question; the proof is on the card (ORCH-4076)
+    proof = " ".join(ask[i + 1] for i, a in enumerate(ask) if a == "--fact")
+    assert proof.startswith("No walks of its own")
+    assert f"release 31 (commit {OLDCUT[:12]})" in proof and "install (ORCH-1)" in proof
 
 
 def test_a_recut_of_the_days_walked_release_relies_on_its_first_cut(tmp_path):

@@ -139,6 +139,16 @@ TITLE_MAX = 90
 MERGE_LINE = re.compile(r"^Merge pull request #(\d+) from \S")  # GitHub's own merge commit subject
 RELEASE_MERGE = re.compile(r"Release \d+: merge main")
 DEPLOY_ASK = "changed the"  # words of the deploy card, found again in the answer
+# ORCH-4076: a card's question is one short sentence (cardkinds.QUESTION_WORDS_MAX words); what decides it
+# goes on the card as --fact lines, each at most tickets.BECAUSE_MAX characters, at most tickets.FACTS_MAX.
+# The deploy question once carried each server's prepared line and grew past the word limit: orch ask refused
+# every deploy card from release 80 on, the keeper stopped after three tries and nobody saw it for days.
+FACT_MAX = tickets.BECAUSE_MAX
+FACTS_MAX = tickets.FACTS_MAX
+# A deploy card that was not saved is tried again on a later pass: after these minutes for the 2nd, 3rd and
+# 4th try, then every last one, until it is saved or the deploy is no longer waiting. Never given up.
+ASK_WAITS_MIN = (15, 60, 240)
+ASK_ERROR_MAX = 200  # the refusal of orch ask, as kept in the state and shown in orch needs
 # orch Companion (companion/) is released apart from orch: made by the owner's release.sh and tagged
 # companion-vX.Y.Z. A release that brings companion/ changes since that tag opens one ticket (ORCH-3397).
 COMPANION_DIR = "companion/"
@@ -3234,7 +3244,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
             )
             ask = [
                 role,
-                f"Merge release {rel['n']} into main?{proof}",
+                *card_question(f"Merge release {rel['n']} into main?", [proof.strip()] if proof else []),
                 "--link",
                 f"Release {rel['n']}",
                 "--open",
@@ -3575,11 +3585,16 @@ def secret_card(w: World, rel: dict, role: str, hit: dict) -> str:
     The keeper tries again every pass; the card only says what to change."""
     q = (
         f"Release {rel['n']} is not cut: line {hit['line']} of its release text looks like it holds "
-        f'{hit["words"]}: "{hit["shown"]}". The line comes from a ticket title, or for a pull request '
-        "without a ticket from its merge commit: change the ticket's title (or link that pull request to a "
-        "ticket with a plain title), and the next pass cuts the release by itself."
+        f"{hit['words']}. Did you change the title it comes from?"
     )
-    args = [role, q, "--option", "I changed the title", "--option", "Leave it for now"]
+    options = ["I changed the title", "Leave it for now"]
+    facts = [
+        f'Line {hit["line"]}: "{hit["shown"]}"',
+        "The line comes from a ticket title, or for a pull request without a ticket from its merge commit: "
+        "change the ticket's title (or link that pull request to a ticket with a plain title).",
+        "The next pass cuts the release by itself.",
+    ]
+    args = [role, *card_question(q, facts, options), "--option", options[0], "--option", options[1]]
     r = w.ask([*args, "--recommend", "I changed the title"]) if not (w.dry or w.sim is not None) else None
     w.did.append(f"card:release {rel['n']} secret line {hit['line']}")
     if r is not None and r.returncode != 0:
@@ -3611,7 +3626,13 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     done = [x for x in changed if running[x]]
     host = None
     if parts:
-        dep = {"n": n, "what": " and ".join(parts), "sha": rel["sha"], "prep": {x: prep[x] for x in parts}}
+        dep = {
+            "n": n,
+            "what": " and ".join(parts),
+            "sha": rel["sha"],
+            "prep": {x: prep[x] for x in parts},
+            "at": now().isoformat(),  # since when it waits: orch needs turns it red after a day (ORCH-4076)
+        }
         st["deploy"] = dep
         host = w.host_problem(parts)
         if host:
@@ -3753,39 +3774,90 @@ def _asked_id(r) -> str | None:
     return qid if isinstance(qid, str) and qid else None
 
 
-def deploy_card(w: World, role: str, dep: dict) -> None:
-    """The Deploy now / Already deployed / Later card for the prepared servers of a release."""
+def fact_lines(lines: list[str], most: int = FACTS_MAX) -> list[str]:
+    """`lines` as --fact lines of `orch ask`: each cut between words into pieces of at most FACT_MAX
+    characters, at most `most` in all (the last one ends in "..." when words were left out)."""
+    out: list[str] = []
+    for line in lines:
+        rest = " ".join(str(line or "").split())
+        while rest:
+            if len(out) == most:
+                out[-1] = out[-1][: FACT_MAX - 3].rstrip() + "..."
+                return out
+            cut = rest if len(rest) <= FACT_MAX else rest[: FACT_MAX + 1].rsplit(" ", 1)[0][:FACT_MAX]
+            out.append(cut)
+            rest = rest[len(cut) :].strip()
+    return out
+
+
+def card_question(q: str, facts: list[str], options: list[str] | None = None) -> list[str]:
+    """[q, --fact ...] for `orch ask`, checked here as `orch ask` checks it, so a keeper card is never one
+    orch itself refuses (ORCH-2571, ORCH-4076)."""
+    from orch import cardkinds
+
+    cardkinds.refuse_bad_question(q, options or [], options is None)
+    args = [q]
+    for f in fact_lines(facts):
+        args += ["--fact", f]
+    return args
+
+
+def deploy_card_args(role: str, dep: dict, facts: bool = True) -> list[str]:
+    """The `orch ask` words of the deploy card: one short question, each server's prepared line a fact."""
     n, what, prep = dep["n"], dep["what"], dep.get("prep") or {}
-    ready = "; ".join(prep_line(x, prep.get(x) or {}) for x in what.split(" and "))
+    options = ["Deploy now", "Already deployed", "Later"]
+    lines = [prep_line(x, prep.get(x) or {}) for x in what.split(" and ")] if facts else []
+    q = f"Release {n} {DEPLOY_ASK} {what} server. Deploy it to production now?"
+    args = [role, *card_question(q, lines, options)]
+    for o in options:
+        args += ["--option", o]
+    return [*args, "--recommend", "Deploy now", "--json"]
+
+
+def refusal(r) -> str:
+    """What a failed `orch ask` said, one line (empty when it said nothing)."""
+    text = (getattr(r, "stderr", "") or "").strip() or (getattr(r, "stdout", "") or "").strip()
+    line = " ".join(text.splitlines()[0].split()) if text else ""
+    line = line.removeprefix("Refused:").strip()
+    return line if len(line) <= ASK_ERROR_MAX else line[: ASK_ERROR_MAX - 3].rstrip() + "..."
+
+
+def ask_wait(attempts: int) -> timedelta:
+    """The wait before the next try of a card not saved after `attempts` tries."""
+    return timedelta(minutes=ASK_WAITS_MIN[min(max(attempts, 1), len(ASK_WAITS_MIN)) - 1])
+
+
+def deploy_card(w: World, role: str, dep: dict) -> None:
+    """The Deploy now / Already deployed / Later card for the prepared servers of a release. When `orch ask`
+    refuses it, the same card without the facts is tried at once (a fact orch refuses never hides the card);
+    when that fails too, the refusal is kept in ask_error and the next try waits (ask_next, ASK_WAITS_MIN)."""
     dep["ask_attempts"] = int(dep.get("ask_attempts") or 0) + 1
-    r = w.act(
-        f"deploy-card:{what}",
-        lambda: w.ask(
-            [
-                role,
-                f"Release {n} {DEPLOY_ASK} {what} server. Deploy it to production now? {ready}",
-                "--option",
-                "Deploy now",
-                "--option",
-                "Already deployed",
-                "--option",
-                "Later",
-                "--recommend",
-                "Deploy now",
-                "--json",
-            ]
-        ),
-    )
+    dep["ask_at"] = now().isoformat()
+    what = dep["what"]
+    r = w.act(f"deploy-card:{what}", lambda: w.ask(deploy_card_args(role, dep)))
     qid = _asked_id(r)
+    if not qid and r is not None and not w.dry and w.sim is None:
+        first = refusal(r)
+        r = w.ask(deploy_card_args(role, dep, facts=False))
+        qid = _asked_id(r)
+        why = first if qid else (refusal(r) or first)
+    else:
+        why = refusal(r) if r is not None else ""
     if qid:
         dep["qid"] = qid
-        dep.pop("ask_error", None)
+        for k in ("ask_error", "ask_next"):
+            dep.pop(k, None)
     elif not w.dry and w.sim is None:
-        dep["ask_error"] = "The deploy question was not saved; check the release keeper ticket."
+        dep["ask_error"] = "The deploy question was not saved" + (f": {why}" if why else ".")
+        dep["ask_next"] = (now() + ask_wait(dep["ask_attempts"])).isoformat()
         w.did[-1] += " failed"
+    else:
+        dep["ask_next"] = (now() + ask_wait(dep["ask_attempts"])).isoformat()
 
 
 def deploy_answered(w: World, st: dict, role: str, dep: dict) -> list[str]:
+    # since when it waits (orch needs): a deploy from before ORCH-4076 kept no time
+    dep.setdefault("at", dep.get("ask_at") or now().isoformat())
     if dep.get("host"):  # #2060: the card waits until the deploy host answers and runs the service
         parts = dep["what"].split(" and ")
         host = w.host_problem(parts)
@@ -3807,14 +3879,24 @@ def deploy_answered(w: World, st: dict, role: str, dep: dict) -> list[str]:
         )
         if question and question.get("id"):
             dep["qid"] = question["id"]
+            for k in ("ask_error", "ask_next"):
+                dep.pop(k, None)
         elif not question:
-            if int(dep.get("ask_attempts") or 0) >= 3:
-                return ["deploy: question not saved after three tries; check the release keeper ticket"]
+            parts = dep["what"].split(" and ")
+            if dep.get("sha") and all(w.running(x, dep["sha"]) for x in parts):
+                st["deploy"] = None  # deployed by hand while the card could not be saved: nothing to ask
+                return [f"deploy: {dep['what']} already runs release {dep['n']}; no deploy card needed"]
+            due = ts(dep.get("ask_next"))
+            if due and now() < due:  # ORCH-4076: tried again after a growing wait, never given up
+                return [
+                    f"deploy: release {dep['n']} card not saved ({dep.get('ask_error') or 'no answer'}); "
+                    f"next try {due.strftime('%H:%M')} UTC"
+                ]
             deploy_card(w, role, dep)
             return [
                 "deploy: deploy card asked"
                 if dep.get("qid")
-                else "deploy: the question was not saved; it will be retried"
+                else f"deploy: {dep.get('ask_error') or 'the question was not saved'}; it will be retried"
             ]
     ans = deploy_answer(ticket, dep["n"], dep.get("qid"), w.root if w.sim is None else None)
     parts = dep["what"].split(" and ")

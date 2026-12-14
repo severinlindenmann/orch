@@ -848,6 +848,7 @@ def claim(
     hand: bool = False,
     retry_of: str | None = None,
     start_opts: dict | None = None,
+    claimant: tuple[int, str | None] | None = None,
 ) -> dict:
     """Take the claim on a ticket, or raise Busy. A busy ticket queues `busy_text` as input (same lock).
     hand: `orch run claim` with no process of orch's (a session or a sprint job works on it): its start
@@ -902,6 +903,8 @@ def claim(
             rec["pid"], rec["pid_started"] = pid, pid_started(pid)
         if hand:
             rec["hand"] = True
+            if claimant:  # the session or job that claimed it: run tend frees the claim once it is gone
+                rec["claimant_pid"], rec["claimant_started"] = claimant
         if (
             retry_of
         ):  # the one retry of a start that ran out of time: in the record from the start (ORCH-3658)
@@ -1044,6 +1047,118 @@ def release(root: Path, tid: str, run: str | None = None, keep_if_pending: bool 
 ORPHAN_GRACE_SECONDS = 120
 
 
+# ORCH-4073: a claim made by hand (orch run claim: a session or a sprint job) has no process of orch's, so it
+# never turned "dead" and held its ticket from the dispatcher for good (13 Dec: 21 Ready tickets held by jobs
+# of 10 Dec that ended without releasing). run tend frees it once the process that claimed it is gone for
+# STALE_CLAIM_SECONDS, or, for a claim that recorded no process (made before this), once nothing renewed it
+# for UNKNOWN_CLAIM_SECONDS.
+STALE_CLAIM_SECONDS = 2 * 3600
+UNKNOWN_CLAIM_SECONDS = 24 * 3600
+_LAUNCHERS = frozenset(
+    ("sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh")
+    + ("env", "uv", "uvx", "timeout", "nohup", "orch", "xargs", "make", "sudo", "su", "script")
+    # long-lived parents never end with the session: past them no claimant is found (the quiet-day rule)
+    + ("tmux", "screen", "sshd", "login", "terminal", "iterm2")
+    + ("wezterm-gui", "alacritty", "kitty", "ghostty")
+)
+_TOPS = frozenset(("launchd", "init", "systemd", "kernel_task"))
+
+
+def _ps_names() -> dict[int, tuple[int, str]] | None:
+    """{pid: (parent pid, program name)} of every process, from one `ps` call; None when it cannot be read.
+    Tests replace this."""
+    exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), None)
+    if exe is None:
+        return None
+    try:
+        with _Popen(
+            [exe, "-axo", "pid=,ppid=,comm="],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ) as p:
+            try:
+                out, _ = p.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows: dict[int, tuple[int, str]] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows[int(parts[0])] = (int(parts[1]), parts[2].strip())
+    return rows or None
+
+
+def claimant(start: int | None = None) -> tuple[int, str | None] | None:
+    """The process a hand claim belongs to: the nearest parent of this command that is not a shell or a
+    launcher (the agent tool's session, a sprint job), as (pid, its start time). None when none is found."""
+    table = _ps_names()
+    if not table:
+        return None
+    pid = os.getppid() if start is None else start
+    for _ in range(12):
+        if pid <= 1 or pid not in table:
+            return None
+        ppid, name = table[pid]
+        name = os.path.basename(name).lstrip("-").lower()  # a login shell shows as -zsh
+        if name in _TOPS:
+            return None
+        if name not in _LAUNCHERS:
+            return pid, pid_started(pid)
+        pid = ppid
+    return None
+
+
+def stale_hand_claim(root: Path, tid: str, at: float | None = None) -> str | None:
+    """ORCH-4073, run tend: frees a hand claim of this computer whose claimant is gone for
+    STALE_CLAIM_SECONDS (the first time it is seen gone is noted in the record), or that recorded no
+    claimant and was not renewed for UNKNOWN_CLAIM_SECONDS. Returns why it was freed, else None."""
+    at = time.time() if at is None else at
+    with locked(root, tid):
+        rec = read(root, tid)
+        if not rec or not rec.get("hand") or isinstance(rec.get("pid"), int) or rec.get("host") != host():
+            return None
+        cp = rec.get("claimant_pid")
+        if isinstance(cp, int):
+            if _running(cp, rec.get("claimant_started")):
+                if rec.pop("claimant_gone_at", None):
+                    _write(root, rec)
+                return None
+            if not rec.get("claimant_gone_at"):
+                rec["claimant_gone_at"] = _iso(at)
+                _write(root, rec)
+                return None
+            try:
+                gone = at - _parse(rec["claimant_gone_at"])
+            except (KeyError, ValueError):
+                gone = 0
+            try:  # and quiet as long: a helper still writing through orch keeps its ticket
+                quiet = at - _parse(rec.get("renewed_at") or rec["started_at"])
+            except (KeyError, ValueError):
+                quiet = 0
+            if min(gone, quiet) < STALE_CLAIM_SECONDS:
+                return None
+            why = f"the session that claimed it ended more than {STALE_CLAIM_SECONDS // 3600} hours ago"
+        else:
+            try:
+                quiet = at - _parse(rec.get("renewed_at") or rec["started_at"])
+            except (KeyError, ValueError):
+                return None
+            if quiet < UNKNOWN_CLAIM_SECONDS:
+                return None
+            why = f"nothing was done under its claim for {UNKNOWN_CLAIM_SECONDS // 3600} hours"
+        with contextlib.suppress(Exception):
+            tickets.run_ended(root, tid, rec["run"])
+        _release_locked(root, tid, rec)
+    runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec.get("by"))
+    by = str(rec.get("by") or "someone")
+    return f"Freed the ticket from the claim of {by} (started {rec.get('started_at') or '?'}): {why}."
+
+
 def running(root: Path, tid: str) -> bool:
     """An agent run holds the ticket now (alive, or quiet but not known to be gone)."""
     rec = read(root, tid)
@@ -1085,6 +1200,8 @@ def settle_orphan(root: Path, tid: str, at: float | None = None) -> bool:
             return False
         if at - _parse(t["updated_at"]) < ORPHAN_GRACE_SECONDS:
             return False
+        if holders.working(root, tid, at):
+            return False  # ORCH-3558: a session of its own (no run, no claim) works on it right now
         from orch import diag_incident
 
         diag_incident.capture(
