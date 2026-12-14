@@ -1757,8 +1757,9 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
     if no_summary and ticket.get("status") not in ("review", "done"):
         # a ticket already in Review is accepted as it is: the summary was due when it got there
         raise Refused(
-            "Not done: the ticket has no summary yet. Write it first (at most 200 characters): "
-            'orch ticket summary <ticket> "<what was done and what is left>"'
+            "Not done: the ticket has no summary yet. Write it and finish in one command "
+            "(at most 200 characters): "
+            'orch ticket status <ticket> done --summary "<what was done and what is left>"'
         )
 
 
@@ -2689,7 +2690,8 @@ def clean_field(key: str, value):
     if key == "summary" and len(v) > 200:
         raise Refused(
             f"A summary is at most 200 characters; this one has {len(v)}. Nothing was changed. "
-            "Shorten it to one or two plain sentences."
+            "Shorten it to one or two plain sentences; put the details in a step note "
+            '(orch check note <ticket> <step> "<details>") or a file on the ticket.'
         )
     if key == "due":
         v = clean_due(v)
