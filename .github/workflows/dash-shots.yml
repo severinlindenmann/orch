@@ -29,13 +29,17 @@ jobs:
           node-version: "22"
       # the browser download (16-27 s) is kept between runs; the system packages it needs are still installed (ORCH-1118)
       - uses: actions/cache@v4
+        if: runner.os != 'Linux'
         with:
           path: ~/.cache/ms-playwright
           key: playwright-1.64.1-${{ runner.os }}
+      # on Linux the shared install: browser and Ubuntu packages kept, tried three times when apt finds no Ubuntu
+      # package list (ORCH-3900: one such machine failed dash-shots, the rerun passed)
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/playwright-chromium
       - name: Chromium for orch shot
         if: runner.os == 'Linux'
         run: |
-          npx --yes playwright@1.64.1 install --with-deps chromium
           # Ubuntu 24.04 blocks the user namespaces Chrome's sandbox needs; this runner only
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           b=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1)

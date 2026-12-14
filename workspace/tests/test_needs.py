@@ -149,9 +149,9 @@ def na(proj, run, tmp_path, monkeypatch, request):
     (proj / "rows.json").write_text(json.dumps([_row()]), encoding="utf-8")
     spawned = []
     monkeypatch.setattr(needs_mod, "_spawn_refresh", lambda root, name: spawned.append(name) or True)
-    # the first answer (no saved one yet) is waited for up to PULL_TIMEOUT: on a busy Windows runner the add-on's
-    # Python alone took over 2 s and its rows came as needs-unavailable (ORCH-3900). The tests of a late add-on
-    # have a saved answer and are held to FAST_BUDGET, not to this.
+    # the first answer (no saved one yet) is waited for up to PULL_TIMEOUT: on a busy Windows runner the
+    # add-on's Python alone took over 2 s and its rows came as needs-unavailable (ORCH-3900). The tests of a
+    # late add-on have a saved answer and are held to FAST_BUDGET, not to this.
     monkeypatch.setattr(needs_mod, "PULL_TIMEOUT", 30)
     return SimpleNamespace(folder=folder, spawned=spawned)
 

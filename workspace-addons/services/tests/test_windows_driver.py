@@ -367,3 +367,18 @@ def test_keeper_ends_once_the_service_is_removed(tmp_path):
 
     assert keeper.keep(s, sleep=sleep) == 0
     assert waits == [2.0]
+
+
+def test_keeper_rotates_a_big_log_before_it_starts_the_program(tmp_path, monkeypatch):
+    """ORCH-3871: on Windows the keeper rotates the log while the program is not running (before each start)."""
+    from orch_services import keeper, logrotate
+
+    monkeypatch.setattr(logrotate.rotate_log, "__defaults__", (100,))
+    s = _settings(tmp_path, [sys.executable, "-c", "print('fresh run', flush=True)"])
+    log = tmp_path / "logs" / "svc.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("old\n" * 50, encoding="utf-8")
+    assert keeper.keep(s, sleep=lambda _: None) == 0
+    assert (tmp_path / "logs" / "svc.log.1").read_text(encoding="utf-8") == "old\n" * 50
+    text = log.read_text(encoding="utf-8")
+    assert "fresh run" in text and "old" not in text.replace("svc.log.1", "")

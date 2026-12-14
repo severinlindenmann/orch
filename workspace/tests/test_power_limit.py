@@ -505,8 +505,8 @@ def test_the_background_commands_themselves_start_nothing(ws, run, monkeypatch):
 def test_an_addon_asked_for_its_needs_is_one_level_deeper_and_the_deepest_asks_nobody(ws, monkeypatch):
     f = _Fakes(monkeypatch)
     monkeypatch.setattr(needs_mod.addons, "orch_bin", lambda: "orch")
-    # the fake child answers in 0.05 s; a busy Windows runner still took over PULL_TIMEOUT (2 s) for the thread,
-    # the slot and the answer, and _pull said None (ORCH-3900). The depth, not the speed, is what is tested here.
+    # the fake child answers in 0.05 s; a busy Windows runner still took over PULL_TIMEOUT (2 s) for the
+    # thread, the slot and the answer, and _pull said None (ORCH-3900). The depth, not the speed, is tested.
     monkeypatch.setattr(needs_mod, "PULL_TIMEOUT", 30)
     m = {"name": "hello", "run": "orch_hello", "needs": True}
     assert needs_mod._pull(ws, "hello", m) == []

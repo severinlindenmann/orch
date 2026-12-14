@@ -328,6 +328,10 @@ def test_the_browser_version_is_the_page_jobs_one():
     assert f'default: "{light.PLAYWRIGHT}"' in action
     # a machine that reads no Ubuntu package list gets two more tries with a fresh apt-get update (ORCH-3900)
     assert "for try in 1 2 3; do" in action and "sudo apt-get update" in action
+    # the dashboard pictures install through the action on Linux too, not with their own --with-deps line (ORCH-3900)
+    shots = (ROOT / ".github" / "workflows" / "dash-shots.yml").read_text(encoding="utf-8")
+    assert shots.count("uses: ./.github/actions/playwright-chromium") == 1
+    assert "install --with-deps" not in shots
     # GitHub's x64 Linux and the ARM64 orch edge server never share one kept browser
     assert "runner.os == 'Linux' && runner.arch != 'X64' && format('-{0}', runner.arch)" in action
     # the services click-through and the browse add-on run their own Playwright on the browser the action installed
