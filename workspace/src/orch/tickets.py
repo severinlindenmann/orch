@@ -1151,44 +1151,71 @@ def _make_manager(root: Path, by: str, harness) -> str:
     return ticket["id"]
 
 
-# Sessions without a ticket (ORCH-364, draft D): the empty helper and the plain terminal, one of each per
-# workspace, each a hidden ticket like the Manager's (flag session: <kind>, no display key, kept out of git).
+# Sessions without a ticket (ORCH-364, draft D): the empty helper and the plain terminal, each a hidden ticket
+# like the Manager's (flag session: <kind>, no display key, kept out of git). ORCH-3976: several of each, told
+# apart by their number (flag number; absent = 1, the one every older workspace has).
 SESSION_KINDS = ("empty", "terminal")
 SESSION_TITLES = {"empty": "Empty helper", "terminal": "Plain terminal"}
 SESSION_NOTES = {
     "empty": "A helper with no ticket and no task yet: it waits for the person's first message.",
     "terminal": "A plain terminal in this workspace, no helper.",
 }
+SESSION_MAX = 9  # sessions of one kind per workspace (ORCH-3976)
 
 
-def session_id(root: Path, kind: str) -> str | None:
-    """The id of this workspace's hidden ticket of a session without a ticket of this kind, or None."""
+def session_number(ticket: dict) -> int:
+    """The number of a session without a ticket (1 when the ticket has none: made before ORCH-3976)."""
+    n = ticket.get("number")
+    return n if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= SESSION_MAX else 1
+
+
+def session_title(kind: str, number: int = 1) -> str:
+    """'Plain terminal', 'Plain terminal 2', ...: the first keeps its old name."""
+    return SESSION_TITLES[kind] + (f" {number}" if number > 1 else "")
+
+
+def sessions_of(root: Path, kind: str) -> list[dict]:
+    """Every hidden ticket of a session without a ticket of this kind, by number (one per number: the
+    oldest wins when a number was made twice)."""
+    out: dict[int, dict] = {}
     for t in list_all(root, include_general=True):
         if isinstance(t, dict) and t.get("session") == kind and hidden_kind(t) == kind:
+            out.setdefault(session_number(t), t)
+    return [out[n] for n in sorted(out)]
+
+
+def session_id(root: Path, kind: str, number: int = 1) -> str | None:
+    """The id of this workspace's hidden ticket of a session without a ticket of this kind and number, or
+    None."""
+    for t in sessions_of(root, kind):
+        if session_number(t) == number:
             return t["id"]
     return None
 
 
-def ensure_session(root: Path, kind: str, by: str) -> str:
-    """The hidden ticket of a session without a ticket (empty helper or plain terminal), made once."""
+def ensure_session(root: Path, kind: str, by: str, number: int = 1) -> str:
+    """The hidden ticket of a session without a ticket (empty helper or plain terminal) of this number, made
+    once."""
     from orch import harness
 
     if kind not in SESSION_KINDS:
         raise Refused(f"No such session without a ticket: {kind}.")
-    if tid := session_id(root, kind):
+    if not (isinstance(number, int) and 1 <= number <= SESSION_MAX):
+        raise Refused(f"Sessions are numbered 1 to {SESSION_MAX}.")
+    if tid := session_id(root, kind, number):
         return tid
     with _locked(root, f"once-{kind}"):  # two first calls at once make one ticket (ORCH-3725)
-        if tid := session_id(root, kind):
+        if tid := session_id(root, kind, number):
             return tid
-        return _make_session(root, kind, by, harness)
+        return _make_session(root, kind, by, harness, number)
 
 
-def _make_session(root: Path, kind: str, by: str, harness) -> str:
+def _make_session(root: Path, kind: str, by: str, harness, number: int = 1) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
         "id": new_id(root),
-        "title": SESSION_TITLES[kind],
+        "title": session_title(kind, number),
         "session": kind,
         "status": "open",
         "note": SESSION_NOTES[kind],
@@ -1199,6 +1226,8 @@ def _make_session(root: Path, kind: str, by: str, harness) -> str:
         "questions": [],
         "history": [],
     }
+    if number > 1:
+        ticket["number"] = number
     add_history(ticket, by, "Created", "cli", at=t)
     save(root, ticket)
     harness.protect_local(root)

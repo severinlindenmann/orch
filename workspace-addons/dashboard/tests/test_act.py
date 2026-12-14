@@ -2505,3 +2505,40 @@ def test_orch_3705_a_big_body_has_a_total_deadline_and_a_bounded_wait(monkeypatc
         assert h._read_body(10) is None  # the slot stays taken: busy, never a wait for hours
     finally:
         server._BIG_READS.release()
+
+
+def test_session_numbers_and_bind_argv_and_refusals():
+    """ORCH-3976: another empty helper or plain terminal, one of several by its id, and binding one to a ticket."""
+    common = ["--by", actions.actor(), "--json"]
+    b = actions.build_argv
+    assert b("session.new", {"kind": "terminal", "another": True}) == [
+        "session", "new", "terminal", "--another", *common,
+    ]  # fmt: skip
+    assert b("session.new", {"kind": "empty", "another": True, "model": "opus", "agent": "codex"}) == [
+        "session", "new", "empty", "--another", "--model", "opus", "--agent", "codex", *common,
+    ]  # fmt: skip
+    assert b("session.new", {"kind": "terminal", "session": "t_abcdef"}) == [
+        "session", "new", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.end", {"kind": "terminal", "session": "t_abcdef"}) == [
+        "session", "end", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.bind", {"session": "t_abcdef", "ticket": "t_bcdefg"}) == [
+        "session", "bind", "t_bcdefg", "--session", "t_abcdef", *common,
+    ]  # fmt: skip
+    assert b("session.unbind", {"session": "t_abcdef"}) == ["session", "unbind", "t_abcdef", *common]
+    for op, bad in (
+        ("session.new", {"kind": "chat", "another": True}),
+        ("session.new", {"kind": "terminal", "another": "yes"}),
+        ("session.new", {"kind": "terminal", "another": True, "session": "t_abcdef"}),
+        ("session.new", {"kind": "terminal", "session": "--all"}),
+        ("session.end", {"kind": "terminal", "session": "-rf"}),
+        ("session.bind", {"session": "t_abcdef", "ticket": "--all"}),
+        ("session.bind", {"session": "--x", "ticket": "t_bcdefg"}),
+        ("session.bind", {"session": "t_abcdef"}),
+        ("session.bind", {"session": "t_abcdef", "ticket": "t_bcdefg", "extra": 1}),
+        ("session.unbind", {}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            b(op, bad)
+    assert actions.needs_session("session.bind") and actions.needs_session("session.unbind")
