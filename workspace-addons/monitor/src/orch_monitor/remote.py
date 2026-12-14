@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -248,6 +249,14 @@ def _sections(text: str) -> dict[str, str]:
     return {k: "\n".join(v) for k, v in out.items()}
 
 
+def _finite(v) -> float | None:
+    """A real number from a remote answer, or None: NaN, Infinity and non-numbers mean unknown (ORCH-3690)."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return None
+    v = float(v)
+    return v if math.isfinite(v) else None
+
+
 def _cpu_between(stat: str) -> float | None:
     lines = [x for x in stat.splitlines() if x.startswith("cpu ")]
     if len(lines) < 2:
@@ -258,7 +267,7 @@ def _cpu_between(stat: str) -> float | None:
         return n[3] + (n[4] if len(n) > 4 else 0), sum(n[:8])
 
     (i0, t0), (i1, t1) = times(lines[0]), times(lines[1])
-    if t1 <= t0:
+    if not all(math.isfinite(x) for x in (i0, t0, i1, t1)) or t1 <= t0:
         return None
     return round(max(0.0, min(100.0, 100.0 * (1 - (i1 - i0) / (t1 - t0)))), 1)
 
@@ -275,6 +284,8 @@ def parse_linux(text: str, t: float) -> Sample:
     try:
         load = (float(ld[0]), float(ld[1]), float(ld[2])) if len(ld) >= 3 else None
     except ValueError:
+        load = None
+    if load is not None and not all(math.isfinite(x) for x in load):
         load = None
     total, avail, level, swap = parse_meminfo(s.get("meminfo", ""), s.get("psi", ""))
     procs = parse_ps(s.get("ps", ""))
@@ -313,8 +324,7 @@ def parse_windows(text: str, t: float) -> Sample:
         raise ProbeError("The computer's answer could not be read.")
 
     def num(k):
-        v = j.get(k)
-        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        return _finite(j.get(k))
 
     kb = 1024**2
     total, free = num("memory_total_kb"), num("memory_free_kb")
@@ -323,8 +333,8 @@ def parse_windows(text: str, t: float) -> Sample:
     for v in _as_list(j.get("volumes")):
         if not isinstance(v, dict) or not re.fullmatch(r"[A-Za-z]", str(v.get("letter", ""))):
             continue
-        size, rem = v.get("size"), v.get("free")
-        if not isinstance(size, (int, float)) or not isinstance(rem, (int, float)) or size < MIN_DISK_GB * GB:
+        size, rem = _finite(v.get("size")), _finite(v.get("free"))
+        if size is None or rem is None or size < MIN_DISK_GB * GB:
             continue
         letter = str(v["letter"]).upper()
         disks.append(
@@ -340,7 +350,7 @@ def parse_windows(text: str, t: float) -> Sample:
     procs = []
     for p in _as_list(j.get("procs")):
         if isinstance(p, dict) and isinstance(p.get("pid"), int):
-            ws = p.get("ws") if isinstance(p.get("ws"), (int, float)) else 0
+            ws = _finite(p.get("ws")) or 0
             procs.append(Proc(p["pid"], 0, None, round(ws / 1024**2, 1), 0.0, None, str(p.get("name", ""))[:80]))
     cores = j.get("cores") if isinstance(j.get("cores"), int) and j["cores"] > 0 else 1
     return Sample(
