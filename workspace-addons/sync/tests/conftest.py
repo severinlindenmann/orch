@@ -12,6 +12,17 @@ from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 REAL_ENSURE_RUNNING = service.ensure_running  # tests of the auto-start put it back
 
 
+def _proof_home(root):
+    """The private home next to the test workspace. Recorded as orch's own folder like the real guarded_home
+    does: on Windows rights are written only inside a recorded home (no-op elsewhere, ORCH-3869)."""
+    from orch import winacl
+
+    home = Path(root).parent / "proof-home"
+    home.mkdir(parents=True, exist_ok=True)
+    winacl.allow_home(home)
+    return home
+
+
 @pytest.fixture(autouse=True)
 def isolated_git(tmp_path, monkeypatch):
     home = tmp_path / "home"
@@ -24,7 +35,7 @@ def isolated_git(tmp_path, monkeypatch):
     monkeypatch.setattr(orch_home, "install_kind", lambda: "test")
     # Turning sync on records it (and signs this machine's own person fields) in the guarded orch home: the
     # tests' workspaces live in the temp folder, so a private home next to them, never a real one.
-    monkeypatch.setattr(orch_home, "guarded_home", lambda root: Path(root).parent / "proof-home")
+    monkeypatch.setattr(orch_home, "guarded_home", _proof_home)
     monkeypatch.setattr(addons, "real_home", lambda: home)
     monkeypatch.setattr(addons, "discover", dict)
     for key, value in [
