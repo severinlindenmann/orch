@@ -3804,3 +3804,65 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .msg-dots i:nth-child(2){animation-delay:.2s}.msg-dots i:nth-child(3){animation-delay:.4s}.msg-state:has(.msg-dots)::before{display:none}
 @keyframes msg-dot{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
+
+/* Settings home (ORCH-4149, layout M picked on ORCH-4146): shortcuts for common jobs, Can do now / Cannot do, add-on
+   cards grouped by what a person wants with the pages of Settings as rows, and "What helpers may do" as one line per
+   thing a helper may do with only the choices that exist. Gallery: "Settings home". Tokens only. */
+.settings-wide{width:100%}
+.set-home{gap:24px}
+.set-jobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.set-job{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer}
+.set-job:hover,.set-card:hover{border-color:var(--border-strong)}
+.set-job strong{font-size:14px;line-height:20px}
+.set-job-s{margin-top:auto;padding-top:6px}
+.set-job-go{color:var(--brand);font-size:13px;line-height:18px}
+.set-cando{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.set-cando>div{padding:14px 16px;min-width:0}
+.set-cando>div+div{border-left:1px solid var(--border)}
+.set-cando h3{margin:0 0 8px;font-size:14px;line-height:20px}
+.set-cando ul{margin:0;padding-left:18px;display:grid;gap:4px;font-size:13px;line-height:18px}
+.set-cando li a{white-space:nowrap}
+.set-cando-h{margin:0 0 4px}
+.set-cando ul+.set-cando-h{margin-top:12px}
+.set-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.set-tools button.chip{cursor:pointer;font-family:inherit}
+.set-explain{margin:0;max-width:76ch}
+.set-n{color:var(--text-faint);font-variant-numeric:tabular-nums}
+.set-group-h{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.set-group-h h2{margin:0}
+.set-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(264px,1fr));gap:12px}
+.set-card{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer;width:100%}
+.set-card-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.set-card-h strong{font-size:16px;line-height:22px}
+.set-card-l{color:var(--text-muted);font-size:13px;line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.set-card-f{color:var(--warning)}
+.set-card.is-off{background:transparent}
+.set-card.is-off .set-card-h strong{color:var(--text-muted)}
+.set-cards+.set-links{margin-top:12px}
+.set-link{display:grid;grid-template-columns:minmax(140px,200px) minmax(0,1fr) 12px;align-items:center;gap:4px 12px;padding:10px 16px;color:var(--text);text-decoration:none}
+.set-link+.set-link{border-top:1px solid var(--border)}
+.set-link:hover{background:var(--surface-2)}
+.set-chev{color:var(--text-faint);font-size:18px}
+.may-sum{padding:12px 16px;display:grid;gap:12px}
+.may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.may-sum-h h3{margin:0;font-size:14px;line-height:20px}
+.may-group{padding:14px 16px 8px;background:var(--surface-2)}
+.may-group:not(:first-child){border-top:1px solid var(--border)}
+.may-group h4{margin:0;font-size:13px;line-height:18px}
+.may-group p{margin:2px 0 0}
+.may-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 16px;padding:10px 16px;border-top:1px solid var(--border)}
+.may-row.is-prev{box-shadow:inset 2px 0 var(--info)}
+.may-row.is-off .may-h strong{color:var(--text-muted)}
+.may-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.may-name p{margin:2px 0 0}
+.may-would{color:var(--info);font-size:12px;line-height:16px}
+.may-ctl .segmented .btn.may-to{outline:1px dashed var(--info);outline-offset:-2px}
+@media(max-width:720px){
+  .set-cando{grid-template-columns:minmax(0,1fr)}
+  .set-cando>div+div{border-left:0;border-top:1px solid var(--border)}
+  .set-link{grid-template-columns:minmax(0,1fr) 12px}
+  .set-link .meta{grid-column:1;grid-row:2}
+  .set-link .set-chev{grid-column:2;grid-row:1/3}
+  .may-row{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:520px){.set-jobs{grid-template-columns:repeat(2,minmax(0,1fr))}.set-job{padding:10px 12px}.set-job .meta{display:none}}

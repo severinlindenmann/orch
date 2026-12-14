@@ -1,0 +1,59 @@
+'use strict';
+// ORCH-4149 Settings layout M: What helpers may do (draft C's table) sends only settings that exist today. The three
+// folder lines stand for one setting (workspace.permissions); a set of rules is one list of steps, Never asks only
+// with the confirm; every page of the home is a real address.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const web = path.join(__dirname, '../src/orch_dashboard/web');
+const src = fs.readFileSync(path.join(web, 'pages/settings-home.js'), 'utf8');
+const ctx = {module: {exports: {}}, array: v => Array.isArray(v) ? v : []};
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
+const H = ctx.module.exports;
+
+test('the folder lines move workspace.permissions one step at a time', () => {
+  assert.equal(H.rulePermission('files', 'ask', 'auto'), 'ask');
+  assert.equal(H.rulePermission('cmd', 'alone', 'ask'), 'auto');
+  assert.equal(H.rulePermission('files', 'alone', 'full'), 'full', 'files alone keeps Never asks');
+  assert.equal(H.rulePermission('risky', 'alone', 'auto'), 'full');
+  assert.equal(H.rulePermission('risky', 'ask', 'full'), 'auto');
+  assert.equal(H.rulePermission('risky', 'ask', 'ask'), 'ask');
+});
+
+test('one line sends the setting it stands for, and nothing when it is already so', () => {
+  const s = {permissions:'auto', agents_may_finish:false};
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('files', 'alone', s))), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('risky', 'alone', s))), [['config.permissions', {mode:'full', confirm:true}, 'permissions']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('finish', 'alone', s))), [['workflow.set', {on:true}, 'workflow']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('accept', 'ask', s))), [['auto_reviewer.set', {on:true}, 'auto_reviewer'], ['reviewer_mode.set', {on:true}, 'reviewer_mode']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('accept', 'never', s))), [['auto_reviewer.set', {on:false}, 'auto_reviewer']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('answers', 'alone', s))), [['away.set', {on:true}, 'away']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('deploy', 'alone', s))), [['release_merge.set', {on:true}, 'release_merge']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('web', 'alone', s))), [], 'a line with one choice sends nothing');
+});
+
+test('a set of rules: one permission step, and lines whose add-on is off are left alone', () => {
+  const today = {permissions:'auto', agents_may_finish:false, auto_reviewer_on:true, reviewer_propose_on:true, away_on:false, release_merge_on:false, addons:[]};
+  assert.deepEqual([...H.ruleChanges(1, today).map(r => r.id)], [], 'this is Balanced');
+  assert.deepEqual([...H.ruleChanges(1, {...today, auto_reviewer_on:false}).map(r => r.id)], ['accept'], 'the default Reviewer off differs from Balanced in one line');
+  const careful = JSON.parse(JSON.stringify(H.presetSteps(0, today)));
+  assert.deepEqual(careful, [['config.permissions', {mode:'ask'}, 'permissions'], ['auto_reviewer.set', {on:false}, 'auto_reviewer']]);
+  const hands = JSON.parse(JSON.stringify(H.presetSteps(2, today)));
+  assert.deepEqual(hands.filter(s => s[0] === 'config.permissions'), [['config.permissions', {mode:'full', confirm:true}, 'permissions']]);
+  assert.ok(hands.some(s => s[0] === 'away.set') && hands.some(s => s[0] === 'workflow.set'));
+  assert.ok(!hands.some(s => s[0] === 'release_merge.set'), 'Put new versions live needs pull requests: left alone');
+  const withPr = JSON.parse(JSON.stringify(H.presetSteps(2, {...today, pull_requests:true})));
+  assert.ok(withPr.some(s => s[0] === 'release_merge.set'), 'a workspace with pull requests: changed');
+});
+
+test('every page row of the Settings home is a page of the router, and no line offers a choice orch does not have', () => {
+  const app = fs.readFileSync(path.join(web, 'app.js'), 'utf8');
+  const pages = /#settings\(\?:\\\/\(([a-z|]+)/.exec(app)[1].split('|');
+  for (const g of H.SH_GROUPS) for (const id of g[3]) assert.ok(pages.includes(id), id);
+  const exist = {files:['ask', 'alone'], cmd:['ask', 'alone'], risky:['ask', 'alone'], finish:['ask', 'alone'], accept:['never', 'ask', 'alone'], answers:['never', 'alone'], deploy:['ask', 'alone']};
+  for (const r of H.RULES.filter(r => r.id && r.ch.length > 1)) assert.deepEqual([...r.ch], exist[r.id], r.id);
+});

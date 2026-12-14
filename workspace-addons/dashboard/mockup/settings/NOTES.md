@@ -1,6 +1,21 @@
 # settings redesign notes
 
-## settings.html — General
+## Layout M (ORCH-4149, owner picked M on ORCH-4146)
+
+- Settings has no tab row any more. `settings.html` is the home: four shortcuts for common jobs on top, Can do now /
+  Cannot do in two equal columns, then the add-on cards in five groups (Your helper, Work on tickets, Work with others
+  and share, Keep safe, This computer) with the pages of Settings as rows under them, and This workspace last.
+  Each add-on says its group and its Can do / Cannot do line in its manifest `[about]`; the page names no add-on.
+- Every other page (`settings-rules.html` What helpers may do, `settings-general.html` This workspace,
+  `settings-copies.html` Working copies, `settings-problems.html` Report a problem, `settings-people.html`,
+  `settings-helper.html` Your helper, sign-in, relay, add-ons, about) opens with "Back to Settings" and its own heading.
+- What the old General page held moved: the finished-work switches and the helper permissions are lines of What helpers
+  may do; copies and the problem report have their own pages; Tell teammates about orch sits on People.
+- The home, rules, general, copies, problems, people and helper pages were taken from the product as it renders
+  (click-through demo, 14 Dec) with the workspace called Demo; the draft that led here is in `draft-4146/` (M link).
+
+
+## settings-general.html — General (before layout M; kept for the history)
 
 - One "Workspace profile" card comes first: name, one description (the same text goes to the relay as a proposal), tags (kept in the workspace, shown without a relay too; with a relay on they go along as a proposal), icon and colour; until a person sets them, a helper may fill in name, description, tags, icon and colour (the starter task of a first `orch init`, ORCH-7); the relay rows (name on relay, waiting for relay approval / live on relay) appear only when the relay is on; folder paths sit behind Details (SN-08, SN-15, SN-17; BP-49, BP-79).
 - **Suggest** (ORCH-36) sits in the profile card header: orch works out name, description, tags and an icon from the folder (README, guide files, ticket titles); they land in the edit fields with "Suggested: <icon> · saved with the rest" and Keep current; Cancel drops it, Save keeps it as edited. Nothing is saved before Save; an icon the person picked is never replaced.

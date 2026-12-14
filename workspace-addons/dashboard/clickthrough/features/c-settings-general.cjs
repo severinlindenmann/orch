@@ -1,5 +1,6 @@
-// Settings > General: suggest and save the workspace name and description, flip the four workflow switches and the
-// debug log (each reloaded, then flipped back), make a problem report and delete the saved reports.
+// Settings > This workspace: suggest and save the workspace name and description. What helpers may do: finish its own
+// tickets, accept small finished work and its kinds, put new versions live (each reloaded, then put back). Report a
+// problem: flip the debug log, make a problem report and delete the saved reports. (Layout M, ORCH-4149.)
 module.exports = {
   name: 'Settings General: profile, switches, debug log, reports',
   covers: ['page:settings/general', 'workspace.propose', 'workspace.set', 'workflow.set', 'reviewer.set', 'reviewer.kinds',
@@ -15,6 +16,23 @@ module.exports = {
         if (Date.now() > end) return false;
         await page.waitForTimeout(250);
       }
+    };
+    // a line of What helpers may do: choose `to`, reload, it stayed; choose `back`, reload, it is back
+    const pressedNow = async (k, want) => {
+      for (const end = Date.now() + 15000; ;) {
+        const v = await sw(k).getAttribute('aria-pressed', { timeout: 2000 }).catch(() => null);
+        if (v === 'true' && want) return true;
+        if (Date.now() > end) return false;
+        await page.waitForTimeout(250);
+      }
+    };
+    const line = async (op, id, to, back) => {
+      await act(op, () => sw(`rule-${id}-${to}`).click());
+      await reload();
+      must(await pressedNow(`rule-${id}-${to}`, true), `${id} did not stay on ${to} after a reload`);
+      await act(op, () => sw(`rule-${id}-${back}`).click());
+      await reload();
+      must(await pressedNow(`rule-${id}-${back}`, true), `${id} did not go back to ${back}`);
     };
     // flip a switch, reload: it stayed flipped; flip it back, reload: the default is there again
     const flip = async (op, key, review) => {
@@ -52,7 +70,8 @@ module.exports = {
     seen = await page.locator('[data-key="settings-profile"]').innerText();
     must(seen.includes('Pilatus') && !seen.includes('Lunch Club'), 'the name did not go back to Pilatus');
 
-    await flip('workflow.set', 'settings-switch-workflow', true);  // shows a review first
+    await open('#settings/rules');
+    await line('workflow.set', 'finish', 'alone', 'ask');
     // the two pull-request switches show only in a workspace with pull requests (ORCH-971): give it a GitHub remote
     // for them, then take it away again so later click-throughs see the seeded workspace as it was
     const fs = require('node:fs'), path = require('node:path'), dotGit = path.join(workspace, '.git');
@@ -70,12 +89,12 @@ module.exports = {
       await act('reviewer.kinds', () => kind.click());
       await reload();
       must(!(await kind.isChecked()), 'Small feature is still on after it was turned off');
-      await flip('release_merge.set', 'settings-switch-release-merge');
+      await line('release_merge.set', 'deploy', 'alone', 'ask');
     } finally {
       git(workspace, 'remote', 'remove', 'origin');
       if (madeGit) fs.rmSync(dotGit, { recursive: true, force: true });
     }
-    await reload();
+    await open('#settings/problems');
 
     // a saved report makes "Delete all" usable; deleting it leaves 0 reports after a reload
     await page.locator('#report-problem').click();

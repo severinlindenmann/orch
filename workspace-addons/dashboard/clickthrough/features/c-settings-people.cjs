@@ -9,9 +9,9 @@ module.exports = {
     const seen = () => box().innerText();
     const row = name => box().locator('[data-key^="settings-people-row-"]').filter({ hasText: name });
 
-    await open('#settings/general');
-    await page.getByRole('tab', { name: 'People' }).click();  // its own tab (owner, 21 Nov)
-    must(page.url().endsWith('#settings/people'), 'the People tab has no address of its own');
+    await open('#settings');
+    await page.locator('[data-key="settings-page-link-people"]').click();  // its own page (owner, 21 Nov; layout M)
+    must(page.url().endsWith('#settings/people'), 'the People page has no address of its own');
     await act('people.on', () => box().getByRole('button', { name: 'Turn on' }).click());
     await reload();
     must((await seen()).includes('Owner'), 'the owner is not listed after turning People on');

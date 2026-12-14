@@ -12,6 +12,12 @@ ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/ad
 background = true                          # orch sheets start|stop|status --json (orch start / orch stop): the page
 gitignore = [".orch/addons/sheets/"]
 
+# How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
+[about]
+group = "tickets"
+can = "Work on Excel sheets together with helpers"
+until = "No shared Excel sheets"
+
 [[selfcheck]]
 label = "Sheets answer"
 fails = "Sheets does not answer. Turn the Sheets add-on off and on again."
