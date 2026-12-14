@@ -215,7 +215,8 @@ def test_ORCH_3673_old_answers_are_renewed_one_at_a_time_first_answers_at_once(w
     # the renewals run in threads of their own: wait until the first has begun (CI clock job saw none begun after a
     # 0.2 s sleep, ORCH-4057), on an event, never on a guessed sleep
     assert began.wait(5)
-    time.sleep(0.1)  # room for a second renewal to start if the lane let it: this can only hide a fault, never fail
+    # room for a second renewal to start if the lane let it: this sleep can only hide a fault, never fail the test
+    time.sleep(0.1)
     assert most[0] == 1  # one renewal runs, the others wait in the lane
     assert server.kept_read(ws, None, ("first", "--json")) == {
         "argv": ["first", "--json"]
