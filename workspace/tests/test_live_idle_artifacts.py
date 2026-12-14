@@ -146,7 +146,7 @@ def test_artifacts_unknown_ticket_and_links(proj, run):
     assert run("ticket", "artifacts", "t_nope")[0] != 0
     tid = _ticket(run)
     d = proj / ".orch" / "tickets" / tid
-    d.mkdir()
+    (d / "artifacts").rmdir()  # made with the ticket (ORCH-3554)
     (proj / "elsewhere").mkdir()
     (d / "artifacts").symlink_to(proj / "elsewhere")
     code, _, err = run("ticket", "artifacts-dir", tid)

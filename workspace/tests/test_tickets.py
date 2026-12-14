@@ -56,7 +56,7 @@ def test_unknown_fields_preserved(proj, run, validate, new_ticket):
 def test_no_temp_files_left(proj, new_ticket, run):
     tid = new_ticket()
     run("log", tid, "x")
-    names = [p.name for p in (proj / ".orch" / "tickets").iterdir()]
+    names = [p.name for p in (proj / ".orch" / "tickets").iterdir() if p.is_file()]
     assert names == [f"{tid}.json"]
 
 

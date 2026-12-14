@@ -1547,6 +1547,11 @@ def create(
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
+    # ORCH-3554: the files folder exists from the start, so a helper's first look at it never fails
+    try:
+        artifacts_dir(root, ticket["id"])
+    except (Refused, OSError):
+        pass  # the ticket is made; the folder comes with the first file (artifacts-dir) instead
     return ticket
 
 
