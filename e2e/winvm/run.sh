@@ -38,7 +38,17 @@ stamp() { echo "STEP $1 $((SECONDS - $2))s" | tee -a "$OUT/timings.txt"; }
 
 # A clone left behind by a crashed run of this lane is removed first (it is ours: same name).
 winvm ls | grep -q "^$NAME " && { winvm stop "$NAME" >/dev/null 2>&1 || true; winvm rm "$NAME"; }
-t=$SECONDS; winvm create "$NAME" "$CPUS" "$MEM"; winvm start "$NAME"; stamp clone-up $t
+# The host allows one remotely created clone: when another one holds the slot (a helper's own clone), wait for it
+# instead of failing the commit in 0 min (ORCH-4097); WINVM_SLOT_WAIT seconds (default 2 h), then it counts as failed.
+t=$SECONDS
+while ! made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)"; do
+  echo "$made"
+  case "$made" in *"limit of"*"reached"*) ;; *) exit 1 ;; esac
+  [ $((SECONDS - t)) -lt "${WINVM_SLOT_WAIT:-7200}" ] || { echo "no free Windows VM slot after ${WINVM_SLOT_WAIT:-7200}s"; exit 1; }
+  echo "the Windows VM slot is taken by another clone: waiting"
+  sleep "${WINVM_SLOT_PAUSE:-60}"
+done
+echo "$made"; winvm start "$NAME"; stamp clone-up $t
 
 t=$SECONDS
 git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"

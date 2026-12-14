@@ -110,7 +110,8 @@ def helpers_own(r: dict) -> bool:
 
 def emit(args, data, text: str) -> int:
     if getattr(args, "json", False):
-        print(json.dumps(data, ensure_ascii=False, indent=1))
+        # one line: orch reads an add-on's answer from its last output line (start/stop, ORCH-4099)
+        print(json.dumps(data, ensure_ascii=False))
     else:
         print(text)
     return 0

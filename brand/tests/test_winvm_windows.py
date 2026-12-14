@@ -173,3 +173,63 @@ def test_the_loop_waits_instead_of_picking_when_github_did_not_answer(monkeypatc
     monkeypatch.setattr(d, "release_heads", lambda: None)
     monkeypatch.setattr(d, "develop_head", lambda: pytest.fail("no pick without the release pull requests"))
     assert d.main() == 1
+
+
+def test_a_failed_status_read_is_never_no_status(monkeypatch, tmp_path):
+    """ORCH-4097: GitHub did not answer the status read, the dispatcher took the green d5a519ff for unchecked, ran it
+    again and posted red. A failed read is None (unknown), and the loop waits instead of picking."""
+    d = _dispatch()
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: subprocess.CompletedProcess(a, 1, stdout="", stderr="502"))
+    assert d.status_of("abc") is None
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: subprocess.CompletedProcess(a, 0, stdout="\n", stderr=""))
+    assert d.status_of("abc") == ""
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: subprocess.CompletedProcess(a, 0, stdout="success\n", stderr=""))
+    assert d.status_of("abc") == "success"
+
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "d5a519ff")
+    monkeypatch.setattr(d, "status_of", lambda sha: None)
+    monkeypatch.setattr(d, "post", lambda *a: pytest.fail("no run while a status read failed"))
+    assert d.main() == 1
+
+
+FAKE_WINVM_SLOT = r"""#!/usr/bin/env bash
+# Fake winvm: the first two creates find the one remote slot taken by another clone, the third gets it.
+echo "$*" >> "$HOME/calls"
+case $1 in
+  ls) exit 0 ;;
+  create) n=$(cat "$HOME/creates" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$HOME/creates"
+          if [ $n -le 2 ]; then echo "winvm-remote: limit of 1 remotely created VM(s) reached (w82 ); rm it first" >&2; exit 1; fi
+          exit 0 ;;
+  run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac; exit 0 ;;
+  wait) echo "42 passed"; exit 0 ;;
+  *) exit 0 ;;
+esac
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_taken_vm_slot_waits_instead_of_failing_the_commit(tmp_path):
+    # ORCH-4097: another clone held the only remote slot and both tries of d5a519ff failed in 0 min.
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake = bin_dir / "winvm"
+    fake.write_text(FAKE_WINVM_SLOT, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
+           "WINVM_LOCK": str(tmp_path / "lock"), "WINVM_SLOT_PAUSE": "0", "WINVM_REPO": str(ROOT)}
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
+                       env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "creates").read_text().strip() == "3"
+    assert r.stdout.count("the Windows VM slot is taken by another clone: waiting") == 2
+
+    # Any other create failure still fails at once, and so does a slot that stays taken past WINVM_SLOT_WAIT.
+    (tmp_path / "creates").write_text("-100")
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(tmp_path / "out2")],
+                       env={**env, "WINVM_SLOT_WAIT": "0"}, capture_output=True, text=True, timeout=120)
+    assert r.returncode != 0 and "no free Windows VM slot" in r.stdout
