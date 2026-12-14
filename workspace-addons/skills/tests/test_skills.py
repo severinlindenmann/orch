@@ -442,3 +442,29 @@ def test_a_file_orch_may_not_change_is_one_sentence_not_a_traceback(ws, capsys, 
     assert code == 2
     err = json.loads(capsys.readouterr().out)["error"]
     assert err.startswith("orch could not read or change the file settings.local.json (Permission denied)")
+
+
+def test_a_fresh_page_ask_is_rate_limited(tmp_path, monkeypatch):
+    """ORCH-3871: ?fresh=1 reads again at once, but at most every FRESH_MIN_SECONDS; within that the last answer."""
+    from orch_skills import server
+
+    clock = [1000.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def gather(root):
+        calls.append(clock[0])
+        return {"n": len(calls)}
+
+    data = server.PageData(tmp_path, gather=gather)
+    assert data.get() == {"n": 1}
+    assert data.get(fresh=True) == {"n": 1}  # asked right after: the answer just built
+    for _ in range(50):
+        data.get(fresh=True)
+    assert len(calls) == 1
+    clock[0] += server.FRESH_MIN_SECONDS
+    assert data.get(fresh=True) == {"n": 2}  # the gap has passed: read again
+    clock[0] += 1
+    assert data.get() == {"n": 2}  # a plain ask still waits for FRESH_SECONDS
+    clock[0] += server.FRESH_SECONDS + 1
+    assert data.get() == {"n": 3}

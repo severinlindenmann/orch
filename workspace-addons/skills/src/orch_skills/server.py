@@ -37,6 +37,9 @@ PLAIN = "text/plain; charset=utf-8"
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 FRESH_SECONDS = 20  # the readers are asked at most this often; a click asks again at once (?fresh=1)
+FRESH_MIN_SECONDS = (
+    2.0  # ...but ?fresh=1 never more often than this: a page or script that keeps asking gets the last answer
+)
 
 
 def _web(name: str) -> bytes:
@@ -54,7 +57,9 @@ def _kit(name: str) -> bytes | None:
 
 
 class PageData:
-    """The page model, asked of the readers at most every FRESH_SECONDS (one at a time)."""
+    """The page model, asked of the readers at most every FRESH_SECONDS (one at a time). A fresh ask (a click,
+    ?fresh=1) reads again at once, but at most every FRESH_MIN_SECONDS (ORCH-3871): within that it gets the answer
+    just built, so repeated fresh asks cannot keep the readers busy."""
 
     def __init__(self, root: Path, gather=None):
         self.root = root
@@ -67,7 +72,8 @@ class PageData:
         from . import model
 
         with self._lock:
-            if fresh or self._data is None or time.monotonic() - self._at > FRESH_SECONDS:
+            age = time.monotonic() - self._at
+            if self._data is None or age > FRESH_SECONDS or (fresh and age >= FRESH_MIN_SECONDS):
                 self._data = (self._gather or model.build)(self.root)
                 self._at = time.monotonic()
             return self._data
