@@ -80,6 +80,7 @@ const SH_MAYDO = {ask:'Helpers ask before they change anything', auto:'Helpers c
 const shPermission = settings => ['ask', 'auto', 'full'].includes(settings?.permissions) ? settings.permissions : 'auto';
 function shPageLine(id, settings) {
   if (id === 'rules') return PERMISSION_CHOICES.find(([v]) => v === shPermission(settings))?.[1] || '';
+  if (id === 'copies' && settings?.copies_possible === false) return 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.';
   if (id === 'people') return settings?.people_list?.state && settings.people_list.state !== 'off' ? SH_PAGES.people[1] : 'Only you work here';
   if (id === 'agent') { const chosen = array(settings?.agents).find(a => a.chosen); return chosen ? chosen.label : 'No helper chosen yet'; }
   return SH_PAGES[id][1];
@@ -111,7 +112,9 @@ function shJobs(settings, list) {
 function shCanCannot(settings, list) {
   const on = list.filter(r => r.state === 'on' && r.about.can), not = list.filter(r => r.state !== 'on' && r.about.until);
   const link = r => { const href = shAddonHref(r); const words = r.label + (r.state === 'none' ? ', not added' : r.state === 'off' ? ' is off' : ''); return href ? h('a', {className:'meta', href}, words) : settingsText('span', {className:'meta'}, words); };
-  const core = [SH_MAYDO[shPermission(settings)], copiesModeOf(settings || {}) !== 'off' ? 'Several helpers at once, each in its own copy' : null].filter(Boolean);
+  // copies only where the folder has saved earlier versions (ORCH-3405); else helpers share the folder itself
+  const copies = settings?.copies_possible !== false && copiesModeOf(settings || {}) !== 'off';
+  const core = [SH_MAYDO[shPermission(settings)], copies ? 'Several helpers at once, each in its own copy' : null].filter(Boolean);
   const li = (text, r) => h('li', {}, text + ' ', r ? link(r) : null);
   return h('section', {className:'card set-cando', id:'cannot', 'aria-label':'What ' + clean(state.workspace || 'this workspace') + ' can and cannot do', 'data-key':'settings-cando'},
     h('div', {}, h('h3', {}, 'Can do now'), h('ul', {}, core.map(t => li(t)), on.map(r => li(r.about.can, r)))),
@@ -285,4 +288,4 @@ function settingsRulesPage(settings) {
     pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_GROUPS, SH_PAGES};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_GROUPS, SH_PAGES, shPageLine};

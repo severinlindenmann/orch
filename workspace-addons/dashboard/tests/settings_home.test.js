@@ -60,3 +60,8 @@ test('every page row of the Settings home is a page of the router, and no line o
   const exist = {files:['ask', 'alone'], cmd:['ask', 'alone'], risky:['ask', 'alone'], finish:['ask', 'alone'], accept:['never', 'ask', 'alone'], answers:['never', 'alone'], deploy:['ask', 'alone']};
   for (const r of H.RULES.filter(r => r.id && r.ch.length > 1)) assert.deepEqual([...r.ch], exist[r.id], r.id);
 });
+
+test('no copies in a folder without saved earlier versions: the home does not claim them', () => {
+  assert.equal(H.shPageLine('copies', {copies_possible:false}), 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.');
+  assert.equal(H.shPageLine('copies', {copies_possible:true}), 'Several helpers at once, each in its own copy of your folder.');
+});
