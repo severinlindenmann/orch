@@ -80,6 +80,8 @@ Services is turned on); nobody sets up a repeat. See or start it:
 
     orch services log <id> --lines 50
 
+A log that reaches about 5 MB starts again empty; the lines before are kept once, in `<id>.log.1` next to it.
+
 **Remove** (stops it and takes it out of the computer's service list; the log file stays)
 
     orch services remove <id>

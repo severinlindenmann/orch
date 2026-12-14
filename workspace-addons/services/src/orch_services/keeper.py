@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import winproc
+from .logrotate import rotate_log
 
 FIRST_DELAY = 2.0
 MAX_DELAY = 60.0
@@ -87,6 +88,7 @@ def keep(settings: Path, sleep=time.sleep) -> int:
         if not settings.exists():
             return 0
         t0 = time.monotonic()
+        rotate_log(log)  # the program is not running now: its log is safe to rotate (ORCH-3871)
         try:
             with open(log, "ab") as out:
                 child = subprocess.Popen(
