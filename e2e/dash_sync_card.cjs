@@ -229,7 +229,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       assert.deepEqual(fake.calls.slice(-2), [
         {op: 'addon.act', args: {addon: 'sync', verb: 'keep-theirs', target: 'tickets/t_q3x8k1.json', review: true}},
         {op: 'addon.act', args: {addon: 'sync', verb: 'keep-theirs', target: 'tickets/t_q3x8k1.json', sign: true, seen: 'sync:keep-theirs:' + 'e'.repeat(64)}}]);
-      // Look again runs at once: it decides nothing, so no sign step
+      // Look again runs at once: it decides nothing, so no confirm step
       const storage = rows.filter({hasText: 'did not accept the sign-in'});
       await storage.getByRole('button', {name: 'Look again'}).click();
       await page.waitForFunction(() => document.body.textContent.includes('Done.'));
