@@ -94,7 +94,7 @@ def _is_tool_shell(cmd: str) -> bool:
     return any(w.startswith("-") and "c" in w[1:] and not w.startswith("--") for w in words[1:3])
 
 
-# ORCH-4101: the agent tool starts its own file watcher (`git ... fsmonitor--daemon run`) for the whole session,
+# ORCH-4101: the agent tool starts its own file watcher (`git ... fsmonitor--daemon run`) per session,
 # in a shell that ties it to the session's input and ends it with `kill 0` when that closes:
 #   /bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & ...
 # It is not a command the helper runs and never ends while the session lives; counted as one, the helper
