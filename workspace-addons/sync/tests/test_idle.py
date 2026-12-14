@@ -12,8 +12,10 @@ from orch_sync import act, cli, history, loop, needs, pause, problems, repo, sta
 
 @pytest.fixture
 def no_racy_wait(monkeypatch):
-    """The files a test writes are seconds old at most: the racy window would keep every cache away."""
-    monkeypatch.setattr(stagecache, "RACY_NS", 0)
+    """The files a test writes are seconds old at most: the racy window would keep every cache away. Turn it off
+    for good, not only to 0: the CI clock jobs (scripts/at-clock.sh) set the wall clock back, so the kernel stamps
+    files with a time after the pass's own "now" and a zero window still refuses every cache."""
+    monkeypatch.setattr(stagecache, "RACY_NS", -(1 << 62))
 
 
 @pytest.fixture
