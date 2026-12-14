@@ -564,7 +564,7 @@ struct DomainBody {
     domain: String,
 }
 
-/// The workspace that owns the app (and may publish apps) sets, checks or removes its own domain.
+/// The workspace that owns the app (and may publish apps) sets or checks its own domain; removing needs no right.
 fn domain_caller(st: &State, h: &HeaderMap) -> ApiResult<Workspace> {
     let w = auth(st, h)?;
     if !w.rights.apps {
@@ -606,7 +606,9 @@ pub async fn apps_domain_delete(
     h: HeaderMap,
     Path(name): Path<String>,
 ) -> ApiResult<StatusCode> {
-    let w = domain_caller(&st, &h)?;
+    // no apps right needed: serving ignores rights, so a workspace that lost the right must still be able to
+    // take its own name down (`remove` checks that the app is its own)
+    let w = auth(&st, &h)?;
     crate::domains::remove(&st, &w, &name)?;
     Ok(StatusCode::NO_CONTENT)
 }
