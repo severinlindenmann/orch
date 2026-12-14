@@ -9,7 +9,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-from . import cli, history, paths, repo
+from . import cli, history, paths, problems, repo
 
 # Needs rows that are part of a pause: Sync now never clears them (the card says "Still paused: N things need you").
 PAUSE_KINDS = ("sync:paused", "sync:secret", "sync:key-clash", "sync:case", "sync:history")
@@ -126,10 +126,10 @@ def status(root, settings):
         if _syncing(root)
         else "paused"
         if result["paused"]
-        else "offline"
-        if result["last_error"] in ("offline", "timeout")
-        else "problem"  # ORCH-3834: sign-in, address or a rule on the storage: waiting does not fix it
-        if result["last_error"] in repo.REMOTE_PROBLEMS
+        # ORCH-3868: "offline" (waiting fixes it) or "problem" (sign-in, address, a rule: the person acts), from
+        # the one list
+        else problems.shown(result["last_error"])
+        if problems.of(result["last_error"])
         else "synced"
         if result["last_ok"]
         else "never"
@@ -148,7 +148,7 @@ def status(root, settings):
         "last_try": result["last_try"],
         "last_error": result["last_error"],
         # only while the status shows it: a pause, a running sync or off keeps its own line
-        "problem": repo.problem(result["last_error"]) if shown in ("offline", "problem") else None,
+        "problem": problems.status_line(result["last_error"]) if shown in ("offline", "problem") else None,
         "paused_needs": _paused_needs(root) if result["paused"] else 0,
         "not_synced": _not_synced(root, state),
         "public": cli.safe_address(public["remote"]) if public else None,
@@ -311,6 +311,32 @@ def now(root, settings):
     return {"last_error": result.get("last_error"), "last_ok": result.get("last_ok"), "text": "Synced."}
 
 
+def look_again(root, settings):
+    """ORCH-3868: a Needs row's Look again (a pause, or a storage problem the person fixed): one pass that checks
+    everything again. A pause whose cause is still there comes back as it was; nothing is decided for the person."""
+    import time
+
+    from . import loop, pause, service
+
+    if settings["mode"] == "off":
+        raise repo.Refused("Sync is off here")
+    pause.ask_look_again(root)
+    if service.running_pid(root):
+        loop.wake_up(root)
+        return {"woken": True, "text": "Looking again…"}
+    from .step import run_once
+
+    loop.note(root, last_try=loop.iso(time.time()))
+    result = run_once(root, "look-again")
+    paused = bool(pause.verified_pause(root, result))
+    stays = paused or problems.shown(result.get("last_error")) == "problem"
+    return {
+        "paused": paused,
+        "last_error": result.get("last_error"),
+        "text": "Still needs you." if stays else "Looked again: all clear.",
+    }
+
+
 def _pair(target):
     """`<ticket>:<add-on>` of a held add-on change."""
     tid, sep, addon = str(target).partition(":")
@@ -329,6 +355,8 @@ def act(root, settings, args):
         return set_where(root, settings, target, args.value, args)
     if verb == "now":
         return now(root, settings)
+    if verb == "look-again":
+        return look_again(root, settings)
     if verb == "use-public":
         return use_public(root, settings, args)
     if verb in ("keep-mine", "keep-theirs"):

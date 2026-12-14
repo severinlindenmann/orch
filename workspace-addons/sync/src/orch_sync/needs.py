@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import approval, cli, paths, pause
+from . import approval, cli, paths, pause, problems
 
 
 def action(label, verb=None, target=None, *, review=None, op=None, later=False, view=None):
@@ -27,6 +27,17 @@ def action(label, verb=None, target=None, *, review=None, op=None, later=False, 
     if view:
         out["view"] = view
     return out
+
+
+def look_again():
+    """ORCH-3868: every pause (and a storage problem the person fixes) has this button: one pass that checks
+    everything again; a cause that is still there pauses again as it was."""
+    return action("Look again", "look-again", "sync")
+
+
+def _quiet(*acts):
+    """A row with no choice the page can make: Look again, and Not now for the day."""
+    return [*acts, look_again(), action("Not now", later=True)]
 
 
 FIELDS = (
@@ -247,6 +258,7 @@ def rows(root):
                     "orch sync send-mine",
                     ["Send my copy", "Wait"],
                     tone="warn",
+                    actions=_quiet(),
                 )
             )
         elif paused.get("kind") == "history":
@@ -262,6 +274,7 @@ def rows(root):
                     "orch sync take-remote",
                     ["Take theirs", "Wait"],
                     tone="warn",
+                    actions=_quiet(),
                 )
             )
         elif not paused["files"]:
@@ -273,6 +286,7 @@ def rows(root):
                     paused["since"],
                     "orch sync status --json",
                     ["Check address", "Stop sync"],
+                    actions=_quiet(),
                 )
             )
         clash_paths = set()
@@ -291,6 +305,7 @@ def rows(root):
                         else []
                     ),
                     title=key,
+                    actions=_quiet(),
                 )
             )
         case = paused.get("case_names") if isinstance(paused.get("case_names"), dict) else {}
@@ -311,6 +326,7 @@ def rows(root):
                         "(or --rename-local <new name>)",
                         ["Keep my name", "Rename my file"],
                         title=Path(path).name,
+                        actions=_quiet(),
                     )
                 )
                 continue
@@ -411,7 +427,7 @@ def rows(root):
                     if secret and not any(acts)
                     else (["Delete them"] if many else []) + ["Keep mine", "Keep theirs"],
                     title=Path(path).name,
-                    actions=[a for a in acts if a],
+                    actions=[*(a for a in acts if a), look_again()],
                 )
             )
         if (datetime.now(UTC) - datetime.fromisoformat(paused["since"])).days >= 7:
@@ -423,8 +439,25 @@ def rows(root):
                     paused["since"],
                     "orch sync needs --json",
                     ["Review files"],
+                    actions=_quiet(),
                 )
             )
+    problem = problems.of(state.get("last_error"))
+    if problem and problem.needs and not paused:
+        # ORCH-3868: a storage problem waiting does not fix (sign-in, address, a rule there): the person acts,
+        # then Look again (a waiting kind, offline or slow, clears by itself and has no row)
+        out.append(
+            row(
+                "storage",
+                problem.kind,
+                problem.needs,
+                now,
+                "orch sync look-again",
+                None,
+                title="Backup",
+                actions=_quiet(),
+            )
+        )
     grouped, dates = {}, {}
     for _, block in approval.held(root):
         grouped.setdefault(block["ticket"], []).append(block["addon"])
