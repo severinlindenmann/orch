@@ -950,18 +950,18 @@ def test_a_persons_yes_to_the_wont_do_question_marks_the_step(proj, run, new_tic
     run("answer", tid, "q3", "yes", "--by", "human:tester")
     steps = read(proj, tid)["checklist"]
     assert "wont_do" not in steps[0] and "wont_do" not in steps[2]
-    # only the exact question counts: other wording, another step's number, or no yes option
-    for i, (text, opts) in enumerate(
-        [
-            ("Is the layout fine? If yes I mark step c3 as won't do.", ("yes", "No, run it in CI")),
-            ("Mark step c1 as won't do?", ("yes", "No, run it in CI")),
-            ("Mark step c3 as won't do?", ("ok", "No, run it in CI")),
-        ],
-        start=4,
-    ):
-        run("ask", tid, text, *[x for o in opts for x in ("--option", o)], "--check", "c3")
-        run("answer", tid, f"q{i}", opts[0], "--by", "human:tester")
+    # only the exact question counts: other wording or another step's number is refused when asked
+    # (ORCH-3942: it was taken, its yes then did nothing); without a yes option it is asked and marks nothing
+    for text in ("Is the layout fine? If yes I mark step c3 as won't do.", "Mark step c1 as won't do?"):
+        opts = ("--option", "yes", "--option", "No, run it in CI")
+        code, _, err = run("ask", tid, text, *opts, "--check", "c3")
+        assert code == 2 and "Mark step c3 as won't do?" in err
+    opts = ("--option", "ok", "--option", "No, run it in CI")
+    run("ask", tid, "Mark step c3 as won't do?", *opts, "--check", "c3")
+    run("answer", tid, "q4", "ok", "--by", "human:tester")
     assert "wont_do" not in read(proj, tid)["checklist"][2]
+    stored = {"check": "c3", "text": "Mark the gateway check as won't do?", "options": ["yes", "No, later"]}
+    assert not tickets._wont_do_yes(stored, "yes")  # an older question in other words still marks nothing
     # an answer written from inside an agent session never marks it
     run(
         "ask",
@@ -975,7 +975,7 @@ def test_a_persons_yes_to_the_wont_do_question_marks_the_step(proj, run, new_tic
         "c3",
     )
     monkeypatch.setenv("CLAUDECODE", "1")
-    run("answer", tid, "q7", "yes", "--by", "human:tester")
+    run("answer", tid, "q5", "yes", "--by", "human:tester")
     assert "wont_do" not in read(proj, tid)["checklist"][2]
     monkeypatch.delenv("CLAUDECODE")
     run(
@@ -989,7 +989,7 @@ def test_a_persons_yes_to_the_wont_do_question_marks_the_step(proj, run, new_tic
         "--check",
         "c3",
     )
-    run("answer", tid, "q8", "yes", "--by", "human:tester")
+    run("answer", tid, "q6", "yes", "--by", "human:tester")
     assert read(proj, tid)["checklist"][2]["wont_do"] is True
 
 
