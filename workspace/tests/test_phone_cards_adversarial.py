@@ -350,7 +350,7 @@ def test_check_card_names_the_results_pictures_pages_and_pdfs(proj, new_ticket, 
     ev_dir = proj / ".orch" / "tickets" / tid / "evidence"
     art = proj / ".orch" / "tickets" / tid / "artifacts"
     ev_dir.mkdir(parents=True)
-    art.mkdir(parents=True)
+    art.mkdir(parents=True, exist_ok=True)
     for name in ("shop-photo.png", "result.html", "orders.csv", "catalogue.pdf"):
         (ev_dir / name).write_bytes(b"x")
     (art / "poster.jpg").write_bytes(b"x")
