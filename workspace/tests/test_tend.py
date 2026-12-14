@@ -862,3 +862,109 @@ def test_the_question_is_not_asked_once_the_wait_changed(proj, run, new_ticket):
     with pytest.raises(tickets.Refused):
         startwhen.ask(proj, seen, seen["waiting_on"], "dropped", other, tend.BY)
     assert tickets.load(proj, tid)["questions"] == []
+
+
+GIT_AGENT = 4242
+WATCHER = (
+    '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & sh /usr/bin/git fsmonitor--daemon run'
+)
+
+
+def _git_table(seconds, watch=False, shell_seconds=None):
+    """A live agent with Claude Code's own file watcher (whole session) and one git step `seconds` old."""
+    inner = "gh pr checks 12 --watch" if watch else "git push -u origin fix/x"
+    return [
+        (GIT_AGENT, 1, 7200, "claude --session-id abc"),
+        (7001, GIT_AGENT, 7100, WATCHER),
+        (7002, 7001, 7100, "/usr/bin/git -c core.fsmonitor= fsmonitor--daemon run"),
+        (7100, GIT_AGENT, shell_seconds or seconds, f"/bin/zsh -c source /h/s.sh && eval '{inner}'"),
+        (7101, 7100, seconds, inner),
+    ]
+
+
+def _git_live(proj, tid, pid, idle_for=60 * 60):
+    _live(proj, tid, pid, idle_for=idle_for)
+    rec = runs.read(proj, tid)
+    rec["agent_pid"] = GIT_AGENT
+    runs._write(proj, rec)
+
+
+def test_the_sessions_own_git_watcher_is_no_reason_to_keep_the_slot(proj, new_ticket, child, monkeypatch):
+    """ORCH-4101: helpers showed "waiting: git (running 54 min)" for Claude Code's file watcher and kept their
+    slot; it is no command now, so the idle helper of a finished ticket is ended as usual."""
+    tid = new_ticket()
+    _status(proj, tid, "done")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(0)[:3])
+    assert [a for _, a in _actions(tend.run(proj))] == ["end"]
+
+
+def test_a_git_step_running_long_with_the_helper_idle_is_noted_once(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(9 * 60))
+    assert tend.run(proj)["actions"] == []  # under 10 min: it works, left alone
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(11 * 60))
+    assert [a for _, a in _actions(tend.run(proj))] == ["flag_git"]
+    line = _history(proj, tid)[0]
+    assert "git (running 11 min)" in line and "likely hung" in line and "after 30 min" in line
+    assert _actions(tend.run(proj)) == []  # once per run
+
+
+def test_a_hung_git_step_is_stopped_after_the_limit(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(31 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _git_table(31 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    assert [a for _, a in _actions(tend.run(proj))] == ["stop_git"]
+    assert killed == [7100]  # the step's shell, never the session's watcher or the agent
+    assert "Stopped a git step that hung" in _history(proj, tid)[0]
+
+
+def test_a_hung_git_step_whose_pid_moved_on_is_never_stopped(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(31 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _git_table(31 * 60)[:3])  # ended meanwhile
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    tend.run(proj)
+    assert killed == [] and _history(proj, tid) == []
+
+
+def test_gh_watch_and_other_work_still_keep_the_slot(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(40 * 60, watch=True))
+    assert tend.run(proj)["actions"] == []
+
+
+def test_a_git_step_after_long_tests_in_the_same_shell_is_judged_by_its_own_age(
+    proj, new_ticket, child, monkeypatch
+):
+    """`uv run pytest && git push`: the shell ran 40 min, the push only 1 min. Neither noted nor stopped."""
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(60, shell_seconds=40 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    assert tend.run(proj)["actions"] == [] and killed == []
+
+
+def test_a_hung_git_step_replaced_by_a_younger_one_is_never_stopped(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(31 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _git_table(5, shell_seconds=31 * 60))  # a new push
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    tend.run(proj)
+    assert killed == []
