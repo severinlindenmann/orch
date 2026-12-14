@@ -400,6 +400,32 @@ def _last_result(runs: list[dict], tid: str) -> str | None:
     return f"{'Done' if r['exit'] == 0 else 'Stopped'} · {when}"
 
 
+def _last_cell(t: dict, last: datetime | None, runs: list[dict]) -> str:
+    """The "Last time" cell (ORCH-3745): how the newest run ended, never a bare "Started". A helper run is the
+    newest run record core keeps on the ticket (started, ended); a script run is its runs.jsonl line. The newer of
+    the two wins; "Started" stays only when neither says more (a run nothing recorded yet)."""
+    mine = [r for r in runs if r.get("ticket") == t["id"]]
+    line_at = parse(mine[-1]["at"]) if mine else None
+    helper = None
+    for r in t.get("runs") or []:
+        start = parse(r.get("started")) if isinstance(r, dict) else None
+        if start and (helper is None or start >= helper[0]):
+            helper = (start, parse(r.get("ended")))
+    if (
+        helper
+        and (last is None or helper[0] >= last - timedelta(minutes=5))
+        and (line_at is None or helper[0] > line_at)
+    ):
+        start, end = helper
+        if end is None:
+            return f"Running · since {start.astimezone():%a %H:%M}"
+        return f"Done · {end.astimezone():%a %H:%M}"
+    result = _last_result(runs, t["id"])
+    if result:
+        return result
+    return f"Started · {last.astimezone():%a %H:%M}" if last else "Not yet"
+
+
 def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -> list[tuple[datetime, dict]]:
     """Scheduled tickets whose newest run started after the newest finished run: nothing recorded it yet, but it
     did start ("Last result" shows it, so "Recent starts" must too)."""
@@ -441,7 +467,8 @@ def _schedules(
         here = local_next(cron, tz, now)
         nxt_s = f"{_day(here[0])}, {here[0]:%H:%M} {_basis(here[0])}" if here else "none"
         last = parse(sched.get("last_run"))
-        result = _last_result(runs or [], t["id"])
+        # a helper run spends plan time, a script none
+        helper = not (sched.get("script") or sched.get("group"))
         rows.append(
             (
                 nxt or now,
@@ -449,10 +476,9 @@ def _schedules(
                     "cells": {
                         "schedule": _name(t),
                         "repeats": clean(words, 200),
-                        # ORCH-1697: a repeat turned off says so once, on its switch ("Off · Started · ..." twice)
-                        "next": "None" if paused else "Paused" if not running else clean(nxt_s, 40),
-                        "last": result
-                        or (f"Started \u00b7 {last.astimezone():%a %H:%M}" if last else "Not yet"),
+                        # ORCH-3745: a repeat turned off is Paused (was "None"); its switch says Off
+                        "next": "Paused" if paused or not running else clean(nxt_s, 40),
+                        "last": _last_cell(t, last, runs or []),
                     },
                     "link": t["id"],
                     "subtitle": clean(_what_runs(t, sched), 80),
@@ -476,7 +502,12 @@ def _schedules(
                             },
                         }
                         if t["id"] in scripts_waiting
-                        else {"label": "Start now", "action": _act("run", t["id"])},
+                        else {
+                            "label": "Start now",
+                            "action": _act("run", t["id"]),
+                            # ORCH-3745: a helper run spends plan time, so one Yes/No says so first
+                            **({"confirm": "Start a helper now? It uses your plan time."} if helper else {}),
+                        },
                         {"label": "Edit", "action": {"op": "addon.edit", "args": {"target": t["id"]}}},
                     ],
                 },

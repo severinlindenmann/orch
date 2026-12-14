@@ -323,8 +323,8 @@ def test_paused_schedule_stays_listed_but_is_not_planned(ws):
     check(v)
     (row,) = blocks(v, "table")[0]["rows"]
     assert (
-        row["toggle"]["on"] is False and row["cells"]["next"] == "None"
-    )  # ORCH-1697: its switch says Off, once
+        row["toggle"]["on"] is False and row["cells"]["next"] == "Paused"
+    )  # ORCH-3745: Paused, not "None"; its switch says Off
 
 
 def test_webhook_source_has_a_copy_field(ws):
@@ -855,3 +855,58 @@ def test_what_repeats_found_is_compact_so_no_heading_is_pushed_out():
     import orch_automation.view as vw
 
     assert '"compact": True' in inspect.getsource(vw.roles_table)
+
+
+def _helper_repeat(ws, runs, last_run="2026-11-02T08:00:00Z"):
+    add_ticket(
+        ws,
+        "t_rec00007",
+        title="Daily helper",
+        runs=runs,
+        ext={"automation": {"recurring": True, "cron": "0 8 * * *", "agent": "claude", "last_run": last_run}},
+    )
+    v = build(ws, T(9))
+    check(v)
+    (row,) = blocks(v, "table")[0]["rows"]
+    return row
+
+
+def test_last_time_says_running_while_the_helper_run_goes_on(ws):
+    row = _helper_repeat(ws, [{"id": "r_aaaaaaaa", "agent": "claude", "started": "2026-11-02T08:00:05Z"}])
+    assert row["cells"]["last"] == "Running \u00b7 since Mon 08:00"  # ORCH-3745: not a bare "Started"
+
+
+def test_last_time_says_done_when_the_helper_run_ended(ws):
+    run = {"id": "r_aaaaaaaa", "agent": "claude", "started": "2026-11-02T08:00:05Z"}
+    row = _helper_repeat(ws, [{**run, "ended": "2026-11-02T08:12:00Z", "minutes": 12}])
+    assert row["cells"]["last"] == "Done \u00b7 Mon 08:12"
+
+
+def test_an_old_helper_run_does_not_stand_for_the_newest_start(ws):
+    old = {
+        "id": "r_aaaaaaaa",
+        "agent": "claude",
+        "started": "2026-10-20T08:00:00Z",
+        "ended": "2026-10-20T08:05:00Z",
+    }
+    row = _helper_repeat(ws, [old])
+    assert row["cells"]["last"] == "Started \u00b7 Mon 08:00"  # nothing recorded the newest start yet
+
+
+def test_start_now_on_a_helper_repeat_asks_once_with_the_cost(ws):
+    row = _helper_repeat(ws, [])
+    (start,) = [a for a in row["actions"] if a["label"] == "Start now"]
+    assert start["confirm"] == "Start a helper now? It uses your plan time."
+
+
+def test_start_now_on_a_script_repeat_asks_nothing(ws):
+    add_ticket(
+        ws,
+        "t_rec00008",
+        title="Sync",
+        ext={"automation": {"recurring": True, "cron": "0 8 * * *", "script": "sync"}},
+    )
+    v = build(ws, T(9))
+    check(v)
+    (row,) = blocks(v, "table")[0]["rows"]
+    assert all("confirm" not in a for a in row["actions"])  # a script spends no plan time
