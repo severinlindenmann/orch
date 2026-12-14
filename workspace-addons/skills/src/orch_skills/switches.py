@@ -19,8 +19,9 @@ import json
 import os
 import re
 import tempfile
-import time
 from pathlib import Path
+
+from orch import statefile
 
 OFF_SCHEMA = "orch.skills-off/1"
 OWNED_SCHEMA = "orch.skills-owned/2"
@@ -111,7 +112,7 @@ def _write(root: Path, rel: Path, doc: dict | str, expect: bytes | None | bool =
             now = path.read_bytes() if path.exists() else None
             if now != expect:
                 raise Refused(f"{rel} was changed by someone else just now. Try again.")
-        os.replace(tmp, path)
+        statefile.replace(tmp, path)  # Windows: waits out the tool reading the file at this moment
     finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -119,29 +120,13 @@ def _write(root: Path, rel: Path, doc: dict | str, expect: bytes | None | bool =
 
 @contextlib.contextmanager
 def _locked(root: Path, wait: float = 5.0):
-    """One change at a time from orch in this workspace (two dashboard tabs, a helper and the page)."""
+    """One change at a time from orch in this workspace (two dashboard tabs, a helper and the page). The lock names
+    its holder: one that died frees it at once, a slow one that is still alive is never pushed out (ORCH-3851)."""
     lock = safe_path(root, LOCK)
     lock.parent.mkdir(parents=True, exist_ok=True)
     safe_path(root, LOCK)
-    end = time.monotonic() + wait
-    while True:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            break
-        except FileExistsError:
-            with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > 300:  # left by a process that died (a delete copies)
-                    lock.unlink()
-                    continue
-            if time.monotonic() > end:
-                raise Refused("Another change is being saved. Try again in a moment.") from None
-            time.sleep(0.05)
-    try:
+    with statefile.locked(lock, wait=wait, busy="Another change is being saved. Try again in a moment.", error=Refused):
         yield
-    finally:
-        os.close(fd)
-        with contextlib.suppress(OSError):
-            lock.unlink()
 
 
 def skill_places() -> tuple[Path, ...]:
