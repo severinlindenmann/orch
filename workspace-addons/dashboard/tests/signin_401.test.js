@@ -23,6 +23,7 @@ function context(answers, {state = null} = {}) {
     setTimeout:(fn, ms) => { timers.push({fn, ms}); return timers.length; },
     clearTimeout:() => {},
     connectionNotice:(c, had, kind) => { c.hidden = false; c.dataset.kind = kind; calls.push('notice:' + kind); },
+    slowNote:(key, note) => calls.push('slow:' + key + ':' + (note ? 'on' : 'off')),
     holdChanges:() => {}, paintUpdated:() => {}, noteBoot:() => {}, accept:next => { ctx.state = next; calls.push('accepted'); },
   };
   ctx.els = els;

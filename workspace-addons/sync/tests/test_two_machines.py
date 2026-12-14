@@ -1,7 +1,9 @@
 import contextlib
 import json
+import os
 import re
 import subprocess
+import time
 
 import pytest
 from test_step import ART, NOW, TICKET, at, configure, run, save, set_remote, success, ticket, tracked
@@ -174,12 +176,15 @@ def test_force_push_closed(machines):
 @pytest.mark.parametrize("path", [TICKET, ART])
 def test_incoming_deletion_closed(machines, path):
     a, b, bare = both(machines)
+    extra = [f"tickets/t_abc123/artifacts/x{n}.txt" for n in range(5)] if path == ART else []
     if path == ART:
         save(a, ART, b"artifact")
+        for name in extra:  # ORCH-3836: one file of a few is no "many"; six are
+            save(a, name, b"more")
         success(a)
         success(b)
         success(a)
-    repo.git(a, "rm", "--", path)
+    repo.git(a, "rm", "--", path, *extra)
     tip = hostile(a, bare, ["commit", "-m", "delete"])
     head = step.oid(b, "HEAD")
     before = (b / ".orch" / path).read_bytes()
@@ -1117,3 +1122,45 @@ def test_step_lock_of_a_dead_holder_is_taken_over(root):
     with step.step_lock(root):
         assert p.read_text().split()[0] != str(dead.pid)
     assert not p.exists()
+
+
+def test_step_lock_left_empty_by_a_killed_holder_is_taken_over_after_a_while(root):
+    configure(root)
+    p = repo.safe(root, "run/sync/step.lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("")  # killed between creating the file and writing its token
+    with pytest.raises(repo.Refused, match="already running"), step.step_lock(root):
+        pass  # a fresh empty file may be a holder that is writing its token right now
+    old = time.time() - step.LOCK_EMPTY_AFTER - 5
+    os.utime(p, (old, old))
+    with step.step_lock(root):
+        assert p.read_text().split()[0] == str(os.getpid())
+    assert not p.exists()
+
+
+def test_step_lock_holder_survives_its_lock_file_being_removed(root):
+    configure(root)
+    with step.step_lock(root):
+        repo.safe(root, "run/sync/step.lock").unlink()
+    assert not repo.safe(root, "run/sync/step.lock").exists()
+
+
+def test_first_join_keeps_the_local_history_and_never_stacks_new_starts(machines, tmp_path, monkeypatch):
+    a, _, _ = both(machines)
+    edit(a, title="Local history worth keeping")
+    success(a)
+    old = step.oid(a, "HEAD")
+    bare = tmp_path / "second.git"
+    subprocess.run(["git", "init", "--bare", str(bare)], capture_output=True, check=True)
+    configure(a, bare)
+    with monkeypatch.context() as m:  # not monkeypatch.undo(): that also drops the conftest's private HOME
+        m.setattr(repo, "push", lambda *_a, **_k: (_ for _ in ()).throw(repo.Refused("offline")))
+        assert run(a)["last_error"] == "offline"
+        started = step.oid(a, "HEAD")
+        # the older history keeps a name, not only the reflog
+        assert step.oid(a, step.KEPT_HISTORY + old) == old
+        assert run(a)["last_error"] == "offline"
+        assert step.oid(a, "HEAD") == started  # a second failed pass reuses the new start
+    success(a)
+    assert remote_sha(bare).decode() == started == step.oid(a, "HEAD")
+    assert old not in repo.git(a, "rev-list", "HEAD").stdout.decode()  # the new address never gets it

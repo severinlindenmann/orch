@@ -84,14 +84,30 @@
     if (!spend(false)) return;
     if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
   });
-  // Back from Sign in with the relay (ORCH-3033): the server left this page's key in a short cookie. It moves into
-  // this page's storage here, before any other script fetches, so the first requests (the sign-in chip's state too)
-  // already carry it; the cookie is dropped at once.
+  // Back from Sign in with the relay (ORCH-3033): the server left a one-time code in a short cookie, never the page
+  // key itself (ORCH-3724: browsers send a host's cookies to every port of it). The cookie is dropped at once and the
+  // code traded (with the verifier login.js kept in this origin's storage) for this page's key, which goes into this
+  // page's storage; every other request of this load waits
+  // for it (pendingSignIn), so the first ones (the sign-in chip's state too) already carry the key.
   (function relayKey() {
-    var m = /(?:^|;\s*)orch_relay_page=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || "");
+    var m = /(?:^|;\s*)orch_relay_code=([A-Za-z0-9_-]{20,100})/.exec(document.cookie || "");
     if (!m) return;
-    try { localStorage.setItem(KEY, m[1]); sessionStorage.removeItem(KEY); } catch (e) { /* no storage: watch-only */ }
-    document.cookie = "orch_relay_page=; Path=/; Max-Age=0; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+    document.cookie = "orch_relay_code=; Path=/; Max-Age=0; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");
+    var verifier = "";  // login.js kept it in this origin's storage at the start: another port never has it
+    try { verifier = localStorage.getItem("orch_relay_verifier") || ""; localStorage.removeItem("orch_relay_verifier"); } catch (e) { verifier = ""; }
+    var done = realFetch("/signin/relay/key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: m[1], verifier: verifier }),
+    }).then(function (r) {
+      if (!r.ok) return;  // a spent or ended code: the page shows the sign-in screen (the cookie alone never acts)
+      return r.json().then(function (j) {
+        if (!j || typeof j.secret !== "string" || !j.secret) return;  // never put an empty key over a good one
+        try { localStorage.setItem(KEY, j.secret); sessionStorage.removeItem(KEY); } catch (e) { /* no storage: watch-only */ }
+      });
+    }).catch(function () { /* offline: the page shows the sign-in screen */ });
+    pendingSignIn = done.then(function () { pendingSignIn = null; });
+    window.orchSignIn = pendingSignIn;
   })();
   spend(true);
   // A refused sign-in link: the sign-in screen says the link no longer works and how to get in (ask for a new
@@ -120,15 +136,23 @@
     // the page address before the token stays (a live page address of one ticket, then #launch=...)
     history.replaceState(null, "", location.pathname + location.search + (location.hash || "").replace(/[#&]launch=[A-Za-z0-9_-]+$/, ""));
     var failed = "This sign-in link did not work. Sign in again: run orch login in your own terminal, or click Open dashboard in the orch menu.";
+    // the page secret this browser already holds goes along: the server then knows it is this browser's own link
+    // opened again and keeps the session instead of ending it (ORCH-3773)
+    var head = { "Content-Type": "application/json" }, have = stored();
+    if (have) head[HEADER] = have;
     var done = realFetch("/session", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: head,
       body: JSON.stringify({ token: m[1] }),
     }).then(function (r) {
       if (!r.ok) {  // a used or ended link: say so (the page would stay on empty boxes with no word why)
         return r.text().then(function (t) { return refused(t || failed); });
       }
       return r.json().then(function (j) {
+        if (j && j.kept) {  // signed in already: keep the secret; only the sign-in page has no dashboard to show
+          if (document.documentElement.hasAttribute("data-signin-only")) location.reload();
+          return;
+        }
         try { localStorage.setItem(KEY, j.secret || ""); } catch (e) { /* no storage: the page stays watch-only */ }
         try { sessionStorage.removeItem(KEY); } catch (e) { /* none */ }
         // the sign-in page (signin.html, ORCH-3438) has no dashboard to start: reload, the server now sends it

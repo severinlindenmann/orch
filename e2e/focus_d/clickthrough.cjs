@@ -173,6 +173,37 @@ async function axeProblems(page, src) {
   return found;
 }
 
+// ORCH-3733: a phone has ONE bottom bar; the Live bar is put away behind the Live tab (body[data-live-tab=shut]) and a
+// page change puts it away again. A person taps that tab before using the bar, so on a phone a wait for the bar or a
+// click in it taps the tab first when the bar is put away. Waits for a hidden or gone bar and plain looks ($,
+// isVisible) are left as they are, so a step can still check that the bar is away. "The layer went back to the bar"
+// (#live-dock[data-mode="bar"] alone) is the put-away bar on a phone: the wait is for the dock in that mode, not shown.
+const DOCK_AT_BAR = '#live-dock[data-mode="bar"]';
+function phoneLiveTab(page) {
+  const wants = s => typeof s === 'string' && /#live-bar\b|\[data-key="live-open"\]/.test(s);  // the bar, its Open
+  const click = page.click.bind(page);
+  async function open() {
+    const tab = await page.waitForFunction(() => {
+      const d = document.body?.dataset;
+      if (d?.liveTab) return d.liveTab;
+      return document.getElementById('live-bar')?.getClientRects().length ? 'shown' : false;
+    }, null, { timeout: 10000 }).then(h => h.jsonValue()).catch(() => null);
+    if (tab !== 'shut') return;
+    await click('#tabbar [data-tab="live"]');
+    await page.waitForFunction(() => document.body.dataset.liveTab === 'open', null, { timeout: 5000 });
+  }
+  for (const name of ['waitForSelector', 'click', 'fill']) {
+    const real = page[name].bind(page);
+    page[name] = async (sel, ...rest) => {
+      const away = name === 'waitForSelector' && ['hidden', 'detached'].includes(rest[0]?.state);
+      if (name === 'waitForSelector' && sel === DOCK_AT_BAR && !rest[0]?.state) return real(sel, { ...rest[0], state: 'attached' });
+      if (wants(sel) && !away) await open();
+      // the first line of an error is the step's problem: it names what was waited for or clicked
+      return real(sel, ...rest).catch(e => { e.message = `${name} ${sel}: ${e.message}`; throw e; });
+    };
+  }
+}
+
 /** One step at one width. Returns a list of problems (empty = passed). */
 async function runOne(ctx, step, [w, h], o, urls) {
   const page = await ctx.newPage();
@@ -188,6 +219,7 @@ async function runOne(ctx, step, [w, h], o, urls) {
     // would take them (Preview off) a few minutes into the run. So the page always asks for the whole state here.
     // (set on the browser, so a second tab a step opens asks the same way: see main)
     await page.setViewportSize({ width: w, height: h });
+    if (w <= 720) phoneLiveTab(page);
     if (step.reduce) await page.emulateMedia({ reducedMotion: 'reduce' });
     if (o.target === 'draft') {
       await page.goto(urls.draft + step.draft.q);

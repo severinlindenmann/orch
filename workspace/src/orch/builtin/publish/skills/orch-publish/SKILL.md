@@ -13,8 +13,8 @@ the server. Whoever has the whole link can open it, so share it only with the pe
 
 ## Check locally
 
-Run `orch publish check <path>` before sharing to run the upload secret check without uploading or
-connecting. A folder with `app.toml` is checked as an app; other folders as page bundles. Fix the reported
+Run `orch publish check <path>` before sharing to run the upload checks without uploading or
+connecting. Names are checked for secrets; what is inside the files is not, so look at what you share. A folder with `app.toml` is checked as an app; other folders as page bundles. Fix the reported
 files and check again. A pass checks local files only; it does not test a deployed page.
 
 {{^connected}}

@@ -227,7 +227,7 @@ def test_a_ticket_waiting_on_a_finished_ticket_is_started_again_once(proj, run, 
     assert [a["action"] for a in res["actions"]] == ["wake"]
     assert starts == [(tid, runs_live.AUTOMATION_BY, {})]
     assert any("is in Review now" in i["text"] for i in runs.undelivered(proj, tid))
-    assert tickets.load(proj, tid)["status"] == "active"
+    assert tickets.load(proj, tid)["status"] == "ready"  # ORCH-4047: To do; the fake start leaves it
     assert "Started the helper again" in _history(proj, tid)[-1]
     assert tend.run(proj)["actions"] == []  # never twice
 
@@ -260,7 +260,7 @@ def test_a_ticket_waiting_on_a_pr_wakes_only_when_it_is_merged(proj, run, new_ti
     assert any(
         f"{PR_URL}, which you waited on, is merged now" in i["text"] for i in runs.undelivered(proj, tid)
     )
-    assert tickets.load(proj, tid)["status"] == "active"
+    assert tickets.load(proj, tid)["status"] == "ready"  # ORCH-4047: To do; the fake start leaves it
     assert "is merged" in _history(proj, tid)[-1]
     assert tend.run(proj)["actions"] == []  # never twice
 
@@ -707,3 +707,264 @@ def test_a_draft_pull_request_is_not_reported_as_a_failed_check(proj, run, new_t
     assert f"Pull request {draft}: a draft" in text
     assert f"Pull request {red}: a check failed" in text
     assert f"Pull request {old}: checks not finished" in text
+
+
+def test_a_start_hold_whose_reason_is_over_is_lifted_by_the_pass(proj, new_ticket, monkeypatch):
+    """ORCH-4047: the pass lifts a start hold that ran out (startask.expire) and says so."""
+    from orch import startask
+
+    tid = new_ticket()
+    startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+    key = tickets.load(proj, tid).get("key") or tid
+    monkeypatch.setattr(startask, "expire", lambda root, now=None: [f"{key}: the hold ran for 30 minutes"])
+    res = tend.run(proj)
+    assert (key, "lift") in _actions(res)
+    assert f"{key}: no longer held: the hold ran for 30 minutes" in tend.text(res)
+
+    def broken(root, now=None):
+        raise OSError("boom")
+
+    monkeypatch.setattr(startask, "expire", broken)
+    assert "lift" not in [a["action"] for a in tend.run(proj)["actions"]]  # a broken ask never stops the pass
+
+
+# ---------------------------------------------------------------- start when another ticket (ORCH-4060)
+
+
+def _waits(proj, tid):
+    t = tickets.load(proj, tid)
+    return t["status"], t.get("waiting_on")
+
+
+def test_a_wait_for_review_wakes_on_review_with_the_summary_and_results(proj, run, new_ticket, starts):
+    other, tid = new_ticket("Pricing page"), new_ticket("Announce it")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert _waits(proj, tid)[1]["on"] == "review"
+    tickets.apply_op(proj, other, lambda t: t.update(summary="Three plans, live on staging."), by="agent:x")
+    run("ref", "add", other, "https://github.com/o/r/pull/7")
+    _status(proj, other, "review")
+    assert _actions(tend.run(proj)) == [(tickets.load(proj, tid)["key"], "wake")]
+    text = next(i["text"] for i in runs.undelivered(proj, tid))
+    assert "«Pricing page»" in text and "is in Review now" in text
+    assert "Its summary: Three plans, live on staging." in text
+    assert "https://github.com/o/r/pull/7" in text
+    assert len(starts) == 1
+
+
+def test_a_wait_for_done_ignores_review_and_wakes_on_done(proj, run, new_ticket, starts):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}", "--event", "done")[0] == 0
+    _status(proj, other, "review")
+    assert tend.run(proj)["actions"] == [] and starts == []
+    _status(proj, other, "done")
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+    assert len(starts) == 1 and _waits(proj, tid) == ("ready", None)  # ORCH-4047: To do after a fake start
+    assert "is Done" in _history(proj, tid)[-1]
+
+
+def test_a_dropped_ticket_never_wakes_and_asks_the_person_once(proj, run, new_ticket, starts):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "dropped")
+    tend.run(proj)
+    tend.run(proj)
+    assert starts == []
+    t = tickets.load(proj, tid)
+    qs = [q for q in t["questions"] if q.get("kind") == "wait:start-when"]
+    assert len(qs) == 1 and qs[0]["options"] == ["Start anyway", "Drop it too"]
+    assert "was dropped" in qs[0]["text"] and t["status"] == "waiting"
+
+
+def test_start_anyway_starts_it_and_drop_it_too_drops_it(proj, run, new_ticket, starts):
+    other, a, b = new_ticket("crew"), new_ticket("a"), new_ticket("b")
+    for tid in (a, b):
+        assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "dropped")
+    tend.run(proj)
+    tickets.answer(proj, a, "q1", "Start anyway", "human:tester", "dashboard")
+    tickets.answer(proj, b, "q1", "Drop it too", "human:tester", "dashboard")
+    assert [s[0] for s in starts] == [a]
+    assert any("start" in i["text"] and "anyway" in i["text"] for i in runs.undelivered(proj, a))
+    assert tickets.load(proj, b)["status"] == "dropped"
+
+
+def test_an_old_wait_without_an_event_still_wakes_on_dropped(proj, new_ticket, starts):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    old = {"kind": "ticket", "ref": other}
+    tickets.apply_op(proj, tid, lambda t: t.update(status="waiting", waiting_on=old), by="agent:x")
+    _status(proj, other, "dropped")
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+    assert len(starts) == 1
+
+
+def test_two_passes_at_once_start_the_waiting_ticket_once(proj, run, new_ticket, starts, monkeypatch):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "review")
+    seen = tend.plan(proj, time.time())  # both passes looked before either acted
+    assert [r["action"] for r in seen] == ["wake"]
+    monkeypatch.setattr(tend, "plan", lambda root, now, **kw: [dict(r) for r in seen])
+    tend._run(proj, False, None)
+    tend._run(proj, False, None)
+    assert len(starts) == 1
+    assert len([i for i in runs.undelivered(proj, tid) if "is in Review now" in i["text"]]) == 1
+
+
+def test_a_click_that_clears_first_wins_and_the_pass_starts_nothing(
+    proj, run, new_ticket, starts, monkeypatch
+):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "review")
+    real = tend.plan
+
+    def plan_then_click(root, now, **kw):
+        out = real(root, now, **kw)
+        tickets.wait(root, tid, None, None, "human:tester", clear=True)  # Start now, between look and act
+        return out
+
+    monkeypatch.setattr(tend, "plan", plan_then_click)
+    tend.run(proj)
+    assert starts == []
+
+
+def test_an_unknown_ticket_asks_after_a_day_only(proj, run, new_ticket, starts):
+    tid = new_ticket("lead")
+    assert run("wait", tid, "--on", "ticket:t_gone99")[0] == 0
+    tend.run(proj)
+    assert tickets.load(proj, tid)["questions"] == []
+    w = {**tickets.load(proj, tid)["waiting_on"], "at": _since(25 * 3600)}
+    tickets.apply_op(proj, tid, lambda t: t.update(waiting_on=w), by="agent:x")
+    tend.run(proj)
+    q = tickets.load(proj, tid)["questions"][0]
+    assert "t_gone99 is not found" in q["text"] and q["options"] == ["Start anyway", "Remove the wait"]
+    assert starts == []
+
+
+def test_a_late_drop_it_too_never_drops_a_ticket_that_runs_meanwhile(proj, run, new_ticket, starts, child):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "dropped")
+    tend.run(proj)
+    _live(proj, tid, child(), idle_for=10)  # a person pressed Start now meanwhile
+    tickets.answer(proj, tid, "q1", "Drop it too", "human:tester", "dashboard")
+    assert tickets.load(proj, tid)["status"] != "dropped"
+    assert "changed nothing" in tickets.load(proj, tid)["history"][-1]["text"]
+
+
+def test_the_question_is_not_asked_once_the_wait_changed(proj, run, new_ticket):
+    from orch import startwhen
+
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    seen = tickets.load(proj, tid)
+    run("wait", tid, "--clear")  # cleared between the look and the question
+    with pytest.raises(tickets.Refused):
+        startwhen.ask(proj, seen, seen["waiting_on"], "dropped", other, tend.BY)
+    assert tickets.load(proj, tid)["questions"] == []
+
+
+GIT_AGENT = 4242
+WATCHER = (
+    '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & sh /usr/bin/git fsmonitor--daemon run'
+)
+
+
+def _git_table(seconds, watch=False, shell_seconds=None):
+    """A live agent with Claude Code's own file watcher (whole session) and one git step `seconds` old."""
+    inner = "gh pr checks 12 --watch" if watch else "git push -u origin fix/x"
+    return [
+        (GIT_AGENT, 1, 7200, "claude --session-id abc"),
+        (7001, GIT_AGENT, 7100, WATCHER),
+        (7002, 7001, 7100, "/usr/bin/git -c core.fsmonitor= fsmonitor--daemon run"),
+        (7100, GIT_AGENT, shell_seconds or seconds, f"/bin/zsh -c source /h/s.sh && eval '{inner}'"),
+        (7101, 7100, seconds, inner),
+    ]
+
+
+def _git_live(proj, tid, pid, idle_for=60 * 60):
+    _live(proj, tid, pid, idle_for=idle_for)
+    rec = runs.read(proj, tid)
+    rec["agent_pid"] = GIT_AGENT
+    runs._write(proj, rec)
+
+
+def test_the_sessions_own_git_watcher_is_no_reason_to_keep_the_slot(proj, new_ticket, child, monkeypatch):
+    """ORCH-4101: helpers showed "waiting: git (running 54 min)" for Claude Code's file watcher and kept their
+    slot; it is no command now, so the idle helper of a finished ticket is ended as usual."""
+    tid = new_ticket()
+    _status(proj, tid, "done")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(0)[:3])
+    assert [a for _, a in _actions(tend.run(proj))] == ["end"]
+
+
+def test_a_git_step_running_long_with_the_helper_idle_is_noted_once(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(9 * 60))
+    assert tend.run(proj)["actions"] == []  # under 10 min: it works, left alone
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(11 * 60))
+    assert [a for _, a in _actions(tend.run(proj))] == ["flag_git"]
+    line = _history(proj, tid)[0]
+    assert "git (running 11 min)" in line and "likely hung" in line and "after 30 min" in line
+    assert _actions(tend.run(proj)) == []  # once per run
+
+
+def test_a_hung_git_step_is_stopped_after_the_limit(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(31 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _git_table(31 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    assert [a for _, a in _actions(tend.run(proj))] == ["stop_git"]
+    assert killed == [7100]  # the step's shell, never the session's watcher or the agent
+    assert "Stopped a git step that hung" in _history(proj, tid)[0]
+
+
+def test_a_hung_git_step_whose_pid_moved_on_is_never_stopped(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(31 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _git_table(31 * 60)[:3])  # ended meanwhile
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    tend.run(proj)
+    assert killed == [] and _history(proj, tid) == []
+
+
+def test_gh_watch_and_other_work_still_keep_the_slot(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")  # Working: a closed ticket takes no line
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(40 * 60, watch=True))
+    assert tend.run(proj)["actions"] == []
+
+
+def test_a_git_step_after_long_tests_in_the_same_shell_is_judged_by_its_own_age(
+    proj, new_ticket, child, monkeypatch
+):
+    """`uv run pytest && git push`: the shell ran 40 min, the push only 1 min. Neither noted nor stopped."""
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(60, shell_seconds=40 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    assert tend.run(proj)["actions"] == [] and killed == []
+
+
+def test_a_hung_git_step_replaced_by_a_younger_one_is_never_stopped(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(31 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _git_table(5, shell_seconds=31 * 60))  # a new push
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    tend.run(proj)
+    assert killed == []

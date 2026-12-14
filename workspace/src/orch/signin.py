@@ -20,9 +20,12 @@ Storage, in the key folder of the guarded orch home (0600, written under keys.lo
   - `totp_last`: the last code step used: a code is accepted once (no replay).
 - Nothing here is ever logged: no password, code, link or secret goes to diag, stderr or the sign-in log.
 
-Limits: 5 wrong tries per person in 15 minutes, then a wait (a right password is refused too until then); 30
-wrong tries per address in an hour (kept in memory by the page server). Every compare is constant-time; an
-unknown name costs the same scrypt as a known one.
+Limits: 5 wrong tries per person (or per unknown name) in 15 minutes, then a wait (a right password is refused
+too until then). Each password try is counted under keys.lock before the slow check and taken back when it was
+right, and a wrong code is counted under the same lock as its check, so parallel guesses cannot all pass the
+check before the first wrong try is stored (ORCH-3716). There is no limit per address: behind a reverse proxy
+every client has the proxy's address, so one would let anyone lock everyone out. Every compare is
+constant-time; an unknown name costs the same scrypt as a known one.
 
 The password door opens only over https or on this computer's own address (the page server checks the
 request). Nothing here looks at where a request comes from.
@@ -59,7 +62,6 @@ SCRYPT_N, SCRYPT_R, SCRYPT_P = 2**15, 8, 1
 STEP, DIGITS, WINDOW = 30, 6, 1
 RECOVERY_N = 10
 FAIL_MAX, FAIL_WINDOW = 5, 15 * 60
-ADDR_MAX, ADDR_WINDOW = 30, 3600
 MAX_PEOPLE = 50
 MAX_LINKS = 50
 LOG_KEEP = 200
@@ -577,29 +579,14 @@ def setup_finish(root: Path, token, code, device: str = "") -> dict:
 
 # half-done sign-in tries of this page server: token -> (person id, until)
 _HALF: dict[str, tuple[str, float]] = {}
-_ADDR: dict[str, list[float]] = {}  # wrong tries per address (this page server)
 _MEM = threading.Lock()
-
-
-def _addr_check(addr: str) -> None:
-    now = time.monotonic()
-    with _MEM:
-        tries = [t for t in _ADDR.get(addr, []) if now - t < ADDR_WINDOW]
-        _ADDR[addr] = tries
-        if len(tries) >= ADDR_MAX:
-            raise TooMany(int(ADDR_WINDOW - (now - tries[0])))
-
-
-def _addr_fail(addr: str) -> None:
-    with _MEM:
-        _ADDR.setdefault(addr, []).append(time.monotonic())
-        if len(_ADDR) > 5000:  # keep memory bounded
-            for k in list(_ADDR)[:1000]:
-                _ADDR.pop(k, None)
+# at most this many password checks (32 MB of scrypt each) at once; more wait their turn. With no limit per
+# address a flood of made-up names must not take all memory.
+_CHECKS = threading.BoundedSemaphore(4)
 
 
 # Wrong tries per unknown name, one entry per name. Ended entries are dropped first; only a table still full
-# then drops its oldest (reaching that takes MAX_GHOSTS / ADDR_MAX addresses within an hour).
+# then drops its oldest (a dropped entry only lets someone try a name nobody here has again).
 MAX_GHOSTS = 5000
 
 
@@ -639,46 +626,63 @@ def _person_wait(p: dict, now: int) -> int:
     return (fails[0] + FAIL_WINDOW - now) if len(fails) >= FAIL_MAX else 0
 
 
-def _fail(d: Path, pid: str | None, addr: str, what: str, ghost=None) -> None:
-    _addr_fail(addr)
+def _count_fail(data: dict, p: dict | None, ghost=None, when: int | None = None) -> None:
+    """One wrong try for person `p` (or for the unknown name `ghost`). The caller holds keys.lock, saves."""
+    if p is not None:
+        p.setdefault("fails", []).append(_now() if when is None else when)
+    elif ghost is not None:
+        _ghost_fail(data, ghost)
+
+
+def _note(d: Path, pid: str | None, what: str) -> None:
     with orch_home._key_lock(d):
         data = _load_for_write(d)
-        p = _person(data, pid)
-        if p is not None:
-            p.setdefault("fails", []).append(_now())
-        elif ghost is not None:
-            _ghost_fail(data, ghost)
         _log(data, what, pid)
         _save(d, data)
 
 
 def password_step(root: Path, name, password, addr: str = "") -> str:
-    """Step 1 of 2: the name and password. Returns a short-lived token for step 2 (in memory, HALF_LIFE)."""
-    _addr_check(addr)
+    """Step 1 of 2: the name and password. Returns a short-lived token for step 2 (in memory, HALF_LIFE).
+    The try is counted as wrong under keys.lock BEFORE the slow password check and taken back when the
+    password was right: parallel guesses each see the ones before them (ORCH-3716). `addr` is not used (no
+    limit per address: behind a proxy every client has the same one)."""
     try:
         d = _dir(root, create=False)
     except (Refused, OSError):
         raise Refused(BAD_SIGNIN) from None
-    data = _load(d)
-    p = _by_name(data, name) if isinstance(name, str) else None
-    ready = p is not None and isinstance(p.get("totp"), dict)
-    # a name nobody has locks out after the same tries, so the answer never tells whether a name is here
-    wait = _person_wait(p, _now()) if ready else _ghost_wait(data, name)
-    if wait:
-        check_password(None, "x")  # the same time as a real check
-        raise TooMany(wait)
-    ok = check_password(p.get("pw") if ready else None, password if isinstance(password, str) else "")
+    now = _now()
+    with orch_home._key_lock(d):
+        data = _load_for_write(d)
+        p = _by_name(data, name) if isinstance(name, str) else None
+        ready = p is not None and isinstance(p.get("totp"), dict)
+        # a name nobody has locks out after the same tries, so the answer never tells whether a name is here
+        wait = _person_wait(p, now) if ready else _ghost_wait(data, name)
+        if not wait:
+            _count_fail(data, p if ready else None, ghost=None if ready else name, when=now)
+            _save(d, data)
+    with _CHECKS:
+        if wait:
+            check_password(None, "x")  # the same time as a real check
+            raise TooMany(wait)
+        ok = check_password(p.get("pw") if ready else None, password if isinstance(password, str) else "")
+    pid = p.get("id") if ready else None
     if not (ok and ready):
-        _fail(d, p.get("id") if ready else None, addr, "wrong_password", ghost=None if ready else name)
+        _note(d, pid, "wrong_password")
         raise Refused(BAD_SIGNIN)
+    with orch_home._key_lock(d):  # the right password: take this try back
+        data = _load_for_write(d)
+        q = _person(data, pid)
+        if q is not None and now in (q.get("fails") or []):
+            q["fails"].remove(now)
+            _save(d, data)
     half = secrets.token_urlsafe(32)
-    now = time.monotonic()
+    mono = time.monotonic()
     with _MEM:
-        for k in [k for k, v in _HALF.items() if v[1] < now]:
+        for k in [k for k, v in _HALF.items() if v[1] < mono]:
             _HALF.pop(k, None)
         if len(_HALF) > 1000:
             _HALF.clear()
-        _HALF[half] = (p["id"], now + HALF_LIFE)
+        _HALF[half] = (pid, mono + HALF_LIFE)
     return half
 
 
@@ -696,8 +700,8 @@ def _take_half(half) -> str | None:
 def code_step(root: Path, half, code=None, recovery=None, addr: str = "", device: str = "") -> dict:
     """Step 2 of 2: the authenticator code (or one recovery code). Returns `{person, recovery_left,
     recovered}`;
-    the half token is spent. The caller then opens the session (orch.dashlogin.open_password_session)."""
-    _addr_check(addr)
+    the half token is spent. The caller then opens the session (orch.dashlogin.open_password_session).
+    A wrong code is counted under the same keys.lock as its check (ORCH-3716); `addr` is not used."""
     pid = _take_half(half)
     if pid is None:
         raise Refused(EXPIRED_STEP)
@@ -740,7 +744,9 @@ def code_step(root: Path, half, code=None, recovery=None, addr: str = "", device
                 "recovery_left": len(p.get("recovery") or []),
                 "recovered": recovered,
             }
-    _fail(d, pid, addr, "wrong_recovery" if recovery is not None else "wrong_code")
+        _count_fail(data, p)
+        _log(data, "wrong_recovery" if recovery is not None else "wrong_code", pid)
+        _save(d, data)
     raise Refused(BAD_RECOVERY if recovery is not None else BAD_CODE)
 
 
@@ -748,8 +754,8 @@ def code_step(root: Path, half, code=None, recovery=None, addr: str = "", device
 
 
 def verify_code(root: Path, pid: str, code, addr: str = "") -> bool:
-    """A fresh authenticator code of `pid` (step-up for a change). Wrong codes count like at the sign-in."""
-    _addr_check(addr)
+    """A fresh authenticator code of `pid` (step-up for a change). Wrong codes count like at the sign-in,
+    under the same keys.lock as the check (ORCH-3716); `addr` is not used."""
     d = _dir(root, create=False)
     with orch_home._key_lock(d):
         data = _load_for_write(d)
@@ -766,7 +772,9 @@ def verify_code(root: Path, pid: str, code, addr: str = "") -> bool:
             p["totp_last"] = step
             _save(d, data)
             return True
-    _fail(d, pid, addr, "wrong_code")
+        _count_fail(data, p)
+        _log(data, "wrong_code", pid)
+        _save(d, data)
     return False
 
 
@@ -978,7 +986,6 @@ def _end_sessions(root: Path, pid: str, keep: str | None = None, gen: int | None
 
 
 def reset_memory() -> None:
-    """Forget the in-memory half-done tries and address tries (tests)."""
+    """Forget the in-memory half-done tries (tests)."""
     with _MEM:
         _HALF.clear()
-        _ADDR.clear()

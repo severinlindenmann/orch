@@ -811,3 +811,72 @@ def test_time_wait_reads_waiting_until_and_a_past_time_is_no_reason():
     assert runwatch.helper_state("waiting", [past], None)["detail"] == ""
     other = {"kind": "ticket", "what": "ticket ORCH-9"}
     assert runwatch.helper_state("waiting", [other], None)["detail"] == "Waiting for ticket ORCH-9"
+
+
+# ORCH-4101: what Claude Code keeps for the whole session (its git file watcher), as seen on 14 Dec
+WATCHER_SH = (
+    '/bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & stopper=$!; wait $watcher; '
+    "kill $stopper sh /usr/bin/git -c protocol.ext.allow=never "
+    '-c core.alternateRefsCommand=f() { git --git-dir="$1" '
+    "for-each-ref --format='%(objectname)'; }; f -c gc.auto=0 --literal-pathspecs "
+    "-c core.hooksPath=/dev/null -c core.fsmonitor= fsmonitor--daemon run"
+)
+WATCHER_GIT = (
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git -c protocol.ext.allow=never -c gc.auto=0 "
+    "-c core.fsmonitor= fsmonitor--daemon run"
+)
+
+
+def test_the_sessions_own_git_watcher_is_never_a_command_it_waits_on():
+    table = [
+        (AGENT, 1, 3300, "claude --session-id abc"),
+        (71027, AGENT, 3240, WATCHER_SH),
+        (71028, 71027, 3240, WATCHER_GIT),
+        (71029, 71027, 3240, WATCHER_SH),
+    ]
+    assert runwatch.tool_commands(AGENT, table) == []
+    # a real git push next to it still counts, with what tend needs to judge and stop it
+    table += [
+        (
+            900,
+            AGENT,
+            700,
+            "/bin/zsh -c source /h/.claude/shell-snapshots/s.sh && eval 'git push -u origin fix/x'",
+        ),
+        (901, 900, 699, "git push -u origin fix/x"),
+    ]
+    got = runwatch.tool_commands(AGENT, table)
+    assert [(c["label"], c["pid"], c["hang_prone"]) for c in got] == [("git", 900, True)]
+
+
+@pytest.mark.parametrize(
+    "cmd,want",
+    [
+        ("git push -u origin fix/x", True),
+        ("/usr/bin/git -c core.fsmonitor= fetch -q origin", True),
+        ("gh pr create --base develop --draft", True),
+        ("gh pr checks 12 --watch", False),  # waits on purpose
+        ("gh run watch 123", False),
+        ("git -C /x/wt -c core.hooksPath=/dev/null push origin HEAD", True),
+        ("gh api repos/o/r/pulls", True),
+        ("git rebase --exec 'make test' main", False),  # long on purpose
+        ("git bisect run ./t.sh", False),
+        ("git clone https://example.com/big.git", False),
+        ("gh auth login", False),
+        ("gh run download 12", False),
+        ("uv run pytest -q", False),
+        ("bash ~/x/pr-green.sh 12", False),
+    ],
+)
+def test_hang_prone_is_a_git_or_gh_step_that_should_end_soon(cmd, want):
+    assert runwatch.hang_prone(cmd) is want
+
+
+def test_a_real_command_next_to_a_git_daemon_in_one_shell_still_counts():
+    table = [
+        (AGENT, 1, 900, "claude --session-id abc"),
+        (900, AGENT, 300, "/bin/zsh -c source /h/s.sh && eval 'uv run pytest -q'"),
+        (901, 900, 299, "uv run pytest -q"),
+        (902, 900, 299, WATCHER_GIT),
+    ]
+    assert [c["label"] for c in runwatch.tool_commands(AGENT, table)] == ["pytest"]

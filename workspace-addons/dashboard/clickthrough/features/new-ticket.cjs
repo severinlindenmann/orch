@@ -18,7 +18,7 @@ module.exports = {
     const under = save.y >= box.y + box.height && save.x < box.x + box.width;
     must(save.y + save.height <= page.viewportSize().height && under, 'Save ticket is not under the request in the first screen');
     must(Math.abs(start.y - save.y) < 8 && start.x > save.x, 'Start now is not beside Save ticket');
-    must((await text()).includes('This may cost money'), 'the page does not say what Start now costs');
+    must((await text()).includes('This uses paid helper time.'), 'the page does not say what Start now costs');
     await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 15000 });
     must((await text()).includes('Order the cake for Friday'), 'the new ticket page did not open after saving');

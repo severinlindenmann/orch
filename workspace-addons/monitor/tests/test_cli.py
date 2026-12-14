@@ -49,7 +49,7 @@ def test_helper_adds_a_rule_on_its_ticket_as_a_try_run(helper, capsys):
 
 def test_helper_turns_its_own_rule_on_only_after_a_try_run(helper, capsys, monkeypatch):
     root, _tid = helper
-    r = json.loads(run(capsys, *ADD)[1])
+    r = json.loads(run(capsys, *ADD, "--only-ticket")[1])
     rc, out, _err = run(capsys, "rule", "on", r["id"], "--json")
     assert rc == 2 and "try run" in json.loads(out)["error"]
     st = store.state(root)
@@ -59,6 +59,44 @@ def test_helper_turns_its_own_rule_on_only_after_a_try_run(helper, capsys, monke
     assert rc == 0
     on = store.find_rule(root, r["id"])
     assert on["state"] == "on" and on["allowed_by"].startswith("own run: agent:")
+
+
+def _tried(root, rid):
+    st = store.state(root)
+    st["rules"][rid] = {"tries": 1}
+    store.save_state(root, st)
+
+
+def test_only_ticket_stores_the_resolved_ticket_id(person, capsys):
+    """ORCH-3990: --only-ticket without --ticket uses the own ticket; with a key it stores the t_ id."""
+    root, tid = person
+    from orch import tickets
+
+    key = tickets.load(root, tid)["key"]
+    r = json.loads(run(capsys, *ADD, "--ticket", key, "--only-ticket")[1])
+    assert r["watch"]["ticket"] == tid and r["ticket"] == tid
+
+
+def test_helper_only_ticket_defaults_to_its_own_ticket(helper, capsys):
+    _root, tid = helper
+    r = json.loads(run(capsys, *ADD, "--only-ticket")[1])
+    assert r["watch"]["ticket"] == tid
+
+
+def test_helper_can_not_turn_on_a_rule_that_reaches_other_tickets(helper, capsys):
+    """ORCH-3990: a helper's own stop rule must watch only its ticket's programs; its own clean rule only the
+    entries a helper may clean by hand."""
+    root, _tid = helper
+    r = json.loads(run(capsys, *ADD)[1])  # no --only-ticket: every ticket's programs
+    _tried(root, r["id"])
+    rc, out, _ = run(capsys, "rule", "on", r["id"], "--json")
+    assert rc == 2 and "other tickets" in json.loads(out)["error"]
+    assert store.find_rule(root, r["id"])["state"] == "trying"
+    for entry, ok in (("uv-cache", 2), ("pytest-temp", 0)):
+        c = json.loads(run(capsys, "rule", "add", "--watch", f"folders:{entry}", "--when", "count>0", "--then",
+                           "clean", "--json")[1])  # fmt: skip
+        _tried(root, c["id"])
+        assert run(capsys, "rule", "on", c["id"], "--json")[0] == ok, entry
 
 
 def test_helper_can_not_widen_or_switch_builtins(helper, capsys):
@@ -179,3 +217,17 @@ def test_api_server_answers_only_reads(person):
         assert e.value.code in (403, 405)
     finally:
         srv.shutdown()
+
+
+def test_start_answer_is_one_line_orch_reads(person, capsys, monkeypatch):
+    """ORCH-4099: orch start reads an add-on's answer from its last output line. Monitor printed indented JSON,
+    so orch saw only '}' and never recorded Monitor's pid and page: the dashboard frame said Starting forever."""
+    from orch import services
+
+    from orch_monitor import service
+
+    monkeypatch.setattr(service, "start", lambda root: 4242)
+    monkeypatch.setattr(service, "page_url", lambda root: "http://127.0.0.1:8441")
+    rc, out, _ = run(capsys, "start", "--json")
+    assert rc == 0 and len(out.strip().splitlines()) == 1
+    assert services._answer(rc, out, "", "start") == {"running": True, "pid": 4242, "url": "http://127.0.0.1:8441"}

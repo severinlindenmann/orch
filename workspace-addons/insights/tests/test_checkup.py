@@ -7,7 +7,7 @@ import sys
 import pytest
 from conftest import FakeSession, calls
 from test_overview import request
-from test_settings import link, person
+from test_settings import link, person, post
 
 from orch_insights import actions
 from orch_insights.checkup import build_checkup, build_show
@@ -298,6 +298,18 @@ def test_light_listing_asks_no_orch(ws, monkeypatch):
     assert out["running"] is False and out["weekly"] == "unavailable" and out["proposals"] == []
 
 
+@pytest.mark.parametrize(
+    ("op", "args"),
+    [("checkup.accept", {"id": PID}), ("checkup.start", {}), ("checkup.weekly", {"value": "on"})],
+)
+def test_checkup_click_without_the_sign_in_runs_nothing(start_server, core, fake_session, op, args):
+    srv = start_server(orch_bin=core, session=fake_session)
+    # a page-looking request (Host, Origin, Sec-Fetch-Site all right) but no sign-in: no page secret
+    code, _, _ = post(srv, {"op": op, "args": args})
+    assert code == 403
+    assert calls(core) == []
+
+
 def test_session_is_a_fake_session_class():
     assert FakeSession.token and link  # imports used by the helpers above
 
@@ -308,3 +320,19 @@ def test_page_serves_the_card_script_and_markup(server):
     page = request(server, "/")[2].decode()
     assert 'id="checkup"' in page and "/web/checkup.js" in page
     assert page.index('id="checkup"') < page.index('id="overview"')  # the card sits above the overview
+
+
+@pytest.mark.parametrize("op", ["checkup.start", "checkup.test"])
+def test_ORCH_3806_start_gets_the_long_timeout_like_test(op, monkeypatch, tmp_path):
+    """Start reads the counts for its summary (~14 s at 4,469 runs): the 10 s write timeout cut it off."""
+    seen = {}
+
+    def fake(root, orch_bin, argv, timeout=None, deadline=None):
+        seen.update(timeout=timeout, room=deadline - actions.time.monotonic())
+        return 0, json.dumps({"ticket": "t_chk123", "result": "started"}), ""
+
+    monkeypatch.setattr(actions, "orch", fake)
+    args = {"id": PID} if op == "checkup.test" else {}
+    code, _, _ = actions.run_op(tmp_path, None, op, args, session=True)
+    assert code == 200
+    assert seen["timeout"] == actions.TEST_TIMEOUT and seen["room"] > actions.TEST_TIMEOUT

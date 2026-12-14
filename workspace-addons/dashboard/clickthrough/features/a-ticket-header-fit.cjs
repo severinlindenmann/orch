@@ -60,10 +60,17 @@ module.exports = {
     await tabs.waitFor();
     const over = await tabs.evaluate(e => e.scrollWidth - e.clientWidth);
     await shot('tabs-390', strip);
-    // ORCH-2627: the row may scroll, but no tab loses its count and the cut edge shows a fade (background with a local layer)
-    const tabInfo = await tabs.evaluate(e => ({ bg: getComputedStyle(e).backgroundImage, ox: getComputedStyle(e).overflowX,
+    // ORCH-2627, ORCH-3742: the row may scroll, but no tab loses its count and a cut edge shows the hint: components.js
+    // marks the row [data-more] and the hiding edge [data-more-end]/[data-more-start] (a fade and a chevron in components.css)
+    if (over > 1) await page.waitForFunction(() => {
+      const e = document.querySelector('.ticket-tabs');
+      return e && e.dataset.more !== undefined && (e.dataset.moreEnd !== undefined || e.dataset.moreStart !== undefined);
+    }, null, { timeout: 3000 }).catch(() => {});
+    const tabInfo = await tabs.evaluate(e => ({ ox: getComputedStyle(e).overflowX,
+      marked: e.dataset.more !== undefined && (e.dataset.moreEnd !== undefined || e.dataset.moreStart !== undefined),
+      chevron: e.dataset.moreEnd === undefined || getComputedStyle(e, '::after').opacity === '1',
       hidden: [...e.querySelectorAll('.tab-count')].filter(c => getComputedStyle(c).display === 'none').length }));
-    want(over <= 1 || (tabInfo.ox === 'auto' && /gradient/.test(tabInfo.bg)), `at 390 the tab row is ${over} px too wide and does not show that it scrolls`);
+    want(over <= 1 || (tabInfo.ox === 'auto' && tabInfo.marked && tabInfo.chevron), `at 390 the tab row is ${over} px too wide and does not show that it scrolls`);
     want(!tabInfo.hidden, `at 390 ${tabInfo.hidden} tab counts are hidden`);
     const phone = await page.evaluate(id => {
       const strip = document.querySelector('[data-key="ticket-strip-' + id + '"]');

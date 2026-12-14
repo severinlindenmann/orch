@@ -30,6 +30,10 @@ def fake_start(monkeypatch, claude):
 
     monkeypatch.setattr(runs, "start", start)
     monkeypatch.setattr(runs_live, "stop", stop)
+    # the plain terminal's shell is a real tmux server: a fake one (ORCH-4072, the session guard)
+    shells = set()
+    monkeypatch.setattr(sessions, "shell_on", lambda root, tid: tid in shells)
+    monkeypatch.setattr(sessions, "start_shell", lambda root, tid: shells.add(tid) is None)
     monkeypatch.setattr(runs, "running", lambda root, tid: tid in started)
     monkeypatch.setattr(
         runs, "read", lambda root, tid: {"permissions": modes.get(tid)} if tid in modes else None

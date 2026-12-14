@@ -33,13 +33,16 @@ The link lasts 7 days unless you say `--days N` (up to 90) or `--permanent`. Put
 
 ## Check before sharing
 
-Run `orch publish check <path>` to run the upload secret check locally, without connecting or uploading.
+Run `orch publish check <path>` to run the upload checks locally, without connecting or uploading.
 A folder with `app.toml` is checked as an app; another folder is checked as a page bundle, and a file as a
-single file. The command uses the same file selection and scanner as uploading, reports files left out
-of page bundles, and returns a nonzero exit code on refusal. Content refusals list the affected files
-without printing secret values. `--json` gives a machine-readable result.
+single file. The command uses the same file selection and checks as uploading, reports files left out
+of page bundles, and returns a nonzero exit code on refusal. `--json` gives a machine-readable result.
+The file, folder and app names and every path inside are scanned for secrets; what is inside the files is
+not (owner decision ORCH-4021, R5.2: compressed video and pictures always looked like secrets). Secret-looking
+files (below) are still left out of page bundles, and a single file with such a name or in such a folder is
+refused (ORCH-4024).
 
-This checks the local files, not whether a deployed app's pages or pictures load. Publishing scans again
+This checks the local files, not whether a deployed app's pages or pictures load. Publishing checks the names again
 so edits made after checking cannot bypass the check.
 
 ## Keep a link, change what is behind it
@@ -109,6 +112,7 @@ publish/
 - Blobs: `/var/lib/orch-publish/files/<id>` (ciphertext only).
 - Apps: `/srv/orch-publish/apps/<name>/` (code), `/var/lib/orch-publish/apps/<name>/data` (DATA_DIR).
 - Sweep every hour: deletes expired files and stops + removes expired apps. Env: `PUBLISH_MAX_FILE_MB` (100), `PUBLISH_DEFAULT_DAYS` (7), `PUBLISH_MAX_DAYS` (90).
+- Upload and storage limits (ORCH-4008): at most `PUBLISH_UPLOADS_AT_ONCE` (4) upload bodies (files and app bundles) are held in memory over all workspaces; a further one waits `PUBLISH_UPLOAD_WAIT_MS` (5000) for its turn, then gets 503 `busy`. One workspace reads at most `PUBLISH_UPLOADS_PER_WORKSPACE` (1; capped at a quarter of `PUBLISH_UPLOADS_AT_ONCE`, so a few workspaces cannot take every turn) uploads at once (a further one gets 429) and one app deploy (its place is taken before the bundle is read). An upload sending nothing for `PUBLISH_UPLOAD_IDLE_SECS` (30), taking longer than `PUBLISH_UPLOAD_SECS` (900), or past `PUBLISH_UPLOAD_GRACE_SECS` (30) averaging under `PUBLISH_UPLOAD_MIN_KBPS` (32) KB/s gets 408 (checked on the clock, so a trickle of bytes cannot hold a turn). 32 KB/s is about 0.26 Mbit/s: for honest workspaces on a weak uplink lower it, or 0 turns the floor off. An app bundle gives its turn back once read; it stays in memory through its deploy, one per workspace. Per workspace: `PUBLISH_WORKSPACE_MAX_FILES` (2000) files, `PUBLISH_WORKSPACE_MAX_MB` (5120) MB of stored file bytes and `PUBLISH_WORKSPACE_MAX_APPS` (20) apps; past them an upload or a new app gets 507 `quota_exceeded` (0 = no limit). The quota counts the stored blob bytes, never the size the client claims.
 - Start page (the bare address): says it is a private server, one line on what orch is and a "Get orch on GitHub" button. `ORCH_PUBLISH_OPERATOR_NAME`, `ORCH_PUBLISH_OPERATOR_ROLE` and `ORCH_PUBLISH_OPERATOR_URL` (http/https) add "This server is run by <name>, <role>" below it; without a name it shows "Made with orch.".
 
 ## Tests
@@ -151,6 +155,9 @@ orch-publish admin apps move <name> <workspace id> --dry-run   # then without --
 ```
 Publish has no groups (they live on the relay). `GET /admin/api/workspaces/<id>/removal` answers
 `removes: {files, apps}` (a separate route, so an older server answers 404 instead of deleting).
+A delete runs to its end even when the admin client gives up waiting (a running deploy of one of its apps is waited
+for). One that was cut off anyway (a restart) can be run again: both routes still answer while files or apps of the
+deleted workspace are left, its files are no longer served, and the hourly sweep removes what is left (ORCH-4010).
 
 `apps move` gives an app to another workspace (ORCH-2844). Its name, code, data folder and variables stay where they
 are (all are keyed by the app's name) and it is not restarted. The receiving workspace needs the apps right, and the
@@ -261,12 +268,20 @@ How a domain becomes the app's (`PUT /v1/apps/<name>/domain`, contracts/publish-
    The address check passes only when every address the name resolves to is one of `ORCH_PUBLISH_DOMAIN_IPS`.
 4. From the first good check the domain is `ready`: requests with that `Host` go to the app and nothing else (same
    rules as [Apps on their own host name](#apps-on-their-own-host-name): own origin, no sandbox, host-only cookies).
-   The TXT entry is not needed after that. Several workspaces may wait on one name; only the one with its own code in
-   DNS gets it, and then the others are told the name is used.
+   Several workspaces may wait on one name; only the one with its own code in DNS gets it, and then the others are
+   told the name is used.
+5. The TXT entry stays (ORCH-3687): the server looks the proof of a verified name up again at most every 6 hours (the
+   hourly sweep, or the proxy's question and "check again" when it is due). A lookup that misses it puts a
+   `problem` on the domain (status `waiting`, no new https) while the name is still served; found again (also at
+   once with "check again"), all is well. A lookup no resolver answered counts as nothing, and only one check at a
+   time looks the proof up. After 3 misses in a row the name is no longer the app's: nothing is served on it and the row waits for its
+   proof like a new name. When the proof entry holds another workspace's code and no longer the holder's, the name
+   changed hands: that workspace takes it at once when it stores or checks the name (with both codes the holder
+   keeps it). So a domain that lapsed or was sold stops showing the old app, and its new holder can claim it.
 
 A domain stops when the workspace removes it, the app is deleted or expires, the app turns to the private network,
-or the admin moves the app to another workspace. A verified name stays the app's until then, also when its DNS
-points elsewhere for a while; if a name changed hands outside (a domain was sold), the admin takes it away:
+the admin moves the app to another workspace, or its proof is gone (above). A verified name stays the app's while its
+proof is there, also when its addresses point elsewhere for a while. The admin can still take a name away by hand:
 `DELETE /admin/api/apps/<name>/domain` (the admin app list shows each app's `domain`).
 
 While own domains are on, the publish site itself answers only under its public name (and when the `Host` is a
@@ -376,6 +391,50 @@ Deploy a python app, then run each of these inside its container (`docker exec <
 Then run `ip -6 addr` (and `ip -6 route`) in the container: there must be no global or ULA IPv6 address.
 Do this on the edge machine before turning container mode on for the shared server.
 
+## Big files in S3 (`ORCH_PUBLISH_S3_*`)
+Optional, for the operator: big files go to an S3-compatible store (Garage, MinIO, AWS; path-style addresses) in the
+background, so they do not fill the publish disk. Users and apps notice nothing: uploads and deploys work as before,
+links stay the same. All settings empty = everything stays on this disk (today's behaviour).
+
+| Setting | |
+|---|---|
+| `ORCH_PUBLISH_S3_ENDPOINT` | S3 address publish talks to, no path (`https://s3.internal.example`) |
+| `ORCH_PUBLISH_S3_BUCKET` | bucket; the key needs read, write, list and delete on it |
+| `ORCH_PUBLISH_S3_KEY_ID`, `ORCH_PUBLISH_S3_SECRET_FILE` | access key id, and a file (mode 600) that holds its secret; never the secret inline |
+| `ORCH_PUBLISH_S3_REGION` | default `garage` |
+| `ORCH_PUBLISH_S3_THRESHOLD` | files at or above this move (`10MB` default; `500KB`, `1GB`); videos from 1 MB on |
+| `ORCH_PUBLISH_S3_PUBLIC_URL` | optional https address in front of the bucket (`https://files.example`); only pictures, audio and video of apps open to everyone are sent there by a presigned link (60 s). It must pass the Host header on unchanged |
+| `ORCH_PUBLISH_S3_PREFIX` | optional start of every object name; the leftover check looks only below it |
+| `ORCH_PUBLISH_S3_APPS` | per app: `travel=off, big=50MB` (`off` = no new moves for that app) |
+| `ORCH_PUBLISH_S3_CA_FILE` | optional PEM file of a private CA, for a store whose TLS is not from a public CA |
+
+Half-set or invalid settings stop the start (fail closed). With files in S3, clearing the settings, or naming another
+bucket or prefix, stops the start too and says how many files are there (they could not be served). The endpoint and
+the key may change (the same bucket on a new address).
+
+The store side: a bucket and a key with read, write, list and delete on it; no CORS needed. Set a lifecycle rule that
+aborts unfinished multipart uploads after a day: publish aborts its own on failure, but not while the store is off.
+
+What moves: shared files (`/f/`, ciphertext only; the key stays in the link) and files of static apps. Never: pages
+(`.html`, `.htm`, `.md`), `app.toml`, files of python, node and docker apps, an app's data folder.
+
+How: everything lands on the disk first. A mover (every minute, and right after an upload or deploy) uploads each big
+file (one PUT up to 16 MB, parts above; the SHA-256 of every body goes with the request, so the store refuses a changed body),
+checks its size, writes a pointer (`s3_objects` in `publish.db`), and only then removes the local copy. Object
+names: `<workspace>/files/<file id>/<random>` and `<workspace>/<app>/<version folder>/<path>`; a replace or a new app
+version gets new names, so a queued delete never hits a live object. A request reads the local copy first, then the
+pointer: shared files and everything of private apps stream through publish (Range passed on).
+
+Delete, replace, expiry, app removal and a new app version delete the old objects (a queue, retried while the store is
+off). While the store cannot be reached, big uploads stay on the disk and move later; files already in S3 answer
+`503` "This file is temporarily unavailable. Try again in a few minutes." with `Retry-After`, and the file page says so.
+Once a day the mover lists the store and counts objects older than a day that publish no longer knows (leftovers):
+logged and shown in `GET /admin/api/storage`, never deleted by itself. `orch publish list` shows "in S3" per file
+and how many files of each app are on publish and in S3.
+
+Test against a real store by hand: `ORCH_TEST_S3_ENDPOINT=… ORCH_TEST_S3_BUCKET=… ORCH_TEST_S3_KEY_ID=…
+ORCH_TEST_S3_SECRET_FILE=… cargo test --test bigfiles real_store -- --ignored` (writes and deletes below `orch-test/`).
+
 ## Not included
 Several admins, custom domains per app, app logs view, own databases beyond SQLite.
 
@@ -415,9 +474,14 @@ font. The expiry comes from the `X-Orch-Expires-At` header of `/f/<id>/blob`. No
 | everything else (Word, Excel, PowerPoint, zip and other archives, programs) | card with the file name, kind and size, "No preview … yet", Download file |
 
 Folder format: `contracts/crypto.md` "Folder bundle" (vector `contracts/vectors/publish-bundle-v1.json`). The CLI
-leaves out dot files and folders (`.env`, `.git`), `node_modules`, `__pycache__`, symlinks and secret-looking files
+leaves out dot files and folders (`.env`, `.git`), `node_modules`, `__pycache__`, `secrets/` folders, symlinks and secret-looking files
 (`*.pem`, `*.key`, `*.p8`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*.json`, `secrets.*`, ...), refuses
 names the viewer can't read (`\`, over 255 characters, not valid text), and prints the shared and left-out file names.
+An app (`orch publish app`) leaves out the same dot files and secret-looking files (its `secrets/` code folder stays in). A single file
+(`orch publish file <file>`, the dashboard's Share) follows the same rule and is refused instead (ORCH-4024): its own
+name, the name a link points to, and every folder on its way (inside the workspace counted from the workspace folder,
+outside it the whole path). Inside `.orch` only a ticket's files (`.orch/tickets/<id>/files/`) and the dashboard's
+upload folder (`.orch/run/share/`) are shared.
 
 How HTML stays safe (for security review):
 - The file page itself keeps a strict CSP: `script-src 'self'` (no inline, no eval), `img-src 'self' data: blob: https:` (https for images in markdown),

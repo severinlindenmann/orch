@@ -26,6 +26,7 @@ Routes (all POST, the fence ran; the first four need no sign-in, like the sign-i
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import time
 
@@ -65,10 +66,29 @@ def secure(h) -> bool:
 
 
 def _addr(h) -> str:
+    """Who counts for the wrong-try limit: the socket peer; when the peer is this machine (the https proxy in front),
+    the right-most X-Forwarded-For entry, the one that proxy added (as the relay's client_addr). Without this every
+    person behind the proxy shared one count, and 30 wrong tries locked everyone out (ORCH-3706). It only keys the
+    count; it never lets anyone in."""
     try:
-        return str(h.client_address[0])
+        peer = str(h.client_address[0])
     except (AttributeError, IndexError, TypeError):
         return ""
+    try:
+        loopback = ipaddress.ip_address(peer.removeprefix("::ffff:")).is_loopback
+    except ValueError:
+        return peer
+    if not loopback:
+        return peer
+    try:
+        values = h.headers.get_all("X-Forwarded-For") or []
+    except AttributeError:
+        return peer
+    parts = [x.strip() for v in values for x in str(v).split(",")]
+    try:
+        return str(ipaddress.ip_address(parts[-1])) if parts else peer
+    except ValueError:
+        return peer
 
 
 def _json(h, code: int, obj: dict, extra: dict | None = None):
@@ -97,7 +117,9 @@ def _session_answer(h, pid: str, gen: int, extra: dict | None = None):
     if not s:
         return _text(h, 503, "The sign-in could not be saved. Try again.")
     p = signin.person(h.root, pid) or {}
-    max_age = int(s["expires"] - time.time())
+    # the cookie lives to the hard cap; the server record ends the session IDLE_DAYS after its last use (a use
+    # renews only the record, the cookie is never sent again), like the link door's cookie_life (ORCH-3714)
+    max_age = dl.CAP_DAYS * 86400
     body = {"secret": s["page"], "login": "password", "person": p.get("name"), **(extra or {})}
     return _json(
         h,

@@ -161,7 +161,10 @@ def test_only_tools_with_a_renew_step(proj):
     s = renew.spec(proj, "claude")
     assert s["argv"][1:] == ["auth", "login"] and s["helper"] == "claude"
     assert all(p.startswith("https://") and p.endswith("/") for p in s["links"])
-    assert renew.spec(proj, "codex") is None and renew.spec(proj, "gh") is None
+    # ORCH-3732: orch starts `codex login` too (its link on auth.openai.com), so no page names a terminal
+    c = renew.spec(proj, "codex")
+    assert c["argv"][1:] == ["login"] and c["links"] == ["https://auth.openai.com/"]
+    assert renew.spec(proj, "gh") is None
     with pytest.raises(Refused):
         renew.start(proj, "gh")
     with pytest.raises(Refused):
@@ -214,7 +217,7 @@ def test_go_on_starts_only_tickets_that_wait_for_this_login(proj, run, new_ticke
 
 def test_after_checks_again_and_goes_on_only_when_it_works(proj, monkeypatch):
     rows = {"items": [{"name": "claude", "state": "renew", "helper": "claude", "ends_at": None}]}
-    monkeypatch.setattr(health, "check", lambda root: rows)
+    monkeypatch.setattr(health, "check", lambda root, **kw: rows)
     went = []
     monkeypatch.setattr(renew, "go_on", lambda root, helper: went.append(helper) or ["X-1"])
     assert renew.after(proj, "claude")["went_on"] == [] and went == []

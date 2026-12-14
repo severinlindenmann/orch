@@ -3,7 +3,7 @@ name = "orch-usage"
 version = "0.1.0"
 description = "Usage: every account the helpers spend on, its limits, its order and a history of every change."
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["tzdata>=2024.1; sys_platform == 'win32'"]
 
 # Module only: orch finds orch-addon.toml next to it (find_spec) and never imports it.
 [project.entry-points."orch.addons"]

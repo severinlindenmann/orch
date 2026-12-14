@@ -1054,6 +1054,9 @@ function ticketActor(by, person, t) {
   const listed = window.DashHelpers.listedName && window.DashHelpers.listedName(person || by);
   if (listed) return listed;
   if (typeof chatDmName === 'function' && chatDmName(by)) return chatDmName(by);  // another workspace answered: its contact name
+  // ORCH-3739: a line another workspace's message made names that workspace, never its raw id
+  const relay = /^agent:relay from (\S+)$/.exec(by || '');
+  if (relay) return window.DashHelpers.relaySender(relay[1], state, t);
   return /^agent:/.test(by || '') || array(state.settings?.agents).some(a => a.name === by) ? window.DashHelpers.agentLabel(state.settings, {agent:String(by).replace(/^agent:/, '')}) : name(window.DashHelpers.personName(by, state));
 }
 // A small chip per proof worth opening: a file opens its preview, a PR or web address opens in a new tab.
@@ -1517,7 +1520,7 @@ const addonTag = e => {
 // Every line the Activity tab shows for a choice of All / People / Helper, newest first: the history lines the kit
 // has words for and the helper's runs. The tab's count, the Overview's last three and "Show all N" read this one list.
 function activityRows(t, actor = ticketHistoryActor) {
-  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me, state).map(v => [v.entry, v]));
+  const views = new Map(window.DashHelpers.historyView(array(t.history), t.checklist, state?.me, state, t).map(v => [v.entry, v]));
   const rows = ticketHistoryEntries(t, actor).filter(e => views.has(e)).map(e => ({at:Date.parse(e.at) || 0, iso:e.at, entry:e, view:views.get(e)}));
   for (const r of ticketRuns(t, actor)) rows.push({at:runAt(r), iso:new Date(runAt(r)).toISOString(), run:r});
   return rows.sort((a, b) => b.at - a.at);  // stable: the same time keeps the history's order
@@ -1619,7 +1622,7 @@ function conversationEntries(t, files = []) {
   });
   history.forEach(e => { const m = QUESTION_LINE.exec(String(e?.text || '').trim()); if (m && (shownQ.has(m[1]) || openQ.has(m[1]))) drop.add(e); });
   // 3. the other story lines, as the kit words them (same dedupe as Activity)
-  const views = window.DashHelpers.historyView(history, checklist, state?.me, state);
+  const views = window.DashHelpers.historyView(history, checklist, state?.me, state, t);
   const events = [];
   for (const view of views) {
     const e = view.entry;
@@ -1666,6 +1669,11 @@ function convDay(entry) { return entry.at == null ? 'Earlier' : ticketHistoryDay
 const convTime = entry => entry.at == null ? null : h('time', {className:'meta', datetime:new Date(entry.at).toISOString()},
   (iso => entry.at > Date.now() + 86400000 || !window.UI?.clock ? time(iso) : window.UI.clock(iso))(new Date(entry.at).toISOString()));
 // "lume · <tool> started" reads as a sentence: "lume started the helper (<tool>)"
+// Same rule as ticketFileEntries: a folder with a web page in it is ONE site, so chat and Files tab count alike.
+function foldSiteFiles(files) {
+  const dirs = new Set(files.filter(f => f.file.name.includes('/') && viewerKind(f.file.name) === 'page').map(f => f.file.name.slice(0, f.file.name.lastIndexOf('/') + 1)));
+  return files.filter(f => viewerKind(f.file.name) === 'page' || ![...dirs].some(d => f.file.name.startsWith(d)));
+}
 function convFiles(t, files, max = 3) {
   return [files.slice(0, max).map(f => ticketFileRow(t, f.kind, f.file)),
     files.length > max ? h('p', {className:'meta'}, '+ ' + (files.length - max) + ' more on the Files tab') : null];
@@ -1691,10 +1699,10 @@ function convEntry(t, x) {
       h('p', {}, 'Added a file'), convFiles(t, x.files.map(file => ({kind:'artifacts', file}))));
   }
   if (x.kind === 'files') {
-    const n = x.files.length;
+    const shown = foldSiteFiles(x.files), n = shown.length;  // the Files tab's count: a web page's folder is one site
     return h('article', {className:'history-msg', 'data-key':'history-files-' + x.files[0].file.name},
       h('div', {className:'history-msg-h'}, h('b', {}, 'Helper'), h('span', {className:'grow'}), convTime(x)),
-      h('p', {}, x.label ? 'Added ' + (n === 1 ? 'a file' : n + ' files') + ' · ' + x.label : 'Added ' + (n === 1 ? 'a file' : n + ' files')), convFiles(t, x.files));
+      h('p', {}, x.label ? 'Added ' + (n === 1 ? 'a file' : n + ' files') + ' · ' + x.label : 'Added ' + (n === 1 ? 'a file' : n + ' files')), convFiles(t, shown));
   }
   if (x.kind === 'run') {
     return h('div', {className:'history-event', 'data-key':'history-run-' + x.run.id},
@@ -2111,7 +2119,42 @@ function ghRepo(t) {
   for (const other of others) { const m = ghUrls(other)[0]; if (m) return m[1]; }
   return null;
 }
+// ORCH-3940: a file of this ticket named in plain text (a summary, a message: "Overview page added (x.html)") opens
+// that file; before, the name was text only and the person did not find the file. Only names the Files tab lists.
+function fileLinkTargets(t) {
+  if (snapshot || typeof resultFiles !== 'function') return [];
+  const seen = new Set(), out = [];
+  for (const {kind, file} of resultFiles(t)) {
+    const name = String(file?.name || '');
+    if (!/[^./]\.[A-Za-z0-9]{1,8}$/.test(name) || seen.has(name)) continue;  // a name with a type (x.html), never a plain word
+    seen.add(name); out.push({kind, name});
+  }
+  return out.sort((a, b) => b.name.length - a.name.length);  // the longer name first: "a-2.html" before "a.html"
+}
+// `whole` and `from`..`to`: the part of the whole text looked at; the edges are read in the whole text, so a name
+// right after a link just made is still seen as part of a longer word.
+function linkFileNames(t, whole, targets = fileLinkTargets(t), from = 0, to = whole.length) {
+  if (!targets.length || from >= to) return from < to ? [whole.slice(from, to)] : [];
+  const edge = c => !c || !/[\w.\-/]/.test(c);  // the name is not part of a longer word or path
+  for (const f of targets) {
+    const end = i => i + f.name.length;
+    const fits = i => end(i) <= to && edge(whole[i - 1]) && (edge(whole[end(i)]) || (whole[end(i)] === '.' && edge(whole[end(i) + 1])));
+    let at = whole.indexOf(f.name, from);
+    while (at >= 0 && end(at) <= to && !fits(at)) at = whole.indexOf(f.name, at + 1);
+    if (at < 0 || end(at) > to) continue;
+    const a = h('a', {href:fileUrl(t.id, f.kind, f.name), 'data-key':'file-link-' + f.name}, f.name);
+    a.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); previewFile(t.id, f.kind, f.name); });
+    return [...linkFileNames(t, whole, targets, from, at), a, ...linkFileNames(t, whole, targets, end(at), to)];
+  }
+  return [whole.slice(from, to)];
+}
 function linkRefs(t, value) {
+  const out = linkGhRefs(t, value), targets = fileLinkTargets(t);
+  if (!targets.length) return out;  // nothing to link: what it gave before (a string stays a string)
+  const linked = (Array.isArray(out) ? out : [out]).flatMap(x => typeof x === 'string' && x ? linkFileNames(t, x, targets) : [x]);
+  return linked.length === 1 && typeof linked[0] === 'string' ? linked[0] : linked;
+}
+function linkGhRefs(t, value) {
   const s = clean(value);
   if (!/(^|[^\w&/])#\d/.test(s)) return s;
   const repo = ghRepo(t);
@@ -2269,6 +2312,8 @@ function ticketStripModel(t, run, fresh) {
   if (prep) {
     const said = {waiting:'In line to be prepared. Start still works.', preparing:'Preparing: reading the links and filling in the ticket.',
       prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet. Start still works.'}[prep.state];
+    // ORCH-3774: Save while the helper is signed out starts nothing; the one line says what it waits for
+    if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state};
     return {...m(said), prepare:prep.state};
   }
   if (run?.running || run?.state === 'maybe-stale') {
@@ -2701,6 +2746,9 @@ async function lookupTicket(id, entry) {
   for (;;) {
     try {
       const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
+      // ORCH-3709: the sign-in ended: the sign-in notice says so (session.js); never poll on, never "ticket gone".
+      // Forgotten, so the next look after the sign-in starts again.
+      if (res.status === 401 || res.status === 403) { ticketLookups.delete(id); return; }
       if (res.ok) { mutation++; accept(await res.json()); if (ticketOf(id)) { ticketLookups.delete(id); return; } }
     } catch (_) { /* Try again until the time is up. */ }
     if (Date.now() >= stop) break;
@@ -2919,6 +2967,48 @@ function ticketMenuItem(icon, label, click, key, attrs = {}, after = null) {
   return node;
 }
 // ORCH-248: "Show me the plan first" stays visible on the ticket after it was made (the plan card only shows while the plan waits).
+// ORCH-4061 (owner picked variant C of draft ORCH-4055): a ticket that starts after another one. The waiting ticket says
+// after which and when, with Start now and Remove the wait (both a ticket.patch on the revision shown, so a wake by
+// the watcher meanwhile is never undone); the other ticket says what starts next. A dropped other ticket asks its one
+// question (the core's Start anyway / Drop it too) in the question card above. Styles: kit .wait-card.
+const START_WHEN_WORDS = {review:'is in Review', done:'is Done'};
+const startWhenEvent = w => START_WHEN_WORDS[w?.on] || 'is in Review or Done';
+const startWhenSame = (o, ref) => !!o && typeof ref === 'string' && ref !== '' && (o.id === ref || String(o.key || '').toLowerCase() === ref.toLowerCase());
+function startWhenLink(o, ref) {
+  return o ? h('a', {href:href(o.id)}, (o.key || o.id) + ' · ' + clean(o.title || '')) : h('span', {}, /^t_[a-z0-9]+$/.test(String(ref)) ? 'another ticket' : clean(ref));
+}
+function ticketStartWhenCard(t) {
+  const w = t.waiting_on || {};
+  let waits = null;  // a ticket in a chain both waits and has one waiting on it: both cards
+  if (t.status === 'waiting' && w.kind === 'ticket' && w.ref && !questions(t).length) {
+    // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
+    const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
+    const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
+    const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
+    const now = other ? (other.key || other.id) + ' is ' + window.DashHelpers.statusWord(other.status, other.started) + ' now.' : 'That ticket is not found here.';
+    const clear = async (start) => {
+      const r = await act('ticket.patch', {ticket:t.id, data:{status:'ready'}, if_revision:t.revision});
+      if (!r?.ok) return;
+      if (!start) { window.orch.toast('The wait is removed. The ticket is in To do.', 'ok'); return; }
+      const run = await act('run.start', {ticket:t.id}, {quiet:true});
+      if (!run?.ok) window.orch.toast('The wait is removed, but the helper did not start: ' + (run?.text || 'try Start helper') + '.', 'error');
+    };
+    waits = h('section', {className:'wait-card', 'aria-label':'Starts by itself', 'data-key':'start-when-' + t.id},
+      h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
+      h('p', {className:'meta'}, now),
+      h('div', {className:'actions'},
+        ticketButton('Start now', 'sm outline', () => clear(true), {'data-action':'start-when-now'}),
+        ticketButton('Remove the wait', 'sm ghost', () => clear(false), {'data-action':'start-when-remove'})));
+  }
+  if (['done', 'dropped'].includes(t.status)) return waits;
+  const next = tickets().filter(o => o && o.status === 'waiting' && o.waiting_on?.kind === 'ticket' && (startWhenSame(t, o.waiting_on.ref)));
+  if (!next.length) return waits;
+  const words = [...new Set(next.map(o => startWhenEvent(o.waiting_on).replace(/^is /, '')))].join(' or ');
+  const links = next.flatMap((o, i) => [i ? ', ' : null, startWhenLink(o)]);
+  const nextCard = h('section', {className:'wait-card next', 'aria-label':'Next', 'data-key':'start-when-next-' + t.id},
+    h('p', {}, 'Next: ', ...links, (next.length > 1 ? ' start' : ' starts') + ' when this is ' + words + '.'));
+  return waits ? [waits, nextCard] : nextCard;
+}
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
   const planned = array(t.questions).some(q => String(q.text || '').startsWith('Plan ready') && q.answer != null);
@@ -3051,6 +3141,7 @@ function detail(t) {
     fresh && !openQuestions.length && ticketNoHelperTool() ? ticketTwoWays(t) : null,
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
+    ticketStartWhenCard(t),
     ticketPlanFirstLine(t, !!planQ),
     ticketReleaseLine(t),
     review ? ticketReviewCard(t) : null,
@@ -3365,6 +3456,8 @@ function mountQuestion(host, q, context = {}) {
   let sendAnswer;
   const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text)}, {
     plain:context.plain === true,
+    compact:context.compact === true,
+    fill:context.fill === true,
     // ORCH-3069: Discard settles a question that no longer matters; the helper is told and the ticket can move on
     discard: async () => {
       const lock = context.lock || host.dataset.key;

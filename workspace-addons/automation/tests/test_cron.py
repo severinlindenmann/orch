@@ -258,3 +258,54 @@ def test_in_a_while_is_one_wake_up():
     assert plain.parse("in 2 hours", "UTC", now).until == "2026-11-04T11:00:00Z"
     assert plain.parse("in 3 days", "UTC", now).until == "2026-11-07T09:00:00Z"
     assert plain.parse("in 90 minutes", "UTC", now).cron is None
+
+
+def test_a_date_that_never_comes_is_not_valid_and_never_raises():
+    """ORCH-3795: croniter calls 30 Feb valid, then raises when asked for its time."""
+    for never in ("0 0 30 2 *", "0 0 31 4 *", "0 0 31 2,4 *"):
+        assert not valid(never)
+        assert last_due(never, T(8)) is None and next_after(never, T(8)) is None
+        assert not is_due(never, T(0, d=1), T(8))
+    assert valid("0 0 31 * *") and next_after("0 0 31 * *", T(8)).day == 30  # 30 Nov: the month's last day
+
+
+def test_a_repeat_on_30_february_never_stops_the_others(ws):
+    from conftest import add_ticket, runs_started
+
+    from orch_automation.loop import Scheduler
+
+    add_ticket(ws, "t_bad00001", ext={"automation": {"recurring": True, "cron": "0 0 30 2 *"}})
+    add_ticket(ws, "t_ok000001", ext={"automation": {"recurring": True, "cron": "0 7 * * *"}})
+    assert Scheduler(ws).tick(T(8)) == ["t_ok000001"]
+    assert runs_started(ws) == ["t_ok000001"]
+
+
+def test_one_ticket_that_breaks_the_pass_never_stops_the_others_or_the_loop(ws, monkeypatch, capsys):
+    from conftest import add_ticket
+
+    from orch_automation import loop as loop_mod
+    from orch_automation.loop import Scheduler
+
+    add_ticket(ws, "t_bad00002", ext={"automation": {"recurring": True, "cron": "0 7 * * *"}})
+    add_ticket(ws, "t_ok000002", ext={"automation": {"recurring": True, "cron": "0 7 * * *"}})
+    real = loop_mod.is_due
+
+    def boom(expr, since, now, tz=None):
+        if boom.tid == "t_bad00002":
+            raise RuntimeError("broken")
+        return real(expr, since, now, tz)
+
+    s = Scheduler(ws)
+    orig = s.tick_ticket
+
+    def track(t, *a):
+        boom.tid = t["id"]
+        return orig(t, *a)
+
+    monkeypatch.setattr(loop_mod, "is_due", boom)
+    monkeypatch.setattr(s, "tick_ticket", track)
+    assert s.tick(T(8)) == ["t_ok000002"]
+    assert "t_bad00002: pass failed: RuntimeError: broken" in capsys.readouterr().out
+    monkeypatch.setattr(s, "tick", lambda now: (_ for _ in ()).throw(RuntimeError("whole pass")))
+    s.run_forever(once=True)  # returns instead of ending the process with a traceback
+    assert "pass failed: RuntimeError: whole pass" in capsys.readouterr().out

@@ -16,17 +16,50 @@ jobs:
   outside:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      again: ${{ steps.check.outputs.again }}
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: scripts/live_check.py
           sparse-checkout-cone-mode: false
+      # Exit 3: this GitHub machine got no connection to the servers at all (12 Dec 18:01, 21:01, 22:20: every
+      # IPv4 connection timed out, the next run passed). That says nothing about relay or publish, so the job
+      # below tries once more on a fresh machine and only its result counts. Any other failure is red here.
       - name: Check from outside
+        id: check
+        run: |
+          python3 scripts/live_check.py --where outside --out live-check.json | tee -a "$GITHUB_STEP_SUMMARY"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" = 3 ]; then
+            echo "again=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::No connection to the servers from this machine; trying once more on another one"
+            exit 0
+          fi
+          exit "$rc"
+        shell: bash {0}
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: live-check
+          path: live-check.json
+          retention-days: 14
+  outside-again:
+    needs: outside
+    if: ${{ needs.outside.outputs.again == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/live_check.py
+          sparse-checkout-cone-mode: false
+      - name: Check from outside, on another machine
         run: python3 scripts/live_check.py --where outside --out live-check.json | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash -o pipefail {0}
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: live-check
+          name: live-check-again
           path: live-check.json
           retention-days: 14

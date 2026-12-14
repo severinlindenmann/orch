@@ -59,6 +59,7 @@ from orch import (
     runs,
     runs_live,
     runwatch,
+    startwhen,
     stuck,
     tickets,
 )
@@ -82,6 +83,10 @@ STATE_MAX = 256 * 1024
 # ORCH-642: "working" this long with no hook: look whether it stopped on the limit
 STUCK_WORKING_SECONDS = 2 * 60
 CARRY_AGAIN_SECONDS = 10 * 60  # a carry-on that did not take is sent again after this
+# ORCH-4101: a git or gh step (push, fetch, pr create) running this long with the helper idle at its prompt
+# has likely hung: noted on the ticket once, and no longer a reason to keep the slot ...
+GIT_FLAG_MINUTES = 10
+GIT_STOP_MINUTES = 30  # ... and stopped (its shell and everything under it) after this
 
 
 def _state_path(root: Path) -> Path:
@@ -224,6 +229,32 @@ def _waits(info: dict) -> list[dict]:
     return info.get("waiting_on") or []
 
 
+def _hung(w: dict) -> bool:
+    """A git or gh step (never a `--watch`) that has run GIT_FLAG_MINUTES or more."""
+    return bool(w.get("hang_prone")) and _step_age(w) >= GIT_FLAG_MINUTES * 60
+
+
+def _step_age(w: dict) -> int:
+    """How long the git program itself has run, not the shell around it (`uv run pytest && git push`)."""
+    age = w.get("step_seconds")
+    return age if isinstance(age, int) else 0
+
+
+def _stop_hung(row: dict) -> list[str]:
+    """End each hung step's shell with everything under it. The pid is looked up again first: it must still
+    be a shell the same agent started (never a number that went to another process meanwhile)."""
+    agent = (row.get("rec") or {}).get("agent_pid")
+    now_cmds = {c["pid"]: c for c in runwatch.tool_commands(agent, runwatch._ps_rows())}
+    stopped = []
+    for w in row["hung"]:
+        c = now_cmds.get(w.get("pid"))
+        if not c or not c.get("hang_prone") or _step_age(c) < max(_step_age(w), GIT_STOP_MINUTES * 60):
+            continue  # ended, or another step (younger) under that shell now: never stopped
+        if runs.kill_tree(c["pid"]):
+            stopped.append(f"{c['label']} ({runwatch.span(_step_age(c))})")
+    return stopped
+
+
 def limit_of(root: Path, rec: dict) -> dict | None:
     """The usage-limit stop a live session shows (the last answer in its saved conversation), or None."""
     sid = rec.get("session")
@@ -296,7 +327,18 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
             continue  # Chat, Manager, no-ticket sessions: a person talks to them; never nudged or ended
         info = runwatch.describe(root, tid, rec, table)
         waits = _waits(info)
-        if any(w.get("kind") == "command" for w in waits):
+        cmds = [w for w in waits if w.get("kind") == "command"]
+        hung = [w for w in cmds if _hung(w)]
+        if cmds and len(hung) == len(cmds):
+            # every command left is a git or gh step that should have ended long ago: it hangs (ORCH-4101)
+            stop = [w for w in hung if _step_age(w) >= GIT_STOP_MINUTES * 60]
+            row = {"ticket": tid, "key": _key(t), "run": rec["run"], "rec": rec, "hung": stop or hung}
+            if stop:
+                out.append({**row, "action": "stop_git"})
+            elif (state.get(f"git:{tid}") or {}).get("run") != rec["run"]:
+                out.append({**row, "action": "flag_git"})
+            continue
+        if cmds:
             continue  # a CI watcher, a test run or its own background helpers: it is waiting on purpose
         if _queued_pr(queue, waits):
             continue  # it waits on a pull request in the merge queue: the queue's verdict wakes it
@@ -405,21 +447,15 @@ def _wakes(root: Path) -> list[dict]:
                     }
                 )  # fmt: skip
             continue
-        try:
-            other = tickets.load(root, tickets.resolve(root, str(w.get("ref") or "")))
-        except Exception:  # noqa: BLE001, S112 - an unknown ticket wakes nothing
-            continue
-        if other.get("status") in FINISHED:
-            out.append(
-                {
-                    "ticket": t["id"], "key": _key(t), "action": "wake", "t": t,
-                    "other": _key(other), "other_status": other.get("status"),
-                }
-            )  # fmt: skip
+        seen = startwhen.look(root, t, w)  # ORCH-4060: Review or Done as the wait asks, never Dropped
+        if seen is not None:
+            out.append({"ticket": t["id"], "key": _key(t), "t": t, "w": w, **seen})
     return out
 
 
-def wake_text(row: dict) -> str:
+def wake_text(row: dict, root: Path | None = None) -> str:
+    if row.get("kind") != "pr" and root is not None:
+        return startwhen.wake_text(root, row)
     if row.get("kind") == "pr":
         return (
             f"The helper watcher: {row['other']}, which you waited on, is {row['other_status']} now. "
@@ -579,6 +615,8 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     done = []
     if not dry_run:
         done += _computer_switch(root, state, now)
+        done += _lift_holds(root, now)
+        done += _free_stale_claims(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]
@@ -609,11 +647,32 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             state.pop(tid, None)
         elif action == "nudge":
             line = _nudge(root, row, state, now)
+        elif action == "flag_git":
+            state[f"git:{tid}"] = {"run": row["run"], "at": _iso(now)}
+            what = ", ".join(w["what"] for w in row["hung"])
+            line = (
+                f"The helper is idle while a git step still runs: {what}. It has likely hung; orch stops it "
+                f"after {GIT_STOP_MINUTES} min."
+            )
+        elif action == "stop_git":
+            stopped = _stop_hung(row)
+            if stopped:
+                line = (
+                    f"Stopped a git step that hung with the helper idle: {', '.join(stopped)}. The helper's "
+                    "slot is free again."
+                )
         elif action == "forget":
             state.pop(tid, None)
+        elif action == "ask":
+            with contextlib.suppress(Exception):
+                if startwhen.ask(root, row["t"], row["w"], row["why"], row["other"], BY):
+                    done.append({**public, "done": True, "text": ""})
         elif action == "wake":
-            tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
-            runs.pending_add(root, tid, BY, "event", wake_text(row), VIA)
+            if row.get("kind") == "pr":
+                tickets.wait(root, tid, None, None, BY, clear=True)  # it is Working again: never woken twice
+            elif not tickets.clear_wait_if(root, tid, row["w"], BY):
+                continue  # ORCH-4060: another pass or a click cleared it first and starts it: never twice
+            runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
             try:
                 r = runs.start(root, tid, runs_live.AUTOMATION_BY)
                 how = f"run {r['run']}"
@@ -624,7 +683,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             what = (
                 f"which it waited on, is {row['other_status']}"
                 if row.get("kind") == "pr"
-                else "the ticket it waited on, is finished"
+                else f"the ticket it waited on, is {startwhen.WORDS.get(row['other_status'], 'finished')}"
             )
             line = f"Started the helper again: {row['other']}, {what} ({how})."
         elif action == "leave":
@@ -650,7 +709,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     live_runs = {r["ticket"]: r["run"] for r in runs_live.records(root)}
     for tid in list(state):
         s = state[tid]
-        if tid.startswith(("carry:", "own:")):
+        if tid.startswith(("carry:", "own:", "git:")):
             if live_runs.get(tid.partition(":")[2]) != s.get("run"):
                 state.pop(tid)
             continue
@@ -674,6 +733,44 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     except Exception as e:  # noqa: BLE001 - a broken dispatcher never stops the watcher's own pass
         disp = {"on": True, "error": str(e)}
     return {"paused": False, "actions": done, "queue": queue(root), "dispatcher": disp}
+
+
+def _free_stale_claims(root: Path, now: float) -> list[dict]:
+    """ORCH-4073: a claim made by hand whose session or job is gone (runs.stale_hand_claim) no longer holds
+    its ticket from the dispatcher below; a ticket still Working is Ready again."""
+    out = []
+    for rec in runs_live.records(root):
+        tid = rec["ticket"]
+        try:
+            line = runs.stale_hand_claim(root, tid, now)
+        except Exception:  # noqa: BLE001 - one broken record never stops the watcher's own pass
+            continue
+        if not line:
+            continue
+        runs.settle(root, tid, BY, say=False)
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, line, BY)
+        key = runs_live.ref(root, tid)
+        out.append({"ticket": tid, "key": key, "action": "free", "done": True, "text": line})
+    return out
+
+
+def _lift_holds(root: Path, now: float) -> list[dict]:
+    """ORCH-4047: a start hold an add-on put on a ticket (startask.hold) ends after startask.HOLD_S, so the
+    dispatcher below may start the ticket (and that start asks the add-ons again)."""
+    from orch import startask
+
+    try:
+        lines = startask.expire(root, now)
+    except Exception:  # noqa: BLE001 - a broken add-on never stops the watcher's own pass
+        return []
+    out = []
+    for line in lines:
+        key, _, why = line.partition(": ")
+        out.append(
+            {"ticket": None, "key": key, "action": "lift", "done": True, "text": f"no longer held: {why}"}
+        )
+    return out
 
 
 def _nudge(root: Path, row: dict, state: dict, now: float) -> str:
@@ -753,6 +850,8 @@ WORDS = {
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",
     "switched": "no longer held (the account was switched on this computer)",
+    "flag_git": "noted: a git step seems to hang",
+    "stop_git": "a hung git step stopped",
 }
 
 

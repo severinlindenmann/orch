@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, remote, rules, store
+from . import act, api, catalogue, charts, remote, rules, store
 from .rules import RuleError
 
 ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
@@ -95,6 +95,10 @@ def own_ticket() -> str | None:
     return t if t and rules.TID_RE.match(t) else None
 
 
+# The cleans a helper may run itself (by hand or through its own rule); every other entry is the person's.
+HELPER_CLEANS = ("test-homes", "pytest-temp", "vm-run-logs")
+
+
 def helpers_own(r: dict) -> bool:
     """The rule belongs to the ticket of the helper run calling (never true without a ticket on both sides)."""
     mine = own_ticket()
@@ -106,7 +110,8 @@ def helpers_own(r: dict) -> bool:
 
 def emit(args, data, text: str) -> int:
     if getattr(args, "json", False):
-        print(json.dumps(data, ensure_ascii=False, indent=1))
+        # one line: orch reads an add-on's answer from its last output line (start/stop, ORCH-4099)
+        print(json.dumps(data, ensure_ascii=False))
     else:
         print(text)
     return 0
@@ -205,7 +210,10 @@ def cmd_computer(args, root: Path) -> int:
     if c is None:
         raise Refused(f"Monitor reads no computer {name}. See them: orch monitor computers")
     if args.sub == "remove":
-        remote.remove(root, name)
+        try:
+            remote.remove(root, name)
+        except ValueError as e:
+            raise Refused(str(e)) from None
         looks = remote.saved(root)
         looks.pop(name, None)
         remote.save_looks(root, looks)
@@ -321,6 +329,14 @@ def rule_on(args, root: Path, r: dict, who: str) -> int:
         # option C (owner q10): a helper may turn on its own run's rule, after it saw a try run; nothing wider
         if r.get("builtin") or not helpers_own(r) or r.get("wide") or r["watch"].get("started_by", "orch") != "orch":
             raise Refused(WHO_PERSON)
+        # ORCH-3990: its own run's programs only, and only the cleans a helper may run by hand
+        if r["then"]["do"] == "stop" and r["watch"].get("ticket") != own_ticket():
+            raise Refused(
+                f"Rule {r['id']} would stop other tickets' programs too. Add one with --only-ticket, "
+                "or ask the person to turn this one on."
+            )
+        if r["then"]["do"] == "clean" and r["then"].get("entry") not in HELPER_CLEANS:
+            raise Refused(WHO_PERSON)
         if r["then"]["do"] in ("stop", "clean") and not rs.get("tries"):
             raise Refused(
                 f"Rule {r['id']} has not had a try run yet. See what it would do first: orch monitor dry-run {r['id']}"
@@ -347,8 +363,6 @@ def rule_add(args, root: Path, who: str) -> int:
         raise Refused(str(e)) from None
     if args.started_by and "programs" in watch:
         watch["started_by"] = args.started_by
-    if args.ticket and "programs" in watch and args.only_ticket:
-        watch["ticket"] = args.ticket
     then: dict = {"do": args.then}
     if args.pick:
         then["pick"] = args.pick
@@ -364,6 +378,9 @@ def rule_add(args, root: Path, who: str) -> int:
             ticket = tickets.resolve(root, ticket)
         except Exception:  # noqa: BLE001
             raise Refused(f"There is no ticket {ticket}. See your tickets: orch ticket list") from None
+    # ORCH-3990: the resolved id (t_...), also for the own ticket a helper gets by default
+    if ticket and "programs" in watch and args.only_ticket:
+        watch["ticket"] = ticket
     raw = {
         "schema": rules.SCHEMA,
         "id": rules.new_id(),
@@ -452,11 +469,12 @@ def cmd_dry_run(args, root: Path) -> int:
         raise Refused(f"There is no rule {args.id}. See the rules: orch monitor rules")
     if args.id and any(x["hit"] for x in out):
         # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
-        st2 = store.state(root)
-        rs = st2["rules"].setdefault(args.id, {})
-        rs["tries"] = rs.get("tries", 0) + 1
-        rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
-        store.save_state(root, st2)
+        with _state_locked(root):
+            st2 = store.state(root)
+            rs = st2["rules"].setdefault(args.id, {})
+            rs["tries"] = rs.get("tries", 0) + 1
+            rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
+            store.save_state(root, st2)
     lines = []
     for x in out:
         if x["hit"]:
@@ -509,9 +527,8 @@ def cmd_history(args, root: Path) -> int:
 
 
 def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int:
-    st = store.state(root)
     if verb == "clean" and target in catalogue.ENTRIES:
-        if not is_person(who) and target not in ("test-homes", "pytest-temp", "vm-run-logs"):
+        if not is_person(who) and target not in HELPER_CLEANS:
             raise Refused(WHO_PERSON)
         if act.paused(root):
             raise Refused("Automation is paused here (orch pause); nothing is cleaned. Turn it back on: orch resume")
@@ -528,6 +545,21 @@ def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int
         }
         store.audit(root, {"do": "clean", "entry": target, "by": who, **res})
         return emit(args, res, f"Cleaned {res['cleaned']} ({res['freed_gb']} GB). Next: orch monitor")
+    with _state_locked(root):
+        return _run_proposal(args, root, verb, target, who)
+
+
+@contextlib.contextmanager
+def _state_locked(root: Path):
+    """state.json read-change-save under the lock the loop's tick takes too (ORCH-3825)."""
+    with store.state_lock(root) as got:
+        if not got:
+            raise Refused("Monitor is busy saving what it saw. Try again in a moment.")
+        yield
+
+
+def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
+    st = store.state(root)  # read again under the lock: the loop may have saved since
     prop = st["proposals"].get(target)
     if not prop or prop["verb"] != verb:
         raise Refused(f"There is no Monitor suggestion {target} to {verb}. See what is open: orch monitor")
@@ -551,6 +583,62 @@ def cmd_stop_or_clean(args, root: Path, verb: str, target: str, who: str) -> int
         else f"Cleaned {res.get('cleaned', 0)} ({res.get('freed_gb', 0)} GB)"
     )
     return emit(args, res, f"{word}. Next: orch monitor log")
+
+
+def _size(p: Path) -> int:
+    try:
+        return p.stat().st_size
+    except OSError:
+        return 0
+
+
+def _mb(n: int) -> str:
+    return f"{n / 1_000_000:.1f} MB" if n >= 100_000 else f"{n / 1000:.0f} KB"
+
+
+def cmd_doctor(args, root: Path) -> int:
+    """Why Monitor looks wrong: is the loop running, the last look that failed, and how big its files are."""
+    from . import runfiles, service
+
+    st = store.state(root)
+    err = st.get("last_error") if isinstance(st.get("last_error"), dict) else None
+    pid = service.running_pid(root)
+    try:
+        log = runfiles.run_dir(root, "monitor") / "monitor.log"
+    except RuntimeError:
+        log = None
+    base = store.base(root)
+    sizes = {
+        "log": _size(log) if log else 0,
+        "audit": _size(base / "actions.jsonl") + _size(base / "actions.1.jsonl"),
+        "state": _size(base / "state.json"),
+    }
+    last_ok = st.get("checked_at")
+    data = {
+        "running": bool(pid),
+        **({"pid": pid} if pid else {}),
+        "last_look_at": api.iso(last_ok),
+        "last_error": {"at": api.iso(err.get("at")), "error": str(err.get("error", ""))} if err else None,
+        "log_bytes": sizes["log"],
+        "audit_bytes": sizes["audit"],
+        "state_bytes": sizes["state"],
+    }
+    lines = ["Monitor's loop is running." if pid else "Monitor's loop is not running. Start it: orch monitor start"]
+    lines.append(f"Last look: {data['last_look_at'] or 'none yet'}.")
+    if err:
+        newer = isinstance(last_ok, (int, float)) and isinstance(err.get("at"), (int, float)) and last_ok > err["at"]
+        lines.append(
+            f"Last error ({data['last_error']['at']}): {data['last_error']['error']}"
+            + (" Looks work again since." if newer else "")
+        )
+    else:
+        lines.append("No look has failed.")
+    lines.append(
+        f"Log {_mb(sizes['log'])}, actions {_mb(sizes['audit'])}, state {_mb(sizes['state'])}"
+        + (" (log: .orch/run/monitor/monitor.log)." if log else ".")
+    )
+    nxt = "orch monitor tick (one look by hand)" if err else "orch monitor"
+    return emit(args, data, "\n".join(lines) + f"\nNext: {nxt}")
 
 
 def cmd_clean_list(args, root: Path) -> int:
@@ -633,7 +721,7 @@ def view_doc(root: Path) -> dict:
             "type": "stat",
             "label": "Disk free" + (f" ({full})" if full else ""),
             "value": _n(f["disk_free_gb"], " GB"),
-            **({"tone": "warn"} if (f["disk_free_gb"] or 1e9) < 20 else {}),
+            **({"tone": "warn"} if f["disk_free_gb"] is not None and f["disk_free_gb"] < 20 else {}),
         },
         {"type": "stat", "label": "Helpers running", "value": f["helpers"]},
     ]
@@ -664,6 +752,7 @@ def view_doc(root: Path) -> dict:
         }
     )
     rd = api.rules_doc(root)
+    blocks.extend(charts.blocks(root, rd["rules"]))
     blocks.append(
         {
             "type": "table",
@@ -689,19 +778,77 @@ def view_doc(root: Path) -> dict:
     }
 
 
-def before_start(root: Path) -> dict:
-    """{"go": false, "why"} while a built-in hold rule fires and the loop is running; else {"go": true}."""
-    st = store.state(root)
+RESTART_EVERY_S = 600  # before-start starts a dead loop again at most this often (ORCH-3888)
+
+
+def before_start(root: Path, now: float | None = None, load_now=None, restart=None) -> dict:
+    """{"go": false, "why"} while a hold rule fires, its loop is alive and its reason is still true; else go.
+
+    A hold never outlives its cause (ORCH-3888, 10 Dec: the loop died, its hold kept helpers waiting 1.5 h):
+    - the loop has not looked in 3 rounds: nothing holds (a missing Monitor never blocks work, R1.1), and the
+      start check starts the loop again (at most once in RESTART_EVERY_S);
+    - a hold the loop did not confirm in 3 rounds does not hold;
+    - a load hold whose load is now under the rule's clear value does not hold (read here, now).
+    """
     from . import config
 
+    now = time.time() if now is None else now
+    st = store.state(root)
     cfg, _ = config.read(root)
-    checked = st.get("checked_at") or 0
-    if time.time() - checked > cfg["every_s"] * 3 + 30:
-        return {"go": True}  # the loop does not run: nothing holds (a missing Monitor never blocks work, R1.1)
-    holds = list((st.get("holds") or {}).values())
+    from .loop import HEARTBEAT_S
+
+    stale = max(cfg["every_s"] * 3 + 30, 2 * HEARTBEAT_S + cfg["every_s"])  # state.json is saved every 30 s
+    busy = store.busy_at(root)  # a long clean keeps the holds on
+    checked = max(st.get("checked_at") or 0, busy)
+    if now - checked > stale:
+        (restart or _restart_loop)(root, now)
+        return {"go": True}
+    holds = [
+        h
+        for h in (st.get("holds") or {}).values()
+        if now - busy <= stale or now - (h.get("seen") or h.get("since") or 0) <= stale
+    ]
+    holds = [h for h in holds if not _load_cleared(root, h, load_now)]
     if not holds:
         return {"go": True}
     return {"go": False, "why": f"Monitor: {holds[0]['why'][:180]}"}
+
+
+def _load_cleared(root: Path, hold: dict, load_now=None) -> bool:
+    """True when the hold is about the load per core and the load is now under the rule's clear value."""
+    rule = store.find_rule(root, hold.get("rule") or "")
+    when = (rule or {}).get("when") or {}
+    if when.get("metric") != "load_per_core":
+        return False
+    from . import sample
+
+    if load_now is None:
+        ld = sample.load()
+        load_now = round(ld[0] / max(1, sample.cores()), 2) if ld else None
+    if load_now is None:
+        return False
+    line = when.get("clear", when.get("over"))
+    return isinstance(line, (int, float)) and load_now < line
+
+
+def _restart_loop(root: Path, now: float) -> None:
+    """Start a loop that died (once in RESTART_EVERY_S, a marker in Monitor's run folder); never fails the start."""
+    with contextlib.suppress(Exception):  # the start goes on either way
+        from . import runfiles, service
+
+        if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
+            return
+        d = runfiles.run_dir(root, "monitor")
+        with open(d / "restart.lock", "a+", encoding="utf-8") as lk:
+            import fcntl
+
+            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # two starts at once: only one tries
+            mark = d / "restart-tried"
+            with contextlib.suppress(OSError, ValueError):
+                if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:
+                    return
+            mark.write_text(str(now), encoding="utf-8")
+            service.start(root)
 
 
 def cmd_act(args, root: Path) -> int:
@@ -713,9 +860,10 @@ def cmd_act(args, root: Path) -> int:
         ns = argparse.Namespace(**{**vars(args), "sub": verb, "id": target})
         return cmd_rule(ns, root)
     if verb == "seen":
-        st = store.state(root)
-        st.get("alerts", {}).pop(target, None)
-        store.save_state(root, st)
+        with _state_locked(root):
+            st = store.state(root)
+            st.get("alerts", {}).pop(target, None)
+            store.save_state(root, st)
         return emit(args, {"seen": target}, "Hidden until it comes back.")
     raise Refused("Monitor knows these clicks: on, off, stop, clean, seen.")
 
@@ -731,18 +879,36 @@ def cmd_loop(args, root: Path) -> int:
 
         from . import loop, server
 
+        if loop.test_folder(root) and os.environ.get(loop.TEST_LOOP_ENV) != "1":
+            # ORCH-4072: a loop for a test's temp workspace only when the test asked for one (and then it ends
+            # with its test, loop.leash)
+            print("Monitor runs no loop for a test folder (ORCH_MONITOR_TEST_LOOP=1 allows it).", file=sys.stderr)
+            return 2
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         print(f"orch monitor for {root.name} started {api.iso(time.time())}", flush=True)
         srv = server.serve_in_background(root, args.port or service.preferred_port())
         nonce = service.announce(root, srv.server_address[1] if srv else None)
+        updated = False
         try:
             loop.run_forever(root)
         except KeyboardInterrupt:
             pass
+        except loop.Updated:
+            updated = True
         finally:
             if srv:
                 srv.shutdown()
-            service.forget(root, nonce)
+            if not updated:
+                service.forget(root, nonce)
+        if updated:  # new code installed: the same process (pid, start time, record) runs it from the start
+            print(f"orch monitor: new code installed, starting again {api.iso(time.time())}", flush=True)
+            sys.stdout.flush()
+            try:
+                os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+            except OSError as e:
+                print(f"orch monitor: could not start the new code ({e}); start it again: orch monitor start")
+                service.forget(root, nonce)
+                return 1
         return 0
     if args.cmd == "start":
         try:
@@ -843,6 +1009,9 @@ def parser() -> argparse.ArgumentParser:
     cp.add_argument("--winvm", help="a winvm clone (read only while it runs; never started)")
     cp.add_argument("--vm", action="store_true", help="it is a virtual computer, not a server")
     cp.add_argument("--production", action="store_true", help="a production server: rules only warn there")
+    s("doctor", "why Monitor looks wrong: the last failed look and how big its files are")
+    sp = s("spikes", "the last load spikes and what ran then")
+    sp.add_argument("-n", type=int, default=10, help="how many (newest last)")
     s("view", "the dashboard tab (orch)")
     s("needs", "rows for orch needs (orch)")
     s("before-start", "may a new helper start now (orch)")
@@ -856,6 +1025,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" in argv:  # act <verb> --by X --json -- <target>
         i = argv.index("--")
+        if any(x.startswith("-") for x in argv[i + 1 :]):  # ORCH-3995: argparse would read it as an option
+            print("Refused: a target never starts with -.", file=sys.stderr)
+            return 2
         argv = argv[:i] + argv[i + 1 :]
     args = parser().parse_args(argv)
     try:
@@ -878,6 +1050,8 @@ def main(argv: list[str] | None = None) -> int:
 
             doc = loop.tick(root, wait_remote=True)
             return emit(args, doc, now_text(doc))
+        if args.cmd == "doctor":
+            return cmd_doctor(args, root)
         if args.cmd == "computers":
             return cmd_computers(args, root)
         if args.cmd == "computer":
@@ -892,6 +1066,15 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_stop_or_clean(args, root, "clean", args.target, actor(args.by))
         if args.cmd in ("start", "stop", "status", "run"):
             return cmd_loop(args, root)
+        if args.cmd == "spikes":
+            from . import spikes
+
+            rows = spikes.read(root, max(1, min(args.n, spikes.KEEP)))
+            text = "\n".join(spikes.words(r) for r in rows) or (
+                f"No load spike yet (a spike: more than {spikes.SPIKE_PER_CORE:g} a core)."
+            )
+            text += "\nNext: orch monitor log  (what the rules did)"
+            return emit(args, {"spikes": rows}, text)
         if args.cmd == "view":
             print(json.dumps(view_doc(root), ensure_ascii=False))
             return 0

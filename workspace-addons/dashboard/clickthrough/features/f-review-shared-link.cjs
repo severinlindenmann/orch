@@ -14,7 +14,8 @@ module.exports = {
     orch('addon', 'add', 'publish', '--yes');
     try {
       orch('publish', 'connect', p.url, '--workspace', p.workspace, '--token', p.token);
-      const file = path.join(home, 'page-review.html');
+      // In the workspace: a file under a dot folder (the test home is ~/.orch-test/...) is left out by name (ORCH-4024).
+      const file = path.join(workspace, 'page-review.html');
       fs.writeFileSync(file, '<!doctype html><title>Page review</title><p>Spring offer</p>\n');
       const shared = JSON.parse(orch('publish', 'file', file, '--json'));
       const link = String(shared.link || '');

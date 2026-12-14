@@ -57,7 +57,43 @@ async function devFeed(dev) { return (await (await fetch(PUB + '/v1/feed?limit=2
 async function inboxOf(ws) { const x = await wsCall(ws, 'GET', '/v1/inbox'); return (x.items || x).map((i) => i.message || i); }
 const view = (title, status, done, total) => ({ title, status, running: status === 'active', checklist: Array.from({ length: total }, (_, i) => ({ text: 'Step ' + (i + 1), done: i < done })), done, total, history_tail: [], attachments: [] });
 
+// B2 (ORCH-3776): one filled button per relay admin page, counting the top bar, at 1280 and 390, empty and with data.
+// A filled button is any visible control painted in the brand colour (the .btn.primary look). Pages that only show
+// what happened (no main action of their own) have none.
+const NO_MAIN_ACTION = ['messages', 'problems', 'webhooks', 'signatures'];
+async function oneFilledPerPage(browser, stage) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await ctx.addInitScript((t) => { try { sessionStorage.setItem('orch_admin', t); } catch {} }, TOK);
+  const p = await ctx.newPage();
+  await p.goto(ADM + '/admin#overview');
+  await p.locator('#nav a').first().waitFor({ timeout: 15000 });
+  const pages = await p.$$eval('#nav a', (as) => as.map((a) => [a.hash.slice(1), a.textContent.trim()]));
+  const bad = [];
+  for (const [w, h] of [[1280, 800], [390, 844]]) {
+    await p.setViewportSize({ width: w, height: h });
+    for (const [k, title] of pages) {
+      await p.goto(ADM + '/admin#' + k);
+      await p.waitForFunction((t) => document.querySelector('#crumb').textContent === t && !pageLoading && document.querySelector('#app h1'), title, { timeout: 15000 });
+      await p.waitForTimeout(250);
+      const filled = await p.evaluate(() => {
+        const probe = document.createElement('button'); probe.className = 'btn primary'; document.body.append(probe);
+        const brand = getComputedStyle(probe).backgroundColor; probe.remove();
+        return [...document.querySelectorAll('button,a,input[type=submit]')].filter((b) => {
+          if (b.closest('dialog:not([open])') || !b.checkVisibility()) return false;
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.right > 0 && r.bottom > 0 && getComputedStyle(b).backgroundColor === brand;
+        }).map((b) => b.textContent.trim());
+      });
+      if (filled.length !== (NO_MAIN_ACTION.includes(k) ? 0 : 1)) bad.push(`${k}@${w}: ${filled.length} [${filled.join(', ')}]`);
+      if (OUT) await p.screenshot({ path: `${OUT}/admin-${stage}-${k}-${w}.png` });
+    }
+  }
+  await ctx.close();
+  must(bad.length === 0, `relay admin (${stage}): one filled button on each of ${pages.length} pages at 1280 and 390 (none on the ${NO_MAIN_ACTION.length} without a main action)` + (bad.length ? ': ' + bad.join(' | ') : ''));
+}
+
 (async () => {
+  { const b0 = await headless.launch(chromium, {}); await oneFilledPerPage(b0, 'empty'); await b0.close(); }
   const a = await admin('POST', '/admin/api/workspaces', { name: "Severin's workspace", description: 'd', tags: ['x'] });
   must(a.s === 201, 'workspace made');
   const ws = { id: a.j.id || a.j.workspace?.id, token: a.j.token };
@@ -110,6 +146,22 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   const txt = items.find((m) => m.type === 'text' && m.body.text === 'Please keep it short.');
   must(ans && ans.from === d.j.phone_id && ans.body.answered_by === 'human:Max laptop', 'workspace got the answer from the browser id, answered_by human:Max laptop');
   must(txt && txt.from === d.j.phone_id && txt.ticket === 't_aaaaaa', 'workspace got the text from the browser id on the ticket');
+  // ORCH-3623: with the relay's "signed only" switch on, a text still goes out, carrying the browser's envelope.
+  must((await admin('PUT', '/admin/api/signing-keys/settings', { require_signed: true })).s === 200, 'signed only turned on');
+  await page.getByPlaceholder(/Message your helper/).fill('Sent while signed only is on');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.locator('.msg.me p', { hasText: 'Sent while signed only is on' }).first().waitFor();
+  const sinbox = (await inboxOf(ws)).find((m) => m.type === 'text' && m.body.text === 'Sent while signed only is on');
+  must(sinbox && sinbox.from === d.j.phone_id && sinbox.envelope && sinbox.envelope.key_id, 'a text from the browser passes signed only, with its envelope');
+  // A browser without a key that the relay refuses says what to do instead of the relay's code.
+  await page.route('**/v1/phone/send', (r) => r.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"missing_signature","message":"The message signature was refused (missing_signature)."}' }));
+  await page.getByPlaceholder(/Message your helper/).fill('Refused text');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.getByText('This browser cannot send here yet.').waitFor();
+  must(true, 'a refused unsigned text says how to send');
+  await page.unroute('**/v1/phone/send');
+  await page.getByPlaceholder(/Message your helper/).fill('');
+  must((await admin('PUT', '/admin/api/signing-keys/settings', { require_signed: false })).s === 200, 'signed only turned off again');
   const ref = await wsCall(ws, 'GET', '/v1/refresh');
   const me = ((ref.workspaces && ref.workspaces.phones) || []).find((p) => p.id === d.j.phone_id);
   must(me && me.kind === 'browser' && me.name === 'Max laptop', 'refresh lists it as kind browser ' + JSON.stringify(ref).slice(0, 300));
@@ -314,7 +366,7 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await pv.locator('.b-row', { hasText: 'New message' }).click();
   const kc = pv.locator(`.qcard[data-item="${k1.id}"]`);
   await kc.getByRole('button', { name: 'Allow once' }).waitFor();
-  must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && await kc.getByText('Spending money always asks you.').isVisible(), 'command card shows the full task and the money line');
+  must(await kc.getByText('Run the switch-over test on Friday.').isVisible() && !(await kc.getByText('Spending money always asks you.').count()), 'command card shows the full task and no money line');
   await kc.locator('.x-more > summary').click();
   await kc.locator('.x-more-pop .btn').first().waitFor();
   const scopes = await kc.locator('.x-more-pop .btn').allInnerTexts();
@@ -458,6 +510,7 @@ const view = (title, status, done, total) => ({ title, status, running: status =
   await p3.getByRole('heading', { name: 'This invitation no longer works' }).waitFor();
   must(true, 'used link shows no longer works');
   await p3.screenshot({ path: OUT + '/used-1280.png' });
-  const real = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|410|500|503)/.test(e)); must(real.length === 0, 'no script or content-rule errors (expected 401/410 of the cut and used steps and the faked 500/503 aside): ' + real.join(' | '));
+  const real = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|410|422|500|503)/.test(e)); must(real.length === 0, 'no script or content-rule errors (expected 401/410 of the cut and used steps and the faked 422/500/503 aside): ' + real.join(' | '));
+  await oneFilledPerPage(browser, 'data');
   await browser.close();
 })().catch(async (e) => { console.error('FAIL', e); if (globalThis.PG) { await globalThis.PG.screenshot({ path: OUT + '/fail.png' }); console.error('TEXT', (await globalThis.PG.locator('.toasts').innerText().catch(() => ''))); } process.exit(1); });

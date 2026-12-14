@@ -322,6 +322,44 @@ async fn sleep_wake_does_not_block_other_deploys() {
     assert_eq!(h.await.unwrap().status, 200);
 }
 
+/// ORCH-3797: a deploy holds the global app lock only for its checks and its switch: a sleeping app of
+/// another workspace wakes while the deploy waits for its new version's health check.
+#[tokio::test]
+async fn sleep_wake_is_not_blocked_by_a_running_deploy() {
+    let t = setup_with(|c| c.idle_secs = 1);
+    let a = t.workspace("A", all_rights()).await;
+    let b = t.workspace("B", all_rights()).await;
+    sleep_app(&t, &a, "quick", "0.1").await;
+    let (router, auth, id) = (t.public.clone(), format!("Bearer {}", b.1), b.0.clone());
+    let toml = py_toml("slowb", "public = true\nstore = \"json\"");
+    let body = bundle(&[("app.toml", &toml), ("main.py", &app_src("3.0"))]);
+    let dep = tokio::spawn(async move {
+        call(
+            &router,
+            "PUT",
+            "/v1/apps/slowb?days=7",
+            &[("x-orch-workspace", &id), ("authorization", &auth)],
+            body,
+        )
+        .await
+    });
+    idle_for(0.5).await;
+    let t0 = std::time::Instant::now();
+    let g = call(&t.public, "GET", "/a/quick/", &[], vec![]).await;
+    assert_eq!(g.status, 200, "{}", g.text());
+    assert!(
+        t0.elapsed() < Duration::from_millis(2000),
+        "the wake waited for another workspace's deploy: {:?}",
+        t0.elapsed()
+    );
+    assert!(
+        !dep.is_finished(),
+        "the deploy should still wait for its health check"
+    );
+    let r = dep.await.unwrap();
+    assert_eq!(r.status, 200, "{}", r.text());
+}
+
 /// A failing app is started once per cooldown window, later requests get the 503 at once.
 #[tokio::test]
 async fn sleep_failed_wake_cooldown() {

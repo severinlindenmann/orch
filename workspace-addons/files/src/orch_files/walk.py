@@ -153,8 +153,8 @@ class Ignore:
                 line = line[1:]
             line = line.removeprefix("\\")
             dir_only = line.endswith("/")
-            line = line.strip("/") if dir_only else line
-            anchored = line.startswith("/") or "/" in line.rstrip("/")
+            line = line.rstrip("/") if dir_only else line  # a leading "/" still anchors '/logs/' (ORCH-3796)
+            anchored = line.startswith("/") or "/" in line
             line = line.lstrip("/")
             if not line:
                 continue
@@ -250,9 +250,17 @@ def _ignored(stack: list[Ignore], rel: str, is_dir: bool) -> bool:
     return bool(hit)
 
 
-def walk(root: str, leave_out: tuple[str, ...] = (), show_ignored: bool = False) -> Iterator[Entry]:
+def walk(
+    root: str, leave_out: tuple[str, ...] = (), show_ignored: bool = False, cut: list | None = None
+) -> Iterator[Entry]:
     """Every listed file: your folders first, then the ticket files. Never follows a link. `show_ignored` lists
-    system files and what a `.gitignore` names too (program folders and leftovers stay out)."""
+    system files and what a `.gitignore` names too (program folders and leftovers stay out). Past MAX_FILES of
+    your folders the walk stops there, still lists the ticket files, and appends True to `cut` (ORCH-3796)."""
+    yield from _folders(root, leave_out, show_ignored, cut)
+    yield from _ticket_files(os.path.abspath(root))
+
+
+def _folders(root: str, leave_out: tuple[str, ...], show_ignored: bool, cut: list | None) -> Iterator[Entry]:
     root = os.path.abspath(root)
     count = 0
     left = tuple(p.strip("/") for p in leave_out if p.strip("/"))
@@ -298,11 +306,12 @@ def walk(root: str, leave_out: tuple[str, ...] = (), show_ignored: bool = False)
                     continue
                 count += 1
                 if count > MAX_FILES:
+                    if cut is not None:
+                        cut.append(True)
                     return
                 yield Entry(r, st.st_size, st.st_mtime_ns, None, dir_private or private_part(name))
             for sp, sr, sst in sorted(subs, key=lambda x: x[1], reverse=True):
                 todo.append((sp, sr, sst, dir_private or private_part(sr.rsplit("/", 1)[-1])))
-    yield from _ticket_files(root)
 
 
 def _ticket_files(root: str) -> Iterator[Entry]:

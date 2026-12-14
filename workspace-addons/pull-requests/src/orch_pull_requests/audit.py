@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import settings, store
+from .runner import pr_key
 
 STILL_MINUTES = 30
 HOUR_GOAL = 20  # merges within one hour (ORCH-1120)
@@ -56,6 +57,7 @@ def merges(gh, repo: str, base: str, since: datetime, queued: frozenset[str] = f
         if title.startswith("Merge queue:"):
             inside |= {int(n) for n in _NUM.findall(title.split(":", 1)[1])}
     through, alone, by_person, past, unsure = [], [], [], [], []
+    queued = frozenset(k for k in (pr_key(u) for u in queued) if k)  # GitHub's real-case url against the keys
     for r in rows:
         if r in groups:
             continue
@@ -63,7 +65,8 @@ def merges(gh, repo: str, base: str, since: datetime, queued: frozenset[str] = f
             through.append(r)
             continue
         marked = gh.has_mark(repo, str(r.get("headRefOid") or "")) if r.get("headRefOid") else False
-        if marked and str(r.get("url") or "") in queued:  # the queue merged it and its head carries the mark
+        # the queue merged it and its head carries the mark
+        if marked and pr_key(str(r.get("url") or "")) in queued:
             alone.append(r)
             continue
         (unsure if marked is None else by_person if marked else past).append(r)

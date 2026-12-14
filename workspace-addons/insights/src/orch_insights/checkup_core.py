@@ -25,6 +25,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .look import needs_look
+
 
 def _orch_cmd() -> list[str]:
     """How orch is started: this Python's own orch where the launcher must not be (orch.exe on Windows, or no orch
@@ -126,11 +128,13 @@ def _lock(root: Path):
         try:
             os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError) as e:  # PermissionError: Windows, lock being deleted now
             with contextlib.suppress(OSError):
                 if time.time() - lock.stat().st_mtime > 30:
                     lock.unlink()
                     continue
+            if isinstance(e, PermissionError) and not lock.exists() and not os.access(lock.parent, os.W_OK):
+                raise  # not a lock being deleted: a real permission error, reported as before
             if time.monotonic() > end:
                 raise CheckupError("Busy, try again.", "busy") from None
             time.sleep(0.02)
@@ -433,9 +437,13 @@ def from_draft(draft: dict, ctx: dict) -> dict:
 # ------------------------------------------------------------------------------------------------ propose
 
 
-def checkup_tickets(root: Path) -> list[str]:
-    t = _state(root).get("tickets")
+def _tickets_of(st: dict) -> list[str]:
+    t = st.get("tickets")
     return [x for x in t if isinstance(x, str)] if isinstance(t, list) else []
+
+
+def checkup_tickets(root: Path) -> list[str]:
+    return _tickets_of(_state(root))
 
 
 def caller_ticket(root: Path) -> tuple[str, str]:
@@ -554,7 +562,11 @@ def _cases(root: Path, doc: dict, before: dict, after: dict) -> dict:
         words = set(_WORD.findall(f"{t.get('title', '')} {t.get('done_when', '') or ''}".lower()))
         was = _score(words, f"{doc['target']['name']} {old_fm.get('description', '')}")
         now = _score(words, f"{doc['target']['name']} {new_fm.get('description', '')}")
-        if problems:
+        if not touched and before.get("SKILL.md") == after.get(
+            "SKILL.md"
+        ):  # by content, not by path spelling
+            res, say = "same", "SKILL.md was not changed, so the skill fits this ticket as before."
+        elif problems:
             res, say = "worse", problems[0]
         elif now > was:
             res, say = "better", "The skill now fits this ticket better."
@@ -707,6 +719,7 @@ def accept(root: Path, pid: str) -> dict:
         if doc["kind"] == "skill.new" and name in skill_names(root):
             raise CheckupError("A skill with that name exists now.", "conflict")
         folder, kept = skills_dir(root) / name, _kept(root, pid)
+        made_folder = not folder.exists()
         before: dict[str, str | None] = {}
         try:
             for f in doc["change"]["files"]:
@@ -722,6 +735,9 @@ def accept(root: Path, pid: str) -> dict:
                     _put(folder, f["path"], f["after"].encode("utf-8"))
         except (OSError, CheckupError):
             _restore(folder, kept, before)
+            if made_folder:  # a failed new skill leaves no empty folder that would block its name
+                with contextlib.suppress(OSError):
+                    folder.rmdir()
             raise CheckupError(
                 "The change could not be written. Nothing was changed.", "not_available"
             ) from None
@@ -839,12 +855,38 @@ def listing(root: Path, light: bool = False) -> dict:
     }
 
 
+# ORCH-3806: every manual check-up made a ticket and every page read asked `run status` of each one (60 s each).
+KEEP_TICKETS = 5  # the newest check-up tickets kept in checkups.json (a proposal must come from one of them)
+LOOK_TICKETS = 2  # the newest ones asked whether a check-up runs, beside the weekly and the last one
+STATUS_TIMEOUT = 10
+STARTING_FOR = (
+    60  # seconds a Start claim holds (past the page's 55 s for a Start); a click inside it is "busy"
+)
+
+
+def _watched(st: dict) -> list[str]:
+    """The check-up tickets a run can be on: the weekly one, the last started one and the newest few."""
+    tickets = _tickets_of(st)
+    last = st.get("last") if isinstance(st.get("last"), dict) else {}
+    out = []
+    for tid in (st.get("weekly_ticket"), last.get("ticket"), *reversed(tickets[-LOOK_TICKETS:])):
+        if isinstance(tid, str) and tid not in out:
+            out.append(tid)
+    return out
+
+
 def _running(root: Path, st: dict) -> bool:
-    for tid in checkup_tickets(root):
-        s = orchcall(root, "run", "status", tid)
+    for tid in _watched(st):
+        s = orchcall(root, "run", "status", tid, timeout=STATUS_TIMEOUT)
         if isinstance(s, dict) and s.get("running") is True:
             return True
     return False
+
+
+def _starting(st: dict) -> bool:
+    claim = st.get("starting")
+    at = claim.get("at") if isinstance(claim, dict) else None
+    return isinstance(at, (int, float)) and 0 <= time.time() - at < STARTING_FOR
 
 
 def show(root: Path, pid: str) -> dict:
@@ -878,20 +920,20 @@ def finder(root: Path, days: int = 30) -> dict:
     used = {(i.get("kind"), i.get("name")) for i in items if i.get("uses")}
     found = []
     for i in items:
-        uses, failed = i.get("uses") or 0, i.get("failed") or 0
+        uses, failed, refused = i.get("uses") or 0, i.get("failed") or 0, i.get("refused") or 0
         if (
             i.get("kind") == "skill"
             and i.get("source") in ("workspace", "admin")
-            and (failed >= 2 or (uses and failed / uses >= 0.3))
+            and needs_look("skill", uses, failed, refused)
         ):
             found.append(
                 {
                     "kind": "skill.fix",
                     "name": i["name"],
-                    "text": f"skill {i['name']} failed {failed} of {uses} times",
+                    "text": f"skill {i['name']} failed {failed + refused} of {uses} times",
                 }
             )
-        if i.get("kind") == "key" and (i.get("refused") or 0) > 0:
+        if i.get("kind") == "key" and needs_look("key", uses, failed, refused):
             found.append(
                 {
                     "kind": "key.ask_admin",
@@ -922,11 +964,24 @@ NOTE = (
 )
 
 
+def _remember(st: dict, tid: str) -> None:
+    """Add tid as the newest; keep the newest few, and always the weekly and the last one (a run on them proposes)."""
+    last = st.get("last") if isinstance(st.get("last"), dict) else {}
+    keep = {st.get("weekly_ticket"), last.get("ticket"), tid}
+    tickets = [*(t for t in _tickets_of(st) if t != tid), tid]
+    st["tickets"] = [t for i, t in enumerate(tickets) if t in keep or i >= len(tickets) - KEEP_TICKETS]
+
+
 def _ensure_ticket(root: Path, weekly: bool = False) -> str:
+    """The one check-up ticket: the weekly one, else the newest check-up ticket that still exists; a new one only
+    when there is none (ORCH-3806: a new ticket per Start piled up)."""
     st = _state(root)
-    tid = st.get("weekly_ticket")
-    if tid and not _ticket(root, tid):
-        tid = None
+    tickets = _tickets_of(st)
+    tid = None
+    for cand in (st.get("weekly_ticket"), *reversed(tickets[-LOOK_TICKETS:])):
+        if isinstance(cand, str) and _ticket(root, cand):
+            tid = cand
+            break
     if not tid:
         made = orchcall(root, "ticket", "new", TITLE, "--note", NOTE)
         tid = made.get("id") if isinstance(made, dict) else None
@@ -934,28 +989,62 @@ def _ensure_ticket(root: Path, weekly: bool = False) -> str:
             raise CheckupError("The check-up ticket could not be made.", "not_available")
     with _lock(root):
         st = _state(root)
-        tickets = [t for t in st.get("tickets") or [] if isinstance(t, str)]
-        if tid not in tickets:
-            tickets.append(tid)
-        st["tickets"] = tickets
+        _remember(st, tid)
         if weekly:
             st["weekly_ticket"] = tid
         _save_state(root, st)
     return tid
 
 
-def start(root: Path) -> dict:
-    tid = _ensure_ticket(root)
-    if _running(root, {}):
-        return {"ticket": tid, "result": "busy"}
-    f = finder(root)
-    orchcall(root, "ticket", "summary", tid, finder_text(f))
-    if orchcall(root, "run", "start", tid, "--fresh", "--mode", "oneshot") is None:
-        raise CheckupError("The check-up could not be started.", "not_available")
+def _claim(root: Path) -> str | None:
+    """Take the Start claim in checkups.json under the lock: its token, or None when another Start holds it (a
+    double click)."""
     with _lock(root):
         st = _state(root)
-        st["last"] = {"ticket": tid, "at": _now(), "runs": f["runs"], "tickets": f["tickets"]}
+        if _starting(st):
+            return None
+        token = secrets.token_hex(8)
+        st["starting"] = {"at": time.time(), "token": token}
         _save_state(root, st)
+    return token
+
+
+def _unclaim(root: Path, token: str, last: dict | None = None) -> None:
+    """Give back this Start's own claim (never one a later Start took after this one ran out) and keep `last`."""
+    with _lock(root):
+        st = _state(root)
+        claim = st.get("starting")
+        if isinstance(claim, dict) and claim.get("token") == token:
+            del st["starting"]
+        if last is not None:
+            st["last"] = last
+        _save_state(root, st)
+
+
+def _busy(root: Path) -> dict:
+    watched = _watched(_state(root))
+    return {"ticket": watched[0] if watched else None, "result": "busy"}
+
+
+def start(root: Path) -> dict:
+    """One check-up at a time: a Start while one runs, or while another Start is on its way, answers busy."""
+    token = _claim(root)
+    if token is None:
+        return _busy(root)
+    # the claim first, then the look for a running one: a click that comes after another's run started sees it
+    if _running(root, _state(root)):
+        _unclaim(root, token)
+        return _busy(root)
+    last = None
+    try:
+        tid = _ensure_ticket(root)
+        f = finder(root)
+        orchcall(root, "ticket", "summary", tid, finder_text(f))
+        if orchcall(root, "run", "start", tid, "--fresh", "--mode", "oneshot") is None:
+            raise CheckupError("The check-up could not be started.", "not_available")
+        last = {"ticket": tid, "at": _now(), "runs": f["runs"], "tickets": f["tickets"]}
+    finally:
+        _unclaim(root, token, last)
     return {"ticket": tid, "result": "started"}
 
 

@@ -154,13 +154,14 @@ def device_label(user_agent) -> str:
     return (browser or device or "A browser")[:DEVICE_MAX]
 
 
-def _alive_sessions(d: Path, now: int) -> list[dict]:
+def _alive_sessions(d: Path, now: int, sid: str | None = None) -> list[dict]:
     """The session records that still work. A token session (retired, ORCH-3034) also needs its token and the
-    profile it picked before the retirement."""
+    profile it picked before the retirement. `sid`: only that session is checked (a request looks up its own;
+    checking every other one re-read the people file per session, ORCH-3724)."""
     tokens = {t.get("id"): t for t in _load(d, _TOKENS, "tokens")}
     out = []
     for s in _load(d, _SESSIONS, "sessions"):
-        if until(s) <= now:
+        if until(s) <= now or (sid is not None and s.get("sid") != sid):
             continue
         if _door(s) == "token":
             t = tokens.get(s.get("token"))
@@ -204,12 +205,18 @@ def _relay_ok(d: Path, s: dict, now: int) -> bool:
 
 
 def _add_session(d: Path, entry: dict, now: int) -> None:
-    """Store a new session record (under the key lock), dropping ended ones and the oldest past
-    MAX_SESSIONS."""
+    """Store a new session record (under the key lock), dropping ended ones and, past MAX_SESSIONS, the ones
+    unused longest (never by sign-in time: a phone signed in long ago and used every day stays, ORCH-3715)."""
     sessions = [s for s in _load(d, _SESSIONS, "sessions") if until(s) > now]
+    sessions.sort(key=_last_use)
+    sessions = sessions[-(MAX_SESSIONS - 1) :] if MAX_SESSIONS > 1 else []
     sessions.append(entry)
-    sessions.sort(key=lambda s: s.get("created") or 0)
-    _save(d, _SESSIONS, "sessions", sessions[-MAX_SESSIONS:])
+    _save(d, _SESSIONS, "sessions", sessions)
+
+
+def _last_use(s: dict) -> int:
+    last = s.get("last_used") if isinstance(s.get("last_used"), int) else s.get("created")
+    return last if isinstance(last, int) else 0
 
 
 def _new_sid(d: Path) -> str:
@@ -220,17 +227,22 @@ def _new_sid(d: Path) -> str:
     return sid
 
 
-def open_link_session(root: Path, device: str = "") -> dict | None:
-    """A new session record for a browser that spent a one-time sign-in link (the page server checked the
-    link).
+def open_link_session(root: Path, device: str = "", current=None) -> dict | None:
+    """A session record for a browser that spent a one-time sign-in link (the page server checked the link).
     Returns `{sid, cookie, page, until}` (cookie and page key only here, once) or None when the key folder is
-    not there. A new id on every sign-in; nothing of an older session is reused."""
+    not there. `current`: the link cookie the browser already sends. When it belongs to a link session that
+    still works, that record is kept (same id, a new cookie secret and page key, used now), so opening the
+    dashboard again and again does not fill Settings > Sign-in with one browser (ORCH-3715). Otherwise a new
+    id; nothing of an older session is reused."""
     try:
         d = _dir(root, create=True)
     except (Refused, OSError):
         return None
     now = _now()
     with orch_home._key_lock(d):
+        kept = _renew_link(d, current, device, now)
+        if kept:
+            return kept
         sid = _new_sid(d)
         cookie = f"{sid}.{secrets.token_urlsafe(32)}"
         page = secrets.token_urlsafe(32)
@@ -247,6 +259,33 @@ def open_link_session(root: Path, device: str = "") -> dict | None:
         }
         _add_session(d, entry, now)
     return {"sid": sid, "cookie": cookie, "page": page, "until": until(entry)}
+
+
+def _renew_link(d: Path, cookie, device: str, now: int) -> dict | None:
+    """Under the key lock: the link session of `cookie` with a new page key, or None (no such working link
+    session, or a wrong cookie)."""
+    if not isinstance(cookie, str) or "." not in cookie or len(cookie) > 200:
+        return None
+    sid = cookie.split(".", 1)[0]
+    if not _SID_RE.fullmatch(sid):
+        return None
+    if not any(s.get("sid") == sid and _door(s) == "link" for s in _alive_sessions(d, now)):
+        return None
+    sessions = _load(d, _SESSIONS, "sessions")
+    s = next((x for x in sessions if x.get("sid") == sid), None)
+    if s is None or not hmac.compare_digest(str(s.get("cookie_sha256", "")).encode(), _sha(cookie).encode()):
+        return None
+    # a new cookie secret too, never the one the browser sent: a cookie planted in the browser by someone
+    # else is never kept as this person's session (no session fixation)
+    cookie = f"{sid}.{secrets.token_urlsafe(32)}"
+    page = secrets.token_urlsafe(32)
+    s["cookie_sha256"] = _sha(cookie)
+    s["page_sha256"] = _sha(page)
+    s["last_used"] = now
+    if device:
+        s["device"] = str(device)[:DEVICE_MAX]
+    _save(d, _SESSIONS, "sessions", sessions)
+    return {"sid": sid, "cookie": cookie, "page": page, "until": until(s, now)}
 
 
 def open_password_session(root: Path, pid: str, device: str = "", gen: int | None = None) -> dict | None:
@@ -423,7 +462,7 @@ def session(
         return None
     now = _now()
     _relay_recheck(root, d, sid, cookie, now)
-    for s in _alive_sessions(d, now):
+    for s in _alive_sessions(d, now, sid):
         if s.get("sid") != sid or _door(s) not in ((door,) if isinstance(door, str) else door):
             continue
         if not hmac.compare_digest(str(s.get("cookie_sha256", "")).encode(), _sha(cookie).encode()):
@@ -465,7 +504,7 @@ def alive(root: Path, sid) -> dict | None:
         d = _dir(root, create=False)
     except (Refused, OSError):
         return None
-    s = next((s for s in _alive_sessions(d, _now()) if s.get("sid") == sid), None)
+    s = next((s for s in _alive_sessions(d, _now(), sid) if s.get("sid") == sid), None)
     return _public_session(s) if s else None
 
 
@@ -488,9 +527,9 @@ def end_all(root: Path) -> int:
     from orch.pagesession import end_insights_session
 
     with orch_home._key_lock(d):
-        end_insights_session(root)
         n = len(_load(d, _SESSIONS, "sessions"))
-        _save(d, _SESSIONS, "sessions", [])
+        _save(d, _SESSIONS, "sessions", [])  # first: a failed insights write never keeps a browser in
+        end_insights_session(root)
     return n
 
 

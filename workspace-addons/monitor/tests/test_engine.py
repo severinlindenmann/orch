@@ -20,7 +20,7 @@ def P(pid, ppid, name, age=1000.0, rss=1024.0):
     return Proc(pid, ppid, UID, rss, 5.0, age, name, name)
 
 
-def smp(t, mem_avail=8.0, free=100.0, procs=()):
+def smp(t, mem_avail=8.0, free=100.0, procs=(), procs_ok=True):
     return Sample(
         t=t,
         cores=4,
@@ -32,11 +32,17 @@ def smp(t, mem_avail=8.0, free=100.0, procs=()):
         swap_used_gb=0.0,
         disks=[Disk("main", "/", "Main disk", False, 400.0, free)],
         procs=list(procs),
+        procs_ok=procs_ok,
     )
 
 
 @pytest.fixture
 def env(ws, monkeypatch):
+    return make_env(ws, monkeypatch)
+
+
+def make_env(ws, monkeypatch):
+    """The loop with its outside world faked (signals, notices, runs, the orch disk); test_leftovers_spikes too."""
     root, ticket = ws
     tid = ticket["id"]
     notices, signals, runs = [], [], []
@@ -75,11 +81,76 @@ def test_no_loop_never_blocks_a_start(env):
     assert cli.before_start(env["root"]) == {"go": True}
 
 
+def test_the_ticket_waits_a_hold_set_are_lifted_when_the_hold_clears(env, monkeypatch):
+    """ORCH-4047: a start held by Monitor left 38 tickets Waiting for 36 h after the hold was gone."""
+    from orch import startask, tickets
+
+    root, tid = env["root"], env["tid"]
+    other = tickets.create(root, "Their own wait", "human:t")["id"]
+    tickets.wait(root, other, None, "external:the customer", "human:t")
+    for i in range(7):
+        tick(env, T0 + i * 60, mem_avail=1.0)
+    monkeypatch.setattr("time.time", lambda: T0 + 6 * 60 + 1)
+    w = cli.before_start(root)
+    startask.hold(root, tid, startask.Wait(loop.ADDON, w["why"], None))  # what the core does on the wait
+    assert tickets.load(root, tid)["status"] == "waiting"
+    tick(env, T0 + 7 * 60 + 1, mem_avail=1.0)  # still holding: the wait stays
+    assert tickets.load(root, tid)["status"] == "waiting"
+    assert store.state(root).get("lift_waits") is True
+    doc = tick(env, T0 + 8 * 60, mem_avail=4.0)  # the hold clears
+    assert doc["holding"] == []
+    t = tickets.load(root, tid)
+    assert t["status"] == "open" and t["waiting_on"] is None
+    assert t["history"][-1]["text"] == "No longer waiting: Monitor: the computer is fine again"
+    assert tickets.load(root, other)["waiting_on"]["ref"] == "the customer"  # not Monitor's
+    assert "lift_waits" not in store.state(root)
+    log = (store.base(root) / "actions.jsonl").read_text(encoding="utf-8").splitlines()
+    lifted = [json.loads(x) for x in log if '"lifted"' in x]
+    assert lifted[-1]["tickets"] == [t.get("key") or tid] and "no longer wait" in lifted[-1]["text"]
+
+
+def test_a_failed_lift_is_tried_again_on_the_next_look(env, monkeypatch):
+    from orch import startask
+
+    st = {"holds": {"x": {}}}
+    assert loop.lift_waits(env["root"], st) == [] and st["lift_waits"] is True
+    st["holds"] = {}
+
+    def broken(*a, **k):
+        raise OSError("busy")
+
+    monkeypatch.setattr(startask, "held", broken)
+    assert loop.lift_waits(env["root"], st) == [] and st["lift_waits"] is True
+
+
 def test_pause_never_lifts_a_disk_hold(env, monkeypatch):
     monkeypatch.setattr(act, "paused", lambda r: True)
     doc = tick(env, T0, free=5.0)
     doc = tick(env, T0 + 61, free=5.0)
     assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+
+
+def test_a_rule_file_or_override_with_a_wrong_type_never_stops_the_tick(env):
+    """ORCH-3989: limits as a number or metric as a list raised a plain Python error in every tick."""
+    root = env["root"]
+    good = {"title": "x", "watch": {"computer": "this"}, "then": {"do": "tell"}}
+    for rid, extra in (
+        ("r_badlim01", {"when": {"metric": "cpu_pct", "over": 90}, "limits": 5}),
+        ("r_badmet01", {"when": {"metric": ["count"], "over": 2}}),
+    ):
+        (store.rules_dir(root) / f"{rid}.json").write_text(json.dumps({**good, "id": rid, **extra}))
+    (store.base(root) / "builtin.json").write_text(
+        json.dumps({"b-disk-reserve": {"limits": 5}, "b-disk-low": {"when": {"metric": ["free_gb"]}}})
+    )
+    tick(env, T0, free=5.0)
+    doc = tick(env, T0 + 61, free=5.0)  # the built-ins still run: the disk reserve holds new helpers
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+    problems = store.state(root)["problems"]
+    assert any(p.startswith("r_badlim01.json: limits is an object") for p in problems)
+    assert any(p.startswith("r_badmet01.json: A computer rule measures one of") for p in problems)
+    assert any(p.startswith("builtin.json (b-disk-reserve)") for p in problems)
+    assert any(p.startswith("builtin.json (b-disk-low)") for p in problems)
+    assert (store.base(root) / "now.json").is_file()
 
 
 def _sim_rule(root, tid, state="trying", **kw):
@@ -112,6 +183,24 @@ def _sims(env):
         P(12, 10, "Simulator", age=300),
         P(30, 1, "Simulator", age=5000),
     ]
+
+
+def test_an_unread_program_list_keeps_launch_records_episodes_and_alerts(env):
+    """ps failed or took too long (an empty list): the programs did not end, so nothing about them is dropped."""
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"])
+    tick(env, T0, procs=procs)
+    before = store.state(env["root"])
+    assert before["owned"] and any(k.startswith("r_sim00001|") for k in before["episodes"])
+    env["runs"][:] = []  # the helper finished: its programs keep their ticket only through the launch records
+    tick(env, T0 + 60, procs=(), procs_ok=False)
+    after = store.state(env["root"])
+    assert set(after["owned"]) == set(before["owned"])
+    assert set(after["episodes"]) == set(before["episodes"])
+    assert after.get("alerts", {}) == before.get("alerts", {})
+    tick(env, T0 + 120, procs=())  # a list that WAS read and holds none of them: now they are gone
+    gone = store.state(env["root"])
+    assert gone["owned"] == {} and not any(k.startswith("r_sim00001|") for k in gone["episodes"])
 
 
 def test_try_run_records_and_stops_nothing(env):
@@ -176,6 +265,120 @@ def test_three_actions_an_hour_then_the_rule_goes_back_to_trying(env):
     assert store.find_rule(root, "r_sim00001")["state"] == "trying"  # limit hit in two episodes in a row
 
 
+def test_a_stop_acts_once_then_waits_before_the_next_one(env):
+    """ORCH-3810: pick oldest took one program per 10 s look (3 in 30 s, limit used up). Now one stop, a post-check,
+    and the next stop only after the gap."""
+    root = env["root"]
+    env["runs"][:] = [{"ticket": env["tid"], "run": "r1", "roots": [10]}]
+    procs = [P(10, 1, "claude")] + [P(11 + i, 10, "Simulator", age=900 - i * 100) for i in range(4)]
+    _sim_rule(root, env["tid"], state="on")
+    for i in range(12):  # two minutes of looks, every 10 s
+        live = [p for p in procs if p.pid not in {s[0] for s in env["signals"]}]
+        tick(env, T0 + i * 10, procs=live)
+    polite = [s for s in env["signals"] if not s[1]]
+    assert polite == [(11, False)]  # one program, not one per look
+    assert [a["do"] for a in store.actions(root) if a.get("do") == "post-check"] == ["post-check"]
+    live = [p for p in procs if p.pid not in {s[0] for s in env["signals"]}]
+    tick(env, T0 + act.ACT_GAP_S + 1, procs=live)  # still too many after the gap: the next one
+    assert [s for s in env["signals"] if not s[1]] == [(11, False), (12, False)]
+    assert store.find_rule(root, "r_sim00001")["state"] == "on"  # never pushed back to trying by itself
+
+
+def _clean_rule(root, state="on"):
+    r = rules.validate(
+        {
+            "id": "r_npm00001",
+            "title": "Tidy the npm cache",
+            "watch": {"folders": "npm-cache"},
+            "when": {"metric": "size_gb", "over": 3, "for": "0s"},
+            "then": {"do": "clean", "entry": "npm-cache"},
+            "made_by": "agent:claude",
+        }
+    )
+    r["state"] = state
+    if state == "on":
+        r["allowed_by"] = "human:test"
+        r["allowed_hash"] = rules.content_hash(r)
+    store.save_rule(root, r)
+    return r
+
+
+@pytest.fixture
+def fake_clean(env, monkeypatch):
+    calls = {"find": 0, "dirs": 0, "clean": 0}
+    cat = loop.catalogue
+
+    def find(entry, root=None, now=None, cwds=None):
+        calls["find"] += 1
+        return [cat.Candidate(entry, 5 * cat.GB, 0.0, None)]
+
+    def clean(entry, cands, root):
+        calls["clean"] += 1
+        return [{"path": entry, "ok": True, "freed_gb": 0.5}]  # the cache stays above the limit
+
+    def dirs():
+        calls["dirs"] += 1
+        return []
+
+    monkeypatch.setattr(cat, "find", find)
+    monkeypatch.setattr(cat, "clean", clean)
+    monkeypatch.setattr(cat, "process_dirs", dirs)
+    env["mem"].folders["npm-cache"]["size_gb"] = 5.0
+    return calls
+
+
+def test_a_clean_that_leaves_the_cache_big_runs_once_not_on_every_look(env, fake_clean):
+    _clean_rule(env["root"])
+    for i in range(12):
+        tick(env, T0 + i * 10)
+    assert fake_clean["clean"] == 1  # was 3 in 30 s
+    assert fake_clean["find"] == 1 and fake_clean["dirs"] == 1  # no lsof on every look
+    tick(env, T0 + act.ACT_GAP_S + 5)
+    assert fake_clean["clean"] == 2
+
+
+def test_a_try_run_clean_looks_for_candidates_only_when_it_fires(env, fake_clean):
+    _clean_rule(env["root"], state="trying")
+    for i in range(12):
+        tick(env, T0 + i * 10)
+    assert fake_clean == {"find": 1, "dirs": 1, "clean": 0}
+
+
+def test_the_folders_in_use_are_asked_once_per_look_for_all_clean_rules(env, fake_clean):
+    _clean_rule(env["root"])
+    r2 = _clean_rule(env["root"])
+    r2.update(id="r_npm00002")
+    r2["allowed_hash"] = rules.content_hash(r2)
+    store.save_rule(env["root"], r2)
+    tick(env, T0)
+    assert fake_clean["find"] == 2 and fake_clean["dirs"] == 1
+
+
+def test_a_long_clean_keeps_every_hold_on(env, fake_clean, monkeypatch):
+    """ORCH-3810: a cache prune ran up to 10 minutes inside the look; checked_at went stale and before-start lifted
+    every hold, also the full-disk one. While an action runs, Monitor says it is alive."""
+    import time as _time
+
+    root = env["root"]
+    t = _time.time() - 1000  # the last finished look is long ago when the clean is half way
+    env["mem"].folders["npm-cache"]["size_gb"] = 0.0
+    tick(env, t, free=5.0)
+    tick(env, t + 61, free=5.0)  # the disk is nearly full: new helpers wait
+    seen = []
+
+    def slow_clean(entry, cands, root_):
+        seen.append(cli.before_start(root))  # half way through a long prune
+        return [{"path": entry, "ok": True, "freed_gb": 0.5}]
+
+    monkeypatch.setattr(loop.catalogue, "clean", slow_clean)
+    _clean_rule(root)
+    env["mem"].folders["npm-cache"]["size_gb"] = 5.0
+    tick(env, t + 71, free=5.0)
+    assert seen and seen[0]["go"] is False and "Monitor:" in seen[0]["why"]
+    assert store.busy_at(root) == 0.0  # gone once the action ended
+    assert cli.before_start(root) == {"go": True}  # and a loop that really stopped still never blocks
+
+
 def test_never_a_program_without_a_launch_record_unless_wide(env):
     env["runs"][:] = []
     procs = [P(30, 1, "Simulator", age=5000), P(31, 1, "Simulator", age=100)]
@@ -186,6 +389,7 @@ def test_never_a_program_without_a_launch_record_unless_wide(env):
 
 def test_suggest_makes_a_card_and_a_person_presses_it(env, monkeypatch):
     root, tid = env["root"], env["tid"]
+    store.set_builtin(root, "b-leftover-programs", {"then": {"do": "suggest"}})  # it stops by itself by default
     env["runs"][:] = []
     sim = P(12, 1, "Simulator", age=2000)
     st = store.state(root)
@@ -216,6 +420,85 @@ def test_suggest_makes_a_card_and_a_person_presses_it(env, monkeypatch):
     rc = cli.main(["act", "stop", "--by", "human:test", "--json", "--", alert["proposal"]])
     assert rc == 0 and env["signals"] == [(12, False)]
     assert alert["proposal"] not in store.state(root)["proposals"]
+
+
+def _open_suggestion(env):
+    """A leftover Simulator program of a finished run: the built-in rule makes a stop suggestion (card + proposal)."""
+    root, tid = env["root"], env["tid"]
+    store.set_builtin(root, "b-leftover-programs", {"then": {"do": "suggest"}})  # it stops by itself by default
+    env["runs"][:] = []
+    st = store.state(root)
+    st["owned"] = {
+        "12:x": {
+            "pid": 12,
+            "start": round(T0 - 2000),
+            "ticket": tid,
+            "run": "r0",
+            "name": "Simulator",
+            "run_ended": T0 - 1000,
+        }
+    }
+    store.save_state(root, st)
+    tick(env, T0, procs=[P(12, 1, "Simulator", age=2000)])
+    doc = tick(env, T0 + 601, procs=[P(12, 1, "Simulator", age=2601)])
+    alert = next(a for a in doc["alerts"] if a["rule"] == "b-leftover-programs")
+    return alert["proposal"]
+
+
+def test_a_suggestion_drops_when_its_rule_stops_firing(env):
+    pid = _open_suggestion(env)
+    assert pid in store.state(env["root"])["proposals"]
+    doc = tick(env, T0 + 700, procs=[])  # the program ended: the rule clears
+    assert not any(a["rule"] == "b-leftover-programs" for a in doc["alerts"])
+    assert store.state(env["root"])["proposals"] == {}
+    assert any(a.get("proposal") == pid and a["do"] == "dropped" for a in store.actions(env["root"]))
+
+
+def test_a_suggestion_older_than_24_hours_is_dropped_and_not_runnable(env):
+    root = env["root"]
+    pid = _open_suggestion(env)
+    st = store.state(root)
+    st["proposals"][pid]["made"] = T0 - act.PROPOSAL_TTL_S - 60  # made a day and a minute before the later look
+    store.save_state(root, st)
+    late = T0 + 700
+    with pytest.raises(LookupError, match="older than 24 hours"):
+        act.run_proposal(root, pid, "human:test", st, [P(12, 1, "Simulator")], set(), late)
+    assert env["signals"] == []
+    doc = tick(env, late, procs=[P(12, 1, "Simulator", age=2700)])  # the rule still fires, the button is gone
+    assert store.state(root)["proposals"] == {}
+    alert = next(a for a in doc["alerts"] if a["rule"] == "b-leftover-programs")
+    assert "proposal" not in alert and "verb" not in alert
+
+
+def test_a_pressed_suggestion_keeps_the_same_limits_and_records_as_a_rule_action(env):
+    root = env["root"]
+    pid = _open_suggestion(env)
+    st = store.state(root)
+    table = [P(12, 1, "Simulator", age=2700)]
+    res = act.run_proposal(root, pid, "human:test", st, table, set(), T0 + 700)
+    assert res["stopped"] == 1 and env["signals"] == [(12, False)]
+    assert st["rules"]["b-leftover-programs"]["actions"] == [T0 + 700]  # counts toward the rule's actions an hour
+    assert st["machine_stops"] == [T0 + 700]  # and the computer's stops an hour
+    assert next(iter(st["pending_stops"].values()))["pid"] == 12  # the force follows after the grace time
+    log = store.actions(root)
+    assert any(a.get("intent") and a["do"] == "stop" for a in log)  # intent first, then the result
+    assert any(a.get("proposal") == pid and a.get("stopped") == 1 for a in log)
+    assert any(a[0] == "log" and "as human:test asked" in a[2] for a in env["notices"])
+
+
+def test_a_pressed_suggestion_is_refused_at_the_rule_limit_and_at_the_machine_limit(env):
+    root = env["root"]
+    pid = _open_suggestion(env)
+    table = [P(12, 1, "Simulator", age=2700)]
+    st = store.state(root)
+    st["rules"]["b-leftover-programs"] = {"actions": [T0 + 600, T0 + 650, T0 + 690]}
+    with pytest.raises(RuntimeError, match="as often as it may"):
+        act.run_proposal(root, pid, "human:test", st, table, set(), T0 + 700)
+    st["rules"]["b-leftover-programs"] = {}
+    st["machine_stops"] = [T0 + 600 + i for i in range(act.MACHINE_STOPS_PER_HOUR)]
+    with pytest.raises(RuntimeError, match="as often as it may"):
+        act.run_proposal(root, pid, "human:test", st, table, set(), T0 + 700)
+    assert env["signals"] == [] and pid in st["proposals"]  # nothing was stopped, the suggestion stays open
 
 
 def test_a_helper_may_not_press_someone_elses_suggestion(env, monkeypatch, capsys):
@@ -296,3 +579,208 @@ def test_the_loop_writes_state_only_when_something_changed(env, monkeypatch):
     for i in range(6):  # calm numbers that move a little every 10 s
         tick(env, T0 + i * 10, mem_avail=8.0 + (i % 2) * 0.1)
     assert len(writes) <= 3  # the first look, a minute value, at most one heartbeat
+
+
+# ---------------------------------------------------------------- ORCH-3825
+
+
+def test_a_stop_that_stopped_nothing_tells_no_ticket_and_uses_no_stop(env, monkeypatch):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    monkeypatch.setattr(act, "_send", lambda pid, force: env["signals"].append((pid, force)) or False)
+    tick(env, T0, procs=procs)
+    assert env["signals"]  # it tried
+    assert not any(a[0] == "log" and "Monitor stopped" in a[2] for a in env["notices"])
+    st = store.state(env["root"])
+    assert st.get("machine_stops", []) == []
+    assert st["rules"]["r_sim00001"].get("actions", []) == []
+
+
+def test_an_unreadable_pause_counts_as_paused(env, monkeypatch):
+    from orch import brake
+
+    def broken(root):
+        raise OSError("the pause file cannot be read")
+
+    monkeypatch.setattr(brake, "paused", broken)
+    assert act.paused(env["root"]) is True  # fail closed (R8.6)
+    monkeypatch.setattr(brake, "paused", lambda root: None)
+    assert act.paused(env["root"]) is False
+
+
+def test_a_full_disk_for_the_log_never_aborts_the_tick(env):
+    procs = _sims(env)
+    _sim_rule(env["root"], env["tid"], state="on")
+    (store.base(env["root"]) / "actions.jsonl").mkdir(parents=True)  # every append fails with an OSError
+    tick(env, T0, procs=procs)
+    assert env["signals"] == [(11, False)]
+    assert store.state(env["root"])["pending_stops"]  # what the tick did is saved all the same
+
+
+def test_status_keeps_the_loops_look_for_the_configured_interval(env, monkeypatch):
+    root = env["root"]
+    cfg = root / ".orch" / "config.toml"
+    cfg.write_text(cfg.read_text() + "\n[monitor]\nevery_s = 300\n")
+    doc = tick(env, T0)
+    doc["generated_at"] = api.iso(__import__("time").time() - 60)
+    store.save_now(root, doc)
+    monkeypatch.setattr(api, "snapshot", lambda r: pytest.fail("a slow loop's look is still fresh"))
+    assert api.status(root)["generated_at"] == doc["generated_at"]
+
+
+def test_cli_presses_and_the_tick_never_overwrite_each_other(env, monkeypatch):
+    import argparse
+    import contextlib
+
+    root = env["root"]
+    tick(env, T0)
+    real = store.state_lock
+    taken = []
+
+    @contextlib.contextmanager
+    def quick(r, wait=10.0):
+        taken.append(wait)
+        with real(r, 0.2) as got:
+            yield got
+
+    monkeypatch.setattr(store, "state_lock", quick)
+    tick(env, T0 + 1)
+    assert taken  # the tick reads and saves state.json under the lock
+    st = store.state(root)
+    st.setdefault("alerts", {})["k1"] = {"why": "x"}
+    store.save_state(root, st)
+    ns = argparse.Namespace(verb="seen", target=["k1"], by="human:test", json=True)
+    with real(root, 1.0) as got:  # the loop holds it: the press waits, then says so instead of overwriting
+        assert got
+        with pytest.raises(cli.Refused, match="Try again"):
+            cli.cmd_act(ns, root)
+    assert "k1" in store.state(root)["alerts"]
+    cli.cmd_act(ns, root)
+    assert "k1" not in store.state(root)["alerts"]
+
+
+# ---------------------------------------------------------------- ORCH-3808: one bad rule file never stops a look
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"when": {"metric": ["x"], "over": 1}},
+        {"limits": 5},
+        {"when": {"metric": "count", "over": 1, "for": float("inf")}},
+    ],
+)
+def test_a_bad_rule_file_is_listed_and_the_disk_hold_stays(env, bad):
+    root = env["root"]
+    rule = {
+        "id": "r_aaaaaa",
+        "title": "Sims",
+        "watch": {"programs": "Simulator"},
+        "when": {"metric": "count", "over": 1},
+        "then": {"do": "tell"},
+        **bad,
+    }
+    (store.rules_dir(root) / "r_aaaaaa.json").write_text(json.dumps(rule))
+    (store.rules_dir(root) / "r_bbbbbb.json").write_text("[" * 100_000 + "]" * 100_000)  # too deep to read
+    (store.base(root) / "builtin.json").write_text(json.dumps({"b-disk-reserve": {"limits": 5}}))
+    tick(env, T0, free=5.0)
+    doc = tick(env, T0 + 61, free=5.0)
+    assert [h["rule"] for h in doc["holding"]] == ["b-disk-reserve"]
+    good, bad_files = store.all_rules(root)
+    files = [b["file"] for b in bad_files]
+    assert "r_aaaaaa.json" in files and "r_bbbbbb.json" in files
+    assert "builtin.json (b-disk-reserve)" in files  # a bad built-in change is listed too; the default is used
+    assert any(r["id"] == "b-disk-reserve" for r in good)
+
+
+def test_the_same_failed_look_is_logged_once_and_the_log_is_capped(env, tmp_path):
+    root = env["root"]
+    from orch_monitor import runfiles, service
+
+    log = service._dir(root) / "monitor.log"
+
+    with runfiles.open_append(log) as out:
+        errors = loop.ErrorLog(root, out, limit=4000)
+        for i in range(500):  # a bit over an hour of failed looks, every 10 s
+            try:
+                raise TypeError("unhashable type: 'list'")
+            except TypeError:
+                errors.failed(now=i * 10.0)
+        text = log.read_text()
+        assert text.count("a look failed") == 1 and text.count("the same error again") == 1
+        for i in range(200):  # many different errors: the log is cut, one older copy kept
+            try:
+                raise ValueError(f"error {i}")
+            except ValueError:
+                errors.failed(now=10_000.0 + i)
+        assert "a look failed" in log.read_text()  # after a cut the whole traceback is written again
+    assert log.stat().st_size <= 4000 + 2000
+    assert (log.with_name("monitor.log.1")).stat().st_size > 4000
+
+
+def test_a_full_disk_still_cuts_the_log(env, monkeypatch):
+    import shutil
+
+    from orch_monitor import runfiles, service
+
+    log = service._dir(env["root"]) / "monitor.log"
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copyfile", full)
+    with runfiles.open_append(log) as out:
+        out.write("x" * 5000)
+        assert loop.ErrorLog(env["root"], out, limit=4000).cap() is True
+    assert log.stat().st_size == 0
+
+
+def test_a_worse_rule_speaks_once_more_not_on_every_tick(env):
+    """ORCH-3809: b-disk-low fires at 19 GB free; at 14 GB it speaks once more, then stays quiet while it stays."""
+    root = env["root"]
+    t = T0
+    for _ in range(8):  # 19 GB free for longer than the rule's 5 minutes: it fires
+        tick(env, t, free=19.0)
+        t += 60
+    for _ in range(30):  # 14 GB free, a look every 10 s for 5 minutes
+        tick(env, t, free=14.0)
+        t += 10
+    spoke = [a for a in store.actions(root, rule="b-disk-low") if a.get("do") == "suggest"]
+    assert len(spoke) == 2  # the fire, then one "worse"; never one per look
+    tick(env, t, free=8.0)  # clearly worse than when it last spoke: once more
+    tick(env, t + 10, free=8.0)
+    spoke = [a for a in store.actions(root, rule="b-disk-low") if a.get("do") == "suggest"]
+    assert len(spoke) == 3
+
+
+def test_a_suggest_keeps_one_proposal_per_alert_and_drops_it_on_clear(env):
+    """ORCH-3809: a newer proposal replaces the alert's old one, and the rule clearing takes it away."""
+    from orch_monitor import judge
+
+    root, tid = env["root"], env["tid"]
+    rule = rules.validate(
+        {
+            "id": "r_sugg0001",
+            "title": "Too many sims",
+            "watch": {"programs": "Sim"},
+            "when": {"metric": "count", "over": 1, "for": "0s", "clear": 1},
+            "then": {"do": "suggest"},
+            "tell": "starter",
+            "ticket": tid,
+            "made_by": "agent:claude",
+        }
+    )
+    members = [{"pid": 11, "start": T0 - 900, "name": "Sim", "memory_gb": 1.0, "ticket": tid}]
+    target = {"key": "Sim", "label": "Sim", "ticket": tid, "members": members, "values": {}}
+    st = {"rules": {}, "proposals": {}, "alerts": {}, "holds": {}, "pending_stops": {}}
+    ep, said = None, []
+    for i, n in enumerate([2, 2, 10, 10, 10, 10, 1]):
+        target["values"] = {"count": n}
+        event, ep = judge.step(rule, n, ep, T0 + i * 10)
+        said += act.handle(root, rule, target, event, ep, st, None, T0 + i * 10)
+        if n == 10:
+            alert = st["alerts"]["r_sugg0001|Sim"]
+            assert list(st["proposals"]) == [alert["proposal"]]  # one proposal, the alert's newest
+    assert [r["do"] for r in said] == ["suggest", "suggest", "clear"]  # fire, worse once, clear
+    assert sum(1 for a in env["notices"] if a[0] == "log") == 2
+    assert st["alerts"] == {} and st["proposals"] == {}  # cleared: the button goes with the alert

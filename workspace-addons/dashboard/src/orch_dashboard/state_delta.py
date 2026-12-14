@@ -11,7 +11,8 @@ import hashlib
 import json
 
 # Always sent in a delta: small, and the served copy may change them without a new build (state_cache._served).
-VOLATILE = ("now", "rev", "auto_update_note", "start_line", "paused")  # paused: ORCH-3569, read per answer
+# paused: ORCH-3569, update_check: ORCH-3702 (both read per answer, the fingerprint is kept per stored revision)
+VOLATILE = ("now", "rev", "auto_update_note", "update_check", "start_line", "paused")
 KEEP = 8  # fingerprints of this many revisions: a page that missed a few polls still gets a delta
 
 

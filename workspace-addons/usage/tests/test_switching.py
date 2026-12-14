@@ -717,3 +717,48 @@ def test_state_files_go_through_the_shared_helper(ws, monkeypatch):
     switching._write(p, {"last": {"who": "Ánna"}})
     assert len(calls) == 3 and switching._read(p) == {"last": {"who": "Ánna"}}
     assert not [x for x in p.parent.iterdir() if x.name.startswith(".tmp-")]
+
+
+def _start_switch_during_the_look(ws, monkeypatch, label, where):
+    """Run a before-start switch (routing._switch_for) once inside the next look: after its read of the switcher and
+    before its read of the memory ("zone"), or after both reads and before its write ("forecast")."""
+    from orch_usage import routing
+    from orch_usage.readers import cswap
+
+    owner, name = (switching.when, "zone") if where == "zone" else (switching, "_forecast")
+    real = getattr(owner, name)
+    done = []
+
+    def hook(root, *rest):
+        if not done:
+            a = next(x for x in store.load(ws)["accounts"] if x["label"] == label)
+            use = next(f for f in cswap.read() if f.key == a["source"]["key"])
+            sub = switching.Candidate(account=a, use=use, under=True, good=True)
+            done.append(routing._switch_for(ws, a, "code", sub, "TEAMCO", T0, switching._switch))
+        return real(root, *rest)
+
+    monkeypatch.setattr(owner, name, hook)
+    return done
+
+
+@pytest.mark.parametrize("where", ["zone", "forecast"])
+def test_a_start_switch_during_a_look_is_kept_and_never_read_as_another_program(
+    cli, switcher, ws, monkeypatch, where
+):
+    """ORCH-3842: a look read the memory (mine = TEAMCO), a helper start switched to second in between, and the look
+    wrote mine = TEAMCO back. The next look then saw second in use and wrote 'another program switched to second';
+    twice within an hour and Usage stopped switching."""
+    seed(cli)
+    jrun(cli, "switching", "on", "--by", "human:owner")
+    assert switching.look(ws, at(0))["did"] == "switched"  # first -> TEAMCO
+    assert switching.look(ws, at(30))["did"] == "stay"
+    done = _start_switch_during_the_look(ws, monkeypatch, "second", where)
+    switching.look(ws, at(60))  # began with TEAMCO in use
+    assert done == ["Switched to second for code."] and switcher.active() == 2
+    mem = json.loads(switching.memory_path(ws).read_text())
+    assert mem["mine"]["to"] == next(a["id"] for a in store.load(ws)["accounts"] if a["label"] == "second")
+    for n in range(3, 8):
+        switching.look(ws, at(30 * n))
+    whats = [h["what"] for h in store.history(ws)]
+    assert not [w for w in whats if w.startswith(("another program", "stopped switching"))]
+    assert switching.held(ws) is None

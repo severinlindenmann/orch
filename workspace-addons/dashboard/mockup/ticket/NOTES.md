@@ -211,6 +211,9 @@ Saved from the real ticket page (draft ORCH-730 section 6, draft folder draft-74
   facts and the sources with Open ↗. The sources it could not open stay in sight in the same box, each with Attach it
   (moves to Add to this ticket).
 - `ticket-not-prepared.html`: "Not prepared yet. Start still works." In line: "In line to be prepared. Start still works."
+  Helper signed out (ORCH-3774): Save starts nothing and the line is the core's "Waits for the sign-in: Codex is not
+  signed in yet." (state word Backlog); an answer starts nothing either and the ticket is Waiting with the same line
+  on its page, in the list and in the CLI.
 - Phone (no static mockup; Simulator `-relayMode mock -seedPaired YES -mockPrepare YES -openChat ws_pilatus001
   -openTicket t_prepspring` or `t_prepsurvey`): Preparing / ☰ Prepared under the title, a What I found row above the
   steps row that opens a sheet with the facts, the sources and Could not open.
@@ -360,3 +363,11 @@ and `a-ticket-compact-28nov.cjs`.
 The ticket after Keep it as a key on New ticket (`../board/new.html?key`): the Properties column has a Keys row with
 the key's name, Remove, and "This ticket's helper can use it; every use is listed in Activity." Remove hides the row
 and the toast offers Undo (`ticket-keys.js`), as `pages/ticket.js` does with `ticket.key`.
+
+## ORCH-4061 (13 Dec): `ticket-starts-when.html`, a ticket that starts after another one
+
+`?s=waiting`: status line "Starts when ORCH-12 is in Review.", the card "Claude starts by itself when ORCH-12 · … is in
+Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", Start now and Remove the wait.
+`?s=other`: the other ticket, "Next: ORCH-61 · … starts when this is in Review." `?s=dropped`: the core's one question
+"ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
+product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).

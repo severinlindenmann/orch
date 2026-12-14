@@ -74,7 +74,40 @@ def world(ws, monkeypatch):
     paths.save_sites(ws, TID, SITES)
     since = Since()
     yield since
+    try:
+        pid = int(paths.read_state(paths.run_dir(ws, TID)).get("pid") or 0)
+    except (OSError, ValueError, TypeError):
+        pid = 0
     cli.main(["close", "--ticket", TID])
+    _wait_gone(pid)
+
+
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def _wait_gone(pid: int, wait_s: float = 15.0) -> None:
+    """close only asks the broker to stop: wait until it and its browser ended, else end its group (ORCH-4072:
+    the session guard fails a run that leaves a program behind)."""
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        if (not pid or _gone(pid)) and not browser_procs():
+            return
+        time.sleep(0.1)
+    for p in [pid] if pid else []:
+        try:
+            os.killpg(os.getpgid(p), signal.SIGKILL)
+        except OSError:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 def _listeners_in_range() -> dict[int, int]:

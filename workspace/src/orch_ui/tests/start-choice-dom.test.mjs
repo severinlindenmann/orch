@@ -362,3 +362,20 @@ test('ORCH-2295: a ticket that waits in line can be taken out of it with one cli
   assert.deepEqual(r.toasts, [['The workspace is busy. Try again.', 'error']]);
   assert.equal(r.q(n => n.dataset.start === 'leave').disabled, false, 'it can be pressed again');
 });
+
+// ORCH-3732: a start greyed because the helper tool is not signed in shows the page's one way out (o.fix) under the
+// reason; a start that can go shows none.
+test('ORCH-3732: o.fix puts the page\'s Sign in under a greyed start, and nothing when it can start', () => {
+  const said = [];
+  const fix = reason => { said.push(reason); const b = new N('button'); b.textContent = 'Sign in'; return b; };
+  const reason = 'Claude Code is not signed in yet. Helpers start no new work until you sign in.';
+  const m = mount({unavailable: {claude: reason}, fix});
+  assert.equal(m.main().disabled, true);
+  const slot = m.q(n => n.className === 'start-fix');
+  assert.equal(slot.hidden, false);
+  assert.equal(slot.children[0].textContent, 'Sign in');
+  assert.deepEqual(said, [reason]);
+  const ok = mount({fix});
+  assert.equal(ok.main().disabled, false);
+  assert.equal(ok.q(n => n.className === 'start-fix').hidden, true);
+});
