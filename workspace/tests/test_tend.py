@@ -870,13 +870,13 @@ WATCHER = (
 )
 
 
-def _git_table(seconds, watch=False, shell_seconds=None):
-    """A live agent with Claude Code's own file watcher (whole session) and one git step `seconds` old."""
+def _git_table(seconds, watch=False, shell_seconds=None, watcher_seconds=5 * 60):
+    """A live agent with Claude Code's own file watcher and one git step `seconds` old."""
     inner = "gh pr checks 12 --watch" if watch else "git push -u origin fix/x"
     return [
         (GIT_AGENT, 1, 7200, "claude --session-id abc"),
-        (7001, GIT_AGENT, 7100, WATCHER),
-        (7002, 7001, 7100, "/usr/bin/git -c core.fsmonitor= fsmonitor--daemon run"),
+        (7001, GIT_AGENT, watcher_seconds, WATCHER),
+        (7002, 7001, watcher_seconds, "/usr/bin/git -c core.fsmonitor= fsmonitor--daemon run"),
         (7100, GIT_AGENT, shell_seconds or seconds, f"/bin/zsh -c source /h/s.sh && eval '{inner}'"),
         (7101, 7100, seconds, inner),
     ]
@@ -968,3 +968,77 @@ def test_a_hung_git_step_replaced_by_a_younger_one_is_never_stopped(proj, new_ti
     monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
     tend.run(proj)
     assert killed == []
+
+
+def _watcher_table(watcher_seconds):
+    return _git_table(0, watcher_seconds=watcher_seconds)[:3]
+
+
+def test_the_git_file_watcher_is_ended_after_ten_minutes_under_a_working_helper(
+    proj, new_ticket, child, monkeypatch
+):
+    """ORCH-4139: a watcher ran 25 min under a helper; tend ends its git program (not the wrapper, not the
+    agent) once it is 10 min old, whether the helper works or idles, and writes nothing on the ticket."""
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    rec = runs.read(proj, tid)
+    rec["live"] = {**(rec.get("live") or {}), "state": "working"}
+    runs._write(proj, rec)
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    monkeypatch.setattr(runwatch, "_table", lambda: _watcher_table(9 * 60))
+    assert tend.run(proj)["actions"] == [] and killed == []  # under 10 min: left alone
+    monkeypatch.setattr(runwatch, "_table", lambda: _watcher_table(25 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _watcher_table(25 * 60))
+    result = tend.run(proj)
+    assert [a for _, a in _actions(result)] == ["stop_watcher"]
+    assert killed == [7002]
+    assert "git file watcher" in result["actions"][0]["text"] and "25 min" in result["actions"][0]["text"]
+    assert _history(proj, tid) == []
+
+
+def test_an_old_watcher_does_not_stop_the_idle_helper_of_a_finished_ticket_being_ended(
+    proj, new_ticket, child, monkeypatch
+):
+    tid = new_ticket()
+    _status(proj, tid, "done")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _watcher_table(40 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _watcher_table(40 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    monkeypatch.setattr(tend, "_end", lambda root, row: True)
+    assert sorted(a for _, a in _actions(tend.run(proj))) == ["end", "stop_watcher"]
+    assert killed == [7002]  # only the watcher's git: never its wrapper (7001) or the agent
+
+
+def test_a_watcher_pid_that_moved_on_is_never_ended(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _watcher_table(25 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _watcher_table(25 * 60)[:2])  # ended meanwhile
+    tend.run(proj)
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _watcher_table(30))  # a new watcher, same pid
+    tend.run(proj)
+    moved = [(7001, GIT_AGENT, 25 * 60, WATCHER), (7002, 7009, 25 * 60, "/usr/bin/git fsmonitor--daemon run")]
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _watcher_table(25 * 60)[:1] + moved)  # other wrapper
+    tend.run(proj)
+    assert killed == []
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _watcher_table(25 * 60))  # still the same: ended
+    tend.run(proj)
+    assert killed == [7002]
+
+
+def test_dry_run_only_says_it_would_end_the_watcher(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _watcher_table(25 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    result = tend.run(proj, dry_run=True)
+    assert killed == [] and "would be its git file watcher ended" in tend.text(result, dry_run=True)
