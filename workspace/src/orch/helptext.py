@@ -321,7 +321,10 @@ NEXT = {
     "ticket status": "orch ticket list",
     "ticket show": 'orch check add <ticket> "<step>"  (one task per step)',
     "ticket tree": "orch ticket show <ticket>",
-    "check done": 'orch ticket summary <ticket> "<where things stand>"  (when every task is done)',
+    "check done": (
+        'orch ticket summary <ticket> "<where things stand>"  '
+        "(at most 200 characters, when every task is done)"
+    ),
     "github expert": "orch ticket list",
     "github release": "orch review list  (what still waits for the owner)",
     "ref wait": "orch ticket show <ticket>",
@@ -390,6 +393,7 @@ def _hide_off_addons(p: argparse.ArgumentParser, off: set[str]) -> None:
 def apply(parser: argparse.ArgumentParser, on: frozenset[str] | set[str] = frozenset()) -> None:
     """Give every help screen its examples and next step; hide what names a built-in add-on that is off."""
     off = {a for a in addons.CORE_ADDONS if a not in on}
+    from orch import limits  # it reads tickets; loaded only when help is built
 
     def walk(p: argparse.ArgumentParser, path: str) -> None:
         if path.split(" ")[0] not in addons.CORE_ADDONS:
@@ -398,6 +402,8 @@ def apply(parser: argparse.ArgumentParser, on: frozenset[str] | set[str] = froze
         if sp is not None and sp.metavar is None:
             sp.metavar = "<command>"
         notes = [p.epilog] if p.epilog else []
+        if lim := limits.block(path):  # ORCH-3557: the limits a refusal names, before they are hit
+            notes.append(lim)
         ex = examples(path, p) if path else ()
         if ex:
             notes.append("Examples:\n" + "\n".join(f"  {e}" for e in ex))

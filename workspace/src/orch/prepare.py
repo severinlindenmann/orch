@@ -47,11 +47,15 @@ def made_by_agent(root: Path, ticket: dict) -> bool:
     return bool(first) and str(first.get("by") or "").startswith("agent:")
 
 
-def skip_reason(root: Path, ticket: dict) -> str | None:
+def skip_reason(root: Path, ticket: dict, *, answered: bool = False) -> str | None:
     """Why this ticket gets no prepare run, decided by the program alone; None = prepare it. The ticket is not
-    changed for any of these reasons (the limit is checked separately, when a run would really start)."""
+    changed for any of these reasons (the limit is checked separately, when a run would really start).
+    answered: the person answered the prepare run's question (ORCH-4155); the run goes on with the answer even
+    when it filled every field and ended Prepared before asking."""
     if not config.prepare_on_save_on(root):
         return "Prepare on Save is off in Settings"
+    if answered:
+        return None
     if complete(ticket):
         return "every field is filled already"
     if ticket.get("epic") is True:  # the person split it into its tickets already: nothing left to plan

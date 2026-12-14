@@ -51,9 +51,14 @@ def _clip(v: str, n: int) -> str:
     return v if len(v) <= n else v[: n - 1] + "…"
 
 
+def _is_asked(text: str, qid: str) -> bool:
+    """The line `orch ask` writes: "Asked qN, waiting", or "Asked qN" from a prepare run (ORCH-4155)."""
+    return text == f"Asked {qid}" or text.startswith(f"Asked {qid},")
+
+
 def _asked_at(root: Path, t: dict, qid: str) -> str:
     for h in history.lines(root, t):
-        if isinstance(h, dict) and h.get("text", "").startswith(f"Asked {qid},") and h.get("at"):
+        if isinstance(h, dict) and _is_asked(h.get("text", ""), qid) and h.get("at"):
             return h["at"]
     return t.get("updated_at") or t.get("created_at") or _now()
 
