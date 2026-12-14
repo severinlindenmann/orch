@@ -1337,3 +1337,77 @@ async fn both_codes_in_the_entry_keep_the_holder_and_say_so() {
         .text()
         .contains("<h1>site</h1>"));
 }
+
+#[tokio::test]
+async fn a_host_the_name_check_refuses_gets_nothing_not_the_publish_site() {
+    let (t, _a) = ready().await;
+    // a bad port, `_`, one label or other junk: closed (404 on every path), never the publish site or the app
+    for bad in [
+        "travel.example.test:99999",
+        "a_b.example.test",
+        "publish:99999",
+        "a_b",
+        "travel.example.test:",
+        "travel..example.test",
+        "-x.example.test",
+        ":443",
+        ":",
+    ] {
+        for path in ["/", "/health", "/v1/whoami", "/_/style.css"] {
+            let r = on_host(&t, bad, path).await;
+            assert_eq!(r.status, 404, "{bad}{path}");
+            assert!(!r.text().contains("<h1>site</h1>"), "{bad}{path}");
+        }
+    }
+    // an address, localhost or one plain label still reaches the publish server itself
+    for ok in [
+        "127.0.0.1:8411",
+        "[::1]:8411",
+        "localhost",
+        "localhost:8411",
+        "localhost.",
+        "publish",
+    ] {
+        assert_eq!(on_host(&t, ok, "/health").await.status, 200, "{ok}");
+    }
+    // a Host that is not plain text is not "no Host"
+    let raw = Request::builder()
+        .uri("/health")
+        .header(
+            "host",
+            axum::http::HeaderValue::from_bytes(b"caf\xe9.example.test").unwrap(),
+        )
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(t.public.clone().oneshot(raw).await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn a_workspace_that_lost_the_apps_right_can_still_remove_its_domain() {
+    let (t, a) = ready().await;
+    let r = t
+        .adm(
+            "PATCH",
+            &format!("/admin/api/workspaces/{}", a.0),
+            json!({"rights": {"files": true, "apps": false, "permanent": false, "public": false}}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    // setting and checking still need the right
+    assert_eq!(set(&t, &a, "site", HOST).await.status, 403);
+    assert_eq!(
+        t.api(&a, "POST", "/v1/apps/site/domain/check", vec![])
+            .await
+            .status,
+        403
+    );
+    // removing does not: the name stops answering
+    assert_eq!(
+        t.api(&a, "DELETE", "/v1/apps/site/domain", vec![])
+            .await
+            .status,
+        204
+    );
+    assert_eq!(on_host(&t, HOST, "/").await.status, 404);
+    assert_eq!(ask(&t, HOST).await, 404);
+}
