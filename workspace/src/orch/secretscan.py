@@ -939,7 +939,7 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     if test and _strong_name(name) and _test_word_value(_unquoted(value)):
         return False  # MINI_SECRET=e2e-secret in a test script (ORCH-2573)
     if sep == ":" and (q := _quoted(t[start:])) is not None and _quoted_phrase(q[0], name):
-        # `Relay Signatures: 'Turn on' is one click`: a button's name, not a value (ORCH-3760). The line is
+        # `Session: 'Turn on' is one click`: a button's name, not a value (ORCH-3760). The line is
         # judged as if the quotes were not there, so quotes never make a value pass that would count bare
         # (`Session: 'sid <random letters>'`, `Authorization: 'OAuth <random letters>'` still count).
         return _kv_shape(t[:start] + q[0] + q[1], code, test)
