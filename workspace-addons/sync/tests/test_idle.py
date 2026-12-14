@@ -40,7 +40,7 @@ def until_cached(root):
     """Passes until one leaves the stage cache (the first may change files itself, e.g. adopt the counter)."""
     for _ in range(3):
         assert success(root)
-        if (root / ".orch" / stagecache.FILE).is_file():
+        if stagecache.unchanged(root, stagecache.look(root)):
             return
     raise AssertionError("no pass left a stage cache")
 
@@ -125,7 +125,7 @@ def test_a_file_changed_just_before_the_pass_leaves_no_cache(root, git_calls):
     save(root)  # written now: inside the racy window
     for _ in range(3):
         assert success(root)
-    assert not (root / ".orch" / stagecache.FILE).exists()
+    assert not stagecache.unchanged(root, stagecache.look(root))
     git_calls.clear()
     assert success(root)
     assert git_calls
@@ -149,14 +149,20 @@ def test_a_full_pass_at_least_every_hour_and_for_a_new_process(root, no_racy_wai
     assert git_calls  # an hour on: every check again
 
 
-def test_an_unreadable_cache_is_a_full_pass(root, no_racy_wait, git_calls):
+def test_no_file_can_stand_in_for_the_cache(root, no_racy_wait, git_calls):
+    """.orch is writable by agents: the cache lives only in the loop's memory, and a file put back with its old
+    times still differs (ctime), so a planted state never skips a check (ORCH-3868 security review)."""
     configure(root)
     save(root)
     until_cached(root)
-    (root / ".orch" / stagecache.FILE).write_text("{not json")
+    assert not list((root / ".orch/run/sync").glob("stage-cache*"))
+    cfg = root / ".orch/.git/config"
+    before = cfg.stat()
+    cfg.write_text(cfg.read_text())  # same bytes, times set back: only ctime tells
+    os.utime(cfg, ns=(before.st_atime_ns, before.st_mtime_ns))
     git_calls.clear()
     assert success(root)
-    assert git_calls
+    assert git_calls  # a full pass, with every check of the repository
 
 
 def test_an_idle_remote_tick_only_asks_the_remote_for_its_tip(

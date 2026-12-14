@@ -1162,7 +1162,7 @@ def _run(root, reason, now, remote_allowed):
 FULL_EVERY = (
     3600.0  # seconds: an idle shortcut never stands in for a full pass (every check) longer than this
 )
-_full = {}  # {workspace: monotonic time of this process's last full pass}: in memory, no file can fake it
+_full = {}  # {workspace: monotonic time of this process's last full pass}: in memory, like the stage cache
 
 
 def _idle(root, seen, previous, settings, network):
@@ -1172,7 +1172,7 @@ def _idle(root, seen, previous, settings, network):
     if previous.get("last_error") or previous.get("unapplied") or not previous.get("last_ok"):
         return None
     # only a process that did a full pass itself within FULL_EVERY (the loop): a one-off `orch sync now` always does
-    # the full pass, and a planted or hand-dated cache hides a change for an hour at most
+    # the full pass, and even a change that kept every file time hides for an hour at most
     last = _full.get(str(root))
     if last is None or time.monotonic() - last > FULL_EVERY:
         return None
