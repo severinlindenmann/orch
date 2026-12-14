@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "addons/context/item.schema.json",
+  "title": "Context item header (orch.context/1)",
+  "description": "The header of one context item file (.orch/addons/context/<id>.md) as JSON, and `item` in `orch context show <id> --json`. Unknown keys are allowed and kept (README 'Header rules'). Rules a schema cannot express (file name = id, one key once, text size, travel rules) are in validate.py kind context-item.",
+  "type": "object",
+  "required": ["id", "kind", "title", "added_at", "added_by", "choice"],
+  "properties": {
+    "id": { "$ref": "#/$defs/item_id" },
+    "kind": { "type": "string", "pattern": "^[a-z][a-z_]{1,31}$", "description": "Known: mail, note, text, file, call, chat. A reader shows an unknown kind as 'Item' and never refuses it." },
+    "title": { "$ref": "#/$defs/line", "maxLength": 200 },
+    "added_at": { "$ref": "#/$defs/time" },
+    "added_by": {
+      "anyOf": [
+        { "type": "string", "pattern": "^(agent|human):[^\\u0000-\\u001f\\u007f-\\u009f<>\\u2028\\u2029]{1,64}$", "description": "As ticket.schema.json who." },
+        { "const": "orch", "description": "orch itself: an item that arrived over the relay." }
+      ]
+    },
+    "from": { "$ref": "#/$defs/line", "maxLength": 200, "description": "Who wrote or sent the original, as the source says it. Text, never an identity." },
+    "sent_at": { "$ref": "#/$defs/time" },
+    "source": { "$ref": "#/$defs/line", "maxLength": 60 },
+    "source_id": { "$ref": "#/$defs/line", "maxLength": 300 },
+    "tickets": { "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "$ref": "#/$defs/ticket_id" } },
+    "proposed": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/ticket_id" } },
+    "choice": { "enum": ["open", "new_ticket", "add_to_ticket", "keep"] },
+    "choice_by": { "type": "string", "pattern": "^human:[^\\u0000-\\u001f\\u007f-\\u009f<>\\u2028\\u2029]{1,64}$", "description": "Only a person decides." },
+    "choice_at": { "$ref": "#/$defs/time" },
+    "via": { "type": "string", "pattern": "^[a-z][a-z_]{1,31}$", "description": "Known: workspace. A reader shows an unknown word as 'From outside'." },
+    "via_from": { "type": "string", "pattern": "^ws_[a-z0-9]{10}$" },
+    "via_name": { "$ref": "#/$defs/line", "maxLength": 80 },
+    "via_message": { "type": "string", "pattern": "^m_[a-z0-9]{16}$" },
+    "via_item": { "$ref": "#/$defs/item_id" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "choice": { "const": "open" } } },
+      "then": { "not": { "anyOf": [ { "required": ["choice_by"] }, { "required": ["choice_at"] } ] } },
+      "else": { "required": ["choice_by", "choice_at"] }
+    },
+    {
+      "if": { "properties": { "choice": { "enum": ["new_ticket", "add_to_ticket"] } }, "required": ["choice"] },
+      "then": { "required": ["tickets"], "properties": { "tickets": { "minItems": 1 } } }
+    },
+    {
+      "if": { "required": ["via"] },
+      "then": { "required": ["via_from", "via_message", "via_item"] },
+      "else": { "not": { "anyOf": [ { "required": ["via_from"] }, { "required": ["via_name"] }, { "required": ["via_message"] }, { "required": ["via_item"] } ] } }
+    }
+  ],
+  "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+  "$defs": {
+    "item_id": { "type": "string", "pattern": "^cx_[a-z0-9]{10}$" },
+    "ticket_id": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$" },
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "format": "date-time" },
+    "line": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$" }
+  },
+  "additionalProperties": true
+}
