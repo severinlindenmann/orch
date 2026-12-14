@@ -30,6 +30,9 @@ The shape (the wall builds on it; keep it in step with the PR text):
       "pinned": bool, "name": "<own name>" | null,                 # kept in the workspace (sessionprefs, ORCH-361)
       "kind": "" | "empty" | "chat" | "terminal" | "manager",      # "" = a ticket's; else a session without a
                                                                    # ticket (ORCH-364), named by its title
+      "number": int, "bound": {"id", "key", "title"},             # session without a ticket only: which of
+                                                                   # several, and the ticket it is bound to
+                                                                   # (ORCH-3976; bound only when it is)
       "parent": "t_..." | null,                                    # the ticket's parent (epic, factory order)
       "small": [{"what": "<plain words>", "seconds": int | null}],  # small helpers the helper started inside its
     }                                                              # session (ORCH-345), watch only
@@ -368,6 +371,10 @@ def no_ticket(x: dict, run: dict | None, tool_of) -> dict | None:
         if s["word"] == "Blocked" and (run or {}).get("state") != "maybe-stale":
             s.update(status="idle", word="Idle")
     s["kind"] = kind
+    if isinstance(x.get("number"), int):
+        s["number"] = x["number"]  # one of several empty helpers or plain terminals (ORCH-3976)
+    if isinstance(x.get("bound"), dict):
+        s["bound"] = x["bound"]  # the ticket it is bound to: {id, key, title}
     return s
 
 
