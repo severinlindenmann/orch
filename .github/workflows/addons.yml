@@ -225,6 +225,26 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q -n auto
+  # ORCH-3869: the Backup add-on on Windows (cp1252 as the default text encoding, Git for Windows' system
+  # core.autocrlf=true, Windows paths): the page builds, an accented state file and folder read back, CRLF bytes are
+  # kept. Only these files, not the whole suite (about 8 minutes on Linux, far longer on Windows).
+  sync-windows:
+    if: inputs.suites
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: workspace-addons/sync
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-uv
+      # orch's safe git runs the virtual environment's python as its `true` and refuses one inside the project
+      # folder (as in workspace.yml, ORCH-32)
+      - run: echo "UV_PROJECT_ENVIRONMENT=$RUNNER_TEMP/sync-venv" >> "$GITHUB_ENV"
+      - run: uv sync
+      - run: git config --system --get core.autocrlf || true  # Git for Windows' own setting, shown in the log
+      - run: uv run pytest -q tests/test_windows.py tests/test_view_time.py
   services:
     if: inputs.services
     strategy:
