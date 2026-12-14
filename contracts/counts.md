@@ -15,8 +15,10 @@ run is in the answer: names, numbers, times and hashes only.
 ## Rebuildable index
 
 Built from `.orch/record/counts/<day>.json` (days whose run files were pruned, activity.md Retention) plus the run files
-still there; a cache may be kept in `.orch/record/counts/index.json`, but deleting it changes nothing. A run is counted on
-the UTC day it started.
+still there. Each run's summary is kept in `.orch/cache/record-counts.json` (local, compressed, ORCH-3589) and used only
+while the run file is the very file it was read from (device, inode, size, change and modification time), read clean,
+with no pending writes; deleting it changes nothing but the time the next answer takes. A run is counted on the UTC day
+it started.
 
 ## Denominators and "unknown / not seen"
 
