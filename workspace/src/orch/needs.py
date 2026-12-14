@@ -231,6 +231,7 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
     # its row of work that stopped (ORCH-1205 showed "check failed" and "wake time passed" side by side)
     has_row = {r["ticket"] for r in [*rows, *halted] if r["kind"] != "overdue-wait"}
     rows = [r for r in rows if r["kind"] != "overdue-wait" or r["ticket"] not in has_row] + halted
+    rows += deploy_rows(root, now)
     from orch import health
 
     health.soon(root)  # tool logins: a stale result is checked again in the background (ORCH-44)
@@ -255,6 +256,81 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
                 }
             )
     return rows
+
+
+DEPLOY_RED_H = 24  # a release deploy that waits longer than this is a red row (ORCH-4076)
+KEEPER_STATE_MAX = 512 * 1024  # releasekeeper.STATE_MAX: a larger state is not read
+
+
+def _utc(v) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00")) if isinstance(v, str) and v else None
+    except ValueError:
+        return None
+    return d if d is None or d.tzinfo else d.replace(tzinfo=UTC)
+
+
+def deploy_rows(root: Path, now: str | None = None) -> list[dict]:
+    """ORCH-4076: the release keeper's deploy that waits (its state, `.orch/run/release-keeper.json`), as one
+    row: while its deploy card could not be saved (the refusal and the next try), and once it waited
+    DEPLOY_RED_H hours with the card unanswered. Red after DEPLOY_RED_H hours, else a warning. The deploy card
+    of release 80 was refused for three days and nothing said so. Only the state file is read (no add-on, no
+    GitHub); a workspace without the keeper has no file and gets no row."""
+    from orch import runs
+
+    try:
+        p = runs.run_dir(root) / "release-keeper.json"
+        if p.stat().st_size > KEEPER_STATE_MAX:
+            return []
+        dep = json.loads(p.read_text(encoding="utf-8")).get("deploy")
+    except (OSError, ValueError, AttributeError):
+        return []
+    if not isinstance(dep, dict) or not isinstance(dep.get("n"), int) or not isinstance(dep.get("what"), str):
+        return []
+    at = _utc(now or _now()) or datetime.now(UTC)
+    since = _utc(dep.get("at")) or _utc(dep.get("ask_at")) or at
+    late = (at - since).total_seconds() >= DEPLOY_RED_H * 3600
+    saved = isinstance(dep.get("qid"), str) and bool(dep["qid"])
+    if saved and not late:
+        return []  # the deploy card itself is the row (a question of the role ticket)
+    n, what = dep["n"], _clip(dep["what"], 60)
+    host, err, nxt = dep.get("host"), dep.get("ask_error"), _utc(dep.get("ask_next"))
+    if saved:
+        text = (
+            f"Release {n} changed the {what} server and waits since {since:%d %b %H:%M} UTC: "
+            "answer its deploy card."
+        )
+    elif isinstance(host, str) and host:
+        text = f"Release {n} changed the {what} server; no deploy card yet: {host}"
+    else:
+        text = f"Release {n} changed the {what} server; its deploy card was not saved"
+        why = str(err or "").removeprefix("The deploy question was not saved").strip(" :;.")
+        text += f" ({why})" if why else ""
+        text += (
+            f". The release keeper tries again at {nxt:%H:%M} UTC."
+            if nxt
+            else ". The release keeper tries again."
+        )
+    tid = None
+    try:
+        from orch import config
+
+        role = (config.read(root).get("github") or {}).get("release_keeper")
+        tid = tickets.resolve(root, role) if isinstance(role, str) and role.strip() else None
+    except (Refused, OSError, ValueError):
+        tid = None
+    return [
+        {
+            "id": f"core:deploy:{n}",
+            "source": "core",
+            "kind": "release:deploy",
+            "ticket": tid if isinstance(tid, str) and TID_RE.match(tid) else None,
+            "title": f"Release {n} is not deployed",
+            "text": _clip(text, 500),
+            "tone": "bad" if late else "warn",
+            "since": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+    ]
 
 
 # ---------------------------------------------------------------- add-on rows
