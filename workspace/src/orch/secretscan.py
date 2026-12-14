@@ -838,6 +838,8 @@ def _names_a_value(v: str) -> bool:
         return a.end() == len(v) or _names_a_value(v[a.end() :])
     if _PLACEHOLDER_WORD.fullmatch(v) or _NAMES.fullmatch(v) or _HEADER.fullmatch(v):
         return True
+    if _plain_link(v):
+        return True  # `tokens: https://severin.io/branding/tokens.json`: where a value lives (ORCH-4078)
     if (
         _IDENT.fullmatch(v)
         and "_" in v.strip("_")
@@ -846,6 +848,25 @@ def _names_a_value(v: str) -> bool:
     ):
         return True  # "api_key", "auth_token": the name of a field, not its value ("secret" alone is one)
     return re.split(r"[\s,(|]", v, maxsplit=1)[0].lower() in _TYPE_WORDS
+
+
+# A plain web address (ORCH-4078): a scheme, a host with a dot and a path, nothing else, every part of it
+# plain words. No user or password in it (password-in-url reads that), no query or fragment (`?token=...`), no
+# piece of host or path that could be a key: a capability link (a webhook's or a share link's random path, a
+# tunnel's random host) stays a value. After a secret name a plain link says where a value is, it is none.
+_PLAIN_LINK = re.compile(r"(?i)https?://([a-z0-9.-]+)(?::\d{1,5})?((?:/[A-Za-z0-9._~-]*)*)")
+# one piece between dots, dashes, underscores and slashes: a word (`branding`, `Tokens`, `API`) or a short
+# number or version (`v1`, `2026`, `x86`)
+_LINK_WORD = re.compile(r"[A-Z]?[a-z]{1,20}|[A-Z]{1,8}s?|[A-Za-z]{0,3}\d{1,4}[a-z]{0,2}")
+_CONSONANTS = re.compile(r"(?i)[^aeiouy\d]{6}")  # six consonants in a row: random letters, not a word
+
+
+def _plain_link(v: str) -> bool:
+    m = _PLAIN_LINK.fullmatch(v)
+    if m is None or "." not in m.group(1).strip("."):
+        return False
+    pieces = [p for p in re.split(r"[/._~-]", m.group(1) + "/" + m.group(2)) if p]
+    return all(_LINK_WORD.fullmatch(p) is not None and _CONSONANTS.search(p) is None for p in pieces)
 
 
 def _value_shape(value: str) -> bool:
@@ -1681,7 +1702,9 @@ def _scan_bytes(
         for start in range(0, max(len(blob), 1), step - overlap):
             for text in _views(blob[start : start + step]):
                 if text_only:
-                    found = find(text, root, strict=strict, labels=False) or find(_text_lines(text))
+                    found = find(text, root, strict=strict, labels=False) or find(
+                        _text_lines(text), shape=True
+                    )
                 else:
                     # a page's scripts and a sheet's selectors only in the first window: a later one may
                     # start inside a comment
