@@ -4407,7 +4407,11 @@ def _mark_wont_do(t: dict, cid: str, by: str, why: str = "") -> dict:
 _YES = re.compile(r"yes(?:\s*:.*)?", re.IGNORECASE | re.DOTALL)  # "yes", or "Yes: <why>" (#2309)
 
 
-_WONT_WORDS_RE = re.compile(r"\bwon['\u2019]?t do\b", re.IGNORECASE)
+# a question that asks to leave a step out, in any of the usual words (the guard in _guard_question)
+_WONT_WORDS_RE = re.compile(
+    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?|skip(?:ped|ping)?)\b",
+    re.IGNORECASE,
+)
 
 
 def _wont_do_canon(cid: str) -> re.Pattern:

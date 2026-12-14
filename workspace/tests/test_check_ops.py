@@ -952,7 +952,11 @@ def test_a_persons_yes_to_the_wont_do_question_marks_the_step(proj, run, new_tic
     assert "wont_do" not in steps[0] and "wont_do" not in steps[2]
     # only the exact question counts: other wording or another step's number is refused when asked
     # (ORCH-3942: it was taken, its yes then did nothing); without a yes option it is asked and marks nothing
-    for text in ("Is the layout fine? If yes I mark step c3 as won't do.", "Mark step c1 as won't do?"):
+    for text in (
+        "Is the layout fine? If yes I mark step c3 as won't do.",
+        "Mark step c1 as won't do?",
+        "Skip step c3?",
+    ):
         opts = ("--option", "yes", "--option", "No, run it in CI")
         code, _, err = run("ask", tid, text, *opts, "--check", "c3")
         assert code == 2 and "Mark step c3 as won't do?" in err

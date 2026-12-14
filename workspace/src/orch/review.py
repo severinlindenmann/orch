@@ -1534,7 +1534,7 @@ def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
         return
     step = next((c for c in tickets.load(root, tid).get("checklist") or [] if c.get("id") == cid), None)
-    if step is None or step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
+    if step is not None and step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
         return
     try:
         tickets.check_wont_do(root, tid, cid, by)
