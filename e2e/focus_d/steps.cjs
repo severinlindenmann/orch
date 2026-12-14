@@ -574,6 +574,7 @@ async function chatView(page, dash) {
   await page.fill(`${pane} [data-live-msg-text]`, 'Please also try a PDF.');
   await page.click(`${pane} [data-key="live-msg-send"]`);
   await page.waitForFunction(c => /You · [^]*Please also try a PDF\./.test(document.querySelector(c)?.textContent || ''), chat, { timeout: 10000 });
+  for (const end = Date.now() + 8000; !sent.length && Date.now() < end;) await page.waitForTimeout(100);  // ORCH-3929: shown before it is sent
   if (sent.join() !== 'Please also try a PDF.') throw new Error('the message sent was ' + JSON.stringify(sent));
   // Terminal: the helper's screen; the choice stays after a reload; back to Chat
   const pick = async v => {
@@ -1036,6 +1037,8 @@ async function messageBox(page, dash) {
   await page.fill(`${box} [data-live-msg-text]`, 'Here is what I see.');
   await page.click(`${box} [data-key="live-msg-send"]`);
   await page.waitForFunction(t => document.querySelectorAll(t).length === 0, tiles, { timeout: 8000 });
+  // ORCH-3929: Send empties the box at once; the files go on the ticket and the message goes out right after
+  for (const end = Date.now() + 8000; (attached.length < 2 || !sent.length) && Date.now() < end;) await page.waitForTimeout(100);
   if (attached.length !== 2 || attached[0] !== names[1] || attached[1] !== 'second.txt') throw new Error('the files put on the ticket: ' + attached.join(', '));
   if (sent.length !== 1 || !sent[0].startsWith('Here is what I see.\n\nI added 2 files to this ticket: ' + names[1] + ', second.txt.')) throw new Error('the message sent: ' + JSON.stringify(sent));
   const mine = `${chat} .live-chat-msg[data-w="y"]`;
