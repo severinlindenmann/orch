@@ -735,6 +735,11 @@ def test_a_stop_while_the_running_list_is_unreadable_stops_and_never_saves_over(
 def test_answer_reads_an_answer_over_several_lines():
     """ORCH-4099: an add-on that prints its JSON indented is still read (only its last line was: '}')."""
     out = json.dumps({"running": True, "pid": 7, "url": "http://127.0.0.1:8441"}, indent=1) + "\n"
-    assert services._answer(0, out, "", "start") == {"running": True, "pid": 7, "url": "http://127.0.0.1:8441"}
-    assert services._answer(0, 'starting\n{"running": true, "pid": 7}\n', "", "start") == {"running": True, "pid": 7}
+    assert services._answer(0, out, "", "start") == {
+        "running": True,
+        "pid": 7,
+        "url": "http://127.0.0.1:8441",
+    }
+    two = 'starting\n{"running": true, "pid": 7}\n'
+    assert services._answer(0, two, "", "start") == {"running": True, "pid": 7}
     assert services._answer(1, "not json\n", "Refused: no", "start") == {"error": "no"}
