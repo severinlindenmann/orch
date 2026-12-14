@@ -747,7 +747,9 @@ def _free_stale_claims(root: Path, now: float) -> list[dict]:
             continue
         if not line:
             continue
-        runs.settle(root, tid, BY, say=False)
+        # input that waits stays queued for the next start; left Working for it, the orphan sweep moved the
+        # ticket minutes later saying no helper had ever started (ORCH-3558)
+        runs.settle(root, tid, BY, say=False, ignore_input=True)
         with contextlib.suppress(Exception):
             tickets.log(root, tid, line, BY)
         key = runs_live.ref(root, tid)
