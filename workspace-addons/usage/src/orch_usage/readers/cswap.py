@@ -15,7 +15,7 @@ import subprocess
 from . import SubscriptionUse, Window
 
 ENV = "ORCH_USAGE_SWITCHER"  # path of the switcher command (tests, unusual installs)
-TIMEOUT = 30
+TIMEOUT = 30  # the Usage loop; a before-start read passes a shorter one (routing.READ_SECONDS)
 _WINDOWS = {"fiveHour": "5h", "sevenDay": "week"}
 
 
@@ -90,13 +90,13 @@ def parse(data) -> list[SubscriptionUse]:
     return out
 
 
-def read() -> list[SubscriptionUse] | None:
+def read(timeout: float = TIMEOUT) -> list[SubscriptionUse] | None:
     cmd = command()
     if not cmd:
         return None
     try:
         p = subprocess.run(
-            [cmd, "list", "--json"], capture_output=True, text=True, timeout=TIMEOUT, check=False
+            [cmd, "list", "--json"], capture_output=True, text=True, timeout=timeout, check=False
         )
     except (OSError, subprocess.TimeoutExpired):
         raise ReaderError("The account switcher did not answer. Try again in a minute.") from None
