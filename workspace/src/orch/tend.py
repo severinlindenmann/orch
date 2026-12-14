@@ -87,7 +87,7 @@ CARRY_AGAIN_SECONDS = 10 * 60  # a carry-on that did not take is sent again afte
 # has likely hung: noted on the ticket once, and no longer a reason to keep the slot ...
 GIT_FLAG_MINUTES = 10
 GIT_STOP_MINUTES = 30  # ... and stopped (its shell and everything under it) after this
-# ORCH-4139: Claude Code's own git file watcher (`git fsmonitor--daemon run`) under a helper is ended after
+# ORCH-4139: the agent tool's own git file watcher (`git fsmonitor--daemon run`) under a helper is ended after
 # this long, working or idle; the agent tool starts a fresh one when it needs it.
 WATCHER_STOP_MINUTES = 10
 
