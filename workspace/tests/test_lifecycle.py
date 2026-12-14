@@ -570,6 +570,32 @@ def test_a_persons_message_holds_and_the_refusal_names_the_read(proj, run, monke
     assert _status(proj, tid) == "review"
 
 
+@pytest.mark.parametrize("by", [("--by", "agent:copilot"), ()])
+def test_a_helper_orch_does_not_recognise_reads_its_input_and_can_finish(proj, run, monkeypatch, by):
+    """ORCH-3917: a helper whose tool orch does not detect (labelled agent:copilot, or agent:unknown with no
+    terminal) read the answers with `orch run input` only as a look, so Review stayed refused for good."""
+    tid = _new(run)
+    _started(proj, tid)
+    runs.pending_add(proj, tid, "human:lume", "answer", "Answer to your question q2: Use A")
+    monkeypatch.delenv("ORCH_RUN", raising=False)
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    assert tickets.agent_tool() is None
+    code, out, _ = run("run", "input", tid, *by)
+    assert code == 0 and "Use A" in out
+    assert runs.undelivered(proj, tid) == []
+    code, _, err = run("ticket", "status", tid, "review", *by)
+    assert code == 0, err
+    assert _status(proj, tid) == "review"
+
+
+def test_a_person_at_a_terminal_only_looks_at_the_input(proj, run, monkeypatch):
+    tid = _new(run)
+    runs.pending_add(proj, tid, "human:lume", "message", "Also add October")
+    monkeypatch.setattr(tickets, "attended", lambda: True)
+    code, out, _ = run("run", "input", tid)
+    assert code == 0 and "Also add October" in out and len(runs.undelivered(proj, tid)) == 1
+
+
 def test_a_message_for_a_live_run_is_marked_read_by_run_input(proj, run, monkeypatch):
     tid = _new(run)
     rn = runs.claim(proj, tid, "human:t", "claude", "oneshot", pid=os.getpid())["run"]
