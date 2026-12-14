@@ -461,6 +461,8 @@ HINTS = {
     "session close": "start it again any time: orch session new <kind>",
     "session end": "start it again any time: orch session new <kind>",
     "session stop": "send it a message to go on, or end it: orch session end <kind>",
+    "session bind": "the session works on that ticket now; see it: orch session list",
+    "session unbind": "bind it again any time: orch session bind <ticket> --session <kind> [number]",
     "run start": _run_start,
     "run status": _run_status,
     "run list": "look at one: orch run status <ticket>",

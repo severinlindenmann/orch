@@ -32,7 +32,14 @@ def test_sessions_are_read_from_the_hidden_tickets_in_menu_order(ws):
         "terminal": False,
         "manager": False,
     }
-    assert set(shaped[0]) == {"id", "kind", "title", "open", "model"}  # ORCH-710: the model it starts on
+    assert set(shaped[0]) == {
+        "id",
+        "kind",
+        "number",
+        "title",
+        "open",
+        "model",
+    }  # ORCH-710: the model it starts on
     assert shaped[0]["model"] in ("sonnet", "opus") and all("model" not in r for r in shaped[1:])
 
 
@@ -55,3 +62,28 @@ def test_the_page_guesses_the_same_model_as_orch_for_a_new_empty_helper():
     js = Path(__file__).parents[1] / "src" / "orch_dashboard" / "web" / "pages" / "livebar.js"
     m = re.search(r"const LIVEBAR_EMPTY_MODEL = '(\w+)';", js.read_text(encoding="utf-8"))
     assert m and m.group(1) == modelpick.EMPTY_HELPER == modelpick.pick({"session": "empty"})[0]
+
+
+def test_several_terminals_and_empty_helpers_are_listed_by_number(ws):
+    """ORCH-3976: one row per number, in menu order and by number; the first keeps its old name."""
+    _ticket(ws, "t_term0003", session="terminal", number=3)
+    _ticket(ws, "t_term0001", session="terminal")
+    _ticket(ws, "t_empty002", session="empty", number=2)
+    _ticket(ws, "t_empty001", session="empty")
+    rows = load_sessions(ws)
+    assert [(r["id"], r["number"], r["title"]) for r in rows] == [
+        ("t_empty001", 1, "Empty helper"),
+        ("t_empty002", 2, "Empty helper 2"),
+        ("t_term0001", 1, "Plain terminal"),
+        ("t_term0003", 3, "Plain terminal 3"),
+    ]
+    shaped = shape_sessions(rows, {})
+    assert [(r["number"], r["open"]) for r in shaped][2:] == [(1, True), (3, True)]
+
+
+def test_a_bound_terminal_names_its_ticket(ws):
+    _ticket(ws, "t_work0001", key="ACME-7")
+    _ticket(ws, "t_term0002", session="terminal", number=2, bound_to="t_work0001")
+    row = load_sessions(ws)[0]
+    assert row["bound"] == {"id": "t_work0001", "key": "ACME-7", "title": "x"}
+    assert shape_sessions([row], {})[0]["bound"]["key"] == "ACME-7"

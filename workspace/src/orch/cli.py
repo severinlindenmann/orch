@@ -829,6 +829,11 @@ def _ticket_parsers(sub, common):
         help="I review the result (default yes; no while the Auto Reviewer is on); only a person says no",
     )
     x.add_argument(
+        "--bind",
+        action="store_true",
+        help="inside an empty helper: bind this session to the new ticket (it works on it from here)",
+    )
+    x.add_argument(
         "--ext",
         action="append",
         default=[],
@@ -1688,6 +1693,16 @@ def run(args: argparse.Namespace) -> None:
         elif title is None:  # the same usage error as before the title became optional
             sys.stderr.write(_EXAMPLES["orch ticket new"] + "\n")
             raise SystemExit(2)
+        binding = None
+        if getattr(args, "bind", False):  # ORCH-3976: checked before anything is made
+            from orch import sessions
+
+            binding = sessions.binding_of_caller(root)
+            if binding is None:
+                raise Refused(
+                    "--bind works inside an empty helper (a session without a ticket). Elsewhere bind one "
+                    "with: orch session bind <ticket> --session empty <number>"
+                )
         start_when = None
         if args.event and not args.start_when:
             raise Refused("--event goes with --start-when <key>.")
@@ -1737,6 +1752,16 @@ def run(args: argparse.Namespace) -> None:
 
             watch_line = watch.send_watch(root, t["id"])
         part = f" (sub-ticket of: {_lookup(root, args.parent)['title']})" if args.parent else ""
+        bound_line = ""
+        if binding is not None:
+            from orch import sessions
+
+            try:
+                b = sessions.bind(root, binding[0], binding[1], t["id"], by())
+                t = {**t, "bound_session": b.get("id")}
+                bound_line = f"This session is bound to {t['key']} now: track the work there"
+            except Refused as e:  # the ticket stays; only the binding failed
+                bound_line = f"The session could not be bound to it: {e}"
         _out(
             args,
             t,
@@ -1747,7 +1772,8 @@ def run(args: argparse.Namespace) -> None:
                 else ""
             )
             + (f". {_start_when_line(root, start_when)}" if start_when else "")
-            + (f". {watch_line}" if watch_line else ""),
+            + (f". {watch_line}" if watch_line else "")
+            + (f". {bound_line}." if bound_line else ""),
         )
     elif cmd == "ticket" and sub == "tree":
         top = visible(root, tickets.load(root, args.id))
