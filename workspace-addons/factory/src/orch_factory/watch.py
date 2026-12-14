@@ -60,11 +60,12 @@ def ready_stage(d):
     return None
 
 
-def _reasons(root, store, ticket, tickets, entry, granted, decided):
-    """(why, [ids to remember], new crew statuses, stage) for one order; nothing when it needs no wake. `stage`: the next
-    stage Factory starts itself, only when every reason just says a stage moved on (a crew task done, a person's answer
-    at a stop) and `ready_stage` allows it."""
-    d = flow.derive(root, store, ticket, tickets)
+def _reasons(root, store, ticket, tickets, entry, granted, decided, d=None):
+    """(why, [ids to remember], new crew statuses, stage, d) for one order; nothing when it needs no wake. `stage`: the
+    next stage Factory starts itself, only when every reason just says a stage moved on (a crew task done, a person's
+    answer at a stop) and `ready_stage` allows it. `d` is the order as derived for this pass (derived here when not
+    given); the returned one is the same, or derived again after a hand-over changed the crew, for the later steps."""
+    d = flow.derive(root, store, ticket, tickets) if d is None else d
     states = {}
     if d["phase"] == "started" and d["kind"] == "run" and d.get("proposal", {}).get("handovers"):
         states, changed = handover.settle(root, store, d)
@@ -110,7 +111,7 @@ def _reasons(root, store, ticket, tickets, entry, granted, decided):
                 ids.append(f"stop:{op['q']['id']}")
                 plain = False
     stage = ready_stage(d) if why and plain else None
-    return why, ids, crew, stage
+    return why, ids, crew, stage, d
 
 
 MEASURE_EVERY = 60  # seconds between two measurements of an order's active time
@@ -123,12 +124,12 @@ def _now():
     return time.time()
 
 
-def _standstill(root, store, ticket, tickets):
+def _standstill(root, store, ticket, tickets, d=None):
     """A short key of the order's state when a started run stands still: no helper works on it and nothing waits (no
     question, result, timed or other wait, refused start), ORCH-277. None while it moves or waits for something."""
     from . import pageapi
 
-    d = flow.derive(root, store, ticket, tickets)
+    d = flow.derive(root, store, ticket, tickets) if d is None else d
     w = pageapi._waiting(ticket, d)
     if not w or w["kind"] not in ("idle", "starting"):
         return None
@@ -154,13 +155,13 @@ def _still(entry, sig):
     return {**old, "woke": woke + 1, "at": now}, True
 
 
-def _keep_budget(root, store, ticket, tickets, entry):
+def _keep_budget(root, store, ticket, tickets, entry, d=None):
     """Keep the order's shown active time current while the crew works (the manager may be idle for a long while): the
     measured minutes go into the same cache `next` writes. Returns the time of this measurement (or the old one)."""
     seen = entry.get("measured")
     if isinstance(seen, (int, float)) and time.time() - seen < MEASURE_EVERY:
         return seen
-    d = flow.derive(root, store, ticket, tickets)
+    d = flow.derive(root, store, ticket, tickets) if d is None else d
     if d["phase"] != "started" or d["kind"] != "run" or d["shipped"]:
         return None
     flow._measure(root, d)
@@ -196,11 +197,13 @@ def once(root):
                 if _role(t) != "order" or authority.closed(t):
                     continue  # a closed order wakes nobody (#1828, #2739)
                 entry = orders.get(t["id"], {})
-                why, ids, crew, stage = _reasons(root, store, t, tickets, entry, granted, decided)
-                still, wake = _still(entry, None if why else _standstill(root, store, t, tickets))
+                # derived once per order and pass (ORCH-3793): each derive reads the whole journal under the lock
+                d = flow.derive(root, store, t, tickets)
+                why, ids, crew, stage, d = _reasons(root, store, t, tickets, entry, granted, decided, d)
+                still, wake = _still(entry, None if why else _standstill(root, store, t, tickets, d))
                 if wake:
                     why = ["the order stood still with nothing waiting"]
-                measured = _keep_budget(root, store, t, tickets, entry)
+                measured = _keep_budget(root, store, t, tickets, entry, d)
                 live = run_live(root, t["id"]) if why else False
             except Refused:
                 continue  # a broken order or an unreachable core: next pass

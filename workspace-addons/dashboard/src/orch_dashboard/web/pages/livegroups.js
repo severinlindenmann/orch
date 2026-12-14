@@ -196,15 +196,20 @@ function liveMsgComposer(sess, stopped = false) {
     label:'Message to ' + (sess.key || sess.title || 'the helper'), placeholder:stopped ? 'Write to continue the helper' : !g ? (sess.kind === 'manager' ? 'Message the Manager' : 'Message the helper') : main ? 'Message the main helper' : 'Message only this helper', attachLabel:'Add files',
     sendStyle:'outline',  // a pane keeps one filled button: a question's first choice, the page's own (draft D, ORCH-1357)
     maxLength:typeof TALK_TYPED_MAX === 'number' ? TALK_TYPED_MAX : LIVE_MSG_MAX, hint:LIVE_MSG_HINT, sendLabel:stopped && window.liveContinueWord ? window.liveContinueWord(sess.id) : 'Send',
-    emptyError:'Write something or add a file.', dropLabel:'Drop to add to ' + (sess.key || sess.title || 'this ticket'), sendingText:'Sending…',
+    emptyError:'Write something or add a file.', dropLabel:'Drop to add to ' + (sess.key || sess.title || 'this ticket'), sendingText:stopped ? 'Sending…' : '', optimistic:true,  // a stopped helper's chat shows no line on the way: the box says it
     draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
     fieldAttrs:{'data-live-msg-text':sess.id}, sendAttrs:{'data-key':'live-msg-send'},
     onSend:async message => {
       if (stopped) return window.liveStoppedSend(liveLayerSession(sess.id) || sess, message);  // ORCH-3272
       // a session without a ticket (Manager, empty or chat helper) keeps its files in its own hidden ticket's folder,
       // and the message names that folder, since it has no ticket to read them from (ORCH-1755)
-      const r = sess.kind ? await liveSessionSend(sess, message) : await ticketTalkSend(sess.id, message);
-      if (!r.ok) return r;
+      // ORCH-3929: the message shows in the chat at once, dimmed with "Sending", until the send is through
+      const note = typeof liveChatNote === 'function' ? liveChatNote(sess.id, message.text, {pending:true}) : null;
+      if (note && typeof liveLayerFill === 'function') liveLayerFill();
+      let r;
+      try { r = sess.kind ? await liveSessionSend(sess, message) : await ticketTalkSend(sess.id, message); }
+      finally { if (note) liveChatDrop(sess.id, note); }
+      if (!r.ok) { if (note && typeof liveLayerFill === 'function') liveLayerFill(); return r; }
       if ((message.files || []).length && typeof resultsForgetFiles === 'function') resultsForgetFiles(sess.id);  // the sent files show in Results (ORCH-1616)
       if (typeof liveChatNote === 'function') { liveChatNote(sess.id, r.said || message.text); if (typeof liveLayerFill === 'function') liveLayerFill(); }  // shows in the chat at once
       window.orch?.toast?.('Sent to ' + who() + '.', 'ok');

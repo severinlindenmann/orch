@@ -121,9 +121,9 @@ def test_route_reads_the_cli_answer(server, fake_orch):
     assert code == 200 and json.loads(body)["done_text"] == "Same as the 7 days before"
     assert json.loads((fake_orch.parent / "call.json").read_text())["args"] == ["insights", "week", "--json"]
     (fake_orch.parent / "weekly_exit").write_text("")
-    from orch_insights.server import forget_counts
+    from orch_insights.server import clear_kept
 
-    forget_counts()  # the answer is kept for a while (ORCH-3584): a failing read shows once nothing is kept
+    clear_kept()  # the answer is kept for a while (ORCH-3584): a failing read shows once nothing is kept
     assert json.loads(request(server, "/api/weekly")[2]) == {"error": weekly.ERROR}
 
 
@@ -196,3 +196,10 @@ def test_a_stopped_login_is_one_blocked_row_like_home(week_ws, monkeypatch, caps
     out = weekly.text(v)
     assert "Blocked now: 2\n  The Codex login stopped working. (Blocked)\n" in out
     assert "orch ticket show ORCH-aaa006" in out, "the next step names a ticket, never the login row"
+
+
+def test_a_note_on_an_old_done_ticket_is_not_done_this_week(week_ws):
+    _ticket(week_ws, "t_aaa009", "done", made=40, done=None, changed=1)  # no "-> done" line, only a late note
+    _ticket(week_ws, "t_aaa010", "done", made=40, done=None, changed=1, done_at=_iso(3))  # a real closed time
+    answer = weekly.collect(week_ws, NOW)
+    assert [d["key"] for d in answer["done"]] == ["ORCH-aaa002", "ORCH-aaa001", "ORCH-aaa010"]

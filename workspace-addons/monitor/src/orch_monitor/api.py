@@ -208,10 +208,15 @@ def _paused(root: Path) -> bool:
     return paused(root)
 
 
-def status(root: Path, every_s: int = 10) -> dict:
-    """The status document: the loop's last one while it runs, else one fresh look that changes nothing."""
+def status(root: Path, every_s: int | None = None) -> dict:
+    """The status document: the loop's last one while it runs, else one fresh look that changes nothing. How fresh
+    the loop's one must be follows the configured `monitor.every_s` (ORCH-3825: a slow loop is still running)."""
     doc = store.now_doc(root)
     if doc and doc.get("schema") == SCHEMA_STATUS:
+        if every_s is None:
+            from . import config
+
+            every_s = config.read(root)[0]["every_s"]
         try:
             t = calendar.timegm(time.strptime(doc["generated_at"], "%Y-%m-%dT%H:%M:%SZ"))
         except (KeyError, ValueError):

@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import threading
@@ -79,10 +80,16 @@ def answer(root: Path, path: str, query: str) -> tuple[int, dict]:
         return (q.get(k) or [""])[0]
 
     if path == "/api/page":  # the Monitor page's model: words ready, from the same documents (page.py, M2)
-        from . import page
+        import time
 
+        from . import charts, page, store
+
+        now = time.time()
+        ranges = charts.ranges(store.series(root, 86400), store.series(root, charts.DAYS * 86400), now)
         return 200, page.build(
-            page.from_api(api.status(root), api.rules_doc(root), api.actions_doc(root, 50), api.history_doc(root, "1h"))
+            page.from_api(
+                api.status(root), api.rules_doc(root), api.actions_doc(root, 50), api.history_doc(root, "1h"), ranges
+            )
         )
     if path == "/api/status":
         return 200, api.status(root)
@@ -101,6 +108,21 @@ def answer(root: Path, path: str, query: str) -> tuple[int, dict]:
             return 400, {"error": "span is 1h, 1d or 30d."}
         return 200, api.history_doc(root, span)
     return 404, {"error": "not found"}
+
+
+def _finite_only(v):
+    """NaN and Infinity have no JSON form (the page's JSON.parse refuses them): they become null, "unknown"."""
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    if isinstance(v, dict):
+        return {k: _finite_only(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite_only(x) for x in v]
+    return v
+
+
+def _json(body) -> bytes:
+    return json.dumps(_finite_only(body), ensure_ascii=False, allow_nan=False).encode()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -147,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
                 code, body = answer(self.root, path, query)
             except (RuntimeError, OSError) as e:
                 code, body = 503, {"error": str(e)[:300]}
-            return self._send(code, json.dumps(body, ensure_ascii=False).encode(), JSON)
+            return self._send(code, _json(body), JSON)
         if path == "/":
             page = _web("index.html")
             if page is None:

@@ -20,6 +20,9 @@ from . import act, api, catalogue, config, judge, owned, remote, sample, spikes,
 FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
 EPISODES_MAX = 2000
+STATE_LOCK_WAIT_S = 15.0  # a tick waits this long for a CLI press to save state.json
+LOG_MAX = 1_000_000  # monitor.log is cut here (the older part kept once as monitor.log.1), ORCH-3808
+SAME_ERROR_EVERY_S = 3600  # a look that fails the same way again is written once an hour, never every 10 s
 
 
 class Memory:
@@ -55,6 +58,36 @@ def _ended(root: Path, rule: dict, now: float) -> bool:
     return time.strftime("%Y-%m-%d", time.gmtime(now)) > str(ends)[:10]
 
 
+ADDON = "monitor"  # the name in orch-addon.toml: the core's start holds carry it (startask.hold)
+
+
+def lift_waits(root: Path, st: dict) -> list[str]:
+    """ORCH-4047: while a hold fires, helper starts wait and their tickets show Waiting (the core's start hold).
+    Once no hold is left (it cleared, or its programs ended), those tickets go back to where they were, here,
+    at once; the core asks again only holds older than 30 minutes. `lift_waits` in the state remembers that a
+    hold was on, so a lift that failed is tried again on the next look. Returns the tickets lifted."""
+    if st.get("holds"):
+        st["lift_waits"] = True
+        return []
+    if not st.pop("lift_waits", None):
+        return []
+    done: list[str] = []
+    try:
+        from orch import startask
+
+        for t, name, _since in startask.held(root, {ADDON}):
+            if name == ADDON and startask.lift(root, t["id"], ADDON, "Monitor: the computer is fine again"):
+                done.append(t.get("key") or t["id"])
+    except Exception:  # noqa: BLE001 - tried again on the next look
+        st["lift_waits"] = True
+        return done
+    if done:
+        n = len(done)
+        text = f"{n} ticket{'s' if n != 1 else ''} no longer wait{'s' if n == 1 else ''}: no hold is left"
+        store.audit(root, {"do": "lifted", "tickets": done[:50], "text": text})
+    return done
+
+
 def measure_folders(root: Path, mem: Memory, now: float, force: bool = False) -> dict:
     if force or now - mem.folders_at >= FOLDERS_EVERY_S or not mem.folders:
         mem.folders = {e: {**catalogue.measure(e, root), "measured_at": now} for e in catalogue.ALL}
@@ -72,6 +105,13 @@ def tick(
     """One look. Returns the status document it saved. Other computers are looked at in the background (once a
     minute each); `wait_remote` waits for those looks (a look by hand: `orch monitor tick`)."""
     root = Path(root)
+    # state.json is read at the start and saved at the end: a CLI press in between waits (ORCH-3825). A lock that
+    # cannot be had in time never stalls the loop: the look goes on as before.
+    with store.state_lock(root, wait=STATE_LOCK_WAIT_S):
+        return _tick(root, mem, now, smp, wait_remote)
+
+
+def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample | None, wait_remote: bool) -> dict:
     mem = mem or Memory()
     smp = smp or sample.take(mem.meter)
     now = smp.t if now is None else now
@@ -132,6 +172,7 @@ def tick(
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
+    lift_waits(root, st)
     act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
     for f in act.force_pending(st, now):
         store.audit(root, {"do": "force", "pid": f["pid"], "name": f["name"], "ok": f.get("forced")})
@@ -235,9 +276,69 @@ def run_forever(root: Path, stop=None) -> None:
         mem.board.close()
 
 
-def _forever(root: Path, mem: Memory, stop) -> None:
-    import traceback
+def _cap_log(root: Path, out, limit: int = LOG_MAX) -> bool:
+    """Keep monitor.log (the loop's stdout and stderr, opened for appending) under `limit`: past it, its text moves
+    to monitor.log.1 (one older copy) and the log starts empty. Only when `out` is that very file. True when cut."""
+    import shutil
 
+    from . import service
+
+    try:
+        out.flush()
+        st = os.fstat(out.fileno())
+        if st.st_size <= limit:
+            return False
+        log = service._dir(root) / "monitor.log"
+        if log.is_symlink() or not os.path.samestat(st, log.stat()):
+            return False
+        old = log.with_name("monitor.log.1")
+        try:
+            if old.is_symlink():
+                old.unlink()
+            shutil.copyfile(log, old)
+        except OSError:  # a full disk: no older copy, but the log is still cut
+            pass
+        os.ftruncate(out.fileno(), 0)  # O_APPEND: the next line lands at the new end
+        return True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+class ErrorLog:
+    """Writes a failed look: the whole traceback when it is new, then for the same error one short line an hour."""
+
+    def __init__(self, root: Path, out=None, limit: int = LOG_MAX):
+        self.root, self.out, self.limit = root, out, limit
+        self.last, self.repeats, self.said_at = "", 0, 0.0
+
+    def cap(self) -> bool:
+        import sys
+
+        return _cap_log(self.root, self.out or sys.stderr, self.limit)
+
+    def failed(self, now: float | None = None) -> None:
+        import sys
+        import traceback
+
+        out = self.out or sys.stderr
+        now = time.monotonic() if now is None else now
+        text = traceback.format_exc()
+        if self.cap():
+            self.last = ""  # the log was cut: write the whole traceback again
+        if text != self.last:
+            self.last, self.repeats, self.said_at = text, 0, now
+            out.write(time.strftime("%Y-%m-%d %H:%M:%S ") + "a look failed:\n" + text)
+        else:
+            self.repeats += 1
+            if now - self.said_at < SAME_ERROR_EVERY_S:
+                return
+            self.said_at = now
+            out.write(time.strftime("%Y-%m-%d %H:%M:%S ") + f"the same error again ({self.repeats} looks)\n")
+        out.flush()
+
+
+def _forever(root: Path, mem: Memory, stop) -> None:
+    errors = ErrorLog(root)
     leashed = leash(root)
     stamp, stamp_at = code_stamp(), time.monotonic()
     seen = stamp
@@ -258,11 +359,13 @@ def _forever(root: Path, mem: Memory, stop) -> None:
         try:
             tick(root, mem)
         except Exception as e:  # noqa: BLE001 - one bad look never ends the loop
-            traceback.print_exc()
+            errors.failed()
             with contextlib.suppress(Exception):  # `orch monitor doctor` shows it
                 st = store.state(root)
                 st["last_error"] = {"at": time.time(), "error": f"{type(e).__name__}: {e}"[:300]}
                 store.save_state(root, st)
+        else:
+            errors.cap()  # other output (a warning, a child's line) never grows the log without limit either
         cfg, _ = config.read(root)
         end = time.monotonic() + max(1.0, cfg["every_s"] - (time.monotonic() - t0))
         while leashed and time.monotonic() < end - 1:  # a test's loop ends within a second of its test

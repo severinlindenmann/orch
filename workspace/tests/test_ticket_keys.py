@@ -78,7 +78,7 @@ def test_key_works_wherever_an_id_does(proj, run):
     assert run("ticket", "wait", "DM1-1", "--on", "ticket:dm1-2")[0] == 0
     got = tickets.load(proj, t["id"])
     assert got["checklist"][0]["text"] == "step one"
-    assert got["waiting_on"] == {"kind": "ticket", "ref": other["id"]}
+    assert {k: got["waiting_on"][k] for k in ("kind", "ref")} == {"kind": "ticket", "ref": other["id"]}
     code, out, _ = run("ticket", "show", "dm1-1", "--json")
     assert code == 0 and json.loads(out)["key"] == "DM1-1"
     code, out, _ = run("ticket", "show", "DM1-1")

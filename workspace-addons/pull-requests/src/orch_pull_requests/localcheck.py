@@ -37,13 +37,14 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import store
+from . import precheck, store
 
 REPO = "severinlindenmann/orch"  # the repository the local check and its posted checks cover
 
@@ -144,8 +145,9 @@ def _run(
     copy, home = tmp / "copy", tmp / "home"
     home.mkdir()
     failed_file = tmp / "failed.txt"
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+    env = {k: os.environ[k] for k in precheck.KEEP if k in os.environ}  # Windows needs SYSTEMROOT, PATHEXT
+    env.setdefault("PATH", "/usr/bin:/bin")
+    env |= {
         "HOME": str(home),
         "USERPROFILE": str(home),
         "ORCH_HOME": str(home / "orch"),
@@ -177,7 +179,7 @@ def _run(
             if base_sha != sha and git.changes(base_sha, sha, own):
                 return Result(BROKEN, time.monotonic() - start, "the group changes the check itself")
             code, out, tail = _call(
-                ["python3", WORDS_SCRIPT, "--base", base_sha, "--labels", labels],
+                [sys.executable, WORDS_SCRIPT, "--base", base_sha, "--labels", labels],
                 copy,
                 env,
                 timeout,

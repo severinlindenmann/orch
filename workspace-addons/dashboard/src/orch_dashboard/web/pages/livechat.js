@@ -72,7 +72,9 @@ function liveChatSplit(text) {
 function liveChatMine(run, local) {
   const kept = Array.isArray(run?.sent_input) ? run.sent_input.filter(m => m && clean0(m.text) && Number.isFinite(liveChatTime(m.at))) : [];
   const said = new Set(kept.map(m => clean0(m.text)));
-  return [...kept, ...(Array.isArray(local) ? local : []).filter(m => m && !said.has(clean0(m.text)))];
+  // a line on its way (pending) is hidden only by the same words orch listed since its Send, not by an older "yes"
+  const since = m => kept.some(k => clean0(k.text) === clean0(m.text) && liveChatTime(k.at) >= liveChatTime(m.at) - 5000);
+  return [...kept, ...(Array.isArray(local) ? local : []).filter(m => m && (m.pending ? !since(m) : !said.has(clean0(m.text))))];
 }
 // Commands in a helper's words (ORCH-2203, draft D a): a ``` block of one line, a line that is only `code`, and a line
 // starting with "!" (the helper's own way to say "run this in a shell"). Each gets "Run in terminal" in the chat. A
@@ -167,9 +169,9 @@ function liveChatModel(t, me = '', sent = [], talk = null, services = []) {
   // a Chat line a person wrote is also queued for the helper: it shows once, from the history
   const said = new Set((Array.isArray(t.history) ? t.history : []).filter(e => e && e.chat_message === true && /^human:/.test(String(e.by || ''))).map(e => clean0(e.text)));
   for (const m of Array.isArray(sent) ? sent : []) {
-    if (!m || !clean0(m.text) || !Number.isFinite(liveChatTime(m.at)) || said.has(clean0(m.text))) continue;
+    if (!m || !clean0(m.text) || !Number.isFinite(liveChatTime(m.at)) || (!m.pending && said.has(clean0(m.text)))) continue;
     const part = liveChatSplit(m.text), who = m.by && !mine(m.by) ? liveChatWho(m.by) : '';
-    rows.push({w:'y', text:liveChatCut(part.text), at:m.at, sent:true, ...(who ? {who} : {}), ...(part.files.length ? {files:part.files} : {})});
+    rows.push({w:'y', text:liveChatCut(part.text), at:m.at, sent:true, ...(m.pending ? {pending:true} : {}), ...(who ? {who} : {}), ...(part.files.length ? {files:part.files} : {})});
   }
   if (real) for (const x of talk.turns) {
     // ORCH-3564: a subagent the helper started is one small card (UI.subagent), never a "You" message
@@ -299,10 +301,16 @@ async function liveRunPlain(cmd) {
   const r = await window.LiveTerm.send(id, liveCmdTyped(cmd, true), {plain:true});
   return r.ok ? {ok:true, id} : {ok:false, text:String(r.text || 'The terminal did not take it. Try again.'), told:!!r.status};
 }
-function liveChatNote(id, text) {  // shows at once; orch's own list takes over on the next poll
-  const list = liveChatSent.get(id) || [];
-  list.push({text, at:new Date().toISOString()});
+function liveChatNote(id, text, o = {}) {  // shows at once; orch's own list takes over on the next poll
+  const list = liveChatSent.get(id) || [], item = {text, at:new Date().toISOString(), ...(o.pending ? {pending:true} : {})};
+  list.push(item);
   liveChatSent.set(id, list.slice(-20));
+  return item;
+}
+// ORCH-3929: the line shown at Send (dimmed, "Sending") is dropped when the send failed (the box gets the words back)
+function liveChatDrop(id, item) {
+  const list = liveChatSent.get(id) || [];
+  liveChatSent.set(id, list.filter(x => x !== item));
 }
 // Chat | Terminal in a ticket pane's header (draft D's segmented switch)
 function liveViewSwitch(sess) {
@@ -625,8 +633,9 @@ function liveChatRow(r, tid = '') {
   // the step's results as small widgets (pages/results-feed.js); plain links only where no widget can be drawn
   const widgets = !!(r.step && tid && typeof resultsHost === 'function' && typeof window === 'object' && window.UI?.result);
   const links = widgets ? [] : (r.links || []).map(l => h('a', {className:'live-link', href:l.href, target:'_blank', rel:'noopener'}, l.label));
-  return h('div', {className:'live-chat-msg', 'data-w':r.w},
-    h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
+  return h('div', {className:'live-chat-msg' + (r.pending ? ' msg-pending' : ''), 'data-w':r.w},
+    r.pending ? h('span', {className:'meta msg-state', role:'status'}, h('span', {className:'msg-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')), 'You · Sending')
+      : h('span', {className:'meta'}, (r.w === 'y' ? r.who || 'You' : 'Helper') + (stamp ? ' · ' + stamp : '')),
     ...(r.w === 'h' && r.full && typeof chatBody === 'function' ? [chatBody(r.full, {helper:true, summary:r.summary, who:'Your helper', when:stamp, key:'live-' + tid + '-' + r.at})]
       : (r.w === 'h' && r.text ? liveChatParts(r.text) : r.text ? [{t:'text', text:r.text}] : []).map(p => p.t === 'cmd' ? liveCmdBlock(p.text, tid, r.old) : r.w === 'h' && window.FileViewer?.renderMd ? window.FileViewer.renderMd(p.text) : h('p', {}, window.FileViewer?.linkText ? window.FileViewer.linkText(p.text) : p.text))),
     liveChatFiles(tid, r.files),

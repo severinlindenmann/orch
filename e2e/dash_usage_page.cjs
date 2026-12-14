@@ -9,6 +9,7 @@
 const path = require('path');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
+const { signIn } = require('./signin.cjs');  // waits out the sign-in page's reload (ORCH-4056)
 const [base, launch, part, shots] = process.argv.slice(2);
 const T = 30000;
 
@@ -35,8 +36,7 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
     return true;
   };
   try {
-    await p.goto(launch);  // sign in the way a person does; without it every click is refused (watch-only)
-    await p.waitForFunction(() => !location.hash.includes('launch=') && !!localStorage.length, null, { timeout: 15000 });
+    await signIn(p, launch);  // sign in the way a person does; without it every click is refused (watch-only)
 
     if (part === 'home') {
       await p.goto(base + '/#home');

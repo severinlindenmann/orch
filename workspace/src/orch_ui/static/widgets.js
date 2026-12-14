@@ -305,6 +305,31 @@ UI.startingPane=o=>{o=o||{};const st=['slow','failed'].includes(o.state)?o.state
 UI.stat=(label,value,o)=>{o=o||{};const t=el('div','stat-tile');t.append(el('span','stat-label',label),el('span','stat-value',String(value)));if(o.delta)t.append(el('span','stat-delta'+(o.dir?' '+o.dir:''),o.delta));return t};
 /* 7-day line: UI.spark([3,5,4,0,2,6,4], {label:'Last 7 days: …', tone:1..7}); an svg with one line, highest value at the top */
 UI.spark=(values,o)=>{o=o||{};const NS='http://www.w3.org/2000/svg',w=72,h=24,v=(values||[]).map(n=>Math.max(0,Number(n)||0)),max=Math.max(1,...v),last=Math.max(1,v.length-1);const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 '+w+' '+h);svg.setAttribute('class','spark');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('role','img');svg.setAttribute('aria-label',o.label||('Last '+v.length+' days: '+v.join(', ')));if(o.tone)svg.dataset.tone=String((Number(o.tone)-1)%7+1);const line=document.createElementNS(NS,'polyline');line.setAttribute('points',v.map((n,i)=>(i*w/last).toFixed(1)+','+(h-2-n*(h-4)/max).toFixed(1)).join(' '));line.setAttribute('vector-effect','non-scaling-stroke');svg.append(line);return svg};
+/* Area chart over time (ORCH-3681, Monitor's live numbers): UI.areaChart(points, {start, end, max, limit, tone, label,
+   fmt, tfmt, height, step, gap}). o.step (seconds): each point covers that long (an hour, a day), drawn as a step;
+   a pause longer than o.gap (default 1.5 steps) breaks the line. points = [{t: seconds, v: number|null}], oldest first; each is drawn at its true time between
+   o.start and o.end (a short history is not stretched: the time before the first point is a dotted base line).
+   A fixed scale 0..o.max (never auto: small noise must not look like a crisis), o.limit a dashed line, o.tone
+   calm|near|full colours line and fill. A null value breaks the line. Hover or touch shows a cross line and
+   "<tfmt(t)> · <fmt(v)>" in .area-tip. Returns <div class="area-chart">. Text by textContent only. */
+UI.areaChart=(points,o)=>{o=o||{};const W=300,H=100,box=el('div','area-chart');box.dataset.tone=['near','full'].includes(o.tone)?o.tone:'calm';if(o.height)box.style.setProperty('--area-h',Number(o.height)+'px');
+ const t0=Number(o.start)||0,t1=Math.max(t0+1,Number(o.end)||0),max=Math.max(1e-9,Number(o.max)||1),fmt=o.fmt||(v=>String(Math.round(v))),tfmt=o.tfmt||(t=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));
+ const pts=(points||[]).filter(p=>p&&Number.isFinite(Number(p.t))&&Number(p.t)>=t0-1&&Number(p.t)<=t1+1).map(p=>({t:Number(p.t),v:p.v==null||!Number.isFinite(Number(p.v))?null:Math.max(0,Math.min(max,Number(p.v)))}));
+ const X=t=>((t-t0)/(t1-t0)*W),Y=v=>(H-1-v/max*(H-2));
+ const s=document.createElementNS(NS,'svg');s.setAttribute('viewBox','0 0 '+W+' '+H);s.setAttribute('preserveAspectRatio','none');s.setAttribute('role','img');
+ const vals=pts.filter(p=>p.v!=null);s.setAttribute('aria-label',(o.label||'Chart')+(vals.length?': '+vals.length+' readings, last '+fmt(vals[vals.length-1].v):': no readings yet'));
+ const mk=(tag,cls,attrs)=>{const n=document.createElementNS(NS,tag);n.setAttribute('class',cls);for(const k in attrs)n.setAttribute(k,attrs[k]);n.setAttribute('vector-effect','non-scaling-stroke');s.append(n);return n};
+ const first=vals.length?vals[0].t:t1;if(X(first)>1)mk('line','area-before',{x1:0,y1:H-1,x2:X(first).toFixed(1),y2:H-1});
+ const step=Math.max(0,Number(o.step)||0),gap=Number(o.gap)||(step?step*1.5:Infinity);
+ let seg=[];const segs=[];for(const p of pts){if(p.v==null||(seg.length&&p.t-seg[seg.length-1].t>gap)){if(seg.length)segs.push(seg);seg=[];}if(p.v!=null)seg.push(p)}if(seg.length)segs.push(seg);
+ for(const g of segs){const xy=[];for(const p of g){xy.push([X(p.t),Y(p.v)]);if(step)xy.push([X(Math.min(t1,p.t+step)),Y(p.v)])}if(xy.length===1)xy.push([xy[0][0]+2,xy[0][1]]);
+  const line=xy.map(a=>a[0].toFixed(1)+','+a[1].toFixed(1)).join(' ');
+  mk('polygon','area-fill',{points:xy[0][0].toFixed(1)+','+H+' '+line+' '+xy[xy.length-1][0].toFixed(1)+','+H});mk('polyline','area-line',{points:line})}
+ if(o.limit!=null&&Number(o.limit)>0&&Number(o.limit)<max)mk('line','area-limit',{x1:0,x2:W,y1:Y(Number(o.limit)).toFixed(1),y2:Y(Number(o.limit)).toFixed(1)});
+ const cross=mk('line','area-cross',{x1:0,x2:0,y1:0,y2:H});cross.style.display='none';const tip=el('span','area-tip');tip.hidden=true;box.append(s,tip);
+ const at=e=>{if(!vals.length)return;const r=s.getBoundingClientRect();const t=t0+(Math.max(0,Math.min(r.width,e.clientX-r.left))/Math.max(1,r.width))*(t1-t0);let b=vals[0];for(const p of vals)if(Math.abs(p.t-t)<Math.abs(b.t-t))b=p;const x=X(b.t).toFixed(1);cross.setAttribute('x1',x);cross.setAttribute('x2',x);cross.style.display='';tip.textContent=tfmt(b.t)+' · '+fmt(b.v);tip.hidden=false};
+ const off=()=>{cross.style.display='none';tip.hidden=true};s.addEventListener('pointermove',at);s.addEventListener('pointerdown',at);s.addEventListener('pointerleave',off);s.addEventListener('pointercancel',off);
+ return box};
 /* Progress with a label: UI.progress(3, 5, 'steps'[, 'Name read out', default Progress]) */
 UI.progress=(value,max,unit,label)=>{const w=el('div','progress-labeled'),bar=el('div','progress');bar.setAttribute('role','progressbar');bar.setAttribute('aria-label',label||'Progress');bar.setAttribute('aria-valuetext',value+' of '+max+(unit?' '+unit:''));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(max));bar.setAttribute('aria-valuenow',String(value));const f=el('span');f.style.width=Math.max(0,Math.min(100,max?value/max*100:0))+'%';bar.append(f);const t=el('div','progress-text');t.append(el('span','',value+' of '+max+(unit?' '+unit:'')));w.append(bar,t);return w};
 /* Sheet: UI.sheet('Title', node) opens the side sheet (native dialog, same lifecycle as every dialog); returns the dialog */
@@ -656,7 +681,15 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(pr){acts.hidden=true;stage.append(pairView(pr));change();return}acts.hidden=false;
   cur=card(items[idx]);const a=ans[items[idx].id];
   if(a){const t=el('div','swipe-was');t.append(ic('check',14),'You answered: '+ansWord(a)+'. A new answer is added, the old one stays on the ticket.');const sf=cur.querySelector('.swipe-foot');sf.classList.remove('empty');sf.prepend(t)}
-  stage.append(cur);syncWords();numKeys();wire(cur);/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);shownId=items[idx].id;change()};
+  stage.append(cur);syncWords();numKeys();wire(cur);/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);const fresh=shownId!==items[idx].id;shownId=items[idx].id;change();if(fresh)answersInView(cur)};
+ /* ORCH-3733 (UX audit 10 Dec, finding 2): on a phone the answer bar is pinned (sticky) at the bottom. A card that opens
+    with its last answer under the bar moves up just so far that the answer shows, never past the card's own top, so
+    its question stays in sight. Only when the card is new on screen; never while the person scrolls. */
+ const answersInView=c=>typeof requestAnimationFrame==='function'&&requestAnimationFrame(()=>{if(!c||!c.isConnected||acts.hidden||typeof getComputedStyle!=='function'||getComputedStyle(acts).position!=='sticky')return;
+  const opts=c.querySelectorAll('.swipe-opt'),last=opts[opts.length-1];if(!last)return;
+  const need=Math.ceil(last.getBoundingClientRect().bottom+8-acts.getBoundingClientRect().top);if(need<=0)return;
+  const tb=document.querySelector('.topbar'),top=tb&&/fixed|sticky/.test(getComputedStyle(tb).position)?tb.getBoundingClientRect().bottom:0;
+  const room=Math.floor(c.getBoundingClientRect().top-top-8);if(room>0)window.scrollBy(0,Math.min(need,room))});
  /* ORCH-2184: with decisionFirst the answers in the bar are 1 2 3 (left to right) and their digits show on them */
  let shownId=null;const keyed=()=>acts.hidden?[]:[talkBtn,noBtn,okBtn,...(ownRow.hidden?[]:ownRow.children)].filter(b=>!b.hidden&&!b.disabled);
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
