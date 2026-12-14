@@ -44,17 +44,19 @@ function addonsSentence(n) {
   return 'Extra pages for your workspace. ' + on + ' on' + (off ? ', ' + off + ' more to turn on.' : '.');
 }
 
+// The Live tile's line: the same number as the menu's Live row (DashSearch.working), in words when nobody works.
+const addonsLiveLine = n => n > 0 ? n + ' working' : 'Nobody working now';
+
 if (typeof module === 'object' && module.exports) {
-  module.exports = {addonsList, addonsHit, addonsSentence};
+  module.exports = {addonsList, addonsHit, addonsSentence, addonsLiveLine};
 } else {
   // what the person typed in the find box: kept across redraws (the state refreshes while they type)
   let addonsFind = '';
+  // the add-ons with live sessions (Live): their tile's line follows the Live bar's list, as the menu's Live row does
+  let addonsLiveNames = new Set();
   // One live line for an add-on that is on, from what the page already knows.
   function addonsLine(a) {
-    if (a.page?.live_session === true) {
-      const n = window.DashSearch?.working?.() || 0;
-      return n ? n + ' working' : 'Nobody working now';
-    }
+    if (a.page?.live_session === true) return addonsLiveLine(window.DashSearch?.working?.() || 0);
     const status = typeof addonViews === 'object' ? addonViews[a.name]?.view?.header?.status?.label : null;
     if (typeof status === 'string' && status.trim()) return clean(status);
     const svc = array(state?.services).find(x => x && x.addon === a.name);
@@ -63,6 +65,7 @@ if (typeof module === 'object' && module.exports) {
   }
   function addonsSource() {
     const pages = menuPages();  // app.js (a const: a typeof test here would keep app.js out of its bundle)
+    addonsLiveNames = new Set(pages.filter(a => a.page?.live_session === true).map(a => a.name));
     const rest = pages.filter(a => a.page?.live_session !== true);
     const pinned = new Set((typeof navPinned === 'function' && rest.length ? navPinned(rest) : []).map(a => a.name));
     return {installed:array(state?.settings?.addons), available:array(state?.settings?.available),
@@ -73,7 +76,7 @@ if (typeof module === 'object' && module.exports) {
   function addonsTile(r, isOn) {
     const text = h('span', {className:'addon-tile-text'},
       h('strong', {}, r.label, r.inMenu ? h('span', {className:'addon-tile-tag'}, ' · in menu') : null),
-      r.line ? h('span', {className:'meta'}, r.line) : null);
+      r.line ? h('span', {className:'meta', 'data-key':addonsLiveNames.has(r.name) ? 'addons-live-line' : undefined}, r.line) : null);
     const attrs = {className:'addon-tile', 'data-key':'addons-tile-' + r.name, 'data-find':addonsWords(r).join(' '), hidden:!addonsHit(addonsFind, ...addonsWords(r))};
     if (isOn) return r.href ? h('a', {...attrs, href:r.href}, h('span', {className:'addon-tile-ic'}, iconEl(r.icon)), text)
       : h('div', attrs, h('span', {className:'addon-tile-ic'}, iconEl(r.icon)), text);
@@ -110,6 +113,17 @@ if (typeof module === 'object' && module.exports) {
       n.total ? h('p', {className:'meta', role:'status', 'data-key':'addons-none', hidden:anyShown || !addonsFind.trim()}, 'No add-on matches “' + addonsFind.trim() + '”.') : null,
       group('on', 'On', n.on, true), group('off', 'More to turn on', n.off, false), empty));
   }
+  // ORCH-4100: the page is drawn once, mostly before the Live bar's list arrives; like the menu's Live row (app.js),
+  // only the Live tile's line is written again when the list changes, never the page.
+  window.addEventListener('orch:live-sessions', () => {
+    const text = addonsLiveLine(window.DashSearch?.working?.() || 0);
+    for (const line of document.querySelectorAll('[data-key="addons-live-line"]')) {
+      if (line.textContent === text) continue;
+      const tile = line.closest('[data-find]');
+      if (tile) tile.dataset.find = tile.dataset.find.replace(line.textContent, text);
+      line.textContent = text;
+    }
+  });
   // the menu's number needs only the two lists (not every page's live line), so a menu redraw stays cheap
   window.DashAddons = {page:addonsPage, count:() => addonsList({installed:array(state?.settings?.addons), available:array(state?.settings?.available)}).total};
 }
