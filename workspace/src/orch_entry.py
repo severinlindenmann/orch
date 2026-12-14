@@ -251,7 +251,8 @@ def main():
     if "--json" in argv:  # a script parses stdout: an error object, never plain text (ORCH-3398)
         import json
 
-        sys.stdout.write(json.dumps({"error": text, "updating": True}, ensure_ascii=False) + "\\n")
+        # ASCII: a legacy Windows code page on stdout never fails
+        sys.stdout.write(json.dumps({"error": text, "updating": True}) + "\\n")
     return 3
 """
 

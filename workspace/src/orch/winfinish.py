@@ -498,8 +498,9 @@ def reinstall_once(last):
         r = subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
-        stand_in()
         restored = put_back(kept)
+        if not restored:
+            stand_in()
         result("fail: " + plain_reason("took too long", restored))
         return 1
     busy()
@@ -508,8 +509,9 @@ def reinstall_once(last):
         return None
     detail = (r.stderr or r.stdout).strip()[-1500:]
     say("uv failed: " + detail)
-    stand_in()
     restored = put_back(kept)
+    if not restored:
+        stand_in()
     say("the old orch was put back" if restored else "the old orch could NOT be put back")
     if not last and locked_failure(detail):
         if not restored and kept:  # the copy stays for the next try, which installs the new orch over it
@@ -815,8 +817,10 @@ def _stand_in(env_dir: Path) -> dict | None:
         import sysconfig
 
         site = Path(sysconfig.get_paths()["purelib"])
+        if not site.resolve().is_relative_to(env_dir.resolve()):
+            return None  # never into another Python's packages
         return {"env": str(env_dir), "path": str(site / "orch_entry.py"), "source": stand_in_source()}
-    except (KeyError, OSError, TypeError):
+    except (KeyError, OSError, TypeError, ValueError):
         return None
 
 
