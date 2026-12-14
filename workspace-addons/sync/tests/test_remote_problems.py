@@ -11,7 +11,7 @@ import threading
 import pytest
 from test_step import set_remote
 
-from orch_sync import act, cli, history, loop, repo, step, view
+from orch_sync import act, cli, history, loop, problems, repo, step, view
 
 # Real git stderr (LC_ALL=C), one line set per kind, from the hosts people use.
 SAMPLES = {
@@ -48,11 +48,14 @@ def test_classify_reads_git_stderr(kind, stderr):
 
 
 def test_every_kind_has_a_status_line_with_a_next_step_and_a_history_line():
-    assert set(repo.REMOTE_PROBLEMS) == {"offline", "timeout", "auth", "not-found", "rejected"}
-    for status, short in repo.REMOTE_PROBLEMS.values():
-        assert status and short and "git failed" not in status.lower()
-    assert repo.problem("offline") is None and repo.problem("Too many files") is None
-    assert "sign in" in repo.problem("auth").lower() and "address" in repo.problem("not-found").lower()
+    assert set(problems.KINDS) == {"offline", "timeout", "auth", "not-found", "rejected"}
+    for p in problems.LIST.values():
+        assert p.status and p.history and "git failed" not in p.status.lower()
+    assert problems.status_line("offline") is None and problems.status_line("Too many files") is None
+    assert (
+        "sign in" in problems.status_line("auth").lower()
+        and "address" in problems.status_line("not-found").lower()
+    )
 
 
 def failing(monkeypatch, verb, stderr=b"", code=128, raise_=None):
@@ -91,13 +94,13 @@ def test_fetch_failure_is_reported_by_kind_everywhere(root, monkeypatch, stderr,
     settings = cli.DEFAULTS | cli.read(root, "settings")
     status = act.status(root, settings)
     assert status["shown"] == ("offline" if kind == "offline" else "problem")
-    assert status["problem"] == repo.problem(kind)
+    assert status["problem"] == problems.status_line(kind)
     page = view.build(root, settings)
-    assert page["notice"] == view.clean(repo.problem(kind) or view.STATE["offline"][0])
+    assert page["notice"] == view.clean(problems.status_line(kind) or view.STATE["offline"][0])
     assert history.read(root)[0] == {
         "at": history.read(root)[0]["at"],
         "ok": False,
-        "text": repo.REMOTE_PROBLEMS[kind][1],
+        "text": problems.LIST[kind].history,
     }
     assert loop.Loop(root).delay(state, settings) == 60  # backed off like offline, never hammered
 
@@ -135,7 +138,7 @@ def test_status_line_says_the_next_step(root, monkeypatch, capsys):
     step.run_once(root, "test")
     capsys.readouterr()
     assert cli.main(["--dir", str(root), "status"]) == 0
-    assert "Problem: " + repo.problem("auth") in capsys.readouterr().out
+    assert "Problem: " + problems.status_line("auth") in capsys.readouterr().out
 
 
 # --- real git against a local https server: what a private repository without a login really answers
