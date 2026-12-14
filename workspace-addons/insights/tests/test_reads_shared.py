@@ -117,7 +117,13 @@ def test_an_older_answer_is_served_at_once_while_it_is_read_again(ws, monkeypatc
     started = time.monotonic()
     assert server.read_counts(ws) == {"n": 1}  # the old answer, without waiting for the slow read
     assert server.read_counts(ws) == {"n": 1}  # one renewing read at a time
-    assert time.monotonic() - started < 1 and len(calls) == 2
+    assert time.monotonic() - started < 1
+    # the renewing read runs in a thread of its own: give it a moment to begin (CI saw it not started yet, ORCH-4086)
+    for _ in range(100):
+        if len(calls) == 2:
+            break
+        time.sleep(0.02)
+    assert len(calls) == 2
     assert calls[0] == server.KEPT_TIMEOUT  # a kept read is not cut at the request's 10 s
     hold.set()
     for _ in range(50):
