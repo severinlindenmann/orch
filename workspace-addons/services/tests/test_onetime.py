@@ -30,6 +30,9 @@ TOK = "fa4e0000" * 6
         (f"GET /auth/magic/{TOK} 302", "GET /auth/magic/•••••• 302"),
         ('{"token":"' + TOK + '"}', '{"token":"••••••"}'),
         ("Your code: 123 456", "Your code: ••••••"),
+        ("issued token=abcdefghijklmnop", "issued token=••••••"),
+        ("magic=correcthorsebattery", "magic=••••••"),
+        ("otp_code=EXAMPLEONLY", "otp_code=••••••"),
         ("Dein Einmal-Passwort: K7P-2QX9", "Dein Einmal-Passwort: ••••••"),
     ],
 )
@@ -51,6 +54,7 @@ def test_hidden(line, shown):
         "Failed to decode base64 payload sha256",
         "listening on port 8080, unicode on",
         "code=ECONNREFUSED",
+        "verify=false reset=true",
         "postcode 1011 Amsterdam",
         "/Users/someone/workspace/file.txt",
         "version 1.2.3 build 20261214",

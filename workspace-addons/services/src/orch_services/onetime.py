@@ -75,14 +75,23 @@ def _token_like(v: str) -> bool:
     return any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
 
 
+_PLAIN_VALUES = frozenset(["true", "false", "yes", "no", "on", "off", "none", "null", "nil"])
+
+
 def _param(m: re.Match) -> str:
-    """A sign-in-like name=value: in a link always hidden; elsewhere when the value is 4+ long with a digit
-    (`exit code=0`, `code=ECONNREFUSED` stay)."""
+    """A sign-in-like name=value is hidden by its name. Outside a link only these stay: a value under 4 long
+    (`exit code=0`), a yes/no word (`verify=false`) and an error constant after a code name (`code=ECONNREFUSED`);
+    `token=abcdefghijklmnop` is hidden (security review)."""
     in_link = m.start() > 0 and m.string[m.start() - 1] in "?&#;"
-    v = m.group(2)
-    if not in_link and (len(v) < 4 or not any(c.isdigit() for c in v)):
-        return m.group(0)
-    return f"{m.group(1)}={MASK}"
+    name, v = m.group(1), m.group(2)
+    if not in_link:
+        if len(v) < 4 or v.lower() in _PLAIN_VALUES:
+            return m.group(0)
+        if name.lower() in ("code", "error_code", "err_code", "exit_code", "status_code") and re.fullmatch(
+            r"E[A-Z0-9_]{2,30}", v
+        ):
+            return m.group(0)
+    return f"{name}={MASK}"
 
 
 def _url(m: re.Match) -> str:
