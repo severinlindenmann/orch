@@ -627,7 +627,7 @@ def test_phone_shows_shared_references_with_current_ticket_title(proj, run, tid,
 def test_ticket_and_artifact_on_same_ticket_are_distinct(proj, run, tid, new_ticket):  # noqa: F811
     other = new_ticket()
     artifact = proj / ".orch" / "tickets" / other / "artifacts" / "report.pdf"
-    artifact.parent.mkdir(parents=True)
+    artifact.parent.mkdir(parents=True, exist_ok=True)
     artifact.write_bytes(b"report")
     tickets.ref_add(proj, tid, f"artifact:{other}/report.pdf", "human:test")
     tickets.ref_add(proj, tid, other, "human:test")

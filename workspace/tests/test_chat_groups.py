@@ -2275,7 +2275,7 @@ def test_agent_shares_stay_in_the_workspace_and_hard_links_are_refused(
     (hid / "x.txt").write_text("words")
     assert run("relay", "group", "share", host, str(hid / "x.txt"))[0] != 0
     tdir = proj / ".orch" / "tickets" / host
-    tdir.mkdir(parents=True)
+    tdir.mkdir(parents=True, exist_ok=True)
     (tdir / "proof.txt").write_text("proof words")
     assert run("relay", "group", "share", host, str(tdir / "proof.txt"))[0] != 0  # an agent never reads .orch
     assert run("relay", "group", "share", host, str(tdir / "proof.txt"), "--click")[0] != 0  # nor on a click
@@ -2782,7 +2782,7 @@ def test_ordinary_allow_answers_with_the_old_words_still_work(proj, run, rel, wo
 def test_ticket_artifacts_are_shareable_and_a_hidden_folder_is_not_called_a_password(proj, run, rel, host):
     run("relay", "group", "add", host, HOME)
     adir = proj / ".orch" / "tickets" / host / "artifacts"
-    adir.mkdir(parents=True)
+    adir.mkdir(parents=True, exist_ok=True)
     f = adir / "letter.pdf"
     f.write_bytes(pdf_bytes())  # a clean PDF with no text to extract
     rel.sent.clear()
@@ -2905,7 +2905,7 @@ def test_unchecked_kinds_are_told_apart_by_an_attribute():
 def test_click_shared_artifact_must_really_be_in_the_artifacts_folder(proj, run, rel, host, tmp_path):
     run("relay", "group", "add", host, HOME)
     adir = proj / ".orch" / "tickets" / host / "artifacts"
-    adir.mkdir(parents=True)
+    adir.mkdir(parents=True, exist_ok=True)
     docs = tmp_path / "Documents"
     docs.mkdir()
     (docs / "x.pdf").write_bytes(pdf_bytes())
@@ -2943,7 +2943,7 @@ def test_card_kind_fails_closed_without_members_and_agrees_on_odd_values():
 def test_mixed_case_orch_folder_is_refused_even_on_a_case_insensitive_disk(proj, run, rel, host):
     run("relay", "group", "add", host, HOME)
     adir = proj / ".orch" / "tickets" / host / "artifacts"
-    adir.mkdir(parents=True)
+    adir.mkdir(parents=True, exist_ok=True)
     (adir / "ok.txt").write_text("fine words")
     for odd in (".ORCH/Tickets", ".Orch/tickets"):
         code, _, err = run(
