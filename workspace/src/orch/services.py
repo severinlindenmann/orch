@@ -366,7 +366,11 @@ def _answer(returncode: int, stdout: str, stderr: str, sub: str) -> dict:
     try:
         data = json.loads(lines[-1]) if lines else {}
     except ValueError:
-        data = {}
+        # ORCH-4099: an answer printed over several lines (indented JSON) is read whole, never lost
+        try:
+            data = json.loads(stdout)
+        except ValueError:
+            data = {}
     if not isinstance(data, dict):
         data = {}
     if returncode != 0 and "error" not in data and sub != "status":

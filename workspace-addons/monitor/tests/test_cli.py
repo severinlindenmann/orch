@@ -217,3 +217,17 @@ def test_api_server_answers_only_reads(person):
         assert e.value.code in (403, 405)
     finally:
         srv.shutdown()
+
+
+def test_start_answer_is_one_line_orch_reads(person, capsys, monkeypatch):
+    """ORCH-4099: orch start reads an add-on's answer from its last output line. Monitor printed indented JSON,
+    so orch saw only '}' and never recorded Monitor's pid and page: the dashboard frame said Starting forever."""
+    from orch import services
+
+    from orch_monitor import service
+
+    monkeypatch.setattr(service, "start", lambda root: 4242)
+    monkeypatch.setattr(service, "page_url", lambda root: "http://127.0.0.1:8441")
+    rc, out, _ = run(capsys, "start", "--json")
+    assert rc == 0 and len(out.strip().splitlines()) == 1
+    assert services._answer(rc, out, "", "start") == {"running": True, "pid": 4242, "url": "http://127.0.0.1:8441"}
