@@ -575,6 +575,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     if not dry_run:
         done += _computer_switch(root, state, now)
         done += _lift_holds(root, now)
+        done += _free_stale_claims(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]
@@ -677,6 +678,26 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     except Exception as e:  # noqa: BLE001 - a broken dispatcher never stops the watcher's own pass
         disp = {"on": True, "error": str(e)}
     return {"paused": False, "actions": done, "queue": queue(root), "dispatcher": disp}
+
+
+def _free_stale_claims(root: Path, now: float) -> list[dict]:
+    """ORCH-4073: a claim made by hand whose session or job is gone (runs.stale_hand_claim) no longer holds
+    its ticket from the dispatcher below; a ticket still Working is Ready again."""
+    out = []
+    for rec in runs_live.records(root):
+        tid = rec["ticket"]
+        try:
+            line = runs.stale_hand_claim(root, tid, now)
+        except Exception:  # noqa: BLE001 - one broken record never stops the watcher's own pass
+            continue
+        if not line:
+            continue
+        runs.settle(root, tid, BY, say=False)
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, line, BY)
+        key = runs_live.ref(root, tid)
+        out.append({"ticket": tid, "key": key, "action": "free", "done": True, "text": line})
+    return out
 
 
 def _lift_holds(root: Path, now: float) -> list[dict]:
