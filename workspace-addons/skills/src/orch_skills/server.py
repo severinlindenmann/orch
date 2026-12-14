@@ -1,7 +1,13 @@
 """The Skills page: a loopback HTTP server inside the background process (`orch skills run`), fenced by the shared
 UI origin checks. It only reads. Every change on the page is a click the dashboard runs as the person
-(`orch skills act <verb> --by <person> -- <target>`, see acts.py), so this server holds no session and no secret
-besides the start nonce it proves itself with (GET /ready)."""
+(`orch skills act <verb> --by <person> -- <target>`, see acts.py), so this server keeps no session. Besides the
+start nonce it proves itself with (GET /ready) it reads the workspace's vouch words from the private key folder.
+
+The sign-in is the only check for its data (R4.1a, ORCH-3874): /api/ answers only when the dashboard vouches for
+a signed-in person (X-Orch-Person, or X-Orch-Reader for one who only reads), never on the Host. The dashboard
+rewrites the Host to 127.0.0.1 for every request it forwards, so a Host check said nothing about who asked; with
+the vouch any host name passes the browser fence, so the page works behind a proxy or from another computer.
+The page shell and its program files open without it."""
 
 from __future__ import annotations
 
@@ -10,6 +16,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 from functools import partial
@@ -38,6 +45,7 @@ PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 FRESH_SECONDS = 20  # the readers are asked at most this often; a click asks again at once (?fresh=1)
 FRESH_MIN_SECONDS = 1.0  # ...but the readers never run more often than this; a fresh ask in the gap waits it out
+FROM_DASHBOARD = "Sign in to see the Skills page: open it from the orch dashboard."
 
 
 def _web(name: str) -> bytes:
@@ -91,11 +99,28 @@ class PageData:
         return model.orch_names(self.get(fresh=True))
 
 
+VOUCH_HEADERS = ("X-Orch-Person", "X-Orch-Reader")  # orch.pagesession VOUCH_HEADER, READ_VOUCH_HEADER
+
+
+def _vouch_keys(root: Path) -> tuple[str | None, str | None]:
+    """The words the dashboard vouches with, in VOUCH_HEADERS order: the person's and a signed-in reader's. Never
+    made here (create=False): before the dashboard made them nobody is vouched for. None when the core or its
+    private key folder is not here."""
+    try:
+        from orch.pagesession import read_vouch_key, vouch_key
+
+        return vouch_key(root), read_vouch_key(root)
+    except Exception as e:  # noqa: BLE001 - no core or key folder: nobody is vouched for
+        print(f"skills page: the sign-in words could not be read ({type(e).__name__})", file=sys.stderr)
+        return None, None
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
-    def __init__(self, *args, data: PageData, nonce: str, **kwargs):
+    def __init__(self, *args, data: PageData, nonce: str, vouch=None, **kwargs):
         self.data, self.nonce = data, nonce
+        self.vouch = vouch if vouch is not None else (lambda: _vouch_keys(data.root))
         super().__init__(*args, **kwargs)
 
     def log_message(self, *args):
@@ -112,18 +137,28 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _fence(self, api: bool) -> str | None:
+    def _signed_in(self) -> bool:
+        """The dashboard vouched for a signed-in person (VOUCH_HEADER or READ_VOUCH_HEADER of orch.pagesession)."""
+        sent = [self.headers.get(h) or "" for h in VOUCH_HEADERS]
+        if not any(sent):
+            return False
+        return any(s and k and hmac.compare_digest(s.encode(), k.encode()) for s, k in zip(sent, self.vouch()))
+
+    def _fence(self, api: bool, signed_in: bool) -> str | None:
         try:
             from orch_ui.origin import check_request
         except ImportError:
             return "The Skills page is not available in this install."
-        return check_request("GET", self.headers, self.server.server_address[1], api=api)
+        return check_request("GET", self.headers, self.server.server_address[1], api=api, signed_in=signed_in)
 
     def do_GET(self):
         path, _, query = self.path.partition("?")
-        why = self._fence(path.startswith("/api/") or path == "/ready")
+        signed_in = self._signed_in()
+        why = self._fence(path.startswith("/api/") or path == "/ready", signed_in)
         if why:
             return self._send(403, why.encode())
+        if path.startswith("/api/") and not signed_in:
+            return self._send(403, FROM_DASHBOARD.encode())
         if path == "/ready" and self.nonce:
             challenge = query.partition("c=")[2]
             if not re.fullmatch(r"[0-9a-f]{32,64}", challenge):
@@ -171,11 +206,12 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = _refuse
 
 
-def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | None = None):
-    """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime; tests pass a fake gather."""
+def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | None = None, vouch=None):
+    """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime; tests pass a fake gather and
+    `vouch` (a callable giving the vouch words)."""
     data = PageData(root.resolve(), gather)
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, nonce=nonce))
+    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, nonce=nonce, vouch=vouch))
 
 
 def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:
