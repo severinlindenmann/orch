@@ -889,7 +889,10 @@ def _value_shape(value: str) -> bool:
         return _value_shape(v[a.end() :])  # Authorization: Bearer <token>, Reader $READER_TOKEN
     first, _, rest = v.partition(" ") if v.split() else ("", "", "")
     if _plain_link(first.rstrip(",;`")):
-        return _random_piece(rest)  # `token: https://x.example.com/a Kx9mQ...`: a value after the link
+        # `token: https://x.example.com/a Kx9mQ...`: a value after the link. One word is judged as a bare
+        # value is; words after it (`see the docs`) only by a random-looking piece
+        rest = rest.strip()
+        return _random_piece(rest) or (len(rest.split()) == 1 and _value_shape(rest))
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
@@ -1655,13 +1658,22 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
 
 
 def _is_container(blob: bytes) -> bool:
-    """A zip or a tar that _unpacked opens."""
+    """A zip or a tar that _unpacked opens: opened and every file in it walked, not only its first bytes
+    (a file that only looks like one keeps the stricter rule)."""
     import io
+    import tarfile
     import zipfile
 
-    if len(blob) > 512 and blob[257:262] == b"ustar":
-        return True
-    return blob[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(blob))
+    try:
+        if blob[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(blob)):
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                return z.testzip() is None and not z.comment
+        if len(blob) > 512 and blob[257:262] == b"ustar":
+            with tarfile.open(fileobj=io.BytesIO(blob)) as t:
+                return len(t.getmembers()) > 0
+    except Exception:  # noqa: BLE001 - not a readable container: the stricter rule
+        return False
+    return False
 
 
 def _is_utf8_text(blob: bytes) -> bool:

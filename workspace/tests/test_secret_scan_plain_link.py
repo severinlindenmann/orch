@@ -90,6 +90,7 @@ STILL_SECRET = [
     # ORCH-4078 security review: a value after the link
     "token: https://severin.io/branding/tokens.json " + KEY,
     "password: https://wiki.example.net/reset " + PW,
+    "password: https://wiki.example.net/reset " + "hunter" + "2",  # a short password after the link
 ]
 
 
@@ -128,3 +129,27 @@ def test_the_reported_line_in_a_binary_that_is_no_container_is_still_flagged():
     """The narrow side of the fix, kept on purpose: outside a zip or tar the old label rule still reads it."""
     data = b"\x00\x01\x02binary\x00" + REPORTED.encode() + b"\x00\xff\xfe" * 20
     assert _hits(data, "blob.bin")
+
+
+def test_prose_after_a_plain_link_passes():
+    assert secretscan.find(REPORTED + " see the branding page", None, strict=False, shape=True) == []
+
+
+@pytest.mark.parametrize(
+    "fake",
+    [
+        b"\x00" * 257 + b"ustar" + b"\x00\xff" * 300,  # looks like a tar, is none
+        b"PK\x03\x04" + b"\x00\xff" * 300,  # looks like a zip, is none
+    ],
+)
+def test_a_file_that_only_looks_like_a_container_keeps_the_stricter_rule(fake):
+    data = fake + b"\x00password: string|" + PW.encode() + b"\x00"
+    assert _hits(data, "blob.bin")
+
+
+def test_a_zip_comment_keeps_the_stricter_rule():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("DESIGN.md", REPORTED + "\n")
+        z.comment = b"password: string|" + PW.encode()
+    assert _hits(buf.getvalue(), "design.zip")
