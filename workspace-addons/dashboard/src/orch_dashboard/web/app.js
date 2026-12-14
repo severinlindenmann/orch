@@ -1093,6 +1093,8 @@ async function refresh() {
     const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store'});
     if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
+    // ORCH-3967: orch was updated and this server restarts; the page reloads into its "restarting" page
+    if (res.status === 503 && res.headers.get('X-Orch-Updated') === '1') { location.reload(); return; }
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
     noteBoot(res);
     let next = await res.json();

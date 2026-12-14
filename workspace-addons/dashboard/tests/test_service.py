@@ -289,6 +289,7 @@ def test_start_waits_for_old_listener_before_spawn(ws, monkeypatch):
         raise RuntimeError("reached spawn after port freed")
 
     monkeypatch.setattr(service.subprocess, "Popen", spawn)
+    monkeypatch.setattr(service, "workspace_dashboards", lambda root: [])  # no ps through the fake Popen
     with pytest.raises(RuntimeError, match="reached spawn after port freed"):
         service.start(ws, port=8430)
 
@@ -478,6 +479,9 @@ def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, m
     monkeypatch.setattr(
         service, "listeners", lambda port: []
     )  # stop's stale-port sweep sees nobody (ORCH-3781)
+    monkeypatch.setattr(
+        service, "workspace_dashboards", lambda root: []
+    )  # ... nor the pile-up sweep (ORCH-3967)
     assert service.running(ws) is None  # not proven: no sign-in link goes there
     assert (service._dir(ws) / "server.json").exists()  # but the record stays
     # still ours: start and status see it, so no second dashboard is started
@@ -528,8 +532,6 @@ def test_stop_ends_an_old_dashboard_whose_record_was_lost(ws):
     try:
         assert service.running(ws) is None
         assert service.stale_holder(ws, cur["port"]) == [cur["pid"]]
-        assert service.stop(ws) == "not running"  # no hint: the port is not recorded, kept nor default
-        assert service.alive(cur["pid"])
         assert service.end_stale(ws, cur["port"]) == [cur["pid"]]
         assert _wait_dead(cur["pid"])
     finally:
@@ -629,3 +631,144 @@ def test_restart_by_a_helper_is_refused_while_helpers_work(ws, monkeypatch, caps
     monkeypatch.setattr(service, "stop", lambda root: stopped.append(root))
     assert main(["--dir", str(ws), "restart"]) == 2
     assert "Refused" in capsys.readouterr().err and stopped == []
+
+
+# ORCH-3967: after updates old dashboards of a workspace kept running beside the new one (45 on one machine), the
+# oldest holding 8420 and the remote port. Any start or stop now ends every one of them, whatever port it holds.
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX (ps)")
+def test_orch_3967_stop_ends_an_old_dashboard_whose_record_was_lost(ws):
+    cur = service.start(ws, port=_free_port())
+    (_rundir(ws) / "server.json").unlink()  # an older version's record, or one rewritten: orch lost track
+    try:
+        assert service.running(ws) is None
+        assert cur["pid"] in service.workspace_dashboards(ws)
+        assert service.stop(ws) == "stopped"  # no record, a port that is not kept nor default: ended anyway
+        assert _wait_dead(cur["pid"])
+    finally:
+        if service.alive(cur["pid"]) and service._dashboard_of(ws, cur["pid"]):
+            os.kill(cur["pid"], 15)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX (ps)")
+def test_orch_3967_a_start_ends_the_old_one_and_takes_its_port(ws, monkeypatch):
+    port = _free_port()
+    old = service.start(ws, port=port)
+    (_rundir(ws) / "server.json").unlink()
+    monkeypatch.setattr(service, "DEFAULT_PORT", port)  # the old one holds the port a start tries first
+    new = None
+    try:
+        new = service.start(ws)
+        assert new["pid"] != old["pid"] and new["port"] == port  # not a fallback port beside the old one
+        assert _wait_dead(old["pid"])
+        assert service.workspace_dashboards(ws) == [new["pid"]]
+    finally:
+        for pid in (old["pid"], (new or {}).get("pid")):
+            if pid and service.alive(pid) and service._dashboard_of(ws, pid):
+                os.kill(pid, 15)
+
+
+def _ps(monkeypatch, lines):
+    import subprocess
+
+    class R:
+        returncode = 0
+        stdout = "\n".join(lines) + "\n"
+
+    monkeypatch.setattr(service.subprocess, "run", lambda *a, **k: R())
+    return subprocess
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX (ps)")
+def test_orch_3967_only_this_users_dashboards_of_this_folder_are_found(ws, monkeypatch):
+    me = os.getuid()
+    d = str(ws.resolve())
+    _ps(
+        monkeypatch,
+        [
+            f"  101 {me} /py -P -m orch_dashboard --dir {d} serve --port 8420",
+            f"  102 {me} /py -P -m orch_dashboard --dir {d} serve --ready-file /x --port 8420 --auto-port",
+            f"  103 {me + 1} /py -P -m orch_dashboard --dir {d} serve --port 8420",  # another user
+            f"  104 {me} /py -P -m orch_dashboard --dir {d}2 serve --port 8421",  # another folder
+            f"  105 {me} /py -P -m orch_files --dir {d} serve --port 8422",  # another add-on
+            "garbage",
+        ],
+    )
+    assert service.workspace_dashboards(ws) == [101, 102]
+
+
+def test_orch_3967_end_others_keeps_the_recorded_one_and_never_signals_a_reused_pid(ws, monkeypatch, kills):
+    monkeypatch.setattr(service, "workspace_dashboards", lambda root: [4242, 4343, 4444, os.getpid()])
+    born = {4242: iter(["a", "a"]), 4343: iter(["b", "reused"])}
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: next(born[pid], None))
+    monkeypatch.setattr(service, "_dashboard_of", lambda root, pid: True)
+    monkeypatch.setattr(service, "_gone", lambda *a: True)
+    assert service.end_others(ws, keep=4444) == [4242]
+    assert [p for p, _ in kills] == [4242]
+
+
+def test_orch_3967_end_others_finds_nothing_on_windows(ws, monkeypatch, kills):
+    monkeypatch.setattr(service.os, "name", "nt")
+    assert service.workspace_dashboards(ws) is None
+    assert service.end_others(ws) == [] and kills == []
+
+
+def _record(ws, pid, started):
+    _rundir(ws).mkdir(parents=True, exist_ok=True)
+    rec = {"pid": pid, "port": 8420, "nonce": "0" * 32, "started": started}
+    (_rundir(ws) / "server.json").write_text(json.dumps(rec))
+
+
+def test_orch_3967_superseded_only_by_another_live_dashboard_of_this_folder(ws, monkeypatch):
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: "t0")
+    monkeypatch.setattr(service, "alive", lambda pid: True)
+    monkeypatch.setattr(service, "_dashboard_of", lambda root, pid: pid == 4242)
+    assert service.superseded(ws, me=777) is False  # no record: never guess
+    _record(ws, 777, "t0")
+    assert service.superseded(ws, me=777) is False  # the record is this one
+    _record(ws, 4242, "t0")
+    assert service.superseded(ws, me=777) is True
+    _record(ws, 4242, "earlier")  # the recorded process is gone, its pid reused
+    assert service.superseded(ws, me=777) is False
+    _record(ws, 4343, "t0")  # not a dashboard of this folder
+    assert service.superseded(ws, me=777) is False
+
+
+def test_orch_3967_a_superseded_background_dashboard_shuts_down(ws, monkeypatch):
+    import threading
+
+    down = threading.Event()
+    srv = type("S", (), {"shutdown": lambda self: down.set()})()
+    monkeypatch.delenv("ORCH_DASHBOARD_NONCE", raising=False)
+    assert service.watch_superseded(ws, srv, every=0.01, grace=0) is None  # run by a person: left alone
+    monkeypatch.setenv("ORCH_DASHBOARD_NONCE", "ab" * 16)
+    looks = iter([False, False, True])
+    monkeypatch.setattr(service, "superseded", lambda root: next(looks, True))
+    exits = []
+    monkeypatch.setattr(service.os, "_exit", lambda code: exits.append(code))
+    monkeypatch.setattr(service, "EXIT_AFTER", 0.01)
+    t = service.watch_superseded(ws, srv, every=0.01, grace=0)
+    assert down.wait(5) and (t.join(5) or not t.is_alive())
+    for _ in range(100):
+        if exits:
+            break
+        time.sleep(0.01)
+    assert exits == [0]  # ends for sure, even when a thread that is not a daemon is left
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX (ps)")
+def test_orch_3967_a_dashboard_a_start_still_waits_for_is_never_ended(ws, monkeypatch):
+    me = os.getuid()
+    d = str(ws.resolve())
+    run = _rundir(ws)
+    run.mkdir(parents=True)
+    (run / "ready-abc.json").write_text("")  # a start at this moment waits for it
+    _ps(
+        monkeypatch,
+        [
+            f"  101 {me} /py -P -m orch_dashboard --dir {d} serve --ready-file {run / 'ready-abc.json'} --port 1",
+            f"  102 {me} /py -P -m orch_dashboard --dir {d} serve --ready-file {run / 'ready-old.json'} --port 2",
+        ],
+    )
+    assert service.workspace_dashboards(ws) == [102]  # its start is over (ready file gone): an old one

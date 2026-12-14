@@ -346,3 +346,43 @@ def test_the_same_files_written_again_are_no_update(tmp_path):
     assert selfupdate._sig(f) == before
     f.write_text("print(2)\n")
     assert selfupdate._sig(f) != before
+
+
+# ORCH-3967: a data request of the new page to an old server: 503 with the "updated" mark and a restart, never
+# the old server's state (Settings > Add-ons stayed empty).
+
+
+class _DataH:
+    server = type("S", (), {"server_address": ("127.0.0.1", 8431)})()
+
+    def __init__(self):
+        self.sent = []
+
+    def _send(self, code, body, ctype, extra=None):
+        self.sent.append((code, body, extra or {}))
+
+
+def test_orch_3967_a_data_request_after_an_update_restarts_and_says_updated(monkeypatch):
+    _reset(monkeypatch, [("v2",)])
+    monkeypatch.setattr(selfupdate, "_runs_new_code", lambda: False)
+    h = _DataH()
+    assert selfupdate.answer_data(h) is True
+    code, body, extra = h.sent[0]
+    assert code == 503 and extra[selfupdate.UPDATED_HEADER] == "1" and b'"updated": true' in body
+    assert selfupdate.answer_data(h) is True  # still restarting: the next data request gets the same answer
+    selfupdate._state["thread"].join(5)
+    selfupdate._cache["at"] = -1e9
+    assert selfupdate.answer_data(h) is False  # the new build does not run: answered normally, as before
+
+
+def test_orch_3967_no_update_no_answer(monkeypatch):
+    _reset(monkeypatch, [("v1",)])
+    h = _DataH()
+    assert selfupdate.answer_data(h) is False and h.sent == []
+
+
+def test_orch_3967_no_restart_possible_here_answers_normally(monkeypatch):
+    _reset(monkeypatch, [("v2",)])
+    monkeypatch.setattr(sys, "orig_argv", ["python", "server.py"], raising=False)  # not -m <package>
+    h = _DataH()
+    assert selfupdate.answer_data(h) is False and h.sent == []

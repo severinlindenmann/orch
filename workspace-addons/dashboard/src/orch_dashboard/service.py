@@ -246,10 +246,14 @@ def start(root: Path, port: int | None = None) -> dict:
         and not moved
         and not pagesession.restart_watch_only(runfiles.read_json(_dir(root) / "server.json"))
     ):
+        end_others(root, keep=cur["pid"])  # a pile-up from before (ORCH-3967) ends with any start
         return cur
     if cur:  # a helper started it (watch-only) and this start is the person's, or its port changed: again
         stop(root)
         prefer = cur["port"]  # its old port first, any free one if that is not free yet
+    # ORCH-3967: an old dashboard of this workspace whose record was lost (an older version, a lost server.json)
+    # kept 8420 and the remote port, and every start added one more beside it on another port: end them first
+    end_others(root)
     d = _dir(root)
     nonce = secrets.token_hex(16)
     ready = d / f"ready-{nonce[:12]}.json"
@@ -356,7 +360,11 @@ def stop(root: Path) -> str:
         else:
             res = "not verified"
             runfiles.remove(_dir(root) / "server.json")
-    if end_stale(root, hint) and res != "stopped":
+    ended = end_stale(root, hint)
+    ended += end_others(
+        root
+    )  # both always: one found on a known port leaves the rest of a pile-up (ORCH-3967)
+    if ended and res != "stopped":
         res = "stopped"
     return res
 
@@ -442,3 +450,129 @@ def end_stale(root: Path, hint: int | None = None) -> list[int]:
         if len(ended) > here:
             wait_port_free(port)
     return ended
+
+
+PS_WAIT = 10
+EXIT_WAIT = 5.0
+
+
+def workspace_dashboards(root: Path) -> list[int] | None:
+    """Every process of this user that runs this workspace's dashboard server (`-m orch_dashboard --dir <root>
+    serve`, whole words), whatever port it holds and whatever version it runs (POSIX, from ps). None when it
+    cannot be told (Windows, ps failed)."""
+    if os.name == "nt" or sys.platform == "win32":
+        return None
+    try:
+        r = subprocess.run(
+            ["ps", "-ww", "-axo", "pid=,uid=,command="],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=PS_WAIT,
+            check=False,
+            env={**os.environ, "LC_ALL": "C.UTF-8"},  # as runfiles.command: a folder with an umlaut
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    want = ["-m", "orch_dashboard", "--dir", str(root.resolve()), "serve"]
+    uid = os.getuid()
+    out = []
+    for line in r.stdout.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 3 or not (parts[0].isdigit() and parts[1].isdigit()) or int(parts[1]) != uid:
+            continue
+        if runfiles.runs_args(parts[2], want) and not _starting(parts[2], root):
+            out.append(int(parts[0]))
+    return sorted(set(out))
+
+
+def _starting(cmd: str, root: Path) -> bool:
+    """A start of this workspace still waits for this server (its ready file is there): another start or stop
+    running at the same moment never ends it (it is not in server.json yet)."""
+    m = re.search(r" --ready-file (\S+)", cmd)
+    if not m:
+        return False
+    f = Path(m.group(1))
+    return f.parent == _dir(root) and f.name.startswith("ready-") and f.exists()
+
+
+def _gone(pid: int, born: str, timeout: float = EXIT_WAIT) -> bool:
+    """Wait until pid ended (or is another process now), at most `timeout` s: its ports are free again."""
+    end = time.monotonic() + timeout
+    while alive(pid) and runfiles.proc_start(pid) == born:
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def end_others(root: Path, keep: int | None = None) -> list[int]:
+    """End every dashboard of this workspace but `keep` and this process (ORCH-3967: after updates up to 45 old
+    ones ran, and the oldest kept the remote port). Each pid is checked again right before its signal (same
+    start time, same command), so a pid the system reused is never signalled; then waited for, so the ports it
+    held are free for the new one. Returns the pids that were ended."""
+    from orch.procs import stop_tree
+
+    root = root.resolve()
+    ended: list[tuple[int, str]] = []
+    for pid in workspace_dashboards(root) or []:
+        if pid in (keep, os.getpid()):
+            continue
+        born = runfiles.proc_start(pid)
+        if born and stop_tree(
+            pid,
+            verified=lambda pid=pid, born=born: runfiles.proc_start(pid) == born and _dashboard_of(root, pid),
+        ):
+            ended.append((pid, born))
+    end = time.monotonic() + EXIT_WAIT  # one deadline for all of them: a pile of 45 never waits minutes
+    for pid, born in ended:
+        _gone(pid, born, max(0.0, end - time.monotonic()))
+    return [pid for pid, _ in ended]
+
+
+SUPERSEDED_EVERY = 30.0  # s between two looks
+SUPERSEDED_GRACE = 60.0  # s after this server's start: the start that made it writes server.json meanwhile
+EXIT_AFTER = 10.0  # s after its shutdown a superseded server's process ends for sure
+
+
+def superseded(root: Path, me: int | None = None) -> bool:
+    """True when server.json names another live dashboard of this workspace (same start time, our command):
+    a later start replaced this one, which then should end. No record or a stale one: False (never guess)."""
+    me = os.getpid() if me is None else me
+    rec = _record(root)
+    if not rec or rec["pid"] == me:
+        return False
+    pid = rec["pid"]
+    return bool(alive(pid) and runfiles.proc_start(pid) == rec["started"] and _dashboard_of(root, pid))
+
+
+def watch_superseded(root: Path, srv, every: float = SUPERSEDED_EVERY, grace: float = SUPERSEDED_GRACE):
+    """A background dashboard that is no longer the recorded one shuts down by itself (ORCH-3967: dashboards
+    piled up beside each other and an old one kept the remote port). Only for a server a start made (it has a
+    nonce); a server a person runs in the foreground is left alone."""
+    import threading
+
+    if not os.environ.get("ORCH_DASHBOARD_NONCE"):
+        return None
+    root = root.resolve()
+
+    def run():
+        time.sleep(grace)
+        while True:
+            try:
+                gone = superseded(root)
+            except Exception:  # noqa: BLE001 - a look that fails is no reason to end
+                gone = False
+            if gone:
+                print("A newer dashboard of this workspace runs; this one ends.", flush=True)
+                # the process ends even when a thread that is not a daemon still runs after the serve loop
+                threading.Timer(EXIT_AFTER, os._exit, (0,)).start()
+                srv.shutdown()
+                return
+            time.sleep(every)
+
+    t = threading.Thread(target=run, daemon=True, name="superseded")
+    t.start()
+    return t
