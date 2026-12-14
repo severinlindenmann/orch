@@ -862,18 +862,36 @@ def cmd_loop(args, root: Path) -> int:
 
         from . import loop, server
 
+        if loop.test_folder(root) and os.environ.get(loop.TEST_LOOP_ENV) != "1":
+            # ORCH-4072: a loop for a test's temp workspace only when the test asked for one (and then it ends
+            # with its test, loop.leash)
+            print("Monitor runs no loop for a test folder (ORCH_MONITOR_TEST_LOOP=1 allows it).", file=sys.stderr)
+            return 2
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         print(f"orch monitor for {root.name} started {api.iso(time.time())}", flush=True)
         srv = server.serve_in_background(root, args.port or service.preferred_port())
         nonce = service.announce(root, srv.server_address[1] if srv else None)
+        updated = False
         try:
             loop.run_forever(root)
         except KeyboardInterrupt:
             pass
+        except loop.Updated:
+            updated = True
         finally:
             if srv:
                 srv.shutdown()
-            service.forget(root, nonce)
+            if not updated:
+                service.forget(root, nonce)
+        if updated:  # new code installed: the same process (pid, start time, record) runs it from the start
+            print(f"orch monitor: new code installed, starting again {api.iso(time.time())}", flush=True)
+            sys.stdout.flush()
+            try:
+                os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+            except OSError as e:
+                print(f"orch monitor: could not start the new code ({e}); start it again: orch monitor start")
+                service.forget(root, nonce)
+                return 1
         return 0
     if args.cmd == "start":
         try:
