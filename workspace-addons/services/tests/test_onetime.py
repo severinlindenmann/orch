@@ -21,6 +21,16 @@ TOK = "fa4e0000" * 6
         (f"https://x.example.test/auth/magic/{TOK}", "https://x.example.test/auth/magic/••••••"),
         (f"https://x.example.test/cb?state=x&next={TOK}", "https://x.example.test/cb?state=x&next=••••••"),
         (f"issued launch_token={TOK}", "issued launch_token=••••••"),
+        # outside review: sentence end, no space, compound names, links without scheme, JSON, split codes
+        (f"Your code is {FAKE}.", "Your code is ••••••."),
+        (f"Your code:{FAKE}", "Your code:••••••"),
+        (f"otp_code: {FAKE}", "otp_code: ••••••"),
+        (f"verification_code={FAKE}", "verification_code=••••••"),
+        (f"GET /a/travel/?s={TOK} 302", "GET /a/travel/?s=•••••• 302"),
+        (f"GET /auth/magic/{TOK} 302", "GET /auth/magic/•••••• 302"),
+        ('{"token":"' + TOK + '"}', '{"token":"••••••"}'),
+        ("Your code: 123 456", "Your code: ••••••"),
+        ("Dein Einmal-Passwort: K7P-2QX9", "Dein Einmal-Passwort: ••••••"),
     ],
 )
 def test_hidden(line, shown):
@@ -38,6 +48,11 @@ def test_hidden(line, shown):
         "Code und Link gelten einmal und 15 Minuten.",
         "https://github.com/o/r/pull/5039?tab=files",
         "Server started on port 4000",
+        "Failed to decode base64 payload sha256",
+        "listening on port 8080, unicode on",
+        "code=ECONNREFUSED",
+        "postcode 1011 Amsterdam",
+        "/Users/someone/workspace/file.txt",
         "version 1.2.3 build 20261214",
     ],
 )
@@ -52,7 +67,22 @@ def test_a_code_alone_after_a_line_that_names_one():
         "••••••",
         "4000 trips loaded",
     ]
-    assert hide_lines(["loaded:", FAKE]) == ["loaded:", FAKE]
+    assert hide_lines(["start", "ready", "loaded:", FAKE]) == ["start", "ready", "loaded:", FAKE]
+
+
+def test_a_code_alone_near_a_line_that_names_one():
+    assert hide_lines(["x", "Your code", FAKE]) == ["x", "Your code", "••••••"]
+    assert hide_lines(["x", "Your code:", f"<b>{FAKE}</b>"]) == ["x", "Your code:", "••••••"]
+    assert hide_lines(["x", "Your code:", "Hallo", "", FAKE]) == ["x", "Your code:", "Hallo", "", "••••••"]
+
+
+def test_long_lines_stay_fast():
+    import time
+
+    t = time.monotonic()
+    for line in ("a." * 50000, "a-" * 50000, "http://x/?" + "a;" * 50000, "code " * 20000, "/a" * 50000):
+        hide_line(line)
+    assert time.monotonic() - t < 5
 
 
 def test_a_code_alone_on_the_first_line_read_is_hidden():
