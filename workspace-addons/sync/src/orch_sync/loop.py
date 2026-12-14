@@ -10,7 +10,7 @@ import time
 import traceback
 from datetime import UTC, datetime
 
-from . import orchcli, repo, service
+from . import orchcli, problems, repo, service
 from .settings import DEFAULTS, FILE, minutes
 
 POLL = 2.0  # seconds: how often a waiting loop looks for a wake or a stop request from another process
@@ -95,17 +95,19 @@ class Loop:
         """Seconds to the next pass. Remote failed (offline, sign-in, address ...): 1, 2, 4 ... minutes, never longer
         than the interval; reset on success."""
         base = minutes(settings) * 60
-        if isinstance(result, dict) and result.get("last_error") in repo.REMOTE_PROBLEMS:
+        if isinstance(result, dict) and problems.of(result.get("last_error")):
             self.failures += 1
             return min(60 * 2 ** min(self.failures - 1, 10), base)
         self.failures = 0
         return base
 
     def tick(self):
-        """One step; nothing while a pause this core signed waits for the person."""
+        """One step; nothing while a pause waits for the person, unless they asked to look again."""
         from . import cli, pause, step
 
-        if pause.verified_pause(self.root, cli.read(self.root, "state")):
+        if pause.verified_pause(self.root, cli.read(self.root, "state")) and not pause.look_again_asked(
+            self.root
+        ):
             return None
         note(self.root, last_try=iso(self.clock()))
         return step.run_once(self.root, "timer")
