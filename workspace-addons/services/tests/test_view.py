@@ -520,3 +520,17 @@ def test_a_failing_service_with_an_empty_log_says_why_there_is_no_reason_and_wha
         "Budget guard is not running and wrote no log, so no reason is known. Try Restart."
     )
     assert fine["panel"]["log"]["empty"] == "Alpha has not written anything yet."
+
+
+def test_last_log_lines_hide_a_one_time_sign_in_code_and_link(cli, ws, stored_keys):
+    """ORCH-4160 (e2e r12 finding 17): the panel's Last log lines and Open log showed a mailed code and link."""
+    from test_services import FAKE_CODE, FAKE_LINK_TOKEN, FAKE_SIGNIN_MAIL
+
+    _add(cli, "web", "Web preview", "--start")
+    log = ws / ".orch/addons/services/logs/web.log"
+    log.write_text("\n".join(FAKE_SIGNIN_MAIL) + "\n", encoding="utf-8")
+    item = _view(cli)["blocks"][0]["groups"][0]["items"][0]
+    page = json.dumps(item, ensure_ascii=False)
+    assert FAKE_CODE not in page and FAKE_LINK_TOKEN not in page
+    got = item["panel"]["log"]["lines"]
+    assert "Dein Code für Reise nach Rom: ••••••" in got and "Hallo Dora" in got

@@ -86,7 +86,7 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
         c = open_[0]["id"]
         return f'do {c}, then record its evidence: orch check done {n} {c} --note "<evidence>"'
     if not t.get("summary"):
-        return f'orch ticket summary {n} "<where things stand>"'
+        return f'orch ticket summary {n} "<where things stand>"  (at most 200 characters)'
     from orch import config, ownerpick
 
     if config.agents_may_finish(root) and not ownerpick.carries_draft(t):

@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import drivers, service, store, watch
+from . import drivers, onetime, service, store, watch
 from .store import Refused
 
 START_WAIT_TRIES = 12  # after start / restart: look up to 12 x 0.25 s before saying it did not stay running
@@ -383,7 +383,9 @@ def tail_masked(root: Path, path: Path, lines: int) -> list[str]:
         got = got[1:]  # the first line may be cut
     if got and got[-1] == "":
         got = got[:-1]
-    return mask_lines(root, got[-lines:])
+    return mask_lines(root, got[-(lines + onetime.CONTEXT) :])[
+        -lines:
+    ]  # context: a code alone after `Your code:`
 
 
 def _scanner():
@@ -417,7 +419,9 @@ def mask_lines(root: Path, got: list[str]) -> list[str]:
     except Exception:  # noqa: BLE001 - never a pass
         return [MASK for _ in out]
     shown = [ln.replace(HIDDEN, MASK) if (i + 1) in hits else ln for i, ln in enumerate(out)]
-    return [ln if (i + 1) not in hits or _shown_is_safe(ln, root) else MASK for i, ln in enumerate(shown)]
+    safe = [ln if (i + 1) not in hits or _shown_is_safe(ln, root) else MASK for i, ln in enumerate(shown)]
+    # one-time sign-in codes and links the core scan lets pass on purpose (ORCH-4160, e2e r12 finding 17)
+    return onetime.hide_lines(safe)
 
 
 # ---------------------------------------------------------------- commands
@@ -816,8 +820,9 @@ def _log_lines(root: Path, rec: dict, n: int) -> list[str]:
         tool = shutil.which("journalctl")
         if not tool:
             return []
-        cp = drivers.run_tool([tool, "--user", "-u", a["entry"], "-n", str(n), "-o", "cat", "--no-pager"])
-        return mask_lines(root, cp.stdout.splitlines()[-n:]) if cp.returncode == 0 else []
+        k = n + onetime.CONTEXT
+        cp = drivers.run_tool([tool, "--user", "-u", a["entry"], "-n", str(k), "-o", "cat", "--no-pager"])
+        return mask_lines(root, cp.stdout.splitlines()[-k:])[-n:] if cp.returncode == 0 else []
     return []
 
 

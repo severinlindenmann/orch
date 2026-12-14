@@ -81,6 +81,7 @@ def test_attach_refuses_a_linked_artifacts_folder(proj, run, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (proj / ".orch" / "tickets" / tid).mkdir(exist_ok=True)
+    (proj / ".orch" / "tickets" / tid / "artifacts").rmdir()  # made with the ticket (ORCH-3554)
     os.symlink(outside, proj / ".orch" / "tickets" / tid / "artifacts")
     with pytest.raises(Refused):
         tickets.attach(proj, tid, "n.md", b"x", "human:t")

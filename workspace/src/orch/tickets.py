@@ -1547,6 +1547,11 @@ def create(
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
+    # ORCH-3554: the files folder exists from the start, so a helper's first look at it never fails
+    try:
+        artifacts_dir(root, ticket["id"])
+    except (Refused, OSError):
+        pass  # the ticket is made; the folder comes with the first file (artifacts-dir) instead
     return ticket
 
 
@@ -1757,8 +1762,9 @@ def _check_can_finish(ticket: dict, root: Path | None = None) -> None:
     if no_summary and ticket.get("status") not in ("review", "done"):
         # a ticket already in Review is accepted as it is: the summary was due when it got there
         raise Refused(
-            "Not done: the ticket has no summary yet. Write it first (at most 200 characters): "
-            'orch ticket summary <ticket> "<what was done and what is left>"'
+            "Not done: the ticket has no summary yet. Write it and finish in one command "
+            "(at most 200 characters): "
+            'orch ticket status <ticket> done --summary "<what was done and what is left>"'
         )
 
 
@@ -2689,7 +2695,8 @@ def clean_field(key: str, value):
     if key == "summary" and len(v) > 200:
         raise Refused(
             f"A summary is at most 200 characters; this one has {len(v)}. Nothing was changed. "
-            "Shorten it to one or two plain sentences."
+            "Shorten it to one or two plain sentences; put the details in a step note "
+            '(orch check note <ticket> <step> "<details>") or a file on the ticket.'
         )
     if key == "due":
         v = clean_due(v)
@@ -3568,6 +3575,9 @@ PREPARE_FIELDS = {"asked_by": "Asked by", "maybe_same": "Maybe the same as", "ne
 PREPARED_PREFIX = "Prepared:"
 FOUND_MAX_SOURCES = 20
 FOUND_MAX_FACTS = 10
+# One limit each for the fields of What I found; orch.limits names them next to the command (ORCH-3557)
+EVIDENCE_SUMMARY_MAX = 200  # one line on a finished step (`orch check done --summary`)
+FOUND_NAME_MAX, FOUND_LINK_MAX, FOUND_LINES_MAX, FOUND_WHY_MAX, FOUND_FACT_MAX = 120, 500, 300, 200, 300
 
 
 def _plain(value: object, what: str, limit: int) -> str:
@@ -3647,12 +3657,14 @@ def clean_found(data: object) -> dict:
         bad = sorted(set(src) - {"name", "link", "lines", "could_not_open"})
         if bad:
             raise Refused(f"Source {i} takes name, link, lines or could_not_open, not {', '.join(bad)}.")
-        rec: dict = {"name": _plain(src.get("name"), f"Source {i} name", 120)}
-        link = _found_text(src.get("link"), f"Source {i} link", 500, optional=True)
+        rec: dict = {"name": _plain(src.get("name"), f"Source {i} name", FOUND_NAME_MAX)}
+        link = _found_text(src.get("link"), f"Source {i} link", FOUND_LINK_MAX, optional=True)
         if link:
             rec["link"] = link
-        why = _found_text(src.get("could_not_open"), f"Source {i} could_not_open", 200, optional=True)
-        lines = _found_text(src.get("lines"), f"Source {i} lines", 300, optional=True)
+        why = _found_text(
+            src.get("could_not_open"), f"Source {i} could_not_open", FOUND_WHY_MAX, optional=True
+        )
+        lines = _found_text(src.get("lines"), f"Source {i} lines", FOUND_LINES_MAX, optional=True)
         if why and lines:
             raise Refused(f"Source {i}: give lines (it was read) or could_not_open (it was not), not both.")
         if why:
@@ -3664,7 +3676,7 @@ def clean_found(data: object) -> dict:
                 f"Source {i} needs lines (one or two lines of what it says) or could_not_open (why not)."
             )
         out_sources.append(rec)
-    out_facts = [_plain(f, f"Fact {i}", 300) for i, f in enumerate(facts, 1)]
+    out_facts = [_plain(f, f"Fact {i}", FOUND_FACT_MAX) for i, f in enumerate(facts, 1)]
     return {"sources": out_sources, "facts": out_facts}
 
 
@@ -4089,8 +4101,13 @@ def parse_evidence(raw: str) -> dict:
     if "summary" in ev:
         raw = ev["summary"]
         line = " ".join(raw.split()) if isinstance(raw, str) else ""
-        if not 1 <= len(line) <= 200 or not line.isprintable():
-            raise Refused("An evidence summary is one line of 1 to 200 printable characters.")
+        if not 1 <= len(line) <= EVIDENCE_SUMMARY_MAX or not line.isprintable():
+            raise Refused(
+                f"A step summary (--summary) is one line of 1 to {EVIDENCE_SUMMARY_MAX} printable "
+                f"characters; this one has {len(line)}"
+                + ("" if line.isprintable() else " and a control character")
+                + ". Shorten it and put the details in --note."
+            )
         ev["summary"] = line
     _check_record_fields(ev)
     return ev
