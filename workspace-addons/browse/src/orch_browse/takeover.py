@@ -114,6 +114,26 @@ class Control:
         # Owner pick A on ORCH-1495 q1: the ONE site (an entry of the ticket's list) the person ticked; sends to it
         # leave the browser only while that person drives. Cleared on every change of owner but finishing -> person.
         self.send_site: str | None = None
+        # The rest of the take-over bookkeeping lives here too, so the broker keeps none of it (ORCH-3873).
+        self.pressed = Pressed()  # keys and buttons the person holds down
+        self.rate = Rate()  # the person's input rate
+        self.waiting = (
+            0  # helper commands waiting for the browser to be given back (not idle, not a hung step)
+        )
+        self.resetting = False  # a person's Cancel is stopping the helper's step and reloading the page
+        self.cancelled: object | None = None  # the helper's step that Cancel stopped (the broker's task)
+        self.sends: dict[str, int] = {}  # ticked site -> sends of this hold (owner pick A, ORCH-1495 q1)
+        # ORCH-1779: sends of the hold that stopped only because their listed site was not picked (site -> count),
+        # and the lines about them the helper gets with its next answer (host only)
+        self.person_stops: dict[str, int] = {}
+        self.stop_lines: list[str] = []
+        self.last_web_url = ""  # the last http(s) address of the page in view: give back reopens its origin
+        self.allowed_navs: set[str] = (
+            set()
+        )  # GET form sends to the ticked site: checked again when they leave
+        self.stopped_navs: set[str] = (
+            set()
+        )  # GET form sends a person's page asked for: stopped before they leave
 
     # -- reading
 
@@ -147,6 +167,115 @@ class Control:
         with self.lock:
             out, self.used = [used_line(a, b) for a, b in self.used], []
             return out
+
+    def person_lines(self) -> list[str]:
+        """Once each, for the helper's next answer: "a person used the browser" and what stopped on their pages."""
+        with self.lock:
+            lines, self.stop_lines = [*self.take_used(), *self.stop_lines], []
+            return lines
+
+    def quiet(self) -> bool:
+        """Nothing of the take-over keeps the browser busy: no helper command waits and nobody drives."""
+        with self.lock:
+            return not self.waiting and self.state in ("helper", "paused")
+
+    # -- the hold's bookkeeping (sends, stopped sends, the address, the helper's wait, Cancel)
+
+    def sent(self, site: str) -> int:
+        """A person's send to the ticked site went through: how many of this hold so far."""
+        with self.lock:
+            self.sends[site] = self.sends.get(site, 0) + 1
+            return self.sends[site]
+
+    def flush_sends(self) -> str | None:
+        """The hold ended (give back, paused, Stop): the ticket's one line with the counts of more than one send,
+        or None. Clears the counts."""
+        with self.lock:
+            sends, self.sends = self.sends, {}
+        more = [f"{n} to {h}" for h, n in sorted(sends.items()) if n > 1]
+        return ("While a person had the browser they sent forms: " + ", ".join(more) + ".") if more else None
+
+    def stopped_unpicked(self, site: str) -> None:
+        """A person's own form send to a listed site stopped because the site is not picked (ORCH-1779)."""
+        with self.lock:
+            self.person_stops[site] = self.person_stops.get(site, 0) + 1
+
+    def flush_stops(self) -> None:
+        """The hold ended: the helper hears, host only, which sends stopped because no site was picked."""
+        with self.lock:
+            stops, self.person_stops = self.person_stops, {}
+            for site, n in sorted(stops.items()):
+                self.stop_lines.append(stopped_line(site, n))
+
+    def hold_ended(self) -> str | None:
+        """After a change of owner: when nobody drives any more, the hold's sends and stops are settled. Returns
+        the ticket's line about the sends (or None)."""
+        with self.lock:
+            if self.state == "person":
+                return None
+            self.flush_stops()
+            return self.flush_sends()
+
+    def saw_address(self, url: str) -> None:
+        """The page in view went to url: an http(s) address is the one give back reopens (its origin)."""
+        if (url or "").split(":", 1)[0].lower() in ("http", "https"):
+            with self.lock:
+                self.last_web_url = url
+
+    def form_asked(self, url: str, allowed: bool) -> None:
+        """A person's page asked to send a GET form (an address with a query): allowed ones are checked again when
+        they leave (at most 100 kept), the rest are stopped before they leave."""
+        with self.lock:
+            if allowed:
+                if len(self.allowed_navs) < 100:
+                    self.allowed_navs.add(url)
+            else:
+                self.stopped_navs.add(url)
+
+    def take_stopped_form(self, url: str) -> bool:
+        """True once for a form send this hold asked to stop."""
+        with self.lock:
+            if url in self.stopped_navs:
+                self.stopped_navs.discard(url)
+                return True
+            return False
+
+    def take_allowed_form(self, url: str) -> bool:
+        """True once for a form send to the ticked site (the send rule still checks it when it leaves)."""
+        with self.lock:
+            if url in self.allowed_navs:
+                self.allowed_navs.discard(url)
+                return True
+            return False
+
+    def wait_begin(self) -> None:
+        with self.lock:
+            self.waiting += 1
+
+    def wait_end(self) -> None:
+        with self.lock:
+            self.waiting = max(0, self.waiting - 1)
+
+    def cancel_begin(self, page: str, epoch: int, step: object | None) -> None:
+        """The person's Cancel while finishing: checked, then the broker stops step (the helper's running step,
+        or None) and reloads the page; cancel_end() when that is over."""
+        with self.lock:
+            self.cancel(page, epoch)
+            self.resetting = True
+            self.cancelled = step
+
+    def cancel_end(self) -> None:
+        with self.lock:
+            self.resetting = False
+
+    def was_cancelled(self, step: object) -> bool:
+        """Did a person's Cancel stop this step (not the broker closing)?"""
+        with self.lock:
+            return self.cancelled is not None and self.cancelled is step
+
+    def step_ended(self) -> None:
+        with self.lock:
+            self.cancelled = None
 
     # -- changes (each returns the new snapshot or raises Refused)
 

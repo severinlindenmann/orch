@@ -26,13 +26,15 @@ The ticket comes from `ORCH_TICKET` inside a helper run, else `--ticket <id>`.
 | `read` | the page's plain text between the same markers |
 | `click <n>`, `type <n> <text>`, `press <key>`, `back` | act on the page; `type` refuses password and file fields |
 | `shot` | saves a PNG under `.orch/addons/browse/shots/<ticket>/` and prints its path |
-| `status` | open or not, the page; after an end the reason |
+| `status` | open or not, the page; after an end the reason; the names behind the last "Not loaded" line (page content, up to 50, each shortened) |
 | `close` | closes the browser; the temporary profile folder is deleted |
 | `sites [list\|add\|remove] [<ticket>] <site>...` | the ticket's site list; `add`/`remove` refused inside a helper (a person runs it); local names and addresses refused |
 | `setup` | a person downloads the pinned browser (`playwright install chromium-headless-shell`); in a helper's shell it asks for a yes typed at a terminal, without one it names the own terminal. `--check` only says whether it is downloaded (the add-on's self-check after an update) |
 
 Every answer after a page step adds, once each: what the broker stopped (a send, a WebSocket, a download, a file
-request, a page message it closed, a new tab) and "Not loaded (the network filter stopped them): <hosts>".
+request, a page message it closed, a new tab) and one summary line "Not loaded: the network filter stopped N
+site(s) the page asked for (their names: orch browse status; ...)". The names are the details: `status` shows them,
+never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
 
 ## Files (`.orch/addons/browse/`, gitignored)
 - `sites/<ticket>.json`: `{"sites": ["example.com", ...]}`. A site entry covers the name and its subdomains. Missing =
@@ -127,6 +129,9 @@ request, a page message it closed, a new tab) and "Not loaded (the network filte
   page that took over sends input. A lost page (its watch closed: the page closed or reloaded, its sign-in ended),
   a lease that ran out (5 min, renewed every 20 s by the holder's page) pause; a take-over that never got control
   is dropped. `paused` never resumes the helper by itself: only Give back (any watching page) or Stop.
+- `Control` also keeps the rest of the take-over state (ORCH-3873): held keys and buttons, the input rate, the
+  hold's form sends and stopped sends, the GET form sends to let through or stop, the last web address, the helper
+  commands waiting and the Cancel in progress. The broker keeps none of it; it only acts on it.
 - The helper meanwhile: every command that arrived before a change waits (not counted as a hung step or as idle,
   at most 30 min) and comes back "The browser changed while a person used it; look again." (never replayed); a
   cancelled step comes back saying so. The helper reads nothing while a person drives, and what the browser
