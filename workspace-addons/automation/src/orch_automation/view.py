@@ -400,30 +400,36 @@ def _last_result(runs: list[dict], tid: str) -> str | None:
     return f"{'Done' if r['exit'] == 0 else 'Stopped'} · {when}"
 
 
+def _helper_run(t: dict, after: datetime | None) -> tuple[datetime, datetime | None, int | None] | None:
+    """The newest helper run core recorded on the ticket (runs: started, ended, minutes) that belongs to a start at
+    `after` or later (a few minutes early: the start is written just before the run): (start, end, minutes)."""
+    best = None
+    for r in t.get("runs") or []:
+        start = parse(r.get("started")) if isinstance(r, dict) else None
+        if start and (best is None or start >= best[0]):
+            mins = r.get("minutes")
+            best = (start, parse(r.get("ended")), mins if isinstance(mins, int) else None)
+    if best and (after is None or best[0] >= after - timedelta(minutes=5)):
+        return best
+    return None
+
+
 def _last_cell(t: dict, last: datetime | None, runs: list[dict]) -> str:
     """The "Last time" cell (ORCH-3745): how the newest run ended, never a bare "Started". A helper run is the
     newest run record core keeps on the ticket (started, ended); a script run is its runs.jsonl line. The newer of
     the two wins; "Started" stays only when neither says more (a run nothing recorded yet)."""
     mine = [r for r in runs if r.get("ticket") == t["id"]]
     line_at = parse(mine[-1]["at"]) if mine else None
-    helper = None
-    for r in t.get("runs") or []:
-        start = parse(r.get("started")) if isinstance(r, dict) else None
-        if start and (helper is None or start >= helper[0]):
-            helper = (start, parse(r.get("ended")))
-    if (
-        helper
-        and (last is None or helper[0] >= last - timedelta(minutes=5))
-        and (line_at is None or helper[0] > line_at)
-    ):
-        start, end = helper
+    helper = _helper_run(t, last)
+    if helper and (line_at is None or helper[0] > line_at):
+        start, end, _mins = helper
         if end is None:
-            return f"Running · since {start.astimezone():%a %H:%M}"
-        return f"Done · {end.astimezone():%a %H:%M}"
+            return f"Running \u00b7 since {start.astimezone():%a %H:%M}"
+        return f"Done \u00b7 {end.astimezone():%a %H:%M}"
     result = _last_result(runs, t["id"])
     if result:
         return result
-    return f"Started · {last.astimezone():%a %H:%M}" if last else "Not yet"
+    return f"Started \u00b7 {last.astimezone():%a %H:%M}" if last else "Not yet"
 
 
 def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -> list[tuple[datetime, dict]]:
@@ -440,6 +446,17 @@ def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -
         if last and not any(d >= last for d in done):
             out.append((last, t))
     return out
+
+
+def _started_result(t: dict, at: datetime) -> str:
+    """Recent starts (ORCH-3745): a start nothing wrote a finished line for says how its helper run went."""
+    helper = _helper_run(t, at)
+    if helper is None:
+        return "Started"
+    _start, end, mins = helper
+    if end is None:
+        return "Running"
+    return "Done" + (f" in {max(1, mins)} min" if mins else "")
 
 
 def _schedules(
@@ -815,7 +832,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
                     "cells": {
                         "ticket": _name(started),
                         "when": f"{_at.astimezone():%a %H:%M}",
-                        "result": "Started",
+                        "result": _started_result(started, _at),
                     },
                     "link": started["id"],
                 }

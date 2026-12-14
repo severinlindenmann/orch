@@ -910,3 +910,15 @@ def test_start_now_on_a_script_repeat_asks_nothing(ws):
     check(v)
     (row,) = blocks(v, "table")[0]["rows"]
     assert all("confirm" not in a for a in row["actions"])  # a script spends no plan time
+
+
+def test_recent_starts_say_how_the_helper_run_went(ws):
+    run = {
+        "id": "r_aaaaaaaa",
+        "agent": "claude",
+        "started": "2026-11-02T08:00:05Z",
+        "ended": "2026-11-02T08:12:00Z",
+    }
+    _helper_repeat(ws, [{**run, "minutes": 12}])
+    (recent,) = [b for b in blocks(build(ws, T(9)), "table") if b.get("title") == "Recent starts"]
+    assert [r["cells"]["result"] for r in recent["rows"]] == ["Done in 12 min"]  # ORCH-3745: not "Started"
