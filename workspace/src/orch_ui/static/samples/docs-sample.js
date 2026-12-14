@@ -2024,7 +2024,7 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "A rule that stops or cleans starts as a try run.",
+    "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
     "Only programs helpers started are ever stopped, unless you allow one rule wider.",
     "orch pause stops every stop and clean.",
     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn."

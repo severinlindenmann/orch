@@ -140,6 +140,22 @@ def protected(p: Proc, helper_pids: set[int], me: int | None = None) -> str | No
     return None
 
 
+# An app the person opened (owner's guard rails, ORCH-3577): a macOS app bundle's own program, or a Windows program
+# installed for the person (Program Files, Store apps). Only a program with a launch record of a helper run may be
+# stopped when it looks like one; a rule a person allowed wider never reaches the person's open apps.
+_APP_RE = re.compile(
+    r"\.app/Contents/MacOS/|^[A-Za-z]:\\Program Files( \(x86\))?\\|\\WindowsApps\\",
+    re.IGNORECASE,
+)
+
+
+def open_app(p: Proc) -> bool:
+    """Does this program look like an app the person opened? Read from its program path (the command line's
+    first word), never stored."""
+    first = (p.args or p.name or "").strip()
+    return bool(_APP_RE.search(first.split(" -", 1)[0]))
+
+
 def ancestors(pid: int, table: list[Proc]) -> set[int]:
     parent = {p.pid: p.ppid for p in table}
     out: set[int] = set()

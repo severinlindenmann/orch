@@ -26,11 +26,21 @@ Monitor's log.
     orch monitor spikes               # the last load spikes and what ran then
 
 **You start something heavy** (Simulators, VMs, browsers, servers, long test runs): add a rule for it on your ticket.
-It ends with your ticket.
+A stop rule watches only the programs your own run started and is on at once: Monitor acts inside the guard rails
+and writes each stop on your ticket ("Monitor stopped 1 program(s) this ticket's helper started ..."). It ends with
+your ticket.
 
-    orch monitor rule add --watch "programs:Simulator|simctl" --when "count>2 for 10m" --then stop --pick oldest --keep 2 --only-ticket
-    orch monitor dry-run <rule id>    # what it would do now (a stop or clean rule starts as a try run)
-    orch monitor rule on <rule id>    # only for your own run's programs, after the dry run
+    orch monitor rule add --watch "programs:Simulator|simctl" --when "count>2 for 10m" --then stop --pick oldest --keep 2
+    orch monitor dry-run <rule id>    # what it would do right now; changes nothing
+    orch monitor rules                # every rule and its state; rule show <id>: the last try run
+    orch monitor log --rule <rule id> # what it did
+    orch monitor rule off|on|remove <rule id>   # your own ticket's rules only
+
+**A wider rule** (programs of other runs: `--any-ticket`; a clean beyond test-homes, pytest-temp, vm-run-logs) starts
+as a try run: it only records what it would do. After 3 try runs (or one and a day) Monitor puts one card on your
+ticket; only the person turns it on there. Never answer that card yourself, never `rule on` it, never `rule wide`.
+
+    orch monitor rule add --watch "programs:Simulator" --when "count>6 for 10m" --then stop --pick oldest --keep 6 --any-ticket
 
 Watch kinds: `programs:<pattern>` (programs helpers started; `count`, `memory_gb`, `cpu_pct`, `oldest_min`,
 `leftover`), `disk:orch|main|external|*` (`free_gb`, `free_pct`, `days_to_full`), `folders:<entry>` (`size_gb`,
@@ -55,6 +65,8 @@ every program in it was started by your own run.
 ## Rules
 
 - Stop only what your own run started. Never stop or kill other programs by hand; never widen a rule
-  (`rule wide` is a person's act), never turn on someone else's rule.
-- A stop or clean rule always starts as a try run; `orch pause` stops every stop and clean.
+  (`rule wide` is a person's act), never turn on someone else's rule or a wider one.
+- Guard rails hold for every rule: never system programs, orch itself, a helper session or the person's open apps;
+  at most 3 actions an hour per rule; one action at a time on the computer; `orch pause` stops every stop and clean.
+- The rule format: contracts/addons/monitor/rule.md (schema and examples next to it).
 - Clean only through `orch monitor clean <entry>`; never delete caches, Simulators or test folders by hand.
