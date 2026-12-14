@@ -271,3 +271,19 @@ def test_a_changed_rule_counts_its_try_runs_again():
     changed = rules.validate({**rule, "then": {"do": "stop", "keep": 1}})
     trycard.count_try(rs, changed, T0 + 10)
     assert rs["tries"] == 1 and rs["first_try"] == T0 + 10 and not trycard.due(changed, rs, T0 + 11)
+
+
+def test_security_review_a_persons_off_holds_against_remove_and_add_again(env, capsys, monkeypatch):
+    root = env["root"]
+    r = add(capsys)
+    monkeypatch.setattr(cli, "helper_run", lambda: False)
+    monkeypatch.delenv("ORCH_RUN")
+    assert cli.main(["rule", "off", r["id"], "--json"]) == 0
+    monkeypatch.setattr(cli, "helper_run", lambda: True)
+    capsys.readouterr()
+    assert cli.main(["rule", "remove", r["id"], "--json"]) == 2  # the helper can not drop the person's off
+    capsys.readouterr()
+    again = add(capsys)
+    assert again["state"] == "trying"  # a new rule of the same ticket waits for the person too
+    assert cli.main(["rule", "on", again["id"], "--json"]) == 2
+    assert store.find_rule(root, r["id"])["state"] == "off"

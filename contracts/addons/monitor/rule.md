@@ -56,7 +56,8 @@ on the ticket. `Keep trying` asks again after 3 more try runs; `Later` does not 
 `allowed_by` is written only by the act that turned the rule on; `allowed_hash` is a hash of `watch`, `when`,
 `then`, `computer` and `wide` at that moment. A rule changed after it (by hand or by a tool) goes back to `trying`
 and counts its try runs again. `off_by` (a person turned it off) and `braked` (it hit its limit in two episodes in a
-row) keep a rule for the person: its helper can not turn it on again.
+row) keep a rule for the person: its helper can not turn it on again or remove it, and while such a rule waits, the
+ticket's new stop and clean rules start as try runs too.
 
 ## Guard rails (every rule, also an allowed wider one)
 - Never touched: system programs and services (PID 1, the never list: launchd, WindowServer, Finder, sshd,

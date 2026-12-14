@@ -121,6 +121,17 @@ def own_run_only(r: dict) -> bool:
     return False
 
 
+def held(r: dict) -> bool:
+    """A rule that waits for the person: they turned it off, or it braked itself (acted too often)."""
+    return str(r.get("off_by", "")).startswith("human:") or bool(r.get("braked"))
+
+
+def ticket_held(root: Path, ticket: str | None) -> bool:
+    """Does a rule of this ticket wait for the person? Then the ticket's new stop and clean rules wait too: a helper
+    can not get round the person's off by adding the rule again (security review, ORCH-3577)."""
+    return bool(ticket) and any(x.get("ticket") == ticket and held(x) for x in store.own_rules(root)[0])
+
+
 def _own_run_mark(who: str) -> dict:
     return {"allowed_by": f"own run: {who} {api.iso(time.time())}"}
 
@@ -307,6 +318,10 @@ def cmd_rule(args, root: Path) -> int:
             raise Refused("A built-in rule can not be removed; switch it off: orch monitor rule off " + r["id"])
         if not is_person(who) and not helpers_own(r):
             raise Refused(WHO_PERSON)
+        if not is_person(who) and held(r):
+            raise Refused(
+                f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
+            )
         store.remove_rule(root, r["id"])
         store.audit(root, {"rule": r["id"], "do": "removed", "by": who})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
@@ -353,6 +368,8 @@ def rule_on(args, root: Path, r: dict, who: str) -> int:
             raise Refused(WHO_PERSON)
         if str(r.get("off_by", "")).startswith("human:"):
             raise Refused(f"The person turned rule {r['id']} off. Only they turn it on again.")
+        if not held(r) and r.get("state") != "on" and ticket_held(root, r.get("ticket")):
+            raise Refused(f"Another rule of this ticket waits for the person. {WHO_PERSON}")
         if r.get("braked"):
             raise Refused(
                 f"Rule {r['id']} acted too often and went back to a try run. Only the person turns it on again."
@@ -427,7 +444,12 @@ def rule_add(args, root: Path, who: str) -> int:
         r = rules.validate(raw)
     except RuleError as e:
         raise Refused(str(e)) from None
-    own = r["then"]["do"] in ("stop", "clean") and not is_person(who) and own_run_only(r)
+    own = (
+        r["then"]["do"] in ("stop", "clean")
+        and not is_person(who)
+        and own_run_only(r)
+        and not ticket_held(root, r.get("ticket"))
+    )
     if own:  # owner pick C: the helper's own run's things, inside the guard rails, at once; told on the ticket
         r["state"] = "on"
         r.update(_own_run_mark(who))
