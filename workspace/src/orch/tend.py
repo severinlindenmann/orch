@@ -87,6 +87,9 @@ CARRY_AGAIN_SECONDS = 10 * 60  # a carry-on that did not take is sent again afte
 # has likely hung: noted on the ticket once, and no longer a reason to keep the slot ...
 GIT_FLAG_MINUTES = 10
 GIT_STOP_MINUTES = 30  # ... and stopped (its shell and everything under it) after this
+# ORCH-4139: the agent tool's own git file watcher (`git fsmonitor--daemon run`) under a helper is ended after
+# this long, working or idle; the agent tool starts a fresh one when it needs it.
+WATCHER_STOP_MINUTES = 10
 
 
 def _state_path(root: Path) -> Path:
@@ -255,6 +258,29 @@ def _stop_hung(row: dict) -> list[str]:
     return stopped
 
 
+def _old_watchers(rec: dict, table: list) -> list[dict]:
+    limit = WATCHER_STOP_MINUTES * 60
+    return [
+        w for w in runwatch.session_watchers(rec.get("agent_pid"), table) if (w.get("seconds") or 0) >= limit
+    ]
+
+
+def _stop_watchers(row: dict) -> list[str]:
+    """End each old watcher's git program; its wrapper then ends by itself (`wait $watcher; kill $stopper`).
+    The pid is looked up again first: it must still be a watcher git under the same agent and wrapper,
+    at least as old as seen (never a number that went to another process meanwhile)."""
+    rec = row.get("rec") or {}
+    now = {w["pid"]: w for w in _old_watchers(rec, runwatch._ps_rows())}
+    stopped = []
+    for w in row["watchers"]:
+        c = now.get(w["pid"])
+        if not c or c["wrapper"] != w["wrapper"] or (c["seconds"] or 0) < (w["seconds"] or 0):
+            continue
+        if runs.kill_tree(c["pid"]):
+            stopped.append(runwatch.span(c["seconds"]))
+    return stopped
+
+
 def limit_of(root: Path, rec: dict) -> dict | None:
     """The usage-limit stop a live session shows (the last answer in its saved conversation), or None."""
     sid = rec.get("session")
@@ -296,6 +322,19 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
         if only is not None and rec["ticket"] != only:
             continue
         tid = rec["ticket"]
+        watchers = _old_watchers(rec, table)
+        if watchers:  # ORCH-4139: under any helper, working or idle; never a reason for anything else
+            key = runs_live.ref(root, tid)
+            out.append(
+                {
+                    "ticket": tid,
+                    "key": key,
+                    "run": rec["run"],
+                    "rec": rec,
+                    "action": "stop_watcher",
+                    "watchers": watchers,
+                }
+            )
         live = rec.get("live") or {}
         since = _ts(live.get("since"))
         stuck_working = (
@@ -661,6 +700,12 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
                     f"Stopped a git step that hung with the helper idle: {', '.join(stopped)}. The helper's "
                     "slot is free again."
                 )
+        elif action == "stop_watcher":
+            stopped = _stop_watchers(row)
+            if stopped:  # no ticket line: the agent tool may start a new one, ended again later
+                text_ = f"Ended the helper's git file watcher (running {', '.join(stopped)})."
+                done.append({**public, "done": True, "text": text_})
+            continue
         elif action == "forget":
             state.pop(tid, None)
         elif action == "ask":
@@ -854,6 +899,7 @@ WORDS = {
     "switched": "no longer held (the account was switched on this computer)",
     "flag_git": "noted: a git step seems to hang",
     "stop_git": "a hung git step stopped",
+    "stop_watcher": "its git file watcher ended (over 10 min)",
 }
 
 

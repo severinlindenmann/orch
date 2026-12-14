@@ -111,6 +111,34 @@ def _is_session_helper(cmd: str) -> bool:
     return any(w in _SESSION_DAEMONS for w in text.split())
 
 
+def session_watchers(agent_pid: int | None, table: list | None = None) -> list[dict]:
+    """ORCH-4139: the git programs the agent tool runs as its own file watcher (under the
+    `exec 3<&0 ... kill 0` wrapper, a direct child of the agent), oldest first:
+    [{"pid", "wrapper", "seconds"}]. Only a git daemon (fsmonitor--daemon): never the wrapper itself, a tool
+    shell, another git or anything else the agent keeps."""
+    if not isinstance(agent_pid, int) or agent_pid <= 0:
+        return []
+    rows = _table() if table is None else table
+    kids: dict[int, list[tuple[int, int, int | None, str]]] = {}
+    for row in rows:
+        kids.setdefault(row[1], []).append(row)
+    out = []
+    for pid, _ppid, _secs, cmd in kids.get(agent_pid, []):
+        text = " ".join(cmd.split())
+        if not ("exec 3<&0" in text and "kill 0" in text):
+            continue
+        for gpid, _gp, gsecs, gcmd in kids.get(pid, []):
+            words = gcmd.split()
+            if (
+                words
+                and _base(words[0]).lower().removesuffix(".exe") == "git"
+                and any(w in _SESSION_DAEMONS for w in words)
+            ):
+                out.append({"pid": gpid, "wrapper": pid, "seconds": gsecs})
+    out.sort(key=lambda d: -(d["seconds"] or 0))
+    return out
+
+
 # The network steps that should end in minutes (review ORCH-4101: never a rebase --exec, bisect run, gc or a
 # slow clone of something big, never `gh auth login` or a download)
 _GIT_NET = {"push", "fetch", "pull", "ls-remote"}
