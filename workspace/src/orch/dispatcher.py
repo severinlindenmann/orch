@@ -306,7 +306,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "a person stopped its helper"
     if runs.held(root, tid):  # a dead record is no helper (ORCH-3720)
         return "a helper is on it"
-    if holders.working(root, tid):  # ORCH-3558: its start is refused anyway, on every pass
+    if holders.holder(root, tid):  # ORCH-3558: the same check that refuses its start, on every pass
         return "a session of its own works on it"
     if any(isinstance(v, dict) and v.get("role") == "crew" for v in (t.get("ext") or {}).values()):
         if not _factory_work(t, root):
@@ -342,11 +342,13 @@ def working(root: Path) -> int:
 
 
 NOT_STARTED = "The dispatcher could not start a helper here:"
+_CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d+ h(?: \d+ min)? ago\b|\b\d+ min ago\b|\bjust now\b")
 
 
 def _same(a: str, b: str) -> bool:
-    """The same reason, whatever times and minutes it names ("last write 15:48, 16 min ago")."""
-    return re.sub(r"\d+", "#", a) == re.sub(r"\d+", "#", b)
+    """The same reason, whatever clock time and age it names ("last write 15:48, 16 min ago"); any other
+    number (a count, a limit, a ticket key) is part of the reason."""
+    return _CLOCK.sub("#", a) == _CLOCK.sub("#", b)
 
 
 def _said(root: Path, tid: str, line: str) -> bool:

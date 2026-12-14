@@ -129,6 +129,13 @@ def test_the_dispatcher_writes_the_same_refusal_once_whatever_minutes_it_names(p
     assert len(said) == 2 and said[-1].endswith("20 times on its own today")
 
 
+def test_only_clock_times_and_ages_are_ignored_when_comparing_reasons():
+    assert dispatcher._same("last write 9:05, 2 h 5 min ago", "last write 11:40, 1 h ago")
+    assert dispatcher._same("last write 15:48, just now", "last write 15:49, 3 min ago")
+    assert not dispatcher._same("ORCH-3558 holds it", "ORCH-3560 holds it")
+    assert not dispatcher._same("3 of 5 helpers", "5 of 5 helpers")
+
+
 def test_after_a_start_the_dispatcher_says_a_new_refusal_again(proj, calm, monkeypatch):
     _on(proj)
     tid = _ready(proj, "Started once")
