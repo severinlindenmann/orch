@@ -188,13 +188,14 @@ def test_an_answer_that_cannot_be_renewed_is_dropped_after_a_while(ws, monkeypat
 def test_ORCH_3673_old_answers_are_renewed_one_at_a_time_first_answers_at_once(ws, monkeypatch):
     """An open after a quiet half minute found six old answers and renewed them all at once (seconds of processor
     each): renewals of shown answers take one lane; a first answer a request waits for does not wait for it."""
-    lock, now, most, hold = threading.Lock(), [0], [0], threading.Event()
+    lock, now, most, hold, began = threading.Lock(), [0], [0], threading.Event(), threading.Event()
 
     def read_json(root, orch_bin, argv, timeout=10):
         with lock:
             now[0] += 1
             most[0] = max(most[0], now[0])
         if argv[0] != "first":
+            began.set()
             hold.wait(5)
         with lock:
             now[0] -= 1
@@ -209,16 +210,19 @@ def test_ORCH_3673_old_answers_are_renewed_one_at_a_time_first_answers_at_once(w
     monkeypatch.setattr(server, "KEPT_FRESH", 0.0)
     for argv in server.WARM:
         assert server.kept_read(ws, None, argv) == {"argv": list(argv)}  # the old answer at once
-    time.sleep(0.2)
+    jobs = list(server._RENEWING.values())
+    assert len(jobs) == len(server.WARM)
+    # the renewals run in threads of their own: wait until the first has begun (CI clock job saw none begun after a
+    # 0.2 s sleep, ORCH-4057), on an event, never on a guessed sleep
+    assert began.wait(5)
+    time.sleep(0.1)  # room for a second renewal to start if the lane let it: this can only hide a fault, never fail
     assert most[0] == 1  # one renewal runs, the others wait in the lane
     assert server.kept_read(ws, None, ("first", "--json")) == {
         "argv": ["first", "--json"]
     }  # not held by the lane
     hold.set()
-    for _ in range(100):
-        if not server._RENEWING:
-            break
-        time.sleep(0.05)
+    for job in jobs:
+        assert job["done"].wait(5)
     assert not server._RENEWING and most[0] <= 2
 
 
