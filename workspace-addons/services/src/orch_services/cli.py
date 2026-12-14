@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import drivers, service, store, watch
+from . import drivers, onetime, service, store, watch
 from .store import Refused
 
 START_WAIT_TRIES = 12  # after start / restart: look up to 12 x 0.25 s before saying it did not stay running
@@ -417,7 +417,9 @@ def mask_lines(root: Path, got: list[str]) -> list[str]:
     except Exception:  # noqa: BLE001 - never a pass
         return [MASK for _ in out]
     shown = [ln.replace(HIDDEN, MASK) if (i + 1) in hits else ln for i, ln in enumerate(out)]
-    return [ln if (i + 1) not in hits or _shown_is_safe(ln, root) else MASK for i, ln in enumerate(shown)]
+    safe = [ln if (i + 1) not in hits or _shown_is_safe(ln, root) else MASK for i, ln in enumerate(shown)]
+    # one-time sign-in codes and links the core scan lets pass on purpose (ORCH-4160, e2e r12 finding 17)
+    return onetime.hide_lines(safe)
 
 
 # ---------------------------------------------------------------- commands
