@@ -761,8 +761,8 @@ else with `discard` (a subscriber, another workspace, a review round, a proposal
 the field and records `Discarded` as the answer text; an older phone never sends it. Answers without `discard` stay
 byte-identical (RULE A).
 
-*Phone.* Face ID before a
-send is a phone-side confirm only. The phone checks each downloaded card file against `card_files[].sha256` (a mismatch =
+*Phone.* The phone asks no Face ID before a
+send (ORCH-3696: one rule for every Allow, Always and Run it now). The phone checks each downloaded card file against `card_files[].sha256` (a mismatch =
 "Open on the computer"), renders `html` and `svg` only in a sandbox without scripts or network, and handles `card.open` with ONE
 WHATWG-compatible URL parser: it shows the host of THAT parse, and opens the parsed, re-serialised URL (never the raw
 string) in the system browser; a string that does not parse, or parses to another scheme, is not offered. Card text is plain text, never markup.
