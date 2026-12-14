@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         warm(srv)  # the first state is ready by the time a page asks (ORCH-522)
     if getattr(args, "ready_file", None):
         service.write_ready(Path(args.ready_file), srv.server_address[1])
+    service.watch_superseded(root, srv)  # a later start replaced this one: it ends (ORCH-3967)
     print(f"orch dashboard for {root.name}: http://127.0.0.1:{srv.server_address[1]}  (Ctrl+C to stop)")
     why = why or srv.remote_error
     if why:
