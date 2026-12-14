@@ -28,6 +28,7 @@ def test_background_start_is_detached_and_logged(ws, monkeypatch, platform):
 
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(service.subprocess, "Popen", popen)
+    monkeypatch.setattr(service, "workspace_dashboards", lambda root: [])  # no ps through the fake Popen
     with pytest.raises(SpawnCaptured):
         service.start(ws)
 
