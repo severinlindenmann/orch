@@ -1395,6 +1395,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self._frame or self._same_origin()
         ):  # no foreign page triggers pulls
             return self._send(403, b"forbidden", "text/plain")
+        if path.startswith("/api/") and selfupdate.answer_data(self):  # new page, old server (ORCH-3967)
+            return
         if (
             path == "/ready" and self.nonce
         ):  # challenge-response for start/stop; the nonce itself is never sent
