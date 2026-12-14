@@ -2,6 +2,7 @@
 Runs on macOS, Windows and Linux wherever the pinned browser is downloaded; the Linux CI job adds the
 network-namespace runs (wall/linux-world.sh)."""
 
+import contextlib
 import json
 import os
 import signal
@@ -24,7 +25,8 @@ def world(ws, monkeypatch):
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", w.env_map())
     paths.save_sites(ws, "t_abc123", ["site.test"])
     yield w
-    pid = paths.read_state(paths.run_dir(ws, "t_abc123")).get("pid")
+    st = paths.read_state(paths.run_dir(ws, "t_abc123"))
+    pid = st.get("pid") if st.get("state") == "ready" else None  # an ended broker's pid may be reused
     cli.main(["close", "--ticket", "t_abc123"])
     _wait_gone(pid)
     w.stop()
@@ -54,8 +56,11 @@ def _wait_gone(pid, wait_s: float = 30) -> None:
     while _alive(pid) and time.monotonic() < end:
         time.sleep(0.1)
     if _alive(pid):
-        os.kill(pid, signal.SIGKILL)
-        _alive(pid)
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+        end = time.monotonic() + 5  # SIGKILL is not instant: reap it before the leftover check
+        while _alive(pid) and time.monotonic() < end:
+            time.sleep(0.05)
 
 
 def run(capsys, *argv):
