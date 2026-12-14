@@ -268,6 +268,93 @@ def _iso(t: datetime) -> str:
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# ---------------------------------------------------------------- the loop's last look, for a start (ORCH-3870)
+
+FOUND_FRESH_SECONDS = 90  # a start uses the loop's last look up to this old (3 looks at the default 30 s)
+STALE_MINUTES = 30  # the switcher's own numbers of an account (fetched_at) older than this are not used
+
+
+def _found_row(f: SubscriptionUse) -> dict:
+    """What a look read, kept for the next starts: the hash key, label and numbers, never an address."""
+    return {
+        "key": f.key,
+        "label": f.label,
+        "slot": f.slot,
+        "active": f.active,
+        "windows": {
+            n: {"pct": w.pct, "resets_at": w.resets_at, "lasts_to_reset": w.lasts_to_reset}
+            for n, w in f.windows.items()
+        },
+        "fetched_at": f.fetched_at,
+        "status": f.status,
+        "disabled": f.disabled,
+    }
+
+
+def _from_row(r) -> SubscriptionUse | None:
+    from .readers import Window
+
+    if not isinstance(r, dict) or not isinstance(r.get("key"), str) or not isinstance(r.get("slot"), int):
+        return None
+    windows = {}
+    for n, w in (r.get("windows") or {}).items():
+        if n in ("5h", "week") and isinstance(w, dict):
+            pct = w.get("pct")
+            windows[n] = Window(
+                pct=float(pct) if isinstance(pct, (int, float)) and not isinstance(pct, bool) else None,
+                resets_at=w.get("resets_at") if isinstance(w.get("resets_at"), str) else None,
+                lasts_to_reset=w.get("lasts_to_reset") if isinstance(w.get("lasts_to_reset"), bool) else None,
+            )
+    return SubscriptionUse(
+        key=r["key"],
+        label=str(r.get("label") or "")[:40],
+        slot=r["slot"],
+        active=r.get("active") is True,
+        windows=windows,
+        fetched_at=r.get("fetched_at") if isinstance(r.get("fetched_at"), str) else None,
+        status=str(r.get("status") or "ok")[:20],
+        disabled=r.get("disabled") is True,
+    )
+
+
+def last_found(root: Path, at: datetime) -> list[SubscriptionUse] | None:
+    """What the Usage loop read at its last look, when that look is at most FOUND_FRESH_SECONDS old (a start then
+    runs no switcher of its own); None when there is none that fresh."""
+    seen = _read(memory_path(root)).get("found")
+    if not isinstance(seen, dict) or not isinstance(seen.get("accounts"), list):
+        return None
+    try:
+        age = (at - store.to_time(str(seen.get("at")))).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    if not -5 <= age <= FOUND_FRESH_SECONDS:  # a look from the future is a clock that jumped: not trusted
+        return None
+    rows = [_from_row(r) for r in seen["accounts"]]
+    return [r for r in rows if r is not None]
+
+
+def mark_active(memory: dict, key: str) -> None:
+    """A start switched to the account with this key: the kept look says so until the loop reads again."""
+    seen = memory.get("found")
+    if isinstance(seen, dict) and isinstance(seen.get("accounts"), list):
+        for r in seen["accounts"]:
+            if isinstance(r, dict):
+                r["active"] = r.get("key") == key
+
+
+def stale(use: SubscriptionUse, at: datetime) -> bool:
+    """The switcher fetched this account's numbers more than STALE_MINUTES ago (an unreadable time: not stale)."""
+    if not use.fetched_at:
+        return False
+    try:
+        t = datetime.fromisoformat(use.fetched_at)
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=UTC)
+        return at - t > timedelta(minutes=STALE_MINUTES)
+    except (TypeError, ValueError):
+        return False
+
+
 def update_pace(memory: dict, active: SubscriptionUse | None, at: datetime) -> dict[str, float]:
     """Add the active account's use to the samples and return the pace per window (percent per minute).
 
@@ -470,17 +557,30 @@ def _nowhere_to_go(ch: Choice) -> bool:
     return ch.all_at_limit and not leaving
 
 
-def _switch(slot: int) -> bool:
+def _switch(slot: int, timeout: float = SWITCH_TIMEOUT, left=None) -> bool:
+    """`timeout`: seconds for each switcher call. `left`: seconds left of a caller's time (a before-start answer),
+    read before each call; a call that would not fit is not made and the switch fails."""
     cmd = cswap.command()
     if not cmd:
         return False
+
+    def fits() -> float | None:
+        if left is None:
+            return timeout
+        rest = left()
+        return min(timeout, rest) if rest >= 1.0 else None
+
     try:
+        t = fits()
+        if t is None:
+            return False
         subprocess.run(
-            [cmd, "enable", str(slot)], capture_output=True, timeout=SWITCH_TIMEOUT, check=False
+            [cmd, "enable", str(slot)], capture_output=True, timeout=t, check=False
         )  # a held-out account is put back first, like the guard did
-        p = subprocess.run(
-            [cmd, "switch", str(slot)], capture_output=True, timeout=SWITCH_TIMEOUT, check=False
-        )
+        t = fits()
+        if t is None:
+            return False
+        p = subprocess.run([cmd, "switch", str(slot)], capture_output=True, timeout=t, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return p.returncode == 0
@@ -490,7 +590,7 @@ def _stuck(key: str, read=cswap.read) -> bool:
     """After a switch: is the account really the one in use now? (exit 0 is not proof: another program can switch
     back at once, or the switcher can answer yes and change nothing)."""
     try:
-        return any(f.active and f.key == key for f in read())
+        return any(f.active and f.key == key for f in read() or [])
     except cswap.ReaderError:
         return False
 
@@ -552,15 +652,29 @@ def following(root: Path, shared: Path) -> str | None:
     return None
 
 
-def _switch_once(root: Path, shared: Path | None, switch, t: Candidate, before: str | None) -> str:
+LOCK_WAIT = (
+    90  # the loop waits this long for the computer's switch lock (a switch holds it up to 3 x SWITCH_TIMEOUT)
+)
+
+
+def _switch_once(
+    root: Path,
+    shared: Path | None,
+    switch,
+    t: Candidate,
+    before: str | None,
+    wait: float = LOCK_WAIT,
+    read=cswap.read,
+) -> str:
     """One switch under the computer's switch lock, with the switcher checked again inside it (a take-over waits
-    for it). Returns "switched", "failed" or "follow" (another workspace switches now: nothing was done)."""
+    for it). Returns "switched", "failed" or "follow" (another workspace switches now: nothing was done).
+    `wait` and `read`: a before-start switch waits and reads for less (routing: it answers inside the core's time)."""
     if shared is None:
-        return "switched" if switch(t.use.slot) and _stuck(t.use.key) else "failed"
-    with computer.held(shared / "switch.lock", wait=90, busy="Another switch is running."):
+        return "switched" if switch(t.use.slot) and _stuck(t.use.key, read) else "failed"
+    with computer.held(shared / "switch.lock", wait=wait, busy="Another switch is running."):
         if following(root, shared):
             return "follow"
-        if not (switch(t.use.slot) and _stuck(t.use.key)):
+        if not (switch(t.use.slot) and _stuck(t.use.key, read)):
             return "failed"
         computer.note_switch(shared, root, before, t.account["label"])
     return "switched"
@@ -810,6 +924,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     memory["warnings"] = _episodes(memory.get("warnings"), warn_now, at)
 
     memory["alerts"] = alerts(accounts, limits, failed)
+    memory["found"] = {"at": _iso(at), "accounts": [_found_row(f) for f in found]}  # a start's last look
     memory["last"] = {
         "at": _iso(at),
         "did": did,
@@ -853,6 +968,12 @@ def _keep_a_start_switch(memory: dict, disk: dict, read_mine, hist: list[dict], 
             memory[k] = disk[k]
         else:
             memory.pop(k, None)
+    seen = disk.get("found") if isinstance(disk.get("found"), dict) else {}
+    now = next(
+        (r.get("key") for r in seen.get("accounts") or [] if isinstance(r, dict) and r.get("active")), None
+    )
+    if now:
+        mark_active(memory, now)  # the look's new numbers, with the account the start switched to in use
     hist[:] = [h for h in hist if not any(h is r for r in stale_rows if r is not None)]
 
 

@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import textwrap
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,8 @@ def switcher_data(active=1, first=(97.0, 80.0), second=(0.0, 78.0), third=(23.0,
             },
             "threshold": 99.9,
             "loginExpiresAt": "2026-11-17T21:03:10Z",
-            "usageFetchedAt": "2026-11-16T18:06:47Z",
+            # now: numbers the switcher fetched long ago are not used (switching.STALE_MINUTES, ORCH-3870)
+            "usageFetchedAt": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
 
     return {
