@@ -160,12 +160,29 @@ def held(
         _unlock(f)
 
 
+HISTORY_MAX_BYTES = (
+    2 * 1024 * 1024
+)  # a history past this moves to <name>.1.jsonl (one older file kept, ORCH-3870)
+
+
+def older(p: Path) -> Path:
+    """The one older history file a rotation keeps: history.jsonl -> history.1.jsonl."""
+    return p.with_name(f"{p.stem}.1{p.suffix}")
+
+
 def append_lines(p: Path, rows: list[dict]) -> None:
     """Add lines to a history file under its own lock, so a rewrite of the file (taking over a workspace's old
-    history) never loses a line written meanwhile. Its own lock, never the Usage lock: callers may hold that one."""
+    history) never loses a line written meanwhile. Its own lock, never the Usage lock: callers may hold that one.
+    Past HISTORY_MAX_BYTES the file moves to older(p) (the one before that goes) and a new one starts."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    with held(p.parent / HISTORY_LOCK), open(p, "a", encoding="utf-8") as f:
-        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+    with held(p.parent / HISTORY_LOCK):
+        with open(p, "a", encoding="utf-8") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)
+        try:
+            if p.stat().st_size > HISTORY_MAX_BYTES:
+                os.replace(p, older(p))
+        except OSError:
+            pass  # Windows: a reader holds it open; the next line tries again
 
 
 def _replace(p: Path, body: str, prefix: str) -> None:
