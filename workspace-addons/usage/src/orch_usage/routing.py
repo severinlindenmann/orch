@@ -26,12 +26,20 @@
 8. The account's rule may narrow the model (`model`: small = the small model only; first = small first, the big one
    once orch or the helper moved the ticket up). Never wider than orch's pick; a model a person set always wins.
 
+9. Time (ORCH-3870): the core waits 15 s for the answer (orch startask.TIMEOUT), Python's own start included. A start
+   uses the Usage loop's last look when it is fresh (switching.last_found) and runs no switcher then; else one read
+   of at most READ_SECONDS. A switch before a start waits at most LOCK_SECONDS for the computer's switch lock and
+   gives each switcher call at most SWITCH_SECONDS, all inside START_SECONDS from the start of the answer; what does
+   not fit is not done (the account in use stays). Numbers the switcher fetched more than switching.STALE_MINUTES
+   ago count as unreadable: they never hold a start back and never draw a switch.
+
 Only labels, numbers and times: never a key or login.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,6 +51,25 @@ CODE_ROLES = ("builder", "coder", "developer", "implementer", "fixer", "code")
 BUILD_ROLES = ("build", "release", "packager", "ci")
 _TOOL = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 HELD = "held.json"
+START_SECONDS = 10.0  # the whole answer's own time; the core waits 15 s and Python's start comes on top
+READ_SECONDS = 5.0  # one switcher read when the loop has no fresh look
+LOCK_SECONDS = 2.0  # the computer's switch lock, held by the loop for a whole switch: a start does not wait
+SWITCH_SECONDS = 3.0  # each switcher call of a switch before a start (enable, switch, the proving read)
+PROOF_SECONDS = 1.5  # a switch call is made only while this much is left for the read that proves it
+
+
+class _Clock:
+    """Seconds left of START_SECONDS, counted from the start of the answer."""
+
+    def __init__(self, total: float = START_SECONDS, now=time.monotonic):
+        self.now = now
+        self.end = now() + total
+
+    def left(self) -> float:
+        return max(0.0, self.end - self.now())
+
+    def give(self, most: float) -> float:
+        return max(0.0, min(most, self.left()))
 
 
 def kind_of(req: dict) -> str:
@@ -181,25 +208,40 @@ def _words_time(iso: str, tz=None) -> str:
 
 
 class _Subs:
-    """The switcher's view, read once per answer: (go, why, wake, candidate) for a subscription."""
+    """The switcher's view, once per answer: the loop's last look when fresh, else one short read.
+    check(): (go, why, wake, candidate) for a subscription."""
 
-    def __init__(self, root: Path, at: datetime):
+    def __init__(self, root: Path, at: datetime, clock: _Clock | None = None):
         self.root = root
+        self.at = at
+        self.clock = clock or _Clock()
         self.found = None
+        self.stale = False  # an account was passed over because its numbers are too old
         self.cfg = switching.config(root)
         memory = switching._read(switching.memory_path(root))
         self.pace = switching.remembered_pace(memory, at)
 
+    def _read(self) -> list:
+        found = switching.last_found(self.root, self.at)
+        if found is not None:
+            return found  # the loop read it moments ago: no switcher of our own
+        t = self.clock.give(READ_SECONDS)
+        if t < 1.0:
+            return []
+        try:
+            return cswap.read(timeout=t) or []
+        except cswap.ReaderError:
+            return []
+
     def check(self, a: dict) -> tuple[bool, str, str | None, switching.Candidate | None]:
         if self.found is None:
-            try:
-                self.found = cswap.read()
-            except cswap.ReaderError:
-                self.found = None
-            self.found = self.found if self.found is not None else []
+            self.found = self._read()
         f = next((x for x in self.found if x.key == a.get("source", {}).get("key")), None)
-        if f is None:
-            return True, "", None, None  # use cannot be read: never block on it
+        if f is None or (f.active and switching.stale(f, self.at)):
+            return True, "", None, None  # use cannot be read (or is too old): never block on it
+        if switching.stale(f, self.at):
+            self.stale = True  # too old to switch to: the next account; never a reason to wait
+            return False, "", None, None
         c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]))
         if c.good or (c.under and f.active):
             return True, "", None, c
@@ -264,8 +306,17 @@ def credit_start(root: Path, req: dict, at: datetime | None = None) -> dict:
     return {"go": False, "why": why[:200]} if why else {"go": True, "account": a["label"][:64]}
 
 
-def decide(root: Path, req: dict, at: datetime | None = None, switch=switching._switch) -> dict:
-    """The answer for one start. Writes history and held.json; never raises for missing data."""
+def decide(
+    root: Path, req: dict, at: datetime | None = None, switch=None, clock: _Clock | None = None
+) -> dict:
+    """The answer for one start. Writes history and held.json; never raises for missing data.
+    switch: tests pass a fake; by default the switcher's own, inside the answer's time (`clock`)."""
+    clock = clock or _Clock()
+    if switch is None:
+
+        def switch(slot: int) -> bool:  # keeps PROOF_SECONDS for the read that proves the switch
+            return switching._switch(slot, timeout=SWITCH_SECONDS, left=lambda: clock.left() - PROOF_SECONDS)
+
     if isinstance(req.get("credit"), dict):
         return credit_start(root, req, at)
     at = at or datetime.now(UTC)
@@ -300,21 +351,27 @@ def decide(root: Path, req: dict, at: datetime | None = None, switch=switching._
         if a.get("keyname") and not apikey.has_key(root, a):
             continue  # an API credit whose key is not in this workspace's key store
         usable.append(a)
-    subs = _Subs(root, at)
+    subs = _Subs(root, at, clock)
     reasons: list[str] = []
     wakes: list[str] = []
     for a in usable:
         if a["type"] == "subscription":
             ok, why, wake, c = subs.check(a)
             if ok:
-                return _go(root, kind, a, req, at, sub=c, found=subs.found, switch=switch)
+                return _go(root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock)
         else:
             ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
             if ok:
                 return _go(root, kind, a, req, at)  # its helper tool runs on this credit, not a subscription
-        reasons.append(why)
+        if why:
+            reasons.append(why)
         if wake:
             wakes.append(wake)
+    if (
+        subs.stale
+    ):  # no account had room, but one Usage cannot judge (old numbers): it never holds a start back
+        _room_again(root, kind, at)
+        return {"go": True}
     if not usable:
         full = _full_subscriptions(accounts, req, req.get("agent"), subs)
         if full is None:
@@ -346,6 +403,7 @@ def _go(
     sub: switching.Candidate | None = None,
     found=None,
     switch=switching._switch,
+    clock: _Clock | None = None,
 ) -> dict:
     _room_again(root, kind, at)
     out: dict = {"go": True, "account": a["label"][:64]}
@@ -366,7 +424,7 @@ def _go(
     if sub is not None and not sub.use.active:
         word = store.KIND_WORDS[kind]
         before = next((x.label for x in found or [] if x.active), None)
-        out["say"] = _switch_for(root, a, word, sub, before, at, switch)
+        out["say"] = _switch_for(root, a, word, sub, before, at, switch, clock)
     elif sub is not None and switching.switching_on(root):
         switching.note_served(
             root, a["id"], store.KIND_WORDS[kind], at
@@ -375,7 +433,14 @@ def _go(
 
 
 def _switch_for(
-    root: Path, a: dict, word: str, sub: switching.Candidate, before: str | None, at: datetime, switch
+    root: Path,
+    a: dict,
+    word: str,
+    sub: switching.Candidate,
+    before: str | None,
+    at: datetime,
+    switch,
+    clock: _Clock | None = None,
 ) -> str:
     """Switch to `a` before a start with the same guards as the Usage loop (switching.look): switching on, no
     outside-switch hold waiting for the person, this workspace is the computer's switcher (a follower never
@@ -390,10 +455,20 @@ def _switch_for(
         return (
             f"{a['label']} has room for {word}; {other} switches the accounts, so the account in use stays."
         )
+    clock = clock or _Clock()
+
+    def read():  # the read that proves the switch, inside the answer's time
+        t = clock.give(SWITCH_SECONDS)
+        if t < 1.0:
+            raise cswap.ReaderError("no time left")
+        return cswap.read(timeout=t)
+
     try:
-        done = switching._switch_once(root, shared, switch, sub, before)
+        done = switching._switch_once(
+            root, shared, switch, sub, before, wait=clock.give(LOCK_SECONDS), read=read
+        )
     except store.Refused:
-        done = "failed"  # another switch held the lock too long
+        done = "failed"  # another switch holds the lock (the loop's): a start does not wait for it
     if done == "follow":
         return f"{a['label']} has room for {word}; another workspace switches the accounts now."
     if done != "switched":
@@ -411,6 +486,7 @@ def _switch_for(
             "at": switching._iso(at),
         }  # the loop keeps it (ORCH-3841)
         memory.pop("would", None)
+        switching.mark_active(memory, sub.use.key)  # the next start's last look knows it (ORCH-3870)
         switching._write(switching.memory_path(root), memory)
         store._append_history(root, [row])
     return f"Switched to {a['label']} for {word}."
