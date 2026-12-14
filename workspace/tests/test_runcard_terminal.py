@@ -91,6 +91,7 @@ def _fake(code: int, out: bytes):
     return run_argv, seen
 
 
+@POSIX  # on Windows the card refuses the terminal and keeps Copy (test_no_terminal_here_keeps_copy)
 def test_the_click_opens_the_cards_window_with_the_command_waiting(tk, run, here):
     root, tid = tk
     q = _card(run, tid, "sh tools/add-key.sh", "--changes", "Makes one key", "--undo", "Delete the key")
