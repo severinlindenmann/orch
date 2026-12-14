@@ -1459,6 +1459,37 @@ def test_talk_route_answers_for_a_ticket_id_only(art):
     assert _get(art, "/api/talk/t_other000x", {"Sec-Fetch-Site": "cross-site"})[0] == 403
 
 
+def test_talk_route_answers_an_unchanged_conversation_with_304_and_packs_a_big_one(art, monkeypatch):
+    """ORCH-3977: the pane reads the conversation every few seconds, also while it shows the terminal: an unchanged
+    one is a 304 with no body, a big one comes gzip-compressed with its own tag (a slow connection stays usable)."""
+    import gzip
+
+    from orch_dashboard import sessiontalk
+
+    turns = [{"w": "h", "text": "word " * 400, "at": "2026-12-14T10:00:00Z"}]
+    monkeypatch.setattr(
+        sessiontalk, "talk", lambda root, tid: {"available": True, "turns": turns, "more": False}
+    )
+    code, body, h = _get(art, "/api/talk/t_other000x")
+    assert code == 200 and h["Cache-Control"] == "private, no-cache" and h.get("ETag", "").startswith('"')
+    assert json.loads(body)["turns"] == turns
+    code, body, _ = _get(art, "/api/talk/t_other000x", {"If-None-Match": h["ETag"]})
+    assert code == 304 and body == b""
+    code, body, gz = _get(art, "/api/talk/t_other000x", {"Accept-Encoding": "gzip"})
+    assert code == 200 and gz["Content-Encoding"] == "gzip" and gz["ETag"] != h["ETag"]
+    assert json.loads(gzip.decompress(body))["turns"] == turns and len(body) < 500
+    assert (
+        _get(art, "/api/talk/t_other000x", {"Accept-Encoding": "gzip", "If-None-Match": gz["ETag"]})[0] == 304
+    )
+    assert (
+        _get(art, "/api/talk/t_other000x", {"If-None-Match": gz["ETag"]})[0] == 200
+    )  # a gzip tag never answers a plain ask
+    turns.append({"w": "y", "text": "next", "at": "2026-12-14T10:01:00Z"})
+    assert (
+        _get(art, "/api/talk/t_other000x", {"If-None-Match": h["ETag"]})[0] == 200
+    )  # changed: the new one comes
+
+
 def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
     """ORCH-4019: the publish server gives an app with a host of its own (travel.example.org) that host as its
     address, without /a/<name>. Copy link gives it (with the saved view token when the app needs one); anything
