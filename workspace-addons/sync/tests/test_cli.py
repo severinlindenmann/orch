@@ -29,6 +29,24 @@ def test_settings(root, capsys):
     assert (root / ".orch/.git").is_dir()
 
 
+def test_state_files_read_as_utf8_on_every_os(root, capsys, monkeypatch):
+    """ORCH-3851 A: the state file is read as utf-8 whatever the computer's own encoding (Windows: cp1252), a byte
+    order mark is skipped, and a broken file is a plain refusal, not a crash."""
+    import locale
+
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda *a, **k: "cp1252")
+    folder = root / ".orch/run/sync"
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_bytes(b"\xef\xbb\xbf" + '{"last_error": "Íris offline"}'.encode())
+    assert cli.read(root, "state") == {"last_error": "Íris offline"}
+    (folder / "state.json").write_text("{half", encoding="utf-8")
+    with pytest.raises(repo.Refused, match="Invalid local sync settings or state"):
+        cli.read(root, "state")
+    cli.save_settings(root, {"mode": "local", "interval": 15, "kind": "private", "note": "Í"})
+    assert cli.read(root, "settings")["note"] == "Í"
+    assert sorted(p.name for p in folder.iterdir()) == ["settings.json", "state.json"]
+
+
 def test_preview(root, monkeypatch):
     assert run(root, "set", "--mode", "remote", "--remote", "file:///tmp/bare") == 2
     assert not (root / ".orch/.git").exists()
