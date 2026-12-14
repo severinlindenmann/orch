@@ -2128,7 +2128,7 @@ def _start_for_answer(root: Path, tid: str, by: str, *, prepare: bool = False) -
 
     if prepare:
         try:
-            return runs.start(root, tid, by, prepare=True)
+            return runs.start_prepare(root, tid, by, answered=True)
         except runs.Busy:  # it waits in the low line and is prepared when a helper is free
             return None
         except Refused as e:
@@ -2916,7 +2916,12 @@ def start_waiting(root: Path) -> list[str]:
         prepare = all(i.get("prepare") for i in items)  # Save without starting (ORCH-738)
         with contextlib.suppress(Exception):
             if prepare:
-                if runs.start(root, tid, items[0]["by"], prepare=True).get("skipped"):
+                answered = any(isinstance(i.get("start"), dict) and i["start"].get("answered") for i in items)
+                if (
+                    runs.start_prepare(root, tid, items[0]["by"], answered=True)
+                    if answered  # ORCH-4155: Prepare goes on with the person's answer
+                    else runs.start(root, tid, items[0]["by"], prepare=True)
+                ).get("skipped"):
                     continue  # a guard said no (ORCH-741); its place in line is gone
             else:
                 s = next((i["start"] for i in items if isinstance(i.get("start"), dict)), {})

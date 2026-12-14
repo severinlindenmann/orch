@@ -2676,11 +2676,12 @@ def start(
     }
 
 
-def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) -> dict:
+def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, answered: bool = False) -> dict:
     """A prepare-only run (Save without starting, ORCH-738): one step at a time (it ends by itself when the
     ticket is filled), in the low-priority line behind work a person started, the ticket stays in Backlog.
     When it cannot run now it waits in line (Busy, pending); when it cannot run at all the ticket stays as
-    saved with "Not prepared yet" (Refused), and Start still works."""
+    saved with "Not prepared yet" (Refused), and Start still works.
+    answered: the run goes on after the person answered its question (ORCH-4155, prepare.skip_reason)."""
     from orch import prepare, runs_live
 
     ticket = tickets.load(root, tid)
@@ -2688,7 +2689,7 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         raise Refused("Only a ticket in Backlog that no helper started yet can be prepared.")
     if running(root, tid):
         raise Refused("A helper already works on this ticket.")
-    why = prepare.skip_reason(root, ticket)  # the guards, no AI call (ORCH-741)
+    why = prepare.skip_reason(root, ticket, answered=answered)  # the guards, no AI call (ORCH-741)
     if why:
         _drop_prepare_slot(root, tid)
         p = ticket.get("prepare") if isinstance(ticket.get("prepare"), dict) else {}
@@ -2715,7 +2716,7 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None) ->
         if hit or held:
             runs_live._queue_for_slot(
                 root, tid, by, f"{by} saved the ticket; it is prepared when a helper is free.", "low",
-                prepare=True,
+                prepare=True, start={"answered": True} if answered else None,
             )  # fmt: skip
             tickets.set_prepare(root, tid, "waiting", by)
             why = held or runs_live.busy_words(hit, runs_live.ref(root, tid))

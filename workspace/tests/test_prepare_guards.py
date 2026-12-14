@@ -436,6 +436,38 @@ def test_an_answer_to_prepares_question_lets_prepare_go_on(proj, run, new_ticket
     assert tickets.load(proj, tid)["status"] == "open"  # still Backlog: only a person starts the work
 
 
+def test_an_answer_wakes_prepare_also_when_it_filled_the_ticket_before_asking(
+    proj, run, new_ticket, starts, real_resume
+):
+    """A real helper tidies first, then asks: its run ends Prepared (review of ORCH-4155)."""
+    tid = new_ticket("welcome note pls")
+    rec = runs.claim(proj, tid, "human:t", "fake", pid=os.getpid(), prepare=True)
+    _complete(proj, tid)
+    assert run("ask", tid, "Formal tone?", "--option", "yes", "--option", "no", "--by", "agent:fake")[0] == 0
+    runs.release(proj, tid, rec["run"])
+    runs._prepare_end(proj, tid, rec["run"], 0, "agent:fake")
+    assert tickets.load(proj, tid)["prepare"]["state"] == "prepared"
+    assert runs.start_prepare(proj, tid, "human:t")["skipped"]  # a second Save is still not prepared again
+    assert run("answer", tid, "q1", "yes", "--via", "dashboard", "--by", "human:t")[0] == 0
+    assert starts == [tid]
+
+
+def test_an_answer_to_prepares_question_on_a_busy_machine_goes_on_when_a_helper_is_free(
+    proj, run, new_ticket, starts, real_resume, monkeypatch
+):
+    tid = new_ticket("welcome note pls")
+    rec = runs.claim(proj, tid, "human:t", "fake", pid=os.getpid(), prepare=True)
+    _complete(proj, tid)
+    assert run("ask", tid, "Formal tone?", "--option", "yes", "--option", "no", "--by", "agent:fake")[0] == 0
+    runs.release(proj, tid, rec["run"])
+    runs._prepare_end(proj, tid, rec["run"], 0, "agent:fake")
+    monkeypatch.setattr(runs_live, "_full", lambda root: 3)  # every helper place taken
+    assert run("answer", tid, "q1", "yes", "--via", "dashboard", "--by", "human:t")[0] == 0
+    assert starts == [] and tid in [t for t, _ in runs_live.waiting_line(proj)]
+    monkeypatch.setattr(runs_live, "_full", lambda root: 0)
+    assert runs_live.start_waiting(proj) == [tid] and starts == [tid]
+
+
 def test_an_answer_to_prepares_question_after_a_person_started_it_starts_the_work(
     proj, run, new_ticket, monkeypatch, real_resume
 ):
