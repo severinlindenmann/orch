@@ -39,13 +39,13 @@ Phone builds run on GitHub's Mac, not on the helpers' Mac: `.github/workflows/te
 - Xcode gets its Apple build identity through the API key (`-allowProvisioningUpdates`) on the fresh Mac, so the key needs the Admin role in App Store Connect.
 - A red run keeps `archive.log` and `export.log` as the artifact `testflight-logs`.
 
-## Signing certificates (ORCH-4121)
-Each CI run starts on a fresh Mac with no signing key, so the archive makes Xcode create a new
-"Apple Development: Created via API" certificate. The job notes those certificates before the build and revokes the
-new one at the end (`tf_certs.py snapshot` / `revoke-new`). They only sign the CI archive; the upload is re-signed with
-Apple's cloud distribution certificate. Any other build that signs with the same API key while a run is going
-(a hand upload) may lose its new certificate to that run's cleanup; it just makes a new one next time. If a run warns that it could not revoke, or archive.log says "Your account has
-reached the maximum number of certificates", revoke every CI-made development certificate once (your own
-"Apple Development: <name>" and distribution certificates are never touched):
+## CI dev certs (ORCH-4121)
+Each CI run starts on a fresh Mac with no build identity, so the archive makes Xcode create a new
+"Apple Development: Created via API" dev cert. The job notes those dev certs before the build and revokes the
+new one at the end (`tf_certs.py snapshot` / `revoke-new`). They only serve the CI archive; the upload gets Apple's
+cloud distribution identity at export. Any other build that uses the same API key while a run is going (a hand
+upload) may lose its new dev cert to that run's cleanup; it just makes a new one next time. If a run warns that it
+could not revoke, or archive.log says the account reached its maximum number of them, revoke every CI-made dev cert
+once (your own "Apple Development: <name>" and distribution ones are never touched):
 
     uv run --with pyjwt --with cryptography python mobile/scripts/tf_certs.py prune

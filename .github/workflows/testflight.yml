@@ -80,9 +80,9 @@ jobs:
           dir="$RUNNER_TEMP/asc"
           (umask 077 && mkdir -p "$dir" && printf '%s\n' "$ASC_KEY_P8" > "$dir/AuthKey_$ASC_KEY_ID.p8")
           echo "ASC_KEY_PATH=$dir/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
-      - name: Note the CI signing certificates before the build
-        # ORCH-4121: this fresh Mac has no signing key, so the archive makes Xcode create a new "Apple Development:
-        # Created via API" certificate. Ten runs filled the account (R83 failed); the last step revokes the new one.
+      - name: Note the CI dev certs before the build
+        # ORCH-4121: this fresh Mac has no build identity, so the archive makes Xcode create a new "Apple Development:
+        # Created via API" dev cert. Ten runs filled the account (R83 failed); the last step revokes the new one.
         # A failed list does not stop the release: without it the last step revokes nothing.
         continue-on-error: true
         env:
@@ -114,7 +114,7 @@ jobs:
           path: ${{ runner.temp }}/tf-*/*.log
           retention-days: 7
           if-no-files-found: ignore
-      - name: Revoke the signing certificate this run made
+      - name: Revoke the dev cert this run made
         if: always()
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -124,7 +124,7 @@ jobs:
         run: |
           [ -f "$RUNNER_TEMP/certs-before.txt" ] || exit 0
           uv run --quiet --with pyjwt --with cryptography python mobile/scripts/tf_certs.py revoke-new "$RUNNER_TEMP/certs-before.txt" \
-            || echo "::warning::The CI signing certificate of this run was not revoked; run mobile/scripts/tf_certs.py prune (README-testflight.md)."
+            || echo "::warning::The CI dev cert of this run was not revoked; run mobile/scripts/tf_certs.py prune (README-testflight.md)."
       - name: Remove the key
         if: always()
         run: rm -rf "$RUNNER_TEMP/asc"
