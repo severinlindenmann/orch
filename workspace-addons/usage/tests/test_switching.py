@@ -2,6 +2,7 @@
 names a fake (or a missing one) through ORCH_USAGE_SWITCHER."""
 
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -533,6 +534,17 @@ def test_loop_reads_its_pace_from_config_and_survives_a_bad_look(cli, ws, monkey
     ]
 
 
+def _ended(pid: int) -> bool:
+    """The process is gone; our own child is reaped first (a zombie still answers a signal-0 probe)."""
+    if os.name != "nt":
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return True
+        except ChildProcessError:
+            pass  # not our child, or reaped already
+    return not service.alive(pid)
+
+
 def test_start_status_stop(ws, cli):
     pid = service.start(ws)
     try:
@@ -542,10 +554,12 @@ def test_start_status_stop(ws, cli):
         assert code == 0 and d["running"] is True and d["pid"] == pid
     finally:
         assert service.stop(ws) == "stopped"
-    for _ in range(30):
-        if service.running_pid(ws) is None:
-            break
-        time.sleep(0.1)
+        # stop sends SIGTERM and drops the record at once: wait for the process itself to end, or the
+        # session guard finds it still exiting on a slow runner (ORCH-4136)
+        end = time.monotonic() + 15
+        while not _ended(pid) and time.monotonic() < end:
+            time.sleep(0.1)
+    assert _ended(pid)
     assert jrun(cli, "status")[0] == 1
     assert service.stop(ws) == "not running"
 
