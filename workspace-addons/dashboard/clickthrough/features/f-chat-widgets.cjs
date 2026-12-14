@@ -228,6 +228,9 @@ module.exports = {
       await page.locator(`#live-dock [data-live-chat="${tid}"] .chat-pr`).waitFor({ timeout: 20000 });
       await page.locator(`#live-dock [data-live-chat="${tid}"] .chat-plan`).waitFor({ timeout: 20000 });
     } finally {
+      // the open chat stays remembered in this browser (the lane's next click-throughs share it): forget it, or the
+      // next one's Home opens it again and asks for the pictures removed below (404, ORCH-3900)
+      await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('orch.live.layer')).forEach(k => localStorage.removeItem(k))).catch(() => {});
       await page.goto('about:blank').catch(() => {});
       for (const x of [tid, other.id]) { try { orchAsPerson('ticket', 'status', x, 'dropped'); } catch (e) { /* already closed */ } }
       for (const f of fs.readdirSync(art)) fs.rmSync(path.join(art, f));

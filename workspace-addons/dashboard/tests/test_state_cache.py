@@ -265,7 +265,7 @@ def test_two_clicks_at_once_keep_both_quick_changes(ws):
     """ORCH-2034: several tickets changed together from the list: each click's quick copy builds on the other's."""
     cache = state_cache.StateCache(ws, None)
     ids = [t["id"] for t in cache.get()[0]["tickets"][:2]]
-    cache.kick = lambda: None  # no full build in between: only the two quick copies count
+    cache.kick = lambda *a, **kw: None  # no full build in between: only the two quick copies count
     both = threading.Barrier(2, timeout=5)
 
     def change(tid):
