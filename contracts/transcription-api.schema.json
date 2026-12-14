@@ -39,6 +39,7 @@
         "created_at": {"$ref": "#/$defs/unix_time"},
         "expires_at": {"$ref": "#/$defs/unix_time"},
         "duration": {"$ref": "#/$defs/seconds"},
+        "cut_at": {"$ref": "#/$defs/seconds", "description": "Only when done: where the recording breaks off (ORCH-3800)."},
         "error": {"enum": ["unsupported_audio", "too_large", "transcription_failed"]}
       },
       "allOf": [
@@ -71,6 +72,7 @@
         "text": {"type": "string"},
         "language": {"$ref": "#/$defs/language"},
         "duration": {"$ref": "#/$defs/seconds"},
+        "cut_at": {"$ref": "#/$defs/seconds", "description": "Where the recording breaks off, when it does."},
         "segments": {
           "type": "array",
           "items": {

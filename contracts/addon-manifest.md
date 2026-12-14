@@ -206,6 +206,12 @@ no add-on may take these names (schema; `screen` and `type` are reserved too so 
   the PATH it is orch's own Python (`<python> -I -P -m orch`) instead (ORCH-2138: a company computer may block .exe files). Tests point it at the fake (`workspace/tests/fakes/orch_fake.py`, slice 0.8), which replays the contract
   vectors (`vectors/activity-v1.json`, `examples/screen/`, `vectors/jobs-v1.json`, `examples/counts/`) for `record tail`,
   `record counts`, `job`, `run screen`, so add-on code does not change when the real commands arrive.
+- **Small state files: `orch.statefile`** (ORCH-3851). An add-on keeps its own JSON state under `.orch/addons/<name>/`
+  through the core's one helper instead of a copy of its own: `read_json(path, default, kind=, notes=)` (utf-8, a byte
+  order mark skipped; missing, a link, too big or broken gives the default and, for broken, one line in `notes`),
+  `write_json` / `write_text` (new file + rename; on Windows a reader holding the file is waited out) and
+  `locked(path, wait=, busy=, error=)` (a lock file naming its holder: a holder that died frees it at once, a holder
+  removes only its own lock). Additive: add-ons that still carry their own code keep working.
 
 ## Merge queue (`[merge_queue]`)
 

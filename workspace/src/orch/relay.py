@@ -38,7 +38,7 @@ from orch import (
 from orch import (
     home as orch_home,
 )
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
 ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -290,8 +290,25 @@ def _seen_path(root: Path) -> Path:
     return root / ".orch" / "inbox-seen.json"
 
 
-def seen(root: Path) -> dict:
-    return net.read_json(_seen_path(root), {})
+def seen(root: Path, strict: bool = True) -> dict:
+    """{message id: when it was handled}. A missing file is empty. A file that is there but cannot be read
+    right now (antivirus, OneDrive, a half-synced copy) refuses (ORCH-3722): read as empty, the next
+    _mark_seen wrote one id over the whole list and every saved message ran again. strict=False (a view that
+    only shows): empty instead."""
+    p = _seen_path(root)
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        if not strict:
+            return {}
+        why = e.strerror if isinstance(e, OSError) and e.strerror else "it is not valid JSON"
+        raise Refused(
+            f"orch could not read {p} just now ({why}), so it handles no message this time. If a program "
+            "holds it, try again in a moment; if it stays broken, put back a copy from your backup."
+        ) from None
+    return doc if isinstance(doc, dict) else {}
 
 
 def _mark_seen(root: Path, mid: str) -> bool:
@@ -302,6 +319,45 @@ def _mark_seen(root: Path, mid: str) -> bool:
     s[mid] = tickets.now()
     net.write_json(_seen_path(root), s)
     return True
+
+
+# ORCH-3722 (owner, 10 Dec: prune after 30 days): a handled message leaves inbox-seen.json and .orch/inbox
+# 30 days after it was handled. A signed message older than 30 days is refused anyway (msgsig "too_old"),
+# and the time it was handled is never before it was made, so a pruned one can never come in again; the
+# extra 10 minutes cover a sender clock ahead of ours (msgtrust.SEEN_KEEP_MS).
+INBOX_KEEP = 30 * 24 * 3600 + 600  # seconds
+
+
+def prune_inbox(root: Path) -> int:
+    """Drop handled messages older than INBOX_KEEP from inbox-seen.json and .orch/inbox, together. Their file
+    goes first: an id whose file cannot be removed (a program holds it) stays seen, so it never looks new.
+    An entry without a time orch can read stays. Returns how many entries left. Takes the relay lock."""
+    from datetime import UTC, datetime, timedelta
+
+    cutoff = (datetime.now(UTC) - timedelta(seconds=INBOX_KEEP)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+    d = root / ".orch" / "inbox"
+    with locked(root):
+        s = seen(root)
+        old = [k for k, v in s.items() if isinstance(v, str) and stamp.fullmatch(v) and v < cutoff]
+        if not old:
+            return 0
+        drop = set(old)
+        keep_ids = {k.rsplit("/", 1)[-1] for k in s if k not in drop}  # a newer entry still names it
+        gone = []
+        for k in old:
+            mid = k.rsplit("/", 1)[-1]
+            if mid not in keep_ids and re.fullmatch(r"m_[a-z0-9]{16}", mid):
+                try:
+                    (d / f"{mid}.json").unlink(missing_ok=True)
+                except OSError:
+                    continue  # still there: it stays seen
+            gone.append(k)
+        if gone:
+            for k in gone:
+                s.pop(k, None)
+            net.write_json(_seen_path(root), s)
+    return len(gone)
 
 
 def _break_stale(lock: Path) -> bool:
@@ -633,7 +689,7 @@ def idle_notices(root: Path) -> list[dict]:
                 else f'The workspace "{name}" has had no contact for a while: the relay unlinks it '
                 f"{net.when(until)} unless it connects. After that the admin must link it again."
             )
-            out.append({"id": wid, "kind": kind, "name": name, "until": until, "text": text})
+            out.append({"id": wid, "kind": kind, "device": word, "name": name, "until": until, "text": text})
     return out
 
 
@@ -741,6 +797,28 @@ def _write_outbox(root: Path, mid: str, raw: bytes) -> Path:
 _LAST_SAVED_NS = 0
 
 
+def _replace_outbox(p: Path, raw: bytes) -> None:
+    """New bytes for a waiting message (signed again, ORCH-3711), keeping its place in the send order (its
+    write time): a crash before the post sends these same bytes next time. Not written: the old file stays,
+    and the post below still sends the new bytes."""
+    tmp = p.with_name(f".{p.stem}.reseal")
+    try:
+        st = p.lstat()
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(tmp, flags, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        from orch import procs
+
+        procs.replace(tmp, p)  # waits out a reader holding it on Windows (ORCH-3981)
+    except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
 def _newest_saved_ns(d: Path, skip: Path) -> int:
     newest = 0
     for f in d.glob("m_*.json"):
@@ -835,7 +913,10 @@ def _message(
         if type_ == "question" and isinstance(sealed.get("envelope"), dict):
             _note_signed_question(root, msg["id"], sealed["envelope"])
     raw = json.dumps(sealed).encode("utf-8")
-    path = _write_outbox(root, msg["id"], raw)
+    try:
+        path = _write_outbox(root, msg["id"], raw)
+    except FileExistsError:  # this id waits in the outbox already: the next flush sends it (ORCH-3724)
+        return {**msg, "sent": False}
     from orch import relay_view
 
     relay_view.record_sent(root, cut_links(root, msg))  # the sent log never keeps a link's key or token
@@ -1088,6 +1169,14 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     continue
                 # every field, as decoded (escapes, signed bytes)
                 scan_outgoing(root, _for_scan(root, _scan_view(msg), msg.get("to")))
+                from orch import msgtrust
+
+                # waited past its hour (ORCH-3711): signed again, else the receiver drops it as expired
+                queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                if (fresh := msgtrust.reseal_expiring(root, msg, queued_ms=queued)) is not None:
+                    raw = json.dumps(fresh).encode("utf-8")
+                    _replace_outbox(p, raw)
+                    msg = fresh
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
@@ -1197,7 +1286,7 @@ def speak_hint(root: Path, ticket: str | None, text: str, summary: str | None = 
     """body.speak = {lang, summary?}; lang: the ticket's last voice message (de-CH is de), else guessed"""
     lang = None
     if ticket:
-        last = str(_v3_state(root).get("lang", {}).get(ticket, ""))[:2]
+        last = str(_v3_state(root, strict=False).get("lang", {}).get(ticket, ""))[:2]
         lang = last if last in ("de", "en") else None
     hint = {"lang": lang or guess_lang(f"{text} {summary or ''}")}
     if summary is not None:
@@ -1469,7 +1558,7 @@ def _key_copies(root: Path, ticket: str, body: dict, tv: dict) -> None:
 def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict | None:
     """After a 404 for a missing blob: drop the cached ids of this view, build it again (uploads) and send
     it once. None when there is nothing to retry or the retry is refused too (the caller falls back)."""
-    from orch import phone_view
+    from orch import onesend, phone_view
 
     ids = phone_view.blob_ids_in(tv)
     if not ids:
@@ -1478,8 +1567,10 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     fresh = phone_view.view_for(root, ticket)
     if not fresh:
         return None
-    if own_phone(root, to):  # as send_text: the keys of shared links only to the own phones
-        fresh = phone_view.with_link_keys(root, fresh)
+    to_phone = to == "phones" or str(to).startswith("ph_")
+    if own_phone(root, to) or (to_phone and onesend.serves(root)):
+        # as send_text (ORCH-3994): a fan-out send keeps the file keys too; whole links only to the own phones
+        fresh = phone_view.with_link_keys(root, fresh, whole=own_phone(root, to))
     try:
         return _message(root, to, "text", {**body, "ticket_view": fresh}, ticket, reply_to, mid)
     except Refused as e:
@@ -3016,7 +3107,8 @@ def _handled_here(root: Path, m: dict) -> bool:
 
 
 def _kept_here(root: Path, m: dict) -> bool:
-    """The message is saved in .orch/inbox or was handled already (inbox files are never pruned)."""
+    """The message is saved in .orch/inbox or was handled already (handled ones leave after 30 days:
+    prune_inbox; msgtrust refuses a message that old)."""
     return _saved_here(root, m) or _handled_here(root, m)
 
 
@@ -3127,6 +3219,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
     arrival = {}
     held_at = {}  # held in this pull: its place in the relay's order, kept when the refresh lets it in
     rejournal = []  # saved by an earlier pull that failed before its journal: watchers still hear of it
+    late = []  # signed, but arrived after its hour (ORCH-3711): the sender hears it after the ack
     settle = False  # a first contact waits for the keys a refresh keeps (ORCH-2349)
     for n, m in enumerate(messages):
         if not isinstance(m, dict) or not re.fullmatch(r"m_[a-z0-9]{16}", str(m.get("id", ""))):
@@ -3156,6 +3249,8 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         if v.kind == "refused":  # never silent: the debug log and reports show what was refused (ORCH-2749)
             who = str(m.get("from"))
             diag.log("relay.message_refused", "warn", root=root, id=str(m["id"]), sender=who, code=v.code)
+            if v.code == "expired":
+                late.append(m)
         # refused, or the same exact message again (a lost ack or a replay): never saved or handled twice.
         # The replay list marks a message before it is saved: when that save failed, the relay's next
         # delivery of the same bytes is the only copy left, so it is saved now (R3.1, nothing is lost).
@@ -3168,11 +3263,18 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
         m = v.message
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
-        net.write_json(d / f"{m['id']}.json", m)
+        try:
+            net.write_json(d / f"{m['id']}.json", m)
+        except OSError as e:  # ORCH-3981: a Windows lock; not acked, the relay delivers it again next pull
+            log_send_failure(root, "saving a received message", e)
+            acked.remove(m["id"])
+            continue
         arrival[m["id"]] = n
         ok.append(m)
     if ok or rejournal:
         _journal(root, ok + rejournal)  # an id already journaled is skipped
+    for m in late:  # before the ack: the note is in the outbox first, so a crash never loses it
+        _tell_expired(root, m)
     for i in range(0, len(acked), ACK_BATCH):
         _api(root, "POST", "/v1/inbox/ack", {"ids": acked[i : i + ACK_BATCH]})
     if not settle:  # an earlier pull could not refresh: those still wait (ORCH-2749)
@@ -3205,6 +3307,65 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
 
     chat.dm_import_on_pull(root, ok)  # a saved workspace text reaches its Chat thread within this pull cycle
     return ok, arrival
+
+
+# ---- a delegate, start or allow that arrived after its hour (ORCH-3711) ---------------------------
+
+NOT_STARTED_LATE = (
+    "Not started: it reached this workspace more than an hour after it was sent, so it was not run here. "
+    "Send it again."
+)
+
+
+def _tell_expired(root: Path, m: dict) -> None:
+    """Never silent (R3.1): a delegate or start that came too late is answered with a failure update, so the
+    sender's ticket says Not started (one id per message: a second pull of the same message is dropped by the
+    relay). A late allow: the task runs on their side; our ticket says Allowed and, for an Always, that the
+    next task asks again (its token is not kept from a message refused here). Never fails the pull."""
+    from orch import msgtrust
+
+    try:
+        s = msgtrust.late_signed(root, m)
+        if s is None:
+            return
+        frm, mid = s["from"], s["id"]
+        if s["type"] in ("delegate", "start"):
+            fid = _result_id("expired", mid, 0, frm)
+            if fid in posted_ids(root) or (_outbox(root) / f"{fid}.json").exists():
+                return  # the relay delivered the same late message again: told once
+            body = {"text": NOT_STARTED_LATE, "update": {"kind": "failure"}}
+            _message(root, frm, "text", body, None, mid, mid=fid)
+            return
+        reply_to = s.get("reply_to")
+        if not isinstance(reply_to, str):
+            return
+        late = {"from": frm, "reply_to": reply_to}
+        ours = _receipt_for(root, late)
+        if ours is None or ours.get("type") not in ("delegate", "start"):
+            return
+        before = receipts(root)["got"].get(ours["id"])
+        if isinstance(before, dict) and before.get("state") in ("allowed", "failed", "result", "declined"):
+            return  # already said (the same late allow again, or the task went on)
+        with locked(root):
+            _note_task_state(root, late, "allowed")
+        body = s.get("body") if isinstance(s.get("body"), dict) else {}
+        if body.get("mode") == "permanent" and isinstance(ours.get("ticket"), str):
+            who = _shown_name(root, frm, "the other workspace")
+            line = (
+                f"{who} chose Always, but it reached us after more than an hour: "
+                "the next task asks them again"
+            )
+            tickets.apply_op(
+                root,
+                ours["ticket"],
+                lambda t: tickets.add_history(t, RECEIPT_BY, line, "relay"),
+                by=tickets.SYSTEM,
+            )
+    except Refused as e:
+        if not _unreachable(e):
+            log_send_failure(root, "the note that a message came too late", e)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        log_send_failure(root, "the note that a message came too late", e)
 
 
 # ---- phone texts and the allow question (SA-01, SA-12, UX-02) -----------------------------------
@@ -3280,8 +3441,19 @@ def _v3_path(root: Path) -> Path:
     return net.secrets_dir(root) / "phone-v3.json"
 
 
-def _v3_state(root: Path) -> dict:
-    s = net.read_json(_v3_path(root), {})
+def _v3_state(root: Path, strict: bool = True) -> dict:
+    """The phone state. A file that is there but cannot be read right now raises Transient (ORCH-3981): read
+    as empty, the next save dropped the acks, the saved files and the tries, so a phone text ran twice.
+    strict=False (only reads it): empty instead."""
+    try:
+        s = net.read_json_for_write(_v3_path(root), {})
+    except OSError as e:
+        if strict:
+            raise Transient(
+                f"orch could not read the phone state just now ({e.strerror or e}); it tries again on the "
+                "next pull."
+            ) from None
+        s = {}
     s = s if isinstance(s, dict) else {}
     for k, v in (
         ("acked", []),
@@ -3337,8 +3509,12 @@ def _phone_final(root: Path, mid: str) -> bool:
 
 
 def _phone_try_again(root: Path, mid: str) -> None:
-    """Count one more try of a phone message (not marked seen, so the next pull takes it again)."""
-    st = _v3_state(root)
+    """Count one more try of a phone message (not marked seen, so the next pull takes it again). A state that
+    cannot be read right now counts nothing: it is never saved over."""
+    try:
+        st = _v3_state(root)
+    except Transient:
+        return
     tr = st["tries"].get(mid)
     tr = tr if isinstance(tr, dict) else {"n": 0, "first": time.time()}
     st["tries"][mid] = {"n": int(tr.get("n", 0)) + 1, "first": tr.get("first")}
@@ -4196,6 +4372,10 @@ def sync_phone_views(root: Path) -> None:
         from orch import commands
 
         commands.sync(root)  # the state of each v2 command and every Always, to the phones (ORCH-2622)
+    with contextlib.suppress(Exception):
+        from orch import phone_pins
+
+        phone_pins.sync(root)  # ORCH-3973: the Start tab's pins until the relay has the current list
     with contextlib.suppress(Refused, OSError, ValueError, TimeoutError):
         from orch import phone_alerts
 
@@ -4225,13 +4405,15 @@ def _hint_applied(root: Path, m: dict) -> bool:
 def auto_refresh(root: Path) -> bool:
     """When the admin's "new settings are waiting" notice is pending, do what `orch relay refresh` does.
     The refresh marks the notices seen. Nothing pending: no call. A failed refresh keeps the notice."""
+    done_ids = seen(root)
     for f in (root / ".orch" / "inbox").glob("m_*.json"):
+        if f.stem in done_ids:
+            continue
         m = net.read_json(f, None)
         if (
             isinstance(m, dict)
             and m.get("id") == f.stem
             and m.get("type") == "refresh-hint"
-            and f.stem not in seen(root)
             and not _hint_applied(root, m)
         ):
             try:
@@ -4294,7 +4476,8 @@ def _helper_not_started(t: dict) -> bool:
 
 def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
     """Send the files, then the text (the text last: it is what says Finished). Returns its message id.
-    Raises Refused when the text itself may not go (a secret in the summary, no rule any more)."""
+    Raises Refused when the text itself may not go (a secret in the summary, no rule any more), and when the
+    relay cannot be reached for a file or the text (_unreachable: the caller tries the whole result again)."""
     tid, to, hand_over = t["id"], r["from"], r["message"]
     title = _hand_over_title(root, t, hand_over)
     files = _result_files(root, t)
@@ -4308,6 +4491,11 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int) -> str:
             send_file(root, to, f, f"Result file of: {title}", tid, hand_over, mid=fid)
             sent += 1
         except Refused as e:
+            if _unreachable(e):
+                # ORCH-3712: no answer, a timeout or a server error is no refusal: the whole result waits for
+                # the next pass (sync_peer_results), never a Finished without its file; the files that went
+                # already have fixed ids, so the next pass counts them through 409
+                raise
             if getattr(e, "status", None) == 409:
                 sent += 1  # the relay has this file message already
             # any other refusal (a secret in the file, too big for the relay): the file stays here
@@ -4450,20 +4638,27 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError),
     ):
         sync_peer_results(root)
+    with (
+        diag.span("relay.inbox.watches", root=root, min_ms=diag.SLOW_MS),
+        contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError),
+    ):
+        from orch import watch
+
+        watch.sync(root)  # ORCH-4062: tell watchers of other workspaces, take back watches no longer needed
     with diag.span("relay.inbox.groups", root=root, min_ms=diag.SLOW_MS):
         sync_groups(root)
+    with contextlib.suppress(Refused, OSError, ValueError, TypeError):
+        prune_inbox(root)  # handled messages older than 30 days leave (ORCH-3722)
     with diag.span("relay.inbox.pull", root=root, min_ms=diag.SLOW_MS):
         _, arrival = _pull(root, wait)
     d = root / ".orch" / "inbox"
     pending = []
+    done_ids = seen(root)  # read once for the whole folder (ORCH-3722: once per file was seconds)
     for f in d.glob("m_*.json"):  # everything saved and not yet seen, also from earlier pulls
+        if f.stem in done_ids:
+            continue  # handled: not even read again
         m = net.read_json(f, None)
-        if (
-            isinstance(m, dict)
-            and m.get("id") == f.stem
-            and f.stem not in seen(root)
-            and f"{m.get('from')}/{f.stem}" not in seen(root)
-        ):
+        if isinstance(m, dict) and m.get("id") == f.stem and f"{m.get('from')}/{f.stem}" not in done_ids:
             pending.append(m)
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         from orch import commands
@@ -4573,6 +4768,8 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):
                         try:
                             note, applied = _phone_text(root, m, _phone_final(root, m["id"]))
+                        except LockBusy:
+                            continue  # a helper holds the ticket right now: the next pull tries again
                         except Transient:
                             _phone_try_again(root, m["id"])
                             continue  # not marked seen: the next pull tries again (the last one finishes it)
@@ -4581,6 +4778,25 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                             note = f"could not use this phone message: {clean_untrusted(str(e), 200)}"
                         auto = True
                         _mark_seen(root, m["id"])  # last
+            elif typ == "text" and _is_watch(m):
+                todo: list = []
+                with locked(root):  # ORCH-4062: a ticket of one workspace waits on a ticket of the other
+                    if m["id"] not in seen(root):
+                        from orch import watch
+
+                        try:
+                            note, applied, todo = watch.receive(root, m)
+                        except (OSError, LockBusy):
+                            continue  # not marked seen: the next pull tries again (idempotent)
+                        except (Refused, ValueError, KeyError, TypeError) as e:
+                            note = f"could not use this watch text: {clean_untrusted(str(e), 200)}"
+                        auto = True
+                        _mark_seen(root, m["id"])  # last
+                if not auto:
+                    continue  # another reader handled it meanwhile
+                from orch import watch
+
+                watch.after(root, todo)  # after relay.lock is released: the ack, and a start
             elif _is_receipt(m):
                 with locked(root):  # ORCH-2348: what the other workspace did with a message of ours
                     if m["id"] not in seen(root):
@@ -4598,8 +4814,10 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):  # another reader may have handled it meanwhile
                         try:
                             note, applied = _route_peer_text(root, m)
-                        except OSError:
-                            continue  # not marked seen: the next pull tries again (every step is idempotent)
+                        except (OSError, LockBusy):
+                            # not marked seen: the next pull tries again (every step is idempotent); a ticket
+                            # a helper holds right now is no bad message (ORCH-3710)
+                            continue
                         except (Refused, ValueError, KeyError, TypeError) as e:
                             # one bad message never blocks the ones behind it: it is marked seen with a note
                             note = f"could not pass on this message: {clean_untrusted(str(e), 200)}"
@@ -4614,7 +4832,7 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     if m["id"] not in seen(root):  # another reader may have handled it meanwhile
                         try:
                             note, applied = _note_peer_status(root, m)
-                        except OSError:
+                        except (OSError, LockBusy):
                             continue  # not marked seen: the next pull tries again (idempotent by id)
                         except (Refused, ValueError, KeyError, TypeError) as e:
                             note = f"could not note this status: {clean_untrusted(str(e), 200)}"
@@ -4650,6 +4868,11 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                 and is_peer_status(root, m)
             ):
                 continue  # another reader handled it meanwhile
+        except OSError as e:
+            # ORCH-3981: a file it needs is locked right now (inbox-seen.json, a ticket): not marked seen, the
+            # next pull handles it (every step is idempotent by id); the messages behind it still go
+            log_send_failure(root, "handling a received message", e)
+            continue
         except (KeyError, TypeError, StopIteration, ValueError) as e:
             # one bad message never blocks the queue: it is marked seen with a note, not handled again
             note, auto = f"could not read this message: {clean_untrusted(str(e), 200)}", True
@@ -5086,6 +5309,12 @@ def _update_kind(body: dict) -> str | None:
     return upd.get("kind") if isinstance(upd, dict) and isinstance(upd.get("kind"), str) else None
 
 
+def _is_watch(m: dict) -> bool:
+    from orch import watch
+
+    return watch.is_watch(m) and str(m.get("from", "")).startswith("ws_")
+
+
 def _from_workspace(root: Path, m: dict) -> bool:
     """Another workspace wrote it: not a phone, not our own, not a group copy."""
     frm = m.get("from")
@@ -5253,7 +5482,7 @@ def pickups(root: Path, waiting: bool = False) -> list[dict]:
 
 def _pickups_edit(root: Path, fn) -> None:
     p = _pickups_path(root)
-    data = net.read_json(p, {})
+    data = net.read_json_for_write(p, {})  # unreadable right now: OSError, never saved over (ORCH-3981)
     data = data if isinstance(data, dict) else {}
     fn(data)
     taken = [
@@ -5285,7 +5514,12 @@ def pickup_started(root: Path, mid: str, run: str | None, note: str | None = Non
         out.update({"id": mid, **rec})
 
     with locked(root):
-        _pickups_edit(root, fn)
+        try:
+            _pickups_edit(root, fn)
+        except OSError as e:
+            raise Refused(
+                f"orch could not read the pickup list just now ({e.strerror or e}). Try again in a moment."
+            ) from None
     return out
 
 
@@ -6302,6 +6536,9 @@ def _admin_keys(root: Path, cred: dict, skipped: list[str]) -> None:
         legacy.unlink(missing_ok=True)
 
 
+_OLD_SKILL = ".orch-old"
+
+
 def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list[str]) -> None:
     agents = root / ".agents" / "skills"
     for n in names:  # refuse before changing anything
@@ -6333,12 +6570,29 @@ def _commit(root: Path, stage: Path, snap: dict, names: list[str], skipped: list
     gone = skills.removed_shared(root)  # read again: a person may have removed one while this refresh ran
     names[:] = [n for n in names if n not in gone]
     for n in names:
-        dest = agents / n
+        # ORCH-3981: the old copy is moved aside whole and put back when the new one can't go in (a Windows
+        # lock); deleting it first left a skill missing or half there
+        dest, old = agents / n, agents / f".{n}{_OLD_SKILL}"
+        if old.exists() and not dest.exists():
+            os.replace(old, dest)  # last time neither copy went back in: the old one is the only one
+        elif old.exists():
+            shutil.rmtree(old, ignore_errors=True)
         if dest.exists():
-            shutil.rmtree(dest)
-        os.replace(stage / "skills" / n, dest)
+            os.replace(dest, old)
+        try:
+            os.replace(stage / "skills" / n, dest)
+        except OSError:
+            if old.exists() and not dest.exists():
+                os.replace(old, dest)
+            raise
+        shutil.rmtree(old, ignore_errors=True)  # a lock here only leaves a hidden copy, removed next time
     if agents.is_dir():  # shared skills that are no longer assigned
         for d in sorted(agents.iterdir()):
+            if d.name.startswith(".") and d.name.endswith(_OLD_SKILL):
+                base = d.name[1 : -len(_OLD_SKILL)]
+                if (agents / base).exists() or base not in names:  # else the only copy: the next refresh
+                    shutil.rmtree(d, ignore_errors=True)  # an old copy a lock kept last time
+                continue
             if d.is_dir() and not skills._is_link(d) and (d / SHARED_MARK).exists() and d.name not in names:
                 shutil.rmtree(d)
                 skills.unlink_skill(root, d.name)

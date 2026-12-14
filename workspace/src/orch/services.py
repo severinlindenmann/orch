@@ -75,6 +75,27 @@ def locked(timeout: float = 180.0):
             # POSIX: closing the file releases the flock
 
 
+def install_id() -> str:
+    """Which orch install this process is: its Python environment folder (the uv tool folder's env). Kept on
+    each running service, so an update from another install (a throwaway test one) never restarts it on its
+    own build (ORCH-4116, addons._restart_updated)."""
+    try:
+        return str(Path(sys.prefix).resolve())
+    except (OSError, RuntimeError):
+        return str(sys.prefix)
+
+
+def foreign_install(recorded: object) -> bool:
+    """A service another orch install started that still exists (a recorded install folder that is gone is not
+    in the way any more: this orch may take its services over). No record (an older orch): not foreign."""
+    if not isinstance(recorded, str) or not recorded or recorded == install_id():
+        return False
+    try:
+        return Path(recorded).is_dir()
+    except OSError:
+        return True
+
+
 def running_path() -> Path:
     return addons.home() / "running.json"
 
@@ -120,10 +141,19 @@ def local_url(u: object) -> str | None:
     return u if isinstance(u, str) and len(u) <= 200 and URL_RE.match(u) else None
 
 
-def _load() -> list[dict]:
+def _load(strict: bool = False) -> list[dict]:
+    """The running list. A missing or broken file is empty; strict (a read that is written back): a file that
+    is there but cannot be read right now raises its OSError, so a save never drops the other workspaces'
+    services (ORCH-3981)."""
     try:
         data = json.loads(running_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return []
+    except OSError:
+        if strict:
+            raise
+        return []
+    except ValueError:
         return []
     if not isinstance(data, list):
         return []
@@ -144,9 +174,18 @@ def _save(entries: list[dict]) -> None:
     procs.write_text_atomic(p, json.dumps(entries, indent=2) + "\n")
 
 
-def running() -> list[dict]:
-    """What runs now, by workspace: entries whose pid is gone are dropped (and the file is rewritten)."""
-    entries = _load()
+def running(strict: bool = False) -> list[dict]:
+    """What runs now, by workspace: entries whose pid is gone are dropped (and the file is rewritten). A file
+    that can't be read right now: empty and never rewritten; strict (a caller that saves it): Refused."""
+    try:
+        entries = _load(strict=True)
+    except OSError as e:
+        if strict:
+            raise Refused(
+                f"orch could not read its list of running services just now ({e.strerror or e}). "
+                "Try again in a moment."
+            ) from None
+        return []
     alive = [e for e in entries if pid_alive(e["pid"])]
     if len(alive) != len(entries):
         _save(alive)
@@ -277,7 +316,8 @@ def _retire(root: Path, stopped: list[str] | None = None) -> list[str]:
                 f"Stopped the old {e['addon']} page of {root.name}: it is now part of the dashboard."
             )
     if gone:
-        _save([e for e in _load() if e["pid"] not in gone])
+        with contextlib.suppress(OSError):  # unreadable right now: never saved over; dead pids drop later
+            _save([e for e in _load(strict=True) if e["pid"] not in gone])
     return lines
 
 
@@ -347,7 +387,11 @@ def _answer(returncode: int, stdout: str, stderr: str, sub: str) -> dict:
     try:
         data = json.loads(lines[-1]) if lines else {}
     except ValueError:
-        data = {}
+        # ORCH-4099: an answer printed over several lines (indented JSON) is read whole, never lost
+        try:
+            data = json.loads(stdout)
+        except ValueError:
+            data = {}
     if not isinstance(data, dict):
         data = {}
     if returncode != 0 and "error" not in data and sub != "status":
@@ -388,10 +432,45 @@ def start(
         return _start(root, only, envs or {}, retire)
 
 
-def _older_files(m: dict, pid: int) -> bool:
+def _own_files(base: Path):
+    """The add-on's own files under its folder, as (relative path, full path): compiled caches and hidden
+    folders are not its files."""
+    for folder, subs, files in os.walk(base):
+        subs[:] = sorted(d for d in subs if d != "__pycache__" and not d.startswith("."))
+        for f in sorted(files):
+            if not f.endswith((".pyc", ".pyo")):
+                full = os.path.join(folder, f)
+                yield os.path.relpath(full, base), full
+
+
+def _files_digest(m: dict) -> str | None:
+    """One hash of the add-on's file names and contents, recorded when its service starts (ORCH-3744). None
+    when the folder can not be read."""
+    import hashlib
+
+    base = m.get("dir")
+    if not isinstance(base, Path):
+        return None
+    h = hashlib.sha256()
+    try:
+        for rel, full in _own_files(base):
+            h.update(rel.replace(os.sep, "/").encode("utf-8", "surrogateescape") + b"\0")
+            try:
+                with open(full, "rb") as fh:
+                    h.update(hashlib.file_digest(fh, "sha256").digest())
+            except OSError:  # one file that can not be read (gone, a broken link) still counts by its name
+                h.update(b"unreadable")
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def _older_files(m: dict, pid: int, files: str | None = None) -> bool:
     """True when a file of the add-on changed after its running process started (a hand-made fix, a dev copy):
     `orch start` leaves a running add-on as it is, so it still runs the old code (#1391). Compiled caches are
-    not its files."""
+    not its files. `files`: the hash of its files recorded when it started; when it is still the same, newer
+    file times only mean the same code was installed again (each `orch addon add` reinstalls every add-on,
+    and one whose code did not change is not restarted: ORCH-2744, ORCH-3744)."""
     base, started = m.get("dir"), procs.pid_started(pid)
     if not isinstance(base, Path) or not started:
         return False
@@ -400,17 +479,17 @@ def _older_files(m: dict, pid: int) -> bool:
     except ValueError:
         return False
     limit += procs.APPROX_SECONDS
-    for folder, subs, files in os.walk(base):
-        subs[:] = [d for d in subs if d != "__pycache__" and not d.startswith(".")]
-        for f in files:
-            if f.endswith((".pyc", ".pyo")):
-                continue
-            try:
-                if os.stat(os.path.join(folder, f)).st_mtime > limit:
-                    return True
-            except OSError:
-                continue
-    return False
+    newer = False
+    for _rel, full in _own_files(base):
+        try:
+            if os.stat(full).st_mtime > limit:
+                newer = True
+                break
+        except OSError:
+            continue
+    if not newer:
+        return False
+    return not (isinstance(files, str) and files == _files_digest(m))
 
 
 def _stop_low(root: Path, only: set[str] | None) -> None:
@@ -440,11 +519,12 @@ def _start(
     """Start the background process of every active add-on here. One row per add-on."""
     root = _workspace_root(root).resolve()
     skills.ensure_gitignore(root)  # .orch/run/ (runtime files of the add-ons) stays out of git
+    running(strict=True)  # refuses before anything stops or starts when the list can't be read (ORCH-3981)
     if retire:
         _retire(root)
         _stop_low(root, only)
     rows = []
-    before = running()
+    before = running(strict=True)
     entries = [
         e for e in before if e["workspace"] != str(root) or (only is not None and e["addon"] not in only)
     ]
@@ -466,7 +546,9 @@ def _start(
         rows.append(row)
         if row["running"] and isinstance(row.get("pid"), int):
             old = next((e for e in before if e["workspace"] == str(root) and e["addon"] == name), None)
-            if old and old.get("pid") == row["pid"] and _older_files(m, row["pid"]):
+            same = bool(old and old.get("pid") == row["pid"])
+            files = old.get("files") if same and old else _files_digest(m)  # recorded when it started
+            if same and _older_files(m, row["pid"], files):
                 late = f"{name} runs older files than are installed; {addons.RESTART_BY_HAND} {root}"
                 row["warning"] = f"{row['warning']} {late}" if row.get("warning") else late
             if old and old.get("pid") == row["pid"] and old.get("env") and name not in envs:
@@ -483,6 +565,13 @@ def _start(
                     **({"url": row["url"]} if row.get("url") else {}),
                     "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "env": launch,
+                    # still the same process: its record stays (unknown for a service an older orch started)
+                    **(
+                        {"install": inst}
+                        if isinstance(inst := (old.get("install") if same and old else install_id()), str)
+                        else {}
+                    ),
+                    **({"files": files} if isinstance(files, str) else {}),
                 }
             )
     _save(entries)
@@ -521,10 +610,14 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
         rows.append(row)
+    try:
+        listed = running(strict=True)
+    except Refused:  # unreadable right now: never saved over; the stopped ones' dead pids drop later
+        return rows
     _save(
         [
             e
-            for e in running()
+            for e in listed
             if e["workspace"] != str(root)
             or (only is not None and e["addon"] not in only)
             or e["addon"] in failed
@@ -591,6 +684,23 @@ def _idle(root: Path, name: str) -> bool:
         return False
 
 
+HEARTBEAT_MAX_S = 120  # an add-on loop that touched its heartbeat file this recently is alive
+
+
+def _heartbeat(root: Path, name: str) -> bool:
+    """ORCH-3906: a background loop started another way than `orch start` (by hand) is not in the list of
+    running services. An add-on loop may touch `.orch/run/<add-on>/alive` while it works: younger than
+    HEARTBEAT_MAX_S means alive. A few seconds "in the
+    future" count as now (Windows: a file's time can be a little ahead of time.time())."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
+        return False
+    try:
+        age = time.time() - root.joinpath(".orch", "run", name, "alive").stat().st_mtime
+    except OSError:
+        return False
+    return -5 <= age <= HEARTBEAT_MAX_S
+
+
 def workspace_rows(root: Path) -> list[dict]:
     """One row per active background add-on here: {addon, name, running, since, last_seen, pid?, url?}.
     `last_seen` is the last time it was seen running (kept in .orch/run/last-seen.json)."""
@@ -603,13 +713,14 @@ def workspace_rows(root: Path) -> list[dict]:
     rows, changed = [], False
     for name in svc:
         e = mine.get(name)
-        if e is not None:
+        alive = e is not None or _heartbeat(root, name)
+        if alive:
             seen[name] = _now()
             changed = True
         row = {
             "addon": name,
             "name": name,
-            "running": e is not None,
+            "running": alive,
             "since": e.get("started_at") if e else None,
             "last_seen": seen.get(name),
         }

@@ -7,6 +7,8 @@ from importlib import resources
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from .look import needs_look
+
 SCHEMA = json.loads(resources.files("orch_insights").joinpath("answer.schema.json").read_text())
 FORMATS = FormatChecker()
 
@@ -112,10 +114,7 @@ def _health(item, generated):
         return "unknown"
     if item["seen"] == "not_seen":
         return "idle"
-    bad = item["failed"] + item["refused"]
-    if (item["uses"] >= 3 and bad >= 1 and bad / item["uses"] >= 0.2) or (
-        item["kind"] in ("key", "mcp") and item["refused"] > 0
-    ):
+    if needs_look(item["kind"], item["uses"], item["failed"], item["refused"]):
         return "look"
     if item["first_seen"]:
         age = datetime.fromisoformat(generated) - datetime.fromisoformat(item["first_seen"])
@@ -172,12 +171,61 @@ def _inventory(counts):
     return found
 
 
+_SUMMED = ("uses", "ok", "failed", "refused", "unknown")
+_SEEN = ("yes", "not_seen", "unknown")  # the first one any action has wins
+
+
+def _versions(rows):
+    merged = {}
+    for row in rows:
+        for v in row.get("versions") or []:
+            got = merged.setdefault(v["version"], {**v, "uses": 0, "ok": 0, "failed": 0})
+            for k in ("uses", "ok", "failed"):
+                got[k] += v[k]
+            got["first_seen"] = min(got["first_seen"], v["first_seen"], key=datetime.fromisoformat)
+    return sorted(merged.values(), key=lambda v: datetime.fromisoformat(v["first_seen"]))
+
+
+def _merge(rows, inventory):
+    """ORCH-3805: one entry per (kind, name) from its rows of every action (each MCP tool; a skill's Skill tool
+    and its SKILL.md read). Counts add up; runs and tickets take the largest, so no run union is invented."""
+    if len(rows) == 1:
+        return rows[0]
+    # the place the person sees in the inventory names the row, never the order the counts came in
+    place = inventory.get("source")
+    item = dict(next((row for row in rows if row["source"] == place), rows[0]))
+    for k in _SUMMED:
+        item[k] = sum(row.get(k, 0) for row in rows)
+    item["seen"] = next(s for s in _SEEN if any(row["seen"] == s for row in rows))
+    firsts = [row["first_seen"] for row in rows if row.get("first_seen")]
+    lasts = [row["last_seen"] for row in rows if row.get("last_seen")]
+    item["first_seen"] = min(firsts, key=datetime.fromisoformat) if firsts else None
+    item["last_seen"] = max(lasts, key=datetime.fromisoformat) if lasts else None
+    of = max(row["runs"]["of"] for row in rows)
+    item["runs"] = {
+        "used": max(row["runs"]["used"] for row in rows),
+        "of": of,
+        "unseen": min(row["runs"]["unseen"] for row in rows),
+    }
+    item["action"] = None
+    item["versions"] = _versions(rows)
+    tickets = [row["tickets"] for row in rows if row.get("tickets")]
+    if tickets:
+        item["tickets"] = {k: max(t[k] for t in tickets) for k in ("done", "sent_back", "open")}
+    return item
+
+
 def _entries(counts, inventory):
-    entries = {}
+    grouped, seen = {}, set()
     for item in counts["items"]:
-        if item["kind"] in TABS:
-            # Different actions can share a name. Keep one row without inventing run unions.
-            entries.setdefault((item["kind"], item["name"]), item)
+        if item["kind"] not in TABS:
+            continue
+        one = (item["kind"], item["name"], item["source"], item.get("action"))
+        if one in seen:  # the counting gives one row per action; a repeat is not a second use
+            continue
+        seen.add(one)
+        grouped.setdefault((item["kind"], item["name"]), []).append(item)
+    entries = {key: _merge(rows, inventory.get(key, {})) for key, rows in grouped.items()}
     for key, item in inventory.items():
         entries.setdefault(
             key,

@@ -7,11 +7,11 @@ import json
 import os
 import secrets
 import sys
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from orch import statefile
 from orch.errors import Refused as CoreRefused
 from orch.net import when as local_when
 
@@ -27,6 +27,7 @@ ACT_VERBS = (
     "keep-mine",
     "keep-theirs",
     "leave-out",
+    "delete-them",
     "allow",
     "ignore",
     "leave-deleted",
@@ -43,8 +44,9 @@ def remote_allowed():
 
 def read(root, name):
     p = repo.safe(root, f"run/sync/{name}.json")
-    data = json.loads(p.read_text()) if p.exists() else {}
-    if not isinstance(data, dict):
+    notes = []
+    data = statefile.read_json(p, kind=None, notes=notes)  # utf-8 on every OS, a byte order mark is skipped
+    if notes or not isinstance(data, dict):
         raise repo.Refused("Invalid local sync settings or state")
     return data
 
@@ -74,11 +76,16 @@ def consent(settings):
 def status_line(s):
     if s["mode"] == "off":
         return "Sync is off."
-    run = f"running, next {local_when(s['next_run'])}" if s["running"] else "not running (orch sync start)"
+    if not s["running"]:
+        run = "not running (orch sync start)"
+    elif s.get("next_run"):
+        run = f"running, next {local_when(s['next_run'])}"
+    else:
+        run = "running, first pass now"  # next_run is written once a pass ends
     return (
         f"Sync: {s['mode']}, every {s['interval']} minutes, {run}. Last synced: {local_when(s['last_ok']) if s['last_ok'] else 'never'}. "
         f"Paused: {'yes' if s['paused'] else 'no'}."
-        + (f" Problem: {s['last_error']}" if s["last_error"] else "")
+        + (f" Problem: {repo.problem(s['last_error']) or s['last_error']}" if s["last_error"] else "")
         + (
             f" {address_change_text(s['address_change'])} Undo: orch sync address undo. Keep: orch sync address keep."
             if s.get("address_change")
@@ -89,14 +96,8 @@ def status_line(s):
 
 def save_settings(root, settings):
     target = repo.safe(root, "run/sync/settings.json")
-    with tempfile.NamedTemporaryFile(mode="w", dir=repo.local_dir(root), delete=False) as f:
-        json.dump(settings, f)
-        f.flush()
-        os.fsync(f.fileno())
-    try:
-        os.replace(f.name, target)
-    finally:
-        Path(f.name).unlink(missing_ok=True)
+    # Windows: a reader holding the file open is waited out
+    statefile.write_json(target, settings, indent=None, fsync=True)
 
 
 ADDRESS = "run/sync/address.json"  # the address the person chose (set / use-public), written by apply_set
@@ -141,8 +142,8 @@ def address_confirmed(root, address):
     if not isinstance(address, str) or not address:
         return False
     try:
-        data = json.loads(repo.safe(root, ADDRESS).read_text())
-    except (ValueError, OSError, RecursionError):
+        data = statefile.read_json(repo.safe(root, ADDRESS), None, kind=None)
+    except (ValueError, OSError):
         return False
     return isinstance(data, dict) and data.get("sha256") == _address_record(address)["sha256"]
 
@@ -161,8 +162,8 @@ def confirmed_remote(root, settings):
 def address_change(root):
     """{old, new, by, at} of a remote address change that waits for the person's Undo or Keep, else None."""
     try:
-        data = json.loads(repo.safe(root, ADDRESS_CHANGE).read_text())
-    except (ValueError, OSError, RecursionError, repo.Refused):
+        data = statefile.read_json(repo.safe(root, ADDRESS_CHANGE), None, kind=None)
+    except (ValueError, OSError, repo.Refused):
         return None
     if not isinstance(data, dict) or not all(
         isinstance(data.get(k), str) and data[k] for k in ("old", "new")
@@ -468,6 +469,8 @@ def main(argv=None):
     p.add_argument("path")
     choice = p.add_mutually_exclusive_group(required=True)
     choice.add_argument("--keep", choices=("mine", "theirs"))
+    # many files removed: yes, remove them on every computer (ORCH-3836)
+    choice.add_argument("--delete", action="store_true")
     # a name that differs from this machine's only in case: keep my file name, or rename my file
     choice.add_argument("--keep-local-name", action="store_true")
     choice.add_argument("--rename-local", metavar="NEW_NAME")
@@ -479,6 +482,9 @@ def main(argv=None):
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("take-remote")  # a history pause: the other computer's history becomes the base
+    p.add_argument("--by")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("send-mine")  # the other copy was emptied or made again: send this one
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("approve")
@@ -586,6 +592,10 @@ def main(argv=None):
 
             if args.keep:
                 result = resolve(root, args.path, args.keep, args)
+            elif args.delete:
+                from .pause import delete_them
+
+                result = delete_them(root, args.path, args)
             else:
                 result = resolve_case(root, args.path, args, rename=args.rename_local)
         elif args.cmd == "keep-key":
@@ -596,6 +606,10 @@ def main(argv=None):
             from .pause import take_remote
 
             result = take_remote(root, args)
+        elif args.cmd == "send-mine":
+            from .pause import send_mine
+
+            result = send_mine(root, args)
         elif args.cmd == "approve":
             from .approval import approve
 

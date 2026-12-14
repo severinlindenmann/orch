@@ -812,3 +812,94 @@ def test_a_cherry_pick_ends_the_hold_only_by_its_own_pr_number(tmp_path, fixed_b
     out = go(tmp_path, changes=[SAFE, RELAY, picked], state=st, security_verdicts=verdicts)
     assert any(d.startswith("dispatch:") for d in out["did"]) is cleared
     assert any("waits for every security OK" in x for x in out["lines"]) is not cleared
+
+
+def test_the_keeper_names_a_review_whose_ticket_waits_on_an_old_start_hold(proj):
+    """ORCH-4047: release R80 waited ~36 h on three reviews held by "Monitor: Processor overloaded"."""
+    import time
+    from types import SimpleNamespace
+
+    from orch import startask, tickets
+
+    tid = tickets.create(proj, "Security review #1", "human:t", ready=True)["id"]  # as the keeper makes it
+    w = SimpleNamespace(root=proj)
+    assert secreview._held_line(w, tid) is None and secreview._held_line(w, None) is None
+    startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+    assert secreview._held_line(w, tid) is None  # a fresh hold: the review is simply not started yet
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - startask.NAMED_S - 60))
+
+    def op(t):
+        t["waiting_on"]["at"] = at
+
+    tickets.apply_op(proj, tid, op, by="human:t")
+    assert "longer than a hold lasts" in secreview._held_line(w, tid)
+
+
+# ---------------------------------------------------------------- ORCH-4073: reviews never sit in Backlog
+
+
+def _real_world(proj):
+    cfg = rk.Cfg(None, keeper="ORCH-79", repo="x/y", clone=str(proj), run_dir=proj)
+    return rk.World(proj, cfg)
+
+
+def test_a_review_whose_start_is_refused_is_ready_so_the_dispatcher_starts_it(proj, monkeypatch):
+    """13 Dec: 21 review tickets sat in Backlog after a busy start; the dispatcher never starts Backlog
+    (ORCH-2502), so release R80 waited ~2 days."""
+    from orch import dispatcher, tickets
+
+    role = tickets.create(proj, "Release keeper", "human:t")["id"]
+
+    def busy(root, tid):
+        raise Refused("An agent is already working; the ticket waits in line.")
+
+    monkeypatch.setattr(secreview, "start_helper", busy)
+    w = _real_world(proj)
+    sec = {"prs": {}, "starts": {}}
+    line = secreview._start(w, sec, role, pr(2, ["relay/src/subs.rs"]), ["relay/src/subs.rs"], W30)
+    assert "helper not started yet" in line
+    t = tickets.load(proj, sec["prs"]["2"]["tid"])
+    assert t["status"] == "ready"
+    assert t["id"] in [c["ticket"] for c in dispatcher.candidates(proj)]
+
+
+def test_an_old_review_in_backlog_is_moved_to_ready(proj):
+    from orch import tickets
+
+    tid = tickets.create(proj, "Security review: pull request #2", "human:t")["id"]
+    w = _real_world(proj)
+    e = {"tid": tid, "key": "SEC-2", "sha": "h2"}
+    assert secreview._held_line(w, tid) == secreview.BACKLOG_LINE  # named while it sits there
+    assert secreview._unpark(w, 2, e) == [
+        "#2: the security review SEC-2 was in Backlog; moved to Ready so it starts by itself"
+    ]
+    assert tickets.load(proj, tid)["status"] == "ready"
+    assert secreview._unpark(w, 2, e) == []  # nothing to do the next time
+    assert secreview._held_line(w, tid) is None
+
+
+def test_a_review_the_keeper_cannot_move_is_named_in_the_hold(proj, monkeypatch):
+    from orch import tickets
+
+    tid = tickets.create(proj, "Security review: pull request #2", "human:t")["id"]
+
+    def refuse(*a, **k):
+        raise Refused("No.")
+
+    monkeypatch.setattr(tickets, "set_status", refuse)
+    w = _real_world(proj)
+    lines = secreview._unpark(w, 2, {"tid": tid, "key": "SEC-2"})
+    assert lines == [f"#2: the security review SEC-2 {secreview.BACKLOG_LINE} (No.)"]
+    assert w.did == [f"review-ready:#2 {tid} failed"]
+
+
+def test_a_dry_run_only_says_it_would_move_the_review(proj):
+    from orch import tickets
+
+    tid = tickets.create(proj, "Security review: pull request #2", "human:t")["id"]
+    w = _real_world(proj)
+    w.dry = True
+    assert secreview._unpark(w, 2, {"tid": tid, "key": "SEC-2"}) == [
+        "#2: would move the security review SEC-2 from Backlog to Ready"
+    ]
+    assert tickets.load(proj, tid)["status"] == "open"

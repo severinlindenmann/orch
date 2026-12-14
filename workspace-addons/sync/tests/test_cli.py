@@ -29,6 +29,24 @@ def test_settings(root, capsys):
     assert (root / ".orch/.git").is_dir()
 
 
+def test_state_files_read_as_utf8_on_every_os(root, capsys, monkeypatch):
+    """ORCH-3851 A: the state file is read as utf-8 whatever the computer's own encoding (Windows: cp1252), a byte
+    order mark is skipped, and a broken file is a plain refusal, not a crash."""
+    import locale
+
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda *a, **k: "cp1252")
+    folder = root / ".orch/run/sync"
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_bytes(b"\xef\xbb\xbf" + '{"last_error": "Íris offline"}'.encode())
+    assert cli.read(root, "state") == {"last_error": "Íris offline"}
+    (folder / "state.json").write_text("{half", encoding="utf-8")
+    with pytest.raises(repo.Refused, match="Invalid local sync settings or state"):
+        cli.read(root, "state")
+    cli.save_settings(root, {"mode": "local", "interval": 15, "kind": "private", "note": "Í"})
+    assert cli.read(root, "settings")["note"] == "Í"
+    assert sorted(p.name for p in folder.iterdir()) == ["settings.json", "state.json"]
+
+
 def test_preview(root, monkeypatch):
     assert run(root, "set", "--mode", "remote", "--remote", "file:///tmp/bare") == 2
     assert not (root / ".orch/.git").exists()
@@ -442,6 +460,12 @@ def test_status_line_shows_local_time(monkeypatch):
         time.tzset()
 
 
+def test_status_line_before_the_first_pass_ends_never_says_none():
+    s = {"mode": "on", "interval": 5, "running": True, "next_run": None, "last_ok": None, "paused": False}
+    line = cli.status_line(s | {"last_error": None})
+    assert "None" not in line and "first pass now" in line
+
+
 def test_view_place_names_the_storage_host_never_the_whole_address():
     """W-058d: 'Backed up to <place>': the host of the person's own storage in plain words, or this computer only."""
     from orch_sync import view
@@ -454,3 +478,16 @@ def test_view_place_names_the_storage_host_never_the_whole_address():
         assert view.place({"mode": "remote", "remote": remote}) == want
     assert view.place({"mode": "remote", "remote": None}) == "this computer only"
     assert view.place({"mode": "local", "remote": "https://github.com/x/y"}) == "this computer only"
+
+
+@pytest.mark.parametrize("since", [None, "", "yesterday", 5, "2026-11-12T10:00:00"])
+def test_needs_rows_survive_a_pause_without_a_readable_start_time(root, since):
+    from orch_sync import needs
+
+    (root / ".orch/run/sync").mkdir(parents=True)
+    paused = {"files": ["tickets/t_abc123.json"], "reason": "old pause"}
+    if since is not None:
+        paused["since"] = since
+    (root / ".orch/run/sync/state.json").write_text(json.dumps({"paused": paused}))
+    rows = needs.rows(root)
+    assert rows and all(isinstance(r.get("since"), str) and r["since"].endswith("Z") for r in rows)

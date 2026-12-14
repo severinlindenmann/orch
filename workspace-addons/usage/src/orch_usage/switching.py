@@ -21,10 +21,7 @@ switches back again, Usage stops switching away from that account and asks the p
 
 from __future__ import annotations
 
-import json
-import os
 import subprocess
-import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -50,6 +47,10 @@ DEFAULT_EARLY = {"5h": 90.0, "week": 100.0}
 SWITCH_TIMEOUT = 30
 FIGHT_MINUTES = 60  # outside switches back to the same account this close together count as one fight
 FIGHT_TRIES = 1  # after an outside switch Usage switches away this many times more, then stops and asks
+# ORCH-3841: the account a helper start ran on (its kind's 'for' rule picked it) is kept by the loop this long after
+# the last such start, while it stays good. Without it the loop went back to the first account in order 30 s later
+# and the next start of that kind switched again: every flip a real account switch.
+SERVED_MINUTES = 30
 
 
 CLEAR_MINUTES = 10  # a warning counts as cleared only after it was gone this long (no new card per flicker)
@@ -62,24 +63,17 @@ FORECAST_SECONDS = 300  # the forecast (forecast.py) is played forward at most t
 
 
 def _read(p: Path) -> dict:
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return d if isinstance(d, dict) else {}
+    """{} when missing or unreadable (the core's shared state-file helper: utf-8, a byte order mark skipped)."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
+    return statefile.read_json(p)
 
 
 def _write(p: Path, data: dict) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".{p.stem}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1, ensure_ascii=False)
-            f.write("\n")
-        os.replace(tmp, p)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    """New file + rename; on Windows a reader holding the file open is waited out (shared helper)."""
+    from orch import statefile  # the core, imported when used (Usage starts fast)
+
+    statefile.write_json(p, data, indent=1)
 
 
 def settings_path(root: Path) -> Path:
@@ -437,6 +431,35 @@ def choose(
     return Choice(None, active, cands, True, "every account is at its limit")
 
 
+def note_served(root: Path, account_id: str, word: str, at: datetime) -> None:
+    """A helper start for `word` work runs on this subscription: the loop keeps it for SERVED_MINUTES."""
+    with store._lock(root):
+        memory = _read(memory_path(root))
+        memory["served"] = {"to": account_id, "for": word, "at": _iso(at)}
+        _write(memory_path(root), memory)
+
+
+def _keep_served(memory: dict, ch: Choice, at: datetime) -> Choice:
+    """The choice with the account a recent helper start ran on kept, while it is active and good; else `ch`.
+    A served note that no longer applies (too old, another account in use) is forgotten."""
+    s = memory.get("served")
+    if not isinstance(s, dict):
+        memory.pop("served", None)
+        return ch
+    try:
+        recent = at - store.to_time(str(s.get("at"))) < timedelta(minutes=SERVED_MINUTES)
+    except (TypeError, ValueError):
+        recent = False
+    a = ch.active
+    if not recent or a is None or a.account["id"] != s.get("to"):
+        memory.pop("served", None)
+        return ch
+    if not a.good or ch.target is None or ch.target.use.key == a.use.key:
+        return ch  # near a limit: the order decides again; or the order already stays
+    why = f"{a.account['label']} runs {s.get('for') or 'helper'} work started at {s.get('at')}; kept while it has room"
+    return Choice(a, a, ch.candidates, False, why)
+
+
 # ---------------------------------------------------------------- one look
 
 
@@ -560,6 +583,9 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
             }
     cfg = config(root)
     ahead = float(cfg["ahead_minutes"])
+    # what Usage switched to last, before the switcher is read: a before-start switch (routing._switch_for) that
+    # writes it while this look runs is seen at the write and wins (ORCH-3842)
+    read_mine = _read(memory_path(root)).get("mine")
     try:
         found = cswap.read()
         error = None
@@ -588,6 +614,11 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
     on = switching_on(root)
     failed = _recent_failures(memory, at)  # account id -> when a switch to it failed, within RETRY_MINUTES
     ch = choose(accounts, found, pace, ahead, frozenset(failed))
+    served0 = memory.get("served")  # what this look saw: a different note on disk at the end is a start's
+    if on:
+        ch = _keep_served(memory, ch, at)
+    else:
+        memory.pop("served", None)
     hist: list[dict] = []
     did = "stay"
 
@@ -788,7 +819,13 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "all_at_limit": ch.all_at_limit,
         "why": why,
     }
+    stop_row = next((h for h in hist if h["what"].startswith("stopped switching")), None)
     with store._lock(root):
+        disk = _read(memory_path(root))  # a start may have written to the memory during this look
+        now = disk.get("served")
+        if isinstance(now, dict) and now != served0:
+            memory["served"] = now
+        _keep_a_start_switch(memory, disk, read_mine, hist, (outside_row, stop_row))
         _write(memory_path(root), memory)
         store._append_history(root, hist)
         _write(budget_path(root), budget(ch.candidates, at))
@@ -802,6 +839,21 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "all_at_limit": ch.all_at_limit,
         "pace": pace,
     }
+
+
+def _keep_a_start_switch(memory: dict, disk: dict, read_mine, hist: list[dict], stale_rows: tuple) -> None:
+    """ORCH-3842: a before-start switch (routing._switch_for) wrote `mine` while this look ran, between the look's
+    reads and its write. That switch is newer than what the look read: keep it, and drop what the look made of the
+    account in use (an outside switch, a fight, a hold), which it judged from the old account. Called under the
+    lock with the memory as it is on disk now."""
+    if disk.get("mine") == read_mine:
+        return  # nobody else wrote: the look's memory is the newest
+    for k in ("mine", "would", "outside", "hold"):
+        if k in disk:
+            memory[k] = disk[k]
+        else:
+            memory.pop(k, None)
+    hist[:] = [h for h in hist if not any(h is r for r in stale_rows if r is not None)]
 
 
 def _forecast(root: Path, memory: dict, accounts: list[dict], found: list, at: datetime) -> dict | None:

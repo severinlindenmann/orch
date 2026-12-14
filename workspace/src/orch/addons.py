@@ -36,10 +36,10 @@ from orch.errors import Refused
 
 DEFAULT_REPO = "https://github.com/severinlindenmann/orch"
 MANIFEST = "orch-addon.toml"
-NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
-MODULE_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
-PATH_RE = re.compile(r"^(?!/)(?!.*\.\.)[A-Za-z0-9_./-]{1,200}$")
-VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")
+MODULE_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
+PATH_RE = re.compile(r"^(?!/)(?!.*\.\.)[A-Za-z0-9_./-]{1,200}\Z")
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\Z")
 # Names an add-on may never take: core commands (same list as contracts/addon-manifest.schema.json).
 RESERVED = frozenset(
     "orch core ticket check log ask answer ref ext wait addon addons update init publish relay config help "
@@ -550,7 +550,7 @@ def home_candidates(include_real: bool = False) -> list[Path]:
 def home_override() -> Path | None:
     """$HOME when a process set it to somewhere other than the account's home (POSIX) and ORCH_HOME is unset,
     else None. orch never follows $HOME (a project .envrc can set it); init uses this to refuse instead of
-    quietly writing the real orch folder (#905)."""
+    quietly writing the real orch folder (#905); home() refuses it for every command too (ORCH-4116)."""
     raw = os.environ.get("HOME")
     if os.name != "posix" or not raw or os.environ.get("ORCH_HOME"):
         return None
@@ -561,11 +561,22 @@ def home_override() -> Path | None:
     return None if _same(a, b) else a
 
 
+def home_override_text(other: Path) -> str:
+    """Why orch refuses to run with HOME aimed elsewhere and ORCH_HOME unset (init, every use of home())."""
+    return (
+        f"HOME points to {other}, not to your account's folder, and orch keeps its own files in your "
+        "account's folder. Nothing was written. "
+        "Fix: set ORCH_HOME to a folder under your own home, or unset HOME."
+    )
+
+
 def home(root: Path | None = None) -> Path:
     """The user's orch folder: ORCH_HOME when set, else ~/.orch-tool. An ORCH_HOME that is not trusted (see
     _untrusted_rule) is refused, always: a folder that was asked for is used or refused, never replaced by
     the real one (ORCH-2410). ORCH_HOME_STRICT (anything but empty or 0, for tests and e2e) also refuses
-    ORCH_HOME unset or empty, or aimed at the real folder. The one fallback left (ORCH_HOME unset) leaves a
+    ORCH_HOME unset or empty, or aimed at the real folder. ORCH_HOME unset while HOME points somewhere else
+    than the account's folder is refused too (a throwaway install must not use the real folder, ORCH-4116).
+    The one fallback left (ORCH_HOME unset, HOME the account's or unset) leaves a
     line in the temp trace file when ORCH_TRACE_FALLBACKS is set (see _trace_fallback; nothing under the real
     home is used)."""
     real = real_home() / ".orch-tool"
@@ -576,6 +587,12 @@ def home(root: Path | None = None) -> Path:
             raise Refused(
                 f"ORCH_HOME is not set, and ORCH_HOME_STRICT forbids using {real}. Nothing was written."
             )
+        other = home_override()
+        if other is not None:
+            # ORCH-4116: a throwaway install (HOME=<temp>, own uv tool folder, no ORCH_HOME) used the real
+            # orch folder, and its `addon add` restarted every real workspace's add-ons on its own build.
+            # Before, only `orch init` refused this (#905).
+            raise Refused(home_override_text(other))
         _trace_fallback(real, "unset")
         return real
     h = Path(env).resolve()
@@ -3429,7 +3446,8 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> 
     """Restart the services ORCH_HOME's running.json records, whoever runs the update and whatever its cwd or
     HOME: an update replaces the code of all of them. Only registered workspaces (see above): any other entry
     is listed, never touched. One lock around the whole thing. `only`: the add-ons whose code changed
-    (_changed_addons); every other running service, in any workspace, is left as it is."""
+    (_changed_addons); every other running service, in any workspace, is left as it is. A service another orch
+    install started (services.install_id differs) is listed, never restarted from this one (ORCH-4116)."""
     from orch import services
 
     registered = _registered_workspaces(root)
@@ -3457,6 +3475,16 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None) -> 
         # ORCH-3615: one still in macOS's background band (started by an orch before ORCH-3569) is restarted
         # too, whatever changed: otherwise it stays at priority 4 until its own code changes
         if only is not None and e.get("addon") not in only and not normalprio.low(e.get("pid")):
+            continue
+        started_by = e.get("install")
+        if services.foreign_install(started_by):
+            # ORCH-4116: another orch install started it (the person's own one, seen from a test install):
+            # restarting it from here would move it onto this build
+            skipped.append(
+                f"{e['addon']} ({Path(e['workspace']).name}) not restarted: the orch install in {started_by} "
+                f"runs it, not this one; "
+                f"{RESTART_BY_HAND} {e['workspace']}"
+            )
             continue
         if Path(e["workspace"]).resolve() in registered:
             by_ws.setdefault(e["workspace"], {})[e["addon"]] = e["pid"]

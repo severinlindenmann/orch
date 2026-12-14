@@ -644,3 +644,35 @@ def test_a_person_name_with_a_space_fits_the_schemas(schema):
     validate({**row, "by": "human:relay.rp_k3f9q2m1xa0b7c5d"}, "journal_line")  # a sign-in id
     with pytest.raises(Refused):
         validate({**row, "by": "human:<b>"}, "journal_line")
+
+
+@pytest.mark.parametrize("openat", [True, False], ids=["posix-openat", "windows-plain"])
+def test_storage_works_without_openat_and_still_refuses_links(ws, tmp_path, monkeypatch, openat):
+    """ORCH-3787: Windows has no O_DIRECTORY, O_NOFOLLOW, dir_fd or fcntl. The plain-path store reads, writes,
+    freezes and locks the same way, and a link in the store path is still refused."""
+    if openat and not Store.openat:
+        pytest.skip("openat is POSIX only")
+    monkeypatch.setattr(Store, "openat", openat)
+    store = Store(ws)
+    with store.locked():
+        row = store.journal_append({"type": "shipped", "order": "t_abc123"})
+        assert store.journal_read() == [row]
+        store.write("drafts/t_abc123/v1.md", b"first\r\n", frozen=True)
+        store.write("drafts/t_abc123/v1.md", b"first\r\n", frozen=True)  # the same bytes again: fine
+        with pytest.raises(Refused):
+            store.write("drafts/t_abc123/v1.md", b"other", frozen=True)
+        assert store.read("drafts/t_abc123/v1.md") == b"first\r\n"
+        assert [p.name for p in store.path("drafts/t_abc123").iterdir()] == ["v1.md"]  # no temp file left
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "v1.md").write_bytes(b"outside")
+        store.path("changes").rmdir()
+        (store.base / "changes").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(Refused):
+            store.write("changes/escape.md", b"no")
+        with pytest.raises(Refused):
+            store.read("changes/v1.md")
+        assert sorted(p.name for p in outside.iterdir()) == ["v1.md"]
+        (store.base / "proposals" / "link.json").symlink_to(outside / "v1.md")
+        with pytest.raises(Refused):
+            store.read("proposals/link.json")

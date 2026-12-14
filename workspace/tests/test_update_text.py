@@ -2,6 +2,8 @@
 
 import json
 import os
+import sys
+from pathlib import Path
 
 import pytest
 from test_addons import run, uv_calls  # noqa: F401
@@ -34,7 +36,7 @@ def source(proj, github, uv_calls, monkeypatch):  # noqa: F811
     monkeypatch.setattr(addons, "_source_sha", lambda: state["sha"])
     monkeypatch.setattr(addons, "_release_title", lambda: state["title"])
     monkeypatch.setattr(addons, "discover", lambda: {"dashboard": {"version": state["addon"]}})
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
 
     def install(args):
         uv_calls.append(args)
@@ -91,7 +93,7 @@ def test_update_never_shows_a_companion_release_title(proj, run, source, monkeyp
 
 def test_unchanged_with_nothing_running_prints_only_up_to_date(proj, run, source, monkeypatch):  # noqa: F811
     source["next"] = {}
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
     code, out, err = run("update")
     out = _strip(out)
     assert code == 0, err
@@ -153,7 +155,7 @@ class Fleet:
             return {"running": False}
         return {"running": True, "pid": self.pids[(str(root), name)]}
 
-    def running(self):
+    def running(self, **_):
         rows = [{"workspace": w, "addon": a, "pid": p} for (w, a), p in self.pids.items()]
         return [*rows, {"workspace": str(self.ws[0]), "addon": "dead", "pid": 999}]
 
@@ -198,6 +200,56 @@ def test_restarts_every_workspace_in_the_running_state(proj, tmp_path, monkeypat
         ("start", "Rigi", both),
     ]
     assert all(p >= 1000 for p in f.pids.values())  # every service has a new pid
+
+
+def test_a_service_another_install_started_is_listed_never_restarted(proj, tmp_path, monkeypatch):  # noqa: F811
+    """ORCH-4116: a throwaway install (own uv tool folder) that reached the person's orch folder restarted
+    every real workspace's add-ons on its own build. A service records the install that started it; one from
+    another install is listed with the restart-by-hand line, one from this install (or with no record, an
+    older orch) is restarted as before."""
+    f = Fleet(tmp_path, monkeypatch)
+    pilatus = str(f.ws[0])
+    other = tmp_path / "throwaway" / "tools" / "orch-workspace"
+    other.mkdir(parents=True)
+
+    def running(**_):
+        rows = Fleet.running(f)  # the pids of this moment (start gives new ones)
+        for r in rows:
+            if r["workspace"] == pilatus:
+                r["install"] = str(other)
+            elif r["addon"] == "dashboard":
+                r["install"] = services.install_id()
+        return rows
+
+    monkeypatch.setattr(services, "running", running)
+    lines = addons._restart_updated()
+    text = "\n".join(lines)
+    assert "Restarted: dashboard (Rigi), focus (Rigi)" in text
+    for a in ("dashboard", "focus"):
+        assert f"{a} (Pilatus) not restarted: the orch install in {other} runs it, not this one; " in text
+        assert f"{addons.RESTART_BY_HAND} {pilatus}" in text
+    assert f.calls == [("stop", "Rigi", {"dashboard", "focus"}), ("start", "Rigi", {"dashboard", "focus"})]
+
+
+def test_a_service_of_a_removed_install_is_restarted(proj, tmp_path, monkeypatch):  # noqa: F811
+    """ORCH-4116: the recorded install folder is gone (a throwaway was deleted): nothing runs that build
+    any more that could be updated, so this orch restarts the service onto its own."""
+    f = Fleet(tmp_path, monkeypatch)
+
+    def running(**_):
+        rows = Fleet.running(f)
+        for r in rows:
+            r["install"] = str(tmp_path / "deleted-install")
+        return rows
+
+    monkeypatch.setattr(services, "running", running)
+    lines = addons._restart_updated()
+    assert lines == ["Restarted: dashboard (Pilatus), focus (Pilatus), dashboard (Rigi), focus (Rigi)"]
+
+
+def test_a_started_service_records_the_install_that_started_it():
+    assert services.install_id() == str(Path(sys.prefix).resolve())
+    assert not services.foreign_install(None) and not services.foreign_install(services.install_id())
 
 
 @pytest.mark.parametrize("failure", ["row", "stop", "stoprow", "start"])
@@ -268,7 +320,7 @@ def test_sha_only(proj, run, source):  # noqa: F811
 def test_service_filter_preserves_other_records(proj, monkeypatch):
     (proj / ".orch").mkdir()
     entries = [{"workspace": str(proj.resolve()), "addon": n, "pid": 123} for n in ("dashboard", "focus")]
-    monkeypatch.setattr(services, "running", lambda: entries)
+    monkeypatch.setattr(services, "running", lambda **_: entries)
     monkeypatch.setattr(
         services, "_services", lambda root: {n: {} for n in ("dashboard", "focus", "automation")}
     )

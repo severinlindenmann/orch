@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -87,7 +88,7 @@ def find_workspace(start: Path) -> Path | None:
 
 def _load(path: Path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))  # a file saved by Notepad starts with a BOM
     except (OSError, ValueError):
         return None
 
@@ -410,6 +411,7 @@ def _plain(text, cap: int = 120) -> str:
 
 _REVIEW_CACHE: dict = {}  # (root, ticket, project HEAD, copy tip) -> `copy review` result
 _REVIEW_CACHE_MAX = 64
+_REVIEW_LOCK = threading.Lock()  # builds, the watcher and requests share it (ORCH-3709)
 
 
 def _review_key(root: Path, tid: str):
@@ -438,13 +440,16 @@ def _copy_review(orch_bin, root: Path, tid: str):
     key = _review_key(root, tid)
     if key is None:
         return run_orch(orch_bin, args, root)
-    if key in _REVIEW_CACHE:
-        return json.loads(json.dumps(_REVIEW_CACHE[key]))
+    with _REVIEW_LOCK:
+        kept = _REVIEW_CACHE.get(key)
+    if kept is not None:
+        return json.loads(json.dumps(kept))
     out = run_orch(orch_bin, args, root)
     if isinstance(out, dict) and out.get("tip") == key[3]:  # never keep a result for another tip than its key
-        while len(_REVIEW_CACHE) >= _REVIEW_CACHE_MAX:
-            _REVIEW_CACHE.pop(next(iter(_REVIEW_CACHE)))
-        _REVIEW_CACHE[key] = json.loads(json.dumps(out))
+        with _REVIEW_LOCK:
+            while len(_REVIEW_CACHE) >= _REVIEW_CACHE_MAX:
+                _REVIEW_CACHE.pop(next(iter(_REVIEW_CACHE)), None)
+            _REVIEW_CACHE[key] = json.loads(json.dumps(out))
     return out
 
 
@@ -746,7 +751,11 @@ def _shape_items(
             skipped += 1
             continue
         tail = EVIDENCE_TAIL if live else None  # a live row shows the last proofs only (slim_row)
-        tickets.append(_shape_ticket(root, orch_bin, t, branch_cache, stem is not None, tail))
+        try:  # one odd ticket file is skipped, never the whole list (ORCH-3701)
+            tickets.append(_shape_ticket(root, orch_bin, t, branch_cache, stem is not None, tail))
+        except (AttributeError, TypeError, KeyError, ValueError) as e:
+            skipped += 1
+            print(f"dashboard: ticket {t.get('id')!s:.20} skipped: {type(e).__name__}", file=sys.stderr)
     _mark_tickets(root, tickets)
     tickets.sort(key=lambda t: str(t.get("updated_at", "")), reverse=True)
     rows = [
@@ -878,7 +887,9 @@ def _shape_ticket(
         tip = _review_tip(root, t["id"], branch_cache)
         if tip:
             t["review_tip"] = tip
-    back = (t.get("work") or {}).get("bring_back") or {}
+    # a hand-edited file may hold anything in `work` (ORCH-3701)
+    work = t.get("work") if isinstance(t.get("work"), dict) else {}
+    back = work.get("bring_back") if isinstance(work.get("bring_back"), dict) else {}
     if back.get("state") == "waiting":
         t["bring_back"] = _bring_back_view(back, _copy_review(orch_bin, root, t["id"]))
     _mark_missing_proofs(root, t, evidence_tail)
@@ -1791,6 +1802,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             {
                 "name": r["name"],
                 "label": _label(r),  # the menu name from the add-on toml, same as the sidebar
+                "icon": _icon(r),  # its menu icon, for the All add-ons page (ORCH-3903)
                 "description": str(r.get("description") or "")[:200],
                 "active": r.get("active") is True,
                 "consent": _consent(r),
@@ -1812,6 +1824,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             {
                 "name": r["name"],
                 "label": _label(r),
+                "icon": _icon(r),
                 "description": str(r.get("description") or "")[:200],
                 "version": str(r.get("version") or "")[:20],
                 "recommended": r.get("recommended") is True,
@@ -1890,6 +1903,13 @@ def _label(r: dict) -> str:
     return lab[:40] if isinstance(lab, str) and lab.strip() else r["name"].capitalize()
 
 
+def _icon(r: dict) -> str:
+    """The add-on's menu icon name (manifest dashboard.icon, else icon); "" when it has none or an odd one."""
+    d = r.get("dashboard") if isinstance(r.get("dashboard"), dict) else {}
+    ic = d.get("icon") or r.get("icon")
+    return ic if isinstance(ic, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,23}", ic) else ""
+
+
 def load_services(root: Path, orch_bin: str | None) -> list[dict]:
     """Background add-ons of this workspace, running or not. Source: `orch status --json` only (rows: addon, running, url)."""
     raw = run_orch(orch_bin, ["status", "--json"], root)
@@ -1943,6 +1963,8 @@ def load_runs(
             rows = {
                 todo[0]: batch
             }  # one ticket: the core answers its run itself, not {runs: {...}} (ORCH-884)
+        if not isinstance(batch, dict):  # the call failed or timed out: keep what was known (ORCH-3709)
+            return {i: r for i in ids if (r := (_RUNS.get((str(root), i)) or (0, None))[1])}
         rows = rows if isinstance(rows, dict) else {}
         got = [
             rows.get(i) if isinstance(rows.get(i), dict) and "error" not in rows[i] else None for i in todo
@@ -1953,7 +1975,7 @@ def load_runs(
                 if not r["hold"]:
                     r.pop("hold")
             _RUNS[(str(root), i)] = (now, r if isinstance(r, dict) else None)
-    return {i: _RUNS[(str(root), i)][1] for i in ids if _RUNS[(str(root), i)][1]}
+    return {i: r for i in ids if (r := (_RUNS.get((str(root), i)) or (0, None))[1])}
 
 
 def add_warmth(root: Path, tickets: list[dict], statuses: dict) -> None:
@@ -2147,6 +2169,24 @@ def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
     )
 
 
+def _patched_counts(root: Path, orch_bin: str | None, held: dict, before: dict, t: dict) -> dict:
+    """ticket_counts after one ticket changed: from the ticket index when the core has one (exact, a new ticket
+    too), else the held totals with the ticket moved from its old status to its new one. A ticket the held state
+    did not show keeps the totals (it may be a finished one, already counted)."""
+    rows = _index_rows(root) if orch_bin == SELF else None
+    if rows is not None:
+        return ticket_counts(rows)
+    old_st, new_st = before.get("status"), t.get("status")
+    by = dict(held.get("by_status") or {}) if isinstance(held.get("by_status"), dict) else {}
+    if not before or old_st == new_st or old_st not in by:
+        return held
+    by[old_st] = max(0, by[old_st] - 1)
+    if new_st in STATUS_ORDER:
+        by[new_st] = by.get(new_st, 0) + 1
+    by = {k: v for k, v in by.items() if v}
+    return {**held, "total": sum(by.values()), "by_status": by}
+
+
 def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dict | None:
     """A click's answer (ORCH-102): the last full state with the clicked ticket read again, its run and the
     review cards fresh; everything else stays as it was until the background build replaces it. Before, every
@@ -2235,6 +2275,8 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
         logins=state.get("logins"),
         services=state.get("services"),
     )  # the clicked ticket changes the numbers at once too (ORCH-3401: the Blocked count keeps its logins)
+    if isinstance(state.get("ticket_counts"), dict):  # the per-status totals too (ORCH-3709)
+        out["ticket_counts"] = _patched_counts(root, orch_bin, state["ticket_counts"], before, t)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -2375,6 +2417,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "update_check": _update_check() if with_settings else None,
         # Where this orch came from ('release' / 'development'): the top bar marks a development build; live page only
         "build": _build() if with_settings else None,
+        # Settings > About & updates: when this run of the dashboard started (Restart dashboard, ORCH-3781)
+        "dashboard_started": int(_STARTED) if with_settings else None,
         # Home and Settings > Helper: what helpers need (tool logins, connections, keys); live page only
         "logins": logins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
@@ -2478,6 +2522,9 @@ def start_line(root: Path) -> dict | None:
         return None
 
 
+_STARTED = time.time()  # this process: the live server imports data.py when it starts
+
+
 def _auto_update_note() -> dict | None:
     from . import update
 
@@ -2572,6 +2619,19 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
     return out
 
 
+def _own_host_link(link, auth: bool, public: bool, url) -> bool:
+    """ORCH-4019: a public app the publish server gives a host of its own (travel.example.com) has that host as its
+    address, with no /a/<name> path. It is the app's link: only https, a plain host name and nothing after it but the
+    server's own view token when the app needs one (the server made that token, as it made the host)."""
+    if not public or not isinstance(link, str):
+        return False
+    m = re.fullmatch(r"https://([a-z0-9.-]{1,253})(/\?token=[A-Za-z0-9_-]{16,128})?", link)
+    # the host the server named as this app's address, never another one
+    return bool(
+        m and _HOST.fullmatch(m.group(1)) and url == f"https://{m.group(1)}" and bool(m.group(2)) == auth
+    )
+
+
 def _links_from(root: Path, raw: dict) -> dict:
     files = raw.get("files", [])
     # The server's file list carries no link: rebuild it here from the saved publish address, the file id and
@@ -2637,7 +2697,7 @@ def _links_from(root: Path, raw: dict) -> dict:
                 + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
                 link,
             )
-        )
+        ) or _own_host_link(link, auth, public, a.get("url"))
         stable = a.get("stable_url")
         # ORCH-2638: an open private-network app's stable address (phones and scripts need it: the plain one only
         # redirects a page visit); only this app's checked address plus its ~<cap>/ part

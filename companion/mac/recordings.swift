@@ -233,10 +233,9 @@ final class RecordingsWindow: NSObject, NSTableViewDataSource, NSTableViewDelega
         guard window != nil else { return }
         let old = selected
         meetings = list().sorted { $0.started > $1.started }
+        // read with the list on the background queue (a transcript.json can be 20 MB): nothing parsed here
         problems = [:]
-        for m in meetings {
-            problems[m.id] = readObject(m.dir.appendingPathComponent("transcript.json"))?["problem"] as? String
-        }
+        for m in meetings { problems[m.id] = m.transcriptProblem }
         rebuildEntries()
         let shown = entries.compactMap { e -> String? in if case .meeting(let m, _) = e { return m.id }; return nil }
         if !shown.contains(where: { $0 == selected }) { selected = shown.first ?? (query.isEmpty ? nil : selected) }

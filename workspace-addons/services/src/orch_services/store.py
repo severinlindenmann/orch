@@ -5,14 +5,18 @@ rewritten. Fields this version does not know are kept when a record is rewritten
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
-import json
 import os
 import re
-import secrets
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+
+from orch import statefile
+
+from .logrotate import LOG_LIMIT, older_log, rotate_log
 
 SCHEMA = "orch.services.service/1"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
@@ -83,6 +87,11 @@ def read_log_path(root: Path, sid: str, wid: str | None = None) -> Path:
     return best if mtime(best) > mtime(places[0]) else places[0]
 
 
+def rotate_logs(root: Path, sid: str, wid: str | None = None, limit: int = LOG_LIMIT) -> list[Path]:
+    """Rotate every place the job may write its log (see _earlier_log_paths). Returns the logs rotated."""
+    return [log for log in _earlier_log_paths(root, sid, wid) if rotate_log(log, limit)]
+
+
 def home_dir(wid: str) -> Path:
     """macOS: the folder a job of a workspace on an external disk runs from (launchd cannot start it there)."""
     return Path.home() / "Library" / "Application Support" / "orch" / wid
@@ -111,6 +120,9 @@ def set_aside_old_log(root: Path, sid: str, wid: str | None = None) -> Path | No
                 f"The old log of an earlier service {sid} could not be moved aside ({e.strerror or e}). "
                 "Close what has it open and try again, or pick another id."
             ) from e
+        with contextlib.suppress(OSError):  # its older part goes along (ORCH-3871)
+            if older_log(log).is_file():
+                os.replace(older_log(log), dest.with_name(dest.name + ".1"))
         if log == shown:
             moved = dest
     return moved
@@ -184,18 +196,9 @@ def check_port(port: int | None) -> int | None:
 
 
 def write_json(path: Path, data: dict) -> None:
-    """New file next to the target, then rename (R8.2): a reader never sees half a file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    try:
-        with open(tmp, "x", encoding="utf-8") as f:
-            f.write(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    """New file next to the target, then rename (R8.2): a reader never sees half a file; on Windows a reader
+    holding the file open is waited out (the core's shared state-file helper)."""
+    statefile.write_json(path, data, indent=1, fsync=True)
 
 
 def _valid(d: object, sid: str) -> bool:
@@ -215,10 +218,7 @@ def _valid(d: object, sid: str) -> bool:
 def _read(path: Path) -> dict | None:
     if path.is_symlink() or not path.is_file():
         return None
-    try:
-        d = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
-        return None
+    d = statefile.read_json(path, None)  # a file saved by Windows Notepad (byte order mark) reads too
     return d if _valid(d, path.stem) else None
 
 
@@ -265,6 +265,43 @@ def save(root: Path, rec: dict) -> None:
     write_json(records_dir(root) / f"{rec['id']}.json", rec)
 
 
+def create(root: Path, rec: dict) -> None:
+    """Save a NEW record: refused when the id is already taken, also by a second add of the same id at the same
+    moment (the whole file is linked into place in one step, so two adds can never both win or overwrite)."""
+    import json  # here, not at the top: the shared state-file helper (ORCH-3851) takes the module's own imports
+    import secrets
+
+    path = records_dir(root) / f"{rec['id']}.json"
+    taken = Refused(f"There is already a service {rec['id']}. Pick another id, or remove it first.")
+    if path.exists() or path.is_symlink():
+        raise taken
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        with open(tmp, "x", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False, indent=1) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, path)  # fails when the name exists: one winner
+        except FileExistsError:
+            raise taken from None
+        except OSError:  # a disk without hard links (FAT, some network disks): claim the name, then fill it
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                raise taken from None
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(tmp.read_text(encoding="utf-8"))
+            except BaseException:  # never leave an empty record that keeps the id taken
+                path.unlink(missing_ok=True)
+                raise
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def delete(root: Path, sid: str) -> None:
     check_id(sid)
     for p in (records_dir(root) / f"{sid}.json", state_path(root, sid)):
@@ -276,27 +313,68 @@ def delete(root: Path, sid: str) -> None:
 
 def read_state(root: Path, sid: str) -> dict:
     """The state file of a service ({} when there is none or it cannot be read)."""
-    p = state_path(root, sid)
-    if p.is_symlink():
-        return {}
+    return statefile.read_json(state_path(root, sid))
+
+
+LOCK_WAIT = 30.0  # a writer holds a state lock for one read and one write: milliseconds
+
+
+@contextlib.contextmanager
+def state_lock(root: Path, sid: str, wait: float = LOCK_WAIT):
+    """Hold the state file of one service for one read-change-write, so two writers (a person's start, stop or
+    restart and the regular check) never lose each other's change (ORCH-3846). The same lock folder as check.lock:
+    one left by a process that is gone is moved aside by one atomic rename, a live holder is waited for."""
+    from .service import _drop_lock, take_lock  # service imports this module
+
+    check_id(sid)
+    lock = state_path(root, sid).with_name(f".{sid}.lock")
+    end = time.monotonic() + wait
+    while True:
+        try:
+            if take_lock(lock):
+                break
+        except PermissionError:  # Windows: a lock folder being removed right now cannot be made yet
+            pass
+        if time.monotonic() >= end:
+            raise Refused(f"The state of {sid} is busy right now. Try again in a moment.")
+        time.sleep(0.05)  # each look at a held lock asks whether its owner still runs
     try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
-        return {}
-    return d if isinstance(d, dict) else {}
+        yield
+    finally:
+        _drop_lock(lock)
+
+
+def change_state(root: Path, sid: str, change) -> dict:
+    """Run change(state) on the state file under its lock and write the result; returns what was written."""
+    with state_lock(root, sid):
+        d = read_state(root, sid)
+        change(d)
+        write_json(state_path(root, sid), d)
+        return d
 
 
 def update_state(root: Path, sid: str, **fields) -> None:
-    """Change some fields of the state file and keep the others (new file + rename)."""
-    check_id(sid)
-    d = read_state(root, sid)
-    d.update(fields)
-    write_json(state_path(root, sid), d)
+    """Change some fields of the state file and keep the others (new file + rename, under the state lock)."""
+    change_state(root, sid, lambda d: d.update(fields))
 
 
-def mark(root: Path, sid: str, running: bool) -> None:
-    """Remember when the service last changed state (the `since` of a stopped service) and what the person wants."""
-    update_state(root, sid, running=running, since=now())
+def bump(d: dict) -> int:
+    """Count one start, stop or restart through orch in the state `d` (`gen`): a check pass that began before it
+    keeps the numbers that change wrote instead of its own old copy (ORCH-3846)."""
+    g = d.get("gen")
+    d["gen"] = (g if isinstance(g, int) and not isinstance(g, bool) else 0) + 1
+    return d["gen"]
+
+
+def mark(root: Path, sid: str, running: bool) -> int:
+    """Remember when the service last changed state (the `since` of a stopped service) and what the person wants.
+    Returns the new `gen`."""
+
+    def change(d: dict) -> None:
+        d.update(running=running, since=now())
+        bump(d)
+
+    return change_state(root, sid, change)["gen"]
 
 
 def last_change(root: Path, sid: str) -> str | None:

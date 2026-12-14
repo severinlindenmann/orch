@@ -26,16 +26,15 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import json
 import os
 import re
 import secrets
 import shutil
 import stat
-import tempfile
-import time
 from datetime import UTC, datetime
 from pathlib import Path
+
+from orch import statefile
 
 from . import switches
 from .switches import Refused, _is_link, safe_path
@@ -107,30 +106,6 @@ def _place_of(root: Path, where: str, origin: str, account_home: Path | None) ->
 
 
 @contextlib.contextmanager
-def _lockfile(lock: Path, wait: float):
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    end = time.monotonic() + wait
-    while True:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            break
-        except FileExistsError:
-            with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > 300:  # left by a process that died
-                    lock.unlink()
-                    continue
-            if time.monotonic() > end:
-                raise Refused("Another change is being saved. Try again in a moment.") from None
-            time.sleep(0.05)
-    try:
-        yield
-    finally:
-        os.close(fd)
-        with contextlib.suppress(OSError):
-            lock.unlink()
-
-
-@contextlib.contextmanager
 def locked(root: Path, wait: float = 5.0):
     """The workspace's change lock and the computer bin's own lock (it is shared by every workspace), so a list,
     a delete and a restore never act on the same entry at once."""
@@ -140,7 +115,7 @@ def locked(root: Path, wait: float = 5.0):
         base = mine_bin()
         if _is_link(base):
             raise Refused("The bin for your computer's skills is a link; orch will not use it.")
-        with _lockfile(base / LOCK, wait):
+        with statefile.locked(base / LOCK, wait=wait, error=Refused):
             yield
 
 
@@ -148,26 +123,12 @@ def locked(root: Path, wait: float = 5.0):
 
 
 def _read(entry: Path) -> dict | None:
-    try:
-        if _is_link(entry / RECORD):
-            return None
-        doc = json.loads((entry / RECORD).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    doc = statefile.read_json(entry / RECORD, None)
     return doc if isinstance(doc, dict) and doc.get("schema") == SCHEMA else None
 
 
 def _write(entry: Path, doc: dict) -> None:
-    fd, tmp = tempfile.mkstemp(prefix=RECORD + ".", suffix=".tmp", dir=entry)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, entry / RECORD)
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
+    statefile.write_json(entry / RECORD, doc, fsync=True)
 
 
 def _now() -> str:
@@ -292,6 +253,21 @@ def _entries(base: Path) -> list[Path]:
         return []
 
 
+def unfinished(root: Path, account_home: Path | None = None) -> bool:
+    """True when a bin entry holds a move that was cut off (anything but in-bin): only then is recover needed.
+    Reads the small records only, takes no lock (ORCH-3843: a page look never hashes the bin)."""
+    for where in ("workspace", "mine"):
+        try:
+            base = _bin(root, where)
+        except Exception:  # noqa: BLE001, S112  no bin (or a link on its way): nothing there
+            continue
+        for entry in _entries(base):
+            rec = _read(entry)
+            if rec is not None and rec.get("state") != "in-bin":
+                return True
+    return False
+
+
 def recover(root: Path, account_home: Path | None = None) -> list[str]:
     """Finish or undo every move that was cut off. Returns one plain line per entry it fixed."""
     done = []
@@ -316,6 +292,11 @@ def _recover_one(root: Path, where: str, entry: Path, rec: dict, account_home: P
     if state == "copying":  # the folder was never touched: drop the half copy
         _rmtree(entry)
         return f"{name}: an unfinished delete was undone; the skill is where it was."
+    if state not in ("removing", "restoring", "restored"):
+        return None  # in the bin (or unknown): nothing to finish, and no file is read (ORCH-3843)
+    if state == "restored":
+        _rmtree(entry)
+        return f"{name}: an unfinished restore was finished; it is back."
     src = _place_of(root, where, str(rec.get("from", "")), account_home)
     held = _tree(entry / ITEM)  # refused when the bin copy is a link
     if state == "removing":

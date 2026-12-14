@@ -185,3 +185,27 @@ def test_a_skip_question_must_say_where_it_would_run(proj):
         "agent:x",
         check="c1",
     )
+
+
+# ---- ORCH-3980, pinned: the hook lets the command through on any error of its own (by design) -----------
+
+
+@pytest.mark.parametrize("stdin", ["{not json", "[1, 2]", "null", "\x00\xff garbage", '{"tool_input": 5}'])
+def test_garbage_on_stdin_allows_the_command(proj, monkeypatch, capsys, stdin):
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    monkeypatch.setenv("ORCH_ROOT", str(proj))
+    assert protected.hook_main(["protected-check", "--hook", "claude"]) == 0
+    assert capsys.readouterr().out == ""  # no refusal: the tool runs the command
+
+
+def test_a_verdict_that_raises_allows_the_command(proj, monkeypatch, capsys):
+    config.set_protected_machines(proj, "hostinger")
+    t = tickets.create(proj, "Try", "human:t")
+
+    def broken(*a, **k):
+        raise RuntimeError("the list could not be read")
+
+    monkeypatch.setattr(protected, "verdict", broken)
+    bash = {"tool_name": "Bash", "tool_input": {"command": "ssh hostinger pytest"}, "cwd": str(proj)}
+    assert protected.hook_answer(bash) is None
+    assert run_hook(monkeypatch, capsys, bash, proj, t["id"]) == ""

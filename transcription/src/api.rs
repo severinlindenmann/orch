@@ -114,7 +114,17 @@ async fn read_body(body: Body, max: usize, secs: u64, too_big: &str) -> Res<axum
     )
     .await
     .map_err(|_| invalid("The upload took too long. Send it again on a better connection."))?
-    .map_err(|_| too_large(too_big))?;
+    .map_err(|e| {
+        // only the length limit is "too large"; a client gone or a broken chunk is a broken upload
+        if e.into_inner()
+            .downcast_ref::<http_body_util::LengthLimitError>()
+            .is_some()
+        {
+            too_large(too_big)
+        } else {
+            invalid("The upload broke off. Send it again.")
+        }
+    })?;
     if data.len() > max {
         return Err(too_large(too_big));
     }
@@ -148,9 +158,11 @@ pub fn transcribe_blocking(
         };
         return Ok((t, duration));
     }
-    let t = engine
-        .transcribe(&samples, language)
-        .map_err(|_| failed())?;
+    let t = engine.transcribe(&samples, language).map_err(|e| {
+        // the engine's own message (never audio or text) goes to the log, the caller gets the plain error
+        tracing::error!("speech engine failed: {e}");
+        failed()
+    })?;
     Ok((t, duration))
 }
 
@@ -256,13 +268,11 @@ pub async fn job_create(
     let key = job_key_header(&h);
     let app2 = app.clone();
     // The upload slot goes with the work: a caller who hangs up does not free it while it still runs.
-    let m = tokio::task::spawn_blocking(move || {
+    let m = blocking(move || {
         let _upload = upload;
         app2.jobs.create(&who.0, key.as_deref(), &blob, lang)
     })
-    .await
-    .map_err(|_| failed())?
-    .map_err(job_err)?;
+    .await?;
     Ok((StatusCode::ACCEPTED, Json(m.public())).into_response())
 }
 
@@ -271,7 +281,18 @@ pub async fn job_get(
     Extension(who): Extension<Caller>,
     Path(id): Path<String>,
 ) -> Res<Json<Value>> {
-    Ok(Json(app.jobs.get(&who.0, &id).map_err(job_err)?.public()))
+    let m = blocking(move || app.jobs.get(&who.0, &id)).await?;
+    Ok(Json(m.public()))
+}
+
+/// Job file work on the blocking pool, not on the async threads that answer calls (ORCH-3816 C).
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, crate::jobs::JobError> + Send + 'static,
+) -> Res<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|_| failed())?
+        .map_err(job_err)
 }
 
 pub async fn job_key(
@@ -282,10 +303,7 @@ pub async fn job_key(
 ) -> Res<Json<Value>> {
     let key = job_key_header(&h);
     let app2 = app.clone();
-    let m = tokio::task::spawn_blocking(move || app2.jobs.resupply(&who.0, &id, key.as_deref()))
-        .await
-        .map_err(|_| failed())?
-        .map_err(job_err)?;
+    let m = blocking(move || app2.jobs.resupply(&who.0, &id, key.as_deref())).await?;
     Ok(Json(json!({"id": m.id, "status": m.status})))
 }
 
@@ -294,7 +312,7 @@ pub async fn job_result(
     Extension(who): Extension<Caller>,
     Path(id): Path<String>,
 ) -> Res<Response> {
-    let blob = app.jobs.result(&who.0, &id).map_err(job_err)?;
+    let blob = blocking(move || app.jobs.result(&who.0, &id)).await?;
     Ok(([("content-type", "application/octet-stream")], blob).into_response())
 }
 
@@ -303,7 +321,7 @@ pub async fn job_delete(
     Extension(who): Extension<Caller>,
     Path(id): Path<String>,
 ) -> Res<StatusCode> {
-    app.jobs.delete(&who.0, &id).map_err(job_err)?;
+    blocking(move || app.jobs.delete(&who.0, &id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -68,7 +68,7 @@ Do:
 Must be seen:
 
 - Bands in this order: Pinned, Needs you and working, In line, Idle and no session.
-- One summary line on top, with the number of sessions and of helpers working.
+- One summary line on top, with the number of helpers and how many of them work.
 - Each tile says in one plain sentence what its helper does.
 - A working tile adds its newest last line by itself.
 
@@ -251,7 +251,7 @@ Must be seen:
 
 Do:
 
-1. Open a ticket that has no session and press Start.
+1. Open a ticket whose helper ran and stopped, and press Fresh start.
 2. Look at the three choices and the earlier sessions list.
 3. Pick tool and model and start fresh.
 

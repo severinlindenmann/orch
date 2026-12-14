@@ -47,7 +47,9 @@ jobs:
         with:
           enable-cache: true
       # the orch edge runner has it already (scripts/edge-runner/setup.sh) and no sudo
-      - run: command -v faketime >/dev/null || sudo apt-get install -y -qq faketime
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: faketime
       # A real tmux server hangs under libfaketime and held both cells to the 30-minute limit in 9 of 30 groups on
       # 20 Nov (a tmux process was left over each time). A stand-in answers "no" and writes down
       # which test asked, shown at the end of the job; the tests that need a live session are left out below.

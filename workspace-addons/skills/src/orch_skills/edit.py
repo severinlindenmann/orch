@@ -45,6 +45,13 @@ def instruction_files() -> list[str]:
 
 
 BIN = Path(".orch") / "addons" / "skills" / "bin"
+# The copy every save leaves (<stamp>-<name>/). The Skills page never lists them (the bin shows deleted skills), so
+# orch prunes them after each save (ORCH-3871): per file the newest KEEP_COPIES stay, and of those, copies older than
+# KEEP_DAYS go too, except the newest KEEP_ALWAYS.
+EDIT_COPY = re.compile(r"([0-9]{8}T[0-9]{12})Z-[A-Za-z0-9_.-]{1,60}")
+KEEP_COPIES = 10
+KEEP_ALWAYS = 3
+KEEP_DAYS = 30
 # The ORCH-531 header form: the description and these metadata fields. Anything else in a header is kept as it is.
 META_FIELDS = (
     "status",
@@ -435,6 +442,49 @@ def _copy_to_bin(root: Path, c: dict, current: bytes, rev: str, who: str) -> Pat
     return folder
 
 
+def _drop_copy(folder: Path) -> None:
+    """Remove one edit copy: only its plain files, then the folder (never through a link, never a sub-folder)."""
+    for p in folder.iterdir():
+        if p.is_file() and not p.is_symlink():
+            p.unlink()
+    folder.rmdir()  # fails when anything else is in it: then it stays
+
+
+def prune_edit_copies(root: Path, now: datetime | None = None) -> int:
+    """Drop old edit copies from the Skills bin (see KEEP_*). Only folders named like an edit copy whose record says
+    why=edit are touched; deleted skills in the bin are never removed here. Returns how many went; never raises."""
+    try:
+        base = safe_path(root, BIN)
+        if base.is_symlink() or not base.is_dir():
+            return 0
+        now = now or datetime.now(UTC)
+        by_file: dict[str, list[tuple[datetime, Path]]] = {}
+        for folder in base.iterdir():
+            m = EDIT_COPY.fullmatch(folder.name)
+            if not m or folder.is_symlink() or not folder.is_dir():
+                continue
+            try:
+                rec = json.loads((folder / "record.json").read_text(encoding="utf-8"))
+                at = datetime.strptime(m.group(1), "%Y%m%dT%H%M%S%f").replace(tzinfo=UTC)
+            except (OSError, ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(rec, dict) or rec.get("why") != "edit" or rec.get("schema") != "orch.skills-bin/1":
+                continue
+            by_file.setdefault(str(rec.get("from", "")), []).append((at, folder))
+        gone = 0
+        for copies in by_file.values():
+            copies.sort(key=lambda c: c[0], reverse=True)
+            for i, (at, folder) in enumerate(copies):
+                old = (now - at).days >= KEEP_DAYS
+                if i >= KEEP_COPIES or (i >= KEEP_ALWAYS and old):
+                    with contextlib.suppress(OSError):
+                        _drop_copy(folder)
+                        gone += 1
+        return gone
+    except Exception:  # noqa: BLE001 - pruning is housekeeping; a save never fails because of it
+        return 0
+
+
 def save(root: Path, target: str, rev: str, doc: dict, who: str, orch_names: set[str]) -> dict:
     """Write one edit. Returns {"item": {id, name, kind}, "revision": new, "changed": bool, "copy": rel}."""
     if not REVISION.fullmatch(rev or ""):
@@ -468,10 +518,13 @@ def save(root: Path, target: str, rev: str, doc: dict, who: str, orch_names: set
             # an editor may have saved meanwhile (it does not take orch's lock): the newer file wins
             if _regular(root, c["rel"]) is None or path.read_bytes() != current:
                 raise Stale(revision(path.read_bytes()) if _regular(root, c["rel"]) else "")
-            os.replace(tmp, path)
+            from orch import procs  # Windows: waits out a reader holding the file (ORCH-3845)
+
+            procs.replace(tmp, path)
         finally:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
+        prune_edit_copies(root)
         return {"item": item, "revision": revision(new), "changed": True, "copy": copy.relative_to(root).as_posix()}
 
 

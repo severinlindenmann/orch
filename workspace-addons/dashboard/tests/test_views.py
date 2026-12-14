@@ -775,9 +775,10 @@ def test_v1_home_and_ticket_controls():
     js = webjs.all_js()
     home = js[js.index("function changeUnavailable") : js.index("// Chat (former General)")]
     tickets = js[js.index("function filterTickets") : js.index("function ticketNotFound")]
-    # O-01 D (28 Nov): Home draws no question card and sends no answer; one line opens Review, where they are
-    assert "answer-options" not in home and "act('answer'" not in home
-    assert "'Open Review'" in home and "href:'#review'" in home
+    # Home A (ORCH-3902): a Needs you row answers through the one master question card (data-question, mounted by
+    # app.js, the ticket page's send); Home itself sends no answer; the rest is one link to Review
+    assert "answer-options" not in home and "act('answer'" not in home and "'data-compact':'1'" in home
+    assert "' in Review →'" in home and "href:'#review'" in home
     assert "locks.delete(key)" in home
     assert "function skeletonFor(" in js and "'data-key':'loading'" in js
     assert "function connectionNotice(connectionEl, hadState, kind = 'offline')" in home
@@ -906,3 +907,64 @@ def test_paged_views_kept_are_limited(tmp_path):
     for k in range(2, 2 + views.MAX_PAGED_KEPT + 20):
         p.pull("lessons", k)
     assert len([k for k in p.last if "?page=" in k]) == views.MAX_PAGED_KEPT
+
+
+def test_a_pull_begun_before_an_action_is_not_served_after_it(tmp_path):
+    """ORCH-4082: a view pull that began before an action (Pin) ended after it and was kept as fresh, and a reload
+    that joined it got the old state: the release CI run saw the file unpinned after Pin and a reload."""
+    import threading
+
+    from orch_dashboard import views
+
+    p = views.ViewPuller(tmp_path, "orch")
+    state = {"pinned": False}
+    started, release = threading.Event(), threading.Event()
+
+    def run(name, page=1):
+        seen = state["pinned"]  # the add-on reads its state at the start of the command
+        started.set()
+        release.wait(5)
+        return {
+            "schema": "orch.addon-view/1",
+            "generated_at": "2026-12-13T00:00:00Z",
+            "blocks": [],
+            "x": seen,
+        }, ""
+
+    p._run = run
+    early = threading.Thread(target=p.pull, args=("publish",))
+    early.start()  # the page's own pull, before the action
+    assert started.wait(5)
+    state["pinned"] = True  # the action changes the state ...
+    p.forget()  # ... and forgets the views
+    started.clear()
+    out = {}
+    late = threading.Thread(target=lambda: out.update(p.pull("publish")))
+    late.start()  # the reload right after it
+    time.sleep(0.1)
+    release.set()
+    early.join(5)
+    late.join(5)
+    assert out["state"] == "ok" and out["view"]["x"] is True
+    assert p.pull("publish")["view"]["x"] is True  # and what is kept as fresh is the new state
+
+
+def test_a_pull_that_ends_after_an_action_is_only_the_fallback(tmp_path):
+    """ORCH-4082: a pull begun before an action keeps its view only as the fallback; the next open pulls again."""
+    from orch_dashboard import views
+
+    p = views.ViewPuller(tmp_path, "orch")
+    runs = []
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-13T00:00:00Z", "blocks": []}
+
+    def run(name, page=1):
+        runs.append(name)
+        if len(runs) == 1:
+            p.forget()  # an action lands while the first pull runs
+        return view, ""
+
+    p._run = run
+    assert p.pull("publish")["state"] == "ok"
+    assert p.last["publish"]["fetched"] == 0.0
+    assert p.pull("publish")["state"] == "ok" and len(runs) == 2
+    assert p.last["publish"]["fetched"] > 0

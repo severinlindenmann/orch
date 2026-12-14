@@ -376,6 +376,55 @@ def _allowed(sec: dict, window: str, cap: int) -> int:
     return cap + int((sec.get("extra") or {}).get(window) or 0)
 
 
+def _held_line(w, tid: str | None) -> str | None:
+    """ORCH-4047: the review's ticket waits on a start hold longer than a hold lasts (startask.stale_line):
+    the keeper names it, so a release does not wait on a wait nobody lifts."""
+    if not tid:
+        return None
+    from orch import startask
+
+    try:
+        t = tickets.load(w.root, tid)
+        if str(t.get("status") or "") == "open":  # ORCH-4073: _unpark could not move it; nothing starts it
+            return BACKLOG_LINE
+        return startask.stale_line(t)
+    except Exception:  # noqa: BLE001 - a hold line is extra; the release check goes on
+        return None
+
+
+BACKLOG_LINE = "sits in Backlog, where nothing starts it: set it to Ready"
+
+
+def _unpark(w, n: int, e: dict) -> list[str]:
+    """ORCH-4073: a review ticket in Backlog is never started by the dispatcher (ORCH-2502), so the release
+    waited on it for good (R80, 13 Dec: 21 reviews). The keeper moves its own open review tickets to Ready
+    (older ones were made in Backlog); one it cannot move is named in the hold line (_held_line)."""
+    tid = e.get("tid")
+    if not tid or w.sim is not None:
+        return []
+    try:
+        if str(tickets.load(w.root, tid).get("status") or "") != "open":
+            return []
+    except (Refused, OSError, ValueError):
+        return []
+    key = e.get("key") or tid
+
+    def go():
+        try:
+            tickets.set_status(w.root, tid, "ready", BY)
+        except (Refused, OSError, ValueError) as ex:
+            return {"err": " ".join(str(ex).split())[:160]}
+        return {"ok": True}
+
+    r = w.act(f"review-ready:#{n} {tid}", go)
+    if not r:  # dry run
+        return [f"#{n}: would move the security review {key} from Backlog to Ready"]
+    if r.get("err"):
+        w.did[-1] = f"review-ready:#{n} {tid} failed"
+        return [f"#{n}: the security review {key} {BACKLOG_LINE} ({r['err']})"]
+    return [f"#{n}: the security review {key} was in Backlog; moved to Ready so it starts by itself"]
+
+
 def _open(w, tid: str | None) -> bool:
     """The review ticket is still being worked on."""
     if not tid:
@@ -486,8 +535,8 @@ def _start(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, sinc
     def go():
         try:
             pid = tickets.resolve(w.root, role)
-            t = tickets.create(
-                w.root, title[:200], BY, parent=pid, fields={"note": note, "done_when": DONE_WHEN}
+            t = tickets.create(  # Ready (ORCH-4073): a start refused now is made by the dispatcher later
+                w.root, title[:200], BY, parent=pid, fields={"note": note, "done_when": DONE_WHEN}, ready=True
             )
         except Refused as ex:
             return {"err": str(ex)}
@@ -971,6 +1020,8 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
                 if is_merged:
                     holds.append(f"#{n} (security review not started)")
                 continue
+        if _effective(e, verdicts.get(str(n))) is None and _open(w, e.get("tid")):
+            lines += _unpark(w, n, e)
         got = _effective(e, verdicts.get(str(n)))
         fix, why_not = (
             _fix(sec, verdicts, verdicts.get(str(n)), heads)
@@ -993,7 +1044,9 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
         elif got == "problems":
             holds.append(f"#{n} (security review found problems)")
         else:
-            holds.append(f"#{n} (security review {e.get('key') or ''} running)".replace("  ", " "))
+            stale = _held_line(w, e.get("tid"))
+            what = f"its ticket {stale}" if stale else "running"
+            holds.append(f"#{n} (security review {e.get('key') or ''} {what})".replace("  ", " "))
     if waiting:
         lines += _limit_card(w, sec, role, window, cap, waiting)
     if len(sec["prs"]) > KEEP:  # only pull requests no longer in a release or open are let go

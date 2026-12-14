@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import config, diag, history, net, ownerpick, people, personid, procs, saferead, syncgate, term
-from orch.errors import Refused, SecretInTicket
+from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
 from orch.session_ids import valid_session_id
 from orch.text import clean_untrusted
@@ -318,6 +318,25 @@ def _counter_last(root: Path) -> int:
         return 0
 
 
+_KEY_IN_TEXT_RE = re.compile(r'"key"\s*:\s*"[A-Za-z0-9]{2,4}-([1-9][0-9]{0,8})"')
+
+
+def _highest_in_unlisted(root: Path) -> int:
+    """The highest key number named in the ticket files the index has no row for (broken JSON, an odd
+    shape): with a lost counter their numbers must not be handed out again. Only those files are read."""
+    from orch import ticketindex
+
+    best = 0
+    for name in ticketindex.without_row(root):
+        try:
+            text = (tickets_dir(root) / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in _KEY_IN_TEXT_RE.finditer(text):
+            best = max(best, int(m.group(1)))
+    return best
+
+
 def next_key(root: Path) -> str:
     """<code>-<n> for a new ticket. n is 1 + the highest number handed out (counter file or any ticket's key),
     written to the counter under one workspace lock, so no two tickets share a number and none is reused."""
@@ -331,6 +350,7 @@ def next_key(root: Path) -> str:
             m = _KEY_RE.match(str(t.get("key") or ""))
             if m:
                 last = max(last, int(m.group(2)))
+        last = max(last, _highest_in_unlisted(root))  # a broken file still holds its number (ORCH-3978)
         n = last + 1
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:
@@ -403,6 +423,14 @@ def fill_missing(data: dict) -> dict:
     data.setdefault("status", "open")
     for key in _LISTS:
         data.setdefault(key, [])
+    # a hand-written step or question may leave out what orch fills in later (ORCH-3721): no evidence yet,
+    # not answered yet
+    for item in data["checklist"] if isinstance(data["checklist"], list) else ():
+        if isinstance(item, dict):
+            item.setdefault("evidence", [])
+    for q in data["questions"] if isinstance(data["questions"], list) else ():
+        if isinstance(q, dict):
+            q.setdefault("answer", None)
     return data
 
 
@@ -438,7 +466,10 @@ def _read_ticket(p: Path, tid: str) -> dict:
             return fill_missing(data)
         except (ValueError, PermissionError) as e:  # Windows: a sharing violation while a file is swapped in
             live = syncgate.live_holder(_root_of(p)) is not None
-            if attempt == 3 or not live:
+            # on Windows a read that overlaps another writer's os.replace fails for a moment: tried again
+            # like a sync step's swap (ORCH-3725)
+            swap = _WINDOWS and isinstance(e, PermissionError)
+            if attempt == 3 or not (live or swap):
                 if isinstance(e, PermissionError):
                     raise Refused(
                         f"Ticket {tid} can't be read: another program has its file open (a sync app like"
@@ -449,6 +480,9 @@ def _read_ticket(p: Path, tid: str) -> dict:
                 raise Refused(f"Ticket {tid} can't be read. " + broken_file(p.name)) from None
         time.sleep(0.1)
     raise AssertionError("unreachable")
+
+
+_WINDOWS = os.name == "nt"
 
 
 def _root_of(p: Path) -> Path:
@@ -572,9 +606,15 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
         except (
             FileExistsError,
             PermissionError,
-        ):  # Windows: a lock being deleted refuses with PermissionError
+        ) as e:  # Windows: a lock being deleted refuses with PermissionError
+            if isinstance(e, PermissionError) and not os.access(lock.parent, os.W_OK):
+                # a read-only folder is no busy ticket: waiting 5 s would not help (ORCH-3725)
+                raise Refused(
+                    f"orch can't write in {lock.parent} (the folder is read-only). Make it writable, then "
+                    "try again."
+                ) from None
             if time.monotonic() > end:
-                raise Refused(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
             try:
                 age = time.time() - lock.stat().st_mtime
                 holder = lock.read_text(encoding="utf-8").strip()
@@ -592,7 +632,7 @@ def _locked(root: Path, tid: str, wait: float = 5.0):
                 broke = True
                 continue
             if time.monotonic() > end:
-                raise Refused(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
+                raise LockBusy(f"Ticket {tid} is busy (retried for {wait:g} s). Try again.") from None
             time.sleep(0.02)
     try:
         if broke and gated:
@@ -716,7 +756,6 @@ def _write(root: Path, ticket: dict) -> None:
     drop_link_keys(ticket, _own_link_secrets(root))
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
-    history.register_written(root, ticket)  # the lines/evidence/refs core made for it (only once sync is on)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:
@@ -727,6 +766,9 @@ def _write(root: Path, ticket: dict) -> None:
             os.fsync(f.fileno())  # a crash right after the replace never leaves an empty ticket file
         try:
             procs.replace(tmp, p)
+            # the lines/evidence/refs core made for it (only once sync is on): recorded only after the file
+            # is in place, so a refused replace leaves no record of a write that never happened (ORCH-3978)
+            history.register_written(root, ticket)
         except PermissionError:
             how = "is read-only" if p.exists() and not os.access(p, os.W_OK) else "is open in another program"
             raise Refused(
@@ -947,10 +989,12 @@ def save(root: Path, ticket: dict) -> None:
     with _locked(root, ticket["id"]):
         p = ticket_path(root, ticket["id"])
         if p.exists():
-            try:
+            try:  # a file that cannot be read or parsed is never written over (ORCH-3978, R8.2)
                 on_disk = revision(json.loads(read_text(p)))
-            except (OSError, ValueError):
-                on_disk = revision(ticket)
+            except ValueError:
+                raise Refused(broken_file(p.name)) from None
+            except OSError:
+                raise Refused(f"Ticket {ticket['id']} can't be read right now. Try again.") from None
             if on_disk != revision(ticket):
                 raise Refused(
                     f"Ticket {ticket['id']} changed while you worked on it. Read it again and retry."
@@ -990,7 +1034,7 @@ def list_all(root: Path, include_general: bool = False, ext: str | None = None) 
                 continue  # a newer orch's file or a shape it can't read: not shown here, never rewritten
             if include_general or not is_hidden(t):
                 out.append(fill_missing(t))
-    out.sort(key=lambda t: t.get("created_at", ""))
+    out.sort(key=lambda t: str(t.get("created_at") or ""))  # a hand-edited null or number never breaks it
     return out
 
 
@@ -1079,6 +1123,13 @@ def ensure_manager(root: Path, by: str) -> str:
 
     if tid := manager_id(root):
         return tid
+    with _locked(root, "once-manager"):  # two first calls at once make one ticket (ORCH-3725)
+        if tid := manager_id(root):
+            return tid
+        return _make_manager(root, by, harness)
+
+
+def _make_manager(root: Path, by: str, harness) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
@@ -1126,6 +1177,13 @@ def ensure_session(root: Path, kind: str, by: str) -> str:
         raise Refused(f"No such session without a ticket: {kind}.")
     if tid := session_id(root, kind):
         return tid
+    with _locked(root, f"once-{kind}"):  # two first calls at once make one ticket (ORCH-3725)
+        if tid := session_id(root, kind):
+            return tid
+        return _make_session(root, kind, by, harness)
+
+
+def _make_session(root: Path, kind: str, by: str, harness) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
@@ -1154,6 +1212,13 @@ def ensure_general(root: Path, by: str) -> str:
     if tid := general_id(root):
         harness.protect_local(root)  # older workspaces: the Chat ticket file stays out of git from now on
         return tid
+    with _locked(root, "once-general"):  # two first calls at once make one ticket (ORCH-3725)
+        if tid := general_id(root):
+            return tid
+        return _make_general(root, by, harness)
+
+
+def _make_general(root: Path, by: str, harness) -> str:
     t = now()
     ticket = {
         "schema": "orch.ticket/1",
@@ -1405,8 +1470,14 @@ def create(
     epic: bool = False,
     release: bool = False,
     human_review: bool | None = None,
+    waiting_on: dict | None = None,
+    ready: bool = False,
 ) -> dict:
-    """`human_review`: the Human review needed switch (ORCH-424); None = the workspace default (on, or off
+    """`ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
+    start could not (a ticket in Backlog is never started by automation, ORCH-2502).
+    `waiting_on` (ORCH-4060, `ticket new --start-when`): made Waiting in the same write, so it never sits
+    in Backlog where Prepare would start on it.
+    `human_review`: the Human review needed switch (ORCH-424); None = the workspace default (on, or off
     while the Auto Reviewer is on: config.auto_reviewer_on).
     `title_auto`: the title is only a placeholder (first words of what a person wrote); the agent
     writes the real one (`orch ticket title`). The flag clears when anyone sets the title.
@@ -1463,6 +1534,14 @@ def create(
         ticket["request"] = {"note": ticket["note"]}
     if ext:  # add-on data in the same write as the ticket (no half-made ticket)
         ticket["ext"] = ext
+    if waiting_on is not None:
+        from orch import startwhen
+
+        ticket["status"], ticket["waiting_on"] = "waiting", dict(waiting_on)
+        add_history(ticket, by, startwhen.note(waiting_on, root), at=t)
+    elif ready:
+        ticket["status"] = "ready"
+        add_history(ticket, by, "Status open -> ready", at=t)
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
     save(
@@ -2152,7 +2231,7 @@ def ask_for_changes(
             raise Refused("This ticket is not waiting for your review.")
         if guard is not None:
             guard(ticket)
-        item = {"id": _next_id(ticket["checklist"], "c"), "text": note, "done": False, "evidence": []}
+        item = {"id": _next_step_id(root, ticket), "text": note, "done": False, "evidence": []}
         if not role:
             item["origin"] = "change_request"  # structured: the dashboard shows "You asked: <note>"
         ticket["checklist"].append(item)
@@ -2192,8 +2271,10 @@ def mark_working(root: Path, tid: str, by: str, agent_label: str) -> None:
         ticket["started"] = True
         w = ticket.get("waiting_on") or {}
         if ticket["status"] not in ("open", "ready", "review") and not (
-            ticket["status"] == "waiting" and w.get("start") is True
-        ):  # a start that was waiting for a sign-in (wait_for_start) is Working again
+            ticket["status"] == "waiting"
+            and (w.get("start") is True or w.get("signin") is True or isinstance(w.get("hold"), str))
+        ):  # a start that was waiting for a sign-in (wait_for_start, wait_for_signin) or held by an add-on
+            # (startask.hold, ORCH-4047) is Working again
             return NO_WRITE if was_started else None
         ticket["status"] = "active"
         ticket["waiting_on"] = None
@@ -2257,11 +2338,37 @@ def wait_for_start(root: Path, tid: str, reason: str, by: str) -> None:
             raise
 
 
+def wait_for_signin(root: Path, tid: str, line: str, by: str) -> bool:
+    """ORCH-3774: a start that did not happen because the helper tool is signed out (an answer that would
+    start it): the ticket is Waiting with one plain line, the same word on its page, the list and the CLI,
+    and goes on by itself once the sign-in works (renew.go_on). Done and Working tickets are left alone.
+    Returns True when it was moved."""
+
+    def op(ticket):
+        if hidden_kind(ticket) or ticket["status"] not in ("open", "ready", "review", "waiting"):
+            return NO_WRITE
+        w = ticket.get("waiting_on") or {}
+        if ticket["status"] == "waiting" and not (w.get("start") is True or w.get("kind") == "question"):
+            return NO_WRITE  # a dated or outside wait keeps its own reason; one for the sign-in is said once
+        ticket["status"] = "waiting"  # never "start": nothing failed to start, nothing was started
+        ticket["waiting_on"] = {"kind": "external", "ref": line[:200], "signin": True}
+        add_history(ticket, by, f"No helper started: {line}")
+        return True
+
+    try:
+        return apply_op(root, tid, op, by=SYSTEM)[1] is True
+    except (Refused, FileNotFoundError):
+        if ticket_path(root, tid).exists():
+            raise
+        return False
+
+
 def resume_after_start_wait(root: Path, tid: str, by: str) -> None:
     """The agent is up now: a ticket that wait_for_start put in Waiting is Working again."""
 
     def op(ticket):
-        if ticket["status"] != "waiting" or (ticket.get("waiting_on") or {}).get("start") is not True:
+        w = ticket.get("waiting_on") or {}
+        if ticket["status"] != "waiting" or (w.get("start") is not True and w.get("signin") is not True):
             return NO_WRITE
         ticket["status"] = "active"
         ticket["waiting_on"] = None
@@ -2761,7 +2868,13 @@ PARENT_DEPTH = 50  # a parent chain longer than this is broken data: never follo
 def set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: int | None = None) -> dict:
     """ORCH-156: put a ticket that already exists under another one (an epic, a release) or take it out
     (`parent` None or empty). Refused: itself, a ticket that does not exist, or one of its own sub-tickets
-    (a loop). One history line on the ticket and one on each parent it joins or leaves."""
+    (a loop). One history line on the ticket and one on each parent it joins or leaves. One move at a time
+    in the workspace: two at once (A under B, B under A) each passed the loop check (ORCH-3725)."""
+    with _locked(root, "parents", wait=15.0):
+        return _set_parent(root, tid, parent, by, if_revision)
+
+
+def _set_parent(root: Path, tid: str, parent: str | None, by: str, if_revision: int | None) -> dict:
     me = load(root, tid)
     new = None
     if isinstance(parent, str) and parent.strip():
@@ -2961,10 +3074,13 @@ def set_prepare(
     why: str | None = None,
     run: str | None = None,
     line: str | None = None,
+    signin: bool = False,
 ) -> bool:
-    """Write where the prepare run stands. Prepared and Not prepared yet get one history line. Only a ticket
-    still in Backlog changes: one a person or a helper moved on meanwhile keeps its newer state, and an older
-    run's result never overwrites a newer run's. Returns True when written."""
+    """Write where the prepare run stands. signin (state waiting): it waits for the helper's sign-in, not
+    for a free helper (ORCH-3774); renew.go_on prepares it once the sign-in works. Prepared and Not
+    prepared yet get one history line. Only a ticket still in Backlog changes: one a person or a helper
+    moved on meanwhile keeps its newer state, and an older run's result never overwrites a newer run's.
+    Returns True when written."""
     if state not in PREPARE_STATES:
         raise ValueError(state)
 
@@ -2979,6 +3095,10 @@ def set_prepare(
             rec["run"] = run
         if why:
             rec["why"] = " ".join(str(why).split())[:200]
+        if signin and state == "waiting":
+            if cur.get("state") == "waiting" and cur.get("signin") is True:
+                return NO_WRITE  # said once
+            rec["signin"] = True
         if state == "prepared":  # what Prepare left, so Start can tell what changed since (ORCH-739)
             rec["seen"] = _prepare_seen(root, ticket)
         ticket["prepare"] = rec
@@ -3151,6 +3271,8 @@ def prepare_state(root: Path, ticket: dict) -> dict | None:
     state, why = p["state"], p.get("why")
     if state in ("waiting", "preparing", "not_prepared") and ticket.get("status") != "open":
         return None  # a person started the work meanwhile: Prepare is over, nothing to show
+    if state == "waiting" and p.get("signin") is True and why:  # ORCH-3774: no run and no line, on purpose
+        return {"state": state, "words": str(why), "signin": True}
     if state in ("waiting", "preparing"):
         from orch import runs, runs_live
 
@@ -3870,9 +3992,24 @@ def set_outcome(root: Path, tid: str, by: str, **parts) -> dict:
     return apply_op(root, tid, op, by=by)[0]
 
 
+_REMOVED_STEP = re.compile(r"Removed step c([0-9]+) ")
+
+
 def _next_id(items: list[dict], prefix: str) -> str:
     nums = [int(i["id"][1:]) for i in items if re.fullmatch(prefix + r"[0-9]+", str(i.get("id", "")))]
     return f"{prefix}{max(nums, default=0) + 1}"
+
+
+def _next_step_id(root: Path, ticket: dict) -> str:
+    """The next step id, never one a removed step had (ORCH-3725): its history lines would read as the new
+    step. The removal's own history line keeps the number."""
+    gone = [
+        int(m.group(1))
+        for h in history.lines(root, ticket)
+        if isinstance(h, dict) and (m := _REMOVED_STEP.match(str(h.get("text", ""))))
+    ]
+    nxt = _next_id(ticket["checklist"], "c")
+    return f"c{max(int(nxt[1:]), max(gone, default=0) + 1)}"
 
 
 # ---------------------------------------------------------------- checklist
@@ -3924,7 +4061,7 @@ def check_add(root: Path, tid: str, text: str, by: str, covers: str | None = Non
     no_secret(root, {"text": text}, "task")
 
     def op(ticket):
-        item = {"id": _next_id(ticket["checklist"], "c"), "text": text.strip(), "done": False, "evidence": []}
+        item = {"id": _next_step_id(root, ticket), "text": text.strip(), "done": False, "evidence": []}
         if covers:
             item["covers"] = covers
         ticket["checklist"].append(item)
@@ -4508,7 +4645,7 @@ def ref_add(
 
     def op(ticket):
         nonlocal added, result
-        values = refs.local_refs(root, ticket["id"]) if value.get("local") else ticket["refs"]
+        values = refs.local_refs_to_write(root, ticket["id"]) if value.get("local") else ticket["refs"]
         result = next((r for r in values if all(r.get(k) == v for k, v in identity.items())), None)
         if result is not None:
             added = False
@@ -4570,7 +4707,7 @@ def ref_remove(root: Path, tid: str, target: str, by: str) -> tuple[dict, dict]:
         if result is None:
             raise Refused(f"{ticket.get('key') or ticket['id']} has no reference {target}.")
         if result.get("local"):
-            local = refs.local_refs(root, ticket["id"])
+            local = refs.local_refs_to_write(root, ticket["id"])
             local.remove(result)
             refs.write_local(root, ticket["id"], local)
             return NO_WRITE
@@ -4927,8 +5064,11 @@ def ask(
     ideas: list[str] | None = None,
     needs_answers: str | None = None,
     from_ticket: str | None = None,
+    start_when: dict | None = None,
 ) -> tuple[dict, dict]:
-    """from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
+    """start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
+    can never carry it, so a person's Drop it too never drops a ticket under other words.
+    from_ticket (ORCH-2509): the ticket of the helper run that asks, when that is another ticket (a
     sub-ticket's helper asking on its parent, or the other way round); the answer goes to that helper.
     needs_answers (ORCH-2177): the refusal for a question that has no options and no ideas, said after
     every other check of the question (a secret, a credential) and before anything is written. Only the
@@ -4993,6 +5133,8 @@ def ask(
             raise Refused("--action must be a JSON object.")
         if "add_workspace" in act:
             raise Refused("Asking to add a workspace: orch relay group ask-add <ticket> <workspace>.")
+        if "start_when" in act:
+            raise Refused("Only the helper watcher asks about a ticket that waits on another ticket.")
         if "merge" in act and card is None:  # a merge is only ever the --merge link card's
             raise Refused(
                 "A merge goes with a link card: orch ask --link TITLE --open <pull request> --merge."
@@ -5000,6 +5142,11 @@ def ask(
 
     if add_workspace is not None:
         act = {**(act or {}), "add_workspace": add_workspace}
+    expect_wait = None
+    if start_when is not None:
+        start_when = dict(start_when)
+        expect_wait = start_when.pop("expect", None)
+        act = {**(act or {}), "start_when": start_when}
     _guard_question(root, text, options, recommended, check)
     no_secret(
         root,
@@ -5047,6 +5194,8 @@ def ask(
     said_ref = (said or "").strip() or None
     due_at = parse_time(due) if due and due.strip() else None
 
+    same: list[dict] = []
+
     def op(ticket):
         for old in ticket["questions"]:  # the same open question is not asked twice
             if (
@@ -5055,9 +5204,14 @@ def ask(
                 and old["options"] == list(options)
                 and old.get("ideas") == ideas
             ):
-                return old
+                same.append(old)
+                return NO_WRITE  # no new revision: no Conflict for a person's open editor (ORCH-3725)
         if check is not None:
             _item(ticket, check)
+        if start_when is not None and (
+            ticket.get("status") != "waiting" or ticket.get("waiting_on") != expect_wait
+        ):
+            raise Refused("The ticket no longer waits on that ticket: nothing to ask.")  # ORCH-4060, locked
         quoted = None
         if said_ref:  # copied from the record itself, on the locked ticket (ORCH-2183)
             from orch import cardcontext
@@ -5111,7 +5265,8 @@ def ask(
         add_history(ticket, by, f"Asked {q['id']}, waiting")
         return q
 
-    return apply_op(root, tid, op, by=by)
+    t, q = apply_op(root, tid, op, by=by)
+    return t, (same[0] if same else q)
 
 
 GROUP_MAX = 80
@@ -5541,6 +5696,15 @@ def answer(
 
         chat_groups.add_from_answer(root, tid, q, by)
         chat_groups.add_done(root, tid, qid)
+    if (
+        isinstance(q, dict)
+        and isinstance(q.get("action"), dict)
+        and "start_when" in q["action"]
+        and q.get("kind") == "wait:start-when"
+    ):
+        from orch import startwhen  # ORCH-4060: Start anyway, Drop it too, Remove the wait
+
+        startwhen.after_answer(root, tid, q, by)
     return res
 
 
@@ -5696,11 +5860,32 @@ def _check_pr_wait(root: Path, ticket: dict, url: str) -> None:
         raise Refused(f"{url} is {r['status']} already: nothing to wait for, go on with {key}.")
 
 
-def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear: bool = False) -> dict:
-    """Generic waiting: the core records waiting_on and never promises that something wakes the ticket."""
+def wait(
+    root: Path,
+    tid: str,
+    until: str | None,
+    on: str | None,
+    by: str,
+    clear: bool = False,
+    event: str | None = None,
+    workspace: str | None = None,
+) -> dict:
+    """Generic waiting: the core records waiting_on and never promises that something wakes the ticket.
+    event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py.
+    workspace (ORCH-4062): the ticket is one of that connected workspace; it is asked by relay (orch/watch.py)
+    to tell this workspace when the event happens."""
+    if event is not None and not (isinstance(on, str) and on.startswith("ticket:")):
+        raise Refused("--event goes with --on ticket:<key>.")
+    if workspace is not None and not (isinstance(on, str) and on.startswith("ticket:")):
+        raise Refused("--workspace goes with --on ticket:<key>.")
     if clear:
         if until or on:
             raise Refused("--clear cannot be combined with --until or --on.")
+        from orch import runs  # runs imports tickets
+
+        # ORCH-4047: a cleared wait hands the ticket back to the dispatcher (To do); Working only while a
+        # helper still runs on it, else it showed Working with no run and nothing ever started it
+        back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
 
         def op(ticket):
             from orch import parked
@@ -5718,7 +5903,7 @@ def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear
                 return
             ticket["waiting_on"] = None
             if ticket["status"] == "waiting":
-                ticket["status"] = "active"
+                ticket["status"] = back
             add_history(ticket, by, "Wait cleared")
 
         return apply_op(root, tid, op, by=by)[0]
@@ -5739,6 +5924,17 @@ def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear
         if kind == "pr":
             _check_pr_wait(root, load(root, tid), w["ref"])
         note = f"Waiting on {kind} {w['ref']}"
+        if kind == "ticket" and workspace is not None:  # ORCH-4062: a ticket of another workspace
+            from orch import startwhen, watch
+
+            w = watch.value(root, w["ref"], workspace, event or startwhen.DEFAULT)
+            note = watch.note(root, w)
+        elif kind == "ticket":  # ORCH-4060: an event, and no wait that can never fire right
+            from orch import startwhen
+
+            startwhen.check(root, load(root, tid)["id"], w["ref"], event or startwhen.DEFAULT)
+            w = startwhen.value(w["ref"], event or startwhen.DEFAULT)
+            note = startwhen.note(w, root)
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -5749,7 +5945,34 @@ def wait(root: Path, tid: str, until: str | None, on: str | None, by: str, clear
         add_history(ticket, by, note)
 
     load(root, tid)
-    return apply_op(root, tid, op2, by=by)[0]
+    out = apply_op(root, tid, op2, by=by)[0]
+    if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
+        from orch import watch
+
+        line = watch.send_watch(root, tid)
+        if line:
+            out = {**load(root, tid), "watch_note": line}
+    return out
+
+
+def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wait cleared") -> bool:
+    """Compare-and-clear under the ticket lock (ORCH-4060): clear the wait only while the ticket still
+    waits on exactly `expected`. True for the one call that cleared it, so a start that follows happens
+    once, however many passes or clicks race for it. Like `wait --clear` (ORCH-4047) the ticket is back in
+    To do unless a helper still runs on it."""
+    from orch import runs  # runs imports tickets
+
+    back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
+
+    def op(ticket):
+        if ticket.get("status") != "waiting" or ticket.get("waiting_on") != expected:
+            return NO_WRITE
+        ticket["waiting_on"] = None
+        ticket["status"] = back
+        add_history(ticket, by, line)
+        return True
+
+    return apply_op(root, tid, op, by=by)[1] is True
 
 
 def patch(root: Path, tid: str, if_revision: int, data: str, by: str, *, person: bool = False) -> dict:
@@ -6185,6 +6408,21 @@ def _attach_file(
     real_dir = Path(os.path.realpath(dest_dir))
     if real_dir != dest_dir or not str(real_dir).startswith(str(base / ".orch" / "tickets") + os.sep):
         raise Refused("The evidence folder of this ticket is not inside this workspace.")
+    try:
+        src_fd = os.open(cur_src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        raise Refused("evidence files cannot be refs. Give the real file.") from None
+    with os.fdopen(src_fd, "rb") as src:
+        if os.fstat(src.fileno()).st_size > MAX_PROOF_BYTES:
+            raise Refused(_too_big(cur_src.name))
+        data = src.read(MAX_PROOF_BYTES + 1)  # bounded: a file that grows while we copy is refused too
+    if len(data) > MAX_PROOF_BYTES:
+        raise Refused(_too_big(cur_src.name))
+    from orch import secretscan
+
+    secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
+        data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
+    )
     name = _proof_name(cur_src.name)
     dest, n = dest_dir / name, 1
     while True:
@@ -6192,32 +6430,22 @@ def _attach_file(
             fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
             break
         except FileExistsError:
+            # ORCH-3940: the same file proved on another step is the copy already there (one file on the
+            # ticket, not "name-2" beside it); a different file of that name gets the next free name
+            if _same_bytes(dest, data):
+                fd = None
+                break
             n += 1
             stem, dot, ext = name.rpartition(".")
             dest = dest_dir / (f"{stem}-{n}.{ext}" if dot and stem else f"{name}-{n}")
-    try:
-        src_fd = os.open(cur_src, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:
-        os.close(fd)
-        os.unlink(dest)
-        raise Refused("evidence files cannot be refs. Give the real file.") from None
-    try:
-        with os.fdopen(src_fd, "rb") as src, os.fdopen(fd, "wb") as out:
-            if os.fstat(src.fileno()).st_size > MAX_PROOF_BYTES:
-                raise Refused(_too_big(cur_src.name))
-            data = src.read(MAX_PROOF_BYTES + 1)  # bounded: a file that grows while we copy is refused too
-            if len(data) > MAX_PROOF_BYTES:
-                raise Refused(_too_big(cur_src.name))
-            from orch import secretscan
-
-            secretscan.refuse_if_secret(  # R5.2 (#942); the file's name: value shapes, code (ORCH-2511)
-                data, "evidence file", root, verb="saved", strict=True, name=cur_src.name
-            )
-            out.write(data)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(dest)
-        raise
+    if fd is not None:
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(dest)
+            raise
     ev = {
         "type": "file",
         "ref": dest.relative_to(base).as_posix(),
@@ -6239,6 +6467,21 @@ def proof_present(root: Path, ev: dict) -> bool:
     if ev.get("type") != "file" or not ref.startswith(".orch/tickets/") or "/evidence/" not in ref:
         return True
     return (root / ref).is_file()
+
+
+def _same_bytes(path: Path, data: bytes) -> bool:
+    """True when `path` is a plain file (no link followed) holding exactly `data`. A pipe or device is never
+    opened (opening a pipe would wait for ever)."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return False
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode) or os.fstat(f.fileno()).st_size != len(data):
+            return False
+        return f.read(len(data) + 1) == data
 
 
 def proof_source(root: Path, tid: str, ev: dict) -> bytes | None:
@@ -6426,7 +6669,9 @@ def attach_name(hint, originals: bool = False) -> str:
         if originals:
             raise Refused(
                 "That kind of file cannot be attached. Text files, pictures, voice recordings, PDF and "
-                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can."
+                "Office documents (Word, Excel, PowerPoint, OpenDocument, RTF) can. Any other file (a web "
+                "page, a table, code, a zip): put it in the ticket's artifacts folder (orch ticket "
+                "artifacts-dir <id>); it shows on the ticket by itself."
             )
         raise Refused("That kind of file cannot be attached. Text files, pictures and voice recordings can.")
     if stem.split(".")[0].lower() in _WIN_RESERVED:
@@ -6726,6 +6971,19 @@ def _is_found_copy(root: Path, tid: str, f: Path) -> bool:
         return clean_found(json.loads(raw.decode("utf-8"))) == mine
     except (OSError, ValueError, Refused):
         return False
+
+
+def already_in_results(root: Path, tid: str, hint, data: bytes) -> dict | None:
+    """ORCH-3940: the file to attach is already in this ticket's artifacts folder (same name, same bytes),
+    e.g. a helper attaching the page it wrote there. Every file there shows on the ticket by itself, whatever
+    its type: nothing to attach. The entry of artifacts_list, else None."""
+    base = re.split(r"[\\/]", str(hint))[-1].strip()
+    if not base or not isinstance(data, bytes):
+        return None
+    for f in artifacts_list(root, tid):
+        if f["name"] == base and f["size"] == len(data) and _same_bytes(root / f["path"], data):
+            return f
+    return None
 
 
 def artifacts_list(root: Path, tid: str) -> list[dict]:

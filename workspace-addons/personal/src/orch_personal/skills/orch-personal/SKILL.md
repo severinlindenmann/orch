@@ -30,6 +30,8 @@ is turned on by the person, with its own rules for what helpers may do. orch che
     orch personal notes list                 # notes you may read
     orch personal notes show "Projects/Helvetia Logistik"
     orch personal notes write "Summary of the call" < summary.md   # goes into the folder "From helpers"
+    orch personal notes write "Summary of the call" --change --based-on <Version from show> < new.md
+                                             # change your note in From helpers; refused if the person edited it since
 
 **Meetings** (recorded calls; never the sound)
 
@@ -40,7 +42,7 @@ is turned on by the person, with its own rules for what helpers may do. orch che
                                              # only where the recorder gave none, when the person allows it
 
 Nothing of a recording is read until the person said that everyone on the call agreed before it started; only they
-answer that (`orch personal meetings agree <key> yes|no`), make tickets from next steps (`meetings tickets`) and
+answer that (`orch personal meetings agree <key> yes|no`), make tickets from next steps (`meetings tickets <id>` lists the steps, `--steps 1,3` makes them) and
 delete a meeting. A ticket made from a next step lets its helper read the summary and steps, not the transcript. A
 recorder way in is never asked directly; Meetings reads it.
 While guessing is on (`workflow.sort` suggest), each meeting taken in is also split into points that orch sorts to

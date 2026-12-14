@@ -193,6 +193,24 @@ stood (only a hash of the id is kept, 90 days).
 History of workspaces deleted before this (rows that name a `ws_…` id no longer in `workspaces`, and log lines of
 subscribers that no longer exist): `POST /admin/api/cleanup?dry_run=1` counts it, `POST /admin/api/cleanup` removes it.
 
+## Partners: connect with another company's relay
+
+A partner is another company's relay you trust (ORCH-3384). Nothing of your workspaces is visible to a partner, and
+nothing passes, until later steps add links between single workspaces.
+
+1. **Partners > Add partner**: give their company a name (only you see it) and copy the invite text. It works once,
+   for 24 hours. Send it to their admin any way you like.
+2. Their admin pastes it on their relay: **Partners > Accept invite**. Their relay checks the invite matches your
+   relay's card.
+3. Call their admin. Read your codes to each other (8 groups of 4). Each of you presses **The codes match**. Only
+   when both did, the partner shows **Connected**. If one group differs, press **A group differs: refuse**.
+4. **Pause** stops the partner at once (their pause stays theirs). **Remove** ends it on both sides. **Block** also
+   refuses their relay's code for good; they can only come back with new keys and a new call.
+
+The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`.
+The partner log (who did what, never content) is on the partner's panel and as CSV. Contract:
+`contracts/relay-partners.md`.
+
 ## Command line
 `orch-relay --help` (`-h`) prints help, `--version` (`-V`) the version; neither reads settings, opens the data folder
 or binds a port. Unknown arguments are refused (exit 2). The server refuses to start as root (`--allow-root` or
@@ -242,6 +260,13 @@ restart of the server.
 
 Built by the `relay` CI job (artifact `orch-relay-linux-x86_64`), copied to the server and `systemctl restart orch-relay`, check `/health`.
 First install: `deploy/install.sh` (user, folders, master key, admin token, service; Caddy site in `deploy/relay.caddy`). Same server as publish.
+
+Workspace upload limits (ORCH-4009): 4 uploads are held at a time over all workspaces. One workspace has at most
+`ORCH_RELAY_UPLOADS_PER_WORKSPACE` (2, at most 2) in flight; a further one gets 429. Past
+`ORCH_RELAY_UPLOAD_GRACE_SECS` (30) an upload must average `ORCH_RELAY_UPLOAD_MIN_KBPS` (32) KB/s, else 408, so a
+trickle of bytes cannot hold a slot. 32 KB/s is about 0.26 Mbit/s: when honest workspaces sit on a weak uplink, lower
+it (0 turns the floor off) or raise the grace time (1 to 3600 s). Two workspaces sending just above the floor can
+still hold all 4 slots for up to 900 s; set the share to 1 when that matters more than parallel uploads.
 
 Public Linux binaries, SHA-256 checksums and the deploy folder are published in
 [relay releases](https://github.com/severinlindenmann/orch/releases) under `relay-v*` tags.

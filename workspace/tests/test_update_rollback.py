@@ -514,7 +514,7 @@ def test_restart_waits_until_the_calling_service_has_answered(tmp_path, monkeypa
     )
     addons._reinstall([], save=True, then=[], root=tmp_path, done="x")
     assert later == [tmp_path] and now == []
-    monkeypatch.setattr(services, "running", lambda: [{"pid": 1, "addon": "dashboard", "workspace": "w"}])
+    monkeypatch.setattr(services, "running", lambda **_: [{"pid": 1, "addon": "dashboard", "workspace": "w"}])
     addons._reinstall([], save=True, then=[], root=tmp_path, done="x")
     assert now == [tmp_path] and later == [tmp_path]
 
@@ -638,3 +638,53 @@ def test_restart_later_hands_the_changed_addons_to_the_helper(tmp_path, monkeypa
     monkeypatch.setattr(addons, "_start_added", lambda root, names: [])
     assert restartlater.main([str(tmp_path), "4242", "dashboard", "--only="]) == 0
     assert seen == [set()]
+
+
+# uv's second run first does what the person did in the R82 walk: an orch call through the console script
+# (`from orch_entry import main` with the tool folder on the path) while the package is missing.
+_ORCH_CALL = (
+    "import subprocess, sys, json\n"
+    "env, home, seen = sys.argv[1:4]\n"
+    'code = \'import sys; sys.path.insert(0, sys.argv[1]); sys.argv = ["orch", "ticket", "list"]; \' \\\n'
+    "       'from orch_entry import main; sys.exit(main())'\n"
+    "r = subprocess.run([sys.executable, '-I', '-S', '-c', code, env], capture_output=True, text=True,\n"
+    "                   env={'ORCH_HOME': home, 'ORCH_HOME_STRICT': '1', 'PATH': '/usr/bin:/bin'})\n"
+    "open(seen, 'w').write(json.dumps({'code': r.returncode, 'err': r.stderr, 'out': r.stdout}))\n"
+)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX simulates the held folder with a pid")
+def test_an_orch_call_while_the_package_is_missing_says_still_updating(tmp_path):
+    """ORCH-4096 (R82 walk): uv failed halfway (orch_entry gone), the old orch could not be put back, and
+    `orch ticket list` meanwhile printed a raw "No module named 'orch_entry'" traceback. The finisher now puts
+    orch_entry's stand-in in place: the call prints the same step line as orch --version, exit 3."""
+    import orch_entry
+
+    env, pidfile, job = _job_with_a_new_orch(tmp_path, restore_wait=0)
+    seen = tmp_path / "seen.json"
+    first = job["uv"]
+    job["uv"] = [
+        sys.executable,
+        "-c",
+        _ORCH_CALL + _UV_WITH_A_NEW_ORCH.replace("sys.argv[1:4]", "sys.argv[4:7]"),
+        str(env),
+        str(tmp_path),
+        str(seen),
+        *first[3:],
+    ]
+    job["stand_in"] = {
+        "env": str(env),
+        "path": str(env / "orch_entry.py"),
+        "source": orch_entry.stand_in_source(),
+    }
+    (tmp_path / "job.json").write_text(json.dumps(job))
+    r = _run_and_stop_the_new_orch(tmp_path, pidfile)
+    log = (tmp_path / "finish.log").read_text()
+    assert r.returncode == 0, log
+    assert "the old orch could NOT be put back" in log and log.rstrip().endswith("RESULT ok: orch updated")
+    call = json.loads(seen.read_text())
+    assert call["code"] == 3, call
+    assert "Traceback" not in call["err"] and "orch_entry" not in call["err"], call
+    assert call["err"].startswith("orch is still updating: step 1 of 1, replacing orch"), call
+    assert "Try again in a moment" in call["err"] and call["err"].count("\n") == 1, call
+    assert (env / "orch_entry.py").read_text() == "NEW = True"  # the next try put the new orch over it

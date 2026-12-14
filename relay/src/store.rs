@@ -185,19 +185,80 @@ pub fn get_msg(c: &Connection, id: &str) -> rusqlite::Result<Option<Msg>> {
     .optional()
 }
 
-/// The encrypted part of a message: `{body, extra}` (extra = unknown top-level fields, kept).
-pub fn open_payload(key: &Key, m: &Msg) -> (Value, Map<String, Value>) {
-    let v: Value = crypto::open(key, &m.id, &m.payload)
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(json!({"body": {}, "extra": {}}));
-    (
+/// The encrypted part of a message, or `None` when it cannot be opened (wrong master key or a damaged row).
+fn try_open(key: &Key, m: &Msg) -> Option<(Value, Map<String, Value>)> {
+    let v: Value =
+        crypto::open(key, &m.id, &m.payload).and_then(|b| serde_json::from_slice(&b).ok())?;
+    Some((
         v["body"].clone(),
         v["extra"].as_object().cloned().unwrap_or_default(),
-    )
+    ))
+}
+
+/// The encrypted part of a message: `{body, extra}` (extra = unknown top-level fields, kept).
+/// For the relay's own checks; one that cannot be opened is logged and read as empty. What a receiver gets is
+/// `deliverable_json`, which holds such a message back.
+pub fn open_payload(key: &Key, m: &Msg) -> (Value, Map<String, Value>) {
+    try_open(key, m).unwrap_or_else(|| {
+        tracing::error!(
+            "message {} cannot be opened (wrong master key or damaged row); read as empty",
+            m.id
+        );
+        (json!({}), Map::new())
+    })
 }
 
 pub fn msg_json(key: &Key, m: &Msg) -> Value {
     let (body, extra) = open_payload(key, m);
+    msg_json_of(m, body, extra)
+}
+
+/// The message as a receiver gets it, or `None` when the relay cannot open it (ORCH-3731, owner's pick): it is held
+/// back from every inbox, list and feed, so no receiver acks it empty, and the relay log names it so the admin can
+/// fix the key. It stays stored and unacked: the inbox hands it out once it opens again; lists and feeds that a
+/// reader already paged past show it on a fresh read only.
+pub fn deliverable_json(key: &Key, m: &Msg) -> Option<Value> {
+    match try_open(key, m) {
+        Some((body, extra)) => Some(msg_json_of(m, body, extra)),
+        None => {
+            held_back(m);
+            None
+        }
+    }
+}
+
+/// The encrypted part of a message a receiver may be handed, or `None` when it is held back (see `deliverable_json`).
+pub fn open_deliverable(key: &Key, m: &Msg) -> Option<(Value, Map<String, Value>)> {
+    let v = try_open(key, m);
+    if v.is_none() {
+        held_back(m);
+    }
+    v
+}
+
+/// Logs a held-back message once per id while the relay runs (inbox long-polls and feeds read it again and again).
+fn held_back(m: &Msg) {
+    static LOGGED: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+        std::sync::Mutex::new(None);
+    {
+        let mut seen = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = seen.get_or_insert_with(Default::default);
+        if seen.len() >= 10_000 {
+            seen.clear();
+        }
+        if !seen.insert(m.id.clone()) {
+            return;
+        }
+    }
+    tracing::error!(
+        "message {} from {} to {} cannot be opened (wrong master key or damaged row); held back, not delivered",
+        m.id,
+        m.from,
+        m.to
+    );
+}
+
+fn msg_json_of(m: &Msg, body: Value, extra: Map<String, Value>) -> Value {
     // a v2 message (message-standard.md) is handed out as its envelope
     if m.typ.starts_with("m2:") {
         if let Some(v) = extra.get("msg2") {
@@ -313,6 +374,18 @@ fn insert_message_rows(
     if msg["type"] == "question" {
         for f in msg["body"]["card_files"].as_array().into_iter().flatten() {
             if let Some(b) = f["blob_id"].as_str() {
+                c.execute(
+                    "INSERT OR IGNORE INTO view_blobs(blob_id,msg_id) VALUES(?1,?2)",
+                    params![b, id],
+                )?;
+            }
+        }
+    }
+    // ORCH-3726: relay files a v2 message carries (`attachments[].id` = `b_…`): whoever the message reaches may read
+    // them (GET /v1/blobs, /v1/phone/blobs), and a phone's upload stays as long as the message names it.
+    if msg["type"].as_str().is_some_and(|t| t.starts_with("m2:")) {
+        for a in msg["msg2"]["attachments"].as_array().into_iter().flatten() {
+            if let Some(b) = a["id"].as_str().filter(|b| b.starts_with("b_")) {
                 c.execute(
                     "INSERT OR IGNORE INTO view_blobs(blob_id,msg_id) VALUES(?1,?2)",
                     params![b, id],
@@ -588,6 +661,19 @@ fn too_many_marks(d: &str) -> bool {
 }
 
 /// Description of a workspace (admin- or self-written): plain one-line text (NFC-normalised), up to 280 characters.
+/// A workspace name the admin types (ORCH-3731): 1 to 80 characters of plain text on one line, the same characters
+/// as a description; returned trimmed.
+pub fn valid_ws_name(n: &str) -> Result<String, &'static str> {
+    let n = n.trim();
+    if n.is_empty() || n.chars().count() > 80 {
+        return Err("Give the workspace a name (up to 80 characters).");
+    }
+    if !n.chars().all(good_char) {
+        return Err("The name must be plain text on one line (letters, numbers, punctuation and symbols only).");
+    }
+    Ok(n.to_string())
+}
+
 pub fn valid_description(d: &str) -> Result<String, &'static str> {
     use unicode_normalization::UnicodeNormalization;
     let d: String = d.trim().nfc().collect();
@@ -728,9 +814,16 @@ pub fn phones_of(c: &Connection, ws: &str) -> rusqlite::Result<Vec<Value>> {
     Ok(out)
 }
 
-/// True when phone `pid` is paired (signed in) and may reach workspace `ws`.
+/// True when phone `pid` is paired (signed in) and may reach workspace `ws`. ORCH-3730: one lookup of this phone,
+/// not a card of every phone.
 pub fn phone_reaches(c: &Connection, pid: &str, ws: &str) -> bool {
-    phones_of(c, ws).is_ok_and(|p| p.iter().any(|x| x["id"] == pid))
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM phones p, json_each(CASE WHEN json_valid(p.workspaces) THEN p.workspaces ELSE '[]' END) j
+         WHERE p.id=?1 AND p.token_hash IS NOT NULL AND j.value=?2)",
+        params![pid, ws],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
 }
 
 /// The workspaces in a phone's list (empty when there is no such phone).
@@ -785,6 +878,17 @@ pub fn bump_and_hint(c: &Connection, key: &Key, ws: &[String]) -> rusqlite::Resu
     Ok(v)
 }
 
+/// Messages one `purge_batch` deletes (ORCH-3730: the purge gives the lock back between batches).
+pub const PURGE_BATCH: usize = 500;
+
+/// Delete at most `PURGE_BATCH` messages older than 90 days (the oldest first); returns how many went.
+pub fn purge_batch(c: &Connection, at: i64) -> rusqlite::Result<usize> {
+    c.execute(
+        "DELETE FROM messages WHERE seq IN (SELECT seq FROM messages WHERE stored_at<?1 ORDER BY seq LIMIT ?2)",
+        params![at - RETENTION_SECS, PURGE_BATCH as i64],
+    )
+}
+
 /// Delete messages and blobs older than 90 days.
 pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usize, usize)> {
     let cutoff = at - RETENTION_SECS;
@@ -821,19 +925,24 @@ pub fn purge(c: &Connection, data_dir: &Path, at: i64) -> rusqlite::Result<(usiz
             [],
         )?;
     }
-    // Phone uploads never named in a sent text go after 24 hours.
+    // Phone uploads never named in a sent text or v2 message go after 24 hours.
     // A blob a stored problem names goes with that problem (crate::problems::purge), not by its own age.
+    // ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
     crate::problems::purge(c, data_dir, cutoff)?;
     let mut st = c.prepare(
         "SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
-           AND id NOT IN (SELECT blob_id FROM phone_blobs))) AND id NOT IN (SELECT blob_id FROM problems)",
+           AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
+           AND id NOT IN (SELECT blob_id FROM problems)
+           AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
+           AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)",
     )?;
     let ids: Vec<String> = st
         .query_map([cutoff, at - 86400], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    // ORCH-3729: the row goes first, the file after; an error never leaves a row whose file is gone
     for id in &ids {
-        let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
         c.execute("DELETE FROM blobs WHERE id=?1", [id])?;
+        let _ = std::fs::remove_file(data_dir.join("blobs").join(id));
     }
     c.execute("DELETE FROM gone_events WHERE at<?1", [cutoff])?;
     c.execute("DELETE FROM pair_codes WHERE expires_at<?1", [at - 86400])?;

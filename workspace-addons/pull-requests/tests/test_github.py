@@ -52,6 +52,14 @@ def test_own_checks_unreadable_is_none_and_counts_no_failure(monkeypatch):
         assert g.failed_checks(URL) == frozenset() and g.own_checks_failed(URL) is False
 
 
+def test_a_repository_without_checks_has_none_to_wait_for(monkeypatch):
+    # ORCH-3824: "no checks reported" is an answer (nothing to wait for); a timeout or garbage stays None (held)
+    g = gh(monkeypatch, lambda a: (1, "", "no checks reported on the 'feature' branch"))
+    assert g.own_checks(URL) == {"failed": [], "pending": [], "cancelled": []}
+    g = gh(monkeypatch, lambda a: (124, "", "connect: timed out"))
+    assert g.own_checks(URL) is None
+
+
 def test_own_checks_read_while_some_still_run(monkeypatch):
     rows = [
         {"name": "lint", "bucket": "fail", "link": "https://github.com/acme/app/actions/runs/1/job/11",

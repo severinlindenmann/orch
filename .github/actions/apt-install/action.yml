@@ -1,0 +1,27 @@
+name: apt-install
+description: >-
+  Install Ubuntu packages on a GitHub machine, tried three times with an `apt-get update` before each try
+  (ORCH-3639: one network hiccup at the mirror failed a whole clock run). A package that is already there is
+  skipped, so the orch edge runner (no sudo, packages from scripts/edge-runner/setup.sh) never calls apt.
+inputs:
+  packages:
+    description: Space-separated Ubuntu package names.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -u
+        missing=""
+        for p in $PACKAGES; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+        [ -z "$missing" ] && { echo "already installed:$PACKAGES"; exit 0; }
+        for try in 1 2 3; do
+          if sudo apt-get update -qq && sudo apt-get install -y -qq $missing; then exit 0; fi
+          echo "::warning::apt-get install$missing failed (try $try of 3)"
+          sleep $((try * 15))
+        done
+        echo "::error::apt-get could not install$missing after 3 tries. Re-run the job; if it fails again the Ubuntu mirror is down."
+        exit 1

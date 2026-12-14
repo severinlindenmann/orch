@@ -65,9 +65,7 @@ enum BlobDiskCache {
         let fm = FileManager.default
         if !fm.fileExists(atPath: dir.path) {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            var folder = dir, values = URLResourceValues()
-            values.isExcludedFromBackup = true   // a copy of what the relay holds: never in a device or iCloud backup
-            try? folder.setResourceValues(values)
+            BackupExclusion.exclude(dir)   // a copy of what the relay holds: never in a device or iCloud backup
         }
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         let keys: [URLResourceKey] = [.contentModificationDateKey]
@@ -77,6 +75,16 @@ enum BlobDiskCache {
     }
 
     static func delete(_ dir: URL) { try? FileManager.default.removeItem(at: dir) }
+}
+
+/// Files that only mirror the relay or wait to be sent (blob cache, last lists, outbox) stay out of the device and
+/// iCloud backup (ORCH-3698): message texts must not travel to a backup, and the phone's key and sign-in never do either.
+enum BackupExclusion {
+    static func exclude(_ url: URL) {
+        var u = url, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? u.setResourceValues(values)
+    }
 }
 
 enum LocalSnapshotStore {
@@ -133,6 +141,7 @@ enum LocalSnapshotStore {
                         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                         let data = try JSONEncoder().encode(next)
                         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                        BackupExclusion.exclude(url)   // an atomic write makes a new file: mark it every time (ORCH-3698)
                     } catch {
                         LocalSnapshotStore.log.error("snapshot save failed: \(error.localizedDescription, privacy: .public)")
                     }

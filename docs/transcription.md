@@ -46,7 +46,8 @@ also send long recordings (meetings) as encrypted jobs. API: `contracts/transcri
    `orch-transcription token add workspaces`, and save it with the address on the relay admin page (Shared tools >
    Meeting transcripts), then pick the workspaces under Used by. A picked workspace gets it on its next refresh and
    hands it to orch Companion; the person's own setting (Meetings > Connect…) wins, and Turn off stays theirs.
-   Unpicking stops handing it out; it does not take the key back. A key that may have leaked: `token remove
+   Unpicking stops handing it out; it does not take the key back. orch Companion sends to a handed-over address only
+   over https, or plain http when every address of its host is this Mac or the private network (ORCH-3816). A key that may have leaked: `token remove
    workspaces` (this also ends its open jobs), make a new one and save it on the relay; every picked workspace gets it.
 
 Hosting it on our machine (sleep, start at boot, private network only, encrypted disk and swap) is its own ticket
@@ -68,7 +69,7 @@ Hosting it on our machine (sleep, start at boot, private network only, encrypted
 
 One transcription at a time (the model uses all its threads); 4 more may wait, then `busy`. Long recordings run in
 pieces of about 5 minutes cut at a quiet moment, and a short voice memo goes between two pieces. Per token: a
-per-minute limit (default 30) and at most 4 open jobs. All stored recordings together: 2 GB.
+per-minute limit on uploads (default 30; polling a job does not count) and at most 4 open jobs. All stored recordings together: 2 GB.
 
 ## Memory when idle
 

@@ -261,8 +261,9 @@ UI.tabbar=(items,o)=>{o=o||{};const nav=el('nav','tabbar'+(o.sample?' tabbar-sam
  (items||[]).forEach(it=>nav.append(tabItem(it)));return nav};
 UI.tabbar.update=(nav,items)=>{(items||[]).forEach(it=>{const n=[...nav.children].find(x=>x.dataset.tab===(it.key||it.label));if(n)fillTab(n,it)})};
 /* Short rows (ORCH-73): UI.shortGroup({title, icon:'needs'|'working'|..., count, folded, onToggle, rows, more, key}) -> <section class="card short-group">.
-   rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child}. more: {label, onClick}. */
-UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':''));const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
+   rows: {key (the ticket number), title, href, fact, side (a node: pill, chip or button), child, icon (an icon name or node:
+   the round lead, ORCH-3902), tone ('attn'|'info'|'ok'), wrap (on a phone the side goes under the words)}. more: {label, onClick}. */
+UI.shortRow=r=>{const row=el('div','short-row'+(r.child?' child':'')+(r.wrap?' short-wrap':''));if(r.icon){const i=el('span','short-ic');i.setAttribute('aria-hidden','true');if(r.tone)i.dataset.tone=r.tone;if(typeof r.icon!=='string')i.append(r.icon);else if(typeof window.icon==='function')i.innerHTML=window.icon(r.icon,16);row.append(i)}const g=el('span','grow');const t=r.href?el('a','short-title'):el('span','short-title');
  if(r.href)t.href=r.href;t.title=(r.key?r.key+' ':'')+(r.title||'');if(r.key){const k=el('span','key',r.key);t.append(k,document.createTextNode(' '))}t.append(document.createTextNode(r.title||''));g.append(t);
  if(r.fact)g.append(el('span','short-fact',r.fact));row.append(g);if(r.side){const s=el('span','short-side');s.append(r.side);row.append(s)}
  if(r.dataKey)row.dataset.key=r.dataKey;return row};
@@ -381,6 +382,31 @@ UI.startingPane=o=>{o=o||{};const st=['slow','failed'].includes(o.state)?o.state
 UI.stat=(label,value,o)=>{o=o||{};const t=el('div','stat-tile');t.append(el('span','stat-label',label),el('span','stat-value',String(value)));if(o.delta)t.append(el('span','stat-delta'+(o.dir?' '+o.dir:''),o.delta));return t};
 /* 7-day line: UI.spark([3,5,4,0,2,6,4], {label:'Last 7 days: …', tone:1..7}); an svg with one line, highest value at the top */
 UI.spark=(values,o)=>{o=o||{};const NS='http://www.w3.org/2000/svg',w=72,h=24,v=(values||[]).map(n=>Math.max(0,Number(n)||0)),max=Math.max(1,...v),last=Math.max(1,v.length-1);const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 '+w+' '+h);svg.setAttribute('class','spark');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('role','img');svg.setAttribute('aria-label',o.label||('Last '+v.length+' days: '+v.join(', ')));if(o.tone)svg.dataset.tone=String((Number(o.tone)-1)%7+1);const line=document.createElementNS(NS,'polyline');line.setAttribute('points',v.map((n,i)=>(i*w/last).toFixed(1)+','+(h-2-n*(h-4)/max).toFixed(1)).join(' '));line.setAttribute('vector-effect','non-scaling-stroke');svg.append(line);return svg};
+/* Area chart over time (ORCH-3681, Monitor's live numbers): UI.areaChart(points, {start, end, max, limit, tone, label,
+   fmt, tfmt, height, step, gap}). o.step (seconds): each point covers that long (an hour, a day), drawn as a step;
+   a pause longer than o.gap (default 1.5 steps) breaks the line. points = [{t: seconds, v: number|null}], oldest first; each is drawn at its true time between
+   o.start and o.end (a short history is not stretched: the time before the first point is a dotted base line).
+   A fixed scale 0..o.max (never auto: small noise must not look like a crisis), o.limit a dashed line, o.tone
+   calm|near|full colours line and fill. A null value breaks the line. Hover or touch shows a cross line and
+   "<tfmt(t)> · <fmt(v)>" in .area-tip. Returns <div class="area-chart">. Text by textContent only. */
+UI.areaChart=(points,o)=>{o=o||{};const W=300,H=100,box=el('div','area-chart');box.dataset.tone=['near','full'].includes(o.tone)?o.tone:'calm';if(o.height)box.style.setProperty('--area-h',Number(o.height)+'px');
+ const t0=Number(o.start)||0,t1=Math.max(t0+1,Number(o.end)||0),max=Math.max(1e-9,Number(o.max)||1),fmt=o.fmt||(v=>String(Math.round(v))),tfmt=o.tfmt||(t=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));
+ const pts=(points||[]).filter(p=>p&&Number.isFinite(Number(p.t))&&Number(p.t)>=t0-1&&Number(p.t)<=t1+1).map(p=>({t:Number(p.t),v:p.v==null||!Number.isFinite(Number(p.v))?null:Math.max(0,Math.min(max,Number(p.v)))}));
+ const X=t=>((t-t0)/(t1-t0)*W),Y=v=>(H-1-v/max*(H-2));
+ const s=document.createElementNS(NS,'svg');s.setAttribute('viewBox','0 0 '+W+' '+H);s.setAttribute('preserveAspectRatio','none');s.setAttribute('role','img');
+ const vals=pts.filter(p=>p.v!=null);s.setAttribute('aria-label',(o.label||'Chart')+(vals.length?': '+vals.length+' readings, last '+fmt(vals[vals.length-1].v):': no readings yet'));
+ const mk=(tag,cls,attrs)=>{const n=document.createElementNS(NS,tag);n.setAttribute('class',cls);for(const k in attrs)n.setAttribute(k,attrs[k]);n.setAttribute('vector-effect','non-scaling-stroke');s.append(n);return n};
+ const first=vals.length?vals[0].t:t1;if(X(first)>1)mk('line','area-before',{x1:0,y1:H-1,x2:X(first).toFixed(1),y2:H-1});
+ const step=Math.max(0,Number(o.step)||0),gap=Number(o.gap)||(step?step*1.5:Infinity);
+ let seg=[];const segs=[];for(const p of pts){if(p.v==null||(seg.length&&p.t-seg[seg.length-1].t>gap)){if(seg.length)segs.push(seg);seg=[];}if(p.v!=null)seg.push(p)}if(seg.length)segs.push(seg);
+ for(const g of segs){const xy=[];for(const p of g){xy.push([X(p.t),Y(p.v)]);if(step)xy.push([X(Math.min(t1,p.t+step)),Y(p.v)])}if(xy.length===1)xy.push([xy[0][0]+2,xy[0][1]]);
+  const line=xy.map(a=>a[0].toFixed(1)+','+a[1].toFixed(1)).join(' ');
+  mk('polygon','area-fill',{points:xy[0][0].toFixed(1)+','+H+' '+line+' '+xy[xy.length-1][0].toFixed(1)+','+H});mk('polyline','area-line',{points:line})}
+ if(o.limit!=null&&Number(o.limit)>0&&Number(o.limit)<max)mk('line','area-limit',{x1:0,x2:W,y1:Y(Number(o.limit)).toFixed(1),y2:Y(Number(o.limit)).toFixed(1)});
+ const cross=mk('line','area-cross',{x1:0,x2:0,y1:0,y2:H});cross.style.display='none';const tip=el('span','area-tip');tip.hidden=true;box.append(s,tip);
+ const at=e=>{if(!vals.length)return;const r=s.getBoundingClientRect();const t=t0+(Math.max(0,Math.min(r.width,e.clientX-r.left))/Math.max(1,r.width))*(t1-t0);let b=vals[0];for(const p of vals)if(Math.abs(p.t-t)<Math.abs(b.t-t))b=p;const x=X(b.t).toFixed(1);cross.setAttribute('x1',x);cross.setAttribute('x2',x);cross.style.display='';tip.textContent=tfmt(b.t)+' · '+fmt(b.v);tip.hidden=false};
+ const off=()=>{cross.style.display='none';tip.hidden=true};s.addEventListener('pointermove',at);s.addEventListener('pointerdown',at);s.addEventListener('pointerleave',off);s.addEventListener('pointercancel',off);
+ return box};
 /* Progress with a label: UI.progress(3, 5, 'steps'[, 'Name read out', default Progress]) */
 UI.progress=(value,max,unit,label)=>{const w=el('div','progress-labeled'),bar=el('div','progress');bar.setAttribute('role','progressbar');bar.setAttribute('aria-label',label||'Progress');bar.setAttribute('aria-valuetext',value+' of '+max+(unit?' '+unit:''));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax',String(max));bar.setAttribute('aria-valuenow',String(value));const f=el('span');f.style.width=Math.max(0,Math.min(100,max?value/max*100:0))+'%';bar.append(f);const t=el('div','progress-text');t.append(el('span','',value+' of '+max+(unit?' '+unit:'')));w.append(bar,t);return w};
 /* Sheet: UI.sheet('Title', node) opens the side sheet (native dialog, same lifecycle as every dialog); returns the dialog */
@@ -450,7 +476,12 @@ UI.docBox=(p,hTag)=>{p=p||{};const d=el('div','doc');const st=p.status;
 /* diff lines (ORCH-429): a file's name above its lines, a risky line marked red with why (l.risk) */
  if(Array.isArray(p.diff)&&p.diff.length){const r=el('div','doc-diff');let last=null;p.diff.forEach(l=>{if(l.file&&l.file!==last)r.append(el('div','doc-diff-file',l.file));last=l.file||last;
    const row=el('div','doc-line '+(l.op==='+'?'add':'del')+(l.risk?' risk':''),l.op+' '+l.text);if(l.risk)row.append(el('span','doc-risk',l.risk));r.append(row)});d.append(r)}
- if(p.heading)d.append(el(hTag||'h4','',p.heading));(p.paras||[]).forEach(x=>d.append(el('p','',x)));
+ if(p.heading)d.append(el(hTag||'h4','',p.heading));
+/* ORCH-3934: a Markdown file on a card (orch ask --file notes.md) reads formatted: headings, lists, code blocks,
+   through the one safe Markdown renderer of the file viewer (text only via textContent). The card keeps the file's
+   blank-line paragraphs, so joined again they are the file's text. Without the file viewer: plain paragraphs. */
+ const md=Array.isArray(p.paras)&&p.paras.length&&(p.md===true||/\.(md|markdown)$/i.test(String(p.heading||'')))&&window.FileViewer&&window.FileViewer.renderMd;
+ if(md)d.append(md(p.paras.join('\n\n')));else(p.paras||[]).forEach(x=>d.append(el('p','',x)));
  if(Array.isArray(p.rows)&&p.rows.length){const ul=el('ul','doc-rows');p.rows.forEach(r=>{if(!r||!r.title)return;const li=el('li','doc-row');li.append(el('span','doc-row-title',r.title));
    if(r.key)li.append(el('span','chip doc-row-key',r.key));if(r.n)li.append(el('span','doc-row-n','#'+r.n));ul.append(li)});d.append(ul)}
  if(p.steps){const ol=el('ol');p.steps.forEach(x=>ol.append(el('li','',x)));d.append(ol)}
@@ -728,7 +759,15 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(pr){acts.hidden=true;stage.append(pairView(pr));change();return}acts.hidden=false;
   cur=card(items[idx]);const a=ans[items[idx].id];
   if(a){const t=el('div','swipe-was');t.append(ic('check',14),'You answered: '+ansWord(a)+'. A new answer is added, the old one stays on the ticket.');const sf=cur.querySelector('.swipe-foot');sf.classList.remove('empty');sf.prepend(t)}
-  stage.append(cur);syncWords();numKeys();wire(cur);/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);shownId=items[idx].id;change()};
+  stage.append(cur);syncWords();numKeys();wire(cur);/* W-039 (owner 28 Nov): a card a person opens (the next one, a row of the list) comes in with the kit's motion, in every mode; the deck's first card stays still */if(shownId!=null&&shownId!==items[idx].id&&window.orch&&window.orch.enter)window.orch.enter(cur);const fresh=shownId!==items[idx].id;shownId=items[idx].id;change();if(fresh)answersInView(cur)};
+ /* ORCH-3733 (UX audit 10 Dec, finding 2): on a phone the answer bar is pinned (sticky) at the bottom. A card that opens
+    with its last answer under the bar moves up just so far that the answer shows, never past the card's own top, so
+    its question stays in sight. Only when the card is new on screen; never while the person scrolls. */
+ const answersInView=c=>typeof requestAnimationFrame==='function'&&requestAnimationFrame(()=>{if(!c||!c.isConnected||acts.hidden||typeof getComputedStyle!=='function'||getComputedStyle(acts).position!=='sticky')return;
+  const opts=c.querySelectorAll('.swipe-opt'),last=opts[opts.length-1];if(!last)return;
+  const need=Math.ceil(last.getBoundingClientRect().bottom+8-acts.getBoundingClientRect().top);if(need<=0)return;
+  const tb=document.querySelector('.topbar'),top=tb&&/fixed|sticky/.test(getComputedStyle(tb).position)?tb.getBoundingClientRect().bottom:0;
+  const room=Math.floor(c.getBoundingClientRect().top-top-8);if(room>0)window.scrollBy(0,Math.min(need,room))});
  /* ORCH-2184: with decisionFirst the answers in the bar are 1 2 3 (left to right) and their digits show on them */
  let shownId=null;const keyed=()=>acts.hidden?[]:[talkBtn,noBtn,okBtn,...(ownRow.hidden?[]:ownRow.children)].filter(b=>!b.hidden&&!b.disabled);
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
@@ -792,9 +831,15 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   box.append(head,panes);return box};
  const step=d=>{const w=waiting(),at=w.indexOf(idx),to=w[at+d];if(to!=null)jump(to)};
  const syncJump=pr=>{const w=waiting(),at=w.indexOf(idx);jPos.textContent=pr?'2 side by side':w.length?(Math.max(at,0)+1)+' of '+w.length:'';jPrev.hidden=jNext.hidden=!!pr||w.length<2;jPrev.disabled=at<=0;jNext.disabled=at<0||at>=w.length-1};
+ const TALLY=[['answered','comment','answered','answered'],['good','check','looks good','look good'],['back','undo','sent back for changes','sent back for changes'],['keep','play','keep working','keep working'],['not','x','not done','not done'],['gone','minus','discarded','discarded']];
+ const tallyOf=a=>{const v=a&&a.verdict,it=a&&a.item||{};if(!v||v==='later')return '';if(v==='discard')return 'gone';
+  if(it.kind==='choice'||((isOpt(it)||ownAnswers(it))&&v!=='talk'))return 'answered';/* a question: any answer to it is an answer */
+  if(it.kind==='check'&&v!=='ok')return 'keep';return v==='ok'?'good':v==='talk'?'back':'not'};
  const summary=()=>{const d=el('div','swipe-done');d.append(UI.statusIcon('done'),el('h3','',"You've answered everything in this review."));
-  const t=el('div','tally'),c=v=>Object.values(ans).filter(x=>x.verdict===v).length;[['ok','check','approved'],['no','x','not done'],['talk','mic','sent back for changes']].forEach(([v,i,l])=>{const s=el('span');s.append(ic(i,16),c(v)+' '+l);t.append(s)});
-  d.append(t,el('p','',"Each ticket shows what happens next. Answers are on the ticket, under its questions."));return d};
+  /* ORCH-3775: counted by what each answer was, no yes-word of L2; a question you answered is answered; no zero lines */
+  const t=el('div','tally'),n={};Object.values(ans).forEach(a=>{const k=tallyOf(a);if(k)n[k]=(n[k]||0)+1});
+  TALLY.forEach(([k,i,one,many])=>{if(!n[k])return;const s=el('span');s.append(ic(i,16),n[k]+' '+(n[k]===1?one:many));t.append(s)});
+  if(t.children.length)d.append(t);d.append(el('p','',"Each ticket shows what happens next. Answers are on the ticket, under its questions."));return d};
  /* drag */
  const dirOf=(dx,dy)=>Math.abs(dy)>Math.abs(dx)*1.1?(dy>0?'down':'up'):dx>0?'right':'left';
  const show=(c,dx,dy)=>{const w=stage.clientWidth||1,hgt=stage.clientHeight||1;c.style.transform=`translate(${dx}px,${dy}px) rotate(${dx/w*12}deg)`;
@@ -1186,4 +1231,62 @@ UI.subagent=(c,o)=>{c=c||{};o=o||{};const state=SUB_WORD[c.state]?c.state:'done'
   card.append(body);set(!!(key&&subOpen.has(key)))}
  if(key){const was=subSeen.get(key);if(was==='running'&&state!=='running')card.classList.add('subagent-just');subSeen.set(key,state);if(subSeen.size>200)subSeen.delete(subSeen.keys().next().value)}
  return card};
+/* Search palette (ORCH-3699, owner picked A on 11 Dec): one window from the menu's Search row or Ctrl/Cmd K on any page.
+   o.items(q) -> [{head, rows:[{id, label, icon, key, hint, href, run}]}]: the groups for what is typed so far, drawn as one
+   list (role listbox on the field, aria-activedescendant); arrows choose, Enter opens (href) or runs (run), Esc or the
+   esc button close it. o.placeholder, o.label, o.foot (one quiet line under the list), o.none(q) (words when nothing
+   matches). Returns {open(), close(), toggle(), redraw(), el}; the window is made on the first open. */
+UI.palette=o=>{let d=null,input=null,list=null,at=0,rows=[];const api={el:null};
+ const icon=(name)=>{if(!name||typeof window.icon!=='function')return null;const t=document.createElement('template');t.innerHTML=window.icon(name,16);return t.content};
+ const mark=()=>{rows.forEach((r,i)=>{r.node.setAttribute('aria-selected',String(i===at));r.node.classList.toggle('is-on',i===at)});const on=rows[at];if(on){input.setAttribute('aria-activedescendant',on.node.id);on.node.scrollIntoView?.({block:'nearest'})}else input.removeAttribute('aria-activedescendant')};
+ const choose=i=>{const r=rows[i];if(!r)return;const row=r.row;Promise.resolve(d.close()).then(()=>{if(row.href)location.href=row.href;else if(typeof row.run==='function')row.run()})};
+ api.redraw=()=>{if(!d)return;const q=input.value.trim();let groups=[];try{groups=(o.items?o.items(q):[])||[]}catch(e){groups=[]}
+  rows=[];list.textContent='';let n=0;
+  groups.filter(g=>g&&Array.isArray(g.rows)&&g.rows.length).forEach((g,gi)=>{const head=el('p','palette-head',g.head||'');head.id='palette-h'+gi;head.setAttribute('role','presentation');const box=el('div','palette-group');box.setAttribute('role','group');box.setAttribute('aria-labelledby',head.id);
+   g.rows.forEach(row=>{const it=el('div','palette-row');it.id='palette-r'+(n++);it.setAttribute('role','option');if(row.id)it.dataset.key='palette-'+row.id;const ic=icon(row.icon);if(ic){const w=el('span','palette-ic');w.setAttribute('aria-hidden','true');w.append(ic);it.append(w)}
+    const name=el('span','palette-name');if(row.key)name.append(el('span','palette-key',row.key),' ');name.append(row.label||'');it.append(name);if(row.hint)it.append(el('span','palette-hint',row.hint));
+    const i=rows.length;it.addEventListener('mousemove',()=>{if(at!==i){at=i;mark()}});it.addEventListener('click',()=>choose(i));rows.push({row,node:it});box.append(it)});
+   list.append(head,box)});
+  if(!rows.length){const none=el('p','palette-none meta',o.none?o.none(q):'Nothing found.');none.setAttribute('role','status');list.append(none)}
+  at=Math.min(at,Math.max(0,rows.length-1));input.setAttribute('aria-expanded',String(!!rows.length));mark()};
+ const make=()=>{d=el('dialog','dialog palette ui-bottom-close');d.setAttribute('aria-label',o.label||'Search');
+  const top=el('div','palette-top'),ic=icon('search');if(ic){const w=el('span','palette-ic');w.setAttribute('aria-hidden','true');w.append(ic);top.append(w)}
+  input=el('input','palette-q');input.type='text';input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-controls','palette-list');input.setAttribute('aria-label',o.label||'Search');input.placeholder=o.placeholder||'Search';input.autocomplete='off';input.spellcheck=false;
+  const esc=el('button','palette-esc');esc.type='button';esc.setAttribute('aria-label','Close');esc.append(el('kbd','','esc'));esc.onclick=()=>d.close();top.append(input,esc);
+  list=el('div','palette-list');list.id='palette-list';list.setAttribute('role','listbox');list.setAttribute('aria-label',o.label||'Search');
+  d.append(top,list);if(o.foot)d.append(el('p','palette-foot meta',o.foot));
+  input.addEventListener('input',()=>{at=0;api.redraw()});
+  input.addEventListener('keydown',e=>{if(e.isComposing)return;const k=e.key;if(k==='ArrowDown'||k==='ArrowUp'){e.preventDefault();if(rows.length){at=(at+(k==='ArrowDown'?1:-1)+rows.length)%rows.length;mark()}}else if(k==='Enter'){e.preventDefault();choose(at)}});
+  document.body.append(d);api.el=d};
+ api.open=()=>{if(!d)make();if(d.open){input.focus();input.select();return}input.value='';at=0;api.redraw();d.showModal();input.focus()};
+ api.close=()=>d&&d.open?d.close():undefined;
+ api.toggle=()=>d&&d.open?api.close():api.open();
+ return api};
+/* Pictures and files in a chat message (ORCH-3603; the owner picked draft A on ORCH-3413): pictures sit in the bubble
+   in their own shape, as on the phone; a click opens them large with Previous and Next (UI.reviewViewer). One picture
+   is up to 240 px wide, two stand side by side, from three on they are a grid of square tiles (nine shown; the ninth
+   says how many more). Every picture has a height cap. Any other file is one row: an icon, its name and its size.
+   UI.msgMedia(items, o) -> <div class="msg-media"> or null. items: [{name, src, picture, size (bytes or words), href,
+   alt}]; a picture needs src. o.grid: square tiles whatever the count (a list of a chat's media). o.scope: a page that repaints in place opens pictures with one click handler of its
+   own (UI.msgMediaOpen) and passes true; without it a click opens this message's pictures. Text only by textContent.
+   UI.msgMediaOpen(button, scope, o): opens every picture in scope (a whole chat), in order, at the one clicked.
+   Gallery: Chat media. */
+const MEDIA_SHOWN=9;
+UI.sizeWords=n=>typeof n!=='number'||!isFinite(n)||n<0?'':n<1024?n+' B':n<1048576?Math.max(1,Math.round(n/1024))+' KB':(n/1048576).toFixed(1)+' MB';
+UI.msgMediaOpen=(button,scope,o)=>{o=o||{};if(!button||!UI.reviewViewer)return null;const all=[...((scope||button.parentNode).querySelectorAll('.msg-pic'))];
+ const i=Math.max(0,all.indexOf(button));return UI.reviewViewer(all.map(b=>{const im=b.querySelector('img'),src=im?im.getAttribute('src'):'';return {label:b.dataset.name||'',src,open:src,preview:{type:'img',alt:im?im.alt:''}}}),i,{title:o.title||'Pictures in this chat',opener:button})};
+UI.msgMedia=(items,o)=>{o=o||{};items=(items||[]).filter(x=>x&&typeof x.name==='string'&&x.name);if(!items.length)return null;
+ const pics=items.filter(x=>x.picture&&x.src),files=items.filter(x=>!(x.picture&&x.src)),box=el('div','msg-media');
+ if(pics.length){const n=pics.length,g=el('div','msg-pics'+(n>=3||o.grid?' grid':''));g.dataset.count=String(o.grid?3:Math.min(n,3));
+  pics.forEach((p,i)=>{const b=el('button','msg-pic'),more=i===MEDIA_SHOWN-1&&n>MEDIA_SHOWN?n-MEDIA_SHOWN:0;b.type='button';b.title=p.name;b.dataset.name=p.name;
+   b.setAttribute('aria-label','Open '+p.name+' large'+(more?' ('+more+' more pictures)':''));if(i>=MEDIA_SHOWN)b.hidden=true;/* still in the viewer's row */
+   const im=el('img');im.src=p.src;im.alt=p.alt||p.name;im.loading='lazy';im.decoding='async';b.append(im);
+   if(more){const m=el('span','msg-pic-more','+'+more);m.setAttribute('aria-hidden','true');b.append(m)}
+   if(!o.scope)b.onclick=()=>UI.msgMediaOpen(b,box,{title:'Pictures in this message'});g.append(b)});box.append(g)}
+ if(files.length){const list=el('div','msg-files');files.forEach(f=>{const a=el(f.href?'a':'span','file-chip msg-file');
+   if(f.href){a.href=f.href;a.setAttribute('download',String(f.name).split('/').pop())}
+   const ic=el('span','msg-file-ic');ic.setAttribute('aria-hidden','true');if(window.icon)ic.innerHTML=window.icon(f.picture?'image':'file',18);
+   const words=el('span','msg-file-words'),size=typeof f.size==='number'?UI.sizeWords(f.size):String(f.size||'');
+   words.append(el('span','msg-file-name',f.name));if(size)words.append(el('span','meta',size));a.append(ic,words);list.append(a)});box.append(list)}
+ return box};
 })();

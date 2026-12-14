@@ -5,6 +5,7 @@ Everything else in the file (add-on tables, the user's own lines and comments) i
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -16,9 +17,9 @@ import unicodedata
 from pathlib import Path
 
 from orch import procs
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 
-NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}\Z")
 _HEADER = re.compile(r"^\s*\[\[?\s*([^\]\[]+?)\s*\]\]?\s*(#.*)?$")
 
 
@@ -26,14 +27,45 @@ def path(root: Path) -> Path:
     return root / ".orch" / "config.toml"
 
 
+@contextlib.contextmanager
+def _writing(lock: Path, what: Path):
+    """One writer at a time for a settings file: the read, the change and the replace happen under one lock,
+    so two writes at once never lose each other's settings (ORCH-3719)."""
+    with procs.file_lock(lock, wait=10.0) as got:
+        if not got:
+            raise LockBusy(f"{what} is busy: another orch command is changing it. Try again in a moment.")
+        yield
+
+
+def _read_for_write(p: Path) -> dict:
+    """The JSON document a write changes. A missing file is empty; a file that is there but cannot be read
+    right now (antivirus, OneDrive, a sharing violation) refuses, so the write never wipes the other
+    workspaces' entries in it. A broken file is replaced (it is unreadable for every reader anyway)."""
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except OSError as e:
+        raise Refused(
+            f"orch could not read {p} just now ({e.strerror or e}). Close the program that holds it, then "
+            "try again."
+        ) from None
+    except ValueError:
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
 def read(root: Path) -> dict:
     p = path(root)
     if not p.is_file():
         return {}
     try:
-        return tomllib.loads(p.read_text(encoding="utf-8"))
+        # utf-8-sig: Notepad and Set-Content -Encoding utf8 put a byte order mark first (ORCH-3724)
+        return tomllib.loads(p.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-        raise Refused(f"{p} is not valid TOML ({e}). Fix it, or remove the line you added last.") from None
+        raise Refused(
+            f"{p} is not valid TOML ({e}). Fix it (save it as UTF-8), or remove the line you added last."
+        ) from None
 
 
 # ---- THE trust rule: orch runs a settings-supplied agent command only if THIS person approved exactly that
@@ -219,12 +251,14 @@ def set_permissions(root: Path, value: str, by: str = "human:owner") -> str:
             f"orch config set workspace.permissions {value}"
         )
     p = _perm_file()
-    try:
-        doc = json.loads(p.read_text(encoding="utf-8"))
-        doc = doc if isinstance(doc, dict) else {}
-    except (OSError, ValueError):
-        doc = {}
-    doc[_perm_key(root)] = value
+    with _writing(p.with_name(".permissions.lock"), p):
+        doc = _read_for_write(p)
+        doc[_perm_key(root)] = value
+        _write_private(p, doc)
+    return value
+
+
+def _write_private(p: Path, doc: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
     try:
@@ -234,7 +268,6 @@ def set_permissions(root: Path, value: str, by: str = "human:owner") -> str:
         procs.replace(tmp, p)
     finally:
         tmp.unlink(missing_ok=True)
-    return value
 
 
 # ------------------------------------------------------------------ separate copies (per machine)
@@ -277,24 +310,17 @@ def _copies_get(root: Path | None, key: str):
 
 
 def _copies_set(root: Path, key: str, value) -> None:
-    doc = _copies_doc()
-    mine = doc.get(_perm_key(root))
-    mine = dict(mine) if isinstance(mine, dict) else {}
-    if value is None:
-        mine.pop(key, None)
-    else:
-        mine[key] = value
-    doc[_perm_key(root)] = mine
     p = _copies_file()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(json.dumps(doc, indent=1).encode("utf-8"))
-        procs.replace(tmp, p)
-    finally:
-        tmp.unlink(missing_ok=True)
+    with _writing(p.with_name(".copies.lock"), p):
+        doc = _read_for_write(p)
+        mine = doc.get(_perm_key(root))
+        mine = dict(mine) if isinstance(mine, dict) else {}
+        if value is None:
+            mine.pop(key, None)
+        else:
+            mine[key] = value
+        doc[_perm_key(root)] = mine
+        _write_private(p, doc)
 
 
 def diag_enabled(root: Path | None) -> bool:
@@ -1386,8 +1412,13 @@ def set_key(root: Path, table: str, key: str, value: str | int | bool | None) ->
     """Set `key = "value"` inside [table], creating the table (and file) when needed.
     `None` removes the key (and writes nothing when there is none). A retired key (RETIRED_KEYS) goes on the
     way."""
+    with _writing(root / ".orch" / "run" / "config.lock", path(root)):
+        _set_key(root, table, key, value)
+
+
+def _set_key(root: Path, table: str, key: str, value: str | int | bool | None) -> None:
     p = path(root)
-    lines = _drop_retired(p.read_text(encoding="utf-8").splitlines(keepends=True) if p.is_file() else [])
+    lines = _drop_retired(p.read_text(encoding="utf-8-sig").splitlines(keepends=True) if p.is_file() else [])
     if value is None and not any(re.match(rf"^\s*{re.escape(key)}\s*=", x) for x in lines):
         return
     p.parent.mkdir(parents=True, exist_ok=True)

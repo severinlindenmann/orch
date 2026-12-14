@@ -226,3 +226,49 @@ def test_find_is_fast_with_2000_notes(tmp_path: Path) -> None:
     hits = vault.find("needle")
     assert [n.id for n, _ in hits] == ["Note 1234"]
     assert time.perf_counter() - start < 1.0
+
+
+def test_change_refused_when_note_changed_since_it_was_read(tmp_path: Path) -> None:
+    from orch_personal.notes import version
+
+    path = put(tmp_path, "From helpers/Plan", "first")
+    vault = Vault(tmp_path)
+    seen = version(vault.text("From helpers/Plan"))
+    path.write_text("the person typed this", encoding="utf-8")  # the person edits after the helper read
+    with pytest.raises(Refused, match="changed since you read it"):
+        vault.change("From helpers/Plan", "helper version", based_on=seen)
+    assert path.read_text(encoding="utf-8") == "the person typed this"
+    assert vault.change("From helpers/Plan", "helper version", based_on=version("the person typed this"))
+    assert path.read_text(encoding="utf-8") == "helper version"
+
+
+def test_change_keeps_the_note_mode(tmp_path: Path) -> None:
+    path = put(tmp_path, "From helpers/Shared", "old")
+    path.chmod(0o644)
+    Vault(tmp_path).change("From helpers/Shared", "new")
+    assert path.read_text(encoding="utf-8") == "new"
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_file_named_with_a_backslash_is_skipped_not_fatal(tmp_path: Path) -> None:
+    """ORCH-3826: a legal name on macOS and Linux must not break list, find and show for every other note."""
+    put(tmp_path, "Fine", "needle")
+    (tmp_path / "a\\b.md").write_text("odd", encoding="utf-8")
+    vault = Vault(tmp_path)
+    assert [n.id for n in vault.notes()] == ["Fine"]
+    assert [n.id for n, _ in vault.find("needle")] == ["Fine"]
+    assert vault.text("Fine") == "needle"
+
+
+def test_umlaut_names_match_composed_and_decomposed(tmp_path: Path) -> None:
+    import unicodedata
+
+    from orch_personal import api
+
+    decomposed = unicodedata.normalize("NFD", "Übersicht")
+    put(tmp_path, "Projects/" + decomposed, "x")
+    vault = Vault(tmp_path)
+    allowed = {n.id for n in vault.notes()}
+    got = api._get_allowed(vault, unicodedata.normalize("NFC", "Übersicht"), allowed)
+    assert got.id == "Projects/" + decomposed

@@ -16,8 +16,9 @@ module.exports = {
     must(await start.isVisible(), 'with a helper, Start now is not offered');
     must(/primary/.test(await save.getAttribute('class')) && !/primary/.test(await start.getAttribute('class')), 'Save ticket must be the filled button, not Start now');
     const words = (await form.locator('.new-ticket-what').allInnerTexts()).join(' ');
-    must(/no work starts/.test(words) || /Nothing starts/.test(words), 'the line under the buttons does not say Save starts nothing');
-    must(/may cost money/.test(words), 'the cost of Start now is not said');
+    // ORCH-3743: Save says first what it costs, then that the work does not start
+    must(/The work does not start|nothing starts/i.test(words) && /Costs nothing|Saving costs|paid helper time/.test(words), 'the line under the buttons does not say what Save costs and that it starts nothing');
+    must(/uses paid helper time/.test(words), 'the cost of Start now is not said');
     const order = await form.evaluate(f => {
       const y = el => el.getBoundingClientRect().top;
       const q = s => f.querySelector(s);

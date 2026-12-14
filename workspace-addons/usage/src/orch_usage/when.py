@@ -97,7 +97,8 @@ def to_utc(text: str) -> datetime:
 
 def next_reset(row: dict, now: datetime, tz: tzinfo | None) -> str | None:
     """When the account starts again next, to the minute (UTC), or None when Usage does not know.
-    A subscription: its week window's reset, else its 5-hour window's. A monthly limit: the 1st, 00:00."""
+    A subscription: its week window's reset, else its 5-hour window's. A monthly limit: the 1st, 00:00, or its own
+    reset day when it has one (a credit that starts again on the 17th)."""
     use = row.get("use") or {}
     for name in ("week", "5h"):
         at = (use.get(name) or {}).get("resets_at")
@@ -108,7 +109,12 @@ def next_reset(row: dict, now: datetime, tz: tzinfo | None) -> str | None:
                 continue
             if t > now:
                 return stamp(t)
-    if any(lim.get("period") == "month" for lim in (row.get("rule") or {}).get("limits", [])):
+    months = [lim for lim in (row.get("rule") or {}).get("limits", []) if lim.get("period") == "month"]
+    if months and isinstance(months[0].get("since"), str):
+        from . import store
+
+        return stamp(store.month_window(months[0], now)[1])
+    if months:
         local = now.astimezone(tz)
         first = (local.replace(day=1) + timedelta(days=32)).replace(day=1)
         return stamp(_wall(first, 0, 0, tz))

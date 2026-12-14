@@ -1,5 +1,5 @@
-// Owner feedback 14 Nov fb22: add-on pages are slow to open the first time. Their views are fetched in the background
-// once, so the first click already has something to show; hovering a menu entry fetches it right away.
+// Owner feedback 14 Nov fb22: add-on pages are slow to open the first time: hovering a menu entry fetches its view
+// right away (the server pulls each once at its start). ORCH-3569: a page load no longer fetches them all.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -30,16 +30,11 @@ const LIST = [
   {name:'phone', active:true},
 ];
 
-test('fb22: the views of the add-ons that have one are fetched once in the background, not the pages', async () => {
+test('ORCH-3569: a page load fetches no add-on view by itself (each was 1.5-3.9 s over the private address)', () => {
   const {c, fetched, timers} = context(LIST);
-  c.warmAddons();
-  assert.deepEqual(fetched, [], 'nothing at once: the first screen comes first');
-  assert.ok(timers.length, 'a later, quiet start');
-  for (const [fn] of timers.splice(0)) await fn();
-  for (const [fn] of timers.splice(0)) await fn();
-  assert.deepEqual(fetched, ['/api/addon/automation']);
-  c.warmAddons();
-  assert.equal(timers.length, 0, 'only once per visit');
+  assert.equal(typeof c.warmAddons, 'undefined', 'no background fetch of every add-on after a load');
+  assert.deepEqual(fetched, []);
+  assert.equal(timers.length, 0);
 });
 
 test('fb22: hovering a menu entry fetches that view when it is not there yet, and only then', async () => {

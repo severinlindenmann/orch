@@ -436,3 +436,109 @@ def test_ticket_list_ext_gives_only_tickets_with_that_addon_data(proj, run):
     assert json.loads(run("ticket", "list", "--ext", "relay", "--json")[1]) == []  # done: only with --all
     assert {b, c} <= {r["id"] for r in json.loads(run("ticket", "list", "--json")[1])}
     assert tickets.list_all(proj, ext="relay")[0]["id"] == a
+
+
+def test_a_loop_without_a_registry_entry_is_alive_while_its_heartbeat_is_fresh(proj, monkeypatch):
+    """ORCH-3906: `python -m orch_monitor run` started by hand: not in running.json, .orch/run/<add-on>/alive
+    fresh (the Monitor touches it with every now.json)."""
+    import os
+    import time
+
+    from orch import services
+
+    monkeypatch.setattr(services, "_services", lambda root: {"monitor": {}})
+    monkeypatch.setattr(services, "running", lambda **_: [])
+    now = proj / ".orch" / "run" / "monitor" / "alive"
+    now.parent.mkdir(parents=True, exist_ok=True)
+    now.write_text("", encoding="utf-8")
+    (row,) = services.workspace_rows(proj)
+    assert row["running"] is True and not any(r["id"] == "core:down:monitor" for r in compute(proj))
+    old = time.time() - 600  # the loop stopped writing: really not running
+    os.utime(now, (old, old))
+    (row,) = services.workspace_rows(proj)
+    assert row["running"] is False
+    now.unlink()
+    (row,) = services.workspace_rows(proj)
+    assert row["running"] is False
+
+
+def test_a_start_hold_over_30_minutes_is_named_until_it_is_lifted(proj, run):
+    """ORCH-4047: 38 tickets waited 36 h on "Monitor: Processor overloaded" after the load was fine again."""
+    from orch import startask
+
+    run("init")
+    old, fresh = _ticket(run, "Old"), _ticket(run, "Fresh")
+    for tid in (old, fresh):
+        startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+
+    def op(t):
+        t["waiting_on"]["at"] = "2026-12-10T17:33:00Z"
+
+    tickets.apply_op(proj, old, op, by="human:t")
+    (row,) = _rows(run)
+    key = tickets.load(proj, old).get("key") or old
+    assert row["id"] == f"core:wait:{old}" and row["kind"] == "overdue-wait"
+    assert '"Monitor: Processor overloaded."' in row["text"] and "longer than a hold lasts" in row["text"]
+    assert row["cli"] == f"orch run start {key}" and row["since"] == "2026-12-10T17:33:00Z"
+    assert startask.lift(proj, old, "hello", "fine again")
+    assert _rows(run) == []
+
+
+# ---- ORCH-4076: a release deploy that waits (its card not saved, or a day unanswered) is a row
+def _keeper(proj, deploy, role=None):
+    from orch import runs
+
+    d = runs.run_dir(proj)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "release-keeper.json").write_text(json.dumps({"deploy": deploy}), encoding="utf-8")
+
+
+def _ago(hours):
+    from datetime import UTC, datetime, timedelta
+
+    return (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+
+
+def test_a_deploy_card_not_saved_is_a_row_with_its_reason_and_next_try(proj, run):
+    assert run("init")[0] == 0
+    tid = _ticket(run, "Release keeper")
+    assert run("config", "set", "github.release_keeper", tid)[0] == 0
+    _keeper(
+        proj,
+        {
+            "n": 80,
+            "what": "publish and relay",
+            "at": _ago(2),
+            "ask_attempts": 2,
+            "ask_error": "The deploy question was not saved: A question is one short sentence",
+            "ask_next": "2026-12-14T15:00:00+00:00",
+        },
+    )
+    rows = [r for r in _rows(run) if r["kind"] == "release:deploy"]
+    assert len(rows) == 1
+    r = rows[0]
+    assert r["id"] == "core:deploy:80" and r["tone"] == "warn" and r["ticket"] == tid
+    assert r["title"] == "Release 80 is not deployed"
+    assert "one short sentence" in r["text"] and "15:00 UTC" in r["text"]
+
+
+def test_a_deploy_waiting_a_day_is_red_also_with_its_card_saved(proj, run):
+    assert run("init")[0] == 0
+    _keeper(proj, {"n": 80, "what": "relay", "at": _ago(3), "qid": "q4"})
+    assert [r for r in _rows(run) if r["kind"] == "release:deploy"] == []  # the card itself is the row
+    _keeper(proj, {"n": 80, "what": "relay", "at": _ago(25), "qid": "q4"})
+    (r,) = [r for r in _rows(run) if r["kind"] == "release:deploy"]
+    assert r["tone"] == "bad" and "answer its deploy card" in r["text"] and r["ticket"] is None
+    _keeper(proj, {"n": 80, "what": "relay", "at": _ago(73), "ask_error": "x"})
+    (r,) = [r for r in _rows(run) if r["kind"] == "release:deploy"]
+    assert r["tone"] == "bad" and "not saved (x)" in r["text"]
+
+
+def test_no_deploy_row_without_a_waiting_deploy(proj, run):
+    assert run("init")[0] == 0
+    _keeper(proj, None)
+    assert _rows(run) == []
+    from orch import runs
+
+    (runs.run_dir(proj) / "release-keeper.json").write_text("not json", encoding="utf-8")
+    assert _rows(run) == []

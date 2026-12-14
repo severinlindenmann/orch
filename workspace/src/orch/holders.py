@@ -178,6 +178,19 @@ def _alive(note: dict) -> bool:
 def holder(root: Path, tid: str, now: float | None = None) -> dict | None:
     """The live outside session that holds tid ({"by", "tool", "at"}), else None. The calling session
     itself never counts (its own `orch run start` is a hand-over it asked for)."""
+    note = _live_note(root, tid, now)
+    if not note or note.get("pid") == _own_agent(note):
+        return None
+    return {k: note.get(k) for k in ("by", "tool", "at")}
+
+
+def working(root: Path, tid: str, now: float | None = None) -> bool:
+    """ORCH-3558: an agent session outside orch's runs wrote on tid lately and still runs, whoever asks
+    (the dispatcher and the orphan sweep leave such a ticket alone)."""
+    return _live_note(root, tid, now) is not None
+
+
+def _live_note(root: Path, tid: str, now: float | None = None) -> dict | None:
     note = _read(root).get(tid)
     if not note:
         return None
@@ -187,11 +200,7 @@ def holder(root: Path, tid: str, now: float | None = None) -> dict | None:
             return None
     except (TypeError, ValueError):
         return None
-    if not _alive(note):
-        return None
-    if note.get("pid") == _own_agent(note):
-        return None
-    return {k: note.get(k) for k in ("by", "tool", "at")}
+    return note if _alive(note) else None
 
 
 def _own_agent(note: dict) -> int | None:
@@ -205,9 +214,16 @@ def _own_agent(note: dict) -> int | None:
 
 
 def forget(root: Path, tid: str) -> None:
-    data = _read(root)
-    if data.pop(tid, None) is not None:
-        _write(root, data)
+    """Drop tid's note, under the same lock as touch (ORCH-3978): another session's note written meanwhile
+    is kept. Not had in time: the note stays, and an ended session's note holds nothing anyway."""
+    try:
+        with procs.file_lock(_path(root).with_suffix(".lock"), 5.0) as got:
+            if got:
+                data = _read(root)
+                if data.pop(tid, None) is not None:
+                    _write(root, data)
+    except OSError:
+        return
 
 
 QUIET_MINUTES = 30  # a holder quiet this long may be a session left open: the page offers Take over first

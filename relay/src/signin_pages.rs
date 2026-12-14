@@ -26,6 +26,8 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 
 const COOKIE: &str = "orch_signin";
+/// The known-browser cookie: set after a full sign-in, see `si::KNOWN_SECS`.
+const KNOWN: &str = "orch_known";
 const SHELL: &str = include_str!("../web/signin.html");
 const SETUP: &str = include_str!("../web/signin-setup.html");
 const SETUP_JS: &str = include_str!("../web/signin-setup.js");
@@ -157,13 +159,17 @@ fn same_origin(app: &AppState, h: &HeaderMap) -> bool {
 }
 
 fn cookie(h: &HeaderMap) -> Option<String> {
+    cookie_named(h, COOKIE)
+}
+
+fn cookie_named(h: &HeaderMap, name: &str) -> Option<String> {
     h.get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(';'))
         .find_map(|p| {
             p.trim()
-                .strip_prefix(&format!("{COOKIE}="))
+                .strip_prefix(&format!("{name}="))
                 .map(str::to_string)
         })
         .filter(|v| !v.is_empty())
@@ -381,7 +387,15 @@ async fn password_step(
             .flatten()
         });
         let key = si::person_key(person.as_deref(), &typed);
-        if si::person_blocked(&c, &key) {
+        // a browser this person used to sign in before counts its own wrong tries: strangers who used up the
+        // person's count do not lock it out (its wrong tries still count for the person too)
+        let bkey = match (person.as_deref(), cookie_named(&h, KNOWN)) {
+            (Some(p), Some(v)) if si::known_browser(&c, &token_hash(&v), p) => {
+                Some(si::browser_key(p, &token_hash(&v)))
+            }
+            _ => None,
+        };
+        if si::person_blocked(&c, bkey.as_deref().unwrap_or(&key)) {
             return start_page(
                 &app,
                 &c,
@@ -391,7 +405,11 @@ async fn password_step(
                 StatusCode::TOO_MANY_REQUESTS,
             );
         }
-        let reserved = (si::reserve(&c, &key), si::reserve(&c, &si::addr_key(&addr)));
+        let reserved = (
+            si::reserve(&c, &key),
+            si::reserve(&c, &si::addr_key(&addr)),
+            bkey.as_deref().and_then(|k| si::reserve(&c, k)),
+        );
         (person, hash, reserved)
     };
     // same work for every answer: one argon2 check (against a dummy hash for an unknown name)
@@ -417,6 +435,7 @@ async fn password_step(
     // a right password: the try it reserved does not count
     si::unreserve(&c, reserved.0);
     si::unreserve(&c, reserved.1);
+    si::unreserve(&c, reserved.2);
     let (set, hash) = new_binding();
     let n = c
         .execute(
@@ -477,13 +496,22 @@ async fn code_step(
     si::clear_failures(&c, &key);
     let mut amr = fl.amr.clone();
     amr.push("otp".into());
-    done(&c, &fl, &person, &amr)
+    done(&c, &fl, &person, &amr, &h)
 }
 
 /// Hand the browser back to the workspace with its one-time code, or say why not.
-fn done(c: &Connection, fl: &Flow, person: &str, amr: &[String]) -> Response {
+fn done(c: &Connection, fl: &Flow, person: &str, amr: &[String], h: &HeaderMap) -> Response {
     match si::finish(c, fl, person, amr) {
-        Ok(Ok(to)) => see_other(&to, origin_of(&fl.return_to).as_deref(), None),
+        Ok(Ok(to)) => {
+            let v = rand_token("", 32);
+            let old = cookie_named(h, KNOWN).map(|o| token_hash(&o));
+            si::remember_browser(c, old.as_deref(), &token_hash(&v), person);
+            let set = format!(
+                "{KNOWN}={v}; Path=/signin; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
+                si::KNOWN_SECS
+            );
+            see_other(&to, origin_of(&fl.return_to).as_deref(), Some(set))
+        }
         Ok(Err(line)) => message(StatusCode::FORBIDDEN, "You cannot sign in here", &line),
         Err(_) => message(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -637,9 +665,13 @@ async fn oidc_back(
     let (issuer, subject) = match oidc::complete(&app, &p, &pending, code).await {
         Ok(x) => x,
         Err(e) => {
+            // ORCH-3731: trouble at the provider is not a wrong try of the person: only a refused code or a token
+            // that does not check counts against their address
             tracing::warn!("sign-in with {}: {e}", p.id);
-            let c = app.db.lock().unwrap();
-            si::fail(&c, &si::addr_key(&addr));
+            if matches!(e, oidc::Failed::Check(_)) {
+                let c = app.db.lock().unwrap();
+                si::fail(&c, &si::addr_key(&addr));
+            }
             return provider_trouble(&p.name);
         }
     };
@@ -660,7 +692,7 @@ async fn oidc_back(
     };
     let amr = vec![format!("oidc:{}", p.id)];
     if p.second_factor {
-        return done(&c, &fl, &person, &amr);
+        return done(&c, &fl, &person, &amr, &h);
     }
     // the relay's own code next, in this browser (the binding made when the outside sign-in started)
     let n = c
@@ -862,7 +894,7 @@ async fn setup_finish(
         ));
     }
     let typed = v["code"].as_str().unwrap_or("").trim().to_string();
-    let (id, step) = {
+    let (id, step, verified) = {
         let c = app.db.lock().unwrap();
         let (id, _) = match setup_person(&c, &token, &addr) {
             Ok(x) => x,
@@ -874,11 +906,15 @@ async fn setup_finish(
             })
             .ok()
             .flatten();
-        let Some(secret) = pending.and_then(|b| si::open_totp(&app.key, &id, &b)) else {
+        let Some(blob) = pending else {
+            return api_err(gone(SETUP_GONE));
+        };
+        let Some(secret) = si::open_totp(&app.key, &id, &blob) else {
             return api_err(gone(SETUP_GONE));
         };
         match si::totp_check(&secret, &typed, now(), -1) {
-            Some(step) => (id, step),
+            // ORCH-3731: the secret the code was checked against is the one that is kept (see the UPDATE below)
+            Some(step) => (id, step, blob),
             None => {
                 si::fail(&c, &si::addr_key(&addr));
                 return api_err(invalid(
@@ -901,8 +937,8 @@ async fn setup_finish(
         // only while this link is still the open one (a second finish, or a reset in between, changes nothing)
         let n = tx.execute(
             "UPDATE people SET pw_hash=?3, totp=totp_pending, totp_pending=NULL, totp_step=?4, setup_hash=NULL,
-             setup_exp=NULL, link_hash=?5, link_exp=?6 WHERE id=?1 AND setup_hash=?2 AND setup_exp>?7 AND totp_pending IS NOT NULL",
-            params![id, token_hash(&token), hash, step, link_hash, now() + si::LINK_SECS, now()],
+             setup_exp=NULL, link_hash=?5, link_exp=?6 WHERE id=?1 AND setup_hash=?2 AND setup_exp>?7 AND totp_pending=?8",
+            params![id, token_hash(&token), hash, step, link_hash, now() + si::LINK_SECS, now(), verified],
         )?;
         if n != 1 {
             return Ok(0);

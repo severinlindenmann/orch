@@ -254,6 +254,7 @@ final class Outbox {
         self.directory = directory; self.phone = phone
         IndexWriter.queue.sync {}      // a write from an earlier Outbox on this folder must have landed before we read it
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        BackupExclusion.exclude(directory)
         // No owner (not paired, or the pairing could not be read): read nothing, so nothing is dropped as another phone's.
         guard !phone.isEmpty else { return }
         if let d = try? Data(contentsOf: indexURL), let all = try? JSONDecoder().decode([OutboxItem].self, from: d) {
@@ -447,10 +448,20 @@ final class Outbox {
         item.questionTicket = question.message.ticket
     }
 
+    /// The answer already queued for this question, if it still counts. A refused one (ORCH-3694: "Not sent", the card is
+    /// open again) that the relay surely never stored is dropped, so a new answer to the question can take its place.
+    private func liveAnswer(to questionId: String) -> OutboxItem? {
+        guard let existing = items.first(where: { $0.kind == .answer && $0.questionMessageId == questionId }) else { return nil }
+        guard existing.failure != nil, existing.mayBeStored != true, existing.sentMessageId == nil else { return existing }
+        discard(existing.clientId)
+        return nil
+    }
+
     /// Queue an answer to a question. The same `client_id` is used on every retry; one answer per question is queued.
+    /// A refused earlier answer is replaced (new `client_id`).
     @discardableResult
     func enqueueAnswer(question: Question, answer: String, discard: Bool = false, now: Date = Date()) -> OutboxItem {
-        if let existing = items.first(where: { $0.kind == .answer && $0.questionMessageId == question.id }) { return existing }
+        if let existing = liveAnswer(to: question.id) { return existing }
         var item = OutboxItem(clientId: UUID().uuidString.lowercased(), phone: phone, kind: .answer, workspace: question.message.from,
                               createdAt: ISO8601DateFormatter().string(from: now), questionMessageId: question.id, answer: answer)
         if discard { item.discard = true }
@@ -478,7 +489,7 @@ final class Outbox {
     /// (copied; uploaded before the answer is sent). Throws `VerdictProblem`; nothing is queued then.
     @discardableResult
     func enqueueAnswer(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], now: Date = Date()) throws -> OutboxItem {
-        if let existing = items.first(where: { $0.kind == .answer && $0.questionMessageId == question.id }) { return existing }
+        if let existing = liveAnswer(to: question.id) { return existing }
         let clientId = UUID().uuidString.lowercased()
         let pending = try answerFiles(files, clientId: clientId)
         do { try Self.checkVerdict(Self.wireVerdict(verdict, files: pending, dummy: true), for: question) } catch { removeFolder(clientId); throw error }
@@ -526,7 +537,14 @@ final class Outbox {
         items[i].voice?.writing = nil
         save(); return true
     }
-    func discard(_ clientId: String) { items.removeAll { $0.clientId == clientId }; removeFolder(clientId); save() }
+    /// Drops an item and its files. Extra voice takes waiting for it (`joinAfter`) go with it: their topic will never
+    /// exist, so they could never be sent (ORCH-3698).
+    func discard(_ clientId: String) {
+        let gone = Set([clientId] + items.filter { $0.joinAfter == clientId }.map(\.clientId))
+        items.removeAll { gone.contains($0.clientId) }
+        for id in gone { removeFolder(id) }
+        save()
+    }
     /// Try a refused message again (same client_id).
     func retry(_ clientId: String) {
         guard let i = items.firstIndex(where: { $0.clientId == clientId }) else { return }
@@ -540,6 +558,7 @@ final class Outbox {
         flushWrites()
         do { try fm.removeItem(at: directory) } catch { Self.log.error("outbox wipe failed: \(error.localizedDescription, privacy: .public)") }
         do { try fm.createDirectory(at: directory, withIntermediateDirectories: true) } catch { Self.log.error("outbox recreate failed: \(error.localizedDescription, privacy: .public)") }
+        BackupExclusion.exclude(directory)
     }
 
     /// Items the relay now lists (by `client_id`) are done: drop them and their files. Call after every `/messages` load.
@@ -683,6 +702,7 @@ final class Outbox {
                 case .badLink: break
                 }
             } catch is URLError { pass.stop(.offline); return }
+            catch is PhoneKey.Locked { pass.stop(nil); return }   // ORCH-3697: everything waits for the next unlock
             catch { mark(id) { $0.failure = "Could not send this." }; pass.events.append(.failed(clientId: id, status: 0, message: "Could not send this.")) }
         }
     }
@@ -745,10 +765,10 @@ final class Outbox {
                 try await uploadMissing(item.clientId, client)  // the answer changed during the upload: its new files
             }
             guard let item = self.item(clientId: item.clientId), !item.files.contains(where: { $0.blobId == nil }) else { throw RelayError.network("gone") }
+            var req = Self.answerRequest(for: item)
+            req.envelope = try answerSignature(for: req, item: item)   // a locked key throws before anything may be stored
             // From here on the relay may store this body: no Change or Undo, also after a relaunch (on disk before the request leaves).
             mark(item.clientId) { $0.mayBeStored = true }; flushWrites()
-            var req = Self.answerRequest(for: item)
-            req.envelope = answerSignature(for: req, item: item)
             let r: SendReceipt
             do { r = try await client.answer(req) }
             catch {
@@ -762,7 +782,7 @@ final class Outbox {
         try await uploadMissing(item.clientId, client)
         guard let fresh = self.item(clientId: item.clientId) else { throw RelayError.network("gone") }
         var req = try Self.request(for: fresh)
-        req.envelope = signature(for: req, item: fresh)
+        req.envelope = try signature(for: req, item: fresh)
         let r = try await client.send(req)
         mark(item.clientId) { $0.sentMessageId = r.id; $0.retryAfter = nil; $0.throttleCount = nil }
         return .sent(clientId: item.clientId, messageId: r.id, duplicate: r.duplicate ?? false)
@@ -770,8 +790,9 @@ final class Outbox {
 
     /// The phone signs each send with its own key (ORCH-1204). A retry signs again: the relay answers a known
     /// client id as a duplicate before it looks at the signature, so a retry never makes a second message.
-    private func signature(for r: SendRequest, item: OutboxItem) -> SignedEnvelope? {
-        guard let key = PhoneKey.current() else { return nil }
+    /// Throws `PhoneKey.Locked` while the key cannot be read (ORCH-3697): the item waits, it never goes unsigned then.
+    private func signature(for r: SendRequest, item: OutboxItem) throws -> SignedEnvelope? {
+        guard let key = try PhoneKey.forSigning() else { return nil }
         var local: [String: URL] = [:]
         for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
         if let v = item.voice, let b = v.file.blobId { local[b] = fileURL(item, v.file) }
@@ -783,8 +804,8 @@ final class Outbox {
 
     /// The phone signs an answer to a signed question (ORCH-1204 c9): it names the question's id and the hash of its
     /// signed bytes, so a broken relay cannot move the answer to another question. Unsigned question: unsigned answer.
-    private func answerSignature(for r: AnswerRequest, item: OutboxItem) -> SignedEnvelope? {
-        guard let qe = item.questionEnvelope, let qid = item.questionId, let key = PhoneKey.current() else { return nil }
+    private func answerSignature(for r: AnswerRequest, item: OutboxItem) throws -> SignedEnvelope? {
+        guard let qe = item.questionEnvelope, let qid = item.questionId, let key = try PhoneKey.forSigning() else { return nil }
         var local: [String: URL] = [:]
         for f in item.files { if let b = f.blobId { local[b] = fileURL(item, f) } }
         let e = MessageSigner.signAnswer(r, to: item.workspace, ticket: item.questionTicket, questionId: qid,

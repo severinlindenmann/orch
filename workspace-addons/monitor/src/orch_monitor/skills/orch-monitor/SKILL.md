@@ -23,11 +23,12 @@ Monitor's log.
 
     orch monitor                      # one sentence, four numbers, disks, helpers by ticket, what needs a look
     orch monitor rules                # what is watched; orch monitor log: what the rules did
+    orch monitor spikes               # the last load spikes and what ran then
 
 **You start something heavy** (Simulators, VMs, browsers, servers, long test runs): add a rule for it on your ticket.
 It ends with your ticket.
 
-    orch monitor rule add --watch "programs:Simulator|simctl" --when "count>2 for 10m" --then stop --pick oldest --keep 2
+    orch monitor rule add --watch "programs:Simulator|simctl" --when "count>2 for 10m" --then stop --pick oldest --keep 2 --only-ticket
     orch monitor dry-run <rule id>    # what it would do now (a stop or clean rule starts as a try run)
     orch monitor rule on <rule id>    # only for your own run's programs, after the dry run
 

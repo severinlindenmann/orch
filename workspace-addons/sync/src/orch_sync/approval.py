@@ -8,7 +8,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, syncgate, tickets
+from orch import addons, statefile, syncgate, tickets
 
 from . import cli, records, repo
 
@@ -53,10 +53,7 @@ def local_ext(root):
     when it is missing or unreadable. The automation add-on reads the same record and refuses every add-on value
     of a ticket while it is not there. Old records with mac or counter fields load as before (fields ignored)."""
     p = repo.safe(root, LOCAL_EXT)
-    try:
-        data = json.loads(p.read_text()) if p.is_file() and p.stat().st_size <= LOCAL_EXT_BYTES else None
-    except (OSError, ValueError, RecursionError):
-        data = None
+    data = statefile.read_json(p, None, kind=None, max_bytes=LOCAL_EXT_BYTES)
     if not isinstance(data, dict) or data.get("schema") != LOCAL_EXT_SCHEMA:
         return {}, False
     known = data.get("tickets")
@@ -91,10 +88,7 @@ def held(root, tid=None):
     out = []
     for p in sorted(folder.glob(f"{tid}-*.json" if tid else "t_*.json")):
         owner = p.name.split("-", 1)[0]
-        try:
-            data = json.loads(p.read_text()) if p.stat().st_size <= 1024 * 1024 else None
-        except (OSError, ValueError, RecursionError):
-            data = None
+        data = statefile.read_json(p, None, kind=None, max_bytes=1024 * 1024)
         if _block_ok(root, owner, data):
             out.append((p, {k: v for k, v in data.items() if k != "mac"}))
         else:

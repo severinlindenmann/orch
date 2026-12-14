@@ -65,6 +65,35 @@ def test_an_unreadable_header_says_why(ws):
     assert any(p.startswith("orch cannot read its header.") and "colon" in p for p in problems)
 
 
+def test_every_problem_has_a_plain_sentence_and_a_fix(ws):
+    """ORCH-3741: the row said 'Line 3: a value with a colon ...' and '(pass-cli)' with nothing to do. Each problem now
+    has a plain sentence for the row, how to fix it, and orch's own words for the panel's Details."""
+    pytest.importorskip("orch.skillmeta")
+    folder = ws / ".agents/skills/docs-page"
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        "---\nname: docs-page\ndescription: Write a page of the docs: how orch works, in pictures.\n---\n# Docs\n"
+    )
+    data = model.build(ws)
+    broken = [i for k in ("skills", "services") for i in data[k] if i["problems"]]
+    assert {i["name"] for i in broken} >= {"docs-page", "release-walk", "status-page", "orch-hello"}
+    for it in broken:
+        assert [x["detail"] for x in it["looks"]] == it["problems"]
+        for look in it["looks"]:
+            assert look["say"].endswith(".") and look["fix"]
+            assert not any(w in look["say"] for w in (":", "(", "YAML", "header"))  # no parser words, no program
+    walk = _item(data, "skills", "release-walk")["looks"][0]
+    assert walk["say"] == "It needs a program that is not installed on this computer."
+    assert "no-such-program-834" in walk["fix"] and "turn it off here" in walk["fix"]
+    assert _item(data, "skills", "docs-page")["looks"][0]["say"].startswith("orch cannot read the top of its file")
+    assert _item(data, "skills", "github")["looks"] == []
+    # the fix fits who can change the file: this workspace's skill opens in Edit, orch's own comes with an update
+    docs, hello = _item(data, "skills", "docs-page"), _item(data, "skills", "orch-hello")
+    assert (docs["where"], hello["where"]) == ("workspace", "orch")
+    assert docs["looks"][0]["fix"].startswith("Open Edit and fix the lines at the top")
+    assert "orch update" in hello["looks"][0]["fix"] and "its file" not in hello["looks"][0]["fix"]
+
+
 def test_a_skill_in_the_workspace_and_on_this_computer_says_it_has_a_second_copy(ws, tmp_path):
     from conftest import _skill
 
@@ -346,3 +375,124 @@ def test_the_first_previews_record_stays_orchs(ws):
         assert switches.owned(ws, "claude", "rules") == ["/h/CLAUDE.md"]
     rec.write_text(json.dumps({"schema": "orch.skills-owned/1", "skills": [1, None]}), encoding="utf-8")
     assert switches.owned(ws, "claude", "skill") == []
+
+
+# ---------------------------------------------------------------- ORCH-3853: Notepad files, style kept, no tracebacks
+
+
+def test_a_settings_file_saved_by_notepad_is_switched_and_keeps_its_style(ws):
+    """A byte order mark, CRLF line ends and 4-space indent stay: one switch is a small change, not a whole file."""
+    (ws / ".claude").mkdir(exist_ok=True)
+    raw = json.dumps({"hooks": {"SessionStart": []}}, indent=4).replace("\n", "\r\n")
+    (ws / SETTINGS).write_bytes(("﻿" + raw + "\r\n").encode("utf-8"))
+    assert model.turn(ws, "skill:workspace:release-walk", on=False)["changed"]
+    got = (ws / SETTINGS).read_bytes()
+    assert got.startswith("﻿".encode()) and got.endswith(b"}\r\n") and b"\n" not in got.replace(b"\r\n", b"")
+    assert b'\r\n    "hooks": {' in got and b'\r\n        "release-walk": "off"' in got
+    assert json.loads(got.decode("utf-8-sig"))["skillOverrides"] == {"release-walk": "off"}
+
+
+@pytest.mark.parametrize(
+    "before,indent",
+    [
+        ('{\n\t"a": 1\n}\n', '\n\t"skillOverrides"'),
+        ('{"a": 1}', '"skillOverrides"'),
+        ('{\n  "a": 1\n}', '\n  "skillOverrides"'),
+        ("{}\n", '\n  "skillOverrides"'),
+    ],
+)
+def test_a_switch_keeps_tabs_one_line_and_no_end_newline(ws, before, indent):
+    (ws / ".claude").mkdir(exist_ok=True)
+    (ws / SETTINGS).write_text(before, newline="")
+    model.turn(ws, "skill:workspace:release-walk", on=False)
+    got = (ws / SETTINGS).read_bytes().decode()
+    assert indent in got and got.endswith("\n") == before.endswith("\n") and "\r" not in got
+
+
+def test_switches_json_text_of_a_new_file_is_two_spaces():
+    assert switches._json_text({"a": 1}) == '{\n  "a": 1\n}\n'
+
+
+def test_toml_and_shared_files_with_a_byte_order_mark_are_read(ws):
+    from orch_skills import shared, tomlswitch
+
+    assert tomlswitch._strict("﻿[mcp_servers.x]\nenabled = false\n") == {"mcp_servers": {"x": {"enabled": False}}}
+    p = ws / shared.SHARED
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes("﻿".encode() + json.dumps({"offered": {"github": 3}}).encode())
+    assert shared.offered(ws) == {"github": 3}
+
+
+def test_a_damaged_history_is_read_without_a_crash(ws, capsys):
+    p = ws / cli.HISTORY
+    p.parent.mkdir(parents=True, exist_ok=True)
+    good = json.dumps({"who": "human:Anna", "what": "off", "name": "x"})
+    p.write_bytes(b"\xff\xfe broken \x80\n" + good.encode() + b"\n")
+    assert cli.main(["--dir", str(ws), "history", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)["history"]
+    assert [r["name"] for r in rows] == ["x"]
+
+
+def test_a_file_orch_may_not_change_is_one_sentence_not_a_traceback(ws, capsys, monkeypatch):
+    def deny(*a, **k):
+        raise PermissionError(13, "Permission denied", str(ws / SETTINGS))
+
+    monkeypatch.setattr(model, "turn", deny)
+    code = cli.main(["--dir", str(ws), "act", "off", "skill:orch:orch-hello", "--json"])
+    assert code == 2
+    err = json.loads(capsys.readouterr().out)["error"]
+    assert err.startswith("orch could not read or change the file settings.local.json (Permission denied)")
+
+
+def test_a_fresh_page_ask_is_rate_limited(tmp_path, monkeypatch):
+    """ORCH-3871: the readers run at most every FRESH_MIN_SECONDS. A fresh ask inside that gap waits for its end and
+    still gets an answer built after it asked (two quick clicks never show the state before the second)."""
+    import itertools
+
+    from orch_skills import server
+
+    clock = [1000.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    calls, waits = [], []
+
+    def gather(root):
+        calls.append(clock[0])
+        return {"n": len(calls)}
+
+    def sleep(s):
+        waits.append(s)
+        clock[0] += s
+
+    data = server.PageData(tmp_path, gather=gather, sleep=sleep)
+    assert data.get() == {"n": 1}
+    clock[0] += 0.25
+    assert data.get(fresh=True) == {"n": 2}  # asked inside the gap: waited for its end, then read again
+    assert waits == [server.FRESH_MIN_SECONDS - 0.25]
+    for _ in range(20):  # a script that keeps asking: one read per gap, never faster
+        clock[0] += 0.01
+        data.get(fresh=True)
+    gaps = [b - a for a, b in itertools.pairwise(calls)]
+    assert len(calls) == 22 and min(gaps) >= server.FRESH_MIN_SECONDS - 1e-9
+    clock[0] += 5
+    n = len(calls)
+    assert data.get() == {"n": n}  # a plain ask still uses the answer until FRESH_SECONDS
+    clock[0] += server.FRESH_SECONDS + 1
+    assert data.get() == {"n": n + 1}
+
+
+def test_fresh_asks_that_wait_together_share_one_read(tmp_path):
+    """Many fresh asks at once (threads) inside the gap: they wait, then one read serves them all."""
+    import threading
+
+    from orch_skills import server
+
+    calls = []
+    data = server.PageData(tmp_path, gather=lambda root: calls.append(1) or {"n": len(calls)})
+    data.get()
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(data.get(fresh=True))) for _ in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(10)
+    assert len(out) == 8 and len(calls) == 2 and all(o == {"n": 2} for o in out)
