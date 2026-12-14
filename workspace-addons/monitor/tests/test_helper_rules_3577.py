@@ -204,3 +204,70 @@ def test_a_yes_for_a_rule_that_changed_since_the_card_is_not_applied(env, capsys
     tick(env, t, procs=[P(10, 1, "claude")])
     assert store.find_rule(root, r["id"])["state"] == "trying"
     assert any("it changed since the card" in a[2] for a in env["notices"] if a[0] == "log")
+
+
+def test_review_findings_open_apps_ends_and_a_persons_off(env, capsys, monkeypatch):
+    """Outside review: quoted and spaced app paths, an app's helper programs; an own-run rule that never ends is a
+    wider rule; a person's off holds against the helper."""
+    for args in (
+        '"/Applications/Foo - Beta.app/Contents/MacOS/Foo" -x',
+        '"C:\\Program Files\\X\\x.exe" /a',
+        "/Applications/Google Chrome.app/Contents/Frameworks/G.framework/Helpers/Chrome Helper.app/Contents/MacOS/H",
+    ):
+        p = P(60, 1, "x")
+        p.args = args
+        assert owned.open_app(p), args
+    never = add(capsys, "--ends", "never")
+    assert never["state"] == "trying"
+    r = add(capsys)
+    monkeypatch.setattr(cli, "helper_run", lambda: False)
+    monkeypatch.delenv("ORCH_RUN")
+    assert cli.main(["rule", "off", r["id"], "--json"]) == 0
+    assert store.find_rule(env["root"], r["id"])["off_by"].startswith("human:")
+    monkeypatch.setattr(cli, "helper_run", lambda: True)
+    capsys.readouterr()
+    assert cli.main(["rule", "on", r["id"], "--json"]) == 2
+    assert "Only they turn it on again" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_a_broken_card_never_stops_the_look(env, capsys, monkeypatch):
+    add(capsys, "--any-ticket")
+
+    def boom(*a, **k):
+        raise OSError("disk")
+
+    monkeypatch.setattr(trycard, "settle", boom)
+    doc = tick(env, T0, procs=sims(env))
+    assert doc is not None
+
+
+def test_second_review_helper_on_needs_the_own_run_test_and_a_braked_rule_waits_for_the_person(env, capsys):
+    root = env["root"]
+    never = add(capsys, "--ends", "never")
+    assert cli.main(["rule", "on", never["id"], "--json"]) == 2  # trying, and not an own-run rule: the person's
+    capsys.readouterr()
+    r = add(capsys)
+    store.save_rule(root, {**store.find_rule(root, r["id"]), "state": "trying", "braked": True})
+    assert cli.main(["rule", "on", r["id"], "--json"]) == 2
+    assert "acted too often" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_a_changed_rule_counts_its_try_runs_again():
+    rule = rules.validate(
+        {
+            "id": "r_cnt00001",
+            "title": "x",
+            "watch": {"programs": "Simulator"},
+            "when": {"metric": "count", "over": 1},
+            "then": {"do": "stop"},
+            "made_by": "agent:claude",
+            "ticket": "t_abcdef",
+        }
+    )
+    rs: dict = {}
+    for i in range(3):
+        trycard.count_try(rs, rule, T0 + i)
+    assert rs["tries"] == 3 and trycard.due(rule, rs, T0 + 5)
+    changed = rules.validate({**rule, "then": {"do": "stop", "keep": 1}})
+    trycard.count_try(rs, changed, T0 + 10)
+    assert rs["tries"] == 1 and rs["first_try"] == T0 + 10 and not trycard.due(changed, rs, T0 + 11)

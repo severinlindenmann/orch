@@ -52,6 +52,8 @@
     "made_by": { "type": "string" },
     "allowed_by": { "type": "string", "description": "Who turned a stop/clean rule on, and when: `own run: agent:<tool> <time>` for a helper's own-run rule, `human:<name> <time>` for a person's yes (orch monitor rule on, the Monitor page, the try-run card). Never written by a helper for a wider rule." },
     "allowed_hash": { "type": "string", "description": "Hash of watch/when/then/computer/wide at that moment; a later edit puts the rule back to trying." },
+    "braked": { "type": "boolean", "description": "The rule hit its limit in two episodes in a row and went back to a try run; only a person turns it on again." },
+    "off_by": { "type": "string", "description": "A person who turned this rule off; a helper can not turn it on again (ORCH-3577)." },
     "wide": { "type": "boolean", "description": "A person allowed this one rule to stop programs helpers did not start (orch monitor rule wide, a person's act). It starts as a try run again; it still never reaches system programs, orch itself or the person's open apps." },
     "ticket": { "type": "string", "pattern": "^t_[a-z0-9]{6,16}$", "description": "The ticket the rule belongs to." },
     "ends": { "type": "string", "pattern": "^(ticket_done|never|[0-9]{4}-[0-9]{2}-[0-9]{2}.*)$" },

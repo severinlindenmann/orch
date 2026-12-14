@@ -27,6 +27,16 @@ DAY_S = 86400
 QUIET = ("asked", "later")  # no new card for the same rule while one waits or after Later
 
 
+def count_try(rs: dict, rule: dict, now: float) -> None:
+    """One more try run of this rule. A rule that changed since its last try run starts counting again (3 fresh try
+    runs, or one and a fresh day, before its card)."""
+    h = rules.content_hash(rule)
+    if rs.get("try_hash") != h:
+        rs["tries"], rs["first_try"], rs["try_hash"] = 0, now, h
+    rs["tries"] = rs.get("tries", 0) + 1
+    rs.setdefault("first_try", now)
+
+
 def wider(rule: dict) -> bool:
     """A rule that may only act after a person's yes: a stop or clean rule a helper set up on a ticket."""
     return (
@@ -160,7 +170,7 @@ def settle(root: Path, rule: dict, rs: dict, now: float) -> str | None:
         else:
             act.set_state(
                 root,
-                rule,
+                {k: v for k, v in rule.items() if k not in ("braked", "off_by")},
                 "on",
                 {
                     "allowed_by": f"{who} {time.strftime('%Y-%m-%dT%H:%M', time.gmtime(now))}Z",
@@ -195,13 +205,16 @@ def tend(root: Path, st: dict, all_rules: list[dict], now: float) -> list[dict]:
         if not wider(rule):
             continue
         rs = st.setdefault("rules", {}).setdefault(rule["id"], {})
-        got = settle(root, rule, rs, now)
-        if got:
-            out.append({"rule": rule["id"], "card": got})
-            continue
-        if due(rule, rs, now):
-            card = ask(root, rule, rs, now)
-            if card:
-                rs["card"] = card
-                out.append({"rule": rule["id"], "card": "asked", "question": card["q"]})
+        try:
+            got = settle(root, rule, rs, now)
+            if got:
+                out.append({"rule": rule["id"], "card": got})
+                continue
+            if due(rule, rs, now):
+                card = ask(root, rule, rs, now)
+                if card:
+                    rs["card"] = card
+                    out.append({"rule": rule["id"], "card": "asked", "question": card["q"]})
+        except Exception as e:  # noqa: BLE001 - one rule's card never stops the look (holds, waits, proposals)
+            out.append({"rule": rule["id"], "card": "error", "error": type(e).__name__})
     return out

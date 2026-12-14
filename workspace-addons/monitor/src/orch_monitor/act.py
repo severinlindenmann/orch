@@ -127,7 +127,8 @@ def note_limit(root: Path, rule: dict, rs: dict, ep: dict) -> str | None:
     ep["limit_counted"] = True
     rs["limit_hits"] = rs.get("limit_hits", 0) + 1
     if rs["limit_hits"] >= 2 and rule["state"] == "on":
-        set_state(root, rule, "trying")
+        # only a person turns a braked rule on again (ORCH-3577)
+        set_state(root, rule, "trying", None if rule.get("builtin") else {"braked": True})
         rs["limit_hits"] = 0
         return "trying"
     return None
@@ -549,8 +550,9 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         return _write(root, out)
     if rule["state"] == "trying":
         if event == "fire":
-            rs["tries"] = rs.get("tries", 0) + 1
-            rs.setdefault("first_try", now)  # the try-run card waits for 3 tries or a day (trycard)
+            from . import trycard
+
+            trycard.count_try(rs, rule, now)  # the try-run card waits for 3 tries or a day
             rs["last_try"] = {"at": now, **what}
             out.append(
                 {
