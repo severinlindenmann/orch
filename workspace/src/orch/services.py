@@ -75,6 +75,27 @@ def locked(timeout: float = 180.0):
             # POSIX: closing the file releases the flock
 
 
+def install_id() -> str:
+    """Which orch install this process is: its Python environment folder (the uv tool folder's env). Kept on
+    each running service, so an update from another install (a throwaway test one) never restarts it on its
+    own build (ORCH-4116, addons._restart_updated)."""
+    try:
+        return str(Path(sys.prefix).resolve())
+    except (OSError, RuntimeError):
+        return str(sys.prefix)
+
+
+def foreign_install(recorded: object) -> bool:
+    """A service another orch install started that still exists (a recorded install folder that is gone is not
+    in the way any more: this orch may take its services over). No record (an older orch): not foreign."""
+    if not isinstance(recorded, str) or not recorded or recorded == install_id():
+        return False
+    try:
+        return Path(recorded).is_dir()
+    except OSError:
+        return True
+
+
 def running_path() -> Path:
     return addons.home() / "running.json"
 
@@ -544,6 +565,12 @@ def _start(
                     **({"url": row["url"]} if row.get("url") else {}),
                     "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "env": launch,
+                    # still the same process: its record stays (unknown for a service an older orch started)
+                    **(
+                        {"install": inst}
+                        if isinstance(inst := (old.get("install") if same and old else install_id()), str)
+                        else {}
+                    ),
                     **({"files": files} if isinstance(files, str) else {}),
                 }
             )
