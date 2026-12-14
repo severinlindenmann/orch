@@ -87,9 +87,11 @@ def develop_head() -> str | None:
 
 
 def status_of(sha: str) -> str | None:
+    """The newest state of CONTEXT on sha, '' when it has none, None when GitHub did not answer. A failed read is
+    never 'no status': that ran an already checked commit again (ORCH-4097, d5a519ff went red after its green)."""
     r = gh("api", f"repos/{REPO}/commits/{sha}/statuses", "--jq",
            f'[.[] | select(.context == "{CONTEXT}")][0].state // ""', check=False)
-    return r.stdout.strip() or None
+    return r.stdout.strip() if r.returncode == 0 else None
 
 
 def post(sha: str, state: str, text: str) -> None:
@@ -149,7 +151,14 @@ def main() -> int:
             time.sleep(60)
             continue
         dev = develop_head() if mode == "winvm" else None
-        statuses = {s: v for s in {*heads, *([dev] if dev else [])} if (v := status_of(s))}
+        read = {s: status_of(s) for s in {*heads, *([dev] if dev else [])}}
+        if None in read.values():  # GitHub did not answer a status read: a pick now could run a checked commit again
+            print("GitHub did not answer a status read; trying again in a minute", flush=True)
+            if a.once or a.dry_run:
+                return 1
+            time.sleep(60)
+            continue
+        statuses = {s: v for s, v in read.items() if v}
         nxt = pick(mode, heads, dev, statuses, st.get("nightly_done"), dt.datetime.now(dt.timezone.utc))
         if nxt and a.dry_run:
             print(f"would run {nxt[0]} ({nxt[1]})")
