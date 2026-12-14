@@ -263,7 +263,9 @@ def test_move_an_answer_from_chat_to_its_ticket_links_it_to_the_sender(proj, run
     assert next(r for r in relay.pickups(proj) if r["id"] == "m_answ000000000006")["ticket"] == tid
 
 
-def test_move_links_their_ticket_so_a_fresh_message_about_it_lands_here(proj, run, rel, new_ticket):
+def test_move_links_their_ticket_so_a_fresh_message_about_it_lands_here(
+    proj, run, rel, new_ticket, monkeypatch
+):
     connect(run, rel)
     tid = new_ticket("KW50 work texts")
     rel.inbox.append(msg("m_answ000000000007", {"text": "Texts for KW50"}, ticket="t_pws61abc", key="PWS-61"))
@@ -275,6 +277,10 @@ def test_move_links_their_ticket_so_a_fresh_message_about_it_lands_here(proj, ru
     code, _, err = run("relay", "move", "m_answ000000000007", "--ticket", tid, "--by", "agent:claude")
     assert code == 2 and "Ask your person" in err
     assert "peers" not in tickets.load(proj, tid).get("ext", {}).get("relay", {})
+    monkeypatch.setenv("CLAUDECODE", "1")  # a detected helper cannot pass itself off as a person with --by
+    code, _, err = run("relay", "move", "m_answ000000000007", "--ticket", tid, "--by", "human:tester")
+    assert code == 2 and "Ask your person" in err
+    monkeypatch.delenv("CLAUDECODE")
     code, _, err = run("relay", "move", "m_answ000000000007", "--ticket", tid, "--by", "human:tester")
     assert code == 0, err
     r = tickets.load(proj, tid)["ext"]["relay"]

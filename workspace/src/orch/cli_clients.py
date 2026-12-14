@@ -1304,7 +1304,7 @@ def _run_relay(args, root: Path, out) -> None:
         out(args, m, line + "\n" + _left_line(m))
         _view_hint(m, t, args.update)
     elif sub == "link":
-        r = relay.link_sent(root, args.id, args.ticket, tickets.current_actor(getattr(args, "by", None)))
+        r = relay.link_sent(root, args.id, args.ticket, tickets.acting_by(args))
         who = relay.name_of(root, r["to"])
         txt = (
             f"{args.id} is for {r['key']} now: answers from {who} land there."
@@ -1316,7 +1316,7 @@ def _run_relay(args, root: Path, out) -> None:
             txt += f"orch relay move {got} --ticket {r['key']}"
         out(args, r, txt)
     elif sub == "move":
-        r = relay.move_peer(root, args.id, args.ticket, tickets.current_actor(getattr(args, "by", None)))
+        r = relay.move_peer(root, args.id, args.ticket, tickets.acting_by(args))  # a helper stays a helper
         if not r["moved"]:
             out(args, r, f"{args.id} is on {r['key']} already.")
         else:
