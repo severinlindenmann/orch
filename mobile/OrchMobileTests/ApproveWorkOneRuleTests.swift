@@ -8,7 +8,7 @@ import XCTest
 final class ApproveWorkOneRuleTests: XCTestCase {
     private var dir: URL!
     private var savedKeyStore = PhoneKey.store
-    private let keys = ["chatOutbox", "chatRead", "v2ReadSent", "v2ClientIds", "v2KeptCommands", "mockFail", "mockReviewStack"]
+    private let keys = ["chatOutbox", "chatRead", "v2ReadSent", "v2ClientIds", "v2KeptCommands", "mockFail", "mockRunCards"]
 
     override func setUp() async throws {
         Keychain.delete(); dir = FileManager.default.temporaryDirectory.appendingPathComponent("approve-" + UUID().uuidString)
@@ -60,9 +60,9 @@ final class ApproveWorkOneRuleTests: XCTestCase {
 
     /// A review card of kind run that runs here: "Run it now" goes in the outbox on the swipe.
     func testRunItNowSendsOnTheSwipe() async throws {
-        UserDefaults.standard.set(true, forKey: "mockReviewStack"); UserDefaults.standard.set(true, forKey: "mockFail")
+        UserDefaults.standard.set(true, forKey: "mockRunCards"); UserDefaults.standard.set(true, forKey: "mockFail")
         let (m, _) = try await paired()
-        let q = try XCTUnwrap(MockReviewStack.questions.first { $0.message.body.card?.kind == .run && $0.message.body.card?.run?.runsHere == true })
+        let q = try XCTUnwrap(MockReviewStack.runQuestions.first { $0.message.body.card?.kind == .run && $0.message.body.card?.run?.runsHere == true })
         let item = try XCTUnwrap(ReviewStackRules.item(for: q))
         let v = try XCTUnwrap(ReviewStackRules.verdict(item, .ok))
         try await m.submitVerdict(item, v)
