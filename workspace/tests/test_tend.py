@@ -870,19 +870,14 @@ WATCHER = (
 )
 
 
-def _git_table(seconds, watch=False):
+def _git_table(seconds, watch=False, shell_seconds=None):
     """A live agent with Claude Code's own file watcher (whole session) and one git step `seconds` old."""
     inner = "gh pr checks 12 --watch" if watch else "git push -u origin fix/x"
     return [
         (GIT_AGENT, 1, 7200, "claude --session-id abc"),
-        (
-            7001,
-            GIT_AGENT,
-            7100,
-            WATCHER,
-        ),
+        (7001, GIT_AGENT, 7100, WATCHER),
         (7002, 7001, 7100, "/usr/bin/git -c core.fsmonitor= fsmonitor--daemon run"),
-        (7100, GIT_AGENT, seconds, f"/bin/zsh -c source /h/.claude/shell-snapshots/s.sh && eval '{inner}'"),
+        (7100, GIT_AGENT, shell_seconds or seconds, f"/bin/zsh -c source /h/s.sh && eval '{inner}'"),
         (7101, 7100, seconds, inner),
     ]
 
@@ -948,3 +943,28 @@ def test_gh_watch_and_other_work_still_keep_the_slot(proj, new_ticket, child, mo
     _git_live(proj, tid, child())
     monkeypatch.setattr(runwatch, "_table", lambda: _git_table(40 * 60, watch=True))
     assert tend.run(proj)["actions"] == []
+
+
+def test_a_git_step_after_long_tests_in_the_same_shell_is_judged_by_its_own_age(
+    proj, new_ticket, child, monkeypatch
+):
+    """`uv run pytest && git push`: the shell ran 40 min, the push only 1 min. Neither noted nor stopped."""
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(60, shell_seconds=40 * 60))
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    assert tend.run(proj)["actions"] == [] and killed == []
+
+
+def test_a_hung_git_step_replaced_by_a_younger_one_is_never_stopped(proj, new_ticket, child, monkeypatch):
+    tid = new_ticket()
+    _status(proj, tid, "active")
+    _git_live(proj, tid, child())
+    monkeypatch.setattr(runwatch, "_table", lambda: _git_table(31 * 60))
+    monkeypatch.setattr(runwatch, "_ps_rows", lambda: _git_table(5, shell_seconds=31 * 60))  # a new push
+    killed = []
+    monkeypatch.setattr(runs, "kill_tree", lambda pid, grace=2.0: killed.append(pid) or True)
+    tend.run(proj)
+    assert killed == []

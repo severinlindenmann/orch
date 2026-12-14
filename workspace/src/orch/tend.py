@@ -231,7 +231,13 @@ def _waits(info: dict) -> list[dict]:
 
 def _hung(w: dict) -> bool:
     """A git or gh step (never a `--watch`) that has run GIT_FLAG_MINUTES or more."""
-    return bool(w.get("hang_prone")) and (w.get("seconds") or 0) >= GIT_FLAG_MINUTES * 60
+    return bool(w.get("hang_prone")) and _step_age(w) >= GIT_FLAG_MINUTES * 60
+
+
+def _step_age(w: dict) -> int:
+    """How long the git program itself has run, not the shell around it (`uv run pytest && git push`)."""
+    age = w.get("step_seconds")
+    return age if isinstance(age, int) else 0
 
 
 def _stop_hung(row: dict) -> list[str]:
@@ -242,8 +248,10 @@ def _stop_hung(row: dict) -> list[str]:
     stopped = []
     for w in row["hung"]:
         c = now_cmds.get(w.get("pid"))
-        if c and c.get("hang_prone") and runs.kill_tree(c["pid"]):
-            stopped.append(f"{c['label']} ({runwatch.span(c['seconds'])})")
+        if not c or not c.get("hang_prone") or _step_age(c) < max(_step_age(w), GIT_STOP_MINUTES * 60):
+            continue  # ended, or another step (younger) under that shell now: never stopped
+        if runs.kill_tree(c["pid"]):
+            stopped.append(f"{c['label']} ({runwatch.span(_step_age(c))})")
     return stopped
 
 
@@ -323,7 +331,7 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
         hung = [w for w in cmds if _hung(w)]
         if cmds and len(hung) == len(cmds):
             # every command left is a git or gh step that should have ended long ago: it hangs (ORCH-4101)
-            stop = [w for w in hung if (w.get("seconds") or 0) >= GIT_STOP_MINUTES * 60]
+            stop = [w for w in hung if _step_age(w) >= GIT_STOP_MINUTES * 60]
             row = {"ticket": tid, "key": _key(t), "run": rec["run"], "rec": rec, "hung": stop or hung}
             if stop:
                 out.append({**row, "action": "stop_git"})

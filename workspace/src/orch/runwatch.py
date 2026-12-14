@@ -245,6 +245,7 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
                 "pid": pid,
                 "check_wait": bool(inner) and is_check_wait(inner[3]),
                 "hang_prone": bool(inner) and hang_prone(inner[3]),
+                "step_seconds": inner[2] if inner else secs,  # the program's own age (`tests && git push`)
             }
         )
     out.sort(key=lambda d: -(d["seconds"] or 0))
@@ -313,6 +314,7 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
                     "seconds": c["seconds"],
                     "pid": c.get("pid"),
                     "hang_prone": bool(c.get("hang_prone")),
+                    "step_seconds": c.get("step_seconds"),
                 }
             )
         from orch import bgwork
