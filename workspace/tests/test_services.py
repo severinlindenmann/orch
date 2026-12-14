@@ -103,8 +103,12 @@ def test_start_starts_only_background_addons_and_records_them(svc, proj, run):
             "color": None,
         }
     ]
+    # ORCH-4116: the entry names the orch install that started it, so an update from another install (a
+    # throwaway test one) lists it instead of restarting it onto its own build
+    assert reg[0]["install"] == services.install_id()
     run("start")  # again: one entry, not two
-    assert len(json.loads(services.running_path().read_text(encoding="utf-8"))) == 1
+    again = json.loads(services.running_path().read_text(encoding="utf-8"))
+    assert len(again) == 1 and again[0]["install"] == services.install_id()
 
 
 def test_start_json_and_failure(svc, proj, run):
