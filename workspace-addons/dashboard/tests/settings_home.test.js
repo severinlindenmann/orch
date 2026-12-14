@@ -29,8 +29,11 @@ test('one line sends the setting it stands for, and nothing when it is already s
   assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('files', 'alone', s))), []);
   assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('risky', 'alone', s))), [['config.permissions', {mode:'full', confirm:true}, 'permissions']]);
   assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('finish', 'alone', s))), [['workflow.set', {on:true}, 'workflow']]);
-  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('accept', 'ask', s))), [['auto_reviewer.set', {on:true}, 'auto_reviewer'], ['reviewer_mode.set', {on:true}, 'reviewer_mode']]);
+  // the stricter step goes first: propose mode before the Reviewer is on, the Reviewer off before propose ends
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('accept', 'ask', s))), [['reviewer_mode.set', {on:true}, 'reviewer_mode'], ['auto_reviewer.set', {on:true}, 'auto_reviewer']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('accept', 'alone', s))), [['auto_reviewer.set', {on:true}, 'auto_reviewer'], ['reviewer_mode.set', {on:false}, 'reviewer_mode']]);
   assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('accept', 'never', s))), [['auto_reviewer.set', {on:false}, 'auto_reviewer']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('accept', 'never', {...s, reviewer_propose_on:true}))), [['auto_reviewer.set', {on:false}, 'auto_reviewer'], ['reviewer_mode.set', {on:false}, 'reviewer_mode']], 'Never also ends propose mode');
   assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('answers', 'alone', s))), [['away.set', {on:true}, 'away']]);
   assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('deploy', 'alone', s))), [['release_merge.set', {on:true}, 'release_merge']]);
   assert.deepEqual(JSON.parse(JSON.stringify(H.ruleSteps('web', 'alone', s))), [], 'a line with one choice sends nothing');
@@ -41,7 +44,7 @@ test('a set of rules: one permission step, and lines whose add-on is off are lef
   assert.deepEqual([...H.ruleChanges(1, today).map(r => r.id)], [], 'this is Balanced');
   assert.deepEqual([...H.ruleChanges(1, {...today, auto_reviewer_on:false}).map(r => r.id)], ['accept'], 'the default Reviewer off differs from Balanced in one line');
   const careful = JSON.parse(JSON.stringify(H.presetSteps(0, today)));
-  assert.deepEqual(careful, [['config.permissions', {mode:'ask'}, 'permissions'], ['auto_reviewer.set', {on:false}, 'auto_reviewer']]);
+  assert.deepEqual(careful, [['config.permissions', {mode:'ask'}, 'permissions'], ['auto_reviewer.set', {on:false}, 'auto_reviewer'], ['reviewer_mode.set', {on:false}, 'reviewer_mode']]);
   const hands = JSON.parse(JSON.stringify(H.presetSteps(2, today)));
   assert.deepEqual(hands.filter(s => s[0] === 'config.permissions'), [['config.permissions', {mode:'full', confirm:true}, 'permissions']]);
   assert.ok(hands.some(s => s[0] === 'away.set') && hands.some(s => s[0] === 'workflow.set'));

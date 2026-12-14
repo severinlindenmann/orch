@@ -26,8 +26,12 @@ module.exports = {
         await page.waitForTimeout(250);
       }
     };
-    const line = async (op, id, to, back) => {
-      await act(op, () => sw(`rule-${id}-${to}`).click());
+    const line = async (op, id, to, back, confirm) => {
+      // giving helpers more room is confirmed first (Finish its own tickets: the old switch showed a review)
+      await act(op, async () => {
+        await sw(`rule-${id}-${to}`).click();
+        if (confirm) await page.locator('dialog[open]').getByRole('button', { name: confirm }).click();
+      });
       await reload();
       must(await pressedNow(`rule-${id}-${to}`, true), `${id} did not stay on ${to} after a reload`);
       await act(op, () => sw(`rule-${id}-${back}`).click());
@@ -71,7 +75,7 @@ module.exports = {
     must(seen.includes('Pilatus') && !seen.includes('Lunch Club'), 'the name did not go back to Pilatus');
 
     await open('#settings/rules');
-    await line('workflow.set', 'finish', 'alone', 'ask');
+    await line('workflow.set', 'finish', 'alone', 'ask', 'Turn on');
     // the two pull-request switches show only in a workspace with pull requests (ORCH-971): give it a GitHub remote
     // for them, then take it away again so later click-throughs see the seeded workspace as it was
     const fs = require('node:fs'), path = require('node:path'), dotGit = path.join(workspace, '.git');

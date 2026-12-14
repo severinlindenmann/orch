@@ -10,7 +10,8 @@ module.exports = {
     await open('#settings/rules');
     await ask.waitFor();
     must((await ask.getAttribute('aria-pressed')) === 'false', 'Asks first is chosen before anyone chose it');
-    await act('reviewer_mode.set', () => ask.click());
+    // Asks first sends two steps (propose mode, then the Reviewer on): wait for both before the reload
+    await act('auto_reviewer.set', () => act('reviewer_mode.set', () => ask.click()));
     await reload();
     must((await page.locator('[data-key="rule-accept-ask"]').getAttribute('aria-pressed')) === 'true',
       'Asks first did not stay after a reload');

@@ -191,7 +191,13 @@ function ruleSteps(id, val, settings) {
   const s = settings || {};
   if (['files', 'cmd', 'risky'].includes(id)) { const mode = rulePermission(id, val, shPermission(s)); return mode === shPermission(s) ? [] : [['config.permissions', mode === 'full' ? {mode, confirm:true} : {mode}, 'permissions']]; }
   if (id === 'finish') return [['workflow.set', {on:val === 'alone'}, 'workflow']];
-  if (id === 'accept') return [['auto_reviewer.set', {on:val !== 'never'}, 'auto_reviewer'], ...(val === 'never' ? [] : [['reviewer_mode.set', {on:val === 'ask'}, 'reviewer_mode']])];
+  // the stricter step first, so a step that fails never leaves the Reviewer looser than chosen; Never also ends
+  // propose mode, so nothing stays switched on behind it
+  if (id === 'accept') {
+    const mode = [['reviewer_mode.set', {on:val === 'ask'}, 'reviewer_mode']], auto = [['auto_reviewer.set', {on:val !== 'never'}, 'auto_reviewer']];
+    if (val === 'never') return [...auto, ...(s.reviewer_propose_on === true ? [['reviewer_mode.set', {on:false}, 'reviewer_mode']] : [])];
+    return val === 'ask' ? [...mode, ...auto] : [...auto, ...mode];
+  }
   if (id === 'answers') return [['away.set', {on:val === 'alone'}, 'away']];
   if (id === 'deploy') return [['release_merge.set', {on:val === 'alone'}, 'release_merge']];
   return [];
@@ -215,14 +221,24 @@ async function ruleRun(steps) {
   }
   return true;
 }
-// One line changed by the person; Never asks is confirmed first, like the radio it replaces.
+// Steps that give helpers more room are confirmed first, like the radio and the switch they replace: Full (never
+// asks) and helpers finishing their own tickets (the old switch showed a review first).
+function ruleConfirm(steps, run) {
+  if (steps.some(s => s[1].mode === 'full')) { settingsConfirm('Let the helper do everything?', FULL_WARNING, '', 'Yes, use Full', run); return true; }
+  if (steps.some(s => s[0] === 'workflow.set' && s[1].on) && state.settings?.agents_may_finish !== true) {
+    const t = settingsReviewText('workflow', state.settings || {});
+    settingsConfirm('Let helpers finish their own tickets?', t.what + ' ' + t.affects, '', 'Turn on', run);
+    return true;
+  }
+  return false;
+}
+// One line changed by the person.
 async function ruleSet(id, val) {
   if (snapshot || ruleBusy()) return;
   const steps = ruleSteps(id, val, state.settings);
   if (!steps.length) return;
   const run = async () => { if (await ruleRun(steps)) window.orch.toast('Saved.', 'ok'); };
-  if (steps.some(s => s[1].mode === 'full')) { settingsConfirm('Let the helper do everything?', FULL_WARNING, '', 'Yes, use Full', run); return; }
-  await run();
+  if (!ruleConfirm(steps, run)) await run();
 }
 function rulePresetShow(i) { rulePreview = rulePreview === i ? null : i; render(); }
 async function rulePresetApply() {
@@ -231,8 +247,7 @@ async function rulePresetApply() {
   const steps = presetSteps(i, state.settings);
   rulePreview = null;
   const run = async () => { if (await ruleRun(steps)) window.orch.toast(RULE_PRESETS[i][0] + ' is set.', 'ok'); };
-  if (steps.some(s => s[1].mode === 'full')) { settingsConfirm('Let the helper do everything?', FULL_WARNING, '', 'Yes, use Full', run); return; }
-  await run();
+  if (!ruleConfirm(steps, run)) await run();
 }
 function rulesTable(settings) {
   const pv = rulePreview, busy = snapshot || ruleBusy();
