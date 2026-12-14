@@ -83,6 +83,10 @@ STATE_MAX = 256 * 1024
 # ORCH-642: "working" this long with no hook: look whether it stopped on the limit
 STUCK_WORKING_SECONDS = 2 * 60
 CARRY_AGAIN_SECONDS = 10 * 60  # a carry-on that did not take is sent again after this
+# ORCH-4101: a git or gh step (push, fetch, pr create) running this long with the helper idle at its prompt
+# has likely hung: noted on the ticket once, and no longer a reason to keep the slot ...
+GIT_FLAG_MINUTES = 10
+GIT_STOP_MINUTES = 30  # ... and stopped (its shell and everything under it) after this
 
 
 def _state_path(root: Path) -> Path:
@@ -225,6 +229,24 @@ def _waits(info: dict) -> list[dict]:
     return info.get("waiting_on") or []
 
 
+def _hung(w: dict) -> bool:
+    """A git or gh step (never a `--watch`) that has run GIT_FLAG_MINUTES or more."""
+    return bool(w.get("hang_prone")) and (w.get("seconds") or 0) >= GIT_FLAG_MINUTES * 60
+
+
+def _stop_hung(row: dict) -> list[str]:
+    """End each hung step's shell with everything under it. The pid is looked up again first: it must still
+    be a shell the same agent started (never a number that went to another process meanwhile)."""
+    agent = (row.get("rec") or {}).get("agent_pid")
+    now_cmds = {c["pid"]: c for c in runwatch.tool_commands(agent, runwatch._ps_rows())}
+    stopped = []
+    for w in row["hung"]:
+        c = now_cmds.get(w.get("pid"))
+        if c and c.get("hang_prone") and runs.kill_tree(c["pid"]):
+            stopped.append(f"{c['label']} ({runwatch.span(c['seconds'])})")
+    return stopped
+
+
 def limit_of(root: Path, rec: dict) -> dict | None:
     """The usage-limit stop a live session shows (the last answer in its saved conversation), or None."""
     sid = rec.get("session")
@@ -297,7 +319,18 @@ def plan(root: Path, now: float | None = None, only: str | None = None) -> list[
             continue  # Chat, Manager, no-ticket sessions: a person talks to them; never nudged or ended
         info = runwatch.describe(root, tid, rec, table)
         waits = _waits(info)
-        if any(w.get("kind") == "command" for w in waits):
+        cmds = [w for w in waits if w.get("kind") == "command"]
+        hung = [w for w in cmds if _hung(w)]
+        if cmds and len(hung) == len(cmds):
+            # every command left is a git or gh step that should have ended long ago: it hangs (ORCH-4101)
+            stop = [w for w in hung if (w.get("seconds") or 0) >= GIT_STOP_MINUTES * 60]
+            row = {"ticket": tid, "key": _key(t), "run": rec["run"], "rec": rec, "hung": stop or hung}
+            if stop:
+                out.append({**row, "action": "stop_git"})
+            elif (state.get(f"git:{tid}") or {}).get("run") != rec["run"]:
+                out.append({**row, "action": "flag_git"})
+            continue
+        if cmds:
             continue  # a CI watcher, a test run or its own background helpers: it is waiting on purpose
         if _queued_pr(queue, waits):
             continue  # it waits on a pull request in the merge queue: the queue's verdict wakes it
@@ -605,6 +638,20 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             state.pop(tid, None)
         elif action == "nudge":
             line = _nudge(root, row, state, now)
+        elif action == "flag_git":
+            state[f"git:{tid}"] = {"run": row["run"], "at": _iso(now)}
+            what = ", ".join(w["what"] for w in row["hung"])
+            line = (
+                f"The helper is idle while a git step still runs: {what}. It has likely hung; orch stops it "
+                f"after {GIT_STOP_MINUTES} min."
+            )
+        elif action == "stop_git":
+            stopped = _stop_hung(row)
+            if stopped:
+                line = (
+                    f"Stopped a git step that hung with the helper idle: {', '.join(stopped)}. The helper's "
+                    "slot is free again."
+                )
         elif action == "forget":
             state.pop(tid, None)
         elif action == "ask":
@@ -653,7 +700,7 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
     live_runs = {r["ticket"]: r["run"] for r in runs_live.records(root)}
     for tid in list(state):
         s = state[tid]
-        if tid.startswith(("carry:", "own:")):
+        if tid.startswith(("carry:", "own:", "git:")):
             if live_runs.get(tid.partition(":")[2]) != s.get("run"):
                 state.pop(tid)
             continue
@@ -774,6 +821,8 @@ WORDS = {
     "resume": "started again (the usage limit reset)",
     "carry": "sent on (the account was switched at the usage limit)",
     "switched": "no longer held (the account was switched on this computer)",
+    "flag_git": "noted: a git step seems to hang",
+    "stop_git": "a hung git step stopped",
 }
 
 

@@ -94,6 +94,39 @@ def _is_tool_shell(cmd: str) -> bool:
     return any(w.startswith("-") and "c" in w[1:] and not w.startswith("--") for w in words[1:3])
 
 
+# ORCH-4101: Claude Code starts its own file watcher (`git ... fsmonitor--daemon run`) for the whole session,
+# in a shell that ties it to the session's input and ends it with `kill 0` when that closes:
+#   /bin/sh -c exec 3<&0; "$@" & watcher=$!; (read -r _ <&3; kill 0) & ...
+# It is not a command the helper runs and never ends while the session lives; counted as one, the helper
+# showed "waiting: git (running 54 min)" and run tend kept its slot for good.
+_SESSION_DAEMONS = ("fsmonitor--daemon",)
+
+
+def _is_session_helper(cmd: str) -> bool:
+    """A process the agent tool keeps for the whole session (the watcher wrapper above, a git daemon): never
+    a command the helper waits on."""
+    text = " ".join(cmd.split())
+    if "exec 3<&0" in text and "kill 0" in text:
+        return True
+    return any(w in _SESSION_DAEMONS for w in text.split())
+
+
+GIT_PROGRAMS = {"git", "git.exe", "gh", "gh.exe"}
+
+
+def hang_prone(cmd: str) -> bool:
+    """A git or gh command that should end by itself in minutes (a push, a fetch, `gh pr create`), so one
+    running for long with the helper idle has likely hung. `gh ... --watch` and `gh run watch` wait on
+    purpose."""
+    words = [w for w in cmd.split() if "=" not in w or w.startswith("-")]
+    first = next(
+        (_base(w).lower() for w in words if not w.startswith("-") and _base(w) not in _INTERPRETERS), ""
+    )
+    if first not in GIT_PROGRAMS:
+        return False
+    return not ("watch" in words or "--watch" in words)
+
+
 def label(cmd: str) -> str:
     """A short, safe name for a command: the program's file name, or the script's when the program is an
     interpreter (`bash ~/x/pr-green.sh 12 repo` -> pr-green.sh). Arguments are never shown (they may carry
@@ -194,9 +227,11 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
         kids.setdefault(row[1], []).append(row)
     out = []
     for pid, _ppid, secs, cmd in kids.get(agent_pid, []):
-        if not _is_tool_shell(cmd):
+        if not _is_tool_shell(cmd) or _is_session_helper(cmd):
             continue
         under = sorted(kids.get(pid, []))  # lowest pid first: the left end of a pipeline, the main program
+        if any(_is_session_helper(r[3]) for r in under):
+            continue
         # the work the shell started; a nested `sh -c` wrapper is looked through once
         inner = next((r for r in under if not _is_tool_shell(r[3])), None)
         if inner is None and under:
@@ -209,6 +244,7 @@ def tool_commands(agent_pid: int | None, table: list | None = None) -> list[dict
                 "seconds": secs,
                 "pid": pid,
                 "check_wait": bool(inner) and is_check_wait(inner[3]),
+                "hang_prone": bool(inner) and hang_prone(inner[3]),
             }
         )
     out.sort(key=lambda d: -(d["seconds"] or 0))
@@ -275,6 +311,8 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
                     "label": c["label"],
                     "doing": c.get("doing") or doing(c["label"]),
                     "seconds": c["seconds"],
+                    "pid": c.get("pid"),
+                    "hang_prone": bool(c.get("hang_prone")),
                 }
             )
         from orch import bgwork
