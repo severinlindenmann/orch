@@ -476,14 +476,16 @@ def workspace_dashboards(root: Path) -> list[int] | None:
         return None
     if r.returncode != 0:
         return None
-    want = ["-m", "orch_dashboard", "--dir", str(root.resolve()), "serve"]
+    folder = str(root.resolve())
     uid = os.getuid()
     out = []
     for line in r.stdout.splitlines():
         parts = line.strip().split(None, 2)
         if len(parts) < 3 or not (parts[0].isdigit() and parts[1].isdigit()) or int(parts[1]) != uid:
             continue
-        if runfiles.runs_args(parts[2], want) and not _starting(parts[2], root):
+        if runfiles.runs_args(parts[2], ["-m", "orch_dashboard", "--dir", folder, "serve"]) and not _starting(
+            parts[2], root
+        ):
             out.append(int(parts[0]))
     return sorted(set(out))
 
