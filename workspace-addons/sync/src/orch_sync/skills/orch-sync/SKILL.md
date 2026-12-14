@@ -17,6 +17,7 @@ metadata:
 - Sync runs in the background once it is on: on this computer only it saves what changed every 5 minutes at most; with a remote every 5, 15 or 60 minutes. While the remote can't be reached it tries again after 1, 2, 4 minutes (never more often), and it does nothing while it waits for a person's choice.
 - See whether it runs, when it last synced and when it runs next: `orch sync status --json` (`running`, `last_ok`, `last_try`, `last_error`, `ahead`, `behind`, `paused`, `next_run`).
 - Run one sync now: `orch sync now --json` (wakes the background sync when it runs, else syncs once and prints the result).
+- Look again: `orch sync look-again --json` drops a pause (or a storage problem the person fixed, such as a sign-in) and checks everything again; a cause that is still there pauses again as it was. It decides nothing, so you may run it after the person says they fixed something. While nothing changed, a timer pass runs no git at all.
 - Start or stop the background sync here: `orch sync start` / `orch sync stop` (`orch start` starts it with the other add-ons). Start is refused while sync is off. Stop lets the sync that is running finish first, so it can take a moment.
 - Change how often a remote sync runs: `orch sync set --interval 15` (5, 15 or 60 minutes). Local sync always runs every 5 minutes at most, so `--interval` is refused there.
 - See decisions waiting for the person: `orch sync needs --json`.

@@ -37,6 +37,18 @@ const REVIEWS = {
     here: 'due: 2026-03-31; note: (none); updated_at: 2026-11-11T10:02:00Z', there: 'due: (none); note: Include the bank fees from the March statement; updated_at: 2026-11-11T10:09:00Z'}}),
 };
 
+// ORCH-3868: what the sync add-on's Needs rows carry since then: Look again on every pause row, and a row for a storage
+// problem waiting does not fix (here: the sign-in), with Look again and Not now
+const LOOK = {label: 'Look again', verb: 'look-again', target: 'sync'};
+function withLookAgain(state) {
+  for (const row of state.needs) if (/^sync:(paused|secret):/.test(row.id)) row.actions = [...(row.actions || []), LOOK];
+  state.needs.push({id: 'sync:storage:auth', source: 'sync', kind: 'sync:storage', ticket: null, title: 'Backup', tone: 'needs-you',
+    since: '2026-11-11T10:12:00Z', cli: 'orch sync look-again',
+    text: 'Backup can\u2019t send your copy: your storage did not accept the sign-in. Sign in to it with git on this computer (or renew the token), then press Look again.',
+    actions: [LOOK, {label: 'Not now', later: true}]});
+  return state;
+}
+
 // The sync add-on as the dashboard sees it: one in-memory status, changed only by the person's clicks.
 function fakeSync(start) {
   const sync = {mode: 'off', remote: null, interval: 15, shown: 'off', last_ok: null, last_try: null, last_error: null, paused_needs: 0,
@@ -55,6 +67,7 @@ function fakeSync(start) {
       else Object.assign(sync, {mode: 'remote', remote: args.target, interval: Number(args.value), shown: 'never'});
       return {mode: sync.mode, text: 'Saved.'};
     }
+    if (args.verb === 'look-again') return {paused: false, last_error: 'auth', text: 'Still needs you.'};  // ORCH-3868
     if (args.verb === 'now') {
       if (sync.shown === 'paused') return {still_paused: sync.paused_needs, text: `Still paused: ${sync.paused_needs} things need you`};
       if (sync.public) return {choose_first: true, text: 'Not synced: choose a location above first'};
@@ -195,13 +208,14 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       assert.deepEqual(errors, []);
       await context.close();
     }
-    // 5. Home: the three sync rows and the sign step of Keep theirs
-    for (const width of [1440, 390]) {
-      const {context, page, fake, errors} = await open(browser, width, {});
+    // 5. Home: the sync rows (each pause with Look again, ORCH-3868), the sign step of Keep theirs, Look again
+    for (const width of [1280, 1920, 390]) {
+      const {context, page, fake, errors} = await open(browser, width, {}, withLookAgain);
       await page.goto(BASE + '/#home');
       const rows = page.locator('main .home-need.need-acts');
       await rows.first().waitFor();
-      assert.equal(await rows.count(), 3);
+      assert.equal(await rows.count(), 4);
+      assert.equal(await rows.nth(0).getByRole('button', {name: 'Look again'}).count(), 1);
       assert.deepEqual((await rows.locator('.sig').allTextContents()).map(t => t.trim()), ['Needs your OK', 'Needs your OK', 'Needs your OK']);
       await page.locator('main').screenshot({path: path.join(OUT, `needs-${width}.png`)});
       await rows.nth(0).getByRole('button', {name: 'Keep theirs'}).click();
@@ -215,6 +229,11 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       assert.deepEqual(fake.calls.slice(-2), [
         {op: 'addon.act', args: {addon: 'sync', verb: 'keep-theirs', target: 'tickets/t_q3x8k1.json', review: true}},
         {op: 'addon.act', args: {addon: 'sync', verb: 'keep-theirs', target: 'tickets/t_q3x8k1.json', sign: true, seen: 'sync:keep-theirs:' + 'e'.repeat(64)}}]);
+      // Look again runs at once: it decides nothing, so no confirm step
+      const storage = rows.filter({hasText: 'did not accept the sign-in'});
+      await storage.getByRole('button', {name: 'Look again'}).click();
+      await page.waitForFunction(() => document.body.textContent.includes('Done.'));
+      assert.deepEqual(fake.calls.at(-1), {op: 'addon.act', args: {addon: 'sync', verb: 'look-again', target: 'sync'}});
       assert.equal(await noSideways(page), true, `needs-${width}: no sideways scroll`);
       assert.deepEqual(errors, []);
       await context.close();

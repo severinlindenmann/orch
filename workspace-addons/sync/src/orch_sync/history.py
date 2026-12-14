@@ -4,7 +4,7 @@ Only display text; nothing here is read for a decision, so an unreadable or edit
 
 from orch import statefile
 
-from . import paths, repo
+from . import paths, problems, repo
 
 FILE = "run/sync/history.json"
 KEEP = 20
@@ -31,8 +31,8 @@ def _what(root, before, after):
 
 
 def _why(error):
-    if error in repo.REMOTE_PROBLEMS:
-        return repo.REMOTE_PROBLEMS[error][1]
+    if problem := problems.of(error):
+        return problem.history
     if str(error).startswith("Sync stopped:") or "paused" in str(error).lower():
         return "stopped, something needs you"
     return "did not finish"
