@@ -67,8 +67,19 @@ runs:
           sudo cp "$DEBS"/*.deb /var/cache/apt/archives/
           echo "kept Ubuntu packages: $(ls "$DEBS" | wc -l)"
         fi
-        # usually under 1 min; a stuck mirror fails here by name, not as a cancelled job
-        timeout 360 playwright install --with-deps "$BROWSER"
+        # usually under 1 min; a stuck mirror fails here by name, not as a cancelled job. Tried three times with a
+        # fresh apt-get update in between (ORCH-3900): a machine sometimes reads only the Microsoft package list and
+        # none of Ubuntu's ("Unable to locate package fonts-unifont"), and the rerun on the next machine passed.
+        for try in 1 2 3; do
+          if timeout 360 playwright install --with-deps "$BROWSER"; then break; fi
+          if [ "$try" = 3 ]; then
+            echo "::error::playwright install --with-deps failed 3 times. Re-run the job; if it fails again the Ubuntu mirror is down."
+            exit 1
+          fi
+          echo "::warning::playwright install --with-deps failed (try $try of 3); refreshing the Ubuntu package lists"
+          sleep $((try * 15))
+          sudo apt-get update || true
+        done
         cp /var/cache/apt/archives/*.deb "$DEBS"/ 2>/dev/null || true
     - if: steps.debs.outcome == 'success' && steps.debs.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
