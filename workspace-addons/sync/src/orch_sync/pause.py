@@ -34,6 +34,44 @@ def verified_pause(root, state):
     return body
 
 
+LOOK_AGAIN = "run/sync/look-again"  # ORCH-3868: a person's Look again, taken by the next pass
+
+
+def ask_look_again(root):
+    """Look again (a Needs row's button, `orch sync look-again`): the next pass drops the pause and checks
+    everything again. Harmless by design: a cause that is still there pauses again, with the same start time."""
+    from .step import write
+
+    write(root, LOOK_AGAIN, b"")
+
+
+def look_again_asked(root):
+    try:
+        return repo.safe(root, LOOK_AGAIN).is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def take_look_again(root):
+    """True once per Look again: the marker is used up by the pass that reads it."""
+    try:
+        p = repo.safe(root, LOOK_AGAIN)
+        if p.is_file():
+            p.unlink()
+            return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def kept_since(state, looked):
+    """After a Look again that paused again for the same reason and files: the pause keeps its first start time
+    (the 7-day row counts from it)."""
+    now = verified_pause(None, state)
+    if looked and now and now["reason"] == looked.get("reason") and now["files"] == looked.get("files"):
+        state["paused"]["since"] = looked.get("since", now.get("since"))
+
+
 def capture(root, state, error, remote, now):
     from . import step
 
