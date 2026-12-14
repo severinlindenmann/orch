@@ -1036,6 +1036,9 @@ async function messageBox(page, dash) {
   await page.fill(`${box} [data-live-msg-text]`, 'Here is what I see.');
   await page.click(`${box} [data-key="live-msg-send"]`);
   await page.waitForFunction(t => document.querySelectorAll(t).length === 0, tiles, { timeout: 8000 });
+  // ORCH-3929: the box empties at once on Send (optimistic); the files and the message go out after it, so wait for
+  // the message itself to reach the helper, not only for the box to be empty (ORCH-4091)
+  for (const until = Date.now() + 10000; !sent.length && Date.now() < until;) await page.waitForTimeout(100);
   if (attached.length !== 2 || attached[0] !== names[1] || attached[1] !== 'second.txt') throw new Error('the files put on the ticket: ' + attached.join(', '));
   if (sent.length !== 1 || !sent[0].startsWith('Here is what I see.\n\nI added 2 files to this ticket: ' + names[1] + ', second.txt.')) throw new Error('the message sent: ' + JSON.stringify(sent));
   const mine = `${chat} .live-chat-msg[data-w="y"]`;
