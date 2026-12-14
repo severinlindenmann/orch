@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,11 +22,14 @@ def rotate_log(log: Path, limit: int = LOG_LIMIT) -> bool:
     """When log has reached limit bytes: copy it to <id>.log.1 (replacing the older part) and empty it in place, so
     a running program (launchd and systemd write with append) goes on at the start of the same file. Lines written
     between the copy and the emptying are lost (a moment). True when rotated; never raises."""
-    old, tmp = older_log(log), log.with_name(f".{log.name}.1.tmp")
+    old, tmp = older_log(log), log.with_name(f".{log.name}.1.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         if log.is_symlink() or log.stat().st_size < limit:
             return False
         shutil.copyfile(log, tmp)
+        if tmp.stat().st_size < limit:  # another rotation emptied it meanwhile: keep the older part it made
+            tmp.unlink()
+            return False
         os.replace(tmp, old)
         with open(log, "r+b") as f:
             f.truncate(0)
