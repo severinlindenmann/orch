@@ -583,3 +583,30 @@ def test_pull_preview_names_formulas_it_makes_plain_and_an_outside_change(ws, pu
     words = capsys.readouterr().out
     assert "1 change from Anna, 1 formula." in words and "plain text: Budget!E3" in words
     assert "keeps a backup" in words and "Next: orch sheets pull travel-budget" in words
+
+
+def test_the_links_change_list_is_untrusted_when_pulled():
+    """ORCH-3872 review: odd values in the link's list never crash pull or land in the change list as they are."""
+    fresh = [
+        {
+            "rev": 5,
+            "ref": "a1",
+            "tab": [0],
+            "by": "link:Ann\x1b[2Ja",
+            "old": {"x": [1] * 9},
+            "new": "y" * 900,
+        },
+        {"rev": 5, "ref": "B1", "tab": [0], "by": "link:Ann\x1b[2Ja", "new": ["z"], "at": "soon"},
+        {"rev": 6, "ref": "C1", "tab": True, "by": "root; rm", "new": "1"},
+        {"rev": 7, "ref": "../x", "by": "link:Bo", "new": "1"},
+    ]
+    lines = share._link_lines("s", fresh)
+    assert [(x["what"], x["by"], x.get("tab")) for x in lines] == [
+        ("cells", "link:Ann[2Ja", None),
+        ("cell", "link:Someone", None),
+    ]
+    a, b = lines
+    assert a["cells"][0] == {"ref": "A1", "old": None, "new": "y" * store.LOG_TEXT + "…"}
+    assert a["cells"][1] == {"ref": "B1", "new": None} and "at" not in a
+    assert b["ref"] == "C1"
+    json.dumps(lines)  # plain values only

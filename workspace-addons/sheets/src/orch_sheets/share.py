@@ -695,8 +695,24 @@ def _defuse(root: Path, remote: bytes, local: bytes) -> tuple[bytes, list[str]]:
 
 
 def _by(c: dict) -> str:
+    """Who made a change on the link, as this workspace keeps it. The link's list is untrusted: control characters
+    go, and anything that is neither link:<name> nor a valid author (names.valid_actor) becomes link:Someone."""
     by = c.get("by")
-    return (by if isinstance(by, str) and by else "link:Someone")[:80]
+    by = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", "", by).strip()[:80] if isinstance(by, str) else ""
+    if by.startswith("link:"):
+        return by if by[5:].strip() else "link:Someone"
+    from . import names
+
+    return by if by and names.valid_actor(by) else "link:Someone"
+
+
+def _cell(c: dict) -> dict:
+    """One cell of the link's list with only plain values: its ref, the old and new text (text or nothing)."""
+    out = {"ref": c["ref"].upper()}
+    for k in ("old", "new"):
+        if k in c:
+            out[k] = c[k] if isinstance(c[k], str) else None
+    return out
 
 
 def _is_ref(ref) -> bool:
@@ -713,13 +729,16 @@ def _link_lines(sid: str, fresh: list[dict]) -> list[dict]:
     groups: dict[tuple, list[dict]] = {}
     for c in fresh:
         if _is_ref(c.get("ref")):
-            groups.setdefault((c["rev"], _by(c), c.get("tab")), []).append(c)
+            tab = c.get("tab")
+            tab = tab if isinstance(tab, int) and not isinstance(tab, bool) and 0 <= tab < 10_000 else None
+            groups.setdefault((c["rev"], _by(c), tab), []).append(c)
     out: list[dict] = []
     for (rev, by, tab), items in groups.items():
         base = {"sheet": sid, "by": by, "rev": rev, **({"tab": tab} if tab is not None else {})}
-        if "at" in items[-1]:
-            base["at"] = items[-1]["at"]
-        out += store.cell_entries(base, [{k: c[k] for k in ("ref", "old", "new") if k in c} for c in items])
+        at = items[-1].get("at")
+        if isinstance(at, int) and not isinstance(at, bool):
+            base["at"] = at
+        out += store.cell_entries(base, [_cell(c) for c in items])
     return out
 
 
@@ -763,6 +782,8 @@ def pull_preview(root: Path, sid: str) -> dict:
     if meta is None:
         raise Refused(f"There is no sheet called {sid}.", "not_found")
     data, rev = remote_file(root, sid)
+    if safety.parts(data):  # pull would refuse it: say so now, not after "Next: pull"
+        raise Refused("The shared copy has parts orch cannot keep. Nothing was changed here.", "refused")
     items = _link_changes(root, sid)
     cur = store._registry(root).get(sid)
     cur = cur if isinstance(cur, dict) else {}

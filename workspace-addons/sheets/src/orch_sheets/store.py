@@ -358,7 +358,15 @@ def cell_entries(base: dict, items: list[dict]) -> list[dict]:
         return []
     if len(items) == 1:
         c = items[0]
-        return [{**base, "what": "cell", "ref": c["ref"], "old": c.get("old"), "new": c.get("new")}]
+        return [
+            {
+                **base,
+                "what": "cell",
+                "ref": c["ref"],
+                "old": _short(c.get("old")),
+                "new": _short(c.get("new")),
+            }
+        ]
     refs = [c["ref"] for c in items]
     cells = [book.parse_ref(r) for r in refs]
     rows = [r for r, _ in cells]
