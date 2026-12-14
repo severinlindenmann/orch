@@ -45,7 +45,9 @@ def _q(proj, tid, qid):
     return next(x for x in tickets.load(proj, tid)["questions"] if x["id"] == qid)
 
 
-def _wait(proj, tid, job, seconds=15):
+def _wait(proj, tid, job, seconds=60):
+    """Returns as soon as the job ends. 60 s, not 15: a busy macOS runner once took over 15 s for `ls .`
+    (develop run 49335953363, ORCH-4138); on a timeout the record says how far the watcher got."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         r = localrun.show(proj, tid, job)
@@ -53,7 +55,7 @@ def _wait(proj, tid, job, seconds=15):
             time.sleep(0.2)  # the watcher writes the end after the card's answer
             return localrun.show(proj, tid, job)
         time.sleep(0.1)
-    raise AssertionError("it did not end")
+    raise AssertionError(f"it did not end: {localrun.show(proj, tid, job)}")
 
 
 def _once(proj, tid, qid, **kw):

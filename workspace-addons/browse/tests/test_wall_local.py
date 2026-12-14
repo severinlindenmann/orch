@@ -3,6 +3,9 @@ Runs on macOS, Windows and Linux wherever the pinned browser is downloaded; the 
 network-namespace runs (wall/linux-world.sh)."""
 
 import json
+import os
+import signal
+import sys
 import time
 
 import pytest
@@ -21,8 +24,38 @@ def world(ws, monkeypatch):
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", w.env_map())
     paths.save_sites(ws, "t_abc123", ["site.test"])
     yield w
+    pid = paths.read_state(paths.run_dir(ws, "t_abc123")).get("pid")
     cli.main(["close", "--ticket", "t_abc123"])
+    _wait_gone(pid)
     w.stop()
+
+
+def _alive(pid: int) -> bool:
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:  # our own child (a CLI start): reap it
+            return False
+    except ChildProcessError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_gone(pid, wait_s: float = 30) -> None:
+    """`close` answers before the broker has ended: wait for it, or the session's leftover check fails the run when
+    this was the worker's last test (develop run 49335953363, ORCH-4138). POSIX only, like that check."""
+    if not isinstance(pid, int) or pid <= 0 or sys.platform == "win32":
+        return
+    end = time.monotonic() + wait_s
+    while _alive(pid) and time.monotonic() < end:
+        time.sleep(0.1)
+    if _alive(pid):
+        os.kill(pid, signal.SIGKILL)
+        _alive(pid)
 
 
 def run(capsys, *argv):

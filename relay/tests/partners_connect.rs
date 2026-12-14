@@ -25,9 +25,20 @@ struct Relay {
     public: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
+/// Each test relay gets a port no earlier relay of this test process had: the relay's caller caps are counted
+/// per relay address for the whole process (`fed_gate`), so a reused port inherited the refused calls of an
+/// earlier test's relay and its hello came back `rate_limited` (develop run 49335953363, ORCH-4138).
 async fn bind() -> tokio::net::TcpListener {
+    static USED: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
     loop {
         let p = rand::thread_rng().gen_range(20000..21000);
+        {
+            let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+            if used.contains(&p) {
+                continue;
+            }
+            used.push(p);
+        }
         if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", p)).await {
             return l;
         }
