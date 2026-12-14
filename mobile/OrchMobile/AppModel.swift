@@ -163,8 +163,6 @@ final class AppModel {
 
 
     let useMock: Bool
-    /// Face ID before an allow answer (ORCH-1204). The mock relay (demo, UI tests) skips it.
-    var personCheck: PersonCheck
     /// Workspaces the person accepted on this phone (ORCH-1204); the mock relay keeps them in memory.
     let trust: TrustStore
     /// Validly signed messages from a workspace not accepted yet: shown only after Accept (never acted on).
@@ -209,7 +207,6 @@ final class AppModel {
          pendingSignOut: PendingSignOut.Store? = nil) {
         self.useMock = useMock
         self.pendingSignOut = pendingSignOut ?? (useMock ? .memory() : .keychain)
-        self.personCheck = useMock ? .always : .device
         self.trust = useMock ? .memory() : .keychain
         let mock = useMock ? MockRelay() : nil
         self.mock = mock
@@ -513,8 +510,8 @@ final class AppModel {
         sendingAnswers.remove(qid); pendingAnswers[qid] = nil; pendingAnswerAt[qid] = nil; undoTimers[qid] = nil
     }
     /// The app leaves the screen: answers in their undo window go now (owner pick A: "leaving the app sends at once"),
-    /// inside a background task so iOS lets the request finish. A permission (Allow) keeps its window: it needs Face ID,
-    /// which cannot show while the app is away; it goes when the person is back.
+    /// inside a background task so iOS lets the request finish. A permission (Allow) goes the same way: the phone asks
+    /// no Face ID for any answer (owner pick ORCH-3696: one rule for every approve action).
     func sendChosenAnswersNow() {
         let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
         for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
@@ -530,7 +527,7 @@ final class AppModel {
                 #endif
             }
         }
-        let due = chosenAnswers.filter { !$0.value.question.isAllow }.map(\.key)
+        let due = Array(chosenAnswers.keys)
         guard !due.isEmpty else { return }
         #if canImport(UIKit)
         let holder = BackgroundTaskHolder()
@@ -980,12 +977,6 @@ final class AppModel {
     func answer(_ q: Question, with option: String, discard: Bool = false) async {
         if discard && !QuestionCardRules.showsDiscard(q) { return }
         if q.isAllow && !q.message.body.options.contains(option) { return }
-        if q.isAllow {
-            guard await personCheck.run(PersonCheck.reason) else {
-                announcement = "Not sent. Confirm it is you to allow this."
-                return
-            }
-        }
         let me = credentials?.phoneId
         outbox.enqueueAnswer(question: q, answer: option, discard: discard)
         markAnswered(q)
