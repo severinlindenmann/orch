@@ -1,5 +1,6 @@
 """Usage on disk, once per computer user (ORCH-943, computer.py: `<orch tool home>/usage/`; without orch the
-workspace's .orch/addons/usage/): `accounts.json` (accounts and their rules) and `history.jsonl` (append-only).
+workspace's .orch/addons/usage/): `accounts.json` (accounts and their rules) and `history.jsonl` (append-only;
+past 2 MB it moves to `history.1.jsonl`, computer.append_lines).
 
 Plain files a person can read and fix by hand. Only labels, numbers, times and rules: never a login, token, key or
 address. Schema `orch.usage/1`:
@@ -358,15 +359,12 @@ def load(root: Path) -> dict:
     return out
 
 
-def history(root: Path, account: str | None = None, limit: int = 200) -> list[dict]:
-    p = ensure(root) / "history.jsonl"
-    if not p.exists():
-        return []
-    rows = []
+def _history_rows(p: Path, account: str | None) -> list[dict]:
     try:
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
+    rows = []
     for line in lines:
         try:
             r = json.loads(line)
@@ -374,6 +372,18 @@ def history(root: Path, account: str | None = None, limit: int = 200) -> list[di
             continue
         if isinstance(r, dict) and (account is None or r.get("account") == account):
             rows.append(r)
+    return rows
+
+
+def history(root: Path, account: str | None = None, limit: int = 200) -> list[dict]:
+    """The newest `limit` lines, newest first; from the older file too (computer.append_lines rotates) when the
+    current one holds fewer."""
+    from . import computer
+
+    p = ensure(root) / "history.jsonl"
+    rows = _history_rows(p, account)
+    if len(rows) < limit:
+        rows = _history_rows(computer.older(p), account) + rows
     return rows[-limit:][::-1]  # newest first
 
 

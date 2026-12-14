@@ -20,6 +20,9 @@ from . import store
 from .readers import CreditUse, credit_reader
 
 LOG = "spent.jsonl"
+LOG_LOCK = ".spent.lock"
+LOG_MAX_BYTES = 1024 * 1024  # past this a spend report folds the old lines (fold)
+FOLD_DAYS = 400  # lines older than this are folded: no month or day total reaches back that far
 SPEND_MAX = 100_000  # dollars in one report: a bigger number is a typo
 
 
@@ -36,6 +39,20 @@ def _when(text) -> datetime | None:
         return None
 
 
+def _parse_line(line: str) -> dict | None:
+    """{"t", "account", "usd"} of one readable spend line, else None."""
+    try:
+        r = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(r, dict) or not isinstance(r.get("account"), str):
+        return None
+    usd, t = r.get("usd"), _when(r.get("t"))
+    if not isinstance(usd, (int, float)) or isinstance(usd, bool) or not usd >= 0 or t is None:
+        return None
+    return {"t": t, "account": r["account"], "usd": float(usd)}
+
+
 def _rows(root: Path) -> tuple[list[dict], bool]:
     """(every readable line of the spend log, whether the whole file could be read). Read line by line with no size
     cap: a skipped log would give credit back. A missing file is an empty log."""
@@ -43,16 +60,9 @@ def _rows(root: Path) -> tuple[list[dict], bool]:
     try:
         with open(log_path(root), encoding="utf-8", errors="replace") as f:
             for line in f:
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(r, dict) or not isinstance(r.get("account"), str):
-                    continue
-                usd, t = r.get("usd"), _when(r.get("t"))
-                if not isinstance(usd, (int, float)) or isinstance(usd, bool) or not usd >= 0 or t is None:
-                    continue
-                out.append({"t": t, "account": r["account"], "usd": float(usd)})
+                got = _parse_line(line)
+                if got is not None:
+                    out.append(got)
     except FileNotFoundError:
         return out, True
     except OSError:
@@ -77,12 +87,72 @@ def record(root: Path, a: dict, amount: float, who: str, at: str | None = None) 
     p = log_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     data = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
-    fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(fd, data)  # one write per line: two skills reporting at once never mix their lines
-    finally:
-        os.close(fd)
+    from . import computer
+
+    with computer.held(p.parent / LOG_LOCK):  # a fold (below) never loses a line written meanwhile
+        fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, data)  # one write per line: two skills reporting at once never mix their lines
+        finally:
+            os.close(fd)
+        try:
+            if p.stat().st_size > LOG_MAX_BYTES:
+                fold(root)
+        except OSError:
+            pass  # Windows: a reader holds it open; the next spend tries again
     return row
+
+
+def fold(root: Path, at: datetime | None = None) -> int:
+    """Keep the spend log small (ORCH-3870): the lines older than FOLD_DAYS become one line per account, at the
+    time of its newest folded line, holding their sum. Every total from a time before the oldest folded line or
+    after the newest stays exact; one from in between counts the whole fold (rather too little left than too
+    much). The caller holds LOG_LOCK. Returns the number of lines folded."""
+    from datetime import timedelta
+
+    from . import computer
+
+    try:
+        lines = log_path(root).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        return 0
+    cut = (at or datetime.now(UTC)) - timedelta(days=FOLD_DAYS)
+    old, kept, fresh = [], [], 0
+    for line in lines:
+        got = _parse_line(line)
+        if got is not None and got["t"] < cut:
+            try:
+                n = json.loads(line).get("folded")
+            except (ValueError, AttributeError):
+                n = None
+            done = isinstance(n, int) and not isinstance(n, bool) and n > 0  # a line an earlier fold made
+            got["n"] = n if done else 1
+            fresh += 0 if done else 1
+            old.append(got)
+        elif got is not None:
+            kept.append(line if line.endswith("\n") else line + "\n")  # as it was written, who included
+    if fresh < 2:
+        return 0  # nothing new to fold (a fold line per account stays as it is)
+    sums: dict[str, dict] = {}
+    for r in old:
+        s = sums.setdefault(r["account"], {"t": r["t"], "usd": 0.0, "n": 0})
+        s["t"], s["usd"], s["n"] = max(s["t"], r["t"]), s["usd"] + r["usd"], s["n"] + r["n"]
+    folded = sorted(
+        (
+            {
+                "t": store.utc_text(v["t"]),
+                "account": k,
+                "usd": round(v["usd"], 6),
+                "who": store.USAGE,
+                "folded": v["n"],
+            }
+            for k, v in sums.items()
+        ),
+        key=lambda r: r["t"],
+    )
+    body = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in folded) + "".join(kept)
+    computer._replace(log_path(root), body, ".spent.")
+    return fresh
 
 
 def reported(
