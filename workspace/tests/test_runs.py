@@ -303,6 +303,28 @@ def test_fresh_prompt_carries_the_persons_note(proj):
     assert prompt.index("note on this ticket") < prompt.index("SKILL.md")  # read before anything else
 
 
+def test_new_ticket_has_its_files_folder_and_the_brief_says_none(proj):
+    """ORCH-3554: a helper's first ls of a missing files folder failed its whole first call."""
+    t = tickets.create(proj, "Write hello.txt", "human:me")
+    assert (proj / ".orch" / "tickets" / t["id"] / "artifacts").is_dir()
+    for prompt in (runs.fresh_prompt(t, [], proj), runs.prepare_prompt(t, [], proj)):
+        assert f"This ticket's files (.orch/tickets/{t['id']}/artifacts/): none yet." in prompt
+
+
+def test_brief_names_the_ticket_files(proj):
+    t = tickets.create(proj, "Check the logo", "human:me")
+    d = tickets.artifacts_dir(proj, t["id"])
+    (d / "logo.png").write_bytes(b"x")
+    (d / "notes").mkdir()
+    (d / "notes" / "brief.md").write_text("hi")
+    (d / ".hidden").write_text("no")
+    prompt = runs.fresh_prompt(t, [], proj)
+    assert "logo.png, notes/brief.md." in prompt and ".hidden" not in prompt and "none yet" not in prompt
+    for i in range(35):
+        (d / f"f{i:02}.txt").write_text("x")
+    assert f"and 7 more (orch ticket artifacts {t['id']})" in runs.fresh_prompt(t, [], proj)
+
+
 def test_plan_first_prompt_plans_asks_one_question_and_stops(proj):
     t = tickets.create(proj, "Online payments", "human:me", plan_first=True)
     prompt = runs.fresh_prompt(t, [], proj)
