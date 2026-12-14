@@ -820,3 +820,14 @@ def test_holder_that_cannot_be_stopped_still_fails_after_the_wait(tmp_path):
     if sys.platform != "win32":
         assert _run_finisher(tmp_path, job).returncode == 1
         assert "still in use after 1s" in (tmp_path / "finish.log").read_text()
+
+
+def test_start_names_the_stand_in_inside_orchs_own_tool_folder(tmp_path):
+    """ORCH-4096: the stand-in goes into this tool folder's site-packages, where the console script imports
+    orch_entry from; never into another Python's packages."""
+    from pathlib import Path
+
+    s = winfinish._stand_in(Path(sys.prefix))
+    assert s and s["path"].endswith("orch_entry.py") and "def main():" in s["source"]
+    assert Path(s["path"]).resolve().is_relative_to(Path(sys.prefix).resolve())
+    assert winfinish._stand_in(tmp_path) is None
