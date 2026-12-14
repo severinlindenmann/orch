@@ -119,3 +119,5 @@ relay/src/signin.rs
 relay/tests/signin.rs                # also the OIDC discovery field names of the in-test provider
 workspace/tests/test_signin_relay.py # the fake relay seals its tickets like the real one
 publish/src/s3.rs  # AWS Signature V4 request auth of the S3 client (ORCH-4026): protocol names, normal transport auth like TLS (R4.1)
+mobile/scripts/tf_certs.py           # calls Apple's /v1/certificates API by name (ORCH-4121, CI dev cert cleanup)
+brand/tests/test_tf_certs.py         # its fake of that API (ORCH-4121)
