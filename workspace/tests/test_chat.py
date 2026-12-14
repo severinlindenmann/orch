@@ -1514,7 +1514,7 @@ def test_say_scans_the_file_names_for_secrets_like_the_words(proj, run):
     gid = _chat_file(proj, run)
     secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
     code, out, err = run("chat", "say", "--by", "human:marco", "--json", f"--file={secret}.txt", "--", "hi")
-    assert code != 0 and "The Chat file has a GitHub token in its name, so nothing was saved." in err, err
+    assert code != 0 and "The Chat file has a GitHub token in its name at column 1, so nothing was saved." in err, err
     assert secret not in err and secret not in out
     assert len(err.strip().splitlines()) == 1
     assert chat.read_day(proj, chat.day_key(proj))["messages"][-1]["text"] == "first"
