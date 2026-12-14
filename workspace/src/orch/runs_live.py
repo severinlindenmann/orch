@@ -2120,8 +2120,21 @@ def _answer_held(root: Path, tid: str) -> bool:
     return True
 
 
-def _start_for_answer(root: Path, tid: str, by: str) -> dict | None:
+def _start_for_answer(root: Path, tid: str, by: str, *, prepare: bool = False) -> dict | None:
+    """prepare: the question came from a prepare run and the ticket is still in Backlog that nobody started
+    (ORCH-4155): the prepare run goes on, the ticket stays in Backlog (start_prepare's guards, line and limit
+    apply as on Save)."""
     from orch import health
+
+    if prepare:
+        try:
+            return runs.start(root, tid, by, prepare=True)
+        except runs.Busy:  # it waits in the low line and is prepared when a helper is free
+            return None
+        except Refused as e:
+            with contextlib.suppress(Exception):
+                tickets.log(root, tid, f"The helper could not go on preparing: {e}", "orch")
+            return None
 
     out = health.signed_out(root)
     if out:  # ORCH-3774: no run that can only fail; the ticket waits for the sign-in and goes on after it
@@ -2136,16 +2149,24 @@ def _start_for_answer(root: Path, tid: str, by: str) -> dict | None:
         return None
 
 
-def _asker(root: Path, ticket: dict, qid: str) -> str | None:
-    """The agent name that asked qid (the exact line `orch ask` writes), else None. The reserved sync label is
-    never an asker."""
+def _asked_line(root: Path, ticket: dict, qid: str) -> tuple[str, bool] | None:
+    """(agent name, asked while preparing) for the line `orch ask` wrote for qid, else None:
+    "Asked qN, waiting" from a working helper, "Asked qN" from a prepare run (the ticket stayed in Backlog,
+    ORCH-741/ORCH-4155). The reserved sync label is never an asker."""
     for h in history.lines(root, ticket):
         who = str(h.get("by", ""))
-        if history.is_reserved_label(who):
+        if history.is_reserved_label(who) or not who.startswith("agent:"):
             continue
-        if who.startswith("agent:") and re.fullmatch(rf"Asked {re.escape(qid)}, waiting", str(h.get("text"))):
-            return who.partition(":")[2]
+        m = re.fullmatch(rf"Asked {re.escape(qid)}(, waiting)?", str(h.get("text")))
+        if m:
+            return who.partition(":")[2], m.group(1) is None
     return None
+
+
+def _asker(root: Path, ticket: dict, qid: str) -> str | None:
+    """The agent name that asked qid (the exact line `orch ask` writes), else None."""
+    line = _asked_line(root, ticket, qid)
+    return line[0] if line else None
 
 
 def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
@@ -2155,6 +2176,15 @@ def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
     if not asker or ticket.get("status") in ("done", "dropped") or tickets._open_questions(ticket):
         return None  # tickets.answer left it Ready (not Working): nobody works on it
     return asker
+
+
+def _goes_on_preparing(root: Path, tid: str, q: dict) -> bool:
+    """ORCH-4155: a prepare run asked q and the ticket is still in Backlog that no helper started: the answer
+    lets Prepare go on (the ticket stays in Backlog until a person starts it). A person who started the
+    ticket meanwhile gets the normal start."""
+    ticket = tickets.load(root, tid)
+    line = _asked_line(root, ticket, q["id"])
+    return bool(line and line[1] and ticket.get("status") == "open" and not ticket.get("started"))
 
 
 def resume_soon(root: Path, tid: str, qid: str, by: str) -> None:
@@ -2187,7 +2217,7 @@ def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
     asker = _resume_asker(root, tid, q)
     if asker is None or _answer_held(root, tid):
         return None
-    return _start_for_answer(root, tid, by)
+    return _start_for_answer(root, tid, by, prepare=_goes_on_preparing(root, tid, q))
 
 
 def send(root: Path, tid: str, by: str, text: str, kind: str = "message") -> dict:
