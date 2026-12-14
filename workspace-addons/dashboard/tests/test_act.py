@@ -2542,3 +2542,73 @@ def test_session_numbers_and_bind_argv_and_refusals():
         with pytest.raises(actions.BadRequest):
             b(op, bad)
     assert actions.needs_session("session.bind") and actions.needs_session("session.unbind")
+
+
+def test_inbox_ops_validation():
+    """ORCH-4001: the Inbox page's ops: items are item ids (m_ + 16) or group ids (b_...), the ticket an id;
+    nothing else reaches the command."""
+    items = ["m_0123456789abcdef", "b_0123456789abcdef"]
+    assert actions.OPS["inbox.put"]({"items": items, "ticket": "t_abcdef"}) == (
+        ["inbox", "put"],
+        [],
+        [*items, "t_abcdef"],
+    )
+    assert actions.OPS["inbox.new"]({"items": items, "title": "-Kitchen"}) == (
+        ["inbox", "new"],
+        ["--title=-Kitchen"],
+        items,
+    )
+    assert actions.OPS["inbox.delete"]({"items": items})[2] == items
+    assert actions.OPS["inbox.restore"]({"items": items[:1]})[2] == items[:1]
+    argv = actions.build_argv("inbox.put", {"items": items[:1], "ticket": "t_abcdef"})
+    assert argv[-3:] == ["--", items[0], "t_abcdef"], "the ids after --: never read as flags"
+    for op, args in [
+        ("inbox.put", {"items": ["--help"], "ticket": "t_abcdef"}),
+        ("inbox.put", {"items": items, "ticket": "--all"}),
+        ("inbox.put", {"items": [], "ticket": "t_abcdef"}),
+        ("inbox.put", {"items": items, "ticket": "t_abcdef", "by": "agent:x"}),
+        ("inbox.delete", {"items": ["m_short"]}),
+        ("inbox.delete", {"items": "m_0123456789abcdef"}),
+        ("inbox.restore", {"items": ["b_0123456789abcdef"]}),
+        ("inbox.new", {"items": items, "ticket": "t_abcdef"}),
+    ]:
+        with pytest.raises(actions.BadRequest):
+            actions.OPS[op](args)
+
+
+def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch):
+    """ORCH-4001: drag and drop onto the Inbox page: one group, each file as it is (stdin), the words once."""
+    import base64
+
+    calls = []
+
+    class R:
+        returncode = 0
+        stderr = b""
+
+        def __init__(self, out):
+            self.stdout = json.dumps(out).encode()
+
+    def fake(argv, **kw):
+        calls.append((argv, kw.get("input")))
+        return R({"batch": "b_x", "items": [{"id": "m_" + "0" * 16, "new": True}]})
+
+    monkeypatch.setattr(actions, "_run", fake)
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    pic = b"\xff\xd8\xff\xe1Exif GPS"
+    code, _, out = actions.run_op(
+        tmp_path,
+        "/bin/orch",
+        "inbox.drop",
+        {"text": "Kitchen", "files": [{"name": "a.jpg", "data": base64.b64encode(pic).decode()}]},
+        session=True,
+    )
+    assert code == 200 and len(out["items"]) == 1 and len(calls) == 1
+    argv, stdin = calls[0]
+    assert stdin == pic, "the bytes as they are"
+    assert "--stdin=a.jpg" in argv and "--text=Kitchen" in argv
+    assert any(a.startswith("--group=b_") for a in argv)
+    with pytest.raises(actions.BadRequest):
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "", "files": []}, session=True)
+    with pytest.raises(actions.BadRequest):
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "ticket": "t_abcdef"}, session=True)
