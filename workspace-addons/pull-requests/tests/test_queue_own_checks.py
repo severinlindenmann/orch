@@ -267,3 +267,14 @@ def test_own_checks_reads_job_states_and_cancelled_jobs_from_the_rollup():
         ("lint", "TIMED_OUT"),
     ]
     assert got["cancelled"] == [{"name": "workspace / test", "link": JOB.format(2)}]
+
+
+def test_unreadable_own_checks_hold_it_and_use_no_try(ws):
+    """ORCH-3824: gh gave no checks (just pushed, timeout): not ready, and no try used."""
+    store.add(ws, url(1), None, "agent:t", login="bot")
+    gh = OwnChecks({1: {}}, {})
+    gh.own_checks = lambda u: None
+    r, _ = make(ws, gh, FakeGit())
+    assert r.next_batch() == []
+    row = _row(ws, 1)
+    assert row["state"] == "waiting" and "cannot be read" in row["why"] and row.get("tries", 0) == 0

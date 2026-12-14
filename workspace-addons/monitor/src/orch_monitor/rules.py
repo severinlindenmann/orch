@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import secrets
 from copy import deepcopy
@@ -128,6 +129,8 @@ def seconds(text: str | float | None, default: int = 0) -> int:
     if text is None or text == "":
         return default
     if isinstance(text, (int, float)) and not isinstance(text, bool):
+        if not math.isfinite(text) or text < 0:
+            raise RuleError(f"'{text}' is not a duration. Write it like 30s, 10m, 2h or 1d.")
         return int(text)
     m = DURATION_RE.match(str(text).strip())
     if not m:
@@ -158,7 +161,18 @@ def content_hash(rule: dict) -> str:
 
 
 def validate(raw: object) -> dict:
-    """A clean copy of a rule, or RuleError with plain words. Unknown keys are kept (older peers ignore them)."""
+    """A clean copy of a rule, or RuleError with plain words. Unknown keys are kept (older peers ignore them).
+    A value of the wrong kind that the checks below miss (a list where a word belongs, ...) is a RuleError too, never
+    a crash: one bad rule file must not stop every look (ORCH-3808)."""
+    try:
+        return _validate(raw)
+    except RuleError:
+        raise
+    except (TypeError, ValueError, AttributeError, KeyError, OverflowError, RecursionError) as e:
+        raise RuleError("A value in this rule has the wrong kind (a list, number or word in the wrong place).") from e
+
+
+def _validate(raw: object) -> dict:
     if not isinstance(raw, dict):
         raise RuleError("A rule is a JSON object.")
     r = deepcopy(raw)
@@ -219,14 +233,14 @@ def validate(raw: object) -> dict:
     if has_over == has_under:
         raise RuleError('Give exactly one threshold: "over" or "under".')
     limit = when["over"] if has_over else when["under"]
-    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or limit < 0:
+    if not isinstance(limit, (int, float)) or isinstance(limit, bool) or not math.isfinite(limit) or limit < 0:
         raise RuleError("The threshold is a number of zero or more.")
     when["for"] = seconds(when.get("for"), 0)
     if when["for"] > 7 * 86400:
         raise RuleError("A rule waits at most 7 days (for).")
     if "clear" in when:
         c = when["clear"]
-        if not isinstance(c, (int, float)) or isinstance(c, bool):
+        if not isinstance(c, (int, float)) or isinstance(c, bool) or not math.isfinite(c):
             raise RuleError("The clear level is a number.")
         if (has_over and c > limit) or (has_under and c < limit):
             raise RuleError("The clear level lies on the safe side of the threshold (under 'over', above 'under').")
@@ -500,7 +514,8 @@ def builtins(overrides: dict | None = None, bad: list | None = None) -> list[dic
             cand = deepcopy(r)
             for k in OVERRIDABLE:
                 if k in ov:
-                    cand[k] = {**cand.get(k, {}), **ov[k]} if isinstance(ov[k], dict) else ov[k]
+                    base = cand.get(k)
+                    cand[k] = {**base, **ov[k]} if isinstance(ov[k], dict) and isinstance(base, dict) else ov[k]
             try:
                 r = validate(cand)
             except Exception as e:  # noqa: BLE001 - any wrong type in a person's change: keep the default
