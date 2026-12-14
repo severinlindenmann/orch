@@ -87,6 +87,9 @@ STILL_SECRET = [
     "token: https://" + KEY + ".tunnel.example.com",  # in the host
     "password: https://" + "hunter2",  # no dot: a word, no address
     "token: https://example.com/a;jsessionid=" + KEY,  # path parameter
+    # ORCH-4078 security review: a value after the link
+    "token: https://severin.io/branding/tokens.json " + KEY,
+    "password: https://wiki.example.net/reset " + PW,
 ]
 
 
@@ -110,4 +113,18 @@ def test_a_label_in_binary_bytes_is_still_found(line):
     """The text runs of bytes that are no UTF-8 text (#997) now read with the value-shape rule: a real value
     in a binary file is still one."""
     data = b"\x00\x01\x02binary\x00" + line.encode() + b"\x00\xff\xfe" * 20
+    assert _hits(data, "blob.bin")
+
+
+@pytest.mark.parametrize("line", ["password: string|" + PW, "token: " + "<" + PW + ">"])
+def test_a_binary_that_is_no_container_keeps_the_stricter_label_rule(line):
+    """ORCH-4078 security review: only a zip or tar (its files are read again as files) gets the value-shape
+    rule on its raw bytes; any other binary (a database, a program) keeps the label rule as it was."""
+    data = b"\x00\x01\x02binary\x00" + line.encode() + b"\x00\xff\xfe" * 20
+    assert _hits(data, "blob.bin")
+
+
+def test_the_reported_line_in_a_binary_that_is_no_container_is_still_flagged():
+    """The narrow side of the fix, kept on purpose: outside a zip or tar the old label rule still reads it."""
+    data = b"\x00\x01\x02binary\x00" + REPORTED.encode() + b"\x00\xff\xfe" * 20
     assert _hits(data, "blob.bin")

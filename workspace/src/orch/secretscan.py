@@ -862,11 +862,13 @@ _CONSONANTS = re.compile(r"(?i)[^aeiouy\d]{6}")  # six consonants in a row: rand
 
 
 def _plain_link(v: str) -> bool:
-    m = _PLAIN_LINK.fullmatch(v)
+    m = _PLAIN_LINK.fullmatch(v) if len(v) <= 200 else None
     if m is None or "." not in m.group(1).strip("."):
         return False
     pieces = [p for p in re.split(r"[/._~-]", m.group(1) + "/" + m.group(2)) if p]
-    return all(_LINK_WORD.fullmatch(p) is not None and _CONSONANTS.search(p) is None for p in pieces)
+    return len(pieces) <= 16 and all(
+        _LINK_WORD.fullmatch(p) is not None and _CONSONANTS.search(p) is None for p in pieces
+    )
 
 
 def _value_shape(value: str) -> bool:
@@ -885,7 +887,9 @@ def _value_shape(value: str) -> bool:
         return not _names_a_value(r.group(0))  # also the end of the string it is in: -H "X-Key: $API_KEY"
     if (a := _AUTH_SCHEME.match(v)) is not None and a.end() < len(v):
         return _value_shape(v[a.end() :])  # Authorization: Bearer <token>, Reader $READER_TOKEN
-    first = v.split(None, 1)[0] if v.split() else ""
+    first, _, rest = v.partition(" ") if v.split() else ("", "", "")
+    if _plain_link(first.rstrip(",;`")):
+        return _random_piece(rest)  # `token: https://x.example.com/a Kx9mQ...`: a value after the link
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
@@ -1650,6 +1654,16 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
         return
 
 
+def _is_container(blob: bytes) -> bool:
+    """A zip or a tar that _unpacked opens."""
+    import io
+    import zipfile
+
+    if len(blob) > 512 and blob[257:262] == b"ustar":
+        return True
+    return blob[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(blob))
+
+
 def _is_utf8_text(blob: bytes) -> bool:
     if b"\x00" in blob:
         return False
@@ -1699,11 +1713,15 @@ def _scan_bytes(
     for blob, labels in scans:
         picture = len(scans) > 1 or blob.startswith(pngpixels.MAGIC)  # a proven view: every rule
         text_only = labels and not picture and not _is_utf8_text(blob)
+        # a zip or tar: its files are unpacked and read again as files (_unpacked), so the text runs of the
+        # container itself get the value-shape rule every file gets (ORCH-4078); any other binary keeps the
+        # stricter label rule
+        packed = text_only and _is_container(blob)
         for start in range(0, max(len(blob), 1), step - overlap):
             for text in _views(blob[start : start + step]):
                 if text_only:
                     found = find(text, root, strict=strict, labels=False) or find(
-                        _text_lines(text), shape=True
+                        _text_lines(text), shape=packed
                     )
                 else:
                     # a page's scripts and a sheet's selectors only in the first window: a later one may
