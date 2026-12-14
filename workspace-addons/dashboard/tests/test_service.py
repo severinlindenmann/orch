@@ -670,14 +670,11 @@ def test_orch_3967_a_start_ends_the_old_one_and_takes_its_port(ws, monkeypatch):
 
 
 def _ps(monkeypatch, lines):
-    import subprocess
-
     class R:
         returncode = 0
         stdout = "\n".join(lines) + "\n"
 
-    monkeypatch.setattr(service.subprocess, "run", lambda *a, **k: R())
-    return subprocess
+    monkeypatch.setattr(service, "_run", lambda *a, **k: R())
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX (ps)")

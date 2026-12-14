@@ -454,6 +454,7 @@ def end_stale(root: Path, hint: int | None = None) -> list[int]:
 
 PS_WAIT = 10
 EXIT_WAIT = 5.0
+_run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 
 
 def workspace_dashboards(root: Path) -> list[int] | None:
@@ -463,7 +464,7 @@ def workspace_dashboards(root: Path) -> list[int] | None:
     if os.name == "nt" or sys.platform == "win32":
         return None
     try:
-        r = subprocess.run(
+        r = _run(
             ["ps", "-ww", "-axo", "pid=,uid=,command="],
             capture_output=True,
             encoding="utf-8",
