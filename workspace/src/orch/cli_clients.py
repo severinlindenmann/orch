@@ -271,6 +271,11 @@ def add_parsers(sub, common) -> None:
     x.add_argument("workspace")
     x.add_argument("text", nargs="?", default="")
     x.add_argument("--file")
+    x.add_argument(
+        "--no-ticket",
+        action="store_true",
+        help="to another workspace: send it for no ticket (a helper's send is for its own ticket by itself)",
+    )
     x.add_argument("--update", choices=relay.UPDATE_KINDS, help="mark the text as a work update of --ticket")
     x.add_argument("--reply-to", help="id of the message this answers")
     x.add_argument("--speak", action="store_true", help="a phone can read this out loud (long answers)")
@@ -286,6 +291,18 @@ def add_parsers(sub, common) -> None:
         metavar="KIND:VALUE",
         help="a card in Chat: ticket:<KEY>, proposal:<title>, reference:<url> or file:<path> (repeat)",
     )
+    x = rel.add_parser(
+        "link", parents=[common], help="give a message you sent to a workspace its ticket afterwards"
+    )
+    x.add_argument("id", help="id of the sent message (m_...)")
+    x.add_argument("--ticket", required=True)
+    x = rel.add_parser(
+        "move",
+        parents=[common],
+        help="move a workspace's message (an answer that landed in Chat) to a ticket and link it to them",
+    )
+    x.add_argument("id", help="id of the received message (m_...)")
+    x.add_argument("--ticket", required=True)
     x = rel.add_parser(
         "topic", parents=[common], help="turn a phone message (from General) into a ticket of its own"
     )
@@ -1063,7 +1080,8 @@ def _run_relay(args, root: Path, out) -> None:
     t = getattr(args, "ticket", None)
     dry = bool(getattr(args, "dry_run", False))
     if (
-        sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin") and not dry
+        sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
+        and not dry
     ):  # a preview sends nothing, not even the outbox
         _resend_waiting(root)
         _key_once(root)
@@ -1259,23 +1277,55 @@ def _run_relay(args, root: Path, out) -> None:
         lines = []
         for r in rows:
             where = "Chat" if r.get("general") else _ticket_word(root, r["ticket"])
+            if why := relay.landed_why(r.get("rule")):
+                where += f" ({why})"  # ORCH-3932: by which rule it landed there
             state = f"run {r['run']}" if r.get("run") else r.get("not_started") or "waits for a helper"
             state = "waits for your OK" if r.get("hold") else state
             lines.append(f"{r['id']}  from {relay.name_of(root, r['from'])}  to {where}  {state}")
         out(args, rows, "\n".join(lines) or "No messages from other workspaces were passed on.")
     elif sub in ("send", "delegate", "start") and dry:
+        if sub == "send":
+            t, _how = relay.send_ticket(root, args.workspace, t, args.no_ticket)
         with relay.dry_run():
             m = _build_send(root, args, sub, t)
         out(args, _preview_dict(m), _preview_text(m))
     elif sub == "send":
+        # ORCH-3932: a helper's text to another workspace goes out for its own ticket: the answer lands there
+        t, how = relay.send_ticket(root, args.workspace, t, args.no_ticket)
         # ORCH-2550: looked up before the send (never in _sent_line), so the sent log says the same
         lone = args.workspace == "phones" and relay.no_phone(root, check=True)
         m = relay.cut_links(root, _build_send(root, args, sub, t))  # ORCH-3539: no key or token in the output
         line = _sent_line(root, m, "Message sent to {}.")
         if lone and m.get("sent") is not False:
             m, line = {**m, "no_phone": True}, relay.NO_PHONE.format("message")
+        if how == "run" and t and m.get("sent") is not False:
+            m = {**m, "ticket_from": "run"}
+            line += f" Sent for {_ticket_word(root, t)}, this run's ticket: the answer lands there."
         out(args, m, line + "\n" + _left_line(m))
         _view_hint(m, t, args.update)
+    elif sub == "link":
+        r = relay.link_sent(root, args.id, args.ticket, tickets.current_actor(getattr(args, "by", None)))
+        who = relay.name_of(root, r["to"])
+        txt = (
+            f"{args.id} is for {r['key']} now: answers from {who} land there."
+            if r["changed"]
+            else f"{args.id} was for {r['key']} already."
+        )
+        for got in r["in_chat"]:
+            txt += f"\nAn answer to it is in Chat already ({got}). Move it: "
+            txt += f"orch relay move {got} --ticket {r['key']}"
+        out(args, r, txt)
+    elif sub == "move":
+        r = relay.move_peer(root, args.id, args.ticket, tickets.current_actor(getattr(args, "by", None)))
+        if not r["moved"]:
+            out(args, r, f"{args.id} is on {r['key']} already.")
+        else:
+            who = relay.name_of(root, r["from"])
+            txt = f"Moved {args.id} to {r['key']}: its helper gets it. "
+            txt += f"The next reply from {who} lands there too."
+            if r["linked"]:
+                txt += f" The question it answers ({r['linked']}) is for {r['key']} now."
+            out(args, r, txt)
     elif sub == "topic":
         r = relay.topic(root, args.message, args.title, tickets.current_actor())
         out(args, r, f"Started {r['key'] or r['ticket']} ({r['ticket']}). The phone shows it as a topic now.")

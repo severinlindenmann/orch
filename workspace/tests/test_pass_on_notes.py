@@ -74,12 +74,16 @@ def _guard(root, *argv):
 def test_helper_may_send_a_plain_text_to_a_workspace_the_admin_allowed(helper):
     root, gid, _ = helper
     assert chat.is_helper(root)
-    _guard(root, "relay", "send", WS, "The scan fix is in, see FERN-12.")
+    _guard(root, "relay", "send", WS, "The scan fix is in, see FERN-12.", "--no-ticket")
+    inbox = root / ".orch" / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / "m_abcdefghijklmnop.json").write_text(json.dumps({"id": "m_abcdefghijklmnop", "from": WS}))
     _guard(root, "relay", "send", "Fernscout", "Thanks, got it.", "--reply-to", "m_abcdefghijklmnop")
     for argv in (
         ("relay", "send", MUTE, "x"),  # connected, but texts are not allowed
         ("relay", "send", "ws_notlisted0", "x"),  # not in the list
         ("relay", "send", WS, "x", "--ticket", gid),
+        ("relay", "send", WS, "x"),  # ORCH-3932: a new text names its ticket or --no-ticket
         ("relay", "send", WS, "x", "--update", "note"),
         ("relay", "send", WS, "x", "--ref", "reference:https://example.com"),
         ("relay", "send", WS, "x", "--speak"),

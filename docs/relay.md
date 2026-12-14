@@ -109,6 +109,16 @@ the Chat helper, which answers the sender in plain words. Later messages about t
 and wait for the same answer. A standing "may open new requests" list of its own is ORCH-2536 (relay permissions);
 until then the workspace's Always allow for tasks counts. Otherwise only a message that names the Chat ticket goes
 to Chat.
+Answers land on the asking ticket (ORCH-3932): `orch relay send` to another workspace from a ticket's helper run
+(ORCH_RUN + ORCH_TICKET naming its live claim) goes out for that ticket by itself; `--no-ticket` sends it for none.
+The Chat helper's new text to another workspace needs `--ticket <id>` or `--no-ticket` (refused otherwise, with the
+open tickets that fit; a reply with `--reply-to` needs neither). `orch relay link <sent message> --ticket <id>`
+gives a message already sent its ticket (the sent log's `ticket`, plus `linked_at`). `orch relay move <received
+message> --ticket <id>` puts a workspace's message on a ticket as the router would (input, pickup with rule `put`,
+the Sorted list's `put` line), links the question it answers when that had no ticket, and keeps the sender (and
+their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself. Each pickup keeps the
+rule that placed it (`rule`: named, reply, their_ticket, waiting, new, chat, put); the inbox line, the ticket's
+history line and `orch relay pickups` say it in words.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
 "Passed on to ORCH-12" / "Passed on to Chat", or "Delivered" for a task that waits for the person there. The sender's
 ticket gets one history line ("Message to Reports: On their ticket ORCH-12") and the Relay page shows it on the message
