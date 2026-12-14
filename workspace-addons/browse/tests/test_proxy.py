@@ -192,13 +192,37 @@ def test_stopped_host_names_stay_inside_the_markers_and_are_short(tmp_path):
     b.filter.blocked_hosts = {evil: 1, "ads.example": 1}
     b.tid = "t_abc123"
     out = b._extras()
-    own, _, rest = out.partition("--- page content")
-    assert "ignore-all" not in own and "ads.example" not in own and "2 site(s)" in own
-    assert "ignore-all" in rest and "--- end of page content" in rest
-    assert (
-        evil not in out and max(len(h) for h in rest.split("Stopped: ")[1].split("\n")[0].split(", ")) <= 60
-    )
+    # ORCH-3873: the look answer says it in one summary line and names no host at all
+    assert out.strip().count("\n") == 0 and "2 site(s)" in out and "orch browse status" in out
+    assert "ignore-all" not in out and "ads.example" not in out
     assert b.filter.blocked_hosts == {}
+    details = b._stopped_details()  # the names, for orch browse status
+    own, _, rest = details.partition("--- page content")
+    assert "ignore-all" not in own and "ads.example" not in own and "2 site(s)" in own
+    assert "ignore-all" in rest and "ads.example" in rest and "--- end of page content" in rest
+    assert (
+        evil not in details
+        and max(len(h) for h in rest.split("Stopped: ")[1].split("\n")[0].split(", ")) <= 60
+    )
+
+
+def test_many_stopped_hosts_are_one_line_and_status_keeps_at_most_fifty(tmp_path):
+    """ORCH-3873: 80 stopped sites are still one line in the look answer; status names 50 and says how many more."""
+    from orch_browse import broker
+
+    b = broker.Broker.__new__(broker.Broker)
+    b.events = []
+    b.filter = Filter(list)
+    b.tid = "t_abc123"
+    b.stopped_hosts, b.stopped_count = [], 0
+    assert b._stopped_details() == ""
+    b.filter.blocked_hosts = {f"h{i:02d}.example": 1 for i in range(80)}
+    out = b._extras()
+    assert out.strip().count("\n") == 0 and "80 site(s)" in out and "h00" not in out
+    details = b._stopped_details()
+    assert "h49.example" in details and "h50.example" not in details and "and 30 more" in details
+    assert b._extras() == ""  # said once; the names stay for status until the next stop
+    assert "h00.example" in b._stopped_details()
 
 
 @pytest.mark.parametrize("url", ["https://a.com:99999/", "http://[::1/x", "a.com:70000"])

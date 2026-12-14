@@ -44,6 +44,7 @@ PLAIN = "text/plain; charset=utf-8"
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 FRESH_SECONDS = 20  # the readers are asked at most this often; a click asks again at once (?fresh=1)
+FRESH_MIN_SECONDS = 1.0  # ...but the readers never run more often than this; a fresh ask in the gap waits it out
 FROM_DASHBOARD = "Sign in to see the Skills page: open it from the orch dashboard."
 
 
@@ -62,23 +63,35 @@ def _kit(name: str) -> bytes | None:
 
 
 class PageData:
-    """The page model, asked of the readers at most every FRESH_SECONDS (one at a time)."""
+    """The page model, asked of the readers at most every FRESH_SECONDS (one at a time). A fresh ask (a click,
+    ?fresh=1) always gets an answer built after it arrived, but the readers run at most every FRESH_MIN_SECONDS
+    (ORCH-3871): an ask inside that gap waits for its end, and asks that waited together share one build, so a page
+    or script that keeps asking cannot keep the readers busy."""
 
-    def __init__(self, root: Path, gather=None):
+    def __init__(self, root: Path, gather=None, sleep=time.sleep):
         self.root = root
         self._gather = gather
+        self._sleep = sleep
         self._lock = threading.Lock()
-        self._at = 0.0
+        self._at = float("-inf")
         self._data: dict | None = None
 
     def get(self, fresh: bool = False) -> dict:
         from . import model
 
-        with self._lock:
-            if fresh or self._data is None or time.monotonic() - self._at > FRESH_SECONDS:
-                self._data = (self._gather or model.build)(self.root)
-                self._at = time.monotonic()
-            return self._data
+        asked = time.monotonic()
+        while True:
+            with self._lock:
+                now = time.monotonic()
+                age = now - self._at
+                if self._data is not None and (self._at >= asked or (not fresh and age <= FRESH_SECONDS)):
+                    return self._data
+                wait = FRESH_MIN_SECONDS - age
+                if wait <= 0 or self._data is None:
+                    self._data = (self._gather or model.build)(self.root)
+                    self._at = time.monotonic()
+                    return self._data
+            self._sleep(wait)
 
     def orch_names(self) -> set[str]:
         from . import model

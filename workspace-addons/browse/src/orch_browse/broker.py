@@ -130,6 +130,7 @@ def test_browser() -> str | None:
 
 
 HOST_SHOWN = 60  # characters of one stopped host name in a helper's answer
+HOSTS_KEPT = 50  # stopped host names kept for orch browse status (the details behind look's one line)
 
 
 def _wrap(text: str) -> str:
@@ -245,28 +246,14 @@ class Broker:
         self.cast_page = None
         self.last_frame: dict | None = None
         self.follow_lock: asyncio.Lock | None = None
+        # every bit of take-over state (who drives, the hold's sends and stops, waiting helper commands, Cancel)
+        # lives in the tested state machine (takeover.Control, ORCH-3873); the broker only acts on it
         self.control = takeover.Control()
-        self.pressed = takeover.Pressed()
-        self.rate = takeover.Rate()
-        self.waiting = (
-            0  # helper commands waiting for the browser to be given back (not idle, not a hung step)
-        )
         self.running_task = None  # the helper's step that runs now
-        self.cancelled_task = None
-        self.resetting = False
         self.state_doc: dict = {}
-        self.sends: dict[str, int] = {}  # host -> sends of the person's hold (owner pick A, ORCH-1495 q1)
-        # ORCH-1779: sends of the person's hold that stopped only because their listed site was not picked
-        # (site -> count), and the lines about them the helper gets with its next answer (host only)
-        self.person_stops: dict[str, int] = {}
-        self.stop_lines: list[str] = []
-        self.last_web_url = ""  # the last http(s) address of the page in view: give back reopens its origin
-        self.allowed_navs: set[str] = (
-            set()
-        )  # GET form sends to the ticked site: checked again when they leave
-        self.stopped_navs: set[str] = (
-            set()
-        )  # GET form sends a person's page asked for: stopped before they leave
+        # what the filter stopped in the last answer that said so (at most HOSTS_KEPT names, and how many): status
+        self.stopped_hosts: list[str] = []
+        self.stopped_count = 0
 
     # ------------------------------------------------------------------ start / stop
 
@@ -335,8 +322,7 @@ class Broker:
         self.ctx.on("page", self._new_page)
 
     async def close(self) -> None:
-        if self.sends:
-            self._flush_sends()
+        self._flush_sends()
         self._end_watchers(self.stop_why or "closed")
         self.last_frame = None
         for step in (self.ctx.close, self.browser.close, self.pw.stop):
@@ -392,18 +378,16 @@ class Broker:
         """A person's send went through: the watcher sees it, the ticket gets one line for the first send in this
         hold (the rest are counted and noted when the hold ends). Only the ticked site's name as the person picked
         it from the list, never the host the page used (a page could put typed words into a made-up host)."""
-        n = self.sends.get(site, 0) + 1
-        self.sends[site] = n
+        n = self.control.sent(site)
         self._broadcast({"type": "event", "text": f"You sent a form to {site}."})
         if n == 1:
             self._ticket_line(f"A person sent a form to {site} while they had the browser.")
 
     def _flush_sends(self) -> None:
         """The hold ended (give back, paused, Stop): one line with the counts of more than one send."""
-        sends, self.sends = self.sends, {}
-        more = [f"{n} to {h}" for h, n in sorted(sends.items()) if n > 1]
-        if more:
-            self._ticket_line("While a person had the browser they sent forms: " + ", ".join(more) + ".")
+        line = self.control.flush_sends()
+        if line:
+            self._ticket_line(line)
 
     def _ticket_line(self, text: str) -> None:
         """One history line on the ticket through the public CLI (orch log, by agent:browse), off the loop."""
@@ -433,8 +417,7 @@ class Broker:
 
     async def _route(self, route) -> None:
         req = route.request
-        if self.stopped_navs and req.url in self.stopped_navs and req.is_navigation_request():
-            self.stopped_navs.discard(req.url)
+        if req.is_navigation_request() and self.control.take_stopped_form(req.url):
             self.note(
                 f"Stopped a form on {urlsplit(req.url).hostname}: it would have put what you typed into the "
                 "page address."
@@ -447,9 +430,7 @@ class Broker:
             await route.abort("blockedbyclient")
             return
         is_read = req.method.upper() in READ_METHODS and not req.post_data_buffer
-        nav_send = bool(self.allowed_navs) and req.url in self.allowed_navs and req.is_navigation_request()
-        if nav_send:
-            self.allowed_navs.discard(req.url)
+        nav_send = req.is_navigation_request() and self.control.take_allowed_form(req.url)
         if is_read and not nav_send:
             await route.continue_()
             return
@@ -474,7 +455,7 @@ class Broker:
                 listed = None
             await route.abort("blockedbyclient")
             if listed is not None:
-                self.person_stops[listed] = self.person_stops.get(listed, 0) + 1
+                self.control.stopped_unpicked(listed)
                 self._broadcast({"type": "event", "text": takeover.not_picked(listed), "allow": listed})
             else:
                 self.note(f"Stopped a {req.method} with data to {host}: this browser only reads.")
@@ -522,16 +503,9 @@ class Broker:
                 return s
         return None
 
-    def _flush_stops(self) -> None:
-        """The hold ended: the helper hears, host only, which sends stopped because no site was picked."""
-        stops, self.person_stops = self.person_stops, {}
-        for site, n in sorted(stops.items()):
-            self.stop_lines.append(takeover.stopped_line(site, n))
-
     def _person_lines(self) -> list[str]:
         """Once each: "a person used the browser" and what stopped on their pages."""
-        lines, self.stop_lines = [*self.control.take_used(), *self.stop_lines], []
-        return lines
+        return self.control.person_lines()
 
     def _from_person_page(self, req) -> bool:
         """The send starts on the page the person drives, from a document of the ticked site (a page of another
@@ -582,8 +556,8 @@ class Broker:
 
         def navigated(frame) -> None:
             if frame == page.main_frame:
-                if page is self.page and urlsplit(frame.url).scheme in ("http", "https"):
-                    self.last_web_url = frame.url
+                if page is self.page:
+                    self.control.saw_address(frame.url)
                 self.loop.create_task(self._send_tabs())
 
         page.on("dialog", dialog)
@@ -723,10 +697,9 @@ class Broker:
         dashboard's list (no page ids in it), then every watcher hears its own view of it. The file is saved
         before a watcher hears: whoever reads the state on hearing the change finds it there (ORCH-2396: the
         other order let a reader see the old state for a moment)."""
-        if self.control.state != "person" and self.sends:
-            self._flush_sends()
-        if self.control.state != "person" and self.person_stops:
-            self._flush_stops()
+        line = self.control.hold_ended()
+        if line:
+            self._ticket_line(line)
         self._wake_turn()
         snap = self.control.snapshot()
         doc = {**self.state_doc, "control": {k: snap[k] for k in ("state", "asking") if k in snap}}
@@ -756,7 +729,7 @@ class Broker:
     async def _release(self) -> None:
         """Let go of every key and button the person held (on every way out)."""
         cdp = self.cdp
-        for method, params in self.pressed.releases():
+        for method, params in self.control.pressed.releases():
             if cdp is not None:
                 with contextlib.suppress(Exception):
                     await cdp.send(method, params)
@@ -771,25 +744,24 @@ class Broker:
     async def _finish_take(self, epoch: int) -> None:
         """Take over waits for the helper's running step to end and the page to settle."""
         await self.idle.wait()
-        if self.resetting:
+        if self.control.resetting:
             return  # Cancel reloads the page and hands over itself
         with contextlib.suppress(Exception):
             await self.page.wait_for_load_state("domcontentloaded", timeout=3000)
         async with (
             self.input_lock
         ):  # ordered with give back and Cancel: never hands over in the middle of them
-            if not self.resetting and self.control.settled(epoch):
+            if not self.control.resetting and self.control.settled(epoch):
                 self._ctl_changed()
 
     async def _cancel_step(self, page: str, epoch: int) -> None:
         """The person's Cancel while finishing: stop the helper's step and reload the page (a known state)."""
-        self.control.cancel(page, epoch)
-        self.resetting = True
+        task = self.running_task
+        step = task if task is not None and not task.done() else None
+        self.control.cancel_begin(page, epoch, step)
         try:
-            task = self.running_task
-            if task is not None and not task.done():
-                self.cancelled_task = task
-                task.cancel()
+            if step is not None:
+                step.cancel()
             try:
                 await asyncio.wait_for(self.idle.wait(), 5)
             except TimeoutError:
@@ -797,7 +769,7 @@ class Broker:
             with contextlib.suppress(Exception):
                 await self.page.reload(wait_until="domcontentloaded", timeout=15000)
         finally:
-            self.resetting = False
+            self.control.cancel_end()
         if self.control.settled(epoch):
             self._ctl_changed()
         elif self.control.state == "finishing":  # the normal hand-over was skipped while we reset
@@ -811,7 +783,7 @@ class Broker:
         Returns the host ('' for none)."""
         origin, host = takeover.origin_of(self.page.url if not self.page.is_closed() else "")
         if not origin:  # an error or blank page: the last real address the person had (ORCH-1779)
-            origin, host = takeover.origin_of(self.last_web_url)
+            origin, host = takeover.origin_of(self.control.last_web_url)
         fresh = await self.ctx.new_page()
         self.page = fresh
         for _ in range(50):  # re-read the list after each close
@@ -934,10 +906,10 @@ class Broker:
             sent = dropped = 0
             for ev in events:
                 release = ev["t"] == "up" or (ev["t"] == "key" and ev["type"] == "up")
-                if not release and not self.rate.take():
+                if not release and not self.control.rate.take():
                     dropped += 1  # too fast: dropped, but letting go always gets through
                     continue
-                buttons = self.pressed.mask()
+                buttons = self.control.pressed.mask()
                 if ev["t"] == "down":
                     buttons |= takeover.BUTTONS[ev["button"]]
                 elif ev["t"] == "up":
@@ -955,7 +927,7 @@ class Broker:
                     await cdp.send(method, params)
                 except Exception:  # noqa: BLE001 - never echo the error: it could hold what was typed
                     raise takeover.Refused("The browser did not take that input.") from None
-                self.pressed.note(ev, method, params)
+                self.control.pressed.note(ev, method, params)
                 sent += 1
             self.last = time.monotonic()
         return {**self.control.snapshot(page), "sent": sent, "dropped": dropped}
@@ -980,7 +952,7 @@ class Broker:
             raise channel.Refusal('orch browse ask-person "<why you need a person>"')
         self.control.ask(why)
         self._ctl_changed()
-        self.waiting += 1
+        self.control.wait_begin()
         try:
             deadline = self.loop.time() + takeover.ASK_SECONDS
             while self.control.helper_may_run():
@@ -997,7 +969,7 @@ class Broker:
             if not await self._wait_turn(None):
                 return "The browser is closing."
         finally:
-            self.waiting -= 1
+            self.control.wait_end()
             self.last = time.monotonic()
             if self.control.asking:
                 self.control.unask()
@@ -1035,17 +1007,28 @@ class Broker:
         blocked = self.filter.blocked_hosts
         if blocked:
             self.filter.blocked_hosts = {}
-            # the page chose these names: they go inside the page-content markers, each one shortened, never in
-            # orch's own line (ORCH-3854)
+            # One summary line (ORCH-3873); the names are the details, kept for orch browse status. The page chose
+            # them: they are never written in orch's own line (ORCH-3854).
             names = sorted(blocked)
-            hosts = ", ".join(h if len(h) <= HOST_SHOWN else h[: HOST_SHOWN - 1] + "…" for h in names[:12])
-            more = f" and {len(names) - 12} more" if len(names) > 12 else ""
+            n = self.stopped_count = len(names)
+            self.stopped_hosts = names[:HOSTS_KEPT]
             out.append(
-                f"Not loaded (the network filter stopped {len(names)} site(s) the page asked for, named below). "
-                f"Sites not on the list can be added by a person: orch browse sites add {self.tid} <site>"
+                f"Not loaded: the network filter stopped {n} site(s) the page asked for (their names: orch browse "
+                f"status; a person can add a site: orch browse sites add {self.tid} <site>)."
             )
-            out.append(_wrap(f"Stopped: {hosts}{more}"))
         return ("\n" + "\n".join(out)) if out else ""
+
+    def _stopped_details(self) -> str:
+        """The names behind look's one "Not loaded" line, inside the page-content markers, each one shortened."""
+        names, n = self.stopped_hosts, self.stopped_count
+        if not names:
+            return ""
+        shown = ", ".join(h if len(h) <= HOST_SHOWN else h[: HOST_SHOWN - 1] + "…" for h in names)
+        more = f" and {n - len(names)} more" if n > len(names) else ""
+        return (
+            f"\nNot loaded in the last answer that said so ({n} site(s), named by the page below):\n"
+            + _wrap(f"Stopped: {shown}{more}")
+        )
 
     async def _back_from_stop(self, page) -> None:
         """A stopped form leaves the browser's error page: go back to the form, so the person is never stuck."""
@@ -1064,10 +1047,9 @@ class Broker:
         url = str(params.get("url") or "")
         if params.get("reason") in ("formSubmissionGet", "scriptInitiated") and urlsplit(url).query:
             if self._send_site(urlsplit(url).hostname or "") is not None:
-                if len(self.allowed_navs) < 100:
-                    self.allowed_navs.add(url)  # the send rule checks it again when it leaves (_route)
+                self.control.form_asked(url, True)  # the send rule checks it again when it leaves (_route)
                 return
-            self.stopped_navs.add(url)
+            self.control.form_asked(url, False)
 
     async def look(self) -> str:
         self.gen += 1
@@ -1131,11 +1113,11 @@ class Broker:
             if not self.control.helper_may_run() or self.control.epoch != arrived:
                 # a person took over since this command came: it waits (not a hung step, not idle) and does
                 # not run on a page the person changed
-                self.waiting += 1
+                self.control.wait_begin()
                 try:
                     back = await self._wait_turn(self.loop.time() + takeover.WAIT_SECONDS)
                 finally:
-                    self.waiting -= 1
+                    self.control.wait_end()
                     self.last = time.monotonic()
                 if not back:
                     return "The browser is closing." if self.stop_why else takeover.STILL_HELD
@@ -1149,12 +1131,13 @@ class Broker:
             try:
                 out = await self._handle(cmd, args)
             except asyncio.CancelledError:
-                if self.cancelled_task is not asyncio.current_task():
+                if not self.control.was_cancelled(asyncio.current_task()):
                     raise  # the broker is closing
                 return takeover.CANCELLED
             finally:
                 self.busy_since = 0.0
-                self.running_task = self.cancelled_task = None
+                self.running_task = None
+                self.control.step_ended()
                 self.idle.set()
             used = self._person_lines()
             return "\n".join([*used, out]) if used else out
@@ -1204,7 +1187,7 @@ class Broker:
             return f"Picture saved: {dest}" + self._extras()
         if cmd == "status":
             page = _wrap(f"Page: {await self.page.title()} ({self.page.url})")
-            return f"The browser is open ({len(self.ctx.pages)} tab(s)).\n{page}"
+            return f"The browser is open ({len(self.ctx.pages)} tab(s)).\n{page}{self._stopped_details()}"
         raise channel.Refusal(f"Unknown command {cmd!r}. Run orch browse --help.")
 
     # ------------------------------------------------------------------ connections (one thread each)
@@ -1331,7 +1314,7 @@ class Broker:
                 with contextlib.suppress(RuntimeError):  # the page stopped renewing: paused, never the helper
                     asyncio.run_coroutine_threadsafe(self._person_lost(None, lease=True), self.loop)
             # waiting for a person is not idle; a person driving keeps it alive with their input
-            quiet = not self.waiting and self.control.state in ("helper", "paused")
+            quiet = self.control.quiet()
             if quiet and time.monotonic() - self.last > IDLE_SECONDS:
                 self.stop_why = "closed after 15 minutes without a command"
             elif not self.filter.alive():

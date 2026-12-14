@@ -514,3 +514,40 @@ def test_a_custom_value_already_in_the_file_does_not_block_a_body_edit(skill):
     assert got["fields"]["status"] == "beta"
     _save(ws, target, got["revision"], {"fields": got["fields"], "body": got["body"] + "\nMore."})
     assert 'status: "beta"' in p.read_text() and p.read_text().endswith("More.")
+
+
+def _old_copy(root, name, at, why="edit", src="AGENTS.md"):
+    from datetime import UTC
+
+    folder = root / edit.BIN / f"{at.astimezone(UTC).strftime('%Y%m%dT%H%M%S%f')}Z-{name}"
+    folder.mkdir(parents=True)
+    (folder / "AGENTS.md").write_text("old\n")
+    rec = {"schema": "orch.skills-bin/1", "from": src, "why": why, "at": "x", "by": ME}
+    (folder / "record.json").write_text(json.dumps(rec))
+    return folder
+
+
+def test_old_edit_copies_are_pruned_and_deleted_skills_stay(ws):
+    """ORCH-3871: per file the newest 10 edit copies stay; older than 30 days go too, except the newest 3. A deleted
+    skill in the bin (another name form) and a copy whose record is not an edit are never touched."""
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    recent = [_old_copy(ws, "AGENTS.md", now - timedelta(hours=h + 1)) for h in range(12)]
+    other = [_old_copy(ws, "SKILL.md", now - timedelta(days=40 + d), src=".agents/skills/x/SKILL.md") for d in range(5)]
+    not_edit = _old_copy(ws, "AGENTS.md", now - timedelta(days=400), why="something-else")
+    deleted = ws / edit.BIN / "20200101T000000Z-weekly-report-abc123"
+    (deleted / "item").mkdir(parents=True)
+    it = _item(ws, "instructions", "AGENTS.md")
+    loaded = edit.load(ws, it["edit"]["id"], _names(ws))
+    res = _save(ws, it["edit"]["id"], loaded["revision"], {"text": "# Rules\nNewer.\n"})
+    assert res["changed"] is True
+    assert (ws / res["copy"]).is_dir()  # the copy this save made stays
+    assert [p.exists() for p in recent] == [True] * 9 + [False] * 3  # 10 newest of AGENTS.md: this one + 9
+    assert [p.exists() for p in other] == [True] * 3 + [False] * 2  # all over 30 days: the newest 3 stay
+    assert not_edit.exists() and deleted.is_dir()
+
+
+def test_pruning_never_breaks_a_save(ws, monkeypatch):
+    monkeypatch.setattr(edit, "safe_path", lambda *a: (_ for _ in ()).throw(OSError("boom")))
+    assert edit.prune_edit_copies(ws) == 0

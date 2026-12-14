@@ -541,3 +541,57 @@ def test_a_file_orch_may_not_change_is_one_sentence_not_a_traceback(ws, capsys, 
     assert code == 2
     err = json.loads(capsys.readouterr().out)["error"]
     assert err.startswith("orch could not read or change the file settings.local.json (Permission denied)")
+
+
+def test_a_fresh_page_ask_is_rate_limited(tmp_path, monkeypatch):
+    """ORCH-3871: the readers run at most every FRESH_MIN_SECONDS. A fresh ask inside that gap waits for its end and
+    still gets an answer built after it asked (two quick clicks never show the state before the second)."""
+    import itertools
+
+    from orch_skills import server
+
+    clock = [1000.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    calls, waits = [], []
+
+    def gather(root):
+        calls.append(clock[0])
+        return {"n": len(calls)}
+
+    def sleep(s):
+        waits.append(s)
+        clock[0] += s
+
+    data = server.PageData(tmp_path, gather=gather, sleep=sleep)
+    assert data.get() == {"n": 1}
+    clock[0] += 0.25
+    assert data.get(fresh=True) == {"n": 2}  # asked inside the gap: waited for its end, then read again
+    assert waits == [server.FRESH_MIN_SECONDS - 0.25]
+    for _ in range(20):  # a script that keeps asking: one read per gap, never faster
+        clock[0] += 0.01
+        data.get(fresh=True)
+    gaps = [b - a for a, b in itertools.pairwise(calls)]
+    assert len(calls) == 22 and min(gaps) >= server.FRESH_MIN_SECONDS - 1e-9
+    clock[0] += 5
+    n = len(calls)
+    assert data.get() == {"n": n}  # a plain ask still uses the answer until FRESH_SECONDS
+    clock[0] += server.FRESH_SECONDS + 1
+    assert data.get() == {"n": n + 1}
+
+
+def test_fresh_asks_that_wait_together_share_one_read(tmp_path):
+    """Many fresh asks at once (threads) inside the gap: they wait, then one read serves them all."""
+    import threading
+
+    from orch_skills import server
+
+    calls = []
+    data = server.PageData(tmp_path, gather=lambda root: calls.append(1) or {"n": len(calls)})
+    data.get()
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(data.get(fresh=True))) for _ in range(8)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(10)
+    assert len(out) == 8 and len(calls) == 2 and all(o == {"n": 2} for o in out)
