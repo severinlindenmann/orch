@@ -117,6 +117,7 @@ def start_shell(root: Path, tid: str) -> bool:
 
 
 SIGNIN_WINDOW = "sign-in"  # the window name runcard gives a sign-in card's window
+CARDRUN_WINDOW = "card-run"  # the window of a card's command run in the terminal (ORCH-3600)
 SIGNIN_TITLE = "Sign-in"
 
 
