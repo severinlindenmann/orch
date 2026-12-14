@@ -712,11 +712,15 @@ function liveChatFill(box) {
   // new rows at the end only: they are added, so a focused link or a selection in the older rows stays
   const added = !!was && was.length > 1 && sigs.length > was.length && was.every((x, i) => x === sigs[i]);
   // ORCH-3977: copy always works: while the person selects text in the chat, a redraw that would write rows again
-  // waits until the selection ends (at most LIVE_CHAT_HOLD, so the chat never stands still for long)
+  // waits until the selection ends (at most LIVE_CHAT_HOLD, once per selection: a highlight left in place after
+  // the copy does not hold the chat again and again)
   if (!added && box.dataset.sig && liveChatSelecting(box)) {
-    if (!box.liveHeldAt) box.liveHeldAt = Date.now();
-    if (Date.now() - box.liveHeldAt < LIVE_CHAT_HOLD) { liveChatLater(box); return; }
-  }
+    if (!box.liveHeldDone) {
+      if (!box.liveHeldAt) box.liveHeldAt = Date.now();
+      if (Date.now() - box.liveHeldAt < LIVE_CHAT_HOLD) { liveChatLater(box); return; }
+      box.liveHeldDone = true;
+    }
+  } else box.liveHeldDone = false;
   box.liveHeldAt = 0;
   const end = !box.dataset.sig || box.scrollHeight - box.scrollTop - box.clientHeight < 8;
   box.dataset.sig = '1';
@@ -767,7 +771,7 @@ function liveChatLater(box) {
   document.addEventListener('selectionchange', () => {
     for (const b of [...liveChatHeld]) {
       if (!b.isConnected) liveChatHeld.delete(b);
-      else if (!liveChatSelecting(b)) { liveChatHeld.delete(b); if (!b.hidden) liveChatFill(b); }
+      else if (!liveChatSelecting(b)) { liveChatHeld.delete(b); b.liveHeldAt = 0; b.liveHeldDone = false; if (!b.hidden) liveChatFill(b); }
     }
   });
 }
