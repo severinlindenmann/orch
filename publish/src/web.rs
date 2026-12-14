@@ -19,8 +19,10 @@ const TOUCH_ICON: &[u8] = include_bytes!("../web/apple-touch-icon.png");
 pub const ICON_LINKS: &str = "<link rel=\"icon\" href=\"/_/favicon.svg\" type=\"image/svg+xml\"><link rel=\"apple-touch-icon\" href=\"/_/apple-touch-icon.png\">";
 /// CSP of the sandboxed preview frame (docs/publish.md "Previews"). The frame has an opaque origin
 /// (sandbox="allow-scripts" without allow-same-origin), so the page's own scripts run but cannot reach the file
-/// page, its #k= key, cookies or storage. https: is allowed so pages that use a CDN script, style or font work.
-pub const FRAME_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'unsafe-inline' blob: https:; img-src blob: data: https:; font-src blob: data: https:; media-src blob: data:; connect-src blob: data: https:; form-action 'none'; base-uri 'self'; frame-ancestors 'self'; sandbox allow-scripts";
+/// page, its #k= key, cookies or storage. https: is allowed so pages that use a CDN script, style or font work,
+/// and frame-src https: so embedded maps and videos show (ORCH-4145). The sandbox flags equal the iframe's in
+/// web/file.js: popups (outside links open in a new tab), downloads and alert(); never same origin or top navigation.
+pub const FRAME_CSP: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'unsafe-inline' blob: https:; img-src blob: data: https:; font-src blob: data: https:; media-src blob: data:; connect-src blob: data: https:; frame-src https:; form-action 'none'; base-uri 'self'; frame-ancestors 'self'; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
 const STYLE_CSS: &str = concat!(
     include_str!("../../workspace/src/orch_ui/static/tokens.css"),
     "\n",

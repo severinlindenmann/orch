@@ -337,6 +337,8 @@ async fn files_page_csp_allows_previews_but_no_inline_or_eval() {
         assert!(csp.contains(part), "{part} missing in {csp}");
     }
     assert!(!csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"));
+    // a tab the preview frame opens gets no handle on the file page (ORCH-4145)
+    assert_eq!(p.headers["cross-origin-opener-policy"], "same-origin");
     assert!(p.text().contains("href=\"/_/favicon.svg\""));
 }
 
@@ -349,27 +351,31 @@ async fn preview_frame_is_sandboxed_and_has_its_own_csp() {
     let csp = f.headers["content-security-policy"].to_str().unwrap();
     assert!(csp.starts_with("default-src 'none';"));
     assert!(csp.contains("frame-ancestors 'self'") && csp.contains("form-action 'none'"));
-    // opaque origin even if someone frames or opens it without the iframe sandbox attribute
-    assert!(csp.ends_with("; sandbox allow-scripts"));
+    // opaque origin even if someone frames or opens it without the iframe sandbox attribute; popups (outside links
+    // in a new tab), downloads and alert() yes, same origin and top navigation never (ORCH-4145)
+    assert!(csp.ends_with(
+        "; sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals"
+    ));
+    // embedded maps and videos (https iframes) show inside the page
+    assert!(csp.contains("frame-src https:;"));
     // the frame is framed by the file page only, so no X-Frame-Options: DENY here
     assert!(f.headers.get("x-frame-options").is_none());
     assert_eq!(f.headers["referrer-policy"], "no-referrer");
     let js = call(&t.public, "GET", "/_/file.js", &[], vec![])
         .await
         .text();
-    // HTML previews: scripts yes, same origin / top navigation / popups never
-    assert!(js.contains(r#"f.setAttribute("sandbox", "allow-scripts")"#));
-    for bad in [
-        "allow-same-origin",
-        "allow-top-navigation",
-        "allow-popups",
-        "allow-forms",
-    ] {
+    // HTML previews: scripts, popups, downloads, modals yes; same origin / top navigation / forms never
+    assert!(js.contains(r#"f.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals")"#));
+    for bad in ["allow-same-origin", "allow-top-navigation", "allow-forms"] {
         assert!(!js.contains(bad), "{bad} in file.js");
+        assert!(!csp.contains(bad), "{bad} in the frame CSP");
     }
     let fj = call(&t.public, "GET", "/_/frame.js", &[], vec![]).await;
     assert_eq!(fj.status, 200);
-    assert!(fj.text().contains("e.source !== window.parent"));
+    let fj = fj.text();
+    assert!(fj.contains("e.source !== window.parent"));
+    // links that leave the folder open in a new tab with no opener
+    assert!(fj.contains(r#"a.setAttribute("rel", "noopener noreferrer")"#));
 }
 
 #[tokio::test]
