@@ -906,6 +906,50 @@ def test_init_with_only_home_overridden_writes_nothing(tmp_path, monkeypatch, ca
     assert not (account / ".orch-tool").exists() and not (proj / ".orch").exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="HOME is a POSIX override; Windows uses USERPROFILE")
+@pytest.mark.parametrize("argv", [["addon", "add", "{addon}", "--yes"], ["update"], ["start"], ["stop"]])
+def test_any_command_with_only_home_overridden_never_touches_the_real_orch_folder(
+    tmp_path, monkeypatch, capsys, argv
+):
+    """ORCH-4116: a throwaway install with HOME=<temp> and no ORCH_HOME ran `orch addon add` in a scratch
+    workspace, used the account's real ~/.orch-tool and restarted every real workspace's add-ons on its own
+    build. Every use of the orch folder refuses now, not only `orch init` (#905)."""
+    account = tmp_path / "account"
+    elsewhere = tmp_path / "elsewhere"
+    ws = tmp_path / "ws"
+    for d in (account / ".orch-tool", elsewhere, ws / ".orch"):
+        d.mkdir(parents=True)
+    running = account / ".orch-tool" / "running.json"
+    entry = {"workspace": str(tmp_path / "Internal"), "addon": "dashboard", "pid": os.getpid()}
+    running.write_text(json.dumps([entry]))
+    before = sorted(p.name for p in (account / ".orch-tool").iterdir())
+    monkeypatch.setattr(addons, "real_home", lambda: account)
+    monkeypatch.delenv("ORCH_HOME", raising=False)
+    monkeypatch.delenv("ORCH_HOME_STRICT", raising=False)
+    monkeypatch.delenv("ORCH_ROOT", raising=False)
+    monkeypatch.setenv("HOME", str(elsewhere))
+    monkeypatch.chdir(ws)
+    with pytest.raises(Refused, match="HOME points to"):
+        addons.home()
+    folder = str(_folder_addon(tmp_path))
+    argv = [a.replace("{addon}", folder) for a in argv]
+    assert cli.main(argv) == 2
+    assert "HOME points to" in capsys.readouterr().err
+    assert sorted(p.name for p in (account / ".orch-tool").iterdir()) == before
+    assert json.loads(running.read_text()) == [entry]
+
+
+def test_home_aimed_at_the_account_folder_still_uses_it(tmp_path, monkeypatch):
+    """The guard is only for a HOME elsewhere: HOME = the account's folder (or unset) keeps ~/.orch-tool."""
+    monkeypatch.setattr(addons, "real_home", lambda: tmp_path)
+    monkeypatch.delenv("ORCH_HOME", raising=False)
+    monkeypatch.delenv("ORCH_HOME_STRICT", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert addons.home() == tmp_path / ".orch-tool"
+    monkeypatch.delenv("HOME")
+    assert addons.home() == tmp_path / ".orch-tool"
+
+
 def test_snapshot_folder_name_is_short_and_old_long_names_still_verify(tws):
     """#1056: the snapshot folder is 16 characters, not 64; an older long name still verifies."""
     from orch import addonsnap
