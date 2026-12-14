@@ -59,8 +59,8 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 | PUT | `/v1/me/pins` | `{items: [{kind: "file"\|"app", title: string 1–80, url: string ≤ 2048}]}` (at most 50 items, no other field; phone-api.schema.json `pins_put_request`) | `200 {items, updated_at}`. ORCH-3542: what the person pinned in Publish, for the Start tab of the phones that have this workspace on their list (only those read it, as `pins` of `GET /v1/phone/workspaces`; the same phones A1 calls the own phones). Replaces the whole list; `[]` clears it. Applied at once, not pending, no refresh-hint, not part of `workspaces.json`. `title` is one line of plain text (no control characters); `url` is `https://…`, or `http://` only to this computer (127.0.0.1, localhost, [::1]), with no user part. A shared file's link carries its key (`#k=…`, as the phone's link buttons already do, ORCH-2540); the relay keeps it encrypted at rest and the relay admin can read it (owner decision, R5.1). One bad item → `422 invalid`, nothing stored. The workspace sends it after every pin or unpin and on every relay `connect`; a failed send is retried on the next one |
 | POST | `/v1/heartbeat` | – | `410 gone`: Mobile mode is removed (ORCH-2836). See **Mobile mode** below |
 | POST | `/v1/messages` | one message (`orch.msg/1`, or `orch.msg/2`: see Message standard v2) | `201 {id}` (see rules above) |
-| GET | `/v1/inbox?wait=0..30` | – | `{items: [message…], next: null}` not yet acked, oldest first, max 100. `wait` = long-poll seconds |
-| POST | `/v1/inbox/ack` | `{ids: [m_…]}` | `204`. Acked messages are no longer delivered (the admin can still read them). The relay keeps the ack time; for a phone's text it is that text's `delivered_at` (Phone API) |
+| GET | `/v1/inbox?wait=0..30` | – | `{items: [message…], next: null}` not yet acked, oldest first, max 100. `wait` = long-poll seconds. A stored message the relay cannot open (wrong master key, damaged row) is held back here and in every phone list, feed and subscriber event, and named in the relay log; it stays unacked and is handed out once it opens again. `next` is set when the page was full, also when some of it was held back |
+| POST | `/v1/inbox/ack` | `{ids: [m_…]}` (at most 500, else `422`) | `204`. Acked messages are no longer delivered (the admin can still read them). The relay keeps the ack time; for a phone's text it is that text's `delivered_at` (Phone API) |
 | POST | `/v1/blobs` | raw bytes, max 100 MB | `201 {blob_id, size, sha256}` |
 | GET | `/v1/blobs/<blob_id>` | – | raw bytes; only for the uploader, receivers of a `file` message with this blob, and the workspace a stored phone text names it in (`body.attachments[].blob_id`, `body.voice.blob_id`, `body.feedback.pins[].voice_blob_id` of a phone text whose `to` is exactly the calling workspace; never via `to: phones`), the workspace a phone answer names it in (`body.verdict.note.words.voice[].blob_id` or `body.verdict.note.files[].blob_id` of a stored phone `answer` whose `to` is exactly the calling workspace), else `404`. That access lasts as long as the phone text is stored: removing the workspace from the phone or signing the phone out does not take it back. Always served as `application/octet-stream` |
 | POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?}` | `201 {id, url, verify?, secret?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
@@ -132,6 +132,35 @@ own ticket (message.schema.json, unchanged).
   shows `Allowed`. An older sender shows the text on its ticket and keeps `Waiting for <name>` or `Sent`.
 - Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly
   the workspace the result goes to. The words are data (R3.2).
+
+### Watching a ticket of another workspace (ORCH-4062)
+
+No new route and no new message type: a workspace waits on a ticket of another workspace with ordinary `text`
+messages between the two workspaces that carry a `watch` object in `body` (`v: 1`). Each also carries
+`body.update.kind = "note"` and the sender's own `ticket` where it has one, so an orch that does not know `watch`
+notes one quiet line and never starts a helper on it.
+
+| kind | from | fields | meaning |
+|---|---|---|---|
+| `watch` | the waiting workspace | `ticket` (their key), `on` (`review` or `done`), `for` (own key) | tell me when `ticket` is in Review (or Done) |
+| `event` | the watched workspace | `ticket`, `event` (`review`, `done` or `dropped`), `status`, `at`, `for`, `re` (the id of the `watch` message it answers), `title` (optional, at most 120 characters) | it happened |
+| `ack` | the waiting workspace | `ticket`, `event`, `for` | got it: stop sending this event |
+| `unwatch` | the waiting workspace | `ticket`, `for` | the wait is gone |
+
+- Keys follow the `key` pattern (`^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$`). A `watch` carries only the two keys: no title,
+  no text of the waiting ticket.
+- The watched workspace takes a `watch` only when its person gave that contact the Always action `watch_ticket`
+  (whole workspace or one ticket; off by default), never when its ticket waits on `for` of that workspace itself
+  (directly or through its own wait chain), and at most 20 watchers per ticket and 50 per contact. It never answers
+  a `watch`: refused, unknown and taken all look the same to the sender.
+- `event` goes again after 1 h, 6 h and then every 24 h until an `ack` comes; after 3 days the watched ticket says
+  once that the other workspace did not answer and drops the watcher (a new `watch` starts over). Before every
+  `event` the watched workspace checks the Always again: taken back, the watcher goes and nothing is sent.
+- The waiting workspace answers with an `ack` only an `event` for a `watch` it sent and still keeps (same ticket,
+  same `re`), and the same event sent again; any other `event` gets no answer. It starts its ticket once (same
+  compare-and-clear as a wait on a ticket of its own) and asks its person on `dropped`.
+- `title` is text from another workspace: the receiver cleans it, drops it when it looks like a secret and gives it
+  to a helper only as quoted data (R3.2). The summary and files are never sent.
 
 ### Signing key (ORCH-1200; signed messages design, ORCH-1027)
 
@@ -453,7 +482,7 @@ ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = th
 `/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
 
 **Speech** (`GET /v1/phone/speech/<message_id>`). A workspace marks a text worth hearing with
-`body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; URLs become "link", `*`, `` ` `` and
+`body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; a word that holds `://`, `token=` or `#k=` anywhere (any case, after dropping `*` and `` ` ``; also a link in brackets, quotes or `<…>`) becomes "link", so a whole link with its view token or file key does not reach the speech provider; `*`, `` ` `` and
 `#` are dropped, whitespace runs become one space; over 900 characters (≈ 60 s) it is cut after the last `.`, `!` or `?`
 followed by a space within the first 900, else at the last space, else at 900 (`speech_text` in the vector). Language =
 `?lang` if given (`de` or `en`, else `422 invalid`), else `speak.lang`, else `en`; voice `de` → `aura-2-julius-de`, `en` → `aura-2-thalia-en` (Deepgram Aura-2,
@@ -747,6 +776,8 @@ card. Asked records carry no MAC; an old record that still has a `question_mac` 
 Push for a new question (APNs): `{"aps": {"alert": {"title": "<workspace name>", "body": "<question text, max 120 chars>"}, "sound": "default"}, "message_id": "m_…", "workspace": "ws_…"}`. Tapping opens that question.
 Push for a new text to a phone (`ph_…` or `phones`): same `aps`, plus `"type": "text", "text_id": "m_…", "workspace": "ws_…"` (no `message_id`); tapping opens the messages with that workspace.
 **Signed push** (ORCH-1296, design ORCH-1198 section 7): every question and text push also carries `"aps": {"mutable-content": 1}`, so the phone's notification extension checks it first; a text push names the message type in `"msg_type"` (`text` or `file`). When the stored message has the workspace's `envelope` and the whole payload stays within 4096 bytes, the relay adds that `envelope` unchanged; otherwise it is left out. The phone shows the push text only when the envelope checks out with the key the person accepted on that phone and the signed `id`, `from` and type match the push; the words then come from the signed body (same layout as above: key, update title, first line, max 120 chars). Anything else shows only "New message from <workspace name>" and no answer button. The relay's `aps.alert.body` is never shown by a phone that has the extension.
+
+**No link secrets in a push** (ORCH-3692): a text to the person's own phones carries whole links (A1, ORCH-3539: an app's view token, a file key `#k=`), and nothing of a push may reach Apple or the lock screen with them. The relay writes every `http://` or `https://` link in `aps.alert.body` as the word `link` (a link runs to the next space; sentence marks and closing brackets or quotes after it stay), before the 120-character cut; an `apv_` token or file key `#k=` left outside a link, in any spelling (another case, percent-encoded, encoded again), leaves only `New message`. The `envelope` (the whole signed message, which the phone reads for its words) is left out when any text in the signed message holds an `apv_` token, a file key `#k=` (in any of those spellings) or a link with a query (`?`), fragment (`#`), user part (`@`) or `~` address, and when its signed bytes are not JSON; the phone then shows "New message from <workspace name>" and the tap opens the chat. A plain link (a pull request address) keeps the envelope. vectors/push-text-v1.json (replayed by the relay and the workspace).
 Work updates (`body.update` on a text, message.schema.json): the relay pushes a text with `update.kind` = `result`, `question`,
 `failure` or `stopped` as above (push body = `update.title` + ": " + the first line of the text, max 120 chars); `ack`, `working`
 and `note` are stored and listed (`/v1/phone/messages`, `/v1/phone/updates`) but **never pushed**. A text without `update` is
@@ -799,7 +830,7 @@ with the literal `-` in its place (`/v1/sub/-/events`), so it need not sit in UR
 | Method | Path | Request | Response |
 |---|---|---|---|
 | GET | `/v1/sub/<token>/events?after=&limit=` | – | `{items: [event…], next}`: events in the subscriber's view **oldest first**, after the event `after` (an event `id`; left out = from the start), at most `limit` (1–100, default 100). `next` = the id to pass as `after` for the next page when the page is full or the relay stopped looking (it looks at a bounded number of stored messages per call, so `next` can come with fewer than `limit` items); `null` = the end was reached. An `after` that is no stored message → `422 invalid` |
-| GET | `/v1/sub/<token>/stream` | `Last-Event-ID` header (or `?after=`) | `200 text/event-stream` (Server-Sent Events). Each event: `id: <event id>`, `event: <type>`, `data: <event JSON on one line>`. A comment line `: ping` every 25 s. With `Last-Event-ID` the stream first replays everything after that id (the same view as `/events`), then stays live; without it, only new events. The relay closes the stream when the token is rotated or the subscriber removed. At most **2 open streams** per subscriber; a third → `429 too_many_streams` |
+| GET | `/v1/sub/<token>/stream` | `Last-Event-ID` header (or `?after=`) | `200 text/event-stream` (Server-Sent Events). Each event: `id: <event id>`, `event: <type>`, `data: <event JSON on one line>`. A comment line `: ping` every 25 s. With `Last-Event-ID` the stream first replays everything after that id (the same view as `/events`), then stays live; without it, only new events. The relay closes the stream when the token is rotated or the subscriber removed. At most **2 open streams** per subscriber; a third → `429 too_many_streams`. An `after` / `Last-Event-ID` the relay does not keep (any more: older than 90 days) → `410 start_over` (here and on `/events`): start again without it |
 | GET | `/v1/sub/<token>/files/<blob_id>` | – | Raw bytes (`application/octet-stream`) of a proof file named in an event the subscriber can see (`ticket_view.files`), only when **Files** is on and the admin allowed downloads (`can_download`); anything else → `404` |
 | POST | `/v1/sub/<token>/answer` | `{question_id: "m_…", answer: "1–2000 chars"}` (`question_id` = the question event's `id`) | `201 {id}`. Only when the admin allowed answering (`can_answer`) and the subscriber receives **Questions**, else `403 not_allowed` ("This subscriber may only read. In the relay admin, open Subscribers and turn on Can answer questions."). A question not in its view → `404`. First answer wins, from a phone or a subscriber: a later one → `409 already_answered`. The relay builds the `answer` message `from: sub_…` (the subscriber id) to the asking workspace, `answered_by: "agent:<name> (system)"`, `ticket`, `key` and `question_id` copied from the question. The workspace records it like a phone answer, as from that system, never as a person |
 

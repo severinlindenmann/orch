@@ -49,6 +49,16 @@ def now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def local_day(iso: str) -> str:
+    """The one date rule (ORCH-3828): the LOCAL day of a stored UTC time, in full ISO ("2026-12-10"), for the
+    terminal and the dashboard page alike. A time that cannot be read is shown as its first ten characters."""
+    try:
+        t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).astimezone()
+    except ValueError:
+        return iso[:10]
+    return t.strftime("%Y-%m-%d")
+
+
 def stored_actor(who) -> bool:
     return isinstance(who, str) and bool(_STORED_ACTOR.fullmatch(who))
 
@@ -129,6 +139,9 @@ def _parse(path: Path) -> dict | None:
     text = "\n".join(lines[end + 1 :]).strip()
     if not text or len(text) > MAX_TEXT or _CONTROL.search(text):
         return None
+    # as clean_text: a hand edit with < or > would blank the whole dashboard page (ORCH-3807)
+    if "<" in text or ">" in text:
+        return None
     if not (stored_actor(meta.get("by", "")) and _TIME.fullmatch(meta.get("at", ""))):
         return None
     if "ticket" in meta and not _TICKET.fullmatch(meta["ticket"]):
@@ -185,8 +198,8 @@ def agents_lines(rows: list[dict]) -> tuple[list[str], int, int]:
     return lines, total, len(lines)
 
 
-def load(root: Path) -> dict:
-    """{"lessons": newest first, "bytes", "cap", "shown", "unreadable"} (list.schema.json)."""
+def _read(root: Path) -> tuple[list[dict], int]:
+    """Every readable lesson file parsed once, newest first, and how many files could not be read."""
     d = lessons_dir(root)
     rows, unreadable = [], 0
     if d.is_dir() and not d.is_symlink():
@@ -202,7 +215,15 @@ def load(root: Path) -> dict:
                 unreadable += 1
             else:
                 rows.append(row)
-    rows.sort(key=lambda r: (r["at"], r["_mtime"], r["id"]), reverse=True)  # same second: newest file first
+    rows.sort(key=_order, reverse=True)
+    return rows, unreadable
+
+
+def _order(r: dict) -> tuple:
+    return (r["at"], r["_mtime"], r["id"])  # same second: newest file first
+
+
+def _assemble(rows: list[dict], unreadable: int) -> dict:
     _, total, shown = agents_lines(rows)
     out = []
     for i, r in enumerate(rows):
@@ -216,6 +237,11 @@ def load(root: Path) -> dict:
         "shown": shown,
         "unreadable": unreadable,
     }
+
+
+def load(root: Path) -> dict:
+    """{"lessons": newest first, "bytes", "cap", "shown", "unreadable"} (list.schema.json)."""
+    return _assemble(*_read(root))
 
 
 def _atomic_write(path: Path, data: str) -> None:
@@ -252,13 +278,13 @@ def _guard_dir(root: Path) -> Path:
     return d
 
 
-def sync_agents_text(root: Path) -> None:
+def sync_agents_text(root: Path, data: dict | None = None) -> None:
     """Rewrite AGENTS-extra.md (newest first, whole lines; deleted when there are no lessons) and let the core
-    put it into every start text."""
+    put it into every start text. `data` is a load() the caller already holds (one read per add, R8.3)."""
     d = _guard_dir(root)
-    data = load(root)
-    rows = [r for r in data["lessons"]]
-    lines, _, _ = agents_lines(rows)
+    if data is None:
+        data = load(root)
+    lines, _, _ = agents_lines(data["lessons"])
     f = d / EXTRA
     if lines:
         _atomic_write(f, "\n".join([HEADER, *lines]) + "\n")
@@ -306,7 +332,9 @@ def _make_newest(d: Path, name: str) -> None:
 
 @contextlib.contextmanager
 def _locked(root: Path, wait: float = 10.0):
-    """One add at a time (O_EXCL file, any OS), so two helpers saving the same text store it once."""
+    """One write at a time (O_EXCL file, any OS): add, edit, review and remove each read, change and write under it,
+    so two helpers saving the same text store it once and a review never writes an edit's old text back (ORCH-3807).
+    Not re-entrant: the public writers take it, the _-functions run inside it."""
     lock = _guard_dir(root) / LOCK
     lock.parent.mkdir(parents=True, exist_ok=True)
     end = time.monotonic() + wait
@@ -330,15 +358,24 @@ def _locked(root: Path, wait: float = 10.0):
 
 
 def add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool]:
+    row, added, _ = add_loaded(root, text, by, ticket)
+    return row, added
+
+
+def add_loaded(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool, dict]:
+    """add() plus the list as it is after the add (also when the lesson was already saved), so the caller does
+    not read all lessons again. The lessons are read once per add (R8.3: speed near 1,000 lessons)."""
     text = clean_text(text)
     with _locked(root):
         return _add(root, text, by, ticket)
 
 
-def _add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool]:
-    for r in load(root)["lessons"]:
+def _add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool, dict]:
+    rows, unreadable = _read(root)
+    for r in rows:
         if same_text(r["text"], text):
-            return r, False
+            data = _assemble(rows, unreadable)
+            return next(x for x in data["lessons"] if x["id"] == r["id"]), False, data
     d = _guard_dir(root)
     meta = {"by": by, "at": now()}
     if ticket:
@@ -347,8 +384,11 @@ def _add(root: Path, text: str, by: str, ticket: str | None) -> tuple[dict, bool
     row = {"id": lid, "text": text, "_meta": meta, "_keys": list(meta)}
     _atomic_write(d / f"{lid}.md", _render(row))
     _make_newest(d, f"{lid}.md")
-    sync_agents_text(root)
-    return next(r for r in load(root)["lessons"] if r["id"] == lid), True
+    rows.append({**row, "_mtime": _mtime_ns(d / f"{lid}.md"), **meta})
+    rows.sort(key=_order, reverse=True)
+    data = _assemble(rows, unreadable)
+    sync_agents_text(root, data)
+    return next(r for r in data["lessons"] if r["id"] == lid), True, data
 
 
 def get(root: Path, lid: str) -> dict:
@@ -361,32 +401,36 @@ def get(root: Path, lid: str) -> dict:
 
 def edit(root: Path, lid: str, text: str, by: str) -> dict:
     text = clean_text(text)
-    row = get(root, lid)
-    for r in load(root)["lessons"]:
-        if r["id"] != lid and same_text(r["text"], text):
-            raise Refused(f"Already saved as {r['id']}. Remove one of them: orch lessons rm {lid}")
-    row["text"] = text
-    row["_meta"]["changed_by"] = by
-    row["_meta"]["changed_at"] = now()
-    _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
-    sync_agents_text(root)
-    return next(r for r in load(root)["lessons"] if r["id"] == lid)
+    with _locked(root):
+        row = get(root, lid)
+        for r in load(root)["lessons"]:
+            if r["id"] != lid and same_text(r["text"], text):
+                raise Refused(f"Already saved as {r['id']}. Remove one of them: orch lessons rm {lid}")
+        row["text"] = text
+        row["_meta"]["changed_by"] = by
+        row["_meta"]["changed_at"] = now()
+        _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
+        sync_agents_text(root)
+        return next(r for r in load(root)["lessons"] if r["id"] == lid)
 
 
 def review(root: Path, lid: str, by: str) -> dict:
     """The person or helper looked at this lesson and it still holds: the outdated flag starts over."""
-    row = get(root, lid)
-    row["_meta"]["reviewed_by"] = by
-    row["_meta"]["reviewed_at"] = now()
-    _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
-    return next(r for r in load(root)["lessons"] if r["id"] == lid)
+    with _locked(root):
+        row = get(root, lid)
+        row["_meta"]["reviewed_by"] = by
+        row["_meta"]["reviewed_at"] = now()
+        _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
+        return next(r for r in load(root)["lessons"] if r["id"] == lid)
 
 
 def remove(root: Path, lid: str) -> str:
     p = lessons_dir(root) / f"{lid}.md"
     if not _ID.fullmatch(lid or "") or not (p.is_file() or p.is_symlink()):
         raise Refused(f"No lesson {lid}. See them: orch lessons list")
-    _guard_dir(root)
-    p.unlink()  # a file that cannot be read is removed by its id too (the only way orch deletes it)
-    sync_agents_text(root)
+    with _locked(root):
+        if not (p.is_file() or p.is_symlink()):
+            raise Refused(f"No lesson {lid}. See them: orch lessons list")
+        p.unlink()  # a file that cannot be read is removed by its id too (the only way orch deletes it)
+        sync_agents_text(root)
     return lid

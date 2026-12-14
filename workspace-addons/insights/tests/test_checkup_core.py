@@ -274,6 +274,17 @@ def test_test_marks_better_when_the_description_fits(ws, inrun):
     assert cc.run_test(ws, pid)["tests"]["detail"][0]["result"] == "better"
 
 
+def test_test_says_same_when_skill_md_was_not_touched(ws, inrun):
+    other = {"files": [{"path": "notes/a.md", "after": "a\n"}]}
+    res = cc.run_test(ws, proposed(ws, change=other))
+    assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
+    (
+        ws / ".agents/skills/invoice-export/SKILL.md"
+    ).unlink()  # a skill with no SKILL.md is not made worse by a note
+    res = cc.run_test(ws, proposed(ws, change=other))
+    assert [c["result"] for c in res["tests"]["detail"]] == ["same"] and res["tests"]["state"] == "passed"
+
+
 def test_test_after_the_skill_changed_is_stale(ws, inrun):
     pid = proposed(ws)
     (ws / ".agents/skills/invoice-export/SKILL.md").write_text(SKILL + "more\n")
@@ -453,6 +464,19 @@ def test_start_makes_a_read_only_ticket_and_lists_it(ws, fake, capsys):
     assert last["ticket"] == CHK and last["runs"] == 40 and last["found"] == 0
     fake.running = True
     assert cc.start(ws)["result"] == "busy"
+    assert "starting" not in cc._state(ws)  # a busy answer gives the claim back
+
+
+@pytest.mark.parametrize(
+    "uses,failed,refused,flagged",
+    [(2, 1, 0, False), (2, 2, 0, False), (5, 1, 0, True), (6, 1, 0, False), (4, 0, 1, True), (3, 3, 0, True)],
+)
+def test_finder_uses_the_pages_look_rule(ws, fake, uses, failed, refused, flagged):
+    """One rule (look.py, R4.3): the finder flags exactly what the page marks "look" (see test_health_thresholds)."""
+    fake.counts = {"runs": 9, "tickets": 3, "items": [{"kind": "skill", "name": "invoice-export",
+        "source": "workspace", "uses": uses, "failed": failed, "refused": refused}]}  # fmt: skip
+    kinds = [c["kind"] for c in cc.finder(ws)["candidates"]]
+    assert ("skill.fix" in kinds) is flagged
 
 
 def test_weekly_uses_automation(ws, fake):
@@ -473,3 +497,112 @@ def test_finder(ws, fake):
         {"kind": "note", "name": "invoice-export", "text": "skill invoice-export was not used in 30 days"}
     ]
     assert "nothing" not in cc.finder_text(f)
+
+
+def test_a_deleted_lock_is_waited_for_not_an_error(ws, monkeypatch):
+    real = cc.os.open
+    state = {"n": 0}
+
+    def flaky(path, flags, mode=0o777, *a, **k):
+        if str(path).endswith("insights.lock") and state["n"] < 2:
+            state["n"] += 1
+            raise PermissionError(13, "Access is denied")  # Windows: the lock is being deleted right now
+        return real(path, flags, mode, *a, **k)
+
+    monkeypatch.setattr(cc.os, "open", flaky)
+    with cc._lock(ws):
+        pass
+    assert state["n"] == 2
+
+
+def test_a_real_permission_error_on_the_lock_is_still_reported(ws, monkeypatch):
+    def denied(path, *a, **k):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(cc.os, "open", denied)
+    monkeypatch.setattr(cc.os, "access", lambda *a: False)
+    with pytest.raises(PermissionError), cc._lock(ws):
+        pass
+
+
+def test_a_failed_accept_of_a_new_skill_leaves_no_empty_folder(ws, inrun, monkeypatch):
+    new = {"kind": "skill.new", "target": {"kind": "skill", "name": "refund-flow"},
+           "change": {"files": [{"path": "SKILL.md", "after": NEW_SKILL}]}}  # fmt: skip
+    pid = mk_tested(ws, **new)
+
+    def broken(base_dir, rel, data):
+        base_dir.mkdir(parents=True, exist_ok=True)  # the folder is made, then the write fails
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cc, "_put", broken)
+    with pytest.raises(cc.CheckupError):
+        cc.accept(ws, pid)
+    assert not (ws / ".agents/skills/refund-flow").exists()
+    assert "refund-flow" not in cc.skill_names(ws)
+
+
+def test_ORCH_3806_starts_reuse_one_ticket_and_keep_few(ws, fake, monkeypatch):
+    """A manual Start made a new ticket each time and every page read asked `run status` of all of them."""
+    made = iter(f"t_chk{n:03d}" for n in range(100, 200))
+    real = fake.__call__
+
+    def call(root, *argv, timeout=60):
+        if list(argv[:2]) == ["ticket", "new"]:
+            fake.calls.append(list(argv))
+            return {"id": next(made)}
+        if list(argv[:2]) == ["ticket", "show"]:
+            fake.calls.append(list(argv))
+            return {"id": argv[2]}
+        return real(root, *argv, timeout=timeout)
+
+    monkeypatch.setattr(cc, "orchcall", call)
+    for _ in range(3):
+        assert cc.start(ws)["result"] == "started"
+    assert sum(1 for c in fake.calls if c[:2] == ["ticket", "new"]) == 1
+    assert cc.checkup_tickets(ws) == ["t_chk100"]
+    st = cc._state(ws)
+    st["tickets"] = [f"t_old{n:03d}" for n in range(20)]
+    st["weekly_ticket"] = "t_old000"
+    cc._save_state(ws, st)
+    cc._remember(st, "t_chk100")
+    assert st["tickets"] == ["t_old000", "t_old016", "t_old017", "t_old018", "t_old019", "t_chk100"]
+    cc._save_state(ws, st)
+    fake.calls.clear()
+    cc.listing(ws)
+    asked = [c[2] for c in fake.calls if c[:2] == ["run", "status"]]
+    assert asked == ["t_old000", "t_chk100", "t_old019"]  # weekly, last, newest few: never every old one
+
+
+def test_ORCH_3806_a_second_start_while_one_is_on_its_way_is_busy(ws, fake):
+    """A double click: the second Start finds the first one's claim and starts nothing."""
+    token = cc._claim(ws)
+    assert token and cc._claim(ws) is None
+    assert cc.start(ws)["result"] == "busy"
+    assert not any(c[:2] == ["run", "start"] for c in fake.calls)
+    assert not any(c[:2] == ["ticket", "new"] for c in fake.calls)  # a busy click makes no ticket either
+    cc._unclaim(ws, "not-mine")  # a Start whose claim ran out never frees a later one's
+    assert cc.start(ws)["result"] == "busy"
+    cc._unclaim(ws, token)
+    assert cc.start(ws)["result"] == "started"
+    assert "starting" not in cc._state(ws)
+
+
+def test_ORCH_3806_a_failed_start_gives_the_claim_back(ws, fake, monkeypatch):
+    real = fake.__call__
+    monkeypatch.setattr(
+        cc,
+        "orchcall",
+        lambda root, *a, timeout=60: None if a[:2] == ("run", "start") else real(root, *a, timeout=timeout),
+    )
+    with pytest.raises(cc.CheckupError):
+        cc.start(ws)
+    assert "starting" not in cc._state(ws) and "last" not in cc._state(ws)
+    monkeypatch.setattr(cc, "orchcall", fake)
+    assert cc.start(ws)["result"] == "started"
+
+
+def test_ORCH_3806_an_old_claim_runs_out(ws, fake):
+    st = cc._state(ws)
+    st["starting"] = {"at": cc.time.time() - cc.STARTING_FOR - 1, "token": "gone"}  # a Start that was killed
+    cc._save_state(ws, st)
+    assert cc.start(ws)["result"] == "started"

@@ -39,7 +39,9 @@ job = json.load(open(sys.argv[1], encoding="utf-8"))
 job.setdefault("updating", os.path.join(os.path.dirname(job["pending"]), "finish.updating"))
 job.setdefault("step", os.path.join(os.path.dirname(job["updating"]), "finish.step"))
 job.setdefault("took", os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "took.json"))
-log = open(job["log"], "a", encoding="utf-8")
+# utf-8-sig: a new log starts with a BOM (append mode writes it only at byte 0), so Windows PowerShell 5.1
+# and other Windows readers show a workspace path with umlauts as typed, not as cp1252 garble (ORCH-3630)
+log = open(job["log"], "a", encoding="utf-8-sig")
 registry_written = False
 registry_before = None
 final_line = None
@@ -858,7 +860,7 @@ def replacing(home: Path, why: str = ""):
     finally:
         try:
             stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-            with log_path(home).open("a", encoding="utf-8") as log:
+            with log_path(home).open("a", encoding="utf-8-sig") as log:  # BOM on a new log, like the finisher
                 if detail:
                     log.write(f"{stamp} uv failed: {detail}\n")
                 cause = " ".join(why.split())[:300]

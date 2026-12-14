@@ -283,7 +283,7 @@ def test_posix_marker_lifecycle(tmp_path, fail):
             if fail:
                 raise ValueError("boom")
     assert not orch_entry.marker_path(tmp_path).exists()
-    line = winfinish.log_path(tmp_path).read_text().splitlines()[-1]
+    line = winfinish.log_path(tmp_path).read_text(encoding="utf-8-sig").splitlines()[-1]  # BOM
     assert f"RESULT {'fail' if fail else 'ok'}:" in line
     assert re.match(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", line)  # ORCH-3068: dated
 

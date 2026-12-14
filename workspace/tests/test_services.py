@@ -403,6 +403,44 @@ def test_start_says_when_a_running_addon_runs_older_files(svc, proj, run, monkey
     assert "older files" in json.loads(out)["addons"][0]["warning"]
 
 
+def test_adding_two_addons_leaves_no_older_files_warning(svc, proj, run, tmp_path, monkeypatch):
+    # ORCH-3744 (UX audit 10 Dec): every `orch addon add` reinstalls all add-ons. One whose code did not
+    # change is not restarted (ORCH-2744), but the reinstall wrote its files again, so `orch start` said "runs
+    # older files than are installed; run orch stop, then orch start" though it runs the installed code.
+    import time
+
+    from orch import procs
+
+    started = time.time() - 600
+    monkeypatch.setattr(
+        procs, "pid_started", lambda pid: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started))
+    )
+    pkg = svc / "src" / "orch_hello"
+    for f in pkg.rglob("*"):
+        os.utime(f, (started - 60, started - 60))
+    assert run("start")[0] == 0
+
+    def reinstall(args):  # what uv does: the same files written again, with new times
+        for f in pkg.rglob("*.py"):
+            f.write_bytes(f.read_bytes())
+
+    monkeypatch.setattr(addons, "run_uv", reinstall)
+    names = {"hello": "orch_hello", "quiet": "orch_quiet"}
+    for name in ("alpha", "beta"):
+        folder = make_addon(tmp_path / name, name=name)
+        monkeypatch.syspath_prepend(str(folder / "src"))
+        names[name] = f"orch_{name}"
+        monkeypatch.setattr(addons, "_entry_points", lambda: dict(names))
+        install(run, folder)
+    assert any(f.stat().st_mtime > started for f in pkg.rglob("*.py"))  # the files are newer than the process
+    code, out, err = run("start", "--json")
+    assert code == 0, err
+    assert "older files" not in err and "older files" not in out
+    (pkg / "__main__.py").write_text(SVC_MAIN + "\n# fixed by hand\n", encoding="utf-8")
+    addons.record_consent(proj, "hello")
+    assert "hello runs older files than are installed" in run("start")[2]  # a real change still says it
+
+
 def test_start_never_calls_a_stopped_addon_running():
     from orch import cli_status
 
@@ -643,3 +681,52 @@ def test_start_prints_the_restart_hint(svc, proj, run, monkeypatch):
     code, out, err = run("start")
     assert code == 0, err
     assert out.index("Stop: orch stop") < out.index("After a restart of this server")
+
+
+def test_an_unreadable_running_list_keeps_the_other_workspaces_entries(svc, proj, run, tmp_path, monkeypatch):
+    """ORCH-3981: running.json read as [] on a sharing violation, and workspace B's start then saved only its
+    own entry: A's service was forgotten and not started again after an update. Now B's start refuses before
+    anything starts, the file stays as it was, and once it can be read both are listed."""
+    from pathlib import Path
+
+    assert run("start")[0] == 0
+    p = services.running_path()
+    before = p.read_bytes()
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    real = Path.read_text
+
+    def locked(self, *a, **kw):
+        if self == p:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    code, out, err = run("start")
+    assert code != 0 and "could not read" in out + err
+    assert services.running() == []  # a view only shows less, and never rewrites it
+    assert p.read_bytes() == before and not (ws2 / "svc.txt").exists()
+    monkeypatch.setattr(Path, "read_text", real)
+    assert run("start")[0] == 0
+    listed = {(e["workspace"], e["addon"]) for e in services.running()}
+    assert listed == {(str(proj.resolve()), "hello"), (str(ws2.resolve()), "hello")}
+
+
+def test_a_stop_while_the_running_list_is_unreadable_stops_and_never_saves_over(svc, proj, run, monkeypatch):
+    """ORCH-3981 review: the stop must not refuse after its services were stopped, and must not save over a
+    list it could not read; the dead entry drops by itself once the list can be read again."""
+    from pathlib import Path
+
+    assert run("start")[0] == 0
+    p = services.running_path()
+    before = p.read_bytes()
+    real = Path.read_text
+
+    def locked(self, *a, **kw):
+        if self == p:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    code, _, err = run("stop")
+    assert code == 0, err
+    assert not (proj / "svc.txt").exists() and p.read_bytes() == before

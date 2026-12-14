@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from orch import publish, secretscan
+from orch import secretscan
 from orch.errors import Refused
 
 ESC = "if (e.key === 'Escape') close();"
@@ -83,10 +83,12 @@ def test_an_unclosed_script_is_not_code():
     assert secretscan.script_parts(["<script>", "x()"]) == {}
 
 
-def test_publish_reads_page_script_as_code():
-    publish.scan_files(None, [("index.html", _page(HANDLER)), ("app.js", f"{HANDLER}\n".encode())])
-    with pytest.raises(Refused, match="index.html"):
-        publish.scan_files(None, [("index.html", _page('const password = "hunter2";'))])
+def test_the_relay_file_door_reads_page_script_as_code():
+    """ORCH-4021: publish no longer reads contents; the relay file door keeps this rule."""
+    secretscan.refuse_if_secret(_page(HANDLER), "file", None, name="index.html")
+    secretscan.refuse_if_secret(f"{HANDLER}\n".encode(), "file", None, name="app.js")
+    with pytest.raises(Refused):
+        secretscan.refuse_if_secret(_page('const password = "hunter2";'), "file", None, name="index.html")
 
 
 @pytest.mark.parametrize(
@@ -168,12 +170,3 @@ def test_script_tags_are_read_as_a_browser_reads_them(page):
 def test_the_note_comparison_rule_needs_one_code_span_and_a_plain_word(text):
     """Security review: digits or a literal outside one inline code span keep the text rule."""
     assert secretscan.find(text, shape=True) != []
-
-
-def test_a_later_publish_chunk_keeps_the_text_rule(monkeypatch):
-    """Security review: a later chunk may start inside a comment; only the first chunk reads scripts."""
-    monkeypatch.setattr(publish, "CHUNK", 64)
-    monkeypatch.setattr(publish, "OVERLAP", 8)
-    page = "<!-- " + "x" * 80 + "\n<script>\npassword: hunter2\n</script> -->\n"
-    with pytest.raises(Refused):
-        publish.scan_files(None, [("index.html", page.encode())])

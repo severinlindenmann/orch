@@ -45,6 +45,8 @@ relay/src/relaycard.rs
 relay/tests/relay_card.rs
 relay/tests/partners_vectors.rs
 scripts/gen_relay_partners_vectors.py
+relay/src/partners.rs                # invite, hello, accept, pause, remove, block between relays (ORCH-3384)
+relay/tests/partners_connect.rs
 # The phone on the one device feed (owner decision D4, 2 Dec 2026, message-standard.md §12.5; ORCH-2834): the phone
 # signs its answers, decisions and read marks with its own key for `POST /v1/feed/messages`.
 mobile/OrchMobile/MessageV2.swift
@@ -116,3 +118,4 @@ contracts/relay-signin.md
 relay/src/signin.rs
 relay/tests/signin.rs                # also the OIDC discovery field names of the in-test provider
 workspace/tests/test_signin_relay.py # the fake relay seals its tickets like the real one
+publish/src/s3.rs  # AWS Signature V4 request auth of the S3 client (ORCH-4026): protocol names, normal transport auth like TLS (R4.1)

@@ -72,7 +72,7 @@ def _install_log() -> str:
         return ""
     if start:  # cut mid-file: drop the partial first line, so no half of a key escapes the hider
         data = data.split(b"\n", 1)[1] if b"\n" in data else b""
-    return data.decode("utf-8", "replace")
+    return data.decode("utf-8", "replace").removeprefix("\ufeff")  # the BOM a new finish.log starts with
 
 
 class _Writer:

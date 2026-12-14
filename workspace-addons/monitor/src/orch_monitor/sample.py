@@ -10,12 +10,14 @@ arguments or environment (concept §10: no command lines stored).
 
 from __future__ import annotations
 
+import contextvars
 import ctypes
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -77,6 +79,8 @@ class Sample:
     swap_used_gb: float | None
     disks: list[Disk]
     procs: list[Proc]
+    errors: list[str] = field(default_factory=list)  # system tools that did not answer in this look's time budget
+    procs_ok: bool = True  # False: the program list could not be read (ps failed or took too long), not "none run"
 
     @property
     def memory_pct(self) -> float | None:
@@ -94,21 +98,84 @@ class Sample:
 # ---------------------------------------------------------------- tools
 
 
+TICK_BUDGET_S = 20.0  # all probes of one look together (a hung `df` or `ps` never stalls the loop)
+_budget: contextvars.ContextVar = contextvars.ContextVar("monitor_budget", default=None)
+_stuck: dict[str, threading.Thread] = {}  # a probe that did not come back: not started again while it hangs
+
+
+class Budget:
+    """The time one look may spend on system tools, and what went wrong with them (shown as a problem)."""
+
+    def __init__(self, seconds: float):
+        self.end = time.monotonic() + seconds
+        self.errors: list[str] = []
+
+    def left(self) -> float:
+        return self.end - time.monotonic()
+
+
+def _bounded(name: str, fn, timeout: float):
+    """fn() in a helper thread, given up after `timeout` (+ a short grace): a tool stuck in the kernel (a dead network
+    disk under `df`) can not be killed, so waiting for it would stall the loop. TimeoutExpired when it did not come
+    back; the thread is remembered in _stuck so there is never more than one per tool."""
+    box: dict = {}
+
+    def work():
+        try:
+            box["r"] = fn()
+        except BaseException as e:  # noqa: BLE001 - handed to the caller
+            box["e"] = e
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(timeout + 0.5)
+    if t.is_alive():
+        _stuck[name] = t
+        raise subprocess.TimeoutExpired(name, timeout)
+    if "e" in box:
+        raise box["e"]
+    return box["r"]
+
+
 def _out(argv: list[str], timeout: float = 10) -> str:
-    """stdout of a fixed system tool, '' when it is missing, fails or takes too long. C locale: stable numbers."""
+    """stdout of a fixed system tool, '' when it is missing, fails or takes too long. C locale: stable numbers.
+    Inside a look's time budget (`take`) the timeout is what is left of it, and a tool that does not answer in time
+    is noted in the budget's errors."""
     exe = argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0], path="/usr/sbin:/usr/bin:/bin:/sbin")
     if not exe:
         return ""
+    name = os.path.basename(exe)
+    b = _budget.get()
+    if b is not None:
+        if b.left() <= 0:
+            b.errors.append(f"{name} was skipped: this look's {TICK_BUDGET_S:g} s for system tools was used up")
+            return ""
+        timeout = min(timeout, b.left())
+    prev = _stuck.get(name)
+    if prev is not None:
+        if prev.is_alive():
+            if b is not None:
+                b.errors.append(f"{name} is still stuck from an earlier look")
+            return ""
+        _stuck.pop(name, None)
     try:
-        r = _run(
-            [exe, *argv[1:]],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            env={**os.environ, "LC_ALL": "C", "LANG": "C"},
-            check=False,
+        r = _bounded(
+            name,
+            lambda: _run(
+                [exe, *argv[1:]],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+                env={**os.environ, "LC_ALL": "C", "LANG": "C"},
+                check=False,
+            ),
+            timeout,
         )
+    except subprocess.TimeoutExpired:
+        if b is not None:
+            b.errors.append(f"{name} did not answer in {timeout:.0f} s")
+        return ""
     except (OSError, subprocess.SubprocessError):
         return ""
     return r.stdout if r.returncode == 0 else ""
@@ -123,6 +190,9 @@ def _read(path: str) -> str:
 
 
 # ---------------------------------------------------------------- processor
+
+
+ONE_SHOT_WAIT_S = 0.25
 
 
 class CpuMeter:
@@ -151,8 +221,26 @@ class CpuMeter:
         idle = nums[3] + (nums[4] if len(nums) > 4 else 0)  # idle + iowait
         return idle, sum(nums[:8])
 
+    def _from_table(self) -> bool:
+        return MAC or (not WINDOWS and not os.path.exists("/proc/stat"))
+
+    def prime(self) -> None:
+        """A first read of the counters (Linux, Windows), so the next read has something to compare with."""
+        if not self._from_table():
+            self._prev = self._times()
+
+    def read_now(self, procs: list[Proc], cores: int) -> float | None:
+        """One look without the loop (ORCH-3995: the first read of a new meter was always None on Linux and
+        Windows, so a dry run never saw a cpu_pct rule): primed before, and read once more after a short wait
+        when the counters had not moved yet."""
+        v = self.read(procs, cores)
+        if v is None and not self._from_table() and self._prev is not None:
+            time.sleep(ONE_SHOT_WAIT_S)
+            v = self.read(procs, cores)
+        return v
+
     def read(self, procs: list[Proc], cores: int) -> float | None:
-        if MAC or (not WINDOWS and not os.path.exists("/proc/stat")):
+        if self._from_table():
             if not procs:
                 return None
             return round(min(100.0, sum(p.cpu for p in procs) / max(1, cores)), 1)
@@ -439,19 +527,76 @@ def program_name(args: str) -> str:
     return (re.split(r"[\\/]", first)[-1] or first)[:80]
 
 
-def processes() -> list[Proc]:
-    if WINDOWS:
+def _win_started(pid: int) -> float | None:
+    """Windows: when a process started (epoch seconds, GetProcessTimes), else None (gone, or not ours to open).
+    Without it no program would have an age: Monitor could not tell orch's programs and stop rules skipped all."""
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)  # own handle: never change the shared windll's types
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.GetProcessTimes.restype = wintypes.BOOL
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        c, e, kt, ut = (wintypes.FILETIME() for _ in range(4))
+        if not k.GetProcessTimes(h, *(ctypes.byref(x) for x in (c, e, kt, ut))):
+            return None
+        ticks = (c.dwHighDateTime << 32) | c.dwLowDateTime
+        return ticks / 1e7 - 11644473600 if ticks else None
+    finally:
+        k.CloseHandle(h)
+
+
+def _win_table() -> list[tuple[int, int, str]]:
+    from orch.procs import _win_processes  # (pid, ppid, exe name) from the system snapshot
+
+    return _win_processes()
+
+
+def processes_windows(now: float | None = None) -> list[Proc]:
+    """Every process with its age, so launch records and the start-time check before a stop work on Windows."""
+    now = time.time() if now is None else now
+    try:
+        table = _win_table()
+    except (ImportError, OSError, ValueError, AttributeError):
+        return []
+    starts: dict[int, float | None] = {}
+    for pid, _ppid, _name in table:
         try:
-            from orch.procs import _win_processes  # (pid, ppid, exe name) from the system snapshot
-        except ImportError:
-            return []
-        try:
-            return [Proc(pid, ppid, None, 0.0, 0.0, None, name[:80], name) for pid, ppid, name in _win_processes()]
+            st = _win_started(pid) if pid > 4 else None  # 0 idle, 4 System: never opened
         except (OSError, ValueError, AttributeError):
-            return []
+            st = None
+        if st is not None and st > now + 1:  # started after the snapshot: the pid was reused in between
+            st = None
+        starts[pid] = st
+    out = []
+    for pid, ppid, name in table:
+        st, pst = starts[pid], starts.get(ppid)
+        # Windows keeps a child's parent pid after the parent ended, and that pid may be reused: a link counts only
+        # when the parent's start is known and not after the child's, else a stranger could look like orch's child.
+        if pst is None or st is None or pst > st + 1:
+            ppid = 0
+        age = max(0.0, now - st) if st is not None else None
+        out.append(Proc(pid, ppid, None, 0.0, 0.0, age, name[:80], name))
+    return out
+
+
+def processes() -> list[Proc]:
+    return read_processes() or []
+
+
+def read_processes() -> list[Proc] | None:
+    """The program list, or None when it could not be read. A real list is never empty (it holds this program
+    itself), so an empty one means the tool failed or took too long: unknown, not "nothing runs"."""
+    if WINDOWS:
+        return processes_windows() or None
     # -ww: Linux ps cuts args at 80 columns when piped, so a pattern late in a long line was never seen
     exe = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
-    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15))
+    return parse_ps(_out([exe, "-ww", "-axo", "pid=,ppid=,uid=,rss=,pcpu=,etime=,args="], timeout=15)) or None
 
 
 # ---------------------------------------------------------------- one sample
@@ -462,19 +607,31 @@ def cores() -> int:
 
 
 def take(meter: CpuMeter | None = None, with_procs: bool = True) -> Sample:
+    """One look. The system tools share one time budget (TICK_BUDGET_S): a tool that hangs or is out of time leaves
+    its numbers empty and is named in `errors`; the rest of the look goes on."""
+    one_shot = meter is None  # a dry run or `orch monitor` without the loop: no earlier read to compare with
     meter = meter or CpuMeter()
-    procs = processes() if with_procs else []
-    n = cores()
-    total, avail, level, swap = memory()
-    return Sample(
-        t=time.time(),
-        cores=n,
-        cpu_pct=meter.read(procs, n),
-        load=load(),
-        memory_total_gb=total,
-        memory_available_gb=avail,
-        pressure_level=level,
-        swap_used_gb=swap,
-        disks=disks(),
-        procs=procs,
-    )
+    b = Budget(TICK_BUDGET_S)
+    token = _budget.set(b)
+    try:
+        if one_shot:
+            meter.prime()
+        procs = read_processes() if with_procs else []
+        n = cores()
+        total, avail, level, swap = memory()
+        return Sample(
+            t=time.time(),
+            cores=n,
+            cpu_pct=meter.read_now(procs, n) if one_shot else meter.read(procs, n),
+            load=load(),
+            memory_total_gb=total,
+            memory_available_gb=avail,
+            pressure_level=level,
+            swap_used_gb=swap,
+            disks=disks(),
+            procs=procs or [],
+            procs_ok=procs is not None,
+            errors=b.errors,
+        )
+    finally:
+        _budget.reset(token)

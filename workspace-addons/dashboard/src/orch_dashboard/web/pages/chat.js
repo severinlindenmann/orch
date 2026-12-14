@@ -2,7 +2,7 @@
 // Classic-script page: rendering is side-effect free; events own requests and UI state.
 // The thread is open by default (on a narrow screen "‹ Chats" goes back to the list).
 let chatUi = {open:'chat', agentConversation:false, newConversation:false, day:null, listOpen:false, sheet:null, filter:'all', search:'', historySearch:'', menu:false,
-  drafts:Object.create(null), folds:new Set(), reader:null, sending:new Set(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
+  drafts:Object.create(null), folds:new Set(), reader:null, sending:new Set(), outgoing:new Map(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
 let chatDays = {status:'idle', rows:[]}, chatArchive = new Map();
 const chatScroll = new WeakMap();
 const chatObjects = value => array(value).filter(v => v && typeof v === 'object');
@@ -189,26 +189,29 @@ const chatSkeleton = () => typeof skeletonFor === 'function' ? skeletonFor('sect
 // The master empty state (UI.state) with its one next step; a plain line when the kit is not loaded.
 const chatEmpty = (title, text) => typeof stateNote === 'function' ? stateNote(title, text) : chatText('p', 'chat-muted', title);
 // The list (option A of lane chat-messenger): "Chats" with New chat, search, your helper pinned on top with its status
-// dot, then every other chat in one list newest first (ORCH-3018), then Finished groups; each row with two preview lines.
+// dot, the chats with other workspaces pinned under it (ORCH-3954, newest first), then every other chat in one list
+// newest first (ORCH-3018), then Finished groups; each row with two preview lines.
 function chatList() {
   // Newest group first, so an old group never sits above a fresh one.
   const byTime = (a, b) => chatGroupTime(b) - chatGroupTime(a), query = chatUi.search.toLowerCase();
   const groups = chatGroups().filter(g => !chatFinished(g)).sort(byTime), finished = chatGroups().filter(chatFinished).sort(byTime);
   const dms = chatDm.contacts.filter(c => c.count > 0 || chatCount(c.unread) || chatDmMessages(c.ws).length || chatUi.open === c.ws)
     .sort((a, b) => (Date.parse(b.last_at) || 0) - (Date.parse(a.last_at) || 0));
-  // One list, newest first, like a messenger (ORCH-3018): workspace chats, groups and (pages/ticketchat.js) ticket
-  // chats mixed by their last message; your helper stays pinned on top, finished groups stay apart at the end.
-  const live = [...dms.map(c => ({at:Date.parse(c.last_at) || 0, row:chatDmRow(c)})), ...groups.map(g => ({at:chatGroupTime(g), row:chatListRow(g)})),
+  // Your helper and the workspace chats stay pinned on top (ORCH-3954: other workspaces never get lost between
+  // ticket chats); then one list, newest first, like a messenger (ORCH-3018): groups and (pages/ticketchat.js)
+  // ticket chats mixed by their last message; finished groups stay apart at the end.
+  const pinned = dms.map(chatDmRow);
+  const live = [...groups.map(g => ({at:chatGroupTime(g), row:chatListRow(g)})),
     ...chatMoreRows()].map((x, n) => [x, n]).sort((a, b) => (b[0].at - a[0].at) || (a[1] - b[1])).map(([x]) => x.row);
   const helperRow = chatListRow(null), doneRows = finished.map(chatListRow);
-  const rows = [helperRow, ...live, ...doneRows];
+  const rows = [helperRow, ...pinned, ...live, ...doneRows];
   rows.forEach(row => { row.hidden = !row.textContent.toLowerCase().includes(query); });
   const heading = (text, list) => list.length && list.some(row => !row.hidden) ? h('h2', {}, text) : null;
   return h('aside', {className:'chat-list', 'aria-label':'Chat', 'data-key':'chat-list'},
     h('div', {className:'chat-list-head'}, h('h1', {className:'chat-list-title', 'data-key':'chat-list-title'}, 'Chat'),
       snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-chat-action':'contacts', 'data-key':'new-chat'}, iconEl('plus'), 'New chat')),
-    chatSearch(), helperRow, h('hr', {className:'chat-list-rule'}),
-    live, dms.length ? null : chatDmPending(), heading('Finished groups', doneRows), doneRows,
+    chatSearch(), helperRow, pinned, dms.length ? null : chatDmPending(), h('hr', {className:'chat-list-rule'}),
+    live, heading('Finished groups', doneRows), doneRows,
     rows.every(row => row.hidden) ? chatText('p', 'chat-muted', 'No chats match.') : null);
 }
 // More rows for the one list, each {at: time in ms, row}: pages/ticketchat.js adds the ticket chats.
@@ -251,8 +254,9 @@ function chatNewChatRows(onPick) {
 // helper stays a small outlined button, never the filled one.
 function chatPresence() {
   const blocked = chatHelperBlocked();
-  if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet', action:'fix'};  // ORCH-3402: nothing stopped
-  if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, ''), action:'fix'};
+  // ORCH-3402: nothing stopped. ORCH-3732: the action is once, in the banner above the message box (signInNotice)
+  if (blocked && chatHelperNever()) return {state:'stopped', text:'Not signed in yet'};
+  if (blocked) return {state:'stopped', text:'Stopped · ' + blocked.replace(/\.$/, '')};
   // ORCH-2149 (2): no helper tool set up is not "Ready to answer"; the way on is the button in the conversation
   if (typeof ticketNoHelperTool === 'function' && ticketNoHelperTool()) return {state:'off', text:'Not set up yet'};
   if (array(state?.services).some(x => x && x.running === false)) return {state:'off', text:'Not running', action:'start'};
@@ -270,8 +274,7 @@ function chatHelperPic() {
 function chatPresenceLine() {
   const p = chatPresence();
   return h('p', {className:'chat-head-meta', 'data-key':'helper-status'}, clean(p.text),
-    p.action === 'start' && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-action':'start', 'data-key':'helper-start'}, 'Start helper') : null,
-    p.action === 'fix' ? h('a', {className:'btn outline sm', href:'#settings/helper'}, 'See what to fix') : null);
+    p.action === 'start' && !snapshot ? h('button', {type:'button', className:'btn outline sm', 'data-action':'start', 'data-key':'helper-start'}, 'Start helper') : null);
 }
 function chatHeader(g) {
   const agent = !g && chatUi.agentConversation, moved = !g ? chatConversation().at(-1)?.moved_to : null;
@@ -404,6 +407,23 @@ function chatState(kind, text, retry) {
     retry ? chatButton('Try again', 'retry-say', {className:'btn outline sm', 'data-id':retry}) : null);
 }
 const CHAT_GROUP_MS = 5 * 60 * 1000;
+// Your message the moment you press Send (ORCH-3929): it lands in the thread dimmed with moving dots, and the real
+// row takes its place when the server has it.
+function chatPendingRow(o) {
+  const row = chatMessage({id:o.id, by:'you', at:o.at, text:o.text, files:array(o.files).map(x => ({name:x.name, size:x.size}))}, null, null, 0, true, 0,
+    o.sent ? h('p', {className:'msg-state sent', role:'status', 'data-key':'msg-state'}, 'Sent')
+      : h('p', {className:'msg-state', role:'status', 'data-key':'msg-state'}, h('span', {className:'msg-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')), 'Sending'));
+  if (!o.sent) row.classList?.add('msg-pending');
+  return row;
+}
+// The row of the message on its way, until the thread lists it (same words, by you, not older than the Send)
+function chatOutgoing(id, messages) {
+  const o = chatUi.outgoing.get(id);
+  if (!o) return null;
+  const since = (Date.parse(o.at) || 0) - 5000;  // a little room for the server's clock
+  if (messages.some(m => m?.by === 'you' && String(m.text || '').trim() === o.text && (Date.parse(m.at) || since) >= since)) { chatUi.outgoing.delete(id); return null; }
+  return [chatPendingRow(o)];
+}
 function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
   const key = 'message-' + (m.id || index), mine = m.by === 'you';
   if (g && m.group_event) return m.group_event.kind === 'approval_needed' ? chatApproval(m, g, index, readOnly) : chatText('div', 'chat-system', chatEvent(m.group_event, g));
@@ -605,6 +625,7 @@ function chatThread(g) {
       messages.length || failed.length ? rows : !g && !phoneOnly && !readOnly ? chatWelcome(earlierInWelcome ? chatPast(true) : null) : chatText('p', 'chat-empty', phoneOnly ? 'Nothing from your phone today.' : readOnly ? 'No messages.' : 'No messages yet. Say hello below.'),
       failed.map(f => chatMessage({id:f.id, by:'you', at:f.at, text:f.text, files:f.files.map(x => ({name:x.name, size:x.size}))}, null, null, 0, true, 0,
         chatState('failed', 'Not sent. Check the connection.', f.id))),
+      chatOutgoing(g?.id || 'chat', all),
       thinking.map(w => chatThinking(w))),
     readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : null : chatComposer(g));
 }
@@ -614,7 +635,10 @@ const chatHelperNever = () => (window.DashHelpers?.needItems?.(state?.logins) ||
 // after the page is drawn (mountChatBoxes, a mount: polling never replaces it, so typing is not interrupted).
 function chatComposer(g) {
   const id = g?.id || 'chat', blocked = !g ? chatHelperBlocked() : '';
-  const banner = blocked ? h('div', {className:'banner error', role:'status', id:'chat-helper-unavailable'}, h('p', {className:'grow'}, blocked), h('a', {className:'btn outline sm', href:'#settings/helper'}, 'See what to fix')) : null;
+  // ORCH-3732: the one sentence and the one Sign in action of every page (pages/renew.js)
+  const notice = blocked && typeof signInNotice === 'function' ? signInNotice(state?.logins, 'chat-sign-in') : null;
+  if (notice) notice.id = 'chat-helper-unavailable';
+  const banner = notice || (blocked ? h('div', {className:'banner error', role:'status', id:'chat-helper-unavailable'}, h('p', {className:'grow'}, blocked)) : null);
   const menu = g ? fragment(chatUi.menu ? h('div', {className:'chat-menu', id:'chat-compose-menu', role:'menu'}, [['Ask a workspace','ask'], ['Give a workspace a task','task'], ['Add a workspace','add']].map(([label, action]) => chatButton(label, action, {role:'menuitem'}))) : null,
     h('div', {className:'chat-box-tools'}, chatButton('+ Add to conversation', 'menu', {className:'btn ghost sm', 'aria-haspopup':'menu', 'aria-expanded':String(chatUi.menu), 'aria-controls':'chat-compose-menu'}))) : null;
   // ORCH-3060: an unsure item never scrolls away: one chip above the box jumps to its card
@@ -641,7 +665,7 @@ function mountChatBoxes(main) {
     host.id = 'chat-box-' + String(id).replace(/[^A-Za-z0-9_-]/g, '_');
     const composer = window.UI.composer(host, {...box, voice:false, layout:host.dataset.layout === 'row' ? 'row' : 'box', attach, interrupt:false, enterSends:true, sendLabel:'Send', hint:'Enter to send',
       label:host.dataset.label, placeholder:host.dataset.label, maxLength:Number(host.dataset.max) || 2000, attachLabel:'Attach',
-      emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'',
+      emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'', optimistic:true,
       draft:chatUi.drafts[id] || '', onDraft:v => { chatUi.drafts[id] = v; }, sendAttrs:{'data-key':'send'}, fieldAttrs:{'data-thread':id},
       onSend:message => chatBoxSend(id, message)});
     if (host.dataset.blocked === 'yes') host.querySelector('[type=submit]')?.setAttribute('disabled', '');
@@ -748,16 +772,26 @@ async function chatOperation(op, args, failure) {
 async function chatSend() {
   const g = chatGroup(), id = g?.id || 'chat';
   if (snapshot || g?.done || g?.closed || chatUi.sending.has(id) || (!g && chatHelperBlocked())) return {ok:false, text:''};
-  const text = String(chatUi.drafts[id] || '').trim(), files = g ? [] : array(chatUi.outFiles);
+  const raw = chatUi.drafts[id], text = String(raw || '').trim(), files = g ? [] : array(chatUi.outFiles);
   if (!text && !files.length) return {ok:false, text:''};
-  chatUi.sending.add(id); render();
+  chatUi.sending.add(id); chatUi.outgoing.set(id, {id:'out-' + Date.now().toString(36), text, files, at:new Date().toISOString()}); render();
   const ok = g ? await chatOperation('group.say', {ticket:g.ticket, text}, 'Could not send to the group.') : await chatSay(text, files);
   chatUi.sending.delete(id);
+  // sent: the row stays (Sent) until the thread lists the message itself, at most 15 s; not sent: it goes
+  const out = chatUi.outgoing.get(id);
+  if (ok && out) { out.sent = true; setTimeout(() => { if (chatUi.outgoing.get(id) === out) { chatUi.outgoing.delete(id); render(); } }, 15000); }
+  else chatUi.outgoing.delete(id);
   if (!g && !ok) chatUi.failed.push({id:'f' + Date.now().toString(36), text, files, at:new Date().toISOString()});
   if (ok || !g) {
     if (ok && !g) chatUi.newConversation = false;
-    chatUi.drafts[id] = '';
-    const field = document.querySelector('.chat-page .chat-draft'); if (field) { field.value = ''; field.style.height = ''; }
+    // ORCH-3707/3929: the box empties at Send (composer). Words typed meanwhile stay; only this thread's box is cleared
+    // (the person may have opened another chat meanwhile).
+    if (String(chatUi.drafts[id] || '').trim() === text) {
+      chatUi.drafts[id] = '';
+      const field = Array.from(document.querySelectorAll?.('.chat-page .chat-draft, .chat-page [data-thread]') || [])
+        .find(f => f.getAttribute?.('data-thread') === id);
+      if (field && String(field.value || '').trim() === text) { field.value = ''; field.style.height = ''; }
+    }
   }
   render();
   return ok || !g ? {ok:true, text:''} : {ok:false, text:'Not sent. Try again.'};

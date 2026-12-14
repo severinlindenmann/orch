@@ -93,6 +93,16 @@ def test_same_name_twice_keeps_both(proj, run, tid):
     assert len(set(refs)) == 2 and [(proj / r).read_text() for r in refs] == ["1", "2"]
 
 
+def test_same_file_on_two_steps_is_one_copy(proj, run, tid):
+    # ORCH-3940: one page proved on two steps showed twice on the ticket (page.html and page-2.html)
+    (proj / "page.html").write_text("<p>overview</p>")
+    run("check", "done", tid, "c1", "--file", "page.html")
+    run("check", "done", tid, "c2", "--file", "page.html")
+    refs = [c["evidence"][0]["ref"] for c in read(proj, tid)["checklist"]]
+    assert refs[0] == refs[1] == f".orch/tickets/{tid}/evidence/page.html"
+    assert sorted(x.name for x in (proj / ".orch" / "tickets" / tid / "evidence").iterdir()) == ["page.html"]
+
+
 def test_several_files_on_one_step_are_all_kept(proj, run, tid):
     # ORCH-448: pictures at 1280, 1920 and 390 on one step; before, only the last --file was kept
     for w in ("1280", "1920", "390"):
@@ -437,3 +447,16 @@ def test_own_copy_file_accepted_other_refused(proj, run, tid, tmp_path, monkeypa
 
 def test_own_copy_resolves_none_without_copy(proj, tid):
     assert tickets._own_copy(proj, tid) is None
+
+
+def test_a_pipe_where_the_copy_would_go_is_never_opened(proj, run, tid):
+    # ORCH-3940 review: the same-bytes check must not open a pipe (it would wait for ever)
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no pipes here")
+    d = proj / ".orch" / "tickets" / tid / "evidence"
+    d.mkdir(parents=True, exist_ok=True)
+    os.mkfifo(d / "page.html")
+    (proj / "page.html").write_text("<p>x</p>")
+    code, _, _ = run("check", "done", tid, "c1", "--file", "page.html")
+    assert code == 0
+    assert read(proj, tid)["checklist"][0]["evidence"][0]["ref"].endswith("/evidence/page-2.html")

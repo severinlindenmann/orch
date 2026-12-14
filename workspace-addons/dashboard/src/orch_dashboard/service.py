@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -51,9 +52,11 @@ def mac(nonce: str, challenge: str) -> str:
 
 
 def ident(port: int, challenge: str) -> dict | None:
-    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None."""
+    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None. Straight to
+    127.0.0.1, never through HTTP_PROXY (ORCH-3703: behind a company proxy the dashboard was never found)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
+        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
             data = json.loads(r.read(1024))
     except (OSError, ValueError):
         return None
@@ -78,9 +81,12 @@ def _wait_answer(port: int, pid: object) -> None:
         time.sleep(0.25)
 
 
-def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool:
-    """pid > 1, alive, started when recorded, our command for this folder (POSIX), and the server on `port`
-    answers a fresh challenge with HMAC(nonce) and this pid."""
+SLOW = "slow"  # the process is the recorded one, but its server gave no answer in time (busy computer)
+
+
+def _check(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool | str:
+    """True when it is ours (see _is_ours); SLOW when the process is the recorded one (pid, start time, command)
+    and the server only gave no answer; else False."""
     if not (valid_pid(pid) and alive(pid) and started and runfiles.proc_start(pid) == started):
         return False
     if os.name != "nt":
@@ -89,12 +95,31 @@ def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -
             return False
     c = secrets.token_hex(16)
     got = ident(port, c)
-    if not got or got.get("pid") != pid or not isinstance(got.get("mac"), str):
+    if got is None:
+        return SLOW
+    if got.get("pid") != pid or not isinstance(got.get("mac"), str):
         return False
     try:
         return hmac.compare_digest(got["mac"], mac(nonce, c))
     except TypeError:
         return False
+
+
+def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool:
+    """pid > 1, alive, started when recorded, our command for this folder (POSIX), and the server on `port`
+    answers a fresh challenge with HMAC(nonce) and this pid."""
+    return _check(root, pid, port, nonce, started) is True
+
+
+def _is_ours_patient(root: Path, rec: dict) -> bool | str:
+    """_check, asked again while the server only answers slowly (at most ANSWER_WAIT s): a stop never signals a
+    process whose server did not prove the nonce."""
+    end = time.monotonic() + ANSWER_WAIT
+    while True:
+        got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
+        if got != SLOW or time.monotonic() >= end:
+            return got
+        time.sleep(0.25)
 
 
 def _record(root: Path) -> dict | None:
@@ -114,11 +139,24 @@ def _record(root: Path) -> dict | None:
     return {"pid": pid, "port": port, "nonce": nonce, "started": started}
 
 
-def running(root: Path) -> dict | None:
-    """{pid, port} of THIS workspace's background dashboard, verified (see module doc); else None (file dropped)."""
+def running(root: Path, *, slow_ok: bool = False, patient: bool = False) -> dict | None:
+    """{pid, port} of THIS workspace's background dashboard, verified (see module doc); else None (file dropped).
+    Our own recorded process whose server only answers slowly (ORCH-3703) keeps its record: `slow_ok` callers
+    (start, status) get it with "slow": True so no second dashboard starts; others get None. `patient` asks again
+    for up to ANSWER_WAIT s first (before a sign-in link is sent to that port)."""
     rec = _record(root)
-    if rec and _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]):
+    if not rec:
+        runfiles.remove(_dir(root) / "server.json")
+        return None
+    got = (
+        _is_ours_patient(root, rec)
+        if patient
+        else _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
+    )
+    if got is True:
         return {"pid": rec["pid"], "port": rec["port"]}
+    if got == SLOW:  # our own busy process: never dropped, never proven either
+        return {"pid": rec["pid"], "port": rec["port"], "slow": True} if slow_ok else None
     runfiles.remove(_dir(root) / "server.json")  # stale or not ours: ignored, rewritten on the next start
     return None
 
@@ -137,7 +175,7 @@ def _preferred_port() -> int | None:
     the system picked (one from before the folder's own fallback ports, ORCH-2744) is not kept: the next start
     tries 8420 and then the folder's own ports, which stay the same."""
     v = os.environ.get("ORCH_PREFERRED_PORT", "")
-    return int(v) if v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
+    return int(v) if v.isascii() and v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
 
 
 PORT_KEY = "port"  # [dashboard] port of .orch/config.toml: this workspace's dashboard always uses it
@@ -198,7 +236,9 @@ def start(root: Path, port: int | None = None) -> dict:
             port = kept_port(root)
         except remote.Invalid as e:
             raise RuntimeError(f"{e} Fix it: orch dashboard start --port <number>, or --port auto.") from None
-    cur = running(root)
+    cur = running(root, slow_ok=True)  # a busy one is ours too: never a second dashboard (ORCH-3703)
+    if cur and cur.get("slow"):
+        return {"pid": cur["pid"], "port": cur["port"]}
     prefer = None
     moved = bool(cur and port and cur["port"] != port)
     if (
@@ -218,6 +258,11 @@ def start(root: Path, port: int | None = None) -> dict:
     # sticky: `orch start` passes this service's last port; a watch-only restart tries the old one first
     first = port or prefer or _preferred_port() or DEFAULT_PORT
     if not wait_port_free(first) and port:
+        if stale_holder(root, port):
+            raise RuntimeError(
+                f"Port {port} is held by an old dashboard of this workspace. "
+                "Restart it in Settings, or: orch dashboard restart"
+            )
         raise RuntimeError(
             f"Port {port} is taken by another program. Stop that program, or choose another port: "
             "orch dashboard start --port <number>."
@@ -287,17 +332,113 @@ def start(root: Path, port: int | None = None) -> dict:
 
 
 def stop(root: Path) -> str:
-    """ "stopped", "not running", or "not verified" (a pid file that is not our dashboard: nothing is signalled)."""
+    """ "stopped", "not running", or "not verified" (a pid file that is not our dashboard: nothing is signalled).
+    Afterwards an old dashboard of this workspace that still holds one of its ports is ended too (end_stale):
+    one whose record was lost or no longer verifies (an older version, a rewritten server.json, ORCH-3781)."""
     from orch.procs import stop_tree
 
     rec = _record(root)
-    if not rec:
-        return "not running"
-    if not stop_tree(
-        rec["pid"],
-        verified=lambda: _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]),
-    ):
-        runfiles.remove(_dir(root) / "server.json")
-        return "not verified"
-    runfiles.remove(_dir(root) / "server.json")
-    return "stopped"
+    hint = rec["port"] if rec else None
+    res = "not running"
+    if rec:
+        seen: list = []
+
+        def verified() -> bool:
+            seen.append(_is_ours_patient(root, rec))
+            return seen[-1] is True
+
+        if stop_tree(rec["pid"], verified=verified):
+            res = "stopped"
+            runfiles.remove(_dir(root) / "server.json")
+        elif seen and seen[-1] == SLOW:
+            # our own busy process keeps its record for the next stop and is never signalled (ORCH-3703)
+            return "not verified"
+        else:
+            res = "not verified"
+            runfiles.remove(_dir(root) / "server.json")
+    if end_stale(root, hint) and res != "stopped":
+        res = "stopped"
+    return res
+
+
+LSOF_WAIT = 10
+
+
+def listeners(port: int) -> list[int] | None:
+    """The pids that listen on TCP `port` and that this user may see (POSIX, lsof); None when it cannot be
+    told (Windows, no lsof, lsof failed). Never used to end a process by itself: see stale_holder."""
+    lsof = None if os.name == "nt" or sys.platform == "win32" else shutil.which("lsof")
+    if not lsof:
+        return None
+    try:
+        r = subprocess.run(
+            [lsof, "-nP", f"-iTCP:{int(port)}", "-sTCP:LISTEN", "-t"],
+            capture_output=True,
+            text=True,
+            timeout=LSOF_WAIT,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if r.returncode not in (0, 1):  # 1: nothing listens
+        return None
+    return sorted({int(w) for w in r.stdout.split() if w.isdigit()})
+
+
+def _dashboard_of(root: Path, pid: int) -> bool:
+    """pid runs this workspace's dashboard server (`-m orch_dashboard --dir <root> serve`, whole words)."""
+    if os.name == "nt" or sys.platform == "win32" or not (valid_pid(pid) and alive(pid)):
+        return False
+    return runfiles.runs_args(
+        runfiles.command(pid), ["-m", "orch_dashboard", "--dir", str(root.resolve()), "serve"]
+    )
+
+
+def stale_holder(root: Path, port: int) -> list[int] | None:
+    """The pids holding `port` when EVERY one of them is a dashboard of this workspace other than this process;
+    [] when nothing listens; None when it cannot be told or anything else listens there (then nothing may be
+    ended)."""
+    pids = listeners(port)
+    if pids is None:
+        return None
+    pids = [p for p in pids if p != os.getpid()]
+    if not all(_dashboard_of(root, p) for p in pids):
+        return None
+    return pids
+
+
+def _stale_ports(root: Path, hint: int | None) -> list[int]:
+    """The ports an old dashboard of this workspace can hold: the recorded one, the kept one, the default."""
+    from . import remote
+
+    try:
+        kept = kept_port(root)
+    except remote.Invalid:
+        kept = None
+    return [p for p in dict.fromkeys((hint, kept, DEFAULT_PORT)) if isinstance(p, int)]
+
+
+def end_stale(root: Path, hint: int | None = None) -> list[int]:
+    """End the dashboards of this workspace that still listen on one of its ports without a valid record.
+    Each pid is checked again right before its signal (still listening there, same start time, same command),
+    so a pid the system reused is never signalled. Returns the pids that were ended."""
+    from orch.procs import stop_tree, wait_port_free
+
+    root = root.resolve()
+    ended: list[int] = []
+    for port in _stale_ports(root, hint):
+        here = len(ended)
+        for pid in stale_holder(root, port) or []:
+            born = runfiles.proc_start(pid)
+            if born and stop_tree(
+                pid,
+                verified=lambda pid=pid, port=port, born=born: (
+                    runfiles.proc_start(pid) == born
+                    and pid in (listeners(port) or [])
+                    and _dashboard_of(root, pid)
+                ),
+            ):
+                ended.append(pid)
+        if len(ended) > here:
+            wait_port_free(port)
+    return ended

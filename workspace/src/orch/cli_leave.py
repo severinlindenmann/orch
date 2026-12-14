@@ -685,6 +685,13 @@ def uninstall(root: Path) -> dict:
         raise Refused("orch is not set up in this folder, so there is nothing to remove.")
     removed: list[str] = []
     harness.check_harness(root)
+    # first: what an add-on keeps running on this computer outside this folder (a service's scheduled task,
+    # launchd job or systemd unit). Its program can run from orch's own tool folder, which `uv tool uninstall`
+    # then cannot remove (ORCH-3664), so a failure here refuses the uninstall before anything else changed.
+    for name in reversed(list(addons.listed(root))):
+        said = addons.leave(root, name)
+        if said:
+            removed.append(f"{name}: {said}")
     # 0. everything orch started here (ORCH-2299): helper sessions and runs, then the helpers' separate copies
     from orch import runs_live, worktrees
 

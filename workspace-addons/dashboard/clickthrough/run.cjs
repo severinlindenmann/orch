@@ -631,6 +631,24 @@ async function runOne(ctx, srv, c, o) {
   return r;
 }
 
+/** One host browser slot for this run (orch.hostslots, ORCH-4007: at most 2 headless browser runs on a shared
+ *  computer): a holder child prints "held" once it has the slot and keeps it until this runner's pipe closes, so
+ *  the slot ends with the runner however it ends. Not on Windows or GitHub's machines; any trouble: run without. */
+function browserSlot({ spawnIt = spawn, log = console.log, env = process.env } = {}) {
+  if (process.platform === 'win32' || env.RUNNER_ENVIRONMENT === 'github-hosted') return Promise.resolve(null);
+  return new Promise(resolve => {
+    let child;
+    try {
+      child = spawnIt('python3', ['-I', path.join(REPO, 'workspace', 'src', 'orch', 'hostslots.py'), 'hold', 'browser',
+        `click-through ${path.basename(REPO)}`], { stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) { log(`host browser slot not used (${e.message})`); resolve(null); return; }
+    child.on('error', e => { log(`host browser slot not used (${e.message})`); resolve(null); });
+    child.stderr.on('data', d => log(String(d).trim()));
+    child.stdout.on('data', d => { if (String(d).includes('held')) resolve(child); });
+    child.on('exit', () => resolve(null));
+  });
+}
+
 async function main() {
   const started = Date.now();
   const o = args(process.argv.slice(2));
@@ -648,6 +666,7 @@ async function main() {
   if (o.part) console.log(`part ${o.part.n} of ${o.part.of}: ${todo.length} of ${picked.length} click-throughs`);
   if (o.out) fs.mkdirSync(o.out, { recursive: true });
   const nLanes = Math.max(1, Math.min(LANES, todo.length));
+  await browserSlot();  // held until this process ends
   const { chromium } = playwright();
   // a fake microphone that is always allowed (ORCH-422: the voice note click-through records with it)
   const browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
@@ -762,6 +781,6 @@ function verdict(results, features, unsteady = UNSTEADY) {
   return { failed, unsteady: shaky, missing, excused, code: failed.length || missing.length ? 1 : 0 };
 }
 
-module.exports = { tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
+module.exports = { browserSlot, tools, recorder, where, loggedIn, stayLoggedIn, runAll, startLane, withTimeout, verdict, part, partFeatures, pick, notQuarantined, seedState, restoreSeed, UNSTEADY, QUARANTINED };
 
 if (require.main === module) main().then(c => process.exit(c), e => { console.error(e); process.exit(1); });

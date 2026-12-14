@@ -337,7 +337,10 @@ def test_the_ticket_list_warms_after_the_first_state(monkeypatch):
     order, done = [], threading.Event()
 
     class Cache:
-        def get(self, request=True):
+        def expect_saved(self):  # the last run's copy is looked for first (ORCH-3652)
+            order.append("expect")
+
+        def warm(self):
             order.append("state")
 
     class Srv:
@@ -346,7 +349,7 @@ def test_the_ticket_list_warms_after_the_first_state(monkeypatch):
     monkeypatch.setattr(ticketpages, "warm", lambda root: (order.append("tickets"), done.set()))
     server.warm(Srv())
     assert done.wait(5)
-    assert order == ["state", "tickets"]
+    assert order == ["expect", "state", "tickets"]
 
 
 def test_an_answered_run_card_keeps_only_how_it_ran():

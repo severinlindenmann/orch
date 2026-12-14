@@ -45,6 +45,8 @@ HASH = re.compile(r"[0-9a-f]{64}")  # `hash` of `checkup show`: sha256 hex
 CHECKUP_STATES = ("proposed", "tested", "accepted", "rolled_back", "rejected", "sent_to_admin", "stale")
 CHECKUP_TIMEOUT = "That took too long. Reload to see where it stands."
 TEST_TIMEOUT = 45  # a test replays a few cases in a copy; one overall deadline covers the retry
+# ORCH-3806: Start reads the counts for its summary (`record counts`, ~14 s at 4,469 runs): it gets the same room
+SLOW_CHECKUP = ("checkup.test", "checkup.start")
 
 SHARING_LOCKS = {
     "off_by_admin": "Switched off by your admin.",
@@ -308,10 +310,10 @@ def run_op(
     request carries the page session (a settings change or a delete is refused without it); `read(*argv)` is the
     server's read of a CLI answer (None when it fails)."""
     argv = build_argv(op, args)
+    if not session:
+        raise NeedsPerson(PERSON)  # every op changes something: the sign-in is the only check (R4.1a)
     if op.startswith("checkup."):
         return _checkup(root, orch_bin, op, args, argv, read)
-    if not session:
-        raise NeedsPerson(PERSON)
     if op == "settings.set":
         deadline = time.monotonic() + TOTAL_BUDGET
         if not _LOCK.acquire(timeout=LOCK_WAIT):
@@ -325,7 +327,7 @@ def run_op(
 
 def _checkup(root, orch_bin, op, args, argv, read):
     """A check-up click is a plain action: one CLI call (`orch insights checkup ...`), no proof (R4.1)."""
-    slow = op == "checkup.test"
+    slow = op in SLOW_CHECKUP
     deadline = time.monotonic() + (TEST_TIMEOUT + WRITE_TIMEOUT if slow else TOTAL_BUDGET)
     code, stdout, _ = orch(root, orch_bin, argv, timeout=TEST_TIMEOUT if slow else None, deadline=deadline)
     return _answer(code, _parsed(stdout), CHECKUP_TIMEOUT, _clean_checkup)

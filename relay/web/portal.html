@@ -13,8 +13,8 @@
 'use strict';
 // The visible name of the problems page lives only here; rename it in this one line.
 const PROBLEMS_LABEL='Report a problem';
-const screens=[['overview','Overview'],['workspaces','Workspaces'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['signatures','Signatures'],['add','Add workspace',true]];
-function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',workspaces:'workspace',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',problems:'file'})[k]||k,16);return span.firstElementChild}
+const screens=[['overview','Overview'],['workspaces','Workspaces'],['messages','Messages'],['problems',PROBLEMS_LABEL],['groups','Groups'],['rules','Who can do what'],['phones','Phones and browsers'],['people','People'],['config','Shared tools'],['webhooks','Webhooks'],['subscribers','Subscribers'],['partners','Partners'],['signatures','Signatures'],['add','Add workspace',true]];
+function uiIcon(k){const span=document.createElement('span');span.innerHTML=window.icon(({overview:'home',workspaces:'workspace',add:'plus',groups:'group',rules:'swap',messages:'message',config:'tools',webhooks:'webhook',subscribers:'antenna',phones:'phone',people:'user',signatures:'lock',partners:'link',problems:'file'})[k]||k,16);return span.firstElementChild}
 const $=s=>document.querySelector(s), app=$('#app'), enc=encodeURIComponent;
 let token='', epoch=0, workspaces=[], phoneList=[], subList=[], groupList=[], toastTimer;
 try{token=sessionStorage.getItem('orch_admin')||''}catch{}
@@ -68,7 +68,7 @@ function dirtySave(f,snapshot){
  const update=()=>{const dirty=snapshot()!==saved;b.disabled=!dirty||!!f.dataset.busy;b.classList.toggle('primary',dirty);b.classList.toggle('outline',!dirty);hint.textContent=dirty?'Unsaved changes.':'No changes to save.'};
  f._updateDirty=update;f._saved=()=>{saved=snapshot()};f.addEventListener('input',update);f.addEventListener('change',update);update();return f;
 }
-const submit=t=>el('button',{type:'submit',class:'primary'},t);
+const submit=(t,cls='primary')=>el('button',{type:'submit',class:cls},t);
 let fieldId=0;
 const field=(label,input,hint)=>{if(!input.id)input.id='field-'+(++fieldId);return el('div',{class:'field'},el('label',{htmlFor:input.id},label),input,hint?el('small',{class:'hint'},hint):null)};
 const input=(name,value='',extra={})=>el('input',{name,value,...extra});
@@ -193,8 +193,10 @@ function needsRows(){
  if(old.length)rows.push([old.length+(old.length===1?' workspace needs':' workspaces need')+' an orch update for the phones',few(old),go('Show','#workspaces?f=update')]);
  const noAddr=workspaces.filter(w=>!w.dashboard_url);
  if(peopleCount&&noAddr.length)rows.push([noAddr.length+(noAddr.length===1?' workspace has':' workspaces have')+' no dashboard address','People cannot sign in to '+(noAddr.length===1?'it':'them')+' through the relay',go('Show','#workspaces?f=noaddr')]);
- const waiting=workspaces.filter(w=>!w.online&&Number(w.unread)>0).sort((a,b)=>Number(b.unread)-Number(a.unread)),n=waiting.reduce((s,w)=>s+Number(w.unread),0);
- if(n)rows.push([n.toLocaleString()+(n===1?' message waits':' messages wait')+' for '+waiting.length+' offline '+(waiting.length===1?'workspace':'workspaces'),'Most: '+waiting.slice(0,2).map(w=>w.name+' ('+Number(w.unread)+')').join(', '),go('Show','#workspaces?f=offline')]);
+ // ORCH-3747: counted with the Offline tab's own rule, so Show lists every one of them (their Waiting column adds up
+ // to n). No count of workspaces here: the Offline tab also lists those with nothing waiting.
+ const waiting=workspaces.filter(w=>WS_STATE.offline(w)&&WS_STATE.waiting(w)).sort((a,b)=>Number(b.unread)-Number(a.unread)),n=waiting.reduce((s,w)=>s+Number(w.unread),0);
+ if(n)rows.push([n.toLocaleString()+(n===1?' message waits':' messages wait')+' for '+(waiting.length===1?'a workspace that is offline':'workspaces that are offline'),'Most: '+waiting.slice(0,2).map(w=>w.name+' ('+Number(w.unread)+')').join(', '),go('Show','#workspaces?f=offline')]);
  return rows;
 }
 function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows();
@@ -214,13 +216,17 @@ async function overview(v){
  networkRules=r.rules||[];const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  if(!reviewSheet)reviewNotes={};
- const num=n=>Number(n).toLocaleString(),on=workspaces.filter(w=>w.online).length,never=workspaces.filter(w=>!w.online&&!w.last_seen).length;
- const pOn=phoneList.filter(p=>p.online).length,pNew=phoneList.filter(p=>p.paired===false).length,waitWs=workspaces.filter(w=>Number(w.unread)>0),waiting=waitWs.reduce((s,w)=>s+Number(w.unread),0);
- const tile=(label,value,note,href)=>el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},note));
- const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),on+' online'+(never?' · '+never+' not connected yet':''),'#workspaces'),
-  tile('Phones and browsers',num(phoneList.length),pOn+' online'+(pNew?' · '+pNew+' not set up':''),'#phones'),
-  ppl?tile('People',num(ppl.counts.all),num(ppl.counts.set_up)+' set up','#people'):null,
-  tile('Messages waiting',num(waiting),waitWs.length?'for '+waitWs.length+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits','#workspaces'));
+ // ORCH-3747: every number here opens the tab filter that shows the same count (same rule: WS_STATE, phoneKey).
+ const num=n=>Number(n).toLocaleString(),on=workspaces.filter(WS_STATE.online).length,never=workspaces.filter(WS_STATE.never).length;
+ const pOn=phoneList.filter(p=>phoneKey(p)==='online').length,pNew=phoneList.filter(p=>phoneKey(p)==='waiting').length,waitWs=workspaces.filter(WS_STATE.waiting),waiting=waitWs.reduce((s,w)=>s+Number(w.unread),0);
+ // A tile with one number is one link; a tile whose note has numbers of its own links each number to its filter.
+ const tile=(label,value,href,...notes)=>{const parts=notes.filter(Boolean);
+  if(parts.every(x=>typeof x==='string'))return el('a',{class:'stat-tile',href},el('span',{class:'stat-label'},label),el('span',{class:'stat-value'},value),el('span',{class:'stat-delta'},parts.join(' · ')));
+  return el('div',{class:'stat-tile'},el('span',{class:'stat-label'},label),el('a',{class:'stat-value',href,'aria-label':label+': '+value},value),el('span',{class:'stat-delta'},...parts.flatMap((x,i)=>[i?' · ':null,typeof x==='string'?x:link(x[0],x[1])]).filter(Boolean)))};
+ const tiles=el('div',{class:'stat-row four'},tile('Workspaces',num(workspaces.length),'#workspaces',[num(on)+' online','#workspaces?f=online'],never?[num(never)+' not connected yet','#workspaces?f=never']:null),
+  tile('Phones and browsers',num(phoneList.length),'#phones',[num(pOn)+' online','#phones?f=online'],pNew?[num(pNew)+' not set up','#phones?f=waiting']:null),
+  ppl?tile('People',num(ppl.counts.all),'#people',[num(ppl.counts.set_up)+' set up','#people?f=set_up']):null,
+  tile('Messages waiting',num(waiting),waitWs.length?'#workspaces?f=waiting':'#workspaces',waitWs.length?'for '+num(waitWs.length)+(waitWs.length===1?' workspace':' workspaces'):'Nothing waits'));
  const busiest=panel('Busiest connections',...((top.items||[]).filter(x=>isKnown(x.from)&&isKnown(x.to)).map(x=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(x.from)+' → '+name(x.to)),el('p',{class:'meta muted'},num(x.messages)+(x.messages===1?' message':' messages')))))));busiest.firstChild.append(el('span',{class:'meta muted'},'this week'));
  if(busiest.childElementCount<2)busiest.append(el('div',{class:'card-row'},el('p',{class:'meta muted'},'No messages this week.')));
  busiest.append(el('div',{class:'form-body'},link('Who can do what →','#rules')));
@@ -253,15 +259,24 @@ async function add(v){
 const COLOURS=['teal','violet','amber','blue','pink'];
 // ORCH-3440 (groups A): one line per group; a click opens the group panel with its members on demand.
 function membersGet(g){if(!g)return '–';const on=['skills','credentials','mcp'].filter(k=>g.defaults?.[k]);if(on.length===3)return 'All skills, secrets and connections';if(!on.length)return 'Only what you give them';const t='All '+on.map(k=>KIND_WORDS[k][1]).join(' and ');return t}
+// ORCH-3777: the group switch and a workspace's own connections add up: with the switch off, members still message
+// where an own connection allows it. Groups names those connections and links to them; Who can do what filters by group.
+const inGroup=(gid,id)=>workspaces.some(w=>w.id===id&&w.group===gid);
+// Counts the same lines as Who can do what filtered to the group (its All tab). null = the connections did not load.
+let rulesLoaded=false;
+const groupMsgLines=gid=>rulesLoaded?networkRules.filter(x=>ruleOn(x)&&x.from!==x.to&&inGroup(gid,x.from)&&inGroup(gid,x.to)).length:null;
+function groupTalk(g,stop){if(!g)return '–';if(g.talk)return 'All members';const n=groupMsgLines(g.id);if(n===null)return 'No';if(!n)return 'None';
+ return el('a',{href:'#rules?group='+enc(g.id),onclick:stop?e=>e.stopPropagation():null},'Only '+plural(n,'connection','connections'))}
 async function groupsPage(v){
+ rulesLoaded=false;try{const r=await api('/rules');if(v!==epoch)return;networkRules=r.rules||[];rulesLoaded=true}catch{}
  const loose=workspaces.filter(w=>!groupById(w.group)),host=el('div');
  const lines=()=>[...groupList.map(g=>({id:g.id,g,n:workspaces.filter(w=>w.group===g.id).length})),...(workspaces.some(w=>!groupById(w.group))?[{id:'none',g:null,n:workspaces.filter(w=>!groupById(w.group)).length}]:[])];
  const open=id=>setParams({open:id},true);
  function drawTable(){const rows=lines();host.replaceChildren(rows.length?el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':'Groups'},
-  el('thead',{},el('tr',{},[['Group','title-cell'],['Workspaces','numeric'],['May message each other'],['Members get']].map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
+  el('thead',{},el('tr',{},[['Group','title-cell'],['Workspaces','numeric'],['Messages inside the group'],['Members get']].map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
   el('tbody',{},rows.map(x=>el('tr',{'data-list-row':x.id,tabindex:'0',title:'Open '+(x.g?x.g.name:'No group'),onclick:()=>open(x.id),onkeydown:e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();open(x.id)}}},
    el('td',{class:'title-cell'},el('span',{class:'row'},el('span',{class:'gdot '+gClass(x.g),'aria-hidden':'true'}),x.g?el('strong',{},x.g.name):el('span',{class:'muted'},'No group'))),
-   el('td',{class:'numeric','data-label':'Workspaces'},String(x.n)),el('td',{'data-label':'May message each other'},x.g?(x.g.talk?'Yes':'No'):'–'),el('td',{'data-label':'Members get'},membersGet(x.g)))))))
+   el('td',{class:'numeric','data-label':'Workspaces'},String(x.n)),el('td',{'data-label':'Messages inside the group'},groupTalk(x.g,true)),el('td',{'data-label':'Members get'},membersGet(x.g)))))))
   :empty('No groups yet','A new workspace always goes into a group. Create one here or when you add a workspace.',button('New group',()=>newGroupSheet(),'primary')))}
  drawTable();
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Groups'),el('p',{class:'meta muted'},plural(groupList.length,'group','groups')+' · '+plural(workspaces.length,'workspace','workspaces'))),
@@ -282,7 +297,7 @@ function groupSheet(g){
  const talk=input('talk','',{type:'checkbox',class:'toggle',role:'switch','aria-label':'Workspaces in this group may message each other'});
  talk.onchange=sw(talk,on=>save({talk:on},on?'Workspaces in '+cur().name+' may now message each other.':'Workspaces in '+cur().name+' no longer message each other through the group.',{talk:!on}));
  const kinds=[['skills','All skills'],['credentials','All secrets'],['mcp','All connections']].map(([k,l])=>{const c=input('def-'+k,'',{type:'checkbox'});c.onchange=sw(c,on=>save({defaults:{[k]:on}},on?'Members now get '+l.toLowerCase()+'.':'New members no longer get '+l.slice(4).toLowerCase()+'. Nobody loses anything.',{defaults:{[k]:!on}}));return [k,c,el('label',{class:'check'},c,l)]});
- const now=el('p',{class:'meta muted'}),head=el('h3',{}),list=el('div',{class:'member-list'}),q=input('memberFind','',{type:'search',autocomplete:'off',placeholder:'Find a member','aria-label':'Find a member'}),qField=field('Find a member',q);
+ const talkNote=el('p',{class:'meta muted'}),now=el('p',{class:'meta muted'}),head=el('h3',{}),list=el('div',{class:'member-list'}),q=input('memberFind','',{type:'search',autocomplete:'off',placeholder:'Find a member','aria-label':'Find a member'}),qField=field('Find a member',q);
  const count=el('span',{class:'meta'}),moveSel=el('select',{'aria-label':'Move the ticked workspaces to'}),moveBar=el('div',{class:'row move-bar'},count,moveSel,button('Move',moveTicked,'outline'));
  q.oninput=()=>{shown=8;drawList()};
  async function moveTicked(){const to=moveSel.value;if(!to)throw Error('Choose the group to move them to.');const ids=[...ticked];for(const id of ids)await api('/workspaces/'+enc(id),'PATCH',{group:to});ticked.clear();const back=gid;await reload();
@@ -300,10 +315,11 @@ function groupSheet(g){
  const nameIn=input('rename','',{maxLength:40,'aria-label':'Group name'});let colour=null;
  const swatches=COLOURS.map(c=>{const b=el('button',{type:'button',class:'swatch g-'+c,'aria-label':c,onclick:()=>{colour=c;swatches.forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}});b.classList.remove('btn','sm');return b});
  const rename=el('div',{class:'rename-row',hidden:true},nameIn,el('div',{class:'swatches',role:'group','aria-label':'Colour'},swatches),button('Save',async()=>{const n=nameIn.value.trim();if(!n)throw Error('Give the group a name.');await save({name:n,colour});rename.hidden=true;toast('Saved');const h=d.querySelector('h2');if(h)h.textContent=cur().name},'primary'),button('Cancel',()=>{rename.hidden=true},'ghost'));
- function fill(){const x=cur();if(x){talk.checked=!!x.talk;for(const [k,c] of kinds)c.checked=!!x.defaults?.[k];now.textContent=Object.values(x.gives||{}).some(n=>Number(n)>0)?'Now: '+givesText(x.gives):'';nameIn.value=x.name;colour=x.colour;swatches.forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('g-'+x.colour))))}drawList();drawHits()}
+ function fill(){const x=cur();if(x){talk.checked=!!x.talk;const n=groupMsgLines(x.id);talkNote.replaceChildren(...(n?[x.talk?'Its own connections add tasks and Start work. ':'Off: only its own connections may message. ',el('a',{href:'#rules?group='+enc(x.id),onclick:e=>{e.preventDefault();location.hash=e.currentTarget.getAttribute('href');orch.close(d)}},'See '+plural(n,'connection','connections'))]:[]));talkNote.hidden=!n;for(const [k,c] of kinds)c.checked=!!x.defaults?.[k];now.textContent=Object.values(x.gives||{}).some(n=>Number(n)>0)?'Now: '+givesText(x.gives):'';nameIn.value=x.name;colour=x.colour;swatches.forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('g-'+x.colour))))}drawList();drawHits()}
  const del=async()=>{const n=members().length;if(!await confirmDialog('Delete the group '+cur().name+'?',n?'Its '+n+(n===1?' workspace stays':' workspaces stay')+' and keeps the tools it has. Only the group goes.':'It has no workspaces.','Delete group'))return;await api('/groups/'+enc(gid),'DELETE');await orch.close(d);toast('Group deleted');await route();focusMain()};
  d=sheet(g?g.name:'No group',
   g?el('label',{class:'talk-row'},talk,el('span',{},'Workspaces in this group may message each other',el('small',{},'Messages and files, both ways.'))):sub('These workspaces are in no group. Tick some and move them to a group.'),
+  g?talkNote:null,
   g?el('section',{},el('h3',{},'Members get'),el('div',{class:'defaults'},kinds.map(x=>x[2])),now):null,
   el('section',{class:'stack'},head,qField,moveBar,list),
   g&&workspaces.length?el('section',{class:'stack'},field('Add a workspace',addFind),addHits):null,
@@ -315,7 +331,7 @@ function groupSheet(g){
 const RULE_FILTERS=[['','All'],['tasks','Give tasks'],['start','Start work'],['oneway','One way only']],RULE_WORD={mf:'Messages and files',delegate:'Give tasks',start:'Start work'};
 const ruleOn=x=>!!(x.text||x.files||x.delegate||x.start);
 async function rules(v){
- const [r,allows]=await Promise.all([api('/rules'),all('/allows')]);if(v!==epoch)return;networkRules=r.rules||[];
+ const [r,allows]=await Promise.all([api('/rules'),all('/allows')]);if(v!==epoch)return;networkRules=r.rules||[];rulesLoaded=true;
  const known=new Set(workspaces.map(w=>w.id)),kept=new Map();// a line switched off on this visit stays until the page is left
  const lines=()=>{const m=new Map();for(const x of networkRules)if(ruleOn(x)&&known.has(x.from)&&known.has(x.to)&&x.from!==x.to)m.set(x.from+' '+x.to,x);for(const [k,x] of kept)if(!m.has(k))m.set(k,{from:x.from,to:x.to,text:false,files:false,delegate:false,start:false});return [...m.values()]};
  const back=x=>networkRules.some(y=>y.from===x.to&&y.to===x.from&&ruleOn(y)),FN={'':()=>true,tasks:x=>!!x.delegate,start:x=>!!x.start,oneway:x=>ruleOn(x)&&!back(x)};
@@ -329,15 +345,18 @@ async function rules(v){
      return setPair(x.from,x.to,{from:x.from,to:x.to,text:!!old.text,files:!!old.files,delegate:!!old.delegate,start:!!old.start,...(k==='mf'?{text:on,files:on}:{[k]:on})})});
     toastUndo(name(x.from)+' → '+name(x.to)+': '+RULE_WORD[k]+(on?' on.':' off.'),()=>queue(()=>setPair(x.from,x.to,prev)))}catch(e){c.checked=!on;showError(null,e)}finally{c.disabled=false}};
   return el('label',{class:'switch-label list-switch'},c)}
- const lv=listView({label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
+ const groupSel=el('select',{'aria-label':'Filter by group'},el('option',{value:''},'All groups'),groupList.map(g=>el('option',{value:g.id},g.name))),groupNote=el('p',{class:'meta muted'});
+ const lv=listView({label:'Connections',search:'ruleSearch',find:'Find a workspace',filters:RULE_FILTERS,extras:[{param:'group',node:groupSel},{param:'ws',node:workspaceSelect()}],noun:['connection','connections'],
   cols:[['From','title-cell'],['To'],['Messages and files','cell-toggle'],['Give tasks','cell-toggle'],['Start work','cell-toggle']],id:x=>x.from+' '+x.to,open:id=>{const [a,b]=id.split(' ');edgeSheet(a,b)},
-  load:s=>{const t=s.q.toLowerCase(),base=lines().filter(x=>(!s.ws||x.from===s.ws||x.to===s.ws)&&(!t||(name(x.from)+' '+name(x.to)).toLowerCase().includes(t))).sort((a,b)=>byName(nm(a.from),nm(b.from))||byName(nm(a.to),nm(b.to)));return localPage(base,RULE_FILTERS.map(([k])=>[k,FN[k]]),s)},
+  load:s=>{if(!groupById(s.group))s.group='';drawGroupNote(s.group);const t=s.q.toLowerCase(),base=lines().filter(x=>(!s.group||inGroup(s.group,x.from)&&inGroup(s.group,x.to))&&(!s.ws||x.from===s.ws||x.to===s.ws)&&(!t||(name(x.from)+' '+name(x.to)).toLowerCase().includes(t))).sort((a,b)=>byName(nm(a.from),nm(b.from))||byName(nm(a.to),nm(b.to)));return localPage(base,RULE_FILTERS.map(([k])=>[k,FN[k]]),s)},
   cells:x=>[el('strong',{},name(x.from)),'→ '+name(x.to),ruleSwitch(x,'mf'),ruleSwitch(x,'delegate'),ruleSwitch(x,'start')],
   none:()=>workspaces.length>1?empty('No connections yet','Two workspaces work together only when you allow it.',button('Add connection',()=>edgeSheet(),'primary')):empty('Add at least two workspaces','Permissions are set for each direction.',el('a',{class:'button primary',href:'#add'},'Add workspace'))});
+ function drawGroupNote(gid){const g=groupById(gid);groupNote.hidden=!g;if(!g)return;
+  groupNote.replaceChildren(g.talk?g.name+' lets all its members message each other. These connections add tasks and Start work.':g.name+' does not let all its members message each other. Only these connections with Messages and files on may.',' ',el('a',{href:'#groups?open='+enc(g.id)},'Change it under Groups'))}
  await lv.draw();if(v!==epoch)return;
  const seen=new Set(),clean=allows.filter(a=>isKnown(a.from)&&isKnown(a.to)).filter(a=>{const k=[a.from,a.to,a.kind,a.key,a.mode].join('|');if(seen.has(k))return false;seen.add(k);return true});
  const kindText={start:'start work',delegate:'give a task',files:'send files'},n=lines().length;
- show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Who can do what'),el('p',{class:'meta muted'},plural(n,'connection','connections')+' between '+plural(workspaces.length,'workspace','workspaces'))),lv.node,
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Who can do what'),el('p',{class:'meta muted'},plural(n,'connection','connections')+' between '+plural(workspaces.length,'workspace','workspaces'))),groupNote,lv.node,
   panel('Permissions workspaces gave',...(clean.length?clean.map(a=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},name(a.to)+' lets '+name(a.from)+' '+(kindText[a.kind]||a.kind||'act')+(a.key?': '+a.key:''))),el('span',{class:'badge'},a.mode==='permanent'?'Always':'Once'))):[empty('None yet','When a workspace asks to start a task, the workspace receiving it can allow it. Nothing to do now.')])));
  pageParams(()=>lv.draw());
 }
@@ -613,13 +632,81 @@ async function signaturesPage(v){
   cells:w=>[el('strong',{},w.name),w.key?sigChip(w.key.state):el('span',{class:'chip outline'},unsignedLabel)],none:()=>empty('No workspaces yet','Add a workspace first.',el('a',{href:'#add',class:'quiet-link'},'Add workspace'))});
  await lv.draw();if(v!==epoch)return;
  const unsigned=rows.filter(w=>!w.key||w.key.state!=='active').length;
- const sw=panel('Signed messages only',el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'badge'+(on?' success':' neutral')},on?'On':'Off'),' '+(on?'The relay refuses every message without a valid signature.':'Messages without a signature still go through. Turn this on once every workspace shows a valid signature.')),
+ const sw=panel('Signed messages only',el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'badge'+(on?' success':' neutral')},on?'On':'Off'),' '+(on?'The relay refuses every message without a valid signature.':'Messages without a signature still go through.'+(unsigned||!rows.length?'':' Every workspace is valid: you can turn this on.'))),
+  // ORCH-3759 (UX audit R1): before Turn on, say how many workspaces it would cut off.
+  !on&&unsigned?el('p',{class:'voice-status','data-cut-off':unsigned},el('span',{class:'chip warning'},unsigned+' of '+rows.length+' not valid'),' Turned on now, '+(unsigned===1?'this workspace':(unsigned===rows.length?'all '+unsigned+' workspaces':'these '+unsigned+' workspaces'))+' would stop reaching others.'):null,
   el('div',{class:'actions'},on?button('Turn off',async()=>{if(!await confirmDialog('Let unsigned messages through again?','Messages without a signature will be delivered again.','Turn off'))return;await api('/signing-keys/settings','PUT',{require_signed:false});toast('Unsigned messages go through again');await route();focusMain()},'small danger')
-   :button('Turn on',async()=>{if(unsigned&&!await confirmDialog('Turn on signed messages only?',unsigned+(unsigned===1?' workspace has':' workspaces have')+' no valid signature. Their messages will be refused.','Turn on'))return;await api('/signing-keys/settings','PUT',{require_signed:true});toast('Only signed messages go through now');await route();focusMain()},'small'))));
+   :button('Turn on',async()=>{if(unsigned&&!await confirmDialog('Turn on signed messages only?',unsigned+' of '+rows.length+(unsigned===1?' workspace has no valid signature. It stops':' workspaces have no valid signature. They stop')+' reaching others: the relay refuses '+(unsigned===1?'its':'their')+' messages.','Turn on'))return;await api('/signing-keys/settings','PUT',{require_signed:true});toast('Only signed messages go through now');await route();focusMain()},unsigned?'small danger':'small'))));
  show(el('header',{class:'page-heading'},el('h1',{tabindex:-1},'Signatures'),el('p',{class:'muted'},'Each workspace signs what it sends. The relay passes on only messages that match the workspace’s signature.')),
   pend.length?panel('Waiting for your approval · '+pend.length,...pend):null,
   lv.node,sw,relayCode(rc));
  const sync=openSync(v,id=>rows.find(w=>w.workspace===id),openSig,()=>lv.draw());pageParams(sync);await sync(hashState().params);
+}
+// ---------- partners (ORCH-3384, contracts/relay-partners.md 5-8; layout A of ORCH-3440) ----------
+// Another company's relay. Connected only after both admins read their codes to each other and both pressed
+// "The codes match". Names, addresses and log lines come from the other relay: text nodes only (el()).
+const PARTNER_SHOWN={needs_you:['Compare the code','warning'],waiting_them:['Waiting for them','outline'],connected:['Connected','success'],paused_us:['Paused by you','warning'],paused_them:['Paused by them','warning'],removed:['Removed','outline'],blocked:['Blocked','danger']};
+const PARTNER_END={removed_by_you:'Removed by you',removed_by_them:'Removed by them',not_accepted:'They did not accept',expired:'Not accepted within 24 hours',blocked:'Blocked by you'};
+function partnerChip(p){const [t,c]=PARTNER_SHOWN[p.shown]||[p.shown,'outline'];return el('span',{class:'chip '+c},p.shown==='removed'&&PARTNER_END[p.end_why]||t)}
+const hostOf=o=>String(o||'').replace(/^https?:\/\//,'');
+function codeBlock(label,code,host){return el('div',{class:'grow'},sub(label),el('pre',{class:'copy-box full mono'},code||'—'),host?sub(host):null)}
+function partnerCompare(p){return el('div',{class:'stack'},el('p',{},'Call their admin. They read their code to you: check it against theirs below. Then read yours to them. Every group must be the same.'),
+ el('div',{class:'row'},codeBlock('Their code',p.their_code,null),codeBlock('Your code',p.our_code,null)))}
+const PARTNER_LOG={invite:'Invite made',invite_take_back:'Invite taken back',hello:'Invite answered',confirm:'Codes confirmed here',accept:'Codes confirmed',paused:'Paused',resumed:'Resumed',removed:'Removed',pause:'Paused here',resume:'Resumed here',remove:'Removed here',block:'Blocked here',expire:'Ran out',state:'Note',accept_invite:'Invite answered'};
+function partnerLog(lines){if(!lines||!lines.length)return sub('Nothing yet.');
+ return el('ul',{class:'stack plain'},lines.map(l=>el('li',{class:'meta'},time(l.at)+' · '+({in:'From them',out:'To them',admin:'You',local:'This relay'}[l.dir]||l.dir)+' · '+(PARTNER_LOG[l.type]||l.type)+(l.result==='ok'?'':' · '+(l.result==='failed'?'not delivered':'refused')+(l.why?': '+l.why:'')))))}
+async function partnerLogCsv(){const r=await fetch('/admin/api/partners/log.csv',{headers:{'X-Orch-Admin':token},cache:'no-store'});if(!r.ok)throw Error('The log could not be loaded. Try again.');const url=URL.createObjectURL(await r.blob());const a=el('a',{href:url,download:'partner-log.csv'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function partnerAct(p,action,done){const r=await api('/partners/'+enc(p.id)+'/'+action,'POST');toast(r.told===false?done+' Their relay could not be told now; it stays this way here.':done,r.told===false?'error':'ok');return r}
+function partnerSheet(p,after){let d;const refresh=async()=>{await orch.close(d);if(after)await after()};
+ const name=p.name||hostOf(p.origin)||'Partner',acts=[];
+ if(p.shown==='needs_you')acts.push(button('The codes match',async()=>{const r=await api('/partners/'+enc(p.id)+'/confirm','POST');toast(r.told===false?'Confirmed here. Their relay could not be told now: open it later and press Send again.':r.shown==='connected'?name+' is now a partner.':'Confirmed. Waiting for their admin to confirm too.',r.told===false?'error':'ok');await refresh()},'primary','Confirming…'),
+  button('A group differs: refuse',async()=>{if(!await confirmDialog('Refuse '+name+'?','One different group means someone may be in between. Nothing was shared. To connect, they need a new invite.','Refuse'))return;await partnerAct(p,'remove','Refused.');await refresh()},'ghost danger'));
+ if(p.ours_ok&&p.state!=='removed'&&p.last_fail)acts.push(button('Send again',async()=>{await partnerAct(p,'confirm','Sent again.');await refresh()},'outline','Sending…'));
+ if(p.state==='active')acts.push(p.paused_us?button('Resume',async()=>{await partnerAct(p,'resume','Resumed.');await refresh()},'primary','Resuming…'):button('Pause',async()=>{await partnerAct(p,'pause','Paused. Nothing passes until you resume.');await refresh()},'outline','Pausing…'));
+ const live=p.state!=='removed';
+ d=sheet(name,el('div',{class:'row'},partnerChip(p)),sub([hostOf(p.origin),p.label?'Your name for them: '+p.label:null,p.accepted_at?'Partner since '+time(p.accepted_at):p.ended_at?'Ended '+time(p.ended_at):'Since '+time(p.created_at)].filter(Boolean).join(' · ')),
+  p.state==='waiting'?partnerCompare(p):el('div',{class:'row'},codeBlock('Their code',p.their_code,null),codeBlock('Your code',p.our_code,null)),
+  p.shown==='waiting_them'?sub('You confirmed. They still need to press "The codes match" on their relay.'):null,
+  p.paused_them?sub('Their admin paused this partner. Only they can resume it.'):null,
+  p.last_fail?el('p',{class:'meta'},el('span',{class:'chip warning'},'Not reachable'),' Last try: '+p.last_fail):null,
+  acts.length?el('div',{class:'actions'},acts):null,
+  el('h3',{},'Log'),sub('Who did what and when; never any content.'),partnerLog(p.log),el('div',{class:'actions'},button('Export the log',()=>partnerLogCsv(),'ghost')),
+  live||p.shown!=='blocked'?el('div',{class:'danger-zone stack'},
+   live?button('Remove '+name,async()=>{if(!await confirmDialog('Remove '+name+'?','This forgets their relay. To connect again you need a new invite and a call.','Remove'))return;await partnerAct(p,'remove','Removed.');await refresh()},'ghost danger'):null,
+   p.shown!=='blocked'?button('Block their code',async()=>{if(!await confirmDialog('Block '+name+'?','This removes them and refuses their relay’s code for good, also with a new invite. Use it when their relay was taken over or does not behave.','Block'))return;await partnerAct(p,'block','Blocked.');await refresh()},'ghost danger'):null):null);
+ return d}
+function inviteResult(box,r){box.replaceChildren(el('div',{class:'banner attn'},'Copy this invite now. It is shown only once.'),
+ el('div',{class:'copy-wrap'},el('pre',{class:'copy-box full',id:'partner-invite'},r.text),button('Copy invite',()=>copy(r.text),'primary')),
+ sub('Works once, until '+time(r.expires_at)+'.'),
+ el('ol',{class:'stack'},el('li',{},'Send it to their admin any way you like. Alone it is useless.'),el('li',{},'Their admin pastes it on their relay: Partners > Accept invite.'),el('li',{},'Then call them and read your codes to each other. Your code: '),el('pre',{class:'copy-box full mono'},r.our_code)))}
+function addPartnerSheet(){const result=el('div',{class:'stack'});let d;
+ const f=form(async f=>{const r=await api('/partners/invites','POST',{label:f.elements.label.value.trim()||null});f.hidden=true;inviteResult(result,r);result.querySelector('button')?.focus()},
+  sub('Two steps: send them an invite, then compare one code with their admin on a call. Nothing passes before both of you confirmed.'),
+  field('Their company name (only you see it)',input('label','',{maxLength:80,placeholder:'e.g. Pilatus Logistik',autocomplete:'off'})),submit('Make invite'));
+ d=sheet('Add partner',f,result,el('hr',{'aria-hidden':'true'}),el('p',{class:'meta'},'Got an invite from them instead? ',button('Accept invite',async()=>{await orch.close(d);acceptInviteSheet()},'ghost')));d.onclosed=()=>{if(lastRoute==='partners')route()};f.elements.label.focus()}
+function acceptInviteSheet(){let d;
+ const f=form(async f=>{const t=f.elements.invite.value.trim();if(!t)throw new FieldError('Paste the invite text.','invite');const p=await api('/partners/accept','POST',{invite:t});await orch.close(d);await route();setParams({open:p.id},true)},
+  sub('Paste the invite text their admin sent. Your relay fetches their relay’s card and checks it matches the invite.'),
+  field('Invite text',chk(el('textarea',{name:'invite',rows:4,placeholder:'orch-partner:1:…',autocomplete:'off',spellcheck:false}),needs('Paste the invite text.'))),submit('Check the invite'));
+ d=sheet('Accept invite',f);f.elements.invite.focus()}
+const PARTNER_FILTERS=[['','All',()=>true],['needs','Needs you',p=>p.shown==='needs_you'],['live','Connected',p=>p.state==='active'],['ended','Ended',p=>p.state==='removed']];
+async function partnersPage(v){
+ const [data,rc]=await Promise.all([api('/partners'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.items||[];
+ const lv=listView({label:'Partners',search:'partnerSearch',find:'Find a partner',filters:PARTNER_FILTERS.map(([k,l])=>[k,l]),more:15,noun:['partner','partners'],cols:[['Partner','title-cell'],['Address'],['State'],['Last contact']],id:p=>p.id,
+  load:(s,offset,limit)=>{const t=s.q.toLocaleLowerCase(),base=rows.filter(p=>[p.name,p.label,p.origin].some(x=>String(x||'').toLocaleLowerCase().includes(t)));return localPage(base,PARTNER_FILTERS.map(([k,,fn])=>[k,fn]),s,offset,limit)},
+  cells:p=>[el('span',{},el('strong',{},p.name||hostOf(p.origin)),p.label&&p.label!==p.name?el('span',{class:'muted'},' · '+p.label):null),hostOf(p.origin),partnerChip(p),p.last_ok_at?ago(p.last_ok_at):'–'],
+  none:()=>empty('No partners yet','A partner is another company’s relay. Make an invite, send it to their admin, then compare one code on a call.',button('Add partner',()=>addPartnerSheet(),'primary'))});
+ await lv.draw();if(v!==epoch)return;
+ const needs=rows.filter(p=>p.shown==='needs_you');
+ const invites=(data.invites||[]).filter(i=>i.state==='open');
+ show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Partners'),el('p',{class:'muted'},'Other companies’ relays you trust. Both admins compare one code on a call before anything can pass.')),
+  needs.length?panel('Needs you · '+needs.length,...needs.map(p=>el('div',{class:'card-row'},el('div',{class:'grow'},el('h3',{},p.name||hostOf(p.origin)),sub('Compare the code with their admin on a call.')),button('Compare the code',()=>setParams({open:p.id},true),'primary')))):null,
+  lv.node,
+  invites.length?panel('Invites you sent · '+invites.length,...invites.map(i=>el('div',{class:'card-row'},el('div',{class:'grow'},el('strong',{},i.label?'Invite for “'+i.label+'”':'Invite'),sub('Made '+time(i.created_at)+' · works once, until '+time(i.expires_at))),
+   button('Take back',async()=>{await api('/partners/invites/'+enc(i.id),'DELETE');toast('Invite taken back. It no longer works.');await route()},'ghost')))):null,
+  panel('Got an invite from them?',el('div',{class:'form-body'},el('p',{},'Paste their invite text. Your relay checks it matches their relay, then you compare the codes on a call.'),el('div',{class:'actions'},button('Accept invite',()=>acceptInviteSheet(),'outline')))),
+  relayCode(rc));
+ const sync=openSync(v,async id=>{const p=rows.find(x=>x.id===id);if(!p)return null;return api('/partners/'+enc(id)).catch(e=>{if(e.status===404)return null;throw e})},p=>partnerSheet(p,()=>route()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
 // ---------- subscribers ----------
 const subscriberKinds=[['updates','Updates','Started, working, notes — can be a lot'],['questions','Questions','Asked by helpers'],['results','Results','Done, failed, stopped'],['files','Files','Evidence files attached to results']];
@@ -721,7 +808,7 @@ async function subscribersPage(v=epoch){
  await lv.draw();if(v!==epoch)return;
  const curl=el('details',{class:'card sub-try'},el('summary',{},'Test the link (for developers)'),subscriberCurl());
  const doc=el('div',{class:'row'},el('p',{class:'meta muted grow'},'A short guide another tool can read to use a subscriber link.'),button('Copy doc',()=>copy(subscriberDoc()),'outline'));
- $('#top-add').hidden=!subList.length;
+ topWanted=!!subList.length;syncTopAdd();
  show(el('header',{class:'page-heading'},el('h1',{tabindex:-1},'Subscribers'),el('p',{class:'muted'},'Let another app or tool get a copy of your workspace messages.')),lv.node,doc,curl);
  const sync=openSync(v,id=>subList.find(s=>s.id===id),subscriberSheet,()=>lv.draw());pageParams(sync);await sync(hashState().params);
 }
@@ -755,7 +842,10 @@ function daysWord(n){return n===1?'1 day':n+' days'}
 function idleLine(x,gone){if(x.unlinked_at)return el('div',{class:'sub'},el('span',{class:'chip warning'},'Unlinked'),' No contact for a long time. Replace its access key to link it again.');if(x.days_left==null)return null;const t='Last contact '+(x.last_contact?ago(x.last_contact):'never')+' · '+gone+' in '+daysWord(x.days_left)+' without contact';return x.idle_warning?el('div',{class:'sub'},el('span',{class:'chip warning'},gone+' soon'),' '+t):sub(t)}
 // ORCH-3440 (phones A): a table the relay fills a page at a time, with filters, kind, search and pages; a row opens
 // the phone's panel. New code or link is the top button.
-const PHONE_FILTERS=[['','All'],['online','Online'],['waiting','Not set up'],['away','Seen long ago']];
+// ORCH-3747: Online, Offline and Not set up hold every phone once; Seen long ago is the part of Offline the relay
+// removes first. The relay counts the same way (state in admin.rs list_phones).
+const PHONE_FILTERS=[['','All'],['online','Online'],['offline','Offline'],['waiting','Not set up'],['away','Seen long ago']];
+function phoneKey(p){return p.paired===false?'waiting':p.online?'online':'offline'}
 function phoneStatus(p){if(p.paired===false)return 'Not set up yet';if(p.online)return 'Online';return p.last_seen?'Last seen '+ago(p.last_seen):'Not online'}
 function reachText(ids){const k=(ids||[]).filter(id=>workspaces.some(w=>w.id===id));return k.length===1?wsName(k[0]):k.length?k.length+' workspaces':'No workspace'}
 function newPhoneSheet(){const reach=accessPicker([],false,'Can reach'),result=el('div',{class:'stack'});let d;
@@ -770,7 +860,7 @@ async function phones(v){
   cells:p=>[el('span',{class:'row'},el('span',{class:'dot '+(p.paired===false?'idle':p.online?'live':'needs'),'aria-hidden':'true'}),el('strong',{},p.name),el('span',{class:'meta muted'},p.kind==='browser'?'Browser':'Phone')),p.person_name||'Nobody yet',reachText(p.workspaces),p.idle_warning?el('span',{class:'chip warning'},'Removed soon'):phoneStatus(p)],
   none:()=>empty('No phones or browsers yet','Connect one: a phone scans its code with the orch app; a browser opens its link.',button('New code or link',()=>newPhoneSheet(),'primary'))});
  const [,lim]=await Promise.all([lv.draw(),api('/idle-limits').catch(()=>null)]);if(v!==epoch)return;
- const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and must be paired again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save'))))):null;
+ const limCard=lim?panel('When unused',el('div',{class:'form-body'},sub('A phone or browser with no contact for this long is removed and must be paired again; a workspace is unlinked and needs a new access key. A warning comes a few days before.'),form(async f=>{const n=k=>{const x=Number(f.elements[k].value);if(!Number.isInteger(x)||x<1||x>365)throw new FieldError('A whole number of days from 1 to 365.',k);return x};await api('/idle-limits','PUT',{phone_days:n('phone_days'),workspace_days:n('workspace_days')});toast('Saved');await route();focusMain()},field('Phones and browsers (days)',input('phone_days',String(lim.phone_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),field('Workspaces (days)',input('workspace_days',String(lim.workspace_days),{type:'number',min:'1',max:'365',inputmode:'numeric'})),el('div',{class:'actions'},submit('Save','outline'))))):null; // B2: the page's main action stays the one filled button
  const on=phoneList.filter(p=>p.online).length;
  show(el('header',{class:'page-heading'},el('h1',{tabindex:'-1'},'Phones and browsers'),el('p',{class:'meta muted'},phoneList.length.toLocaleString()+' · '+on+' online')),lv.node,limCard);
  const sync=openSync(v,id=>lv.find(id)||phoneList.find(p=>p.id===id),p=>phoneSheet(p,()=>lv.draw()),()=>lv.draw());pageParams(sync);await sync(hashState().params);
@@ -899,7 +989,10 @@ function dashboardForm(w){const f=form(async f=>{const url=f.elements.dashboard.
 // The master widgets sheet (data-table, list-tools) is on only for list pages that use it, so no other page changes look.
 // Every page but these four is a list page (ORCH-3440).
 const WIDGET_PAGES=screens.map(([k])=>k).filter(k=>!['messages','config','webhooks','add'].includes(k)),WS_PAGE=15;
-const WS_FILTERS=[['','All',()=>true],['offline','Offline',w=>!w.online],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated]];
+// ORCH-3747: one rule per state, used by these tabs and by the Overview. Online, Offline and Not connected yet hold
+// every workspace once.
+const WS_STATE={online:w=>!!w.online,offline:w=>!w.online&&!!w.last_seen,never:w=>!w.online&&!w.last_seen,waiting:w=>Number(w.unread)>0};
+const WS_FILTERS=[['','All',()=>true],['online','Online',WS_STATE.online],['offline','Offline',WS_STATE.offline],['never','Not connected yet',WS_STATE.never],['waiting','Messages waiting',WS_STATE.waiting],['noaddr','No dashboard address',w=>!w.dashboard_url],['update','Needs update',w=>!!w.phone_outdated]];
 function wsCells(w){const on=!!w.online&&!w.unlinked_at,u=Number(w.unread)||0;
  return [el('span',{class:'row'},el('span',{class:'dot '+(on?'live':w.unlinked_at||w.idle_warning?'needs':'idle'),'aria-hidden':'true'}),el('strong',{},w.name)),
   groupById(w.group)?.name||'No group',networkStatus(w),w.phone_outdated?el('span',{class:'chip attn'},'Needs update'):(w.orch_version||'–'),
@@ -1023,7 +1116,7 @@ function refreshAllowed(){
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }
-async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,problems:problemsPage}[key])(v);}
+async function loadPage(v){const key=lastRoute;const ws=await all('/workspaces');if(v!==epoch)return;workspaces=ws;phoneList=await all('/phones');if(v!==epoch)return;groupList=(await api('/groups')).items||[];if(v!==epoch)return;const subs=await api('/subscribers').catch(e=>{if(e.status===404)return {items:[]};throw e});if(v!==epoch)return;subList=subs.items||[];await loadVersion();if(v!==epoch)return;await ({overview,workspaces:workspacesPage,add,groups:groupsPage,rules,messages,config,webhooks,subscribers:subscribersPage,phones,people:peoplePage,signatures:signaturesPage,partners:partnersPage,problems:problemsPage}[key])(v);}
 async function refreshVisible(){
  if(refreshRunning||!refreshAllowed())return;
  const v=epoch,hash=location.hash,seen=activity,x=window.scrollX,y=window.scrollY;
@@ -1041,16 +1134,22 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVis
 setInterval(refreshVisible,60000);
 let lastRoute=null,loadingTimer;
 // The one main action of a page sits in the top bar (ORCH-3440): a link, or a panel that opens on the page.
-const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New code or link',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
+const TOP_ACTIONS={overview:['Add workspace','#add'],subscribers:['Add subscriber',()=>subscriberDialog()],people:['Add person',()=>addPersonSheet()],phones:['New code or link',()=>newPhoneSheet()],rules:['Add connection',()=>edgeSheet()],groups:['New group',()=>newGroupSheet()],partners:['Add partner',()=>addPartnerSheet()]};TOP_ACTIONS.workspaces=TOP_ACTIONS.overview; // ORCH-3501: Workspaces has Add workspace on top, like Overview
+// B2 (ORCH-3776): one filled button per screen. When the page itself shows a filled button (an empty state's own
+// Add workspace / Add person / Add partner, or a form's main button), the top bar's copy steps aside. It waits for the
+// page to load, so it does not flash on and off.
+let topWanted=false;
+function syncTopAdd(){const t=$('#top-add');const own=[...app.querySelectorAll(':is(button,a,input).primary')].some(b=>!b.closest('dialog')&&b.checkVisibility());const hide=!topWanted||own||pageLoading;if(t.hidden!==hide)t.hidden=hide}
+new MutationObserver(syncTopAdd).observe(app,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','class','open','style']});
 async function route(){
  refreshDraft=null;
 document.body.classList.remove('menu-open');$('#menu').setAttribute('aria-expanded','false');
  onParams=null;const hk=hashState().key,key=screens.some(([k])=>k===hk)?hk:'overview',title=screens.find(([k])=>k===key)[1];
  for(const l of document.querySelectorAll('link.list-css'))l.media=WIDGET_PAGES.includes(key)?'all':'not all';document.title='orch relay · '+title;$('#crumb').textContent=title;for(const a of $('#nav').children){a.classList.toggle('active',a.hash==='#'+key);if(a.hash==='#'+key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}
  if(!token){auth();return}document.body.classList.remove('signedout');const v=++epoch;
- const topAdd=$('#top-add'),top=TOP_ACTIONS[key];topAdd.hidden=!top;if(top){topAdd.textContent=top[0];topAdd.href=typeof top[1]==='string'?top[1]:'#'+key;topAdd.onclick=typeof top[1]==='function'?e=>{e.preventDefault();top[1]()}:null}document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
+ const topAdd=$('#top-add'),top=TOP_ACTIONS[key];topWanted=!!top;pageLoading=true;syncTopAdd();if(top){topAdd.textContent=top[0];topAdd.href=typeof top[1]==='string'?top[1]:'#'+key;topAdd.onclick=typeof top[1]==='function'?e=>{e.preventDefault();top[1]()}:null}document.querySelectorAll('dialog[open]').forEach(d=>orch.close(d));const changed=lastRoute!==null&&lastRoute!==key;lastRoute=key;
  pageLoading=true;const slow=loadingTimer=setTimeout(()=>{if(v===epoch)app.replaceChildren(skeleton())},300);
- try{await loadPage(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow);if(v===epoch)pageLoading=false}
+ try{await loadPage(v);if(v===epoch){touched();if(changed)orch.enter(app)}}catch(e){if(v!==epoch||!token)return;show(panel('This page could not be loaded',empty('Could not load this page',e.message,button('Try again',()=>route()))))}finally{clearTimeout(slow);if(v===epoch){pageLoading=false;syncTopAdd()}}
 }
 for(const [key,title,hidden]of screens)if(!hidden){if(['groups','webhooks'].includes(key))$('#nav').append(el('hr',{'aria-hidden':'true'}));$('#nav').append(el('a',{href:'#'+key,class:'nav-item'},uiIcon(key),title))}
 // P-011: the skip link moves focus past the menu to the page title without changing the address.

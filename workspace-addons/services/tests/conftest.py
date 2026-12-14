@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from datetime import UTC, timedelta
 from pathlib import Path
@@ -50,6 +51,28 @@ def quick_settle(request, monkeypatch):
         monkeypatch.setattr(cli, "SETTLE_HOLD", 0.0)
 
 
+def _real_lock_token() -> tuple[int, str]:
+    from orch import procs
+
+    return os.getpid(), procs.own_token()
+
+
+# read once here, with the real `ps` and the real clock: no test has put its fakes in place yet
+REAL_LOCK_TOKEN = _real_lock_token()
+
+
+@pytest.fixture(autouse=True)
+def real_lock_token(monkeypatch):
+    """A lock names its holder by pid and start time, cached once per process (procs.own_token). test_found puts a
+    fake `ps` on PATH and the settle tests fake time.sleep: a token made under either names a start time the real
+    `ps` denies later (a live lock of this process looks dead) or spends the fake clock. Each test starts with the
+    real token (ORCH-3846)."""
+    from orch import procs
+
+    pid, token = REAL_LOCK_TOKEN
+    monkeypatch.setattr(procs, "_tokens", {pid: token} if pid == os.getpid() else {})
+
+
 @pytest.fixture(autouse=True)
 def neutral_platform(monkeypatch):
     """Logs stay in the workspace unless a test pretends to be a Mac (the tests run on macOS, Linux and Windows)."""
@@ -81,6 +104,7 @@ class FakeDriver:
         self.exit_codes: dict[str, int] = {}  # sid -> exit code of the last run (launchd `last exit code`)
         self.start_polls = 0  # a slow start: status says "starting" this many times, then running
         self.start_dies = False  # a job that never comes up and is not launching either
+        self.not_loaded: set[str] = set()  # sids the service tool does not have loaded (launchd print fails)
 
     def check(self):
         from orch_services.drivers import Unavailable
@@ -100,15 +124,18 @@ class FakeDriver:
 
     def start(self, spec):
         self.calls.append(("start", spec.sid))
+        self.not_loaded.discard(spec.sid)
         self.entries[spec.sid]["running"] = not self.start_dies
         self.entries[spec.sid]["polls"] = self.start_polls
 
     def stop(self, spec):
         self.calls.append(("stop", spec.sid))
         self.entries[spec.sid]["running"] = False
+        self.not_loaded.add(spec.sid)  # like launchd bootout: off the computer's list until the next start
 
     def restart(self, spec):
         self.calls.append(("restart", spec.sid))
+        self.not_loaded.discard(spec.sid)
         self.entries[spec.sid]["running"] = True
 
     def set_auto(self, spec):
@@ -118,6 +145,8 @@ class FakeDriver:
     def status(self, spec):
         from orch_services.drivers import Status
 
+        if spec.sid in self.not_loaded:
+            return Status(running=False, loaded=False)
         e = self.entries.get(spec.sid)
         if e and e.get("polls"):
             e["polls"] -= 1

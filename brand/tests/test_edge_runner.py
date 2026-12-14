@@ -211,7 +211,20 @@ def test_each_linux_job_runs_one_leg_per_machine_with_a_throwaway_home(file, job
 
 def test_no_linux_job_needs_sudo_on_orch_edge():
     clock = _job((WF / "clock.yml").read_text(), "suites")
-    assert "command -v faketime >/dev/null || sudo apt-get install" in clock
+    assert "uses: ./.github/actions/apt-install" in clock and "packages: faketime" in clock
+    # the action calls sudo only for a package that is not there (orch edge has faketime from setup.sh)
+    apt = (WF.parent / "actions" / "apt-install" / "action.yml").read_text()
+    assert apt.index('dpkg -s "$p"') < apt.index("[ -z \"$missing\" ] && {") < apt.index("sudo apt-get")
+
+
+def test_apt_install_retries_and_says_what_to_do():
+    # ORCH-3639: one Ubuntu mirror hiccup failed a whole clock run; three tries with an update before each
+    apt = (WF.parent / "actions" / "apt-install" / "action.yml").read_text()
+    assert "for try in 1 2 3; do" in apt and "sudo apt-get update -qq && sudo apt-get install" in apt
+    assert "::error::" in apt and "Re-run the job" in apt
+    for wf in WF.glob("*.yml"):
+        for line in wf.read_text().splitlines():
+            assert "apt-get install" not in line, f"{wf.name}: use ./.github/actions/apt-install (it retries)"
     services = _job((WF / "addons.yml").read_text(), "services")
     # sudo only in GitHub's branch: after "self-hosted ] ||" or between "else" and "fi" of a self-hosted check
     services = re.sub(r'if \[ "\$RUNNER_ENVIRONMENT" = self-hosted \]; then(.*?)\n\s*else\n.*?\n\s*fi\n', r"\1\n",

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import agent_guard
 import ci_parts
+import proc_guard
 import pytest
 import svc_guard
 
@@ -264,6 +265,19 @@ def _no_own_terminal_host(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_background_band(request, monkeypatch):
+    """normalprio.low reads the kernel priority of a pid. Tests fake running services with made-up pids
+    (100, 4242): on a Mac one of them can be a real process in the background band, and the update would then
+    restart that add-on too (red develop a218ca57, ORCH-3667). Nobody is in the band by default; the tests of
+    the band set normalprio.low themselves, test_normalprio.py reads the real one."""
+    if request.module.__name__.endswith("test_normalprio"):
+        return
+    from orch import normalprio
+
+    monkeypatch.setattr(normalprio, "low", lambda pid: False)
+
+
+@pytest.fixture(autouse=True)
 def _unsigned_let_in_for_older_tests(request, monkeypatch):
     """Unsigned messages from workspaces are refused by default (ORCH-2764). Most tests hand over plain
     messages from a fake peer: for them the default is off; the tests of the default (marked
@@ -347,10 +361,12 @@ def pytest_sessionfinish(session, exitstatus):
     """Read-only guard, run by the controller only. The real ~/.orch-tool must look the same after the run:
     any file that changed fails the session (the message says: content changed, or only touched). New fallback
     trace lines are printed; they fail the session when they come from this session's own processes, and only
-    warn when a foreign process wrote them."""
+    warn when a foreign process wrote them. Every process (workers too): programs a test left running are
+    stopped and fail the session (ORCH-4072)."""
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    proc_guard.check(session, [factory.getbasetemp()] if factory else [])
     if hasattr(session.config, "workerinput"):
         return
-    factory = getattr(session.config, "_tmp_path_factory", None)
     left = agent_guard.sweep(factory.getbasetemp()) if factory else []
     if left:  # a child process ran a real copilot with a test's home (removed now)
         print(f"\nREAL agent tool ran in the tests, removed what it unpacked: {left}", file=sys.stderr)

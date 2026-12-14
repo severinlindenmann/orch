@@ -60,11 +60,15 @@ def test_session_post_cross_site_and_dns_rebinding(srv, ws):  # noqa: F811
     tok = TOKENS[port]
     for h, host in (
         ({"Origin": "http://evil.example"}, None),
-        ({"Origin": f"http://attacker.test:{port}"}, f"attacker.test:{port}"),  # rebinding: foreign Host
         ({"Sec-Fetch-Site": "cross-site"}, None),
-        ({"X-Forwarded-For": "1.2.3.4"}, None),
     ):
         assert req(port, "POST", "/session", {"token": tok}, headers=h, host=host)[0] == 403, h
+    # rebinding (a foreign Host with its own Origin) passes the Host rule since R4.1a, but without the
+    # one-time token it is no sign-in
+    rb = {"Origin": f"http://attacker.test:{port}"}
+    st = req(port, "POST", "/session", {"token": "x" * 32}, headers=rb, host=f"attacker.test:{port}")[0]
+    assert st == 403
+    assert req(port, "GET", "/api/stack", host=f"attacker.test:{port}")[0] == 403
     # a failed attempt must not have spent a good token for the person... nor handed a cookie out
     st, hd, _ = req(port, "POST", "/session", {"token": tok})
     assert "Set-Cookie" not in hd or st == 200

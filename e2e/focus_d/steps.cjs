@@ -574,6 +574,7 @@ async function chatView(page, dash) {
   await page.fill(`${pane} [data-live-msg-text]`, 'Please also try a PDF.');
   await page.click(`${pane} [data-key="live-msg-send"]`);
   await page.waitForFunction(c => /You · [^]*Please also try a PDF\./.test(document.querySelector(c)?.textContent || ''), chat, { timeout: 10000 });
+  for (const end = Date.now() + 8000; !sent.length && Date.now() < end;) await page.waitForTimeout(100);  // ORCH-3929: shown before it is sent
   if (sent.join() !== 'Please also try a PDF.') throw new Error('the message sent was ' + JSON.stringify(sent));
   // Terminal: the helper's screen; the choice stays after a reload; back to Chat
   const pick = async v => {
@@ -1036,6 +1037,8 @@ async function messageBox(page, dash) {
   await page.fill(`${box} [data-live-msg-text]`, 'Here is what I see.');
   await page.click(`${box} [data-key="live-msg-send"]`);
   await page.waitForFunction(t => document.querySelectorAll(t).length === 0, tiles, { timeout: 8000 });
+  // ORCH-3929: the box empties at once (optimistic send); the files and the message reach orch a moment later
+  for (const end = Date.now() + 8000; (attached.length < 2 || !sent.length) && Date.now() < end;) await page.waitForTimeout(100);
   if (attached.length !== 2 || attached[0] !== names[1] || attached[1] !== 'second.txt') throw new Error('the files put on the ticket: ' + attached.join(', '));
   if (sent.length !== 1 || !sent[0].startsWith('Here is what I see.\n\nI added 2 files to this ticket: ' + names[1] + ', second.txt.')) throw new Error('the message sent: ' + JSON.stringify(sent));
   const mine = `${chat} .live-chat-msg[data-w="y"]`;
@@ -1263,7 +1266,7 @@ async function terminalView(page, dash, width) {
     await page.keyboard.press('Escape').catch(() => {});
     const id = 't_ntterm001', made = [];
     let last = null;
-    const dress = st => { st.sessions = made.map(() => ({ id, kind: 'terminal', title: 'Plain terminal', open: true })); st.rev = 'pt-' + made.length; last = st; return st; };
+    const dress = st => { st.sessions = made.map(() => ({ id, kind: 'terminal', title: 'Plain terminal', open: true })); st.settings = { ...(st.settings || {}), terminal_typing_on: true }; st.rev = 'pt-' + made.length; last = st; return st; };
     await page.route(/\/api\/state(\?.*)?$/, async route => {
       const res = await route.fetch();
       if (res.status() !== 200) return route.fulfill({ response: res });
@@ -1540,6 +1543,10 @@ async function startChoice(page, dash) {
         { name: 'codex', label: 'Codex', found: true, chosen: false, models: false }] };
     const first = (st.tickets || [])[0];
     if (first) { tid = first.id; if (!first.key) first.key = 'ORCH-189'; first.model = { name: 'sonnet', by: 'orch' }; }
+    // the two earlier sessions below are the ticket's own (orch run history lists only those): a ticket with none
+    // never ran, and the page does not ask for its sessions (ORCH-3673)
+    if (first) first.sessions = [{ id: 's-mon', agent: 'claude', host: 'here', last_used: new Date(Date.now() - 30 * 3600e3).toISOString(),
+      earlier: [{ id: 's-old', last_used: new Date(Date.now() - 200 * 3600e3).toISOString() }] }];
     // a ticket that waits for nobody: one that waits opens with "Why it waits" first (ORCH-2201, unit tests in
     // workspace/src/orch_ui/tests/start-choice-dom.test.mjs); this step is the plain Start choice
     if (first) { first.questions = (first.questions || []).filter(q => q && (q.answer != null || q.kind != null)); if (first.status === 'review') first.status = 'open'; }
@@ -1570,6 +1577,8 @@ async function startChoice(page, dash) {
   await mainHasText(page);
   await page.waitForFunction(() => window.LiveLayer && document.getElementById('live-dock'), null, { timeout: 10000 });
   await page.evaluate(id => window.LiveLayer.open(id), tid);
+  // a ticket that ran opens with its stopped chat (ORCH-3272); its Fresh start opens the Start choice
+  await page.click('#live-dock [data-key="live-fresh"]', { timeout: 8000 });
   // ORCH-475: the pane shows the kit's Start choice (kit/start-choice.js inline): compact rows, tool and model as small
   // pickers, the newest earlier session with Show more; after a start it stays Starting… and greys every choice with why.
   const pane = '#live-dock .live-pane [data-key="live-start"]';
@@ -1953,6 +1962,8 @@ async function noTicket(page, dash, width) {
   let last = null;
   const dress = st => {
     st.addons = [...(st.addons || []).filter(a => a.name !== live.name), live];
+    // the plain terminal is offered only where the owner lets people type into it (ORCH-3738)
+    st.settings = { ...(st.settings || {}), terminal_typing_on: true };
     st.sessions = made.map(([kind, title, id]) => ({ id, kind, title, open: true }));
     st.runs = { ...(st.runs || {}) };
     made.forEach(([kind, , id]) => { if (kind !== 'terminal') st.runs[id] = { running: true, helper: { state: kind === 'empty' ? 'working' : 'idle' }, claim: { agent: 'agent:claude' } }; });
@@ -2025,20 +2036,24 @@ async function noTicket(page, dash, width) {
   await page.click('#live-bar [data-lbar-kind="manager"]');
   await page.waitForSelector('#live-bar [data-key="lbar-new-menu"]', { state: 'detached', timeout: 5000 });
   if (calls.length !== 4) throw new Error('a second New of the Manager started another one');
-  // the same four at the top of Focus, and the open sessions on the page
+  // the same four behind one Start menu at the top of Focus (ORCH-3738), after what needs the person; the open sessions on the page
   await minLayer(page);
   await page.evaluate(() => { location.hash = '#addon/focus'; });
-  await page.waitForSelector('[data-key="live-new"] [data-live-new="empty"]', { timeout: 10000 });
-  const buttons = await page.$$eval('[data-key="live-new"] [data-live-new]', els => els.map(el => el.innerText.trim()));
-  // all four are open by now, so each button says where it goes (ORCH-2528: "Go to <name>", "Start ..." while not open)
-  if (buttons.join('|') !== NO_TICKET.map(n => 'Go to ' + n[1]).join('|')) throw new Error(`the top of Focus has ${buttons.join(', ')}`);
+  await page.waitForSelector('[data-key="wall-start"] [data-lbar-new="wall"]', { timeout: 10000 });
+  const order = await page.$eval('[data-key="wall-sum"]', el => [...el.children].map(c => c.dataset.key));
+  if (order.indexOf('wall-hero') !== 0 || order.indexOf('wall-start') < 1) throw new Error(`the top of Focus is not need-you first: ${order.join(', ')}`);
+  await page.click('[data-key="wall-start"] [data-lbar-new="wall"]');
+  await page.waitForSelector('[data-key="wall-start-menu"]', { timeout: 5000 });
+  const buttons = await page.$$eval('[data-key="wall-start-menu"] [data-lbar-kind]', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
+  // all four are open by now, so each row says it goes to the open one
+  if (buttons.length !== 4 || !buttons.every(b => /Already open: go to it/.test(b))) throw new Error(`the Start menu of Focus has ${buttons.join(' | ')}`);
   // the wall shows them in the Pinned band (a session without a ticket is pinned until it is unpinned, ORCH-361)
   for (const [, title, id] of NO_TICKET) {
     if (!await page.$(`[data-band="pin"] [data-tile="${id}"]`)) throw new Error(`the wall does not show the ${title} as pinned`);
   }
-  await page.click('[data-key="live-new"] [data-live-new="chat"]');
+  await page.click('[data-key="wall-start-menu"] [data-lbar-kind="chat"]');
   await page.waitForSelector('#live-dock .live-pane[data-session="t_ntchat001"]', { timeout: 10000 });
-  if (calls.length !== 4) throw new Error('the Chat helper button on Focus started a second one');
+  if (calls.length !== 4) throw new Error('the Chat helper row on Focus started a second one');
   await menu();  // the picture: Focus with the New menu open, as in draft D
   await noSideways(page);
 }
@@ -2682,7 +2697,9 @@ async function keyboard(page, dash) {
   await page.waitForTimeout(250);
   const mode1 = await page.evaluate(() => window.LiveLayer.mode);
   if (mode1 !== 'bar') throw new Error(`one Esc from the layer ${mode0} went to ${mode1}, not the bar`);
-  if (!(await page.evaluate(() => document.activeElement?.matches?.('[data-key="live-open"]')))) throw new Error('after Esc the keyboard is not on the bar\'s Open');
+  // ORCH-3733: a phone has one bottom bar; the Live bar is put away with the sheet, so the keyboard lands on its tab
+  const back = await page.evaluate(() => document.activeElement?.matches?.('[data-key="live-open"], #tabbar [data-tab="live"]'));
+  if (!back) throw new Error('after Esc the keyboard is not on the bar\'s Open (on a phone: the Live tab)');
 }
 
 // Step 31: two tabs. A pin and a new name made in one tab show in the other on its next look (no reload).
@@ -3106,7 +3123,7 @@ const STEPS = [
   },
   {
     n: 14, pic: 'fd-14-start', area: 'sessions', title: 'Start: continue, fresh start or an earlier session', feature: [4, 12],
-    do: ['Open a ticket that has no session and press Start.', 'Look at the three choices and the earlier sessions list.',
+    do: ['Open a ticket whose helper ran and stopped, and press Fresh start.', 'Look at the three choices and the earlier sessions list.',
       'Pick tool and model and start fresh.'],
     see: ['One question: continue the last conversation, fresh start, or reopen an earlier session.',
       'Up to 10 earlier sessions with date and step.', 'The usual tool and model are preselected: one click starts it.',

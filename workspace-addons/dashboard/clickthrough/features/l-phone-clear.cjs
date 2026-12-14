@@ -1,6 +1,7 @@
 // Nothing hides under the Live bar or the phone tabs (ORCH-1698): on Home, Tickets, Review, Chat, Settings and an
 // add-on page, at 1440, 1024 and 390 px wide, the end of the page can be scrolled clear of the bars; on a phone the
-// tab of the shown section is marked (More for every page that is none of the three), Home offers New ticket, and every
+// tab of the shown section is marked (More for every page that is none of the three), the slim top bar offers Search and
+// New ticket (ORCH-3904), and every
 // Chat suggestion shows above the writing box. The Live bar is switched on like f-session-end does (stand-in state).
 const LIVE = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
   description: 'A live page for one ticket.', page: { path: '/', label: 'Open Focus', live_session: true },
@@ -15,7 +16,7 @@ const SIZES = [[1440, 900], [1024, 768], [390, 844]];
 module.exports = {
   name: 'Live bar and phone tabs: nothing hidden, the shown section marked, New ticket and Chat suggestions reachable',
   covers: ['page:chat'],
-  async run({ page, open, must, orch }) {
+  async run({ page, open, must, orch, shot }) {
     for (let i = 0; i < 25; i++) orch('ticket', 'new', 'Weekly task number ' + i, '--json');
     const dress = st => {
       const into = st && (st.delta ? st.set : st);
@@ -69,16 +70,34 @@ module.exports = {
       const got = await marked(hash);
       must(got === tab, hash + ' should mark ' + tab + ' on the phone tabs, marks "' + got + '"');
     }
-    // Home on a phone offers New ticket (the top bar is hidden there) and it opens the New ticket page
+    // ORCH-3904: the phone keeps a slim top bar: Home icon, Search, New ticket (no page name, no Chat: they wait for More).
+    // Search opens the one palette; New ticket opens the New ticket page; Home has no second New ticket.
     await open('#home');
-    const fresh = page.locator('[data-key="new-ticket-phone"]');
-    must(await fresh.isVisible(), 'Home on a phone has no New ticket');
+    // the Test version mark (a development build) waits for the open menu too: shown as a development build would, it
+    // must still be hidden here (the review of 11 Dec saw it with the menu closed)
+    const bar = await page.evaluate(() => { const mark = document.getElementById('topbar-build'); if (mark) mark.hidden = false;
+      const b = document.querySelector('.topbar'), r = b.getBoundingClientRect();
+      const shown = [...b.querySelectorAll('a, button')].filter(e => e.offsetParent).map(e => ({ id: e.id, w: Math.round(e.getBoundingClientRect().width), h: Math.round(e.getBoundingClientRect().height) }));
+      return { h: Math.round(r.height), shown, crumb: !!document.getElementById('crumb').offsetParent, sideways: document.documentElement.scrollWidth - innerWidth }; });
+    must(bar.shown.map(x => x.id).join(',') === 'topbar-ws,topbar-search,new-ticket', 'the phone top bar shows ' + JSON.stringify(bar));
+    must(!bar.crumb && bar.h <= 60 && bar.sideways <= 0, 'the phone top bar is not one slim row ' + JSON.stringify(bar));
+    must(bar.shown.every(x => x.h >= 44 && x.w >= 44), 'a phone top bar button is under 44 px ' + JSON.stringify(bar));
+    must(await page.locator('main [data-action="new"]:visible').count() === 0, 'Home on a phone has a second New ticket');
+    await shot('phone-topbar');
+    await page.locator('#topbar-search').click();
+    await page.locator('dialog.palette[open]').waitFor({ timeout: 10000 });
+    must((await page.locator('dialog.palette[open]').innerText()).includes('Go to'), 'the phone Search icon does not open the palette');
+    await page.keyboard.press('Escape');
+    await page.locator('dialog.palette[open]').waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
+    must(await page.locator('dialog.palette[open]').count() === 0, 'Esc does not close the palette on a phone');
+    const fresh = page.locator('#new-ticket');
+    must(await fresh.isVisible(), 'the phone top bar has no New ticket');
     await fresh.click();
     await page.waitForFunction(() => location.hash === '#new', null, { timeout: 10000 });
     // the empty Chat shows all three suggestions, the last one clear of the writing box
     await open('#chat');
     await page.waitForTimeout(500);
-    const gap = await page.evaluate(() => { const ps = [...document.querySelectorAll('.chat-prompt')], area = document.querySelector('.chat-composer-area, .chat-compose'); const bars = ['live-bar', 'tabbar'].map(id => document.getElementById(id)).filter(Boolean); const top = Math.min(...bars.map(b => b.getBoundingClientRect().top)); window.scrollTo(0, 1e6); return { n: ps.length, last: ps.length ? ps[ps.length - 1].getBoundingClientRect().bottom : 0, box: area ? area.getBoundingClientRect().top : 0, top }; });
+    const gap = await page.evaluate(() => { const ps = [...document.querySelectorAll('.chat-prompt')], area = document.querySelector('.chat-composer-area, .chat-compose'); const bars = ['live-bar', 'tabbar'].map(id => document.getElementById(id)).filter(b => b && b.getClientRects().length); const top = Math.min(...bars.map(b => b.getBoundingClientRect().top)); window.scrollTo(0, 1e6); return { n: ps.length, last: ps.length ? ps[ps.length - 1].getBoundingClientRect().bottom : 0, box: area ? area.getBoundingClientRect().top : 0, top }; });
     must(gap.n === 3, 'the Chat page shows ' + gap.n + ' suggestions, not 3');
     must(gap.last <= gap.box + 1, 'the third suggestion ends at ' + gap.last + ' under the writing box that starts at ' + gap.box);
     must(gap.box < gap.top, 'the writing box sits under the bars');

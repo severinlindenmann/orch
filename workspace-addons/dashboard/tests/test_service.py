@@ -447,3 +447,185 @@ def test_cli_stop_that_windows_refused_is_an_error_not_a_note(ws, monkeypatch, c
         "stopped": False,
         "error": "The service could not be stopped. Try again in a moment.",
     }
+
+
+def test_orch_3703_ident_never_goes_through_an_http_proxy(monkeypatch):
+    """A company proxy in HTTP_PROXY (no NO_PROXY for 127.0.0.1) never sees the dashboard's own check."""
+    srv = _echo_server(lambda path: {"pid": 4242, "mac": "m"})
+    try:
+        for k in ("HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(k, "http://127.0.0.1:9")  # nothing answers there
+        for k in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(k, raising=False)
+        assert service.ident(srv.server_address[1], "ab" * 16) == {"pid": 4242, "mac": "m"}
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="stops by signal on POSIX; never a made-up pid on a Windows runner"
+)
+def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, monkeypatch):
+    rec = {"pid": 4242, "port": 8430, "nonce": "a" * 32, "started": "original"}
+    service.runfiles.write_json(service._dir(ws) / "server.json", rec)
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: "original")
+    monkeypatch.setattr(service, "alive", lambda pid: True)
+    monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
+    monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
+    monkeypatch.setattr(service, "ident", lambda port, c: None)  # busy: no answer within 2 s
+    monkeypatch.setattr(service, "ANSWER_WAIT", 0.3)
+    monkeypatch.setattr(
+        service, "listeners", lambda port: []
+    )  # stop's stale-port sweep sees nobody (ORCH-3781)
+    assert service.running(ws) is None  # not proven: no sign-in link goes there
+    assert (service._dir(ws) / "server.json").exists()  # but the record stays
+    # still ours: start and status see it, so no second dashboard is started
+    assert service.running(ws, slow_ok=True) == {"pid": 4242, "port": 8430, "slow": True}
+    assert service.start(ws) == {"pid": 4242, "port": 8430}
+    assert service.running(ws, patient=True) is None
+    assert service.stop(ws) == "not verified" and kills == []  # never signalled without the proof
+    assert (service._dir(ws) / "server.json").exists()  # a later stop can still find it
+    # once it answers with the proof, it stops
+    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
+    assert service.stop(ws) == "stopped" and kills == [(4242, 15)]
+
+
+def test_orch_3703_a_wrong_answer_still_drops_the_record(ws, kills, monkeypatch):
+    rec = {"pid": 4242, "port": 8430, "nonce": "a" * 32, "started": "original"}
+    service.runfiles.write_json(service._dir(ws) / "server.json", rec)
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: "original")
+    monkeypatch.setattr(service, "alive", lambda pid: True)
+    monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
+    monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
+    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": "0" * 64})
+    assert service.running(ws) is None
+    assert not (service._dir(ws) / "server.json").exists()
+
+
+# ORCH-3781: an old dashboard of this workspace that holds its port without a valid record is ended by stop and
+# restart; anything else on the port is never signalled.
+
+
+def _wait_dead(pid: int, secs: float = 10.0) -> bool:
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        if not service.alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+needs_lsof = pytest.mark.skipif(
+    os.name == "nt" or service.listeners(1) is None, reason="POSIX with lsof only"
+)
+
+
+@needs_lsof
+def test_stop_ends_an_old_dashboard_whose_record_was_lost(ws):
+    cur = service.start(ws, port=_free_port())
+    (_rundir(ws) / "server.json").unlink()  # an older version's record, or one rewritten: orch lost track
+    try:
+        assert service.running(ws) is None
+        assert service.stale_holder(ws, cur["port"]) == [cur["pid"]]
+        assert service.stop(ws) == "not running"  # no hint: the port is not recorded, kept nor default
+        assert service.alive(cur["pid"])
+        assert service.end_stale(ws, cur["port"]) == [cur["pid"]]
+        assert _wait_dead(cur["pid"])
+    finally:
+        if service.alive(cur["pid"]) and service._dashboard_of(ws, cur["pid"]):
+            os.kill(cur["pid"], 15)
+
+
+@needs_lsof
+def test_stop_ends_old_dashboard_on_the_kept_port_and_restart_starts_again(ws, monkeypatch, capsys):
+    port = _free_port()
+    old = service.start(ws, port=port)
+    (_rundir(ws) / "server.json").unlink()
+    monkeypatch.setattr(service, "kept_port", lambda root: port)
+    new = None
+    try:
+        assert main(["--dir", str(ws), "restart", "--json"]) == 0
+        new = json.loads(capsys.readouterr().out)
+        assert new["running"] and new["url"] == service.url(port) and new["pid"] != old["pid"]
+        assert _wait_dead(old["pid"])
+    finally:
+        for pid in (old["pid"], (new or {}).get("pid")):
+            if pid and service.alive(pid) and service._dashboard_of(ws, pid):
+                os.kill(pid, 15)
+
+
+@needs_lsof
+def test_a_foreign_program_on_the_port_is_never_signalled(ws, tmp_path, kills):
+    import subprocess
+    import sys
+
+    port = _free_port()
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import socket,time;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);"
+                f"s.bind(('127.0.0.1',{port}));s.listen();time.sleep(60)"
+            ),
+        ]
+    )
+    try:
+        for _ in range(50):
+            if service.listeners(port):
+                break
+            time.sleep(0.1)
+        assert service.listeners(port) == [child.pid]
+        assert service.stale_holder(ws, port) is None
+        assert service.end_stale(ws, port) == []
+        assert kills == [] and child.poll() is None
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_unknown_listeners_end_nothing(ws, monkeypatch, kills):
+    monkeypatch.setattr(service, "listeners", lambda port: None)
+    assert service.stale_holder(ws, 8420) is None
+    assert service.end_stale(ws, 8420) == [] and kills == []
+
+
+def test_one_foreign_pid_among_ours_ends_nothing(ws, monkeypatch, kills):
+    monkeypatch.setattr(service, "listeners", lambda port: [4242, 4343])
+    monkeypatch.setattr(service, "_dashboard_of", lambda root, pid: pid == 4242)
+    assert service.stale_holder(ws, 8420) is None
+    assert service.end_stale(ws, 8420) == [] and kills == []
+
+
+def test_a_reused_pid_is_not_signalled(ws, monkeypatch, kills):
+    born = iter(["first", "reused"])
+    monkeypatch.setattr(service, "listeners", lambda port: [4242])
+    monkeypatch.setattr(service, "_dashboard_of", lambda root, pid: True)
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: next(born))
+    monkeypatch.setattr(service, "_stale_ports", lambda root, hint: [8420])
+    assert service.end_stale(ws) == [] and kills == []
+
+
+def test_start_names_an_old_dashboard_on_its_kept_port(ws, monkeypatch):
+    import orch.procs
+
+    monkeypatch.setattr(service, "running", lambda root, **k: None)
+    monkeypatch.setattr(orch.procs, "wait_port_free", lambda port, timeout=5.0: False)
+    monkeypatch.setattr(service, "stale_holder", lambda root, port: [4242])
+    with pytest.raises(RuntimeError, match="old dashboard of this workspace.*orch dashboard restart"):
+        service.start(ws, port=8800)
+
+
+def test_restart_by_a_helper_is_refused_while_helpers_work(ws, monkeypatch, capsys):
+    from orch import service_guard
+    from orch.errors import Refused
+
+    def refuse(root, by=None):
+        raise Refused("A helper shell cannot change services here while helpers or remote sign-in are active")
+
+    monkeypatch.setattr(service_guard, "require_change", refuse)
+    stopped = []
+    monkeypatch.setattr(service, "stop", lambda root: stopped.append(root))
+    assert main(["--dir", str(ws), "restart"]) == 2
+    assert "Refused" in capsys.readouterr().err and stopped == []

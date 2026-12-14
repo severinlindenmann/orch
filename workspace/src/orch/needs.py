@@ -97,6 +97,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
         r.get("questions_open")
         or r.get("failing")  # a step that keeps failing (stuck.py)
         or isinstance(w.get("until"), str)
+        or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
         or r.get("status") == "review"
         or r["id"] in live
     )
@@ -122,6 +123,30 @@ def _candidates(root: Path, skip: set[str] | frozenset = frozenset()) -> list[di
         if not tickets.is_hidden(t):
             out.append(t)
     return out
+
+
+def _hold_row(t: dict, title: str) -> list[dict]:
+    """ORCH-4047: a ticket an add-on held from starting longer than a hold lasts (nothing lifted it: no
+    `orch run tend` pass) is named, with the start that takes it on."""
+    from orch import startask
+
+    line = startask.stale_line(t)
+    if not line:
+        return []
+    key = t.get("key") or t["id"]
+    return [
+        {
+            "id": f"core:wait:{t['id']}",
+            "source": "core",
+            "kind": "overdue-wait",
+            "ticket": t["id"],
+            "title": title,
+            "text": _clip(f"It {line}. Start it now: orch run start {key}", 500),
+            "tone": "warn",
+            "since": (t.get("waiting_on") or {}).get("at") or _now(),
+            "cli": f"orch run start {key}",
+        }
+    ]
 
 
 def core_rows(root: Path, now: str | None = None) -> list[dict]:
@@ -192,6 +217,8 @@ def core_rows(root: Path, now: str | None = None) -> list[dict]:
             if cli:
                 row["cli"] = cli
             rows.append(row)
+        elif isinstance(w.get("hold"), str):
+            rows += _hold_row(t, title)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:

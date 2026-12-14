@@ -76,3 +76,58 @@ enum Keychain {
 
     static func delete() { SecItemDelete(query as CFDictionary) }
 }
+
+/// A sign-out the relay has not heard yet (ORCH-3695): the phone is signed out here at once, but its old sign-in is kept
+/// in this one keychain item until the relay takes the sign-out, so the token is revoked and pushes stop. This device
+/// only, never in a backup; deleted as soon as the relay answered.
+enum PendingSignOut {
+    private static let service = "io.severin.orch.mobile"
+    private static let account = "pending-signout"
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    struct Store: Sendable {
+        let load: @Sendable () -> Credentials?
+        let save: @Sendable (Credentials) -> Void
+        let delete: @Sendable () -> Void
+
+        static let keychain = Store(
+            load: {
+                var q = PendingSignOut.query
+                q[kSecReturnData as String] = true
+                q[kSecMatchLimit as String] = kSecMatchLimitOne
+                var out: AnyObject?
+                guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+                return try? JSONDecoder().decode(Credentials.self, from: d)
+            },
+            save: { c in
+                guard let data = try? JSONEncoder().encode(c) else { return }
+                SecItemDelete(PendingSignOut.query as CFDictionary)
+                var q = PendingSignOut.query
+                q[kSecValueData as String] = data
+                q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                SecItemAdd(q as CFDictionary, nil)
+            },
+            delete: { SecItemDelete(PendingSignOut.query as CFDictionary) }
+        )
+
+        static func memory() -> Store {
+            let box = Box()
+            return Store(load: { box.value }, save: { box.value = $0 }, delete: { box.value = nil })
+        }
+        private final class Box: @unchecked Sendable { var value: Credentials? }
+    }
+
+    /// True when the relay may still hold the sign-in after this failure (no network, timeout, busy, 5xx): try again
+    /// later. A 401 (already gone) or another refusal ends it.
+    static func shouldRetry(_ error: Error) -> Bool {
+        if error is URLError { return true }
+        switch error as? RelayError {
+        case .network?: return true
+        case .api(let status, _, _)?: return status >= 500 || status == 408 || status == 429
+        default: return false
+        }
+    }
+}

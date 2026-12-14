@@ -100,6 +100,14 @@ func pieceLines(_ json: Data, offset: Double, seconds: Double, who: String) -> (
     return ((obj["language"] as? String).map { String($0.prefix(16)) } ?? "", out)
 }
 
+/// Where a piece's audio breaks off on the recording's timeline (the service's `cut_at`, ORCH-3800); nil when whole
+/// or not in the agreed form.
+func pieceCut(_ json: Data, offset: Double, seconds: Double) -> Double? {
+    guard let obj = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+          let c = (obj["cut_at"] as? NSNumber)?.doubleValue, c.isFinite, c >= 0, c < seconds else { return nil }
+    return offset + c
+}
+
 /// The line a failed transcript shows: why, and that Try Again in Recordings starts it over (pure, --selftest).
 func failedWords(_ why: String?) -> String {
     guard let w = why, !w.isEmpty else { return "The transcript could not be made. The recording is kept." }
@@ -166,6 +174,56 @@ func serviceIn(_ file: URL) -> Service? {
     return Service(url: u.hasSuffix("/") ? String(u.dropLast()) : u, token: t)
 }
 
+/// Whether an address (numeric IPv4 or IPv6) is this Mac or the private network: loopback, 10/8, 172.16/12,
+/// 192.168/16, 100.64/10, fc00::/7, fe80::/10 (the same list as the workspace's check of a service address).
+func privateAddress(_ a: String) -> Bool {
+    let ip = a.split(separator: "%").first.map(String.init) ?? a
+    var v4 = in_addr()
+    if inet_pton(AF_INET, ip, &v4) == 1 {
+        let o = withUnsafeBytes(of: v4.s_addr) { Array($0) }
+        return o[0] == 127 || o[0] == 10 || (o[0] == 172 && (16..<32).contains(o[1])) || (o[0] == 192 && o[1] == 168)
+            || (o[0] == 100 && (64..<128).contains(o[1]))
+    }
+    var v6 = in6_addr()
+    guard inet_pton(AF_INET6, ip, &v6) == 1 else { return false }
+    let o = withUnsafeBytes(of: v6) { Array($0) }
+    if o[0..<15].allSatisfy({ $0 == 0 }) && o[15] == 1 { return true }  // ::1
+    if o[0..<10].allSatisfy({ $0 == 0 }) && o[10] == 0xff && o[11] == 0xff { return privateAddress("\(o[12]).\(o[13]).\(o[14]).\(o[15])") }
+    return (o[0] & 0xfe) == 0xfc || (o[0] == 0xfe && (o[1] & 0xc0) == 0x80)
+}
+
+/// Every address `host` resolves to (numeric). Blocks on the name lookup: never on the main thread.
+func addresses(_ host: String) -> [String] {
+    var hints = addrinfo()
+    hints.ai_socktype = SOCK_STREAM
+    var res: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return [] }
+    defer { freeaddrinfo(first) }
+    var out: [String] = []
+    var p: UnsafeMutablePointer<addrinfo>? = first
+    while let a = p {
+        var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        if getnameinfo(a.pointee.ai_addr, a.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 {
+            out.append(String(cString: buf))
+        }
+        p = a.pointee.ai_next
+    }
+    return out
+}
+
+/// A workspace-given service may use plain http only to this Mac or the private network (ORCH-3816 A), as orch
+/// Companion's own one: the key and the job key travel in its headers. https is always fine; for http every address
+/// the host resolves to must be private (`resolve` is the name lookup, swapped in the selftest). nil: the name is not
+/// found now (private network down?): nothing is sent, the caller waits as for a service that cannot be reached.
+func serviceSafe(_ svc: Service, resolve: (String) -> [String] = addresses) -> Bool? {
+    guard let u = URL(string: svc.url), let host = u.host else { return false }
+    if u.scheme == "https" { return true }
+    guard u.scheme == "http" else { return false }
+    if host == "localhost" { return true }
+    let found = resolve(host)
+    return found.isEmpty ? nil : found.allSatisfy(privateAddress)
+}
+
 enum Reply {
     case ok(Int, Data, [String: String])
     case unreachable
@@ -224,6 +282,7 @@ struct Piece: Codable {
     var empty = false
     var fails = 0
     var why: String?  // the last failure, in plain words (ORCH-3432)
+    var cut: Double?  // where this piece's audio breaks off on the recording's timeline (ORCH-3800)
 }
 
 struct Journal: Codable {
@@ -238,6 +297,45 @@ struct Journal: Codable {
     var deletes: [String] = []  // "<Service.tag> <job id>": finished jobs whose DELETE did not go through yet
 }
 
+// MARK: - jobs of a deleted recording (ORCH-3803)
+
+/// What a recording being deleted leaves on the service and in the Keychain: "<Service.tag> <job id>" of each
+/// piece's open job and of each finished job whose DELETE did not go through, and the Keychain ids of its piece keys.
+func jobsOf(_ id: String, _ j: Journal) -> (rows: [String], keys: [String]) {
+    var rows = j.deletes
+    for p in j.pieces { if let jid = p.job, let s = p.service { rows.append("\(s) \(jid)") } }
+    return (rows, j.pieces.map { "\(id).job.\($0.track).\($0.n)" })
+}
+
+/// <home>/forget.json: jobs of deleted recordings, deleted on the service by the next transcriber pass.
+let forgetLock = NSLock()
+let forgetMax = 500
+
+func readForget(_ home: URL) -> [String] {
+    guard let d = try? Data(contentsOf: home.appendingPathComponent("forget.json")), d.count < 1 << 20,
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [] }
+    return (o["jobs"] as? [String] ?? []).filter { $0.split(separator: " ").count == 2 }
+}
+
+func writeForget(_ home: URL, _ rows: [String]) {
+    if rows.isEmpty { try? FileManager.default.removeItem(at: home.appendingPathComponent("forget.json")); return }
+    if let d = try? JSONSerialization.data(withJSONObject: ["v": 1, "jobs": Array(rows.suffix(forgetMax))]) {
+        _ = writePrivate(home, "forget.json", d)
+    }
+}
+
+func addForget(_ home: URL, _ rows: [String]) {
+    guard !rows.isEmpty else { return }
+    forgetLock.lock(); defer { forgetLock.unlock() }
+    var all = readForget(home)
+    for r in rows where !all.contains(r) { all.append(r) }
+    writeForget(home, all)
+}
+
+/// The longest one piece waits for its job (ORCH-3798): 30 minutes plus twice its length, then it goes back to
+/// the line (the job is deleted on the service) and the next recordings get their turn.
+func pieceWaitLimit(_ seconds: Double) -> Double { 1800 + 2 * seconds }
+
 final class Transcriber {
     let home: URL
     let keys: KeyStore
@@ -251,6 +349,7 @@ final class Transcriber {
     var asleep: () -> Set<String> = { [] }
     var testRetry: Double?
     var poll: (first: Double, later: Double) = (5, 15)
+    var pieceWait: Double?  // tests: a short wait for one piece's job
     var onChange: (() -> Void)?
 
     init(home: URL, keys: KeyStore) { self.home = home; self.keys = keys }
@@ -286,6 +385,7 @@ final class Transcriber {
     func pass(current: String?, services: () -> [String: Service], force: Bool) -> String? {
         let fm = FileManager.default
         var shown: String?
+        sendForget(services())
         let ids = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         for id in ids where id != current && UUID(uuidString: id) != nil {
             let dir = folder.appendingPathComponent(id)
@@ -324,12 +424,13 @@ final class Transcriber {
 
     /// transcript.json as step 7 reads it.
     @discardableResult
-    func publish(_ dir: URL, id: String, j: Journal, info: [String: Any], lines: [Line]? = nil) -> Bool {
+    func publish(_ dir: URL, id: String, j: Journal, info: [String: Any], lines: [Line]? = nil, cut: Double? = nil) -> Bool {
         var o: [String: Any] = ["v": 1, "id": id, "state": j.state, "started": info["started"] ?? "",
                                 "minutes": Int(((info["seconds"] as? Double) ?? 0) / 60 + 0.5),
                                 "app": info["app"] ?? "Teams", "language": j.language]
         if let p = j.problem { o["problem"] = p }
         if let n = j.nextTry { o["next_try"] = n }
+        if let cut { o["cut_at"] = (cut * 100).rounded(.down) / 100 }
         if let lines {
             o["lines"] = lines.map { ["start": ($0.start * 100).rounded() / 100, "end": ($0.end * 100).rounded() / 100,
                                       "who": $0.who, "text": $0.text] }
@@ -434,6 +535,14 @@ final class Transcriber {
         case .use(let s):
             svc = s
         }
+        switch serviceSafe(svc) {
+        case .some(true): break
+        case .some(false):
+            return blocked(dir, id, &j, info, "Transcript waits: the transcription service of this workspace uses plain "
+                + "http outside the private network. Ask its admin for an https address.")
+        case .none:
+            return down(dir, id, &j, info, words: "Transcript waits: the transcription service cannot be reached.", asked: nil)
+        }
         if j.refused == svc.tag && !force { return j.problem }
         j.refused = nil
         if j.pieces.isEmpty {
@@ -456,6 +565,8 @@ final class Transcriber {
             case .down(let busy, let asked):
                 return down(dir, id, &j, info, words: busy ? "Transcript waits: the transcription service is busy."
                     : "Transcript waits: the transcription service cannot be reached.", asked: asked)
+            case .gone:
+                return nil
             case .refused:
                 j.refused = svc.tag
                 return blocked(dir, id, &j, info, "Transcript waits: the transcription service did not accept this workspace's key.")
@@ -485,7 +596,9 @@ final class Transcriber {
             }
         }
         j.state = "done"; j.problem = nil; j.nextTry = nil
-        guard publish(dir, id: id, j: j, info: info, lines: merged(lines)) else {
+        // the earliest point a part breaks off (ORCH-3800): the transcript says so instead of ending silently
+        let cut = j.pieces.compactMap(\.cut).min()
+        guard publish(dir, id: id, j: j, info: info, lines: merged(lines), cut: cut) else {
             j.state = "waiting"
             return down(dir, id, &j, info, words: "Transcript waits: it could not be written to the disk.", asked: nil)
         }
@@ -494,10 +607,28 @@ final class Transcriber {
         return nil
     }
 
+    /// Deletes on the service the jobs of recordings deleted on this Mac; a row whose service is not set now, or
+    /// that did not go through, stays for the next pass.
+    func sendForget(_ services: [String: Service]) {
+        forgetLock.lock(); let rows = readForget(home); forgetLock.unlock()
+        guard !rows.isEmpty else { return }
+        var byTag: [String: Service] = [:]
+        for s in services.values { byTag[s.tag] = s }
+        let gone = rows.filter { row in
+            let parts = row.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let svc = byTag[parts[0]] else { return false }
+            return deleted(svc, parts[1])
+        }
+        guard !gone.isEmpty else { return }
+        forgetLock.lock(); defer { forgetLock.unlock() }
+        writeForget(home, readForget(home).filter { !gone.contains($0) })
+    }
+
     var currentId: () -> String? = { nil }
     func current(_ id: String) -> Bool { currentId() == id }
 
-    enum Step { case next, down(busy: Bool, asked: Double?), refused, failed }
+    /// `gone`: the recording was deleted on this Mac while its piece ran.
+    enum Step { case next, down(busy: Bool, asked: Double?), refused, failed, gone }
 
     func retryAfter(_ h: [String: String]) -> Double? { h["retry-after"].flatMap { Double($0) } }
 
@@ -585,7 +716,7 @@ final class Transcriber {
                 switch jsonOf(body)["status"] as? String ?? "" {
                 case "done":
                     switch fetch(svc, path, jk: jk, p) {
-                    case .lines(let lang, let lines):
+                    case .lines(let lang, let lines, let cut):
                         let o: [String: Any] = ["lines": lines.map { ["start": $0.start, "end": $0.end, "text": $0.text] }]
                         guard let d = try? JSONSerialization.data(withJSONObject: o),
                               writeFile(dir, "piece-\(p.track)-\(p.n).json", d)
@@ -593,6 +724,7 @@ final class Transcriber {
                             return .down(busy: false, asked: nil)
                         }
                         if j.language.isEmpty { j.language = lang }
+                        p.cut = cut
                         p.done = true
                         p.job = nil; keys.remove(kid)
                         forget(svc, jid, &j)
@@ -625,11 +757,22 @@ final class Transcriber {
                 default: break  // waiting, running
                 }
             }
+            if !FileManager.default.fileExists(atPath: dir.path) {  // deleted on this Mac: its job goes too
+                keys.remove(kid)
+                if !deleted(svc, jid) { addForget(home, ["\(svc.tag) \(jid)"]) }
+                return .gone
+            }
+            if Date().timeIntervalSince(began) > (pieceWait ?? pieceWaitLimit(p.seconds)) {
+                // a job that never finishes never holds up every later transcript: back to the line, tried again later
+                p.job = nil; keys.remove(kid)
+                forget(svc, jid, &j)
+                return .down(busy: true, asked: nil)
+            }
             Thread.sleep(forTimeInterval: Date().timeIntervalSince(began) < 60 ? poll.first : poll.later)
         }
     }
 
-    enum Fetched { case lines(String, [Line]), step(Step), bad }
+    enum Fetched { case lines(String, [Line], Double?), step(Step), bad }
 
     /// The finished job's transcript, decrypted and checked.
     func fetch(_ svc: Service, _ path: String, jk: SymmetricKey, _ p: Piece) -> Fetched {
@@ -641,7 +784,7 @@ final class Transcriber {
                   let (head, file) = opf1Open(blob, key: resultKey(jk)), (head["type"] as? String) == "application/json",
                   let (lang, lines) = pieceLines(file, offset: p.start, seconds: p.seconds, who: p.track)
             else { return .bad }
-            return .lines(lang, lines)
+            return .lines(lang, lines, pieceCut(file, offset: p.start, seconds: p.seconds))
         }
     }
 }
@@ -681,6 +824,11 @@ func transcribeSelftest() -> Int {
     let window = pieceLines(Data(#"{"segments":[{"start":1500,"end":1510,"text":"a"},{"start":1555,"end":1590,"text":"Danke."},{"start":1561,"end":1590,"text":"pad"}]}"#.utf8),
                             offset: 1800, seconds: 1560.4, who: "others")
     check(window?.1.count == 2 && window?.1.last?.end == 3360.4, "whisper's 30 s window past the piece end is kept, on its end")
+    check(pieceCut(Data(#"{"cut_at":602.5,"segments":[]}"#.utf8), offset: 1800, seconds: 1800) == 2402.5
+          && pieceCut(good, offset: 0, seconds: 1800) == nil
+          && pieceCut(Data(#"{"cut_at":1900}"#.utf8), offset: 0, seconds: 1800) == nil
+          && pieceCut(Data(#"{"cut_at":-1}"#.utf8), offset: 0, seconds: 1800) == nil,
+          "a piece that breaks off names where, on the recording's timeline (ORCH-3800)")
     check(failedWords(nil).hasSuffix("The recording is kept.") && failedWords("the service lost a part").contains("lost a part"),
           "a failed transcript says why")
     let m = merged([Line(start: 2, end: 3, who: "others", text: "b"), Line(start: 2, end: 3, who: "me", text: "a"),
@@ -689,11 +837,38 @@ func transcribeSelftest() -> Int {
     check(retryDelay(1) == 60 && retryDelay(9) == 3600 && retryDelay(1, asked: 7200) == 3600 && retryDelay(2, asked: 10) == 120,
           "retry times")
     check(serviceIn(URL(fileURLWithPath: "/nonexistent")) == nil, "no wanted file, no service")
+    let tok = "ort_" + String(repeating: "a", count: 43)
+    func safe(_ url: String, _ ips: [String]) -> Bool? { serviceSafe(Service(url: url, token: tok), resolve: { _ in ips }) }
+    check(safe("https://t.example.org", ["203.0.113.5"]) == true && safe("http://localhost:8104", []) == true
+          && safe("http://127.0.0.1:8104", ["127.0.0.1"]) == true && safe("http://voice.wt:8104", ["100.90.1.2"]) == true
+          && safe("http://10.0.0.7:8104", ["10.0.0.7"]) == true && safe("http://[fd00::7]:8104", ["fd00::7"]) == true
+          && safe("http://box:8104", ["192.168.1.4", "fe80::1%en0"]) == true
+          && safe("http://[::ffff:10.1.1.1]", ["::ffff:10.1.1.1"]) == true,
+          "https anywhere; plain http to this Mac or the private network (ORCH-3816 A)")
+    check(safe("http://t.example.org", ["203.0.113.5"]) == false && safe("http://mixed:8104", ["10.0.0.7", "8.8.8.8"]) == false
+          && safe("http://172.32.0.1", ["172.32.0.1"]) == false && safe("http://[::ffff:8.8.8.8]", ["::ffff:8.8.8.8"]) == false
+          && safe("http://gone:8104", []) == nil,
+          "plain http to a public address is refused; a name not found now waits (nothing sent)")
     let pickDir = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: pickDir, withIntermediateDirectories: true)
     check(readPick(pickDir) == nil, "no pick yet: the call waits")
     check(!writePick(pickDir, []) && readPick(pickDir) == nil, "an empty pick is never saved")
     check(writePick(pickDir, ["a1", "b2"]) && readPick(pickDir) == ["a1", "b2"], "a pick is saved and read back")
     try? FileManager.default.removeItem(at: pickDir)
+    check(pieceWaitLimit(300) == 2400 && pieceWaitLimit(0) == 1800, "one piece waits at most 30 min plus twice its length")
+    var jr = Journal()
+    jr.pieces = [Piece(track: "me", n: 0, start: 0, seconds: 300, job: "j_open", service: "t1"),
+                 Piece(track: "others", n: 0, start: 0, seconds: 300, job: nil, service: nil, done: true)]
+    jr.deletes = ["t1 j_done"]
+    let open = jobsOf("r1", jr)
+    check(open.rows == ["t1 j_done", "t1 j_open"] && open.keys == ["r1.job.me.0", "r1.job.others.0"],
+          "a deleted recording's jobs and piece keys")
+    let fh = FileManager.default.temporaryDirectory.appendingPathComponent("forget-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: fh, withIntermediateDirectories: true)
+    addForget(fh, ["t1 a", "t1 b"]); addForget(fh, ["t1 b", "t2 c"])
+    check(readForget(fh) == ["t1 a", "t1 b", "t2 c"], "jobs to delete on the service are kept once each")
+    writeForget(fh, [])
+    check(readForget(fh).isEmpty, "none left: no file")
+    try? FileManager.default.removeItem(at: fh)
     return failed
 }

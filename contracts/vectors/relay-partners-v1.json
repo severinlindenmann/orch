@@ -19,7 +19,8 @@
   "relay-call",
   "relay-answer",
   "relay-link",
-  "relay-withdraw"
+  "relay-withdraw",
+  "relay-state"
  ],
  "cards": [
   {
@@ -718,6 +719,677 @@
   {
    "in": "https://relay.Kelvin.example",
    "out": null
+  }
+ ],
+ "connect": {
+  "card_a_sha256": "EaylRqfHhfjyvN1d743I8K6h5MW2Cy2cDYuZiMO7hZY",
+  "card_b_sha256": "3JK74DnGM8vHcZUuoD_0I17ENoc717XimHXKeumZVZI",
+  "hello_bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwibm9uY2UiOiJlRGQ3VWxkWHRKUkNmNGtCVDVmWG1RIn0",
+  "conn_id": "9gZYeufmPy7wFgKMXk4JGFSe4-xH1TSNmC1_O0ox5Ok"
+ },
+ "statements": [
+  {
+   "name": "hello_ok",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwibm9uY2UiOiJlRGQ3VWxkWHRKUkNmNGtCVDVmWG1RIn0",
+   "sig": "uD3impH0qxW3gGptOsvNH5CVKpqtEhuM3obhxhxR9Eafk3P1VK2r4KNUVF4LrIck7tMS8kMssC38nv9r-5J7Aw",
+   "result": "ok"
+  },
+  {
+   "name": "hello_signed_by_the_other_relay",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwibm9uY2UiOiJlRGQ3VWxkWHRKUkNmNGtCVDVmWG1RIn0",
+   "sig": "xplgaFmS6-YpH8Xsu3hv8EYOsAybC8GCVI_310RvamhW9rBpANA_DA4fBU1C2JNmROhF3oI4SZzeG7ySLnmTBw",
+   "result": "bad_signature"
+  },
+  {
+   "name": "hello_signed_for_another_purpose",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwibm9uY2UiOiJlRGQ3VWxkWHRKUkNmNGtCVDVmWG1RIn0",
+   "sig": "dFBGISEkBcLUNCkFuIGsRqrXzPSRHmPy6Fsdjb1s0PXHhwh0TWT8pHDImxhoZDYObfpLlIt_OomkO3MFW-NuAw",
+   "result": "bad_signature"
+  },
+  {
+   "name": "hello_extra_field",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwibm9uY2UiOiJlRGQ3VWxkWHRKUkNmNGtCVDVmWG1RIiwieCI6InkifQ",
+   "sig": "sg82vJa3R8UOHNsAmeg2EZ5P1DpgTezv2qakQu3CBF0elhFmdLHxNitA2dvtc-iJtg-lP47C-UwS9TvB-ax5CQ",
+   "result": "bad_field"
+  },
+  {
+   "name": "hello_missing_field",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJhX3JlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsImFfc2lnbl9rZXkiOiJkU1NFd2RoV2RGay1sOU5qcERmUVNxZ01heS1WdDhXY3hjd19tSGtDUmdZIiwiYl9jYXJkX3NoYTI1NiI6IjNKSzc0RG5HTTh2SGNaVXVvRF8wSTE3RU5vYzcxN1hpbUhYS2V1bVpWWkkiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJub25jZSI6ImVEZDdVbGRYdEpSQ2Y0a0JUNWZYbVEifQ",
+   "sig": "AxbdqRyi092spM6_-jjuY9bjXv-MjWwH4Tzc5m89ziInIMiq1hMN6SDx0lIGEp7uSVTKFywhmwuQATsabsTUCw",
+   "result": "bad_field"
+  },
+  {
+   "name": "hello_v2",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoyLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwibm9uY2UiOiJlRGQ3VWxkWHRKUkNmNGtCVDVmWG1RIn0",
+   "sig": "PxbrAMx9VyjZbXoJjUI9kXNl7qJYlzXfJADGyzWiduFdV6f9x7Gh430p8b1YV92bwZUlB2pzZfzfSczHin7EAw",
+   "result": "bad_field"
+  },
+  {
+   "name": "hello_other_type",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsImludml0ZV9pZCI6InBpX2NjY2NjY2NjY2MiLCJhX3JlbGF5X2lkIjoicmxfYWFhYWFhYWFhYSIsImFfc2lnbl9rZXkiOiJkU1NFd2RoV2RGay1sOU5qcERmUVNxZ01heS1WdDhXY3hjd19tSGtDUmdZIiwiYl9jYXJkX3NoYTI1NiI6IjNKSzc0RG5HTTh2SGNaVXVvRF8wSTE3RU5vYzcxN1hpbUhYS2V1bVpWWkkiLCJjcmVhdGVkX21zIjoxNzk1MDAwMDAwMDAwLCJub25jZSI6ImVEZDdVbGRYdEpSQ2Y0a0JUNWZYbVEifQ",
+   "sig": "WUIe0NuiNDOJle28rfUkWEquefK6jfRjSQwSNXs2Mz7yy1qiEt-HB-BY-zuqpzFuO8b97sVLu1kJ40bsUK0ZBw",
+   "result": "bad_field"
+  },
+  {
+   "name": "hello_negative_time",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6LTEsIm5vbmNlIjoiZURkN1VsZFh0SlJDZjRrQlQ1ZlhtUSJ9",
+   "sig": "YgPGyVELsGEcuvAfBndMib-FkCr3BmeR7en2XkTZA2d5ygaB_y1x37Ow9EPJbDStR3Rui6GmDa9Pkkd7uem7AA",
+   "result": "bad_field"
+  },
+  {
+   "name": "hello_number_as_id",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOjUsImFfcmVsYXlfaWQiOiJybF9hYWFhYWFhYWFhIiwiYV9zaWduX2tleSI6ImRTU0V3ZGhXZEZrLWw5TmpwRGZRU3FnTWF5LVZ0OFdjeGN3X21Ia0NSZ1kiLCJiX2NhcmRfc2hhMjU2IjoiM0pLNzREbkdNOHZIY1pVdW9EXzBJMTdFTm9jNzE3WGltSFhLZXVtWlZaSSIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwMDAwMDAsIm5vbmNlIjoiZURkN1VsZFh0SlJDZjRrQlQ1ZlhtUSJ9",
+   "sig": "d8MT6IPb72xEUUXCJXKdqqD80Y6EWxwAoWaZCDsunb1dQtu7C8NaCBi6FmuKG5kJZ6Os3eA027HWQHpMYSamDw",
+   "result": "bad_field"
+  },
+  {
+   "name": "hello_duplicate_key",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDAwMDAwMCwibm9uY2UiOiJlRGQ3VWxkWHRKUkNmNGtCVDVmWG1RIiwidiI6MX0",
+   "sig": "xjlxQET2NbQXOazUAuvw8DueJ-bLip1tpvzfT6yF26OmxOHkWXlSMHDJLkrNV5BpjoBafUbvdyIgkrVMbKRxAw",
+   "result": "bad_json"
+  },
+  {
+   "name": "hello_fraction",
+   "purpose": "relay-hello",
+   "fields": [
+    "v",
+    "type",
+    "invite_id",
+    "a_relay_id",
+    "a_sign_key",
+    "b_card_sha256",
+    "created_ms",
+    "nonce"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktaGVsbG8iLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiYV9yZWxheV9pZCI6InJsX2FhYWFhYWFhYWEiLCJhX3NpZ25fa2V5IjoiZFNTRXdkaFdkRmstbDlOanBEZlFTcWdNYXktVnQ4V2N4Y3dfbUhrQ1JnWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MS41LCJub25jZSI6ImVEZDdVbGRYdEpSQ2Y0a0JUNWZYbVEifQ",
+   "sig": "Erw881wgLNq8AZ8pw9N68HkS9C2g02fP0RSYSKY-UsmOtEWk50L7IzhhCS_5fEA_E8ISp9C-hvBDZY8nfaYlBw",
+   "result": "bad_json"
+  },
+  {
+   "name": "accept_ok",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDA2MDAwMH0",
+   "sig": "aiBjH4ebdfU7L2-tGAXJJZYpCPbFwj7qfXtVu3JCiBO3Mw3BMMfAWxeeK8C7WkB7EiAtBnCPjc4gcMSE9RdyCw",
+   "result": "ok"
+  },
+  {
+   "name": "accept_signed_by_the_other_relay",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDA2MDAwMH0",
+   "sig": "gWrOJ7l-9hRvC3YsXXxyTHJ8szjcPYGtCWdGch7Nr5__s4UQFaz043eD-m5cuntWQuSWf4U_JHmjZYWjLl1ZAg",
+   "result": "bad_signature"
+  },
+  {
+   "name": "accept_signed_for_another_purpose",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDA2MDAwMH0",
+   "sig": "ZRxIZVgGmyNcEGAhAiiHDoWOoFvSdeyDSbdBQVzVbIHnKihXqWgh8Dxe_09GRtJP0AOSrhvN63FhdDiSnFOiCw",
+   "result": "bad_signature"
+  },
+  {
+   "name": "accept_extra_field",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDA2MDAwMCwieCI6InkifQ",
+   "sig": "3Jzk_82IOCnVV-NNY64IYshuXLvK4QK_IA3UNPXk_BZLN2wlIOAHWqvSL0pBJ0ImOacp4w4raOa5QD-8iwlMBw",
+   "result": "bad_field"
+  },
+  {
+   "name": "accept_missing_field",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiaW52aXRlX2lkIjoicGlfY2NjY2NjY2NjYyIsImZyb21fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwidG9fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwiYV9jYXJkX3NoYTI1NiI6IkVheWxScWZIaGZqeXZOMWQ3NDNJOEs2aDVNVzJDeTJjRFl1WmlNTzdoWlkiLCJiX2NhcmRfc2hhMjU2IjoiM0pLNzREbkdNOHZIY1pVdW9EXzBJMTdFTm9jNzE3WGltSFhLZXVtWlZaSSIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwNjAwMDB9",
+   "sig": "FPFdQXyYwjkbWGk4md7jQWab7EjnrdfKUd4j41WBWqxa2jwMq8H_tAP0XIYTToWsfHV_YA6PjJzJXf9t1DQPAw",
+   "result": "bad_field"
+  },
+  {
+   "name": "accept_v2",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoyLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDA2MDAwMH0",
+   "sig": "iPRmFoL_1CohYDg2csSlyTnE43rqVaok8m6MXNDdu2V-dxB_G1ArnwqUoRqB_ywmvZ1AW1HRoy_3AF_eg8mlCg",
+   "result": "bad_field"
+  },
+  {
+   "name": "accept_other_type",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsImNvbm5faWQiOiI5Z1pZZXVmbVB5N3dGZ0tNWGs0SkdGU2U0LXhIMVRTTm1DMV9PMG94NU9rIiwiaW52aXRlX2lkIjoicGlfY2NjY2NjY2NjYyIsImZyb21fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwidG9fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwiYV9jYXJkX3NoYTI1NiI6IkVheWxScWZIaGZqeXZOMWQ3NDNJOEs2aDVNVzJDeTJjRFl1WmlNTzdoWlkiLCJiX2NhcmRfc2hhMjU2IjoiM0pLNzREbkdNOHZIY1pVdW9EXzBJMTdFTm9jNzE3WGltSFhLZXVtWlZaSSIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwNjAwMDB9",
+   "sig": "DVYuDiZwH4-ruvVoP8ENMYayvzXf4ECl9Df4-b1DwJJH3bfvIHqBUfbqjjXiUoeEqXOFA4P14XW127BIM-m7CA",
+   "result": "bad_field"
+  },
+  {
+   "name": "accept_negative_time",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6LTF9",
+   "sig": "HeMh9P5KtvUyyE4xU0-odTLw9wDriGvh53YP7JVb4x4rUZP7HuTAvnz-E7xEMkkbOw59SnBl8m1ovgObYwskBA",
+   "result": "bad_field"
+  },
+  {
+   "name": "accept_number_as_id",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6NSwiaW52aXRlX2lkIjoicGlfY2NjY2NjY2NjYyIsImZyb21fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwidG9fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwiYV9jYXJkX3NoYTI1NiI6IkVheWxScWZIaGZqeXZOMWQ3NDNJOEs2aDVNVzJDeTJjRFl1WmlNTzdoWlkiLCJiX2NhcmRfc2hhMjU2IjoiM0pLNzREbkdNOHZIY1pVdW9EXzBJMTdFTm9jNzE3WGltSFhLZXVtWlZaSSIsImNyZWF0ZWRfbXMiOjE3OTUwMDAwNjAwMDB9",
+   "sig": "Qj4lqg4wSFx1aWIxg34Nt9w8JLNxaP2IEh5WYOchRuTZfUCgYo7lC23xOb096zmedCcXYzyY_W_QNgzf6N67Cw",
+   "result": "bad_field"
+  },
+  {
+   "name": "accept_duplicate_key",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDA2MDAwMCwidiI6MX0",
+   "sig": "PqVOc7WKiRrwZixDfc_lrY3v4pRyv8QCEIDjhE-IqXvuaywkxs1MHB1t4G3iFfqqfaZBXvaHOrfTGMJnciQMBQ",
+   "result": "bad_json"
+  },
+  {
+   "name": "accept_fraction",
+   "purpose": "relay-accept",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "invite_id",
+    "from_relay",
+    "to_relay",
+    "a_card_sha256",
+    "b_card_sha256",
+    "created_ms"
+   ],
+   "key": "dSSEwdhWdFk-l9NjpDfQSqgMay-Vt8Wcxcw_mHkCRgY",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktYWNjZXB0IiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJpbnZpdGVfaWQiOiJwaV9jY2NjY2NjY2NjIiwiZnJvbV9yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJ0b19yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJhX2NhcmRfc2hhMjU2IjoiRWF5bFJxZkhoZmp5dk4xZDc0M0k4SzZoNU1XMkN5MmNEWXVaaU1PN2haWSIsImJfY2FyZF9zaGEyNTYiOiIzSks3NERuR004dkhjWlV1b0RfMEkxN0VOb2M3MTdYaW1IWEtldW1aVlpJIiwiY3JlYXRlZF9tcyI6MS41fQ",
+   "sig": "axgdtnsn9h59IQxJ2lPW1fZcWUxFnhoa6atfpCwAtWkHxD9QZm0te2Ot8DvwFU1rhu6qDofW-tgJe3Fp2DjzBQ",
+   "result": "bad_json"
+  },
+  {
+   "name": "state_ok",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMTIwMDAwfQ",
+   "sig": "4DO8QlQujZuqL1e-1OWHYIrgrHTT0hJ_yIJ37Vul-3vOac2nEhvbp_15BxnaG-ng7lK_Zni5LUiLcvUCeA6-CA",
+   "result": "ok"
+  },
+  {
+   "name": "state_signed_by_the_other_relay",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMTIwMDAwfQ",
+   "sig": "yozYPJTK58i0_w9k28_Ei672TWE1PHLroEi2ryyTK6eH-lU2P8xiXvTtmByMYfQ2FLC5vhc8VdEn-CRebyu1Cw",
+   "result": "bad_signature"
+  },
+  {
+   "name": "state_signed_for_another_purpose",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMTIwMDAwfQ",
+   "sig": "JPakacswPOxp0LWIY9xzZ8vyKXumDZZ2jJvMdLoeSWDV1ADP49He404CxNh-d-HzA4hrjzw3ghv0b8OyIukZBA",
+   "result": "bad_signature"
+  },
+  {
+   "name": "state_extra_field",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMTIwMDAwLCJ4IjoieSJ9",
+   "sig": "vPsVtyUrmMGE43vOAK2t1YJGfanpdoac2KsvTHp2VhP26Q0JkyXrd89i4XIy4HaFLi0zR90HaeLiOpCAdgFWCQ",
+   "result": "bad_field"
+  },
+  {
+   "name": "state_missing_field",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJmcm9tX3JlbGF5IjoicmxfYmJiYmJiYmJiYiIsInRvX3JlbGF5IjoicmxfYWFhYWFhYWFhYSIsInN0YXRlIjoicGF1c2VkIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDEyMDAwMH0",
+   "sig": "T7H0T3RVHzr5cRJQVcrgBIO0adyIka8WqLG1xQUFt0xImplOVTf3omkfmBMziuvFGRsf21DDQSjhrPmvYZnLBw",
+   "result": "bad_field"
+  },
+  {
+   "name": "state_v2",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoyLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMTIwMDAwfQ",
+   "sig": "Y1P90Sk6bZmn5L4gre9xfl6QG0a5fSwTmW-s4oi8fJZfFc3nqn5IE99LYAvzMA8D7RYz3EaQBbdDQtRmDMNaAQ",
+   "result": "bad_field"
+  },
+  {
+   "name": "state_other_type",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktY2FyZCIsImNvbm5faWQiOiI5Z1pZZXVmbVB5N3dGZ0tNWGs0SkdGU2U0LXhIMVRTTm1DMV9PMG94NU9rIiwiZnJvbV9yZWxheSI6InJsX2JiYmJiYmJiYmIiLCJ0b19yZWxheSI6InJsX2FhYWFhYWFhYWEiLCJzdGF0ZSI6InBhdXNlZCIsImNyZWF0ZWRfbXMiOjE3OTUwMDAxMjAwMDB9",
+   "sig": "-MoT3TjX8pyNJol_bSe1XsF8qfum-3ud7Bdj5R6UzK7q_yMNsgcy6ZtdO8pD5OQjPxqZMir_F9MEv5FcL-wXAA",
+   "result": "bad_field"
+  },
+  {
+   "name": "state_negative_time",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjotMX0",
+   "sig": "OE1lQttcci7EzdcROOvC9nQU883MvtvoRObMo1Rm0-MELyZ4d6iwG5ozGjXRb1kABO1r34S2EPYEJL6FgTCbBQ",
+   "result": "bad_field"
+  },
+  {
+   "name": "state_number_as_id",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjo1LCJmcm9tX3JlbGF5IjoicmxfYmJiYmJiYmJiYiIsInRvX3JlbGF5IjoicmxfYWFhYWFhYWFhYSIsInN0YXRlIjoicGF1c2VkIiwiY3JlYXRlZF9tcyI6MTc5NTAwMDEyMDAwMH0",
+   "sig": "jiwcGn3K6WVBPTXfN0BQI2N2Z6dhrzaZZOH5m7L5s8wJq9NX7Ww-EXmnrgiX3LKkitWa_deXiLFd3eKxOkjyCA",
+   "result": "bad_field"
+  },
+  {
+   "name": "state_duplicate_key",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjoxNzk1MDAwMTIwMDAwLCJ2IjoxfQ",
+   "sig": "EM6_E42MEGUSd82Sv7EPJIC2xnhxdKPfogXxGfzTtsflVpjVzu8f88CdnXrBxXAYeUvNUeRs7s7_MfWIrCjDCA",
+   "result": "bad_json"
+  },
+  {
+   "name": "state_fraction",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJ2IjoxLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJjb25uX2lkIjoiOWdaWWV1Zm1QeTd3RmdLTVhrNEpHRlNlNC14SDFUU05tQzFfTzBveDVPayIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwidG9fcmVsYXkiOiJybF9hYWFhYWFhYWFhIiwic3RhdGUiOiJwYXVzZWQiLCJjcmVhdGVkX21zIjoxLjV9",
+   "sig": "Kbx6RK7FA7orsdRGbgHyScv61iAwCzxdfTNMuhmZdXHI1RF8wbNd458SngXWY2nd_znVVwBfZchog8U7-duiAg",
+   "result": "bad_json"
+  },
+  {
+   "name": "state_other_order_ok",
+   "purpose": "relay-state",
+   "fields": [
+    "v",
+    "type",
+    "conn_id",
+    "from_relay",
+    "to_relay",
+    "state",
+    "created_ms"
+   ],
+   "key": "opZgQh1jXdnGbVCikB_ppcEnOGR_a4BX0G2OBEOQOEk",
+   "bytes": "eyJjcmVhdGVkX21zIjoxNzk1MDAwMTIwMDAwLCJzdGF0ZSI6InBhdXNlZCIsInRvX3JlbGF5IjoicmxfYWFhYWFhYWFhYSIsImZyb21fcmVsYXkiOiJybF9iYmJiYmJiYmJiIiwiY29ubl9pZCI6IjlnWllldWZtUHk3d0ZnS01YazRKR0ZTZTQteEgxVFNObUMxX08wb3g1T2siLCJ0eXBlIjoicmVsYXktc3RhdGUiLCJ2IjoxfQ",
+   "sig": "YDiYAtmqIisu1KkpO1EFc6aISPOYKhQMT7OHxdA2VsccCrASi57mGUTqTJLqrHg80CR0CDAmf0dVzXC01LrMCw",
+   "result": "ok"
+  }
+ ],
+ "invites": [
+  {
+   "text": "orch-partner:1:https://relay.acme.example:rl_aaaaaaaaaa:JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": true,
+   "origin": "https://relay.acme.example",
+   "relay_id": "rl_aaaaaaaaaa",
+   "fingerprint": "JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS",
+   "invite_id": "pi_cccccccccc",
+   "secret": "Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg"
+  },
+  {
+   "text": "  orch-partner:1:https://relay-b.example:8443:rl_bbbbbbbbbb:00X0G30NBG0XEYHN07PRJWK7XC3TS0D5:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg\n",
+   "ok": true,
+   "origin": "https://relay-b.example:8443",
+   "relay_id": "rl_bbbbbbbbbb",
+   "fingerprint": "00X0G30NBG0XEYHN07PRJWK7XC3TS0D5",
+   "invite_id": "pi_cccccccccc",
+   "secret": "Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg"
+  },
+  {
+   "text": "orch-partner:2:https://relay.acme.example:rl_aaaaaaaaaa:JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": false
+  },
+  {
+   "text": "orch-partner:1:https://Relay.Acme.Example:rl_aaaaaaaaaa:JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": false
+  },
+  {
+   "text": "orch-partner:1:https://relay.acme.example/x:rl_aaaaaaaaaa:JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": false
+  },
+  {
+   "text": "orch-partner:1:https://relay.acme.example:rl_AAAAAAAAAA:JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": false
+  },
+  {
+   "text": "orch-partner:1:https://relay.acme.example:rl_aaaaaaaaaa:JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS:pi_ccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": false
+  },
+  {
+   "text": "orch-partner:1:https://relay.acme.example:rl_aaaaaaaaaa:JBRSZARYYEX1F697KNRW2R1XWZ1DXHSS:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gscli",
+   "ok": false
+  },
+  {
+   "text": "orch-partner:1:https://relay.acme.example:rl_aaaaaaaaaa:jbrszaryyex1f697knrw2r1xwz1dxhss:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": false
+  },
+  {
+   "text": "orch-partner:1:https://relay.acme.example:rl_aaaaaaaaaa:JBRSZARYYEX1F697KNRW2R1XWZ1DXHS:pi_cccccccccc:Ym_ums-cYh7JaWNwVUbtcPzO0O6I-5y9kM-5gsclikg",
+   "ok": false
   }
  ]
 }

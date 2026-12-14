@@ -251,3 +251,17 @@ def test_the_goal_is_judged_on_exact_seconds_not_rounded_minutes():
 
 def test_a_group_without_a_start_time_is_left_out():
     assert audit.group_minutes([{**pr(1), "createdAt": None}]) == {"groups": [], "middle": None}
+
+
+def test_a_repository_with_capitals_still_counts_the_queues_alone_merge(ws):
+    """ORCH-3824: GitHub's url has the real case; the queue's keys are lower case."""
+    entry(ws, 5, at(22), at(22, 10))
+    row = dict(pr(5), url="https://github.com/Acme/App/pull/5")
+    b = audit.merges(
+        AuditGitHub([row], marked={f"{5:040d}"}),
+        "Acme/App",
+        "develop",
+        at(0),
+        frozenset({"https://github.com/acme/app/pull/5"}),
+    )
+    assert [r["number"] for r in b["alone"]] == [5] and b["by_person"] == []

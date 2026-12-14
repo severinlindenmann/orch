@@ -436,3 +436,49 @@ def test_ticket_list_ext_gives_only_tickets_with_that_addon_data(proj, run):
     assert json.loads(run("ticket", "list", "--ext", "relay", "--json")[1]) == []  # done: only with --all
     assert {b, c} <= {r["id"] for r in json.loads(run("ticket", "list", "--json")[1])}
     assert tickets.list_all(proj, ext="relay")[0]["id"] == a
+
+
+def test_a_loop_without_a_registry_entry_is_alive_while_its_heartbeat_is_fresh(proj, monkeypatch):
+    """ORCH-3906: `python -m orch_monitor run` started by hand: not in running.json, .orch/run/<add-on>/alive
+    fresh (the Monitor touches it with every now.json)."""
+    import os
+    import time
+
+    from orch import services
+
+    monkeypatch.setattr(services, "_services", lambda root: {"monitor": {}})
+    monkeypatch.setattr(services, "running", lambda **_: [])
+    now = proj / ".orch" / "run" / "monitor" / "alive"
+    now.parent.mkdir(parents=True, exist_ok=True)
+    now.write_text("", encoding="utf-8")
+    (row,) = services.workspace_rows(proj)
+    assert row["running"] is True and not any(r["id"] == "core:down:monitor" for r in compute(proj))
+    old = time.time() - 600  # the loop stopped writing: really not running
+    os.utime(now, (old, old))
+    (row,) = services.workspace_rows(proj)
+    assert row["running"] is False
+    now.unlink()
+    (row,) = services.workspace_rows(proj)
+    assert row["running"] is False
+
+
+def test_a_start_hold_over_30_minutes_is_named_until_it_is_lifted(proj, run):
+    """ORCH-4047: 38 tickets waited 36 h on "Monitor: Processor overloaded" after the load was fine again."""
+    from orch import startask
+
+    run("init")
+    old, fresh = _ticket(run, "Old"), _ticket(run, "Fresh")
+    for tid in (old, fresh):
+        startask.hold(proj, tid, startask.Wait("hello", "Monitor: Processor overloaded.", None))
+
+    def op(t):
+        t["waiting_on"]["at"] = "2026-12-10T17:33:00Z"
+
+    tickets.apply_op(proj, old, op, by="human:t")
+    (row,) = _rows(run)
+    key = tickets.load(proj, old).get("key") or old
+    assert row["id"] == f"core:wait:{old}" and row["kind"] == "overdue-wait"
+    assert '"Monitor: Processor overloaded."' in row["text"] and "longer than a hold lasts" in row["text"]
+    assert row["cli"] == f"orch run start {key}" and row["since"] == "2026-12-10T17:33:00Z"
+    assert startask.lift(proj, old, "hello", "fine again")
+    assert _rows(run) == []

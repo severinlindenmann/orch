@@ -54,6 +54,10 @@ MAX_EVENTS = 20
 STALE = 300  # seconds: the regular check runs every minute; a last check older than this is out of date
 RECOVERED_SHOWN = 3600  # seconds the page says a failing service runs fine again
 AFFECTED_CHARS = 100  # the affected work in one alert sentence, so the count and the suggestion still fit
+ASK_PAUSE = (
+    3600  # seconds: after orch refused a question (a closed ticket, ...) it is not asked again before this
+)
+CLOSED = ("done", "dropped")  # ticket states the core refuses a question on (closed_ticket)
 
 
 def clock() -> float:
@@ -204,6 +208,60 @@ def just_started(root: Path, sid: str) -> bool:
 
 
 ENDED_TEXT = "Ended by itself without an error"
+NOT_LOADED_TEXT = "Not loaded on this computer, so nothing starts it again"
+
+
+def _stat(path: Path) -> os.stat_result:
+    """os.stat, on its own so a test can deny it for this check only (not for pytest itself)."""
+    return os.stat(path)
+
+
+def missing_folder(root: Path, rec: dict) -> str | None:
+    """The service's own folder or the folder it shares, when it is gone (a removed working copy): such a job can
+    never run, and launchd starts it again and again. Only a folder that is really not there counts; one the
+    computer does not let orch look at (macOS privacy) is not called missing. Adopted jobs are the person's own."""
+    if rec.get("adopted") is not None:
+        return None
+    dirs = [root / str(rec.get("cwd") or ".")]
+    share = rec.get("share")
+    if isinstance(share, dict) and isinstance(share.get("dir"), str) and share["dir"]:
+        dirs.append(Path(share["dir"]))
+    for d in dirs:
+        try:
+            _stat(d)
+        except (FileNotFoundError, NotADirectoryError):
+            return str(d)
+        except (OSError, ValueError):  # PermissionError and the like: cannot tell, so not missing
+            continue
+    return None
+
+
+def down_reason(root: Path, rec: dict, st: drivers.Status | None) -> dict | None:
+    """Why a service that should run is down for good and will not come back by itself: {"why", "text"}, else
+    None. A job that is not loaded, or whose folder is gone, is shown once as stopped with the reason, never
+    counted as failing once per pass (ORCH-3659)."""
+    if st is None or st.running:
+        return None
+    gone = missing_folder(root, rec)
+    if gone:
+        return {"why": "folder", "text": f"Its folder {gone} is missing"}
+    if st.loaded is False and not st.starting:
+        return {"why": "not_loaded", "text": NOT_LOADED_TEXT}
+    return None
+
+
+ASK = object()  # health(owner=ASK): look up who listens on the port now (lsof, ps)
+
+
+def _owner_seen(rec: dict, st: drivers.Status | None, w: dict, stale: bool) -> object:
+    """The last check's answer to "does the service own its port" while it still fits (same process, same port,
+    checked recently), so a page poll does not run lsof and ps for every service again (ORCH-3853); else ASK."""
+    o = w.get("owner")
+    if stale or not isinstance(o, dict) or not (st and st.running and st.pid):
+        return ASK
+    if o.get("pid") != st.pid or o.get("port") != rec.get("port") or o.get("own") not in (True, False, None):
+        return ASK
+    return o["own"]
 
 
 def health(
@@ -212,14 +270,21 @@ def health(
     wanted: bool = True,
     starting: bool = False,
     ended: bool = False,
+    down: dict | None = None,
+    owner: object = ASK,
+    seen: dict | None = None,
 ) -> dict:
     """{"ok", "how", "text"} in plain words (the mockup's health line). `starting`: just started through orch.
-    `ended`: it ran once and ended cleanly (exit 0) and the computer did not start it again: not a failure."""
+    `ended`: it ran once and ended cleanly (exit 0) and the computer did not start it again: not a failure.
+    `owner`: who listens on the port as the last check found it (owns_port's answer); ASK = look now. `seen` gets
+    the answer under "own" when it was looked up now."""
     port = rec.get("port")
     how = "answers on its address" if port else "process alive"
     alive = bool(st and st.running)
     if not wanted and not alive:
         return {"ok": False, "how": how, "text": "Stopped, so not checked"}
+    if down and not alive:
+        return {"ok": False, "down": down["why"], "how": how, "text": down["text"]}
     if not alive and ended:
         return {"ok": False, "ended": True, "how": how, "text": ENDED_TEXT}
     if not alive:
@@ -228,7 +293,11 @@ def health(
         if starting:
             return {"ok": False, "starting": True, "how": how, "text": "Starting…"}
         return {"ok": False, "how": how, "text": "Alive, but does not answer on its address"}
-    if port and owns_port(st.pid, port) is False:
+    if owner is ASK and port:
+        owner = owns_port(st.pid, port)
+        if seen is not None:
+            seen["own"] = owner
+    if port and owner is False:
         return {"ok": False, "how": how, "text": "Alive, but another program answers on its address"}
     return {"ok": True, "how": how, "text": "Answers on its address" if port else "Process alive"}
 
@@ -257,8 +326,36 @@ def _watch(state: dict) -> dict:
     return w
 
 
-def _save_watch(root: Path, sid: str, w: dict) -> None:
-    store.update_state(root, sid, watch=w)
+# what a check pass decides itself, never a start through orch
+PASS_KEYS = ("checked_at", "question", "ask_refused", "owner")
+
+
+def _gen(state: dict) -> int:
+    g = state.get("gen")
+    return g if isinstance(g, int) and not isinstance(g, bool) else 0
+
+
+def _save_watch(root: Path, sid: str, w: dict, base: dict | None = None) -> None:
+    """Write `w` as the service's watch numbers. `base` is a check pass's {"gen": n}: when a start, stop or restart
+    through orch (store.mark, note_own_start) came in since the pass read the file, the numbers that start wrote win
+    (its restart baseline, its cleared count) and only the pass's own keys are taken; `w` then holds the merged
+    numbers, so the rest of the pass decides on them (ORCH-3846)."""
+    merged: dict = {}
+
+    def change(d: dict) -> None:
+        if base is None or _gen(d) == base["gen"]:
+            d["watch"] = dict(w)
+            return
+        kept = _watch(d)
+        kept.update({k: w.get(k) for k in PASS_KEYS})
+        d["watch"] = kept
+        merged.update(kept)
+        base["gen"] = _gen(d)
+
+    store.change_state(root, sid, change)
+    if merged:
+        w.clear()
+        w.update(_watch({"watch": merged}))
 
 
 def depends_of(rec: dict) -> list[str]:
@@ -298,10 +395,12 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     state = read_state(root, rec["id"])
     w = _watch(state)
     wanted = state.get("running") if isinstance(state.get("running"), bool) else bool(st and st.running)
-    h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True)
-    failing = w["failing"] and wanted
+    down = down_reason(root, rec, st) if wanted else None
     age = _stamp_age(w.get("checked_at")) if w.get("checked_at") else None
     stale = age is not None and age > STALE
+    owner = _owner_seen(rec, st, w, stale or age is None)
+    h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True, down, owner)
+    failing = w["failing"] and wanted and not down
     n = len([t for t in w["events"] if t > clock() - WINDOW]) if failing and not stale else 0
     if n and not h["ok"]:
         h["text"] += f": it failed {_times(n)} in the last 10 minutes"
@@ -404,7 +503,12 @@ def _own_ticket(root: Path, name: str) -> str:
     listing = orch(root, "ticket", "list", "--all")
     rows = listing.get("tickets", []) if isinstance(listing, dict) else listing
     for t in rows if isinstance(rows, list) else []:
-        if isinstance(t, dict) and t.get("title") == title and isinstance(t.get("id"), str):
+        if (
+            isinstance(t, dict)
+            and t.get("title") == title
+            and isinstance(t.get("id"), str)
+            and t.get("status") not in CLOSED  # a closed one refuses every question: a new one is made
+        ):
             return t["id"]
     t = orch(root, "ticket", "new", title, write=True)
     t = t.get("ticket", t) if isinstance(t, dict) else {}
@@ -413,9 +517,26 @@ def _own_ticket(root: Path, name: str) -> str:
     return t["id"]
 
 
+def _is_open(root: Path, ticket: str) -> bool:
+    """False when the ticket is closed (done or dropped: the core refuses a question there) or gone."""
+    try:
+        t = orch(root, "ticket", "show", ticket)
+    except Refused:
+        return False
+    t = t.get("ticket", t) if isinstance(t, dict) else {}
+    return isinstance(t, dict) and t.get("status") not in CLOSED
+
+
 def _ticket_for(root: Path, rec: dict) -> str:
+    """The ticket that made the service while it is open, else the ticket the add-on keeps for it (ORCH-3659:
+    asking on a closed ticket is refused, and it was asked again every minute)."""
     mb = rec.get("made_by")
-    if isinstance(mb, dict) and isinstance(mb.get("ticket"), str) and mb["ticket"]:
+    if (
+        isinstance(mb, dict)
+        and isinstance(mb.get("ticket"), str)
+        and mb["ticket"]
+        and _is_open(root, mb["ticket"])
+    ):
         return mb["ticket"]
     return _own_ticket(root, rec["name"])
 
@@ -452,7 +573,7 @@ def _open_asked(root: Path, ticket: str, shown: str) -> str | None:
 # ---------------------------------------------------------------- one pass
 
 
-def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict) -> str | None:
+def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict, base: dict | None = None) -> str | None:
     """Read the open question; act once on its answer. Returns what happened (plain words) or None."""
     q = w["question"]
     if not q or not q.get("open"):
@@ -460,21 +581,21 @@ def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict) -> str | None:
     got = _question(root, q["ticket"], q["id"])
     if got is None or got.get("taken_back"):
         q["open"] = False  # gone or taken back by someone: nothing to act on, no new question this time
-        _save_watch(root, rec["id"], w)
+        _save_watch(root, rec["id"], w, base)
         return None
     answer = got.get("answer")
     if answer is None:
         return None
     q["open"] = False
     q["answer"] = str(answer)[:40]
-    _save_watch(root, rec["id"], w)  # written before acting: an answer is acted on once, never twice
+    _save_watch(root, rec["id"], w, base)  # written before acting: an answer is acted on once, never twice
     word = str(answer).strip().lower()
     if word in ("restart", "stop"):
         try:
             getattr(drv, word)(spec)
         except Refused as e:  # the answer is used up: say why on the ticket and ask again on the next pass
             w["question"] = None
-            _save_watch(root, rec["id"], w)
+            _save_watch(root, rec["id"], w, base)
             try:  # the tool's own words stay in this output, not on the ticket
                 orch(
                     root,
@@ -487,15 +608,23 @@ def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict) -> str | None:
                 pass
             return f"Could not {word} {rec['name']} ({e}); orch asks again (answer on {q['ticket']})."
     if word == "restart":
-        store.mark(root, rec["id"], True)
+        gen = store.mark(root, rec["id"], True)
+        if (
+            base is not None and gen == base["gen"] + 1
+        ):  # only the pass's own change: its numbers are not stale
+            base["gen"] = gen
         _rebase(drv, spec, w)
         w.update(failing=False, events=[], healthy_since=None, question=None)
-        _save_watch(root, rec["id"], w)
+        _save_watch(root, rec["id"], w, base)
         return f"Restarted {rec['name']} (answer on {q['ticket']})."
     if word == "stop":
-        store.mark(root, rec["id"], False)
+        gen = store.mark(root, rec["id"], False)
+        if (
+            base is not None and gen == base["gen"] + 1
+        ):  # only the pass's own change: its numbers are not stale
+            base["gen"] = gen
         w.update(failing=False, events=[], healthy_since=None, question=None)
-        _save_watch(root, rec["id"], w)
+        _save_watch(root, rec["id"], w, base)
         return f"Stopped {rec['name']} (answer on {q['ticket']})."
     orch(
         root,
@@ -541,33 +670,72 @@ def _rebase(drv, spec, w: dict) -> None:
 
 
 def note_own_start(root: Path, drv, spec) -> None:
-    """Called after start / restart through orch."""
-    w = _watch(read_state(root, spec.sid))
-    _rebase(drv, spec, w)
-    _save_watch(root, spec.sid, w)
+    """Called after start / restart through orch. Counted in `gen`, so a check pass running meanwhile keeps this
+    baseline instead of its old one (ORCH-3846)."""
+    runs = _runs(drv, spec)  # asked before the lock: the service tool may be slow
+
+    def change(d: dict) -> None:
+        w = _watch(d)
+        w["runs"] = runs
+        d["watch"] = w
+        store.bump(d)
+
+    store.change_state(root, spec.sid, change)
 
 
 def check_one(root: Path, drv, rec: dict, spec) -> dict:
     """One service: health, counting, the question and its answer. Returns the row extras plus `did`."""
     sid = rec["id"]
     now = clock()
-    w = _watch(read_state(root, sid))
+    state = read_state(root, sid)
+    w = _watch(state)
+    base = {"gen": _gen(state)}  # a start, stop or restart through orch after this read wins over this copy
     w["checked_at"] = _iso(now)  # the page tells a fresh check from data that is out of date
-    did = _act_on_answer(root, drv, rec, spec, w)
+    did = _act_on_answer(root, drv, rec, spec, w, base)
 
     st = drv.status(spec)
     wanted = wanted_running(root, sid, st)
     runs = _runs(drv, spec)
     ended = wanted and _ended_cleanly(drv, spec, st, runs, w.get("runs"))
     w["ended"] = ended  # the list says the same as this check (row_extra)
-    h = health(rec, st, wanted, just_started(root, sid), ended)
+    down = down_reason(root, rec, st) if wanted else None
+    seen: dict = {}
+    h = health(rec, st, wanted, just_started(root, sid), ended, down, ASK, seen)
+    w.pop("owner", None)
+    if "own" in seen and st and st.pid:  # the page reuses this answer until the next check
+        w["owner"] = {"pid": st.pid, "port": rec.get("port"), "own": seen["own"]}
     if not wanted:  # stopped by the person: nothing to watch; an open question is no longer needed
         if w["question"] and w["question"].get("open"):
             _take_back(root, w, f"{rec['name']} was stopped.")
-        w.update(failing=False, events=[], healthy_since=None, question=None, recovered=None)
+        w.update(
+            failing=False, events=[], healthy_since=None, question=None, recovered=None, ask_refused=None
+        )
+        w.pop("down", None)
         w["runs"] = _runs(drv, spec)
-        _save_watch(root, sid, w)
+        _save_watch(root, sid, w, base)
         return {"id": sid, "name": rec["name"], "health": h, "failing": False, "did": did}
+    if down:  # down for good: shown once with the reason, never counted as a failure on every pass
+        if w["question"] and w["question"].get("open"):
+            _take_back(root, w, f"{rec['name']}: {h['text'][:1].lower()}{h['text'][1:]}.")
+        first = w.get("down") != h["text"]  # stopped and said once per reason, not on every pass
+        stopped = True
+        if first and down["why"] == "folder" and st is not None and st.loaded is not False:
+            try:  # launchd would start it again and again: take it off the computer's list, the record stays
+                drv.stop(spec)
+                did = did or f"Stopped {rec['name']}: {h['text'][:1].lower()}{h['text'][1:]}."
+            except Refused as e:  # not kept as said: the next pass tries to stop it again
+                stopped = False
+                did = did or f"Could not stop {rec['name']} ({e})."
+        elif first:
+            did = did or f"{rec['name']}: {h['text']}."
+        w.update(
+            failing=False, events=[], healthy_since=None, question=None, recovered=None, ask_refused=None
+        )
+        w["down"] = h["text"] if stopped else None
+        w["runs"] = _runs(drv, spec)
+        _save_watch(root, sid, w, base)
+        return {"id": sid, "name": rec["name"], "health": h, "failing": False, "did": did, "unhealthy": False}
+    w.pop("down", None)
 
     events = [t for t in w["events"] if t > now - WINDOW]
     new = 0
@@ -590,42 +758,18 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         if w["question"] and w["question"].get("open"):
             _take_back(root, w, f"{rec['name']} runs fine again for 10 minutes.")
         w["recovered"] = {"at": _iso(now), "since": _iso(w["healthy_since"])}
-        w.update(failing=False, events=[], question=None)
+        w.update(failing=False, events=[], question=None, ask_refused=None)
         did = did or f"{rec['name']} runs fine again."
 
-    _save_watch(root, sid, w)  # the counts are kept even when asking is refused below
-    if w["failing"] and w["question"] is None:
-        ticket = _ticket_for(root, rec)
-        n = len([t for t in w["events"] if t > now - WINDOW])
-        shown = shown_name(root, rec)
-        suggested = "Look into it" if n >= MANY else "Restart"
-        qid = _open_asked(root, ticket, shown)  # asked before, but that pass ended before it saved the id
-        if qid is None:
-            q = orch(
-                root,
-                "ask",
-                ticket,
-                question_text(shown, max(n, LIMIT), depends_of(rec)),
-                *(x for o in OPTIONS for x in ("--option", o)),
-                "--recommend",
-                suggested,
-                "--kind",
-                QUESTION_KIND,  # an add-on's own question: Services picks up the answer, no helper is started
-                write=True,
-            )
-            q = q.get("question", q) if isinstance(q, dict) else {}
-            if not isinstance(q.get("id"), str):
-                raise Refused("orch did not say which question it asked. Try again in a moment.")
-            qid = q["id"]
-        w["question"] = {
-            "ticket": ticket,
-            "id": qid,
-            "open": True,
-            "asked_at": _iso(now),
-            "suggested": suggested,
-        }
-        did = did or f"Asked about {rec['name']} on {ticket}."
-    _save_watch(root, sid, w)
+    _save_watch(root, sid, w, base)  # the counts are kept even when asking is refused below
+    if w["failing"] and w["question"] is None and not _ask_paused(w, now):
+        try:
+            asked = _ask(root, rec, w, now)
+            did = did or asked
+        except Refused as e:  # not asked again on every pass: the next try is ASK_PAUSE later
+            w["ask_refused"] = {"at": now, "why": str(e)[:200]}
+            did = did or f"Could not ask about {rec['name']} ({e}); orch tries again in an hour."
+    _save_watch(root, sid, w, base)
     return {
         "id": sid,
         "name": rec["name"],
@@ -635,6 +779,47 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
         # `check` says it even before it counts as failing (never "all as expected"); a clean end is expected
         "unhealthy": not h["ok"] and not ended,
     }
+
+
+def _ask_paused(w: dict, now: float) -> bool:
+    r = w.get("ask_refused")
+    at = r.get("at") if isinstance(r, dict) else None
+    return isinstance(at, (int, float)) and 0 <= now - at < ASK_PAUSE
+
+
+def _ask(root: Path, rec: dict, w: dict, now: float) -> str:
+    """Raise the one question on an open ticket and keep its id in `w`. Refused when orch refuses it."""
+    ticket = _ticket_for(root, rec)
+    n = len([t for t in w["events"] if t > now - WINDOW])
+    shown = shown_name(root, rec)
+    suggested = "Look into it" if n >= MANY else "Restart"
+    qid = _open_asked(root, ticket, shown)  # asked before, but that pass ended before it saved the id
+    if qid is None:
+        q = orch(
+            root,
+            "ask",
+            ticket,
+            question_text(shown, max(n, LIMIT), depends_of(rec)),
+            *(x for o in OPTIONS for x in ("--option", o)),
+            "--recommend",
+            suggested,
+            "--kind",
+            QUESTION_KIND,  # an add-on's own question: Services picks up the answer, no helper is started
+            write=True,
+        )
+        q = q.get("question", q) if isinstance(q, dict) else {}
+        if not isinstance(q.get("id"), str):
+            raise Refused("orch did not say which question it asked. Try again in a moment.")
+        qid = q["id"]
+    w["question"] = {
+        "ticket": ticket,
+        "id": qid,
+        "open": True,
+        "asked_at": _iso(now),
+        "suggested": suggested,
+    }
+    w["ask_refused"] = None
+    return f"Asked about {rec['name']} on {ticket}."
 
 
 def _take_back(root: Path, w: dict, why: str) -> None:

@@ -288,7 +288,7 @@ def test_a_taken_port_gives_a_plain_message_not_a_traceback(tmp_path, monkeypatc
     from orch_dashboard import cli
 
     (tmp_path / ".orch").mkdir()
-    monkeypatch.setattr(cli.service, "running", lambda root: None)
+    monkeypatch.setattr(cli.service, "running", lambda root, **k: None)
     monkeypatch.setattr(cli, "_listen", lambda root: (None, None))
 
     def busy(*a, **k):
@@ -306,7 +306,7 @@ def test_orch_dashboard_while_the_background_one_runs_prints_its_link(tmp_path, 
 
     (tmp_path / ".orch").mkdir()
     monkeypatch.setattr(cli.service, "_record", lambda root: {"pid": os.getpid() + 1})
-    monkeypatch.setattr(cli.service, "running", lambda root: {"pid": os.getpid() + 1, "port": 8420})
+    monkeypatch.setattr(cli.service, "running", lambda root, **k: {"pid": os.getpid() + 1, "port": 8420})
     monkeypatch.setattr(cli, "make_server", lambda *a, **k: pytest.fail("must not bind"))
     assert cli.main(["--dir", str(tmp_path)]) == 0
     assert "The dashboard already runs for" in capsys.readouterr().out
@@ -327,7 +327,7 @@ def test_orch_dashboard_while_the_background_one_runs_prints_its_link(tmp_path, 
     # a self-update restart is the same pid: it binds its port again, and its record is not even checked
     monkeypatch.setattr(cli.service, "_record", lambda root: {"pid": os.getpid()})
     monkeypatch.setattr(
-        cli.service, "running", lambda root: pytest.fail("must not verify (it drops the file)")
+        cli.service, "running", lambda root, **k: pytest.fail("must not verify (it drops the file)")
     )
     assert cli._running_elsewhere(tmp_path) is None
 

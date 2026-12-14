@@ -116,12 +116,48 @@ def save_meeting(root: Path, m: dict) -> None:
     store._atomic_write(folder(root) / f"{m['id']}.json", json.dumps(m, ensure_ascii=False, indent=2) + "\n")
 
 
-def all_meetings(root: Path) -> list[dict]:
+_ROW_CACHE: dict[str, tuple[int, int, dict]] = {}
+
+
+def _row_fields(m: dict) -> dict:
+    """What the list and the Today tile show; the transcript and the text of steps stay out of memory."""
+    steps = m.get("steps") if isinstance(m.get("steps"), list) else []
+    return {
+        **{k: m.get(k) for k in ("id", "title", "started", "minutes", "people", "source", "arrived")},
+        "summary": bool(m.get("summary")),
+        "steps": [{"ticket": s.get("ticket")} for s in steps if isinstance(s, dict)],
+    }
+
+
+def all_meetings(root: Path, rows_only: bool = False) -> list[dict]:
+    """Every meeting, newest first. rows_only: just the row fields, from a cache keyed by file time and size,
+    so a Today page load does not read every transcript again (a transcript can be 20,000 lines)."""
     out = []
     d = folder(root)
-    for f in sorted(d.glob("m_*.json")) if d.is_dir() else []:
-        with contextlib.suppress(Refused):
-            out.append(load(root, f.stem))
+    files = sorted(d.glob("m_*.json")) if d.is_dir() else []
+    if rows_only:
+        seen_keys = set()
+        for f in files:
+            key = str(f)
+            seen_keys.add(key)
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            hit = _ROW_CACHE.get(key)
+            if hit and hit[:2] == (st.st_mtime_ns, st.st_size):
+                out.append(hit[2])
+                continue
+            with contextlib.suppress(Refused):
+                row = _row_fields(load(root, f.stem))
+                _ROW_CACHE[key] = (st.st_mtime_ns, st.st_size, row)
+                out.append(row)
+        for key in [k for k in _ROW_CACHE if k.startswith(str(d)) and k not in seen_keys]:
+            _ROW_CACHE.pop(key, None)
+    else:
+        for f in files:
+            with contextlib.suppress(Refused):
+                out.append(load(root, f.stem))
     out.sort(key=lambda m: str(m.get("started") or ""), reverse=True)
     return out
 

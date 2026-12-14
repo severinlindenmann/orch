@@ -232,13 +232,14 @@ test('the status line under Your helper: ready, working on a ticket, not running
   assert.equal(nodes(line(), n => n.attrs?.['data-action'] === 'start')[0].attrs.className, 'btn outline sm', 'starting is never the filled button');
   c.window.DashHelpers.helperStartReason = () => 'The Claude sign-in stopped working.';
   assert.match(line().textContent, /^Stopped · The Claude sign-in stopped working/);
-  assert.match(line().textContent, /See what to fix/);
-  // ORCH-3402: a helper never signed in here stopped nothing; the banner by the message box says its sign-in step
+  assert.doesNotMatch(line().textContent, /See what to fix/, 'ORCH-3732: the action is once, in the banner by the message box');
+  // ORCH-3402: a helper never signed in here stopped nothing; ORCH-3732: the banner by the message box says the one
+  // sentence of every page with its Sign in, the header only the state
   c.window.DashHelpers = {...require('../src/orch_dashboard/web/helpers.js'), helperRows:() => []};
   c.state.services = [];
   c.state.logins = {items:[{name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, sign_in:'codex login'}]};
-  assert.match(line().textContent, /^Not signed in yetSee what to fix$/);
-  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Codex is not signed in yet. Open a terminal and run codex login.');
+  assert.match(line().textContent, /^Not signed in yet$/);
+  assert.equal(require('node:vm').runInContext('chatHelperBlocked()', c), 'Codex is not signed in yet. Helpers start no new work until you sign in.');
 });
 test('files on a message are small cards that open the file from the Chat ticket', () => {
   const c = context();
@@ -388,4 +389,40 @@ test('an unsure item gets one card with up to three tickets, New ticket and Keep
   const box = c.chatComposer(null);
   const chip = nodes(box, n => n.attrs?.['data-chat-action'] === 'jump-unsure');
   assert.equal(chip.length, 1); assert.match(chip[0].textContent, /1 needs you/);
+});
+// ORCH-3929: a sent message shows in the thread at once, dimmed, with "Sending"
+test('a message just sent is a pending row with its text and a Sending state', () => {
+  const c = context();
+  const row = c.chatPendingRow({id:'out-1', text:'hello there', files:[], at:'2026-12-11T10:00:00Z'});
+  assert.match(row.textContent, /hello there/);
+  assert.match(row.textContent, /Sending/);
+});
+test('a sent message row says Sent until the thread lists the same words, then goes', () => {
+  const c = context(), ui = vm.runInContext('chatUi', c);
+  ui.outgoing.set('chat', {id:'out-2', text:'hi', files:[], at:'2026-12-11T10:00:00Z', sent:true});
+  assert.match(c.chatOutgoing('chat', [])[0].textContent, /Sent/);
+  assert.equal(c.chatOutgoing('chat', [{by:'you', text:'hi', at:'2026-12-11T10:00:01Z'}]), null);
+  assert.equal(ui.outgoing.has('chat'), false);
+});
+// ORCH-3707: Send kept the box open; what was typed during the send is never wiped, and another chat's box is left alone.
+test('words typed while a message is being sent stay in the box', async () => {
+  const c = context();
+  let release;
+  c.window.orchAct = () => new Promise(r => { release = r; });
+  const box = {value:'a', style:{height:'40px'}, getAttribute:k => (k === 'data-thread' ? 'chat' : null)};
+  const other = {value:'a', style:{}, getAttribute:k => (k === 'data-thread' ? 'g_other' : null)};
+  c.document.querySelector = () => null;
+  c.document.querySelectorAll = () => [other, box];
+  vm.runInContext("chatUi.drafts.chat = 'a'", c);
+  const sending = c.chatSend();
+  vm.runInContext("chatUi.drafts.chat = 'a b'", c); box.value = 'a b';  // typed before the answer
+  release({ok:true});
+  await sending;
+  assert.equal(vm.runInContext('chatUi.drafts.chat', c), 'a b');
+  assert.equal(box.value, 'a b');
+  // unchanged during the send: this thread's box is cleared, never another one
+  vm.runInContext("chatUi.drafts.chat = 'next'", c); box.value = 'next';
+  const again = c.chatSend(); release({ok:true}); await again;
+  assert.equal(vm.runInContext('chatUi.drafts.chat', c), '');
+  assert.equal(box.value, ''); assert.equal(other.value, 'a');
 });

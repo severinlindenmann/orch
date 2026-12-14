@@ -57,7 +57,11 @@
 <dialog id="delete-dialog" class="dialog" aria-labelledby="delete-title">
 <h2 id="delete-title">Delete this meeting from Personal?</h2>
 <p class="meta" id="delete-what"></p>
-<p class="muted" id="delete-more">Its transcript, summary and next steps leave Personal. Tickets already made stay. Your recorder on this computer still has it; delete it there too if you want it gone.</p>
+<p class="muted" id="delete-more">Its transcript, summary and next steps leave Personal. Your recorder on this computer still has it.</p>
+<div class="stack-sm" id="delete-tickets" hidden>
+<label class="check-label"><input type="checkbox" id="delete-from"><span id="delete-from-text"></span></label>
+<p class="meta">The tickets themselves stay; only the attached meeting goes.</p>
+</div>
 <div class="actions"><button class="btn ghost" type="button" id="delete-cancel">Cancel</button><button class="btn danger" type="button" id="delete-ok">Delete</button></div>
 </dialog>
 <dialog id="dates-dialog" class="dialog" aria-labelledby="dates-title">

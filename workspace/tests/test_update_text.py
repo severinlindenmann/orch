@@ -34,7 +34,7 @@ def source(proj, github, uv_calls, monkeypatch):  # noqa: F811
     monkeypatch.setattr(addons, "_source_sha", lambda: state["sha"])
     monkeypatch.setattr(addons, "_release_title", lambda: state["title"])
     monkeypatch.setattr(addons, "discover", lambda: {"dashboard": {"version": state["addon"]}})
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
 
     def install(args):
         uv_calls.append(args)
@@ -91,7 +91,7 @@ def test_update_never_shows_a_companion_release_title(proj, run, source, monkeyp
 
 def test_unchanged_with_nothing_running_prints_only_up_to_date(proj, run, source, monkeypatch):  # noqa: F811
     source["next"] = {}
-    monkeypatch.setattr(services, "running", lambda: [])
+    monkeypatch.setattr(services, "running", lambda **_: [])
     code, out, err = run("update")
     out = _strip(out)
     assert code == 0, err
@@ -141,6 +141,11 @@ class Fleet:
         monkeypatch.setattr(services, "_call", self.call)
         monkeypatch.setattr(services, "stop", self.stop)
         monkeypatch.setattr(services, "start", self.start)
+        # the fake pids are real pids here (100 is a background daemon on GitHub's macOS runners): no
+        # add-on counts as left in the background band unless a test says so (ORCH-3662)
+        from orch import normalprio
+
+        monkeypatch.setattr(normalprio, "low", lambda pid: False)
 
     def call(self, root, name, m, sub, launch=None, restart=False):
         assert sub == "status"  # the proof of life comes from the add-on itself
@@ -148,7 +153,7 @@ class Fleet:
             return {"running": False}
         return {"running": True, "pid": self.pids[(str(root), name)]}
 
-    def running(self):
+    def running(self, **_):
         rows = [{"workspace": w, "addon": a, "pid": p} for (w, a), p in self.pids.items()]
         return [*rows, {"workspace": str(self.ws[0]), "addon": "dead", "pid": 999}]
 
@@ -263,7 +268,7 @@ def test_sha_only(proj, run, source):  # noqa: F811
 def test_service_filter_preserves_other_records(proj, monkeypatch):
     (proj / ".orch").mkdir()
     entries = [{"workspace": str(proj.resolve()), "addon": n, "pid": 123} for n in ("dashboard", "focus")]
-    monkeypatch.setattr(services, "running", lambda: entries)
+    monkeypatch.setattr(services, "running", lambda **_: entries)
     monkeypatch.setattr(
         services, "_services", lambda root: {n: {} for n in ("dashboard", "focus", "automation")}
     )

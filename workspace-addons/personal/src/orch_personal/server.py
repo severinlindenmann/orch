@@ -1,8 +1,10 @@
 """The Personal page: a loopback server behind the dashboard.
 
 Notes are private, so every /api/ request (read or write) must come through the dashboard, which vouches that the
-person sent it (`X-Orch-Person`, checked against the core's vouch key), and pass the shared UI origin fence. Opened
-any other way, the page says to open Personal from the dashboard. Reads and writes call the same code as the CLI
+person sent it (`X-Orch-Person`, checked against the core's vouch key), and pass the shared UI origin fence. The
+dashboard gives that vouch only for the owner's own ways in (ORCH-3948); another signed-in person, vouched only
+to read (`X-Orch-Reader`), is told whose Personal it is. Opened any other way, the page says to open Personal
+from the dashboard. Reads and writes call the same code as the CLI
 (api.py), as the person: helpers never reach Personal through this page.
 """
 
@@ -61,6 +63,9 @@ TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
 FROM_DASHBOARD = "Open Personal from the dashboard: orch start, then Add-ons > Personal."
+# A person signed in to the dashboard who is not its owner (ORCH-3948): Personal is the owner's alone.
+NOT_YOURS = "Only {who} can open Personal here. You are signed in as someone else."
+NOT_YOURS_NOBODY = "the person who runs this workspace"
 OPS = (
     "add",
     "remove",
@@ -116,6 +121,27 @@ def _vouch_key(root: Path) -> str | None:
         return None
 
 
+def _read_vouch_key(root: Path) -> str | None:
+    try:
+        from orch.pagesession import read_vouch_key
+
+        return read_vouch_key(root) or None
+    except Exception:  # noqa: BLE001 - no core key: nobody is vouched for
+        return None
+
+
+def _owner_name(root: Path) -> str:
+    """The owner's name from the workspace's people list, or "" when there is none (or it cannot be read)."""
+    try:
+        from orch import people
+
+        p = people.owner(people.load(root))
+    except Exception:  # noqa: BLE001 - no list, a broken one or no core: no name to show
+        return ""
+    name = p.get("name") if p else None
+    return name.strip() if isinstance(name, str) else ""
+
+
 def _person() -> api.Who:
     try:
         name = getpass.getuser()
@@ -127,9 +153,10 @@ def _person() -> api.Who:
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
-    def __init__(self, *args, root: Path, vouch=None, **kwargs):
+    def __init__(self, *args, root: Path, vouch=None, read_vouch=None, **kwargs):
         self.root = root
         self.vouch = vouch if vouch is not None else (lambda: _vouch_key(root))
+        self.read_vouch = read_vouch if read_vouch is not None else (lambda: _read_vouch_key(root))
         self.nonce = os.environ.get("ORCH_PERSONAL_NONCE", "")
         super().__init__(*args, **kwargs)
 
@@ -154,6 +181,21 @@ class Handler(BaseHTTPRequestHandler):
         sent = self.headers.get("X-Orch-Person") or ""
         key = self.vouch()
         return bool(key and sent) and hmac.compare_digest(sent.encode(), key.encode())
+
+    def _read_vouched(self) -> bool:
+        """The dashboard vouches only that a signed-in person reads (X-Orch-Reader): someone who is not the owner
+        (the owner's own ways in get X-Orch-Person, ORCH-3948)."""
+        sent = self.headers.get("X-Orch-Reader") or ""
+        key = self.read_vouch()
+        return bool(key and sent) and hmac.compare_digest(sent.encode(), key.encode())
+
+    def _not_vouched(self):
+        """No /api/ without the owner's vouch. A signed-in person who is not the owner learns whose Personal it
+        is (ORCH-3948); anyone else is told to open it from the dashboard."""
+        if self._read_vouched():
+            owner = _owner_name(self.root)
+            return self._json({"error": NOT_YOURS.format(who=owner or NOT_YOURS_NOBODY), "owner": owner}, 403)
+        return self._send(403, FROM_DASHBOARD.encode())
 
     def _fence(self, method: str, api_call: bool) -> str | None:
         try:
@@ -186,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"pid": os.getpid(), "mac": mac})
         if is_api:
             if not self._vouched():
-                return self._send(403, FROM_DASHBOARD.encode())
+                return self._not_vouched()
             return self._api_get(path, parse_qs(query))
         if path in (
             "/",
@@ -272,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"tickets": _open_tickets(self.root)})
         except Refused as e:
             return self._json({"error": str(e)}, 409)
+        except Exception:  # noqa: BLE001 - never drop the connection without an answer
+            return self._json({"error": SOMETHING_WENT_WRONG}, 500)
         return self._send(404, b"not found")
 
     def do_POST(self):
@@ -284,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Sec-Fetch-Site") not in ("same-origin", "none"):
             return self._send(403, b"This request came from another website and was refused.")
         if not self._vouched():
-            return self._send(403, FROM_DASHBOARD.encode())
+            return self._not_vouched()
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._send(415, b"send JSON")
         try:
@@ -302,6 +346,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"result": _act(self.root, body["op"], body.get("args") or {})})
         except Refused as e:
             return self._json({"error": str(e)}, 409)
+        except Exception:  # noqa: BLE001 - never drop the connection without an answer
+            return self._json({"error": SOMETHING_WENT_WRONG}, 500)
+
+
+SOMETHING_WENT_WRONG = "That did not work. Try again in a moment; if it keeps failing, run orch doctor."
 
 
 def _s(args: dict, key: str) -> str:
@@ -322,7 +371,9 @@ def _act(root: Path, op: str, args: dict):
         return api.set_folder(root, who, _s(args, "path"))
     if op == "rules":
         read, write = args.get("read"), args.get("write")
-        part = args.get("part") if args.get("part") in ("notes", "meetings", *INBOX) else "notes"
+        part = args.get("part", "notes")
+        if part not in ("notes", "meetings", *INBOX):
+            raise Refused("Something is missing in that click. Reload the page and try again.")
         return api.set_rules(
             root,
             who,
@@ -403,7 +454,7 @@ def _act(root: Path, op: str, args: dict):
     if op == "meet_agree":
         return api.meetings_agree(root, who, _s(args, "key"), args.get("yes") is True)
     if op == "meet_delete":
-        return api.meetings_delete(root, who, _s(args, "id"))
+        return api.meetings_delete(root, who, _s(args, "id"), args.get("from_tickets") is True)
     if op == "meet_tickets":
         steps = args.get("steps")
         if steps is not None and (
@@ -498,6 +549,8 @@ def _open_tickets(root: Path) -> list[dict]:
     return rows[:30]
 
 
-def make_server(root: Path, port: int = DEFAULT_PORT, vouch=None) -> ThreadingHTTPServer:
+def make_server(root: Path, port: int = DEFAULT_PORT, vouch=None, read_vouch=None) -> ThreadingHTTPServer:
     root = root.resolve()
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, root=root, vouch=vouch))
+    return ThreadingHTTPServer(
+        ("127.0.0.1", port), partial(Handler, root=root, vouch=vouch, read_vouch=read_vouch)
+    )

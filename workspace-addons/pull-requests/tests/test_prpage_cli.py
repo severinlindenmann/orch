@@ -42,6 +42,16 @@ def test_act_refresh_unknown_ticket(prws, capsys, monkeypatch):
     assert code == 2 and "no ticket" in json.loads(out)["error"]
 
 
+def test_poll_and_refresh_say_when_the_ticket_list_fails(prws, capsys, monkeypatch):
+    """ORCH-3813: a failed `orch ticket list` is said plainly, never read as "no such ticket" or "no tickets"."""
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    (prws / "ticket-list-fails").write_text("")
+    code, out, _ = main(prws, capsys, monkeypatch, "poll")
+    assert code == 0 and "Could not read the ticket list" in out
+    code, out, _ = main(prws, capsys, monkeypatch, "act", "refresh", "--json", "--", "DM-1")
+    assert code == 2 and "Could not read the ticket list" in json.loads(out)["error"]
+
+
 def test_view_and_poll_without_links(prws, capsys, monkeypatch):
     code, out, _ = main(prws, capsys, monkeypatch, "view", "--json")
     assert code == 0 and json.loads(out)["schema"] == "orch.addon-view/1"

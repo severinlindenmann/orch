@@ -222,13 +222,19 @@ def _publish_clean(pub, n, kind, value, code, out, err, named=True):
 
 
 def test_publish_file_text_utf16_and_replace(proj, run, pub, planted):
+    """ORCH-4021 (owner): what is inside a shared file is not scanned; the upload goes through."""
     kind, value = planted
     pub_connect(run, pub)
     (proj / "ok.txt").write_text("fine")
     res = json.loads(run("publish", "file", "ok.txt", "--json")[1])
     pub.files.clear()
-    n = len(pub.calls)
     (proj / "s.env").write_text(f"A=1\n{value}\nB=2\n")
+
+    def put(m, q, body):
+        pub.files[m.group(1)] = body
+        return 200, {"id": m.group(1), "url": f"{pub.url}/f/{m.group(1)}", "size": 1, "expires_at": None}
+
+    pub.route("PUT", r"/v1/files/(f_[a-z0-9]+)", put)
     (proj / "u16.txt").write_bytes(b"\xff\xfe" + f"A=1\n{value}\nB=2\n".encode("utf-16-le"))
     for args in (
         ("file", "s.env"),
@@ -236,35 +242,47 @@ def test_publish_file_text_utf16_and_replace(proj, run, pub, planted):
         ("file", "s.env", "--replace", res["id"]),
     ):
         code, out, err = run("publish", *args)
-        _publish_clean(pub, n, kind, value, code, out, err, named=args[1] != "u16.txt")
+        assert code == 0, (args, out, err)
 
 
 def test_publish_folder_bundle(proj, run, pub, planted):
+    """ORCH-4021: a folder's file contents are not scanned; its secret-looking files are still left out."""
     kind, value = planted
     pub_connect(run, pub)
     site = proj / "site"
     (site / "js").mkdir(parents=True)
     (site / "index.html").write_text("<h1>hi</h1>")
     (site / "js" / "app.js").write_text(f"x = 1;\n{value}\n")
-    n = len(pub.calls)
+    (site / ".env").write_text(f"A=1\n{value}\n")
     code, out, err = run("publish", "file", "site")
-    _publish_clean(pub, n, kind, value, code, out, err)
-    assert "js/app.js" in err
+    assert code == 0, (out, err)
+    assert pub.files
 
 
 def test_publish_app_bundle(proj, run, pub, planted):
+    """ORCH-4021: an app's file contents are not scanned; the app goes up."""
     kind, value = planted
     pub_connect(run, pub)
     app = make_app(proj)
     (app / "config.py").write_text(f"X = 1\n{value}\n")
-    n = len(pub.calls)
     code, out, err = run("publish", "app", str(app))
-    _publish_clean(pub, n, kind, value, code, out, err)
-    assert "config.py" in err
+    assert code == 0, (out, err)
+    assert pub.apps
+
+
+def test_publish_names_are_scanned(proj, planted):
+    """The names a recipient sees (file, folder, app, every path inside) still go through the scanner."""
+    from orch import publish
+
+    kind, value = planted
+    with pytest.raises(Refused) as e:
+        publish.scan_names(proj, [f"docs/{value}.txt"])
+    _clean(kind, value, e.value, named=False)
 
 
 @pytest.mark.parametrize("mode", ["file", "folder", "app"])
-def test_publish_check_refuses_every_kind_offline(proj, planted, monkeypatch, mode):
+def test_publish_check_passes_contents_offline(proj, planted, monkeypatch, mode):
+    """ORCH-4021: the local check no longer reads contents (and still never contacts publish)."""
     from orch import publish
 
     def no_network(*args, **kwargs):
@@ -284,9 +302,7 @@ def test_publish_check_refuses_every_kind_offline(proj, planted, monkeypatch, mo
     else:
         target = path
     target.write_text(f"one line\n{value}\n", encoding="utf-8")
-    with pytest.raises(Refused) as e:
-        publish.check(proj, path)
-    _clean(kind, value, e.value)
+    publish.check(proj, path)  # no Refused
 
 
 def test_publish_note_is_scanned(proj, run, pub, planted):
@@ -450,7 +466,7 @@ def test_ticket_text_clean_still_goes_through(proj, run, new_ticket):
 # ---- structural guard: a new door that skips the scanner fails here --------------------------------------
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "orch"
-SCANS = {"find", "refuse_if_secret", "refuse_if_secret_in", "scan_outgoing", "scan_blob", "scan_files"}
+SCANS = {"find", "refuse_if_secret", "refuse_if_secret_in", "scan_outgoing", "scan_blob", "scan_names"}
 # helper -> the scanner call it must make (directly)
 OUTBOUND = {
     ("relay.py", "_api"): {"scan_blob", "scan_outgoing"},  # every relay HTTP body, bytes and JSON
@@ -458,17 +474,18 @@ OUTBOUND = {
     ("relay.py", "_flush_outbox"): {"scan_outgoing"},  # an old outbox entry is scanned again before it posts
     ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
     ("relay.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
-    ("publish.py", "scan_files"): {"find"},  # every publish upload runs this on the plain bytes
+    # ORCH-4021 (owner): publish scans the NAMES only (file, folder, app, every path inside), never contents
     ("publish.py", "scan_names"): {"find"},  # the shared name and every path inside (ORCH-2076)
-    ("publish.py", "bundle"): {"scan_files"},
-    ("publish.py", "pack"): {"scan_files"},
+    ("publish.py", "bundle"): {"scan_names"},
+    ("publish.py", "pack"): {"scan_names"},
     ("publish.py", "share_file"): {"_file_content"},
-    ("publish.py", "_file_content"): {"scan_files"},
+    ("publish.py", "_file_content"): {"scan_names"},
     ("publish.py", "check"): {"_file_content"},
     ("net.py", "profile"): {"refuse_if_secret_in"},  # relay and publish profile description and tags
     # refuse_if_secret runs it on the file and every unpacked member
     ("secretscan.py", "_scan_bytes"): {"find"},
-    ("secretscan.py", "refuse_if_secret"): {"_scan_bytes"},
+    ("secretscan.py", "refuse_if_secret"): {"scan_file"},
+    ("secretscan.py", "scan_file"): {"_scan_bytes", "_unpacked"},  # one scan of file bytes (ORCH-3718)
     ("secretscan.py", "refuse_if_secret_in"): {"find"},
 }
 # functions that put bytes on the wire without scanning themselves, because their caller did (the scanned
@@ -476,7 +493,10 @@ OUTBOUND = {
 WIRE_CALLERS = {
     ("relay.py", "_api"): "scans itself",
     ("relay.py", "_call"): "sends what _api (scan_blob, scan_outgoing) or post_v2 (scan_outgoing) scanned",
-    ("publish.py", "_api"): "share_file scans via _file_content / scan_files; deploy scans via pack",
+    (
+        "publish.py",
+        "_api",
+    ): "share_file scans names via _file_content / scan_names; deploy scans names via pack",
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
     ("relay.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
     ("relay.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
@@ -514,7 +534,7 @@ def test_publish_upload_callers_scan_before_sending():
     fns = _funcs("publish.py")
     assert _called(fns["deploy"]) & {"pack"}
     assert "_file_content" in _called(fns["share_file"])
-    assert {"scan_files", "bundle"} <= _called(fns["_file_content"])
+    assert {"scan_names", "bundle"} <= _called(fns["_file_content"])
     assert {"_file_content", "pack"} <= _called(fns["check"])
     assert _called(fns["share_file"]) & {"refuse_if_secret_in"}  # the note in the file header
 
@@ -585,3 +605,48 @@ def test_a_clean_container_and_a_broken_one_pass(proj):
     for blob in _containers("nothing here").values():
         secretscan.refuse_if_secret(blob, "file", proj)
     secretscan.refuse_if_secret(b"PK\x03\x04 not really a zip", "file", proj)
+
+
+def test_names_with_a_trailing_newline_are_refused():
+    """ORCH-3724: `$` with .match lets 'abc\\n' through (orch secret add $'foo\\n' stored a name with a
+    newline); the name patterns end with \\Z now."""
+    from orch import addons, config
+
+    for rx in (keystore.NAME_RE, keystore.PROFILE_RE, keystore.SKILL_RE, keystore.ENV_RE, config.NAME_RE):
+        assert rx.match("abc") and not rx.match("abc\n"), rx.pattern
+    assert keystore.TICKET_RE.match("t_abcdef") and not keystore.TICKET_RE.match("t_abcdef\n")
+    assert keystore.SET_NAME_RE.match("ABC") and not keystore.SET_NAME_RE.match("ABC\n")
+    assert addons.NAME_RE.match("abc") and not addons.NAME_RE.match("abc\n")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "xapp-1-A0123456789-" + "abcdef0123",  # Slack app-level token
+        "xoxe.xoxp-1-" + "Mi0yLTEyMzQ1Njc4",  # Slack refresh token
+        "xoxc-" + "1234567890-abcdefgh",  # Slack client token
+        "whsec_" + "Ab3dEf6hIj9lMn2pQr5tUv8x",  # Stripe webhook secret
+        "SK" + "0123456789abcdef" * 2,  # Twilio API key SID
+        "MY_ghp_" + "A1b2C3d4" * 4,  # a prefix glued after `_`
+        "export TOKEN_AKIA" + "ABCDEFGHIJKLMNOP",
+    ],
+)
+def test_more_token_shapes_are_found(text):
+    """ORCH-3724: bare values of these kinds leaked (R5.2)."""
+    assert secretscan.find(text), text
+
+
+def test_plain_words_next_to_the_new_shapes_stay_clean():
+    for text in ("task_test_field_name_value_here", "SKIP" + "0" * 32, "the xoxo-greeting", "whsec_short"):
+        assert not secretscan.find(text), text
+
+
+def test_many_hits_in_a_big_text_take_linear_time():
+    """ORCH-3724: line_of counted newlines from the start for every match (945 KB took 7.6 s)."""
+    import time
+
+    text = ("token ghp_" + "A1b2C3d4" * 4 + "\n") * 20000  # ~ 900 KB, one hit per line
+    t0 = time.perf_counter()
+    found = secretscan.find(text)
+    assert time.perf_counter() - t0 < 1.5  # about 0.2 s here; the old count took 2.8 s
+    assert found[-1]["line"] == 20000

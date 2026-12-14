@@ -13,7 +13,9 @@ class Node {
   prepend(...nodes) { const old = [...this.children]; for (const n of old) n.parent = null; this.children = []; this.append(...nodes, ...old); }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   get firstChild() { return this.children[0]; }
+  after(...nodes) { const p = this.parent, at = p.children.indexOf(this) + 1; for (const n of nodes) { n.parent?.children.splice(n.parent.children.indexOf(n), 1); n.parent = p; } p.children.splice(at, 0, ...nodes); }
   setAttribute(k, v) { this[k] = v; }
+  removeAttribute(k) { delete this[k]; }
   addEventListener(k, fn) { (this.listeners[k] ||= []).push(fn); }
   async fire(k, extra = {}) { const e = {preventDefault() { this.prevented = true; }, ...extra}; for (const fn of this.listeners[k] || []) await fn(e); return e; }
   click() { return this.fire('click'); }
@@ -34,7 +36,7 @@ const text = n => walk(n).map(x => x.textContent).join('');
 // Press Start now and wait until the submit it causes has finished.
 async function pressStart(s) { const button = startNow(s), real = s.form.requestSubmit; s.form.requestSubmit = () => {}; await button.click(); s.form.requestSubmit = real; await s.form.fire('submit'); return button; }
 const ONE_HELPER = HELPER;
-function setupWith(settings, extra = {}) {
+function setupWith(settings, extra = {}, globals = {}) {
   const body = new Node('body'), calls = [], revoked = [], toasts = [], items = [];
   const c = {Blob, TextDecoder, Uint8Array, btoa, serial:0, locks:new Set(), mounts:new Map(), nodeKey:() => '', clean:x => x,
     el:(...args) => new Node(...args), document:{body, activeElement:null}, render:() => { c.renders++; }, renders:0,
@@ -45,6 +47,7 @@ function setupWith(settings, extra = {}) {
     window:{DashHelpers:{scrubText:x => x}, orch:{open:d => { d.open = true; }, close:async d => { d.open = false; await d.fire('close'); }, toast:(...x) => toasts.push(x)}, ...extra}};
   c.button = (text, cls, fn) => { const b = c.el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; };
   if (settings) c.state = {settings};
+  Object.assign(c, globals);
   vm.createContext(c);
   const app = read('app.js');
   vm.runInContext(app.slice(app.indexOf('function dialog('), app.indexOf("document.getElementById('new-ticket')")), c);
@@ -725,7 +728,7 @@ test('ORCH-1852: with a helper, Start now stays explicit with its cost said; Sav
   const [saveCell, startCell] = requestRow(s).children;
   assert.deepEqual([saveCell, startCell].map(cell => cell.children.map(n => n.textContent)), [
     ['Save ticket', 'Goes to Tickets. Claude may prepare a short plan; no work starts.'],
-    ['Start now', 'Claude begins at once. This may cost money.', '']], 'each button with its own line right under it');
+    ['Start now', 'Claude begins at once. This may cost money.', '', '']], 'each button with its own line right under it');
   assert.ok(walk(startCell).some(n => n.name === 'plan_first'), 'Show me the plan first sits under Start now');
   assert.deepEqual(buttonsOf(requestRow(s)), ['Save ticket', 'Start now', 'Cancel'], 'side by side: the filled default first, the costly choice outlined beside it, Cancel last');
   assert.doesNotMatch(startNow(s).className, /primary/);
@@ -843,4 +846,101 @@ test('ORCH-3022: a refusal without a name to offer shows the plain message as be
   await s.input.fire('input'); await s.form.fire('submit');
   assert.equal(keepBanner(s), undefined);
   assert.match(walk(s.d).find(n => n.role === 'alert' && n.className === 'bad').textContent, /Remove it and try again/);
+});
+
+// ORCH-3732: the picked helper tool is not signed in: Start now is off, its line is the one sentence of every page, and
+// the one Sign in sits under it; Save ticket still works. Picking a tool that is signed in turns Start now on again.
+test('ORCH-3732: signed out, Start now is off with the sentence and Sign in; no terminal words', async () => {
+  const H = require('../src/orch_dashboard/web/helpers.js');
+  const logins = {items:[{name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true, sign_in:'codex login'}]};
+  const signIns = [];
+  const s = setupWith({agents:[{name:'codex', label:'Codex', chosen:true}, {name:'claude', label:'Claude'}]},
+    {DashHelpers:{scrubText:x => x, helperStartReason:H.helperStartReason, helperSignedOut:H.helperSignedOut}},
+    {signInAction:(item, key) => { signIns.push([item.name, key]); const b = new Node('button', 'btn outline sm', 'Sign in'); return b; }});
+  s.c.state.logins = logins;
+  const radios = walk(s.d).filter(n => n.name === 'helper');
+  radios[0].checked = true; await radios[0].fire('change');
+  const lines = () => walk(s.d).filter(n => n.className.includes('new-ticket-what')).map(n => n.textContent);
+  assert.equal(startNow(s).disabled, true, 'Start now is off while Codex is not signed in');
+  assert.equal(lines()[1], 'Codex is not signed in yet. Helpers start no new work until you sign in.');
+  assert.equal(lines()[0], 'Goes to Tickets as you wrote it. Nothing starts until you sign in.', 'no plan or cost promised');
+  assert.equal(startNow(s)['aria-describedby'], 'new-ticket-start-why');
+  const fix = walk(s.d).find(n => n.className === 'start-fix');
+  assert.equal(fix.hidden, false); assert.equal(text(fix), 'Sign in');
+  assert.deepEqual(signIns.at(-1), ['codex', 'new-ticket-sign-in']);
+  assert.doesNotMatch(text(s.d), /terminal|codex login/i);
+  radios[0].checked = false; radios[1].checked = true; await radios[1].fire('change');
+  assert.equal(startNow(s).disabled, false, 'Claude is signed in: Start now works');
+  assert.equal(lines()[1], 'Claude begins at once. This may cost money.');
+  assert.equal(walk(s.d).find(n => n.className === 'start-fix').hidden, true);
+});
+// Outside review (ORCH-3732): a state change while a save runs never turns Start now back on (no second start).
+test('ORCH-3732: Start now stays off while a save runs, also when the state changes meanwhile', async () => {
+  const H = require('../src/orch_dashboard/web/helpers.js');
+  const s = setupWith({agents:[{name:'claude', label:'Claude', chosen:true}]},
+    {DashHelpers:{scrubText:x => x, helperStartReason:H.helperStartReason, helperSignedOut:H.helperSignedOut}});
+  s.c.state.logins = {items:[]};
+  assert.equal(startNow(s).disabled, false);
+  saveBtn(s).disabled = true;  // what the submit sets while it saves
+  vm.runInContext('newTicketSay()', s.c);
+  assert.equal(startNow(s).disabled, true);
+});
+
+// ORCH-4061 (owner picked variant C of draft ORCH-4055): Start after a ticket beside Add files
+const OTHERS = [
+  {id:'t_old001', key:'ORCH-11', title:'Old work', status:'active', created:'2026-12-01T10:00:00Z'},
+  {id:'t_new002', key:'ORCH-12', title:'Pricing page', status:'active', created:'2026-12-10T10:00:00Z'},
+  {id:'t_rev003', key:'ORCH-15', title:'Price list', status:'review', created:'2026-12-02T10:00:00Z'},
+  {id:'t_done04', key:'ORCH-9', title:'Finished', status:'done', created:'2026-12-11T10:00:00Z'}];
+const swHelpers = {DashHelpers:{scrubText:x => x, statusWord:s => ({active:'Working', review:'Review'})[s] || s}};
+const swToggle = s => walk(s.d).find(n => n.textContent === '＋ Start after a ticket');
+const swBox = s => walk(s.d).find(n => n.className === 'start-when');
+// the other tickets plus the one the form makes (so the form finds what it made), and every op sent
+function swSetup(settings, list = OTHERS) {
+  const items = [...list], calls = [];
+  const act = async (op, args) => { calls.push({op, args}); if (op === 'ticket.new') items.push({id:'new', title:args.title, status:'open'}); return {ok:true, state:{}}; };
+  return {...setupWith(settings, swHelpers, {tickets:() => items, act}), calls};
+}
+test('ORCH-4061: Start after a ticket sits in the file row, opens the block and Save waits without preparing', async () => {
+  const s = swSetup(HELPER);
+  const toggle = swToggle(s);
+  assert.ok(toggle, 'the button is offered');
+  assert.ok(toggle.parent.className.includes('new-ticket-file-bar'));
+  assert.equal(swBox(s).hidden, true);
+  await toggle.click();
+  const box = swBox(s), selects = walk(box).filter(n => n.tag === 'select');
+  assert.equal(box.hidden, false); assert.equal(toggle.hidden, true);
+  // open tickets only, newest first; the default event is in Review
+  assert.equal(selects[0].children.map(o => o.value).join(), 't_new002,t_rev003,t_old001');
+  assert.equal(selects[0].children[0].textContent, 'ORCH-12 · Pricing page · Working');
+  assert.equal(selects[1].value, 'review');
+  assert.match(text(box), /ORCH-12 is Working now\. This ticket waits; Claude starts when ORCH-12 is in Review/);
+  assert.equal(saveBtn(s).textContent, 'Save and wait');
+  assert.match(text(s.d), /Nothing starts now\. When it starts it may cost money\./);
+  assert.equal(startNow(s).parent.hidden, true, 'Start now steps aside');
+  s.input.value = 'Write the newsletter'; await s.input.fire('input');
+  await s.form.fire('submit');
+  const made = s.calls.find(x => x.op === 'ticket.new');
+  assert.equal(JSON.stringify(made.args.start_when), JSON.stringify({ref:'t_new002', on:'review'}));
+  assert.ok(!s.calls.some(x => x.op === 'run.start'), 'a waiting ticket is neither prepared nor started');
+});
+test('ORCH-4061: Remove takes the choice back; an other ticket already in Review starts it at once', async () => {
+  const s = swSetup(HELPER);
+  await swToggle(s).click();
+  await walk(swBox(s)).find(n => n.textContent === 'Remove').click();
+  assert.equal(swBox(s).hidden, true); assert.equal(saveBtn(s).textContent, 'Save ticket');
+  assert.equal(startNow(s).parent.hidden, false);
+  await swToggle(s).click();
+  const pick = walk(swBox(s)).find(n => n.tag === 'select');
+  pick.value = 't_rev003'; await pick.fire('change');
+  assert.match(text(swBox(s)), /ORCH-15 is already in Review: Claude starts as soon as you save\./);
+  assert.equal(saveBtn(s).textContent, 'Save and start');
+  s.input.value = 'Use the price list'; await s.input.fire('input');
+  await s.form.fire('submit');
+  assert.equal(s.calls.find(x => x.op === 'ticket.new').args.start_when, undefined);
+  assert.ok(s.calls.some(x => x.op === 'run.start' && !x.args.prepare), 'it starts as soon as it is saved');
+});
+test('ORCH-4061: no open ticket or no helper: no Start after a ticket', () => {
+  assert.equal(swToggle(swSetup(HELPER, [OTHERS[3]])), undefined);
+  assert.equal(swToggle(swSetup(null)), undefined);
 });

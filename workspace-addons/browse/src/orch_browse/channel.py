@@ -17,6 +17,18 @@ from multiprocessing.connection import Client, Connection, Listener
 from pathlib import Path
 
 MSG_MAX = 1 << 20
+# One command's words: far above what a helper types (a sentence for `type` or `ask-person`), and refused in plain
+# words above that, never cut (ORCH-3854: a cap of 20 cut the 21st word on and still said "Typed into").
+MAX_ARGS = 200
+MAX_ARGS_CHARS = 20_000
+TOO_LONG = (
+    f"That is too long for one browser command (at most {MAX_ARGS} words and {MAX_ARGS_CHARS:,} characters). "
+    "Nothing was done. Send a shorter text."
+)
+
+
+def too_long(args: list) -> bool:
+    return len(args) > MAX_ARGS or sum(len(str(a)) for a in args) > MAX_ARGS_CHARS
 
 
 class Refusal(Exception):
@@ -77,9 +89,12 @@ def accept(listener: Listener):
             conn.close()
             return None
         req = json.loads(conn.recv_bytes(MSG_MAX))
-        cmd, args = str(req.get("cmd", "")), [str(a) for a in req.get("args", [])][:20]
+        cmd, args = str(req.get("cmd", "")), [str(a) for a in req.get("args", [])]
     except (OSError, EOFError, ValueError, AttributeError, TypeError):
         conn.close()
+        return None
+    if too_long(args):
+        answer(conn, False, TOO_LONG)
         return None
     if cmd == "wake":
         conn.close()
@@ -111,6 +126,8 @@ def close(listener: Listener, run: Path) -> None:
 def call(run: Path, cmd: str, args: list[str], timeout: float = 120, slow=None) -> dict | None:
     """Send one command; None when no broker answers. slow: (seconds, fn): fn() runs once when no answer came
     after that many seconds (the wait goes on)."""
+    if too_long(args):
+        return {"ok": False, "out": TOO_LONG}
     try:
         info = json.loads(_addr_file(run).read_text(encoding="utf-8"))
         with Client(info["address"], family=info["family"], authkey=bytes.fromhex(info["key"])) as c:

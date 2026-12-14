@@ -185,7 +185,8 @@ class Launchd(Driver):
     def status(self, spec: Spec) -> Status:
         cp = self._print(spec)
         if cp.returncode != 0:
-            return Status(running=False)
+            # launchd does not know the label: not loaded (after a login with auto off, ...)
+            return Status(running=False, loaded=False)
         state = re.search(r"^[ \t]*state = (\S+(?: \S+)*)", cp.stdout, re.MULTILINE)  # "spawn scheduled"
         pid = re.search(r"^\s*pid = (\d+)", cp.stdout, re.MULTILINE)
         if not (state and state.group(1) == "running" and pid):

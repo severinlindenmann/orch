@@ -5,9 +5,16 @@ step changed a file and every page request rebuilt the whole state). A change st
 open pages are told "changed" (Revisions.publish) only when the new copy is stored, so the answer they then fetch
 already holds it."""
 
+import contextlib
+import gzip
 import hashlib
+import json
+import os
+import sys
+import tempfile
 import threading
 import time
+import zlib
 from collections import OrderedDict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,11 +41,82 @@ MIN_GAP = 0.5
 # (A build that lands seconds late redraws the page under the person's next click; a click-through failed on that.)
 BUILD_SHARE = 0.25
 BUILD_BURST = 10.0
+# ORCH-3671: an open page nobody clicked on for IDLE_AFTER seconds (a tab left open overnight, a phone on the
+# table) gets IDLE_SHARE instead: on a workspace where helpers change files all the time the builds otherwise took
+# a quarter of a processor for hours. A changed ticket then waits for that build too (no quick copy in _changed),
+# and the next click is back at BUILD_SHARE with the budget full.
+IDLE_AFTER = 300.0
+IDLE_SHARE = 0.05
 # The first request after a rest (ORCH-3504): nobody asked for ATTENTION seconds (or never, the copy is the warm
 # one built at start), so no watcher looked at the files meanwhile and the copy may be minutes old. When the files
 # changed, that request waits for one build begun after it, at most this long, instead of showing the old copy
 # (Windows walk R75: a ticket made after `orch init --recommended` started the dashboard was missing for seconds).
 REST_WAIT = 15.0
+# The first open right after a start (ORCH-3652): the warm build takes seconds on a big workspace (2.7 s at 6,000
+# tickets) and the first page waited for all of it. Each full build is kept in SAVED (the first one at once, then
+# at most every SAVE_EVERY seconds, one writer at a time); the next start answers its first requests with that copy
+# while the warm build runs, and the open page is told on its event stream when the new one is stored. Not .json:
+# the change watcher (events.Revisions) counts only .json files, so a save never looks like a change.
+SAVED = "last-state.gz"
+SAVE_EVERY = 60.0
+# an older copy is no stand-in (a person away for a day would see yesterday's page first): the first page waits
+SAVED_MAX_AGE = 24 * 3600.0
+# How long a first request waits for the saved copy to be read (the warm thread reads it before it builds)
+SAVED_READ_WAIT = 2.0
+# The keys a page's copy may set on its own (_served): left out of the kept bytes of a copy, added per answer
+PAGE_KEYS = ("now", "rev", "auto_update_note", "update_check")
+
+
+def _code_mark() -> str:
+    """Which dashboard code made a copy: another install (`orch update`) may shape the state differently, and its
+    page would read the old copy's shape. The data module's file time and size, no version number to keep."""
+    from . import data
+
+    try:
+        st = os.stat(data.__file__)
+    except OSError:
+        return ""
+    return f"{st.st_mtime_ns}-{st.st_size}"
+
+
+def _saved_path(root: Path) -> Path:
+    from . import runfiles
+
+    return runfiles.run_dir(root, "dashboard") / SAVED
+
+
+def read_saved(root: Path) -> dict | None:
+    """The copy the last run of this dashboard kept, or None (none, another install, too old, broken)."""
+    try:
+        path = _saved_path(root)
+        if path.is_symlink() or not path.is_file():
+            return None
+        doc = json.loads(gzip.decompress(path.read_bytes()))
+    except Exception:  # noqa: BLE001 - a missing or broken copy only means the first page waits for the build
+        return None
+    if not isinstance(doc, dict) or doc.get("code") != _code_mark() or not isinstance(doc.get("state"), dict):
+        return None
+    at = doc.get("at")
+    if not isinstance(at, (int, float)) or not 0 <= time.time() - at <= SAVED_MAX_AGE:
+        return None
+    if not isinstance(doc["state"].get("tickets"), list):
+        return None
+    return {"state": doc["state"], "at": float(at)}
+
+
+def write_saved(root: Path, state: dict) -> None:
+    """Keep this copy for the next start (atomic: a new file in the same folder, then renamed over the old)."""
+    body = gzip.compress(json.dumps({"code": _code_mark(), "at": time.time(), "state": state}).encode(), 1)
+    path = _saved_path(root)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".last-state-", suffix=".tmp")  # not .json (see SAVED)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(body)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 class StateCache:
@@ -59,11 +137,14 @@ class StateCache:
         self.ended = 0.0  # when the last background build ended (MIN_GAP)
         self.credit = BUILD_BURST  # seconds of building left in the budget; below 0 the next build waits
         self.credit_at = time.monotonic()  # when the budget was last filled up
+        self.clicked = time.monotonic()  # a person's last action (active()), or the start (IDLE_AFTER)
         self.urgent = False  # a person clicked: the next build rests MIN_GAP only
         self.wake = threading.Event()  # ends the builder's rest early (a click, close)
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
         self.prints: OrderedDict[str, dict] = OrderedDict()
         self.prints_lock = threading.Lock()
+        self.body_lock = threading.Lock()
+        self.kept_body: tuple | None = None  # the encoded and compressed stored copy: see _kept()
         self.stored = threading.Condition(self.lock)  # told whenever a copy is stored (see _wait_build)
         self.built_began = 0.0  # when the last stored full build began (a quick copy leaves it)
         self.requested: float | None = None  # the last page request (get/fresh), not the start's warm build
@@ -71,8 +152,16 @@ class StateCache:
         self.rest_since: float | None = (
             None  # a first request after a rest waits for a build begun after this
         )
+        # the last run's copy (ORCH-3652), served only until the first build of this run is stored (see warm())
+        self.saved: dict | None = None
+        self.looks: dict = {}  # fingerprint -> the ticket files of that look, for the last few builds
+        self.looking = False  # warm() looks for the copy (set by expect_saved() before requests)
+        self.saved_read = threading.Event()  # set once warm() has looked for the copy
+        self.saving = False  # one writer of SAVED at a time
+        self.saved_at: float | None = None  # when this run last wrote SAVED (monotonic)
         if revisions is not None:
             revisions.on_change = self._changed
+            revisions.idle = self.idle
 
     def _changed(self, tid):
         """Publish a single changed ticket and its run without waiting for unrelated workspace reads."""
@@ -81,16 +170,29 @@ class StateCache:
             # advancing gen and discarding the build that refreshes the rest of the page.
             state, gen = self.state if self.sig is not None else None, self.gen
         try:
-            if tid and state and any(t["id"] == tid for t in state["tickets"]):
+            # ORCH-3671: nobody acts on a page: the change waits for the next background build, which keeps to the
+            # idle budget. Each quick copy reads the whole Review list again, and helpers that write a ticket every
+            # few seconds kept that going for hours outside any budget.
+            if tid and state and not self.idle() and any(t["id"] == tid for t in state["tickets"]):
                 patched = patch_ticket(self.root, self.orch_bin, state, tid)
                 if patched is not None:
                     self._store(patched, None, gen=gen)
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
 
-    def _files_look(self):
+    def _files_look(self, tickets=None):
+        """The files' fingerprint. `tickets` (a dict): also filled with each ticket file's and run record's time and
+        size, when the watcher can say (see _tickets_same); left empty when it cannot."""
         try:
-            return self.revisions.fingerprint() if self.revisions is not None else None
+            if self.revisions is None:
+                return None
+            if tickets is None:
+                return self.revisions.fingerprint()
+            try:
+                return self.revisions.fingerprint(ticket_files=tickets)
+            except TypeError:  # a watcher that cannot list the ticket files: the plain look
+                tickets.clear()
+                return self.revisions.fingerprint()
         except OSError:
             return None
 
@@ -105,11 +207,23 @@ class StateCache:
             return None
 
     def _build(self):
-        sig = self._files_look()  # taken before the read: a change during the build makes the copy stale
+        tickets: dict = {}
+        sig = self._files_look(tickets)  # before the read: a change during the build makes the copy stale
         began = time.monotonic()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
         self.took = time.monotonic() - began
+        with self.lock:
+            self.looks[sig] = tickets  # the ticket files this build saw (see _tickets_same)
+            while len(self.looks) > 4:
+                self.looks.pop(next(iter(self.looks)))
         return state, sig, began
+
+    def _tickets_same(self, tickets: dict) -> bool:
+        """(with the lock held) No ticket file and no run record changed since the stored copy's build: what
+        changed since is something else (an add-on started after the dashboard wrote its run files and pid,
+        ORCH-3652). False when either side is unknown."""
+        seen = self.looks.get(self.sig) if self.sig is not None else None
+        return bool(tickets) and seen == tickets
 
     def _safety_age(self):
         """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
@@ -123,13 +237,79 @@ class StateCache:
             self.state, self.at, self.sig = state, time.monotonic(), sig
             if began is not None:
                 self.built_began = began
+                self.saved = None  # a build of this run: the last run's copy is never served again
             gen = self.gen
             self.stored.notify_all()
+        if began is not None:
+            self._save_soon(state)
         if self.revisions is not None and hasattr(self.revisions, "publish"):
             self.revisions.publish(f"s{gen}-{sig or ''}")  # the pages fetch now, and get this copy
 
-    def _served(self):
-        state, age = self.state, time.monotonic() - self.at
+    def expect_saved(self):
+        """Before the server answers its first request (server.warm): warm() looks for the last run's copy, so a
+        request that comes before the copy is read waits for that read (SAVED_READ_WAIT), not for a whole build."""
+        self.looking = self.orch_bin is not None
+
+    def warm(self):
+        """The start's warm build (server.warm, in a thread of its own): first the last run's copy is read, so the
+        first requests get it at once instead of waiting for this build (ORCH-3652), then the build."""
+        try:
+            if self.orch_bin is not None and self.state is None:
+                saved = read_saved(self.root)
+                with self.lock:
+                    if self.state is None:
+                        self.saved = saved
+        finally:
+            self.saved_read.set()
+        try:
+            self.get(request=False)  # not a request: the first page still checks the files
+        finally:
+            with self.lock:
+                self.saved = None  # stored or failed: a later request builds (or serves) this run's own copy
+                self.looking = False
+
+    def _save_soon(self, state):
+        """Keep a full build for the next start: the first at once, then at most every SAVE_EVERY seconds. Written by
+        one thread at a time, never by the request that stored the copy; a newer copy waits for the next build."""
+        if self.orch_bin is None:  # a snapshot or a test harness without orch: nothing to keep
+            return
+        now = time.monotonic()
+        with self.lock:
+            if self.saving or self.closed or (self.saved_at is not None and now - self.saved_at < SAVE_EVERY):
+                return
+            self.saving, self.saved_at = True, now
+
+        def write():
+            try:
+                write_saved(self.root, state)
+            except Exception:  # noqa: BLE001, S110 - a copy not kept only means the next first page waits
+                pass
+            finally:
+                with self.lock:
+                    self.saving = False
+
+        threading.Thread(target=write, daemon=True, name="state-save").start()
+
+    def _from_saved(self, since):
+        """The last run's copy while this run's first build runs (ORCH-3652), or None. The build's own copy is
+        published when stored and the open page fetches it then; this request does not wait for a build after the
+        rest either (the watcher it woke builds again when the files changed meanwhile)."""
+        if not self.looking:
+            return None  # no warm start: no copy is looked for, the request builds (as before)
+        self.saved_read.wait(SAVED_READ_WAIT)
+        with self.lock:
+            saved = self.saved
+            if saved is None or self.state is not None:
+                return None
+            if self.rest_since == since:
+                self.rest_since = None
+        out, _age = self._served(saved["state"], 0.0)
+        return out, max(0.0, time.time() - saved["at"])
+
+    def _served(self, state=None, at=None):
+        if state is None:
+            state, at = self.state, self.at
+        age = time.monotonic() - at
         out = {**state, "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
         if "auto_update_note" in state:  # the live page: read each time (it lives in the orch home, which
             from . import update  # no workspace change signals), and a new note changes the revision
@@ -195,6 +375,10 @@ class StateCache:
         """The copy for a page. request=False: the start's warm build, which does not count as somebody asking."""
         self._asked()
         since = self._rested(time.monotonic()) if request else None
+        if self.state is None and request:
+            early = self._from_saved(since)
+            if early is not None:
+                return early
         if self.state is None:
             with self.first:
                 if self.state is None:
@@ -204,19 +388,27 @@ class StateCache:
                     self.rest_since = None
         elif since is not None:
             # the first request after a rest (ORCH-3504): a new look at the files, not the watcher's last one (it
-            # has not looked while it rested); once per rest
+            # has not looked while it rested); once per rest. It waits for a build only when a ticket file or a
+            # run record changed (a ticket made meanwhile must be on the first page). Other changes (the first
+            # open after `orch start`: the add-ons that started after the dashboard wrote their run files and
+            # pids, ORCH-3652) get the copy at once; the build they start reaches the page on its event stream.
             with self.lock:
                 done = self._built_since(since)
-            if done or self._files_look() == self.sig:
-                with self.lock:
-                    if self.rest_since == since:
-                        self.rest_since = None
-            else:
+            tickets: dict = {}
+            look = None if done else self._files_look(tickets)
+            with self.lock:
+                same = done or look == self.sig or self._tickets_same(tickets)
+                if same and self.rest_since == since:
+                    self.rest_since = None
+            if not same:
                 self._wait_build(since)
+            elif look is not None and look != self.sig:
+                self.kick(urgent=True)
         with self.lock:
-            served = self._served()
-            stale = served[1] >= (MAX_AGE if self.revisions is None else self._safety_age())
-            busy = self.busy
+            state, at, busy = self.state, self.at, self.busy
+            safety = MAX_AGE if self.revisions is None else self._safety_age()
+        served = self._served(state, at)  # outside the lock: it reads a few small files (ORCH-3709)
+        stale = served[1] >= safety
         if not busy and (stale or (self.revisions is not None and self._current() != self.sig)):
             # Changed or old: build in the background and answer with the copy now. With an open event stream the
             # page is told when the new copy is ready; without one its next poll gets it. Not while a build runs:
@@ -233,8 +425,9 @@ class StateCache:
         with self.lock:
             self.requested = began
         with self.rebuild:
+            look = self._files_look()  # the folder walk outside the lock: pages and the watcher wait on it
             with self.lock:
-                done = self.at >= began and self.sig == self._files_look()
+                done = self.at >= began and self.sig == look
             if not done:
                 try:
                     self._store(*self._build())
@@ -242,7 +435,8 @@ class StateCache:
                     if self.state is None:
                         raise
             with self.lock:
-                return self._served()
+                state, at = self.state, self.at
+            return self._served(state, at)  # its small file reads (start line, pause) outside the lock too
 
     def _print(self, state: dict) -> dict | None:
         rev = state_delta.base_rev(str(state.get("rev") or ""))
@@ -268,6 +462,41 @@ class StateCache:
         if cur is None or base is None:
             return state
         return state_delta.delta(base, cur, state, have)
+
+    def body(self, served: dict, gzipped: bool) -> tuple[bytes, int]:
+        """The bytes of a whole copy for a page (gzip when asked) and their JSON size (ORCH-3569: every page load
+        encoded and gzipped the whole state again, 0.2-0.7 s for 17 MB). The stored copy is encoded and compressed
+        once without the keys a page's copy may set on its own (PAGE_KEYS, see _served); the page's values of those
+        are added at the end of each answer. A copy is never changed once stored (every store is a new dict)."""
+        with self.lock:
+            base = self.state
+        same = base is not None and all(
+            k in served and served[k] is v for k, v in base.items() if k not in PAGE_KEYS
+        )
+        if not same or any(k not in base and k not in PAGE_KEYS for k in served):
+            raw = json.dumps(served).encode()  # not a page's copy of the stored one: encoded whole
+            return (gzip.compress(raw, 3) if gzipped else raw), len(raw)
+        kept = self._kept(base)
+        own = {k: served[k] for k in PAGE_KEYS if k in served}
+        head = kept[1]
+        tail = ((b", " if own and head != b"{" else b"") + json.dumps(own).encode()[1:]) if own else b"}"
+        size = len(head) + len(tail)
+        if not gzipped:
+            return head + tail, size
+        packer = kept[2].copy()  # the stream as it stood after the stored copy: only the tail is compressed
+        return kept[3] + packer.compress(tail) + packer.flush(), size
+
+    def _kept(self, base: dict) -> tuple:
+        """(copy, its JSON without PAGE_KEYS and the closing brace, a gzip stream that has taken it, that stream's
+        bytes so far), made once per copy: one builder at a time, the others wait for it and take its result."""
+        with self.body_lock:
+            kept = self.kept_body
+            if kept is not None and kept[0] is base:
+                return kept
+            head = json.dumps({k: v for k, v in base.items() if k not in PAGE_KEYS}).encode()[:-1]
+            packer = zlib.compressobj(3, zlib.DEFLATED, 31)  # 31: a gzip stream
+            self.kept_body = (base, head, packer, packer.compress(head) + packer.flush(zlib.Z_SYNC_FLUSH))
+            return self.kept_body
 
     def kick(self, *_ignored, urgent=False, unless_busy=False):
         """A change (or an old copy): one background build; a change during that build makes one more after it.
@@ -301,8 +530,13 @@ class StateCache:
             began = time.monotonic()
             try:
                 self._store(*self._build(), gen=gen)
-            except Exception:  # noqa: BLE001, S110 - keep the old copy; a later change or request tries again
-                pass
+            except Exception as e:  # noqa: BLE001 - keep the old copy; a later change or request tries again
+                with contextlib.suppress(
+                    OSError, ValueError
+                ):  # but say so: the page shows an old copy (ORCH-3701)
+                    print(
+                        f"dashboard: state build failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr
+                    )
             finally:
                 with self.lock:
                     self.ended = time.monotonic()
@@ -310,10 +544,26 @@ class StateCache:
                     self.tried_began = began  # a request waiting after a rest goes on, also when this failed
                     self.stored.notify_all()
 
+    def active(self):
+        """A person acted on a page (any click the server takes): the builds go back to BUILD_SHARE, and a
+        builder resting at IDLE_SHARE looks at its budget again."""
+        with self.lock:
+            self._credit()  # the time until now still counts at the share it had
+            self.clicked = time.monotonic()
+        self.wake.set()
+
+    def idle(self) -> bool:
+        """Nobody acted on a page for IDLE_AFTER seconds (the watcher asks too, see events.Revisions.idle)."""
+        return time.monotonic() - self.clicked >= IDLE_AFTER
+
+    def _share(self, now):
+        """(with the lock held) The share of the time builds may take: less once nobody clicked for a while."""
+        return BUILD_SHARE if now - self.clicked < IDLE_AFTER else IDLE_SHARE
+
     def _credit(self):
-        """The budget now (with the lock held): it fills up by BUILD_SHARE of the time that passed."""
+        """The budget now (with the lock held): it fills up by the share (_share) of the time that passed."""
         now = time.monotonic()
-        self.credit = min(BUILD_BURST, self.credit + (now - self.credit_at) * BUILD_SHARE)
+        self.credit = min(BUILD_BURST, self.credit + (now - self.credit_at) * self._share(now))
         self.credit_at = now
         return self.credit
 
@@ -322,7 +572,7 @@ class StateCache:
         clicked."""
         while True:
             with self.lock:
-                owed = 0.0 if self.urgent else max(0.0, -self._credit() / BUILD_SHARE)
+                owed = 0.0 if self.urgent else max(0.0, -self._credit() / self._share(time.monotonic()))
                 rest = max(MIN_GAP - (time.monotonic() - self.ended), owed)
                 self.wake.clear()
                 if rest <= 0 or self.closed:
@@ -349,12 +599,19 @@ class StateCache:
             self.lock
         ):  # a person works on the page: the builds that follow (this click's, and the one for the
             self.credit, self.credit_at = BUILD_BURST, time.monotonic()  # files it changed) do not wait
+            self.clicked = self.credit_at
         self.kick(urgent=True)
 
-    def invalidate(self, state: dict):
+    def look(self):
+        """The files' fingerprint now: take it BEFORE reading a state that goes to invalidate()."""
+        return self._files_look()
+
+    def invalidate(self, state: dict, look=None):
         """After a change: `state` (the fresh answer of that change) replaces the copy; a rebuild already running
-        cannot overwrite it with older data. A shallow copy: the caller may add its own keys to its dict."""
-        self._store(dict(state), self._files_look())
+        cannot overwrite it with older data. A shallow copy: the caller may add its own keys to its dict. `look`:
+        the fingerprint taken before `state` was read (ORCH-3709: one taken after counted a change made during the
+        read as included); without it the copy counts as changed, so a build follows."""
+        self._store(dict(state), look)
         self._print(state)
 
     def close(self):

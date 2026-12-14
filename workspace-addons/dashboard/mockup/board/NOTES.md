@@ -237,3 +237,11 @@ The product: `pages/newticket.js` (the offer), `pages/ticket.js` (`keysField`), 
 --keep-key` (`workspace/src/orch/keepkey.py`). The three drafts (`draft-3022/`) are gone now that A is built.
 The headline is the core's own refusal sentence ("The ticket has … in its note on line 2, so nothing was saved."),
 so the CLI, the page and the phone say the same thing.
+- 10 Dec 2026 (ORCH-3732): New ticket while the picked helper tool is not signed in: `Start now` greyed, the line under
+  it "<tool> is not signed in yet. Helpers start no new work until you sign in." and an outlined `Sign in`; Show me the
+  plan first is hidden. Save ticket works as always.
+- 13 Dec 2026 (ORCH-4061, owner picked variant C of draft ORCH-4055): `＋ Start after a ticket` after Split into parts
+  (`start-when.js`, `new.html?after=ORCH-12` opens it). The block "Start by itself when": Ticket (open tickets, newest
+  first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
+  becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
+  ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.

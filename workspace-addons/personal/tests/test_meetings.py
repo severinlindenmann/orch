@@ -320,6 +320,52 @@ def test_delete_keeps_it_out(cli, ws):
     assert d["meetings"] == [] and d["waiting"] == []
 
 
+def made_with_files(cli, ws, mid):
+    """Two tickets made from the meeting, each with the attached copy in its artifacts folder."""
+    r = jrun(cli, "meetings", "tickets", mid, "--steps", "1,2")[1]
+    files = []
+    for x in r["made"]:
+        d = ws / ".orch" / "tickets" / x["ticket"] / "artifacts"
+        d.mkdir(parents=True)
+        (d / "Kundentermin Helvetia Logistik.md").write_text("summary", encoding="utf-8")
+        (d / "mine.md").write_text("keep", encoding="utf-8")
+        files.append(d)
+    return r, files
+
+
+def test_delete_off_keeps_the_copy_on_the_tickets(cli, ws, fake_tickets):
+    _, mid = taken_in(cli, ws)
+    _, dirs = made_with_files(cli, ws, mid)
+    code, d = jrun(cli, "meetings", "delete", mid)
+    assert code == 0 and d["taken_off"] == [] and len(d["tickets"]) == 2
+    assert all((x / "Kundentermin Helvetia Logistik.md").exists() for x in dirs)
+    from orch_personal import store
+
+    assert [t for t in store.used(ws)] and len(store.used(ws)) == 2  # the hand-over is still noted
+
+
+def test_delete_from_tickets_takes_the_attached_meeting_off(cli, ws, fake_tickets):
+    _, mid = taken_in(cli, ws)
+    r, dirs = made_with_files(cli, ws, mid)
+    code, out, _ = cli("meetings", "delete", mid, "--from-tickets")
+    assert code == 0 and "Taken off 2 tickets: " in out and "Next: orch personal meetings list" in out
+    for x in dirs:
+        assert not (x / "Kundentermin Helvetia Logistik.md").exists()
+        assert (x / "mine.md").exists()  # only what the meeting attached goes
+    from orch_personal import store
+
+    assert store.used(ws) == {}
+    for x in r["made"]:  # the tickets themselves stay
+        assert (ws / ".orch" / "tickets" / (x["ticket"] + ".json")).is_file()
+
+
+def test_delete_from_tickets_is_for_the_person_only(cli, ws, monkeypatch):
+    _, mid = taken_in(cli, ws)
+    as_helper(monkeypatch)
+    code, d = jrun(cli, "meetings", "delete", mid, "--from-tickets")
+    assert code == 2 and "Only the person" in d["error"]
+
+
 def test_use_in_a_ticket_attaches_the_whole_meeting(cli, ws, fake_orch):
     _, mid = taken_in(cli, ws)
     code, r = jrun(cli, "use", "DM1-12", "meetings", mid)
@@ -339,6 +385,36 @@ def test_a_recorder_is_never_asked_directly(cli, ws, monkeypatch):
     assert calls(data) == []
 
 
+def test_tickets_without_steps_only_lists_the_texts(cli, ws, fake_tickets, monkeypatch, capsys):
+    from orch_personal import cli as cli_mod
+
+    _, mid = taken_in(cli, ws)
+    code, r = jrun(cli, "meetings", "tickets", mid)
+    assert code == 0 and r["made"] == [] and r["steps"]
+    assert r["next"] == f"orch personal meetings tickets {mid} --steps " + ",".join(
+        str(s["n"]) for s in r["steps"]
+    )
+    assert not any(x["argv"][:2] == ["ticket", "new"] for x in fake_tickets())  # nothing made
+    assert jrun(cli, "meetings", "show", mid)[1]["steps"][0]["ticket"] is None
+    text = cli_mod._open_steps_text({**r, "title": "Kundentermin"})
+    assert text.startswith(f"Kundentermin · {len(r['steps'])} next steps, no ticket yet:")
+    assert "  1  Offerte v2 mit Fixpreis Phase 1 senden  (Lea Brunner, until Fri 20 Nov)" in text
+    assert text.endswith("Nothing made yet.")
+    # a step said by you shows no name; without a date there are no brackets
+    one = {
+        "title": "T",
+        "steps": [
+            {"n": 2, "text": "Pay", "who": "you", "due": ""},
+            {"n": 3, "text": "Call", "who": "Anna", "due": ""},
+        ],
+    }
+    assert "  2  Pay\n  3  Call  (Anna)" in cli_mod._open_steps_text(one)
+    # with --steps the tickets are made, and a step that has one is not listed again
+    assert jrun(cli, "meetings", "tickets", mid, "--steps", "1")[0] == 0
+    left = jrun(cli, "meetings", "tickets", mid)[1]
+    assert [s["n"] for s in left["steps"]] == [s["n"] for s in r["steps"] if s["n"] != 1]
+
+
 def test_a_claimed_step_is_not_made_twice_and_a_failed_attach_is_retried(cli, ws, fake_tickets, monkeypatch):
     from orch_personal import api, meetings
 
@@ -346,19 +422,76 @@ def test_a_claimed_step_is_not_made_twice_and_a_failed_attach_is_retried(cli, ws
     m = meetings.load(ws, mid)
     m["steps"][0]["making"] = __import__("time").time()  # another click is making it right now
     meetings.save_meeting(ws, m)
-    code, r = jrun(cli, "meetings", "tickets", mid)
+    code, r = jrun(cli, "meetings", "tickets", mid, "--steps", "1,2")
     assert code == 0 and [x["n"] for x in r["made"]] == [2]
     real = api._attach
     monkeypatch.setattr(api, "_attach", lambda *a: (_ for _ in ()).throw(api.Refused("attach failed")))
     m = meetings.load(ws, mid)
     m["steps"][0].pop("making")
     meetings.save_meeting(ws, m)
-    code, d = jrun(cli, "meetings", "tickets", mid)
+    code, d = jrun(cli, "meetings", "tickets", mid, "--steps", "1")
     assert code == 2 and "attach failed" in d["error"]
     step = meetings.load(ws, mid)["steps"][0]
     assert step["ticket"] and step["attached"] is False
     monkeypatch.setattr(api, "_attach", real)
     news = sum(1 for x in fake_tickets() if x["argv"][:2] == ["ticket", "new"])
-    code, r = jrun(cli, "meetings", "tickets", mid)
+    code, r = jrun(cli, "meetings", "tickets", mid, "--steps", "1")
     assert code == 0 and r["made"][0]["ticket"] == step["ticket"]
     assert sum(1 for x in fake_tickets() if x["argv"][:2] == ["ticket", "new"]) == news  # no second ticket
+
+
+def test_list_and_tile_do_not_read_every_meeting_file_again(cli, ws, monkeypatch):
+    """ORCH-3823: a Today page load reads a meeting file only when its time or size changed."""
+    from orch_personal import api, meetings
+
+    jrun(cli, "add", "meetings")
+    meetings._ROW_CACHE.clear()
+    meetings.folder(ws).mkdir(parents=True)
+    for n in range(3):
+        meetings.save_meeting(
+            ws,
+            {
+                "id": f"m_00000000000{n}",
+                "title": f"M{n}",
+                "started": f"2026-11-1{n}T09:00:00Z",
+                "steps": [{"text": "x", "ticket": "t_1"}],
+                "transcript": ["line"] * 50,
+            },
+        )
+    loads = []
+    original = meetings.load
+    monkeypatch.setattr(meetings, "load", lambda root, mid: (loads.append(mid), original(root, mid))[1])
+    first = api.meetings_list(ws, api.Who(helper=False, by="human:severin"))
+    assert len(loads) == 3 and [r["title"] for r in first["meetings"]] == ["M2", "M1", "M0"]
+    assert first["meetings"][0]["steps"] == 1 and first["meetings"][0]["tickets"] == 1
+    api.meetings_list(ws, api.Who(helper=False, by="human:severin"))
+    meetings.all_meetings(ws, rows_only=True)
+    assert len(loads) == 3  # nothing read again
+    meetings.save_meeting(ws, {"id": "m_000000000001", "title": "Renamed", "started": "2026-11-11T09:00:00Z"})
+    assert "Renamed" in [
+        r["title"] for r in api.meetings_list(ws, api.Who(helper=False, by="human:severin"))["meetings"]
+    ]
+    assert len(loads) == 4  # only the changed file
+
+
+def test_a_failed_ticket_frees_every_claimed_step_and_dash_text_stays_text(
+    cli, ws, fake_tickets, monkeypatch
+):
+    """ORCH-3826: a failure on step 1 does not leave step 2 claimed for 300 s; text starting with - is no option."""
+    from orch_personal import api, meetings
+
+    _, mid = taken_in(cli, ws)
+    real = api._new_ticket
+    monkeypatch.setattr(api, "_new_ticket", lambda *a: (_ for _ in ()).throw(api.Refused("no orch")))
+    code, d = jrun(cli, "meetings", "tickets", mid, "--steps", "1,2")  # without --steps it only lists them
+    assert code == 2 and "no orch" in d["error"]
+    assert all("making" not in s for s in meetings.load(ws, mid)["steps"])
+    monkeypatch.setattr(api, "_new_ticket", real)
+    before = len(fake_tickets())
+    tid = api._new_ticket(ws, "-5% churn", "note", "2026-11-20", "agent:x")
+    argv = fake_tickets()[before]["argv"]
+    assert tid and argv[:3] == ["ticket", "new", "--note"] and argv[-2:] == ["--", "-5% churn"]
+    seen = []
+    monkeypatch.setattr(api, "_run_orch", lambda root, cmd, body: seen.append(cmd) or "{}")
+    api._attach(ws, tid, "-Weekly.md", "body", "agent:x")
+    assert "--name=-Weekly.md" in seen[0] and "--name" not in seen[0]
