@@ -1433,6 +1433,21 @@ async fn the_installed_app_has_its_manifest_worker_and_icons() {
         csp.contains("worker-src 'self'") && csp.contains("manifest-src 'self'"),
         "{csp}"
     );
+    assert!(csp.contains("frame-src 'self'"), "{csp}");
+    // ORCH-4143: the viewer frame has rules of its own and only frame.js runs in it
+    let f = get("/app/frame").await.unwrap();
+    let fcsp = f.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        fcsp.contains("sandbox allow-scripts") && !fcsp.contains("allow-same-origin"),
+        "{fcsp}"
+    );
+    assert_eq!(f.headers()["x-frame-options"], "SAMEORIGIN");
+    assert!(f.text().await.unwrap().contains("/app/frame.js"));
+    let fj = get("/app/frame.js").await.unwrap();
+    assert!(fj.text().await.unwrap().contains("OPF1"));
     assert!(page
         .text()
         .await

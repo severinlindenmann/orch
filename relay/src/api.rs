@@ -293,10 +293,17 @@ const APP_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; 
 /// own scripts; it may fetch only a published file (https, or this computer for local tests); no forms, no base,
 /// no other frames; only the relay's own page may frame it.
 fn frame_csp(origin: &str) -> String {
+    // published files are fetched over https; a relay on this computer (tests) may also reach this computer
+    let local = origin.starts_with("http://127.0.0.1:") || origin.starts_with("http://localhost:");
+    let connect = if local {
+        "https: http://127.0.0.1:* http://localhost:*"
+    } else {
+        "https:"
+    };
     format!(
         "default-src 'none'; script-src {origin}/app/frame.js; style-src 'unsafe-inline' blob: data:; \
          img-src data: blob:; font-src data: blob:; media-src data: blob:; \
-         connect-src https: http://127.0.0.1:* http://localhost:*; form-action 'none'; base-uri 'none'; \
+         connect-src {connect}; form-action 'none'; base-uri 'none'; \
          frame-src 'none'; frame-ancestors {origin}; sandbox allow-scripts"
     )
 }
@@ -1033,7 +1040,36 @@ async fn refresh(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> 
 
 #[cfg(test)]
 mod tests {
-    use super::store_blob;
+    use super::{frame_csp, store_blob};
+
+    /// ORCH-4143: the viewer frame runs only its own script, in an origin of its own, inside the app only; a relay
+    /// on a real address cannot make it reach this computer.
+    #[test]
+    fn the_viewer_frame_is_shut_in() {
+        let c = frame_csp("https://relay.example.org");
+        assert!(
+            c.contains("sandbox allow-scripts") && !c.contains("allow-same-origin"),
+            "{c}"
+        );
+        assert!(
+            c.contains("script-src https://relay.example.org/app/frame.js;"),
+            "{c}"
+        );
+        assert!(
+            c.contains("frame-ancestors https://relay.example.org;"),
+            "{c}"
+        );
+        assert!(
+            c.contains("connect-src https:;") && !c.contains("127.0.0.1"),
+            "{c}"
+        );
+        assert!(
+            c.contains("form-action 'none'") && c.contains("frame-src 'none'"),
+            "{c}"
+        );
+        let t = frame_csp("http://127.0.0.1:8080");
+        assert!(t.contains("http://127.0.0.1:*"), "{t}");
+    }
 
     /// ORCH-3988: a blob write that fails leaves no file behind (no part file, no blob).
     #[tokio::test]

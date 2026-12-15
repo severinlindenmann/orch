@@ -246,7 +246,7 @@
     if (d.kind === 'place' && V.pinMode && V.pins.length < 50) {
       const a = R.htmlAnchor(typeof d.selector === 'string' ? d.selector : '', typeof d.quote === 'string' ? d.quote : '', d.offset, d.width);
       if (!a || !isFinite(d.x) || !isFinite(d.y)) return;
-      addPin(a, { x: Math.max(0, Math.round(d.x)), y: Math.max(0, Math.round(d.y)) });
+      addPin(a, { x: Math.min(1e6, Math.max(0, Math.round(d.x))), y: Math.min(1e6, Math.max(0, Math.round(d.y))) });
     }
   });
   function addPin(anchor, place) {

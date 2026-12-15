@@ -69,7 +69,7 @@
       doc.querySelectorAll('link[rel~=stylesheet][href]').forEach(function (el) { var u = resolve(el.getAttribute('href')); if (u) el.setAttribute('href', u); });
     }
     // links do not leave the frame (the app's rules refuse other frames anyway): they only show where they point
-    doc.querySelectorAll('a[href]').forEach(function (a) { a.setAttribute('title', a.getAttribute('href')); a.removeAttribute('target'); });
+    doc.querySelectorAll('a[href]').forEach(function (a) { a.setAttribute('title', a.getAttribute('href')); a.removeAttribute('href'); a.removeAttribute('target'); a.setAttribute('data-link', ''); });
     document.replaceChild(document.adoptNode(doc.documentElement), document.documentElement);
     layer = null; draw();
   }
@@ -132,7 +132,7 @@
     document.documentElement.style.cursor = mode ? 'crosshair' : '';
   }
   document.addEventListener('click', function (e) {
-    var a = e.target.closest && e.target.closest('a[href]');
+    var a = e.target.closest && e.target.closest('a[href], a[data-link]');
     if (a) e.preventDefault();
     if (!mode) return;
     e.preventDefault();
