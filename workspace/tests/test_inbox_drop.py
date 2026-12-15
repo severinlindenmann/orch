@@ -399,6 +399,8 @@ def test_a_file_with_a_secret_is_never_put_by_a_guess_and_its_note_names_it(proj
     monkeypatch.setattr(inbox_suggest, "reachable", lambda root, e, *a, **k: [{"id": tid}])
     with pytest.raises(Refused, match="holds a secret"):
         inbox_drop.put(proj, [r["batch"]], tid, how="guess", by="orch")
+    with pytest.raises(Refused, match="holds a secret"):
+        inbox_drop.put(proj, [f], tid, how="agent", by="agent:claude")
     assert all(_row(proj, x["id"])["reason"] == "drop" for x in r["items"]), "the whole group still waits"
     config.set_sort_mode(proj, "suggest")
     config.set_sort_on(proj, "computer")

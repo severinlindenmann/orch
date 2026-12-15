@@ -506,7 +506,7 @@ def put(root: Path, refs: list[str], ref: str, *, how: str, by: str, reason: str
             raise Refused(
                 f"{e['id']} is on {(e.get('ticket') or {}).get('key') or on} already: orch chat move"
             )
-        if how == "guess" and e.get("secret"):  # a person decides where a secret goes (ORCH-4172 L2)
+        if how in ("guess", "agent") and e.get("secret"):  # a person decides where a secret goes (ORCH-4172)
             raise Refused(f"{e['id']} holds a secret: a person puts it on a ticket.")
         if how == "guess":
             reach = inbox_suggest.reachable(root, e)

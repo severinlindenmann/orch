@@ -1017,3 +1017,9 @@ def test_a_waiting_drop_is_not_listed_by_relay_inbox(proj, run, conn):
     code, out, err = run("relay", "inbox", "--json")
     assert code == 0, err
     assert "private desk note" not in out and "private phone share" not in out
+    old = proj / ".orch" / "inbox" / "m_0ldplacedr0p0001.json"  # a drop saved where the relay looks
+    old.write_text(
+        json.dumps({"id": old.stem, "type": "drop", "from": "", "body": {"text": "stale drop words"}})
+    )
+    code, out, err = run("relay", "inbox", "--json")
+    assert code == 0 and "stale drop words" not in out, err
