@@ -284,3 +284,15 @@ def test_the_loop_moves_its_copy_but_once_and_dry_run_never_do(monkeypatch, tmp_
     monkeypatch.setattr(d, "keep_current", lambda repo: pytest.fail("--once never moves the copy"))
     monkeypatch.setattr(d, "runner_mode", lambda: "github")
     assert d.main() == 0
+
+
+def test_the_windows_waits_never_count_on_the_clock():
+    """ORCH-4185: a fresh clone boots one hour behind and Windows corrects its clock mid-run; the scheduler flow's
+    420 s wait and the 1800 s task wait both ended at once (the flow log stopped after 271 s). Waits use a
+    Stopwatch, and the setup syncs the clock before anything is timed."""
+    for name in ("scheduler-flow.ps1", "standard-user-flow.ps1", "run-as-standard-user.ps1"):
+        src = (ROOT / "e2e" / "windows" / name).read_text(encoding="utf-8")
+        assert "(Get-Date) - $t0" not in src, name
+        assert "[Diagnostics.Stopwatch]::StartNew()" in src, name
+    setup = (ROOT / "e2e" / "winvm" / "setup.ps1").read_text(encoding="utf-8")
+    assert setup.index('Step "clock"') < setup.index('Step "uv"') and "w32tm /resync /force" in setup

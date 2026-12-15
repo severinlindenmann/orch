@@ -52,6 +52,16 @@ Step "git" {
     $null = Invoke-Native $exe "-o$ci\git" -y
     if (-not (Test-Path "$ci\git\cmd\git.exe")) { throw "PortableGit did not unpack" }
 }
+# The clone boots one hour behind (its hardware clock is UTC, Windows reads it as local time) and Windows corrects
+# it later, in the middle of a run: every wait that counted on the clock ended at once (ORCH-4185, develop 32608888).
+# Sync it now, while nothing is timed; the network is up (git came down). A failed sync does not stop the setup.
+Step "clock" {
+    "clock before: $((Get-Date).ToUniversalTime().ToString('u'))" | Write-Host
+    try { Start-Service w32time -ErrorAction Stop } catch { "time service: $($_.Exception.Message)" | Write-Host }
+    $rc = Invoke-Native w32tm /resync /force
+    if ($rc -ne 0) { "clock sync failed (exit $rc): later waits use a Stopwatch, not the clock" | Write-Host }
+    "clock after: $((Get-Date).ToUniversalTime().ToString('u'))" | Write-Host
+}
 # Machine-wide PATH so later winvm runs (new sessions) find git, bash and uv.
 $add = "$ci\git\cmd;$ci\git\bin;$ci\git\usr\bin;$env:USERPROFILE\.local\bin"
 [Environment]::SetEnvironmentVariable("Path", "$add;" + [Environment]::GetEnvironmentVariable("Path", "Machine"), "Machine")
