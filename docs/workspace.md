@@ -208,7 +208,9 @@ installer runs with a bypass for that one process only). On Windows on ARM the i
 `orch addon list` shows the result). CI runs
 `e2e/windows/run-as-standard-user.ps1` on develop pushes and on PRs that change the install path: the standard-user
 flow (install, init, ticket, dashboard add-on in the background, update) and the scheduler flow (automation add-on: a
-repeat and a one-time wake-up in a named time zone start a fake agent). On a winvm clone run the same script; add
+repeat and a one-time wake-up in a named time zone start a fake agent), then a second pass as another new user with
+every orch.exe blocked like a company rule does (blocked-exe flow: the installer finds the block, plain orch works
+through an `orch.cmd` of that user, no admin; `-NoBlockedRun` skips it). On a winvm clone run the same script; add
 `-Flows dashboard` for the dashboard smoke (Playwright inside the machine opens Home, Tickets, a ticket, General and
 Settings, and at 720 and 390 px; screenshots end up in `C:\Users\Public\orchsmoke\shots`).
 `-Flows relay -EnvFile <file>` adds a relay round trip with a Mac workspace: `e2e/windows/relay-pair.py` makes the two
