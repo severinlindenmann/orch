@@ -123,16 +123,23 @@ const inboxPickedOf = g => g.items.filter(it => inboxUi.picked.has(it.id));
 const inboxTargets = g => { const p = inboxPickedOf(g); return p.length ? p : g.items; };
 
 // ---- the page
-function inboxPage() {
+const INBOX_HASH = {waiting:'#inbox', mine:'#inbox/put', bin:'#inbox/bin'};
+function inboxShow(view) {
+  if (inboxUi.view !== view) inboxUi.picked.clear();
+  if (location.hash !== INBOX_HASH[view]) location.hash = INBOX_HASH[view]; else { inboxUi.view = view; render(); }
+}
+
+function inboxPage(at) {
+  if (at && at !== inboxUi.view) { inboxUi.view = at; inboxUi.picked.clear(); }
   const view = inboxUi.view, d = inboxUi.data.get(inboxServerView(view)), waiting = inboxUi.data.get('waiting');
   inboxLoad(view);
   if (view !== 'waiting') inboxLoad('waiting');
   const counts = (waiting || d)?.counts || {};
   if ((counts.put_by_itself_today || 0) > 0) inboxLoad('put');
-  const tabs = h('div', {className:'segmented', role:'tablist', 'aria-label':'Show', 'data-key':'inbox-views'},
+  const tabs = h('nav', {className:'segmented', 'aria-label':'Show', 'data-key':'inbox-views'},
     INBOX_VIEWS.map(([id, label]) => {
       const n = id === 'waiting' ? counts.waiting : id === 'bin' ? counts.bin : id === 'mine' ? inboxGroups('mine').reduce((a, g) => a + g.items.length, 0) : null;
-      return h('button', {type:'button', className:'btn', role:'tab', 'aria-selected':String(view === id), 'data-inbox-act':'view', 'data-view':id, 'data-key':'inbox-view-' + id},
+      return h('a', {className:'btn', href:INBOX_HASH[id], 'aria-current':view === id ? 'true' : null, 'data-key':'inbox-view-' + id},
         label, typeof n === 'number' ? h('span', {className:'count'}, String(n)) : null);
     }));
   const search = h('input', {type:'search', className:'input inbox-search', placeholder:'Search', 'aria-label':'Search the Inbox', 'data-inbox-search':'', 'data-key':'inbox-search', value:inboxUi.q});
@@ -176,7 +183,7 @@ function inboxPutToday() {
 function inboxCard(g, view) {
   const wide = g.items.length > 1, picked = inboxPickedOf(g), [from, fromIcon] = inboxFrom(g), busy = inboxUi.busy.has(g.batch);
   const head = h('div', {className:'drop-head'},
-    h('div', {className:'drop-title'}, h('h3', {}, inboxGroupTitle(g)),
+    h('div', {className:'drop-title'}, h('h2', {}, inboxGroupTitle(g)),
       h('span', {className:'drop-from'}, clean(time(g.came_at)), ' · ', fromIcon ? iconEl(fromIcon) : null, from)),
     picked.length && wide ? h('span', {className:'drop-picked', role:'status'}, picked.length + ' of ' + g.items.length + ' selected') : null,
     view === 'waiting' ? inboxMenu(g) : null);
@@ -345,7 +352,7 @@ document.addEventListener('click', e => {
   }
   e.preventDefault();
   c.closest('details.menu')?.removeAttribute('open');
-  if (a === 'view') { inboxUi.view = c.dataset.view; inboxUi.picked.clear(); render(); return; }
+  if (a === 'view') { inboxShow(c.dataset.view); return; }
   if (a === 'retry') { inboxUi.failed.clear(); inboxLoad(inboxUi.view, true); return; }
   if (a === 'open') { e.stopPropagation(); inboxOpen(c.dataset.item); return; }
   if (a === 'put') { inboxPut(ids, c.dataset.ticket, c.dataset.label); return; }
@@ -395,7 +402,7 @@ async function inboxDropFiles(files, text) {
   catch (_) { window.orch.toast('Those files could not be read. Drop them again.', 'error'); return; }
   const r = await act('inbox.drop', {...(text ? {text} : {}), ...(list.length ? {files:list} : {})});
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); return; }
-  inboxUi.view = 'waiting';
+  inboxShow('waiting');
   inboxReload();
   window.orch.toast(files.length ? (files.length === 1 ? clean(files[0].name) : files.length + ' files') + ' in the Inbox' : 'In the Inbox', 'ok');
 }

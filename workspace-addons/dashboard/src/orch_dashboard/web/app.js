@@ -523,7 +523,8 @@ function pageRoute() {
     return {kind:'review', hash:'#review' + (rest ? '?' + rest : '')};
   }
   // the Inbox (ORCH-4002, pages/inbox.js): drops wait here until a person puts them on a ticket
-  if (hash === '#inbox' && !snapshot && typeof inboxPage === 'function') return {kind:'inbox', hash:'#inbox'};
+  const inboxAt = /^#inbox(?:\/(put|bin))?$/.exec(hash);  // ORCH-4002: each view has its own address; the menu marks Inbox
+  if (inboxAt && !snapshot && typeof inboxPage === 'function') return {kind:'inbox', hash:'#inbox', view:inboxAt[1] === 'put' ? 'mine' : inboxAt[1] || 'waiting'};
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
@@ -738,7 +739,7 @@ function render(arrived = new Set()) {
   const tileRects = r.kind === 'tickets' && !changed && typeof boardTileRects === 'function' ? boardTileRects(main) : null;
   // a page that cannot be drawn softly loads once the normal way (pages/soft.js)
   try {
-  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage() : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
+  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
   window.FileViewer?.linkify?.(content);
   reconcile(main, content);
   } catch (err) {

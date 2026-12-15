@@ -70,10 +70,11 @@ module.exports = {
     await act('inbox.delete', () => old.getByRole('menuitem', { name: 'Delete' }).click());
     await reload();
     must(await page.locator(`article[data-drop="${seeded.bin}"]`).count() === 0, 'a deleted drop still waits');
-    await page.getByRole('tab', { name: /^Bin/ }).click();
+    await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Bin/ }).click();
+    must(page.url().endsWith('#inbox/bin'), 'the Bin has no address of its own: ' + page.url());
     await page.locator(`article[data-drop="${seeded.bin}"]`).waitFor();
     await act('inbox.restore', () => page.locator(`article[data-drop="${seeded.bin}"]`).getByRole('button', { name: 'Put back in the Inbox' }).click());
-    await page.getByRole('tab', { name: /^Waiting/ }).click();
+    await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Waiting/ }).click();
     await page.locator(`article[data-drop="${seeded.bin}"]`).waitFor();
 
     // a file dropped onto the page becomes a drop from this computer
