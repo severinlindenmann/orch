@@ -3,30 +3,34 @@
 # the CLI smoke with the junction check and the standard-user install, pull the results, and remove the clone - also when a step fails or the run is stopped.
 #   e2e/winvm/run.sh <commit> [out-dir]          env: WINVM_CLONE (o1127), WINVM_CPUS (4), WINVM_MEM (8G), WINVM_PART (1/1)
 #   WINVM_REPO: the git clone that holds <commit> (default: the one this script is in).
-# At most one clone at a time from this lane: a lock folder; a second run waits for it (or exits 75 with --no-wait).
+# The host allows one clone from this Mac: every run takes the shared slot first (slot.py, ORCH-4173) and waits in
+# its line; WINVM_KIND says its place (release, manual = default, develop), WINVM_WHO names it in winvm ls.
+# WINVM_NO_WAIT=1: exit 75 when the slot is busy.
 set -euo pipefail
 COMMIT="${1:?commit}"; OUT="${2:-$PWD/winvm-out}"
 NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-4}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="${WINVM_REPO:-$(git -C "$HERE" rev-parse --show-toplevel)}"
-LOCK="${WINVM_LOCK:-$HOME/.orch-test/winvm-$NAME.lock}"
 export PATH="$HOME/.local/bin:$PATH"
-mkdir -p "$OUT" "$(dirname "$LOCK")"
+mkdir -p "$OUT"
 
-# Lock: mkdir is atomic; a lock left by a dead run (its pid gone) is taken over.
-while ! mkdir "$LOCK" 2>/dev/null; do
-  pid="$(cat "$LOCK/pid" 2>/dev/null || true)"
-  if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then echo "stale lock of pid $pid, taking it over"; rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true; continue; fi
-  [ "${WINVM_NO_WAIT:-}" = 1 ] && { echo "clone $NAME busy (pid $pid)"; exit 75; }
-  sleep 30
-done
-echo $$ > "$LOCK/pid"
+# The slot: held by this shell ($$), so it is free again when the run ends in any way.
+slot=(python3 "$HERE/slot.py")
+nowait=(); [ "${WINVM_NO_WAIT:-}" = 1 ] && nowait=(--no-wait)
+# The dispatcher's runs wait at most WINVM_SLOT_WAIT seconds (default 2 h, then the commit counts as failed), so a
+# clone someone forgot to remove never holds it forever; a run by hand waits for its turn.
+[ "${WINVM_KIND:-manual}" = manual ] || nowait+=(--max "${WINVM_SLOT_WAIT:-7200}")
+if ! "${slot[@]}" take --who "${WINVM_WHO:-run of ${COMMIT:0:10} ($(id -un))}" --kind "${WINVM_KIND:-manual}" \
+    --hold-pid $$ --clone "$NAME" ${nowait[@]+"${nowait[@]}"}; then
+  echo "the Windows VM slot is busy"; exit 75
+fi
+export WINVM_SLOT_HELD="$NAME"  # the winvm client then takes no second turn for our own create
 
 cleanup() {
   rc=$?
   winvm stop "$NAME" >/dev/null 2>&1 || winvm stop "$NAME" --force >/dev/null 2>&1 || true
   if winvm rm "$NAME" >/dev/null 2>&1 || ! winvm ls 2>/dev/null | grep -q "^$NAME "; then echo "clone $NAME removed"
   else echo "WARNING: clone $NAME could not be removed"; rc=1; fi
-  rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true
+  "${slot[@]}" release --hold-pid $$ || true
   exit $rc
 }
 trap cleanup EXIT
