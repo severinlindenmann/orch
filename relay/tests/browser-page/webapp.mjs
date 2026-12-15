@@ -40,6 +40,7 @@ async function shots(page, name) {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
+const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor(); await pg.locator('.x-filter [data-tab=tickets]').click(); };
 (async () => {
   const sales = await workspace('Sales desk');
   const lab = await workspace('Lab notes');
@@ -70,6 +71,7 @@ async function shots(page, name) {
   await wsSend(sales, { to: 'phones', type: 'text', ticket: 't_aaaaaa', key: 'S-1', body: { text: 'Quote for Meier AG is ready.', update: { kind: 'note', title: 'Quote Meier AG' }, ticket_view: view('Quote Meier AG') } });
   await wsSend(lab, { to: 'phones', type: 'text', ticket: 't_bbbbbb', key: 'L-1', body: { text: 'Lab text', update: { kind: 'note', title: 'Lab plan' }, ticket_view: view('Lab plan') } });
   await wsSend(hidden, { to: 'phones', type: 'text', ticket: 't_cccccc', key: 'B-1', body: { text: 'Board text', update: { kind: 'note', title: 'Board plan' }, ticket_view: view('Board plan') } });
+  await tickets(page);
   await page.getByText('Quote Meier AG').first().waitFor({ timeout: 20000 });
   must((await page.getByText('Lab plan').count()) === 0 && (await page.getByText('Board plan').count()) === 0, 'she sees Sales desk only (Lab notes: switch off; Board room: no right)');
   await shots(page, 'webapp-list');
@@ -78,9 +80,9 @@ async function shots(page, name) {
 
   // she writes to Sales desk: the write carries her browser's key proof and arrives from her browser
   await page.getByText('Quote Meier AG').first().click();
-  await page.getByPlaceholder(/Message your helper/).fill('Please send it today.');
+  await page.getByPlaceholder('Write about this ticket').fill('Please send it today.');
   await page.getByRole('button', { name: 'Send' }).click();
-  await page.locator('.msg.me p', { hasText: 'Please send it today.' }).first().waitFor();
+  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Please send it today.' }).first().waitFor();
   const got = (await inboxOf(sales)).find((m) => m.type === 'text' && m.body?.text === 'Please send it today.');
   must(got && got.from === dev.id, 'Sales desk got her text from her browser');
 
@@ -114,13 +116,14 @@ async function shots(page, name) {
   // the workspace turns the web app off for itself: Sales desk leaves the list
   await wsCall(sales, 'PUT', '/v1/me/web-app', { off: true });
   await page.reload();
-  await page.locator('body[data-state=app]').waitFor();
+  await tickets(page);
   await page.waitForTimeout(1500);
   must((await page.getByText('Quote Meier AG').count()) === 0, 'Sales desk turned it off for itself: gone from her list');
   await wsCall(sales, 'PUT', '/v1/me/web-app', { off: false });
   // the admin turns it on for Lab notes: it shows
   await admin('PUT', `/admin/api/workspaces/${lab.id}/web-app`, { on: true });
   await page.reload();
+  await tickets(page);
   await page.getByText('Lab plan').first().waitFor({ timeout: 20000 });
   must((await page.getByText('Quote Meier AG').count()) > 0, 'Lab notes on by the admin and Sales desk back: both listed');
 
@@ -137,7 +140,7 @@ async function shots(page, name) {
   await ap.getByText('Web app off for Lab notes').waitFor();
   must((await admin('GET', '/admin/api/workspaces')).j.items.find((w) => w.id === lab.id).web_app.on === false, 'the admin turned it off with the switch');
   await page.reload();
-  await page.locator('body[data-state=app]').waitFor();
+  await tickets(page);
   await page.waitForTimeout(1500);
   must((await page.getByText('Lab plan').count()) === 0, 'Lab notes gone from her list at once');
   await ap.goto(ADM + '/admin#people');
@@ -170,6 +173,7 @@ async function shots(page, name) {
   await p2.getByRole('button', { name: 'Sign out' }).first().click();
   await p2.locator('#signout').getByRole('button', { name: 'Sign out' }).click();
   await p2.getByRole('heading', { name: 'You are signed out' }).waitFor();
+  must((await p2.locator('#b-list').innerHTML()) === '' && (await p2.locator('#b-thread').innerHTML()) === '', 'signed out: nothing of hers is left in the page');
   must((await browserOf(anna)) === undefined, 'signed out herself: no browser of hers left on the relay');
   const h = await admin('GET', '/admin/api/history');
   const kinds = new Set(h.j.items.map((i) => i.kind));
