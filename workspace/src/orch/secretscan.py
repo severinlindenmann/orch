@@ -1658,19 +1658,42 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
 
 
 def _is_container(blob: bytes) -> bool:
-    """A zip or a tar that _unpacked opens: opened and every file in it walked, not only its first bytes
-    (a file that only looks like one keeps the stricter rule)."""
+    """A zip or a tar that _unpacked opens, whose files fill it end to end: nothing before, between or after
+    them (a tar may end in zero bytes), no zip comment, and all of it within the unpack budget. Only the
+    index and headers are read, nothing is unpacked here (a zip bomb). Anything else keeps the stricter
+    rule."""
     import io
+    import struct
     import tarfile
     import zipfile
 
     try:
-        if blob[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(blob)):
+        if blob[:4] == b"PK\x03\x04" and zipfile.is_zipfile(io.BytesIO(blob)):
             with zipfile.ZipFile(io.BytesIO(blob)) as z:
-                return z.testzip() is None and not z.comment
+                infos = sorted(z.infolist(), key=lambda i: i.header_offset)
+                if z.comment or not infos or sum(i.file_size for i in infos) > _UNPACK_LIMIT:
+                    return False
+                at = 0
+                for i in infos:
+                    head = blob[i.header_offset : i.header_offset + 30]
+                    if i.header_offset != at or len(head) < 30 or head[:4] != b"PK\x03\x04":
+                        return False
+                    name_len, extra_len = struct.unpack("<HH", head[26:30])
+                    at = i.header_offset + 30 + name_len + extra_len + i.compress_size
+                    if i.flag_bits & 0x08:  # a data descriptor after the data
+                        at += 16 if blob[at : at + 4] == b"PK\x07\x08" else 12
+                return at == z.start_dir and blob.rfind(b"PK\x05\x06") == len(blob) - 22  # end record last
         if len(blob) > 512 and blob[257:262] == b"ustar":
             with tarfile.open(fileobj=io.BytesIO(blob)) as t:
-                return len(t.getmembers()) > 0
+                members = t.getmembers()
+                if not members or sum(m.size for m in members) > _UNPACK_LIMIT:
+                    return False
+                at = 0
+                for m in members:
+                    if m.offset != at:
+                        return False
+                    at = m.offset_data + (-(-m.size // 512) * 512 if m.isfile() else 0)
+                return not blob[at:].strip(b"\x00")
     except Exception:  # noqa: BLE001 - not a readable container: the stricter rule
         return False
     return False

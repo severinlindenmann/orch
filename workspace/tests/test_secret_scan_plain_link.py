@@ -153,3 +153,38 @@ def test_a_zip_comment_keeps_the_stricter_rule():
         z.writestr("DESIGN.md", REPORTED + "\n")
         z.comment = b"password: string|" + PW.encode()
     assert _hits(buf.getvalue(), "design.zip")
+
+
+def _strict_line() -> bytes:
+    return b"password: string|" + PW.encode()
+
+
+@pytest.mark.parametrize("where", ["before", "after"])
+def test_bytes_outside_the_files_of_a_zip_keep_the_stricter_rule(where):
+    data = _zip("DESIGN.md", (REPORTED + "\n").encode())
+    extra = b"\n" + _strict_line() + b"\n"
+    assert _hits(extra + data if where == "before" else data + extra, "design.zip")
+
+
+def test_bytes_after_the_files_of_a_tar_keep_the_stricter_rule():
+    data = _tar("DESIGN.md", (REPORTED + "\n").encode(), gz=False) + b"\n" + _strict_line() + b"\n"
+    assert _hits(data, "design.tar")
+
+
+def test_a_zip_bomb_is_not_unpacked_to_judge_it():
+    """The container check reads only the index: a member far over the budget is no container (and the
+    unpack itself refuses it as before)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("big.txt", b"\x00" * (secretscan._UNPACK_LIMIT + 1))
+    assert secretscan._is_container(buf.getvalue()) is False
+
+
+@pytest.mark.parametrize("deflated", [False, True])
+def test_a_plain_zip_and_tar_are_containers(deflated):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED if deflated else zipfile.ZIP_STORED) as z:
+        z.writestr("a.md", "one\n")
+        z.writestr("b/c.md", "two\n")
+    assert secretscan._is_container(buf.getvalue())
+    assert secretscan._is_container(_tar("DESIGN.md", b"x\n", gz=False))
