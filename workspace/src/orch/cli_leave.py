@@ -800,7 +800,7 @@ def _uninstall_text(root: Path, res: dict) -> str:
         f"Kept your tickets and settings in {root / '.orch'}. "
         f"To uninstall orch itself: uv tool uninstall {TOOL}"
         + (
-            " (right after an install Windows can still hold orch's files: if it says \"Access is denied\", "
+            ' (right after an install Windows can still hold orch\'s files: if it says "Access is denied", '
             "wait a minute and run it again)"
             if sys.platform == "win32"
             else ""

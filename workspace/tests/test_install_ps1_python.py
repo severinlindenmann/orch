@@ -63,6 +63,6 @@ def test_the_blocked_message_says_it_is_safe_in_plain_words():
 
 
 def test_a_good_install_shows_no_uv_error_line():
-    # ORCH-4183 (r12 #31): uv's output is held back and shown only when the Python is not in place or uv was happy
+    # ORCH-4183 (r12 #31): uv's output is held back, shown only when the Python is missing or uv was happy
     assert "$pyOut = & uv python install $pyRequest 2>&1" in PS
     assert "if (-not $pyHome -or $pyExit -eq 0) { $pyOut" in PS

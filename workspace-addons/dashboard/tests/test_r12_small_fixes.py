@@ -24,4 +24,4 @@ def test_open_in_live_is_outlined_when_no_helper_is_set_up():  # r12 #35
 
 def test_the_pages_are_made_before_the_first_link_opens():  # r12 #37
     s = (SRC / "server.py").read_text(encoding="utf-8")
-    assert 'versioned_page(web_file(page))' in s.split("def warm(srv)")[1].split("def warm_views")[0]
+    assert "versioned_page(web_file(page))" in s.split("def warm(srv)")[1].split("def warm_views")[0]

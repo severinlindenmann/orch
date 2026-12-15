@@ -1548,9 +1548,9 @@ def create(
     }
     under = f" under {_parent_words(parent_ticket)}" if parent_ticket else ""
     if by == "agent:unknown" and not os.environ.get("ORCH_RUN"):
-        # r12 #34: no terminal (plain SSH, a script) and no helper detected: the person who made the ticket is
-        # shown as themselves, not as a helper. Making a ticket needs no human proof; the human-only steps still
-        # use acting_actor, which keeps agent:unknown.
+        # r12 #34: no terminal (plain SSH, a script) and no helper detected: the person who made the
+        # ticket is shown as themselves, not as a helper. Making a ticket needs no human proof; the
+        # human-only steps still use acting_actor, which keeps agent:unknown.
         by = current_actor_login()
     add_history(ticket, by, "Created" + under, at=t)
     if parent is not None:
