@@ -1308,7 +1308,7 @@ mod v2 {
             .admin_json(
                 "POST",
                 "/admin/api/phones",
-                Some(json!({"name": "My browser", "kind": "browser", "workspaces": [w.id]})),
+                Some(json!({"name": "My browser", "kind": "phone", "workspaces": [w.id]})),
             )
             .await;
         assert_eq!(s, 201, "{v}");
@@ -1324,6 +1324,7 @@ mod v2 {
             .unwrap();
         assert_eq!(r.status(), 201);
         let v: Value = r.json().await.unwrap();
+        t.as_old_browser(v["phone_id"].as_str().unwrap());
         (
             v["phone_id"].as_str().unwrap().into(),
             v["token"].as_str().unwrap().into(),

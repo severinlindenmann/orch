@@ -1,6 +1,11 @@
-/* Browser page of the relay (ORCH-1197). A browser is a device like a phone: it signs in once with the invitation
-   code from the link (#code=pc_…) and then uses the /v1/phone/* API with its own token. Every text from a server
-   is put on the page escaped (esc) or as textContent; nothing is ever inserted as HTML from a server. */
+/* The relay's web app (ORCH-1197, sign-in since ORCH-4140). A person signs in with their relay account at /app: the
+   relay's own sign-in pages, then back to /app/signin/back, whose script finishes the sign-in with a same-origin POST
+   (the code, the state and the PKCE verifier kept in this tab). The relay then sets an HttpOnly session cookie this
+   script never sees; every call sends `X-Orch-App: 1`, and every write carries a proof made with this browser's own
+   Ed25519 key (never extractable, kept in IndexedDB; in memory only on a shared computer). Always, a command
+   approval and Merge ask for a fresh authenticator code. An old browser link (a device token in localStorage) keeps
+   working until the relay cuts it and says when that is. Every text from a server is put on the page escaped (esc)
+   or as textContent; nothing is ever inserted as HTML from a server. */
 (function () {
   'use strict';
   const KEY = 'orch.relay.device';
@@ -24,19 +29,31 @@
   function loadDev() { try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); return d && d.id && d.token ? d : null; } catch (_) { return null; } }
   function saveDev(d) { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (_) { /* private window: signed in for this tab only */ } }
   function dropDev() { try { localStorage.removeItem(KEY); } catch (_) { /* nothing kept */ } }
-  let DEV = loadDev();
+  let DEV = loadDev(); // an old browser link: {id, token}; a web-app browser: {id, name, web: true}
+  let SHARED = false, MEMKEY = null; // a shared computer keeps nothing on disk: the key lives in this page only
+  const webHeaders = (h = {}) => ({ ...h, 'X-Orch-App': '1' });
 
   class Cut extends Error {}
-  async function api(method, path, body, raw) {
-    const h = { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
+  async function api(method, path, body, raw, again) {
+    const web = !!DEV.web;
+    const h = web ? webHeaders() : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
     let b;
     if (raw) { b = raw; h['Content-Type'] = raw.type || 'application/octet-stream'; } else if (body !== undefined) { b = JSON.stringify(body); h['Content-Type'] = 'application/json'; }
-    const r = await fetch(path, { method, headers: h, body: b, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    // a web-app write carries the proof of this browser's key over method, path, body and time (ORCH-4140)
+    if (web && method !== 'GET' && method !== 'HEAD' && path.startsWith('/v1/')) {
+      const bytes = b === undefined ? new Uint8Array(0) : raw ? new Uint8Array(await raw.arrayBuffer()) : enc(b);
+      if (raw) b = bytes;
+      const pr = await proofFor(method, path, bytes);
+      if (pr) h['X-Orch-Proof'] = pr;
+    }
+    const r = await fetch(path, { method, headers: h, body: b, credentials: web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
     if (r.status === 401) throw new Cut();
     if (!r.ok) {
       let e = {}; try { e = await r.json(); } catch (_) { /* no body */ }
       const words = (e.error && e.error.message) || (typeof e.message === 'string' && e.message) || 'Something went wrong. Try again.';
-      const err = new Error(words); err.status = r.status; err.code = typeof e.error === 'string' ? e.error : ''; err.body = e; throw err;
+      const err = new Error(words); err.status = r.status; err.code = typeof e.error === 'string' ? e.error : ''; err.body = e;
+      if (web && err.code === 'step_up_needed' && !again && await stepUp()) return api(method, path, body, raw, true);
+      throw err;
     }
     return r.status === 204 ? null : r.json();
   }
@@ -83,6 +100,26 @@
     } catch (_) { return null; }
   }
   let DKEY = null; // this device's key, read from IndexedDB at start; null = this browser only reads the new cards
+  const sha256hex = async (bytes) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+  async function proofFor(method, path, bytes) {
+    if (!DKEY) return null;
+    const t = Math.floor(Date.now() / 1000);
+    const text = `orch-web-proof-v1\n${method}\n${path}\n${await sha256hex(bytes)}\n${t}`;
+    return t + '.' + b64u(await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, enc(text)));
+  }
+  // The web app's key: kept from before, else made now and registered (proof of possession). A browser that lost
+  // its key (cleared site data) registers a new one after a fresh code; without Ed25519 it only reads.
+  async function ensureKey(me) {
+    let k = SHARED ? MEMKEY : await keyGet(DEV.id);
+    if (k && me.has_key) return k;
+    if (!k) k = await makeKey();
+    if (!k) return null;
+    const t = Math.floor(Date.now() / 1000);
+    const proof = b64u(await crypto.subtle.sign({ name: 'Ed25519' }, k.priv, enc(`orch-web-key-v1\n${DEV.id}\n${k.pub}\n${t}`)));
+    try { await api('POST', '/app/key', { public_key: k.pub, t, proof }); } catch (x) { if (x instanceof Cut) throw x; return null; }
+    if (SHARED) MEMKEY = k; else await keyPut(DEV.id, k).catch(() => { MEMKEY = k; });
+    return k;
+  }
   // The msgsig.md envelope, purpose msg: the signed bytes are the orch.msg/2 message itself, without `envelope`.
   async function signedBody(m) {
     const bytes = enc(JSON.stringify(m));
@@ -269,8 +306,8 @@
   }
 
   // ---- cards of the new format (message-standard.md §5.3, §9: filled primary, No always there, Always behind More…) ----
-  const NOKEY = 'To answer here, sign out and open a new invitation link in this browser.';
-  const NOKEY_SEND = 'This browser cannot send here yet. To send, sign out and open a new invitation link in this browser.';
+  const NOKEY = 'This browser can only read here. To answer, use a newer browser and sign in again.';
+  const NOKEY_SEND = 'This browser cannot send here. To send, use a newer browser and sign in again.';
   function settledLine(m) {
     const st = itemState(m.id);
     if (RANK[st.value] < 2) return '';
@@ -541,7 +578,7 @@
   function feedSave() {
     clearTimeout(F.saveT); F.saveT = null;
     if (!DEV || !F.cursor) return;
-    const kept = loadDev(); if (!kept || kept.id !== DEV.id) return; // signed out in another tab: write nothing back
+    if (DEV.web) { if (SHARED) return; } else { const kept = loadDev(); if (!kept || kept.id !== DEV.id) return; } // signed out in another tab: write nothing back
     const id = DEV.id, snap = { v: FEED_V, done: !F.filling || F.kept, cursor: F.cursor, rows: F.rows, ids: F.ids, states: F.states, marks: F.marks, tview: F.tview };
     feedDb('readwrite', (st) => st.put(snap, id)).catch(() => { /* private window or full: read again next time */ });
   }
@@ -580,9 +617,9 @@
     setConn('connecting');
     let r;
     try {
-      const h = { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token, Accept: 'text/event-stream' };
+      const h = DEV.web ? webHeaders({ Accept: 'text/event-stream' }) : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token, Accept: 'text/event-stream' };
       if (F.cursor) h['Last-Event-ID'] = F.cursor;
-      r = await fetch('/v1/feed/live', { headers: h, signal: ctl.signal, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+      r = await fetch('/v1/feed/live', { headers: h, signal: ctl.signal, credentials: DEV.web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
     } catch (_) { return feedAgain(gen, false); }
     if (gen !== F.gen) return;
     if (r.status === 401) return cut();
@@ -683,7 +720,11 @@
       b.innerHTML = busy ? '<span class="spinner x-spin" aria-hidden="true"></span> Connecting…' : 'Sign in';
     });
   }
-  function cut() { feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('cut'); }
+  // "this browser had a web sign-in": a session gone on the next start means the admin or the relay ended it
+  const WEBMARK = 'orch.app.web';
+  const webMark = (on) => { try { if (on) localStorage.setItem(WEBMARK, '1'); else localStorage.removeItem(WEBMARK); } catch (_) { /* private window */ } };
+  const hadWeb = () => { try { return localStorage.getItem(WEBMARK) === '1'; } catch (_) { return false; } };
+  function cut() { webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer); setState('cut'); }
 
   let timer = null, busy = false;
   async function refresh(withThread) {
@@ -698,13 +739,13 @@
     setState('app');
     clearInterval(timer);
     const dev = DEV;
-    DKEY = (await keyGet(dev.id)) || null;
+    if (!dev.web) DKEY = (await keyGet(dev.id)) || null;
     if (DEV !== dev) return;
     feedReset(); D.loaded = false;
     $('#b-list').innerHTML = LOADING; $('#b-thread').innerHTML = '';
     // The list comes from the workspaces and tickets; the feed is read behind it (from the place this browser
     // kept, else from the start) and each page is drawn as it comes (ORCH-3341).
-    const kept = await feedLoad(dev.id);
+    const kept = SHARED ? null : await feedLoad(dev.id);
     if (DEV !== dev) return;
     if (kept) feedRestore(kept);
     feedFill(dev);
@@ -714,62 +755,91 @@
     if (!startApp.seen) { startApp.seen = true; document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); }); }
   }
 
-  // ---- sign in: the code is read from the part after # and sent only when the person presses Sign in ----
-  function codeFromHash() {
-    const m = /(?:^#|&)code=(pc_[A-Za-z0-9_-]+)/.exec(location.hash || ''); // base64url code (util::rand_token)
-    return m ? m[1] : null;
+  // ---- sign in with the relay account (ORCH-4140) ----
+  // The relay's own pages ask for the name, the password and the code (or an outside account); this tab keeps the
+  // state and the PKCE verifier until the relay sends it back to /app/signin/back.
+  const PEND = 'orch.app.signin';
+  const hadInvite = /(?:^#|&)code=pc_/.test(location.hash || ''); // an old invitation link: no longer used
+  if (hadInvite) history.replaceState(null, '', location.pathname);
+  function signinError(words) {
+    setState('signin');
+    const err = $('[data-signin-error]'); err.textContent = words; err.hidden = false;
   }
-  // The code leaves the address bar and the history at once; until it is used it waits in this tab only, so a
-  // reload before Sign in does not lose it.
-  const PENDING = 'orch.relay.code';
-  const keepCode = (c) => { try { if (c) sessionStorage.setItem(PENDING, c); else sessionStorage.removeItem(PENDING); } catch (_) { /* tab only */ } };
-  let CODE = codeFromHash();
-  if (CODE) { history.replaceState(null, '', location.pathname); keepCode(CODE); } else { try { CODE = sessionStorage.getItem(PENDING); } catch (_) { CODE = null; } }
-  const useCode = () => { CODE = null; keepCode(null); };
-
-  // Already signed in and a new invitation link was opened: its workspaces are added to this browser.
-  // The code sent is the one cleared afterwards: a newer link opened meanwhile stays and is shown next.
-  const useSent = (c) => { if (CODE === c) { useCode(); return false; } return true; };
-  async function redeem() {
-    setState('joining');
-    const sent = CODE;
+  async function meWeb() {
     try {
-      const r = await api('POST', '/v1/phone/invitations/redeem', { code: sent });
-      if (useSent(sent)) return setState('invite');
-      await startApp(false);
-      const names = (r.workspaces || []).map((w) => w.name).join(', ');
-      toast(names ? 'You can now reach ' + names + '.' : 'The invitation was added.');
-    } catch (x) {
-      if (x instanceof Cut) return cut();
-      if (x.status === 404 || x.status === 410) { if (useSent(sent)) return setState('invite'); await startApp(false); return toast('This invitation no longer works. Ask for a new link.', true); }
-      setState('invite');
-      const err = $('[data-signin-error]'); err.textContent = 'Sign-in did not work. Check the connection and press Sign in again.'; err.hidden = false;
-    }
+      const r = await fetch('/app/me', { headers: webHeaders(), credentials: 'same-origin', cache: 'no-store' });
+      return r.ok ? await r.json() : null;
+    } catch (_) { return null; }
   }
   async function signIn() {
-    if (!CODE) return setState('nocode');
-    if (DEV) return redeem();
     setState('joining');
-    const err = $('[data-signin-error]'); err.hidden = true;
-    const sent = CODE;
+    $('[data-signin-error]').hidden = true;
     try {
-      const key = await makeKey(); // this browser's own key (§12.5); without one it pairs as a reader
-      const pair = { code: sent, name: 'Browser' };
-      if (key) pair.public_key = key.pub;
-      const r = await fetch('/v1/phone/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pair), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
-      if (r.status === 401 || r.status === 404 || r.status === 410) { return setState(useSent(sent) ? 'invite' : 'used'); }
-      if (!r.ok) throw new Error('pair ' + r.status);
-      const j = await r.json();
-      const newer = useSent(sent);
-      if (key) await keyPut(j.phone_id, key).catch(() => {}); // a private window may keep no key: it reads only
-      DEV = { id: j.phone_id, token: j.token, name: j.name || '' };
-      saveDev(DEV);
-      if (newer) return setState('invite'); // signed in; the newer link adds its workspaces on Sign in
-      startApp(true);
-    } catch (_) {
-      setState('invite');
-      err.textContent = 'Sign-in did not work. Check the connection and press Sign in again.'; err.hidden = false;
-    }
+      const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
+      const state = b64u(crypto.getRandomValues(new Uint8Array(24)));
+      const challenge = b64u(await crypto.subtle.digest('SHA-256', enc(verifier)));
+      const shared = !!($('[data-shared]') && $('[data-shared]').checked);
+      sessionStorage.setItem(PEND, JSON.stringify({ state, verifier, shared }));
+      const r = await fetch('/app/signin/start', { method: 'POST', headers: webHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ state, code_challenge: challenge, code_challenge_method: 'S256' }), credentials: 'same-origin', cache: 'no-store' });
+      if (r.status === 429) return signinError('Too many sign-ins started from this network. Wait a few minutes, then try again.');
+      if (!r.ok) throw new Error('start ' + r.status);
+      location.assign((await r.json()).url);
+    } catch (_) { signinError('Sign-in did not work. Check the connection and press Sign in again.'); }
+  }
+  async function finishSignIn() {
+    const q = new URLSearchParams(location.search);
+    history.replaceState(null, '', '/app'); // the code leaves the address bar and the history at once
+    let p = null;
+    try { p = JSON.parse(sessionStorage.getItem(PEND) || 'null'); sessionStorage.removeItem(PEND); } catch (_) { p = null; }
+    const code = q.get('code'), state = q.get('state');
+    if (!p || !code || p.state !== state) return signinError('This sign-in was started in another tab or has ended. Press Sign in again.');
+    setState('joining');
+    try {
+      const r = await fetch('/app/signin/finish', { method: 'POST', headers: webHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ code, state, code_verifier: p.verifier, shared: p.shared }), credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok) return signinError('Sign-in did not work. Press Sign in again.');
+      const me = await meWeb();
+      if (!me || me.kind !== 'web') return signinError('Sign-in did not work. Press Sign in again.');
+      if (DEV && !DEV.web) { dropDev(); keysDrop(); } // the old browser link on this browser is no longer needed
+      return startWeb(me, true);
+    } catch (_) { return signinError('Sign-in did not work. Check the connection and press Sign in again.'); }
+  }
+  async function startWeb(me, welcome) {
+    DEV = { id: me.device, name: me.person ? me.person + ' · ' + me.name : me.name, web: true };
+    SHARED = !!me.shared;
+    webMark(!SHARED);
+    try { DKEY = await ensureKey(me); } catch (x) { if (x instanceof Cut) return cut(); DKEY = null; }
+    await startApp(false);
+    if (welcome) toast('You are signed in' + (SHARED ? '. Nothing is kept on this computer.' : '.'));
+    if (!(me.workspaces || []).length) toast('No workspace has the web app on for you yet. Ask your relay admin.', true);
+  }
+  // A fresh authenticator code for Always, a command approval, Merge, or a new key (resolves true when accepted).
+  function stepUp() {
+    return new Promise((ok) => {
+      const d = $('#stepup'), f = d.querySelector('form'), err = d.querySelector('[data-stepup-error]');
+      err.hidden = true; f.reset();
+      const done = (v) => { f.onsubmit = null; d.onclose = null; if (d.open) d.close(); ok(v); };
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        const r = await fetch('/app/stepup', { method: 'POST', headers: webHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ code: f.elements.code.value.trim() }), credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
+        if (r && r.ok) return done(true);
+        let j = {}; try { j = r ? await r.json() : {}; } catch (_) { /* no body */ }
+        err.textContent = j.message || 'That did not work. Check the connection and try again.'; err.hidden = false;
+      };
+      d.onclose = () => done(false);
+      d.showModal(); f.elements.code.focus();
+    });
+  }
+  // An old browser link learns when it stops (the relay cuts it then).
+  async function oldLinkNote() {
+    try {
+      const r = await fetch('/app/me', { headers: { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token }, credentials: 'omit', cache: 'no-store' });
+      if (r.status === 410) return cut();
+      const j = r.ok ? await r.json() : {};
+      if (!j.old_link_ends) return;
+      const b = $('#b-oldlink');
+      b.querySelector('[data-oldlink-text]').textContent = 'This browser link stops on ' + new Date(j.old_link_ends).toLocaleDateString([], { day: 'numeric', month: 'long' }) + '. Sign in with your relay account instead.';
+      b.hidden = false;
+    } catch (_) { /* shown next time */ }
   }
 
   // ---- events ----
@@ -807,11 +877,11 @@
     if (el.matches('[data-close-dialog]')) return el.closest('dialog').close();
     if (el.matches('[data-signout-yes]')) {
       $$('dialog[open]').forEach((d) => d.close());
-      try { await api('POST', '/v1/phone/signout'); } catch (x) {
+      try { await api('POST', DEV.web ? '/app/signout' : '/v1/phone/signout'); } catch (x) {
         // 401 = the relay already cut it off. Anything else: the token still works, so stay and say it.
         if (!(x instanceof Cut)) { toast('Sign-out did not work. Check the connection and try again.', true); return; }
       }
-      feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; clearInterval(timer); setState('left');
+      webMark(false); feedReset(); feedForget(); dropDev(); keysDrop(); DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer); setState('left');
     }
   });
   // an open More… stays open while new items redraw the page
@@ -864,12 +934,12 @@
   });
 
   // ---- start ----
-  // A new invitation link opened in this same tab only changes the part after # (no reload).
-  window.addEventListener('hashchange', () => {
-    const c = codeFromHash(); if (!c) return;
-    history.replaceState(null, '', location.pathname); CODE = c; keepCode(c);
-    clearInterval(timer); feedStop(); $$('dialog[open]').forEach((d) => d.close()); setState('invite');
-  });
-  if (DEV && !CODE) startApp(false);
-  else setState(CODE ? 'invite' : 'nocode');
+  (async () => {
+    if (location.pathname === '/app/signin/back') return finishSignIn();
+    const me = await meWeb();
+    if (me && me.kind === 'web') return startWeb(me, false);
+    if (DEV && !DEV.web) { await startApp(false); return oldLinkNote(); }
+    if (hadWeb()) return cut();
+    setState(hadInvite ? 'used' : 'signin');
+  })();
 })();

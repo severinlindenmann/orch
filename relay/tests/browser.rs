@@ -1,4 +1,6 @@
-// Browser sign-in (ORCH-1197): a browser is a device like a phone, made on the relay admin page with kind "browser".
+// Old browser links (ORCH-1197): a browser device of kind "browser" with a token. Since ORCH-4140 the admin makes
+// no new ones (the web app signs in with the relay account, tests/web_app.rs); the ones there keep working until
+// their cut, within the Web app switch.
 mod common;
 use common::*;
 use serde_json::{json, Value};
@@ -24,75 +26,29 @@ async fn pair_with(t: &T, code: &str, origin: Option<&str>) -> reqwest::Response
     r.send().await.unwrap()
 }
 
+/// An old browser link as the relay has it from before ORCH-4140, with the Web app on for its workspace.
 async fn sign_in_browser(t: &T, ws: &Ws) -> (String, String) {
-    let (s, v) = add_device(t, ws, json!({"name": "Max laptop", "kind": "browser"})).await;
-    assert_eq!(s, 201, "{v}");
-    let r = pair_with(
-        t,
-        &code_of(v["link"].as_str().unwrap()),
-        Some("https://relay.test"),
-    )
-    .await;
-    assert_eq!(r.status(), 201);
-    let pv: Value = r.json().await.unwrap();
-    (
-        pv["phone_id"].as_str().unwrap().to_string(),
-        pv["token"].as_str().unwrap().to_string(),
-    )
-}
-
-#[tokio::test]
-async fn browser_invitation_links_to_the_relay_page_with_the_code_after_the_hash() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let (s, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
-    assert_eq!(s, 201, "{v}");
-    let link = v["link"].as_str().unwrap();
-    // The code sits after `#`: browsers never send it to a server, so it stays out of every request log.
-    assert!(
-        link.starts_with("https://relay.test/app#code=pc_"),
-        "{link}"
-    );
-    assert!(v["phone_id"].as_str().unwrap().starts_with("ph_"));
-    assert_eq!(v["kind"], "browser");
-    // A phone keeps the app link.
-    let (_, p) = add_device(&t, &a, json!({"name": "P"})).await;
-    assert!(p["link"].as_str().unwrap().starts_with("orch://pair?"));
-    assert_eq!(p["kind"], "phone");
-    // Unknown kinds are refused plainly.
-    let (s, e) = add_device(&t, &a, json!({"name": "X", "kind": "tablet"})).await;
-    assert_eq!(s, 422, "{e}");
-}
-
-#[tokio::test]
-async fn browser_signs_in_once_and_is_listed_with_its_kind() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let (s, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
-    assert_eq!(s, 201);
-    let code = code_of(v["link"].as_str().unwrap());
-    assert_eq!(
-        pair_with(&t, &code, Some("https://relay.test"))
-            .await
-            .status(),
-        201
-    );
-    assert_eq!(
-        pair_with(&t, &code, Some("https://relay.test"))
-            .await
-            .status(),
-        410,
-        "one use only"
-    );
-    // The admin list and the workspace snapshot say it is a browser; the name stays the admin's.
-    let (_, l) = t.admin_json("GET", "/admin/api/phones", None).await;
-    assert_eq!(l["items"][0]["kind"], "browser");
-    assert_eq!(l["items"][0]["paired"], true);
-    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
-    let devs = snap["workspaces"]["phones"].as_array().unwrap();
-    assert_eq!(devs.len(), 1, "{snap}");
-    assert_eq!(devs[0]["kind"], "browser");
-    assert_eq!(devs[0]["name"], "Max laptop");
+    let id = orch_relay::util::rand_id("ph_", 10);
+    let tok = orch_relay::util::rand_token("orn_", 32);
+    let list = json!([ws.id]).to_string();
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO phones(id,name,workspaces,grant_ws,token_hash,created_at,paired_at,kind) VALUES(?1,'Max laptop',?2,?2,?3,?4,?4,'browser')",
+            rusqlite::params![id, list, orch_relay::util::token_hash(&tok), orch_relay::util::now()],
+        )
+        .unwrap();
+    let (s, v) = t
+        .admin_json(
+            "PUT",
+            &format!("/admin/api/workspaces/{}/web-app", ws.id),
+            Some(json!({"on": true})),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    (id, tok)
 }
 
 #[tokio::test]
@@ -137,7 +93,7 @@ async fn browser_uses_the_device_api_and_its_text_comes_from_its_own_id() {
 async fn requests_from_another_web_origin_are_refused() {
     let t = start().await;
     let a = t.add_ws("A").await;
-    let (_, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
+    let (_, v) = add_device(&t, &a, json!({"name": "Max phone"})).await;
     let code = code_of(v["link"].as_str().unwrap());
     // A page on another site cannot use up or redeem the invitation...
     assert_eq!(
@@ -196,55 +152,6 @@ async fn device_api_sends_no_cross_site_permission() {
 }
 
 #[tokio::test]
-async fn a_browser_invitation_cannot_be_merged_into_a_phone_and_back() {
-    let t = start().await;
-    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
-    let phone = t.pair_phone(&[&a]).await;
-    let (_, v) = add_device(&t, &b, json!({"name": "Max laptop", "kind": "browser"})).await;
-    let code = code_of(v["link"].as_str().unwrap());
-    let (s, e) = t
-        .phone(
-            &phone,
-            "POST",
-            "/v1/phone/invitations/redeem",
-            Some(json!({"code": code})),
-        )
-        .await;
-    assert_eq!(s, 410, "a phone does not take a browser's invitation: {e}");
-    let (_, w) = t.phone(&phone, "GET", "/v1/phone/workspaces", None).await;
-    assert_eq!(
-        w["items"].as_array().unwrap().len(),
-        1,
-        "the phone gained nothing"
-    );
-    // The refused invitation still works for a browser that is already signed in (browser to browser).
-    let br0 = sign_in_browser(&t, &a).await;
-    let (s, r) = t
-        .phone(
-            &br0,
-            "POST",
-            "/v1/phone/invitations/redeem",
-            Some(json!({"code": code})),
-        )
-        .await;
-    assert_eq!(s, 200, "{r}");
-    assert_eq!(r["workspaces"], json!([{"id": b.id, "name": "B"}]));
-    // A browser does not take a phone's invitation either.
-    let br = sign_in_browser(&t, &a).await;
-    let (_, p) = add_device(&t, &b, json!({"name": "P2"})).await;
-    let pcode = code_of(p["link"].as_str().unwrap());
-    let (s, _) = t
-        .phone(
-            &br,
-            "POST",
-            "/v1/phone/invitations/redeem",
-            Some(json!({"code": pcode})),
-        )
-        .await;
-    assert_eq!(s, 410);
-}
-
-#[tokio::test]
 async fn cut_browser_is_refused_from_its_next_request() {
     let t = start().await;
     let a = t.add_ws("A").await;
@@ -289,23 +196,6 @@ fn a_database_from_before_browsers_gets_kind_phone_and_keeps_working() {
             ("ph_bbbbbbbbbb".into(), "phone".into(), None),
         ]
     );
-}
-
-#[tokio::test]
-async fn pair_answer_names_the_browser_by_the_admin_label() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let (_, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
-    let r = pair_with(
-        &t,
-        &code_of(v["link"].as_str().unwrap()),
-        Some("https://relay.test"),
-    )
-    .await;
-    assert_eq!(r.status(), 201);
-    let pv: Value = r.json().await.unwrap();
-    // The page shows this name ("Signed in as Max laptop"); the browser's own name was ignored.
-    assert_eq!(pv["name"], "Max laptop");
 }
 
 #[tokio::test]
@@ -354,145 +244,12 @@ async fn relay_serves_the_browser_page_with_strict_headers() {
             assert!(body.contains("src=\"/app/app.js\""));
         }
         if path == "/app/app.js" {
-            // The code is read from after `#` and sent only by the Sign in press (a POST).
-            assert!(body.contains("location.hash") && body.contains("/v1/phone/pair"));
+            // ORCH-4140: the sign-in is the relay account's (PKCE, finished by a same-origin POST); every write
+            // carries X-Orch-App and a proof of the browser's key, and the key never leaves the browser.
+            assert!(body.contains("/app/signin/start") && body.contains("/app/signin/finish"));
+            assert!(body.contains("X-Orch-App") && body.contains("X-Orch-Proof"));
+            assert!(!body.contains("/v1/phone/pair") && !body.contains("exportKey('pkcs8'"));
             assert!(body.contains("function icon") || body.contains("window.icon"));
         }
     }
-}
-
-#[tokio::test]
-async fn an_expired_browser_invitation_lets_nobody_in() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let (_, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
-    t.app
-        .db
-        .lock()
-        .unwrap()
-        .execute("UPDATE pair_codes SET expires_at=1", [])
-        .unwrap();
-    let r = pair_with(
-        &t,
-        &code_of(v["link"].as_str().unwrap()),
-        Some("https://relay.test"),
-    )
-    .await;
-    assert!(
-        [401, 404, 410].contains(&r.status().as_u16()),
-        "{}",
-        r.status()
-    );
-    let (_, list) = t.admin_json("GET", "/admin/api/phones", None).await;
-    assert!(list["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|p| p["paired"] == false));
-}
-
-#[tokio::test]
-async fn two_browsers_racing_on_one_invitation_sign_in_only_one() {
-    let t = start().await;
-    let a = t.add_ws("A").await;
-    let (_, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
-    let code = code_of(v["link"].as_str().unwrap());
-    let (r1, r2) = tokio::join!(
-        pair_with(&t, &code, Some("https://relay.test")),
-        pair_with(&t, &code, Some("https://relay.test"))
-    );
-    let mut s = [r1.status().as_u16(), r2.status().as_u16()];
-    s.sort();
-    assert_eq!(s[0], 201, "{s:?}");
-    assert_ne!(
-        s[1], 201,
-        "the same invitation signed in two browsers: {s:?}"
-    );
-}
-
-/// ORCH-2832 (message-standard.md §12, D4): the page reads the one feed and its live stream, makes its own key that
-/// never leaves the browser, and a browser paired with that key answers a request: the relay settles it at once with
-/// `where: browser` and hands the state back on the browser's own feed.
-#[tokio::test]
-async fn the_browser_page_reads_the_feed_and_answers_with_its_own_key() {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-    use ed25519_dalek::{Signer, SigningKey};
-    let t = start().await;
-    let js = t
-        .http
-        .get(format!("{}/app/app.js", t.base))
-        .send()
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    for needle in [
-        "'/v1/feed?limit=200'",
-        "fetch('/v1/feed/live'",
-        "h['Last-Event-ID'] = F.cursor",
-        "'/v1/feed/messages'",
-        "generateKey({ name: 'Ed25519' }, false, ['sign', 'verify'])",
-        "pair.public_key = key.pub",
-    ] {
-        assert!(js.contains(needle), "app.js lacks {needle}");
-    }
-    assert!(!js.contains("exportKey('pkcs8'") && !js.contains("exportKey('jwk', kp.privateKey"));
-
-    let a = t.add_ws("Orch Dev").await;
-    let (s, v) = add_device(&t, &a, json!({"name": "Max laptop", "kind": "browser"})).await;
-    assert_eq!(s, 201, "{v}");
-    let sk = SigningKey::from_bytes(&[7; 32]);
-    let r = t
-        .http
-        .post(format!("{}/v1/phone/pair", t.base))
-        .json(
-            &json!({"code": code_of(v["link"].as_str().unwrap()), "name": "Browser",
-            "public_key": URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes())}),
-        )
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 201);
-    let pv: Value = r.json().await.unwrap();
-    let dev = (
-        pv["phone_id"].as_str().unwrap().to_string(),
-        pv["token"].as_str().unwrap().to_string(),
-    );
-    let req = json!({"schema": "orch.msg/2", "id": mid(), "from": a.id, "to": "person", "chat": "c_secondserver0001",
-        "created_at": "2026-12-02T09:00:00Z", "seq": 1, "kind": "request", "subtype": "question",
-        "summary": "Plan ready. Start work?", "request": {"options": [{"id": "start", "label": "Start work"},
-        {"id": "change", "label": "Change"}], "respondents": ["human:owner"]}});
-    let (s, v) = t.call(&a, "POST", "/v1/messages", Some(req.clone())).await;
-    assert_eq!(s, 201, "{v}");
-    let ans = json!({"schema": "orch.msg/2", "id": mid(), "from": dev.0, "to": a.id, "chat": "c_secondserver0001",
-        "created_at": "2026-12-02T09:01:00Z", "kind": "message", "subtype": "answer", "reply_to": req["id"],
-        "summary": "Start work", "answer": {"option": "start", "label": "Start work",
-        "client_id": "88888888-8888-4888-8888-888888888888"}});
-    // the bytes the page signs: the message as JSON, purpose msg (msgsig.md)
-    let signed = serde_json::to_vec(&ans).unwrap();
-    let sig = sk.sign(&orch_relay::msgsig::signature_input("msg", &signed));
-    let mut body = ans.clone();
-    body["envelope"] = json!({"sig_v": 1, "key_id": orch_relay::msgsig::key_id(&sk.verifying_key().to_bytes()),
-        "signed": URL_SAFE_NO_PAD.encode(&signed), "sig": URL_SAFE_NO_PAD.encode(sig.to_bytes())});
-    let (s, v) = t.phone(&dev, "POST", "/v1/feed/messages", Some(body)).await;
-    assert_eq!(s, 201, "{v}");
-    assert_eq!(
-        (
-            v["settled"]["value"].as_str(),
-            v["settled"]["where"].as_str()
-        ),
-        (Some("answered"), Some("browser"))
-    );
-    let (s, f) = t.phone(&dev, "GET", "/v1/feed", None).await;
-    assert_eq!(s, 200, "{f}");
-    let st = f["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| &i["message"])
-        .find(|m| m["kind"] == "state" && m["state"]["of"] == req["id"])
-        .expect("the relay's state is on the browser's own feed");
-    assert_eq!(st["relay"]["settled"], true);
-    assert_eq!(st["state"]["by"], format!("human:{}", dev.0));
 }
