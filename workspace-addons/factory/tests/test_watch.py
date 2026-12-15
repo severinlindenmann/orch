@@ -7,6 +7,7 @@ import sys
 import time
 
 import pytest
+from conftest import executable, needs_links
 from test_flow import ask_stop, autopilot_order, core, edit, finish_crew, run_proposal, started, waiting_stop
 
 from orch_factory import flow, orchcli, runfiles, service, watch
@@ -277,6 +278,8 @@ def test_stop_of_an_order_still_works(ws, run):
     assert refused["code"] == "invalid"
 
 
+# Windows knows the watcher by its pid and start time only (no command line to read, service._verified)
+@pytest.mark.skipif(os.name == "nt", reason="the command line check is POSIX only")
 def test_stop_never_signals_a_foreign_process(ws, run):
     d = runfiles.run_dir(ws, "factory")
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -353,9 +356,7 @@ def test_a_pass_that_raises_is_survived(ws, monkeypatch, capsys):
 
 
 def test_non_dict_error_body_is_a_refusal(ws, monkeypatch):
-    script = ws.parent / "bad-orch"
-    script.write_text(f"#!{sys.executable}\nprint('[1, 2]')\nraise SystemExit(3)\n")
-    script.chmod(0o755)
+    script = executable(ws.parent / "bad-orch", "print('[1, 2]')\nraise SystemExit(3)\n")
     monkeypatch.setenv("ORCH_BIN", str(script))
     with pytest.raises(Refused):
         orchcli.call(ws, "ticket", "list")
@@ -386,6 +387,7 @@ def test_second_start_while_the_lock_is_held_refuses_cleanly(ws):
     assert service.running_pid(ws, clean=False) is None  # nothing was spawned
 
 
+@needs_links
 def test_start_lock_refuses_a_link(ws, tmp_path):
     d = runfiles.run_dir(ws, "factory")
     target = tmp_path / "elsewhere"
