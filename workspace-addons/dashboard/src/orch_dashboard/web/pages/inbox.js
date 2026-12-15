@@ -152,7 +152,7 @@ function inboxPage(at) {
   return fragment(h('div', {className:'inbox-page stack', 'data-key':'inbox-page', 'data-inbox-page':'', 'data-dragging':String(inboxUi.dragging)},
     heading('Inbox', 'What you dropped waits here until you put it on a ticket.', {settings:'#settings/inbox'}),
     h('div', {className:'inbox-tools', 'data-key':'inbox-tools'}, tabs, search),
-    inboxStrip(counts),
+    view === 'bin' ? null : inboxStrip(counts),
     view === 'waiting' ? h('p', {className:'inbox-drop-hint', 'data-key':'inbox-hint'}, 'Drop files anywhere on this page. Nothing here is read by a helper until you put it on a ticket.') : null,
     body,
     inboxBar()));

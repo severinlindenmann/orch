@@ -3870,13 +3870,14 @@ body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
 @media(max-width:720px){.inbox-tools .inbox-search{margin-left:0;width:100%}.inbox-tools .segmented{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.inbox-tools .segmented .btn{flex:1;justify-content:center;padding-inline:var(--s2);gap:var(--s1);white-space:nowrap}.inbox-strip strong{flex:1 1 calc(100% - 32px)}.inbox-strip .inbox-strip-end{margin-left:auto}}
 .inbox-drop-hint{margin:0;color:var(--text-muted);font-size:var(--fs-meta)}
 /* The whole page takes files: while files are dragged over it a dashed frame says so. */
+.inbox-page:has(.bulk-bar){padding-bottom:calc(var(--touch) + var(--s9))}
 .inbox-page[data-dragging=true]{outline:2px dashed var(--brand);outline-offset:-8px;border-radius:var(--radius-card)}
 /* On a phone the bar of picked items sits above the bottom tab bar and never covers a card's last buttons. */
 .inbox-page .bulk-bar .bar-narrow{display:none}
 @media(max-width:720px){.inbox-page .bulk-bar{bottom:calc(var(--touch) + var(--s6) + env(safe-area-inset-bottom));flex-wrap:nowrap;gap:var(--s2)}.inbox-page .bulk-bar .bulk-actions{flex-wrap:nowrap;min-width:0}.inbox-page .bulk-bar .bar-wide{display:none}.inbox-page .bulk-bar .bar-narrow{display:block}.inbox-page .bulk-bar .bulk-actions>.btn{white-space:nowrap}.inbox-page:has(.bulk-bar) .drop-wall{padding-bottom:var(--s9)}}
 /* One item opened: the picture big, then Time, Place, Camera, From, File in one row of facts. */
-.item-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:var(--s3);margin:0;padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
-.item-facts>div{display:grid;gap:2px;min-width:0}
+.item-facts{display:grid;gap:var(--s2);margin:0;padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
+.item-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s3);align-items:baseline;min-width:0}
 .item-facts dt{color:var(--text-muted);font-size:var(--fs-meta)}
 .item-facts dd{margin:0;overflow-wrap:break-word}
 dialog.item-dialog{width:min(720px,calc(100% - 32px))}
