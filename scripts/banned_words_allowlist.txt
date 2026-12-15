@@ -128,3 +128,6 @@ brand/tests/test_tf_certs.py         # its fake of that API (ORCH-4121)
 relay/src/webapp.rs                  # web app (ORCH-4140): Ed25519 key proofs and the fresh code for approvals; no UI text
 relay/tests/web_app.rs               # its tests
 relay/tests/browser-page/webapp.mjs  # its click-through (sign in, sign out and key proofs)
+relay/web/sw.js                      # the web app's worker checks the workspace's msgsig envelope before a push shows words (ORCH-4142)
+relay/web/sw.test.js                 # its tests build that envelope
+relay/tests/browser-page/install.mjs # its click-through: a workspace with its registered key sends a question

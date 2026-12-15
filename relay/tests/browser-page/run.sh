@@ -17,12 +17,15 @@ mkdir -p "$OUT" "$tmp/data"
 export PW_DIR="${PW_DIR:-$(npm root -g)}"
 port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 rp="$(port)"; ra="$(port)"
+# ORCH-4142: browser pushes go to install.mjs's own receiver, never to a push service
+export WEBPUSH_PORT="$(port)"
 head -c 32 /dev/urandom > "$tmp/master.key"
 export ADMIN_TOKEN="ct-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
 export PUB="http://127.0.0.1:$rp" ADM="http://127.0.0.1:$ra"
 ORCH_RELAY_DATA_DIR="$tmp/data" ORCH_RELAY_MASTER_KEY_FILE="$tmp/master.key" \
   ORCH_RELAY_LISTEN="127.0.0.1:$rp" ORCH_RELAY_ADMIN_LISTEN="127.0.0.1:$ra" \
   ORCH_RELAY_ADMIN_TOKEN="$ADMIN_TOKEN" ORCH_RELAY_PUBLIC_ORIGIN="$PUB" \
+  ORCH_RELAY_TEST_WEBPUSH_TO="http://127.0.0.1:$WEBPUSH_PORT/push" \
   "$bin" > "$OUT/relay.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$tmp/data" "$tmp/master.key"' EXIT
@@ -35,4 +38,6 @@ curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/h
 # ORCH-4140: the web app's sign-in and switch first (webapp.mjs), then the page itself (clickthrough.mjs).
 # the screens' rules first: plain cases, no browser (contracts/vectors/web-app-rules-v1.json)
 node --test "$here/../../web/app/rules.test.js"
-for s in ${ONLY:-webapp clickthrough screens}; do node "$here/$s.mjs"; done
+# the worker's push check (ORCH-4142): plain cases, no browser
+node --test "$here/../../web/sw.test.js"
+for s in ${ONLY:-webapp clickthrough screens install}; do node "$here/$s.mjs"; done
