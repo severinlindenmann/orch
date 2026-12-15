@@ -46,6 +46,10 @@ OWN_RULE = {
         "a person's own script, waited for (not detached) by `script run`, with the repeat's time limit that "
         "stops its whole process group (ORCH-3791)"
     ),
+    ("automation/src/orch_automation/orchcli.py", "relay_since"): (
+        "the listener's one relay long poll, waited for (not detached) with a time limit; its own process "
+        "group only so the loop's stop ends it and what it started (ORCH-3599)"
+    ),
     ("browse/src/orch_browse/cli.py", "_start_broker"): (
         "one browser broker per ticket (its state file), started by a browse command on that ticket and "
         "waited for until it answers; it ends by itself when idle"
