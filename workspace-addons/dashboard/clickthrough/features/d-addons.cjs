@@ -15,6 +15,6 @@ module.exports = {
     await act('addon.set', () => sw().click());
     await reload();
     must((await sw().innerText()).trim() === 'Off', 'Publish is not off after a reload');
-    must(await page.locator('h1', {hasText:/^Add-ons$/}).count() > 0 && await page.locator('#settings-panel-addons [data-key^="settings-addon-"]').count() > 0, 'the add-ons list is missing');
+    must(await page.locator('[data-key="settings-page-name"]', {hasText:/^Add-ons$/}).count() > 0 && await page.locator('#settings-panel-addons [data-key^="settings-addon-"]').count() > 0, 'the add-ons list is missing');
   },
 };

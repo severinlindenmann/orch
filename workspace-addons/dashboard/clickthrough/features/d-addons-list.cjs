@@ -39,9 +39,9 @@ module.exports = {
     };
 
     await open('#settings');
-    await page.locator('[data-key="settings-page-link-addons"]').click();
+    await page.locator('[data-key="settings-addon-switches"]').click();
     await settle();
-    await drawn('a click on its row of the Settings home');
+    await drawn('a click on its link on the Settings home');
     await page.waitForTimeout(2500);  // at least one redraw from the next state
     await drawn('after a redraw');
     await open('#settings/about');

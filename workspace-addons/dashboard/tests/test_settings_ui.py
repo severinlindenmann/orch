@@ -8,7 +8,7 @@ from tests import webjs
 def test_settings_navigation_and_cards():
     src = webjs.all_js()
     for text in (
-        "back.dataset.key = 'settings-back'",  # layout M (ORCH-4149): no tab row; every page has Back to Settings
+        "'data-key':'settings-tab-' + id",  # layout M (ORCH-4149) with tabs like draft C (owner, q4): a tab per page
         "'data-action':'settings-rule'",
         "'data-key':'settings-switch-'",
         "a.dashboard?.panel === 'phone'",

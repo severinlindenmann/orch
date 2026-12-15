@@ -3805,25 +3805,25 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 @keyframes msg-dot{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
 
-/* Settings home (ORCH-4149, layout M picked on ORCH-4146): shortcuts for common jobs, Can do now / Cannot do, add-on
-   cards grouped by what a person wants with the pages of Settings as rows, and "What helpers may do" as one line per
-   thing a helper may do with only the choices that exist. Gallery: "Settings home". Tokens only. */
+/* Settings home (ORCH-4149, layout M picked on ORCH-4146, tabs like draft C on q4): every page of Settings is a tab
+   in a column on the left (a row of tabs on a phone); the Add-ons tab holds shortcuts for common jobs and add-on cards
+   grouped by what a person wants; "What helpers may do" is one line per thing a helper may do with only the choices
+   that exist. Gallery: "Settings home". Tokens only. */
 .settings-wide{width:100%}
+.settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
+.set-layout>.settings-content{display:grid;gap:16px;max-width:1080px}
+.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;gap:2px;border-bottom:0;overflow:visible}
+.set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.set-rail a:hover{color:var(--text);background:var(--surface-2)}
+.set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
+.set-page-h{margin:0}
 .set-home{gap:24px}
-.set-jobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.set-jobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px}
 .set-job{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:14px 16px;color:var(--text);text-decoration:none;text-align:left;font:inherit;cursor:pointer}
 .set-job:hover,.set-card:hover{border-color:var(--border-strong)}
 .set-job strong{font-size:14px;line-height:20px}
 .set-job-s{margin-top:auto;padding-top:6px}
 .set-job-go{color:var(--brand);font-size:13px;line-height:18px}
-.set-cando{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.set-cando>div{padding:14px 16px;min-width:0}
-.set-cando>div+div{border-left:1px solid var(--border)}
-.set-cando h3{margin:0 0 8px;font-size:14px;line-height:20px}
-.set-cando ul{margin:0;padding-left:18px;display:grid;gap:4px;font-size:13px;line-height:18px}
-.set-cando li a{white-space:nowrap}
-.set-cando-h{margin:0 0 4px}
-.set-cando ul+.set-cando-h{margin-top:12px}
 .set-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .set-tools button.chip{cursor:pointer;font-family:inherit}
 .set-explain{margin:0;max-width:76ch}
@@ -3838,11 +3838,6 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .set-card-f{color:var(--warning)}
 .set-card.is-off{background:transparent}
 .set-card.is-off .set-card-h strong{color:var(--text-muted)}
-.set-cards+.set-links{margin-top:12px}
-.set-link{display:grid;grid-template-columns:minmax(140px,200px) minmax(0,1fr) 12px;align-items:center;gap:4px 12px;padding:10px 16px;color:var(--text);text-decoration:none}
-.set-link+.set-link{border-top:1px solid var(--border)}
-.set-link:hover{background:var(--surface-2)}
-.set-chev{color:var(--text-faint);font-size:18px}
 .may-sum{padding:12px 16px;display:grid;gap:12px}
 .may-sum-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .may-sum-h h3{margin:0;font-size:14px;line-height:20px}
@@ -3857,12 +3852,10 @@ a.addon-tile:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2p
 .may-name p{margin:2px 0 0}
 .may-would{color:var(--info);font-size:12px;line-height:16px}
 .may-ctl .segmented .btn.may-to{outline:1px dashed var(--info);outline-offset:-2px}
-@media(max-width:720px){
-  .set-cando{grid-template-columns:minmax(0,1fr)}
-  .set-cando>div+div{border-left:0;border-top:1px solid var(--border)}
-  .set-link{grid-template-columns:minmax(0,1fr) 12px}
-  .set-link .meta{grid-column:1;grid-row:2}
-  .set-link .set-chev{grid-column:2;grid-row:1/3}
-  .may-row{grid-template-columns:minmax(0,1fr)}
+@media(max-width:760px){
+  .settings .settings-layout.set-layout{grid-template-columns:minmax(0,1fr);gap:16px}
+  .settings .settings-nav.set-rail{position:static;flex-direction:row;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--border);padding-bottom:8px}
+  .set-rail a{border-left:0;border-radius:8px;white-space:nowrap}
 }
+@media(max-width:720px){.may-row{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){.set-jobs{grid-template-columns:repeat(2,minmax(0,1fr))}.set-job{padding:10px 12px}.set-job .meta{display:none}}

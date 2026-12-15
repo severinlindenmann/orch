@@ -1,5 +1,5 @@
-// Settings layout M (ORCH-4149): Settings opens on the shortcuts, Can do now / Cannot do and the add-on cards; the
-// filter narrows the cards; a page row opens its page with a way back. What helpers may do: a line changed there is
+// Settings layout M (ORCH-4149) with tabs like draft C (owner, q4): Settings opens on the Add-ons tab with the
+// shortcuts and the add-on cards, and no Can do now / Cannot do; the filter narrows the cards; a tab opens its page. What helpers may do: a line changed there is
 // saved (reloaded, then put back), a set of rules is only shown until Apply. Working copies and Report a problem
 // have their own pages.
 module.exports = {
@@ -20,7 +20,8 @@ module.exports = {
 
     await open('#settings');
     await key('settings-home').waitFor();
-    must(await key('settings-cando').isVisible(), 'the home has no Can do now / Cannot do');
+    must(!(await key('settings-cando').count()), 'the home still shows Can do now / Cannot do');
+    must((await key('settings-tab-home').getAttribute('aria-current')) === 'page', 'Settings does not open on the Add-ons tab');
     must(await key('settings-jobs').isVisible(), 'the home has no shortcuts');
     const cards = page.locator('.set-card');
     const all = await cards.count();
@@ -29,18 +30,23 @@ module.exports = {
     await key('settings-filter-off').click();
     const offCards = await cards.count();
     must(offCards < all, 'the Off filter did not narrow the cards');
-    must(!(await key('settings-page-link-rules').count()), 'the page rows stay while a filter is on');
     await key('settings-filter-all').click();
     must((await cards.count()) === all, 'All did not bring every card back');
 
-    // a page row opens its page, Back returns to the home
-    await key('settings-page-link-rules').click();
+    // a tab opens its page and marks itself; the Add-ons tab leads back to the home
+    await key('settings-tab-rules').click();
     await settle();
     await key('rules-table').waitFor();
-    must(page.url().endsWith('#settings/rules'), 'the rules row did not open #settings/rules');
-    await key('settings-back').click();
+    must(page.url().endsWith('#settings/rules'), 'the rules tab did not open #settings/rules');
+    must((await key('settings-tab-rules').getAttribute('aria-current')) === 'page', 'the rules tab is not marked');
+    await key('settings-tab-home').click();
     await settle();
     await key('settings-home').waitFor();
+    // the list of every add-on with its switch belongs to the Add-ons tab
+    await key('settings-addon-switches').click();
+    await settle();
+    await key('settings-addon-list').waitFor();
+    must((await key('settings-tab-home').getAttribute('aria-current')) === 'page', 'the add-on list is not under the Add-ons tab');
 
     // What helpers may do: Accept finished work for you = Asks first turns the Reviewer on in propose mode
     await open('#settings/rules');

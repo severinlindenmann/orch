@@ -53,10 +53,12 @@ test('a set of rules: one permission step, and lines whose add-on is off are lef
   assert.ok(withPr.some(s => s[0] === 'release_merge.set'), 'a workspace with pull requests: changed');
 });
 
-test('every page row of the Settings home is a page of the router, and no line offers a choice orch does not have', () => {
+test('every tab of Settings is a page of the router with a name, and no line offers a choice orch does not have', () => {
   const app = fs.readFileSync(path.join(web, 'app.js'), 'utf8');
   const pages = /#settings\(\?:\\\/\(([a-z|]+)/.exec(app)[1].split('|');
-  for (const g of H.SH_GROUPS) for (const id of g[3]) assert.ok(pages.includes(id), id);
+  const address = {agent:'helper'};
+  for (const id of H.SH_TABS) if (id !== 'home') { assert.ok(pages.includes(address[id] || id), id); assert.ok(H.SH_PAGES[id], id); }
+  assert.equal(H.SH_TABS[0], 'home', 'Settings opens on its first tab');
   const exist = {files:['ask', 'alone'], cmd:['ask', 'alone'], risky:['ask', 'alone'], finish:['ask', 'alone'], accept:['never', 'ask', 'alone'], answers:['never', 'alone'], deploy:['ask', 'alone']};
   for (const r of H.RULES.filter(r => r.id && r.ch.length > 1)) assert.deepEqual([...r.ch], exist[r.id], r.id);
 });

@@ -10,7 +10,7 @@ module.exports = {
     const row = name => box().locator('[data-key^="settings-people-row-"]').filter({ hasText: name });
 
     await open('#settings');
-    await page.locator('[data-key="settings-page-link-people"]').click();  // its own page (owner, 21 Nov; layout M)
+    await page.locator('[data-key="settings-tab-people"]').click();  // its own page (owner, 21 Nov), a tab (ORCH-4149 q4)
     must(page.url().endsWith('#settings/people'), 'the People page has no address of its own');
     await act('people.on', () => box().getByRole('button', { name: 'Turn on' }).click());
     await reload();

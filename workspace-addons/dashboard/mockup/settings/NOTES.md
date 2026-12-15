@@ -1,19 +1,18 @@
 # settings redesign notes
 
-## Layout M (ORCH-4149, owner picked M on ORCH-4146)
+## Layout M (ORCH-4149, owner picked M on ORCH-4146; tabs like draft C, owner on ORCH-4149 q4)
 
-- Settings has no tab row any more. `settings.html` is the home: four shortcuts for common jobs on top, Can do now /
-  Cannot do in two equal columns, then the add-on cards in five groups (Your helper, Work on tickets, Work with others
-  and share, Keep safe, This computer) with the pages of Settings as rows under them, and This workspace last.
-  Each add-on says its group and its Can do / Cannot do line in its manifest `[about]`; the page names no add-on.
-- Every other page (`settings-rules.html` What helpers may do, `settings-general.html` This workspace,
-  `settings-copies.html` Working copies, `settings-problems.html` Report a problem, `settings-people.html`,
-  `settings-helper.html` Your helper, sign-in, relay, add-ons, about) opens with "Back to Settings" and its own heading.
-- What the old General page held moved: the finished-work switches and the helper permissions are lines of What helpers
-  may do; copies and the problem report have their own pages; Tell teammates about orch sits on People.
-- The home, rules, general, copies, problems, people and helper pages were taken from the product as it renders
-  (click-through demo, 14 Dec) with the workspace called Demo; the draft that led here is in `draft-4146/` (M link).
-
+- Every page of Settings is a tab in a column on the left, as in draft C (a wrapping row of tabs below 760 px):
+  Add-ons, What helpers may do, Your helper, Working copies, People, (the phone add-on's page when it is on), Sign-in,
+  Report a problem, This workspace, About & updates. Settings opens on Add-ons.
+- Add-ons (`settings.html`): four shortcuts for common jobs on top, the On / Off / Not added filter, a link to Every
+  add-on and its switch (`settings-addons.html`, also under the Add-ons tab), then the add-on cards in five groups
+  (Your helper, Work on tickets, Work with others and share, Keep safe, This computer). Each add-on says its group in
+  its manifest `[about]`; the page names no add-on.
+- No Can do now / Cannot do any more (owner, q4: "this big wall of text we don't want").
+- What helpers may do (`settings-rules.html`) is draft C's table; the other pages keep what they held.
+- Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
+  workspace called Demo; the drafts that led here are in `draft-4146/`.
 
 ## settings-general.html — General (before layout M; kept for the history)
 

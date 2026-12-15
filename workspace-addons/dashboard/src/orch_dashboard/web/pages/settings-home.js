@@ -1,24 +1,26 @@
 'use strict';
-// Settings layout M (ORCH-4149, the owner's pick on ORCH-4146 q2, words approved on q3): Settings opens on
+// Settings layout M (ORCH-4149, the owner's pick on ORCH-4146 q2, words approved on q3; tabs like draft C and no
+// Can do now / Cannot do, owner on ORCH-4149 q4): every page of Settings is a tab on the left (SH_TABS). The first
+// tab, Add-ons, opens with
 //   1. four shortcuts for common jobs (draft B), each opening the place where it is set up,
-//   2. Can do now / Cannot do (draft A): what is true in this workspace now, from the add-on states and the rules,
-//   3. every add-on as a card, grouped by what a person wants (draft A), with the pages of Settings as rows,
+//   2. every add-on as a card, grouped by what a person wants (draft A),
 // and "What helpers may do" (#settings/rules) is draft C's table: one line per thing a helper may do, with only the
 // choices orch has today. Only settings that exist today: the new ones come with ORCH-4150.
 // Mockup: workspace-addons/dashboard/mockup/settings/settings.html (draft: mockup/settings/draft-4146/m-layout.html).
 // Looks: master widgets.css "Settings home" (gallery: Settings home).
 
-// Draft A's groups: [group of the manifest's [about], name, line, pages of Settings]. Each add-on says its own group,
-// what the workspace can do while it is on (can), what is missing while it is not (until) and who turns it on
-// (manifest [about], ORCH-4149): the page never names an add-on. An add-on with no group joins Work on tickets.
+// Draft A's groups: [group of the manifest's [about], name, line]. Each add-on says its own group and who turns it
+// on (manifest [about], ORCH-4149): the page never names an add-on. An add-on with no group joins Work on tickets.
 const SH_GROUPS = [
-  ['helper', 'Your helper', 'Who does the work and what it gets.', ['agent', 'rules']],
-  ['tickets', 'Work on tickets', 'What you and your helpers use every day.', ['copies']],
-  ['share', 'Work with others and share', 'Phones, other workspaces, links, code.', ['people']],
-  ['safe', 'Keep safe', 'Copies, money, sign-in.', ['signin']],
-  ['computer', 'This computer', 'What runs here and how much.', ['problems']],
-  ['', 'This workspace', 'Rarely changed.', ['general', 'addons', 'about']],
+  ['helper', 'Your helper', 'Who does the work and what it gets.'],
+  ['tickets', 'Work on tickets', 'What you and your helpers use every day.'],
+  ['share', 'Work with others and share', 'Phones, other workspaces, links, code.'],
+  ['safe', 'Keep safe', 'Copies, money, sign-in.'],
+  ['computer', 'This computer', 'What runs here and how much.'],
 ];
+// The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
+// gets its own tab after People (settings.js adds it); Sign-in is left out of a saved snapshot.
+const SH_TABS = ['home', 'rules', 'agent', 'copies', 'people', 'signin', 'problems', 'general', 'about'];
 // The pages of Settings: [address, name, line]
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
@@ -31,12 +33,6 @@ const SH_PAGES = {
   about:['About & updates', 'Version, updates, tools.'],
   addons:['Add-ons', 'Every add-on, its switch and Add add-ons.'],
 };
-const SH_NEVER = [
-  'A helper never gives itself more rights. It can only make its rules stricter.',
-  'A helper never accepts a draft or design, or picks between drafts.',
-  'A helper never adds people or changes sign-in, logins, keys or spending limits. It may propose.',
-  'Secrets are never backed up or shared.',
-];
 const SH_EXPLAIN = 'Off: it is added but does nothing until you turn it on. Not added: it is not here yet; Add brings it. Remove takes an add-on away again; your tickets stay.';
 const SH_FILTERS = [['all', 'All add-ons'], ['on', 'On'], ['off', 'Off'], ['none', 'Not added']];
 let shFilter = 'all';
@@ -75,8 +71,6 @@ function shCard(r) {
   return href ? h('a', {className:cls, href, 'data-key':'settings-card-' + r.name}, body)
     : h('button', {type:'button', className:cls, 'data-action':'addon-catalog', 'data-name':r.name, 'data-key':'settings-card-' + r.name, disabled:snapshot || !!window.addonJobLive?.()}, body);
 }
-// What a helper may do, in one line (the rules page row of the home, and the first "Can do now" line).
-const SH_MAYDO = {ask:'Helpers ask before they change anything', auto:'Helpers change files and run commands on their own, and ask for risky things', full:'Helpers change files and run commands without asking'};
 const shPermission = settings => ['ask', 'auto', 'full'].includes(settings?.permissions) ? settings.permissions : 'auto';
 function shPageLine(id, settings) {
   if (id === 'rules') return PERMISSION_CHOICES.find(([v]) => v === shPermission(settings))?.[1] || '';
@@ -84,11 +78,6 @@ function shPageLine(id, settings) {
   if (id === 'people') return settings?.people_list?.state && settings.people_list.state !== 'off' ? SH_PAGES.people[1] : 'Only you work here';
   if (id === 'agent') { const chosen = array(settings?.agents).find(a => a.chosen); return chosen ? chosen.label : 'No helper chosen yet'; }
   return SH_PAGES[id][1];
-}
-function shLinks(ids, settings) {
-  const rows = ids.filter(id => !(id === 'signin' && snapshot)).map(id => h('a', {className:'set-link', href:'#settings/' + (SETTINGS_TAB_ADDRESS[id] || id), 'data-key':'settings-page-link-' + id},
-    h('strong', {}, SH_PAGES[id][0]), settingsText('span', {className:'meta'}, shPageLine(id, settings)), h('span', {className:'set-chev', 'aria-hidden':'true'}, '›')));
-  return rows.length ? h('div', {className:'card set-links'}, rows) : null;
 }
 // B's jobs as four shortcuts: each opens the place where it is set up; "On" once it is.
 function shJobs(settings, list) {
@@ -109,19 +98,6 @@ function shJobs(settings, list) {
       : h('a', {className:'card set-job', href:j.href || addonSettingsPlace(j.addon), 'data-key':'settings-job-' + j.id}, body);
   }));
 }
-function shCanCannot(settings, list) {
-  const on = list.filter(r => r.state === 'on' && r.about.can), not = list.filter(r => r.state !== 'on' && r.about.until);
-  const link = r => { const href = shAddonHref(r); const words = r.label + (r.state === 'none' ? ', not added' : r.state === 'off' ? ' is off' : ''); return href ? h('a', {className:'meta', href}, words) : settingsText('span', {className:'meta'}, words); };
-  // copies only where the folder has saved earlier versions (ORCH-3405); else helpers share the folder itself
-  const copies = settings?.copies_possible !== false && copiesModeOf(settings || {}) !== 'off';
-  const core = [SH_MAYDO[shPermission(settings)], copies ? 'Several helpers at once, each in its own copy' : null].filter(Boolean);
-  const li = (text, r) => h('li', {}, text + ' ', r ? link(r) : null);
-  return h('section', {className:'card set-cando', id:'cannot', 'aria-label':'What ' + clean(state.workspace || 'this workspace') + ' can and cannot do', 'data-key':'settings-cando'},
-    h('div', {}, h('h3', {}, 'Can do now'), h('ul', {}, core.map(t => li(t)), on.map(r => li(r.about.can, r)))),
-    h('div', {}, h('h3', {}, 'Cannot do'), settingsText('p', {className:'meta set-cando-h'}, 'Until you turn it on'),
-      h('ul', {'data-key':'settings-cannot-until'}, not.length ? not.map(r => li(r.about.until, r)) : [li('Nothing: every add-on is on.')]),
-      settingsText('p', {className:'meta set-cando-h'}, 'Never here'), h('ul', {}, SH_NEVER.map(t => li(t)))));
-}
 const settingsHomeLine = settings => { const list = shAddons(settings); return 'What ' + clean(state.workspace || 'this workspace') + ' can do: ' + list.length + ' add-ons, ' + list.filter(r => r.state === 'on').length + ' on.'; };
 function settingsHomePage(settings) {
   const list = shAddons(settings);
@@ -129,18 +105,19 @@ function settingsHomePage(settings) {
   if (!F[shFilter]) shFilter = 'all';
   const known = new Set(SH_GROUPS.map(g => g[0]).filter(Boolean));
   const groupOf = r => known.has(r.about.group) ? r.about.group : 'tickets';
-  const groups = SH_GROUPS.map(([id, name, line, pages]) => {
-    const cards = id ? list.filter(r => groupOf(r) === id).filter(F[shFilter]) : [];
-    const links = shFilter === 'all' ? shLinks(pages, settings) : null;
-    if (!cards.length && !links) return null;
-    return h('section', {className:'set-group', 'data-key':'settings-group-' + (id || 'workspace')}, h('div', {className:'set-group-h'}, h('h2', {}, name), settingsText('span', {className:'meta'}, line)),
-      cards.length ? h('div', {className:'set-cards'}, cards.map(shCard)) : null, links);
+  const groups = SH_GROUPS.map(([id, name, line]) => {
+    const cards = list.filter(r => groupOf(r) === id).filter(F[shFilter]);
+    if (!cards.length) return null;
+    return h('section', {className:'set-group', 'data-key':'settings-group-' + id}, h('div', {className:'set-group-h'}, h('h2', {}, name), settingsText('span', {className:'meta'}, line)),
+      h('div', {className:'set-cards'}, cards.map(shCard)));
   });
   const pills = SH_FILTERS.map(([k, label]) => h('button', {type:'button', className:'chip' + (shFilter === k ? ' active' : ''), 'aria-pressed':shFilter === k, 'data-action':'settings-filter', 'data-filter':k, 'data-key':'settings-filter-' + k},
     label + ' ', h('span', {className:'set-n'}, String(list.filter(F[k]).length))));
   return h('div', {className:'stack set-home', 'data-key':'settings-home'},
-    snapshot ? null : shJobs(settings, list), shCanCannot(settings, list),
-    h('div', {className:'set-tools'}, h('div', {className:'row', role:'group', 'aria-label':'Show'}, pills), settingsText('p', {className:'meta set-explain'}, SH_EXPLAIN)),
+    snapshot ? null : shJobs(settings, list),
+    h('div', {className:'set-tools'}, h('div', {className:'row', role:'group', 'aria-label':'Show'}, pills),
+      h('a', {className:'btn ghost sm', href:'#settings/addons', 'data-key':'settings-addon-switches'}, 'Every add-on and its switch ›')),
+    settingsText('p', {className:'meta set-explain'}, SH_EXPLAIN),
     groups);
 }
 
@@ -288,4 +265,4 @@ function settingsRulesPage(settings) {
     pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_GROUPS, SH_PAGES, shPageLine};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_GROUPS, SH_PAGES, SH_TABS, shPageLine};

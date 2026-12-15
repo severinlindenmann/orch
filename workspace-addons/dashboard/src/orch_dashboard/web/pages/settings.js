@@ -1026,7 +1026,8 @@ function settingsPage() {
     agents[i].append(test);
     if (note) agents[i].append(note);
   });
-  // Layout M (ORCH-4149): no tab row; Settings opens on its home and each page has a way back to it.
+  // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, a row of tabs
+  // on a phone; Settings opens on the Add-ons tab (its home).
   const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
   // One tidy aligned list: the same name as the sidebar, one plain line, the connection status, the switch.
   const addonRow = addon => {
@@ -1053,12 +1054,19 @@ function settingsPage() {
   // W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page only (Backup, shared pages,
   // the phone); the Settings home shows their state on the add-on cards (layout M replaced "Everyday settings").
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
-  const pageName = home ? 'Settings' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || 'Settings';
-  const back = home || inDetail ? null : window.UI?.pageBack ? window.UI.pageBack({label:'Back to Settings', href:'#settings'}) : h('a', {className:'page-back', href:'#settings'}, '← Back to Settings');
-  if (back) back.dataset.key = 'settings-back';
-  return fragment(h('div', {className:'settings stack' + (home ? ' settings-wide' : ' form-width'), 'data-key':'settings-root', 'data-page':settingsTab}, back,
-    inDetail ? null : heading(pageName, home && typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
-    h('div', {className:'settings-content'},
+  const pageName = home ? '' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
+  // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
+  const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'agent', 'copies', 'people', 'signin', 'problems', 'general', 'about'])
+    .filter(id => !(id === 'signin' && snapshot)).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
+  const current = settingsTab === 'addons' ? 'home' : settingsTab;
+  const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
+  const tabHref = id => id === 'home' ? '#settings' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
+  const nav = h('nav', {className:'settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs'}, tabs.map(id =>
+    h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
+  return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
+    heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
+    h('div', {className:'settings-layout set-layout'}, nav, h('div', {className:'settings-content'},
+    pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
     home && typeof settingsHomePage === 'function' ? panel('home', settingsHomePage(settings)) : null,
     snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
     panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Folder'), h('div', {className:'card'},
@@ -1076,7 +1084,7 @@ function settingsPage() {
       namedSection('prepare', 'New tickets', prepareCard(settings)), namedSection('limits', 'Limits', helpersAtOnceCard(settings))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,
     panel('addons', detailAddon ? addonDetailPage(detailAddon) : addonsPanel),
-    panel('about', aboutPanel()))
+    panel('about', aboutPanel())))
   ));
 }
 // The page names of Settings (layout M): the home's rows lead to these.
