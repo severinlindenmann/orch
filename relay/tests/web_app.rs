@@ -792,6 +792,114 @@ async fn sign_out_by_the_browser_the_admin_or_a_reset_ends_the_session_at_once()
         .any(|i| i["kind"] == "web_signout"));
 }
 
+/// ORCH-4141: "This is a shared computer" in Settings. On: the cookie ends with the browser and the session with the
+/// shared limit; a sign-in older than that limit is refused (sign in again instead). Off: the long cookie again.
+#[tokio::test]
+async fn the_shared_computer_switch_changes_the_cookie_and_refuses_an_old_sign_in() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Gina", rights(&[(&a, "member")])).await;
+    let ck = sign_in(&t, &p).await;
+    let shared = |t: &T| -> i64 {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT shared FROM web_sessions", [], |r| r.get(0))
+            .unwrap()
+    };
+    // no session: refused
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", None)
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    // not a yes or no
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": "yes"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 422);
+    // on: a cookie that ends with the browser
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let set = cookie_of(&r, "__Host-orch_app").unwrap();
+    assert!(
+        !set.contains("Max-Age") && !set.contains("Expires"),
+        "{set}"
+    );
+    assert_eq!(pair(&set), ck, "the same session, only its cookie changes");
+    assert_eq!(shared(&t), 1);
+    assert_eq!(phone_ws(&t, &ck).await.0, 200);
+    // off makes the session last long again: only with a fresh code (the next person at a shared computer has none)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE web_sessions SET stepup_at=NULL", [])
+        .unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "step_up_needed");
+    assert_eq!(shared(&t), 1);
+    let code = fresh_code(&t, &p);
+    let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
+        .json(&json!({ "code": code }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(cookie_of(&r, "__Host-orch_app")
+        .unwrap()
+        .contains("Max-Age="));
+    assert_eq!(shared(&t), 0);
+    // a sign-in older than the shared limit cannot become shared (it would end at once)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE web_sessions SET created_at=created_at-?1",
+            [orch_relay::webapp::SHARED_MAX],
+        )
+        .unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 409);
+    assert_eq!(shared(&t), 0);
+    assert_eq!(phone_ws(&t, &ck).await.0, 200, "still signed in");
+    let (_, h) = t.admin_json("GET", "/admin/api/history", None).await;
+    assert_eq!(
+        h["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "web_shared")
+            .count(),
+        2
+    );
+}
+
 // ---------- old browser links ----------
 
 /// An old browser link (ORCH-1197), as the relay has them from before: (id, token).

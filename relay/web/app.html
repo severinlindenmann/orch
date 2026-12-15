@@ -1,34 +1,43 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="referrer" content="no-referrer">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><meta name="referrer" content="no-referrer">
 <title>orch</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/app/app.css">
 </head>
-<body class="device-app" data-state="boot" data-pane="list">
-<main class="b-signin" data-show="signin joining used cut left">
-<div class="b-signin-side"><span class="brand"><svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="12" r="3" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="var(--brand)"/></svg><span class="brand-word">orch</span></span><p class="b-signin-line">Your work, in this browser.</p></div>
-<div class="b-signin-main">
+<body class="device-app" data-state="boot" data-pane="list" data-tab="chats">
+<main class="door" data-show="signin joining used cut left" hidden>
+<div class="door-inner">
+<svg class="door-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="12" r="3" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="var(--brand)"/></svg>
+<section class="x-msgpage door-notice" data-show="used" hidden><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><h2>Browser links are no longer used</h2><p>Sign in with your relay account instead. No account yet? Ask your relay admin.</p></section>
+<section class="x-msgpage door-notice" data-show="cut" hidden><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><h2>This browser was signed out</h2><p>Nothing is lost. Sign in again with your relay account.</p></section>
+<section class="x-msgpage door-notice" data-show="left" hidden><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><h2>You are signed out</h2><p>Sign in again with your relay account.</p></section>
 <section class="stack" data-show="signin joining used cut left" hidden aria-labelledby="inv-h">
-<h1 id="inv-h">Sign in</h1>
-<p class="muted">Sign in with your name, password and the code from your authenticator app.</p>
-<label class="row"><input type="checkbox" class="checkbox" data-shared> This is a shared computer</label>
-<p class="meta">On a shared computer nothing is kept: you are signed out when the browser closes.</p>
-<div class="row"><button class="btn primary lg" type="button" data-signin>Sign in</button></div>
+<h1 class="door-title" id="inv-h">Sign in to orch</h1>
+<p class="door-text" data-host></p>
+<div class="door-card">
+<label class="x-shared"><input type="checkbox" class="checkbox" data-shared><span><strong>This is a shared computer</strong><span class="meta">Nothing is kept here: you are signed out when the browser closes.</span></span></label>
+<button class="btn primary lg" type="button" data-signin>Sign in</button>
 <p class="meta" data-signin-error role="alert" hidden></p>
+</div>
+<p class="door-help meta">You sign in with your name, password and the code from your authenticator app. No account yet? Ask your relay admin.</p>
 </section>
-<section class="x-msgpage" data-show="used" hidden><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><h1>Browser links are no longer used</h1><p>Sign in with your relay account instead. No account yet? Ask your relay admin.</p></section>
-<section class="x-msgpage" data-show="cut" hidden><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><h1>This browser was signed out</h1><p>Nothing is lost. Sign in again with your relay account.</p></section>
-<section class="x-msgpage" data-show="left" hidden><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg><h1>You are signed out</h1><p>Sign in again with your relay account.</p></section>
 </div>
 </main>
 <div class="b-app" data-show="app" hidden>
-<header class="b-top"><span class="brand"><svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="12" r="3" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="var(--brand)"/></svg><span class="brand-word">orch</span></span><span class="grow"></span><span class="b-conn" id="b-conn" role="status" aria-live="polite"></span><span class="b-reach" id="b-reach"></span>
-<details class="dropdown b-me"><summary class="btn ghost" aria-label="You and this browser"><span class="avatar sm x-me" aria-hidden="true" id="me-letter"></span><span class="b-me-name" id="me-name"></span></summary><div class="menu-pop"><p class="meta pad" id="me-line"></p><button type="button" class="menu-item" data-signout>Sign out</button></div></details>
+<header class="b-top"><span class="brand"><svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 10a8 8 0 1 1-5-6" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="12" r="3" fill="currentColor"/><circle cx="19" cy="5" r="2" fill="var(--brand)"/></svg><span class="brand-word">orch</span></span><span class="b-conn" id="b-conn" role="status" aria-live="polite"></span><span class="grow"></span><span class="b-reach" id="b-reach"></span>
+<details class="dropdown b-me"><summary class="btn ghost" aria-label="You and this browser"><span class="avatar sm x-me" aria-hidden="true" id="me-letter"></span><span class="b-me-name" id="me-name"></span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div class="menu-pop"><p class="meta pad" id="me-line"></p><button type="button" class="menu-item" data-go="settings">Settings</button><button type="button" class="menu-item" data-signout>Sign out</button></div></details>
 </header>
 <div class="banner attn" id="b-oldlink" hidden><p class="grow" data-oldlink-text></p><button class="btn outline sm" type="button" data-signin>Sign in</button></div>
-<div class="b-panes"><aside class="b-list" id="b-list" aria-label="Chats"></aside><section class="b-thread" id="b-thread" aria-label="Conversation"></section></div>
+<div class="b-panes"><aside class="b-list" id="b-list" aria-label="Chats"></aside><section class="b-thread" id="b-thread" aria-label="Open chat or ticket"></section></div>
+<nav class="tabbar" id="tabbar" aria-label="Main">
+<button type="button" data-tab="chats" aria-current="page"><span class="tab-ic" data-ic="chat"></span>Chats</button>
+<button type="button" data-tab="tickets"><span class="tab-ic" data-ic="ticket"></span>Tickets</button>
+<button type="button" data-tab="needs"><span class="tab-ic" data-ic="inbox"></span>Needs you<span class="count" data-needs-count hidden></span></button>
+<button type="button" data-tab="settings"><span class="tab-ic" data-ic="settings"></span>Settings</button>
+</nav>
 </div>
-<dialog class="dialog" id="signout" aria-labelledby="signout-h"><h2 id="signout-h">Sign out of this browser?</h2><p class="muted">You can sign in again with your relay account.</p><div class="actions"><button class="btn" type="button" data-close-dialog autofocus>Stay signed in</button><button class="btn danger" type="button" data-signout-yes>Sign out</button></div></dialog>
-<dialog class="dialog" id="stepup" aria-labelledby="stepup-h"><form class="stack" data-stepup><h2 id="stepup-h">Type a fresh code</h2><p class="muted">Type the 6-digit code from your authenticator app. It confirms Always, a command or Merge.</p><div class="field"><label for="su-code">Code</label><input class="input" id="su-code" name="code" inputmode="numeric" autocomplete="one-time-code" required></div><p class="meta" data-stepup-error role="alert" hidden></p><div class="actions"><button class="btn" type="button" data-close-dialog>Cancel</button><button class="btn primary" type="submit">Confirm</button></div></form></dialog>
+<dialog class="dialog" id="signout" aria-labelledby="signout-h"><h2 id="signout-h">Sign out of this browser?</h2><p class="muted" data-signout-text>You can sign in again with your relay account.</p><div class="actions"><button class="btn" type="button" data-close-dialog autofocus>Stay signed in</button><button class="btn danger" type="button" data-signout-yes>Sign out</button></div></dialog>
+<dialog class="dialog" id="stepup" aria-labelledby="stepup-h"><form class="stack" data-stepup><h2 id="stepup-h">Type a fresh code</h2><p class="muted">Type the 6-digit code from your authenticator app. It confirms Always, a command, Merge or keeping this browser signed in.</p><div class="field"><label for="su-code">Code</label><input class="input" id="su-code" name="code" inputmode="numeric" autocomplete="one-time-code" required></div><p class="meta" data-stepup-error role="alert" hidden></p><div class="actions"><button class="btn" type="button" data-close-dialog>Cancel</button><button class="btn primary" type="submit">Confirm</button></div></form></dialog>
+<div class="toasts" role="status" aria-live="polite"></div>
 <script src="/app/app.js"></script>
 </body></html>
