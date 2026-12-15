@@ -127,7 +127,18 @@ def _health(item, generated):
 _WORDS = {
     "api": "API", "openai": "OpenAI", "github": "GitHub", "gitlab": "GitLab", "ux": "UX", "ui": "UI", "vm": "VM",
     "mcp": "MCP", "ai": "AI", "pdf": "PDF", "csv": "CSV", "json": "JSON", "url": "URL", "ios": "iOS", "sql": "SQL",
-    "html": "HTML", "css": "CSS", "llm": "LLM", "ci": "CI", "pr": "PR", "aws": "AWS", "gcp": "GCP", "macos": "macOS",
+    "orch": "orch", "html": "HTML", "css": "CSS", "llm": "LLM", "ci": "CI", "pr": "PR", "aws": "AWS", "gcp": "GCP", "macos": "macOS",
+}  # fmt: skip
+
+
+# E2E r12 #23: orch's own skills by the plain name of what they belong to ("Orch diagnose" read as jargon)
+_ORCH_SKILLS = {
+    "orch": "Tickets", "orch-diagnose": "Finding problems", "orch-automation": "Automation", "orch-browse": "Browser",
+    "orch-dashboard": "Dashboard", "orch-factory": "Factory", "orch-files": "Files", "orch-focus": "Live",
+    "orch-insights": "Insights", "orch-lessons": "Lessons", "orch-monitor": "Monitor", "orch-personal": "Personal",
+    "orch-publish": "Publish", "orch-pull-requests": "Pull requests", "orch-relay": "Relay",
+    "orch-services": "Services", "orch-sheets": "Sheets", "orch-skills": "Skills", "orch-sync": "Backup",
+    "orch-usage": "Usage", "orch-github": "GitHub",
 }  # fmt: skip
 
 
@@ -136,6 +147,8 @@ def _name(item, inventory):
         return item["name"]
     if item["kind"] == "mcp" and inventory.get("label"):
         return inventory["label"]
+    if item["kind"] == "skill" and item["name"] in _ORCH_SKILLS:
+        return _ORCH_SKILLS[item["name"]]
     words = item["name"].replace("-", " ").replace("_", " ").split(" ")
     name = " ".join(_WORDS.get(w.lower(), w) for w in words)
     return name if words[0].lower() in _WORDS else name[:1].upper() + name[1:]  # "iOS build", not "IOS build"
@@ -255,7 +268,9 @@ def _cards(entries, rows):
                 {
                     **card,
                     "title": f"{row['name']} needs a look",
-                    "text": f"{item['failed']} of {item['uses']} uses failed; {item['refused']} refused.",
+                    # one count per card (E2E r12 #23): "0 refused" said nothing
+                    "text": f"{item['failed']} of {item['uses']} uses failed"
+                    + (f"; {item['refused']} refused." if item["refused"] else "."),
                 }
             )
         elif kind in ("connection", "key") and item["refused"] and row["health"] == "look":
@@ -429,11 +444,12 @@ def retries_view(data):
         return None
     top = rows[0]
     flaky = top["count"] >= FLAKY_AT
-    times = "time" if top["count"] == 1 else "times"
+    # E2E r12 #23: one count per card (the title's), and the check named as a check, not a bare lower-case word
+    most = "All of them" if top["count"] >= total else "Most of them"
     return {
-        "title": f"{total} {'check was' if total == 1 else 'checks were'} run again this month",
+        "title": f"Checks were run again {total} {'time' if total == 1 else 'times'} this month",
         "text": (
-            f"{top['check']} was run again {top['count']} {times} after a timeout or network error."
+            f"{most}: the check “{top['check']}”, after a timeout or network error."
             + (" It keeps failing: look at it." if flaky else "")
         )[:300],
         "tone": "warn" if flaky else "info",
