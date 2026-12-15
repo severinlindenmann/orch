@@ -2800,15 +2800,17 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-shared>span{display:grid;gap:var(--s0)}
 .device-app .x-shared .checkbox{margin-top:var(--s0)}
 .device-app .door .x-msgpage{justify-items:center;text-align:center}
-.device-app .door .stack{justify-items:center;width:100%}
+.device-app .door .stack{align-items:center;width:100%}
 .device-app .door-text{display:flex;align-items:center;justify-content:center;gap:var(--s2)}
 .device-app .door-text svg{flex:none}
 .device-app .tabbar{position:static;flex:none}
 @media(min-width:721px){.device-app .tabbar{display:none}}
+/* a toast stands above the message box and the tab bar, never over Send */
+.device-app .toasts{bottom:calc(var(--touch) * 2 + var(--s4))}
 @media(max-width:720px){
   .device-app:is([data-view=chat],[data-view=ticket],[data-view=new]) :is(.tabbar,.b-top){display:none}
   .device-app .b-list{border-right:0}
-  .device-app .toasts{right:var(--s4);bottom:calc(var(--touch) + var(--s7))}
+  .device-app .toasts{right:var(--s4)}
   .device-app .x-talk{flex-direction:column;text-align:center}
   .device-app .x-new .segmented{width:100%}
   .device-app .x-new .segmented label{flex:1 1 100%}
