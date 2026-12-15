@@ -17,8 +17,24 @@ D, PORT = Path(sys.argv[1]).resolve(), int(sys.argv[2])
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "workspace-addons" / "dashboard" / "src"))
 sys.path.insert(0, str(ROOT / "workspace" / "src"))
+from orch import reads  # noqa: E402
+from orch_dashboard import data  # noqa: E402
 from orch_dashboard.server import Handler, make_server  # noqa: E402
 
+# ORCH-4161 made Review wait 15 s on a card list that was not read (state.review.failed). With no orch command
+# this fixture never read it, so every Review visit of the Focus click-through waited 15 s (its part 1 ran out
+# of its 480 s). The waiting and answered lists come from the core's own reader in this process, as on the
+# real server.
+_run_orch = data.run_orch
+
+
+def _run_orch_here(orch_bin, args, root, timeout=5.0):
+    if list(args[:2]) == ["review", "list"]:
+        return reads.answer(root, args)
+    return _run_orch(orch_bin, args, root, timeout)
+
+
+data.run_orch = _run_orch_here
 # A fixture server with no page session (nobody could sign in): the test browser counts as signed in to READ.
 # The real servers need the sign-in for every data read (ORCH-481); this fixture only listens on 127.0.0.1.
 Handler._signed_in = lambda self: True
