@@ -838,7 +838,28 @@ async fn the_shared_computer_switch_changes_the_cookie_and_refuses_an_old_sign_i
     assert_eq!(pair(&set), ck, "the same session, only its cookie changes");
     assert_eq!(shared(&t), 1);
     assert_eq!(phone_ws(&t, &ck).await.0, 200);
-    // off: the long cookie again
+    // off makes the session last long again: only with a fresh code (the next person at a shared computer has none)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE web_sessions SET stepup_at=NULL", [])
+        .unwrap();
+    let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
+        .json(&json!({"on": false}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "step_up_needed");
+    assert_eq!(shared(&t), 1);
+    let code = fresh_code(&t, &p);
+    let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
+        .json(&json!({ "code": code }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
     let r = app_req(&t, reqwest::Method::POST, "/app/shared", Some(&ck))
         .json(&json!({"on": false}))
         .send()

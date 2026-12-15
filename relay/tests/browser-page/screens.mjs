@@ -277,7 +277,7 @@ function png(name) {
   // ---- empty: a person whose workspaces have the web app off ----
   const quiet = await newWs('Quiet workspace');
   must((await admin('PUT', `/admin/api/workspaces/${quiet.id}/web-app`, { on: false })).s === 200, 'Quiet workspace: web app off');
-  const anna = await makePerson('Anna', { [quiet.id]: 'member' });
+  const anna = await makePerson('Nora', { [quiet.id]: 'member' });
   const p4 = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
   await webSignIn(p4, anna);
   await p4.getByText('No workspace is open for the web app yet').first().waitFor({ timeout: 20000 });

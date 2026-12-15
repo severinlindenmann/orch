@@ -1162,10 +1162,18 @@ async fn set_shared(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> R
             });
         }
     }
-    c.execute(
+    // Off makes the session last the long time: on a shared computer the next person at it could do that with the
+    // open page, so it takes a fresh authenticator code (security review, ORCH-4141).
+    if !on && !stepped_up(&c, &dev) {
+        return Err(step_up_needed());
+    }
+    let n = c.execute(
         "UPDATE web_sessions SET shared=?3 WHERE hash=?1 AND device=?2",
         params![hash, dev, on as i64],
     )?;
+    if n != 1 {
+        return Err(unauthorized());
+    }
     let dname: String = c
         .query_row("SELECT name FROM phones WHERE id=?1", [&dev], |r| r.get(0))
         .unwrap_or_default();
