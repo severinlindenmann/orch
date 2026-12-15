@@ -1086,6 +1086,31 @@ def set_dispatcher_helpers(root: Path, value: str) -> int:
     return int(v)
 
 
+BUDGET_CAP_DEFAULT = 100
+BUDGET_CAP_CHOICES = range(50, 101)
+
+
+def budget_cap_percent(root: Path | None) -> int:
+    """[workflow] budget_cap_percent: how much of each weekly budget the dispatcher aims to use by the reset
+    (50 to 100, default 100; ORCH-4211). The owner keeps a little back, e.g. 96."""
+    if root is None:
+        return BUDGET_CAP_DEFAULT
+    try:
+        v = (read(root).get("workflow") or {}).get("budget_cap_percent")
+    except Refused:
+        return BUDGET_CAP_DEFAULT
+    ok = isinstance(v, int) and not isinstance(v, bool) and v in BUDGET_CAP_CHOICES
+    return v if ok else BUDGET_CAP_DEFAULT
+
+
+def set_budget_cap_percent(root: Path, value: str) -> int:
+    v = value.strip().rstrip("%").strip()
+    if not (v.isascii() and v.isdigit()) or int(v) not in BUDGET_CAP_CHOICES:
+        raise Refused("Give a percent from 50 to 100.")
+    set_key(root, "workflow", "budget_cap_percent", int(v))
+    return int(v)
+
+
 def set_live_idle_minutes(root: Path, value: str) -> int:
     if not value.isdigit() or not 1 <= int(value) <= 10080:
         raise Refused("Give a whole number of minutes, from 1 to 10080 (one week).")
