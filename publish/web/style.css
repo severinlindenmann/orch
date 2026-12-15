@@ -422,4 +422,6 @@ table.sheet .rownum{color:var(--text-faint);width:45px}
 .pf-tag{display:none}
 .pf-foot{flex-wrap:wrap;justify-content:center;row-gap:2px;text-align:center}
 .bar-actions{flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}.page-pick{max-width:150px}.page-pick~.chip{display:none}
+/* phones: only the top bar stays above the file (ORCH-4248); a site with several pages keeps its page switcher */
+.pf-note,.pf-foot,.pf-viewer>.viewer-bar:not(:has(.page-pick)){display:none}
 }
