@@ -78,6 +78,22 @@ pub fn mid() -> String {
 }
 
 impl T {
+    /// Turn a paired phone into an old browser link (ORCH-1197 kind `browser`; since ORCH-4140 the admin makes no
+    /// new ones), with the Web app on for the workspaces it reaches, so it keeps them.
+    pub fn as_old_browser(&self, id: &str) {
+        let c = self.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE phones SET kind='browser', grant_ws=workspaces WHERE id=?1",
+            [id],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE workspaces SET web_app=1 WHERE id IN (SELECT j.value FROM phones p, json_each(p.workspaces) j WHERE p.id=?1)",
+            [id],
+        )
+        .unwrap();
+    }
+
     /// Save our transcription service straight in the database (the shared credential `orch-transcription`).
     pub fn save_transcription_service(&self) {
         orch_relay::shared::put_item(
