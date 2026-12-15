@@ -438,21 +438,28 @@ if (typeof document !== "undefined") {
     const FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals";
     // the features embedded players ask for, handed on to the frame (and by the page's own iframe allow= to them)
     const FRAME_ALLOW = "accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share";
+    // Only a page that embeds something (an iframe in its HTML or script) goes to the frame address: every other
+    // page stays in the opaque frame, so its data never lands on the origin all embedding pages share.
+    function embeds(pkg) {
+      const dec = new TextDecoder();
+      return pkg.files.some((x) => /\.(?:html?|m?js)$/i.test(x.path) && /iframe/i.test(dec.decode(x.bytes)));
+    }
     function htmlFrame(pkg, name) {
+      const own = FRAME_ORIGIN && embeds(pkg) ? FRAME_ORIGIN : "";
       const f = document.createElement("iframe");
-      f.setAttribute("sandbox", FRAME_ORIGIN ? FRAME_SANDBOX.replace("allow-scripts", "allow-scripts allow-same-origin") : FRAME_SANDBOX);
+      f.setAttribute("sandbox", own ? FRAME_SANDBOX.replace("allow-scripts", "allow-scripts allow-same-origin") : FRAME_SANDBOX);
       f.setAttribute("allow", FRAME_ALLOW);
       f.setAttribute("allowfullscreen", "");
       f.setAttribute("referrerpolicy", "no-referrer");
       f.setAttribute("title", "Preview of " + name);
-      f.src = FRAME_ORIGIN + "/_/frame.html";
+      f.src = own + "/_/frame.html";
       // one "ready" from the frame's own window (and origin, when it has one), then the files once; any later
       // message, which may come from the page's own code, is ignored
       window.addEventListener("message", function onReady(e) {
         if (e.source !== f.contentWindow || !e.data || e.data.orchFrame !== "ready") return;
-        if (FRAME_ORIGIN && e.origin !== FRAME_ORIGIN) return;
+        if (own && e.origin !== own) return;
         window.removeEventListener("message", onReady);
-        f.contentWindow.postMessage({ entry: pkg.entry, files: pkg.files.map((x) => ({ path: x.path, type: x.type, bytes: x.bytes.slice() })) }, FRAME_ORIGIN || "*");
+        f.contentWindow.postMessage({ entry: pkg.entry, files: pkg.files.map((x) => ({ path: x.path, type: x.type, bytes: x.bytes.slice() })) }, own || "*");
       });
       return f;
     }

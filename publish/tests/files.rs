@@ -367,7 +367,9 @@ async fn preview_frame_is_sandboxed_and_has_its_own_csp() {
     // HTML previews: scripts, popups, downloads, modals yes; top navigation / forms never; same origin only
     // on the frame's own address (ORCH-4147, see frame_on_its_own_address_*)
     assert!(js.contains(r#"const FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals""#));
-    assert!(js.contains(r#"FRAME_ORIGIN ? FRAME_SANDBOX.replace("allow-scripts", "allow-scripts allow-same-origin") : FRAME_SANDBOX"#));
+    assert!(js.contains(r#"own ? FRAME_SANDBOX.replace("allow-scripts", "allow-scripts allow-same-origin") : FRAME_SANDBOX"#));
+    // only pages that embed something go to the frame address
+    assert!(js.contains("const own = FRAME_ORIGIN && embeds(pkg) ? FRAME_ORIGIN : \"\";"));
     assert_eq!(js.matches("allow-same-origin\")").count(), 1);
     for bad in ["allow-top-navigation", "allow-forms"] {
         assert!(!js.contains(bad), "{bad} in file.js");

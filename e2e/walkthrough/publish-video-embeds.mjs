@@ -80,9 +80,16 @@ async function run(name, withFrame) {
     const probe = await frame.locator('#probe').textContent().catch(() => '');
     const yt = page.frames().find((f) => f.url().startsWith('https://www.youtube.com/embed'));
     const t = yt ? await yt.evaluate(() => { const v = document.querySelector('video'); return v ? v.currentTime : -1; }).catch(() => -1) : -1;
-    const shotYt = await page.locator('#preview iframe').screenshot({ path: path.join(OUT, `video-${name}-1280.png`) }).then(() => true, () => false);
-    await page.screenshot({ path: path.join(OUT, `video-${name}-page-1280.png`) });
-    return { probe, t, shotYt, src: await page.getAttribute('#preview iframe', 'src'), sandbox: await page.getAttribute('#preview iframe', 'sandbox') };
+    await page.screenshot({ path: path.join(OUT, `video-${name}-1280.png`) });
+    const out = { probe, t, src: await page.getAttribute('#preview iframe', 'src'), sandbox: await page.getAttribute('#preview iframe', 'sandbox') };
+    // a page without embeds: always the opaque frame on the public address
+    const p2 = await encrypt(Buffer.from('<!doctype html><h1>Plain page</h1>'), 'plain.html', 'text/html');
+    const r2 = await (await fetch(local + '/v1/files', { method: 'POST', body: p2.blob,
+      headers: { 'x-orch-workspace': ws.id, authorization: 'Bearer ' + ws.token } })).json();
+    await page.goto(`${pub}/f/${r2.id}#k=${p2.key}`);
+    await page.waitForSelector('#preview iframe');
+    out.plainSrc = await page.getAttribute('#preview iframe', 'src');
+    return out;
   } finally {
     if (browser) await browser.close();
     srv.kill();
@@ -107,6 +114,7 @@ try {
   check(/hash:blocked/.test(after.probe), 'page code cannot read the link key');
   check(/doc:blocked/.test(after.probe) && /top:blocked/.test(after.probe), 'page code cannot read the file page or the top window');
   check(!/sw:yes/.test(after.probe), 'page code cannot install a service worker on the frame address');
+  check(after.plainSrc === '/_/frame.html', 'a page without embeds stays in the opaque frame');
 } catch (e) {
   check(false, 'run: ' + e.message);
 } finally {

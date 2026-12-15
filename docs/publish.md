@@ -259,8 +259,10 @@ address as before. The private-network listener never uses it.
 
 On the frame address the server answers only `GET /_/frame.html` (the frame script inline); every other path, and a
 service worker's fetch of its script, is a 404. Each load sends `Clear-Site-Data: "cache", "cookies", "storage"`, so a
-shared page finds nothing another one left there; two shared pages open at the same moment could still see each
-other's storage. Limits: age-restricted or sign-in videos, Vimeo videos with a password (needs a form) and Vimeo
+shared page finds nothing another one left there. Only pages that embed something (an `iframe` in their HTML or
+script) use the frame address; all others stay in the opaque frame. Two embedding pages open at the same moment
+(or one in Safari, which does not clear) could still see each other's storage; a fresh name per view (wildcard
+name) would close that. Limits: age-restricted or sign-in videos, Vimeo videos with a password (needs a form) and Vimeo
 videos allowed only on named domains do not play.
 
 ## Own domain, set by the workspace
@@ -516,7 +518,8 @@ How HTML stays safe (for security review):
   page's script opens with `window.open`, gets no handle on it (it cannot send the file page to another site).
   The key is never sent to the frame; the frame gets only the decrypted files by `postMessage` after it says ready,
   and it accepts one message, only from its parent.
-- With a frame address (`ORCH_PUBLISH_FRAME_URL`, see "Frame address for HTML pages") the iframe loads
+- With a frame address (`ORCH_PUBLISH_FRAME_URL`, see "Frame address for HTML pages") a page that embeds something
+  (`iframe` in one of its HTML or script files) loads
   `<frame address>/_/frame.html` and gets `allow-same-origin` in addition: its origin is the frame address, another
   site than the file page, so it still cannot read the file page, its key, cookies or storage, but embedded players
   get a real origin. The file page reads the address from `<meta name="orch-frame">`, adds it to its `frame-src`,
