@@ -53,7 +53,9 @@
   function listHtml(needN) {
     const tab = V.tab === 'settings' ? V.lastList || 'chats' : V.tab;
     const heading = { chats: 'Chats', tickets: 'Tickets', needs: 'Needs you' }[tab];
-    let h = `<div class="x-list-h"><h1 class="x-h">${heading}</h1>${D.ws.length ? `<button type="button" class="btn primary sm" data-go="new">${ic('pencil', 16)}New topic</button>` : ''}</div>
+    // one h1 on the screen: next to an open pane (a computer) the list's heading is the second level
+    const hl = V.kind && !matchMedia('(max-width:720px)').matches ? 'h2' : 'h1';
+    let h = `<div class="x-list-h"><${hl} class="x-h">${heading}</${hl}>${D.ws.length ? `<button type="button" class="btn outline sm" data-go="new">${ic('pencil', 16)}New topic</button>` : ''}</div>
       <div class="segmented wide-only x-filter" role="group" aria-label="Show">${['chats', 'tickets', 'needs'].map((k) => `<button type="button" class="btn" data-tab="${k}" aria-pressed="${tab === k}">${{ chats: 'Chats', tickets: 'Tickets', needs: 'Needs you' }[k]}${k === 'needs' && needN ? ` <span class="count">${needN}</span>` : ''}</button>`).join('')}</div>`;
     if (tab === 'chats') h += installRow();
     if (!D.loaded) return h + LOADING;
@@ -97,7 +99,7 @@
     const mode = R.installMode({ ua: navigator.userAgent, touch: navigator.maxTouchPoints > 1, standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true, prompt: !!V.installPrompt, dismissed: installDismissed() });
     if (mode === 'none') return '';
     return `<div class="banner x-install" data-install="${mode}"><div class="grow"><p><strong>Install orch on this device:</strong> ${mode === 'share' ? 'a home screen icon. Tap Share, then Add to Home Screen.' : 'its own window and a home screen icon.'}</p></div>
-      <div class="actions">${mode === 'button' ? '<button type="button" class="btn primary sm" data-install-go>Install</button>' : ''}<button type="button" class="btn ghost sm" data-install-no>Not now</button></div></div>`;
+      <div class="actions">${mode === 'button' ? '<button type="button" class="btn outline sm" data-install-go>Install</button>' : ''}<button type="button" class="btn ghost sm" data-install-no>Not now</button></div></div>`;
   }
   const INSTALL_NO = 'orch.app.install-no';
   function installDismissed() { try { return localStorage.getItem(INSTALL_NO) === '1'; } catch (_) { return true; } }
@@ -336,6 +338,9 @@
     if (ns && (V.kind === 'chat')) ns.scrollTop = keep == null ? ns.scrollHeight : keep;
     else if (ns && keep != null) ns.scrollTop = keep;
     if (typed) typed();
+    // one filled button per screen: Send steps back while a card in the pane has its own main button
+    const send = pane.querySelector('[data-composer] button[type=submit]');
+    if (send) { const quiet = !!pane.querySelector('.b-scroll .btn.primary'); send.classList.toggle('primary', !quiet); send.classList.toggle('outline', quiet); }
     if (pfocus) pfocus();
     const me = DEV.name || 'This browser';
     $('#me-name').textContent = me; $('#me-letter').textContent = me.charAt(0).toUpperCase(); $('#me-line').textContent = 'Signed in as ' + me + (SHARED ? ' · shared computer' : '');

@@ -65,7 +65,19 @@ function png(name) {
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
-  const shot = async (name, full) => { await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: !!full }); if (!full) await snap(name); };
+  // UX checklist, the parts a program can see (B2, H5, H7, I1): no sideways scroll, at most one filled button, every
+  // target at least 24 px, one visible h1
+  const uxOf = (pg) => pg.evaluate(() => {
+    const seen = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && !el.closest('[hidden], dialog:not([open])'); };
+    const all = (q) => [...document.querySelectorAll(q)].filter(seen);
+    const small = all('button, a[href], input:not([type=hidden]):not(.sr-only), select, textarea, summary').filter((el) => { const r = (el.matches('input[type=checkbox], input[type=radio]') && el.closest('label') || el).getBoundingClientRect(); return (r.width < 24 || r.height < 24) && !el.closest('.x-log a, p a'); }).map((el) => (el.getAttribute('aria-label') || el.textContent || el.className).trim().slice(0, 30) + ' ' + Math.round(el.getBoundingClientRect().width) + 'x' + Math.round(el.getBoundingClientRect().height));
+    return { sideways: document.documentElement.scrollWidth > innerWidth + 1, primaries: all('.btn.primary').map((b) => b.textContent.trim()), small, h1: all('h1').length };
+  });
+  const uxCheck = async (pg, name) => {
+    const u = await uxOf(pg);
+    must(!u.sideways && u.primaries.length <= 1 && !u.small.length && u.h1 === 1, `UX ${name}: no sideways scroll, ${u.primaries.length} filled button (${u.primaries.join(', ')}), small targets: ${u.small.join(' | ') || 'none'}, h1 ${u.h1}`);
+  };
+  const shot = async (name, full) => { await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: !!full }); if (!full) { await snap(name); await uxCheck(page, name); } };
   // SNAP=<folder>: also keep the page's HTML of the main screens for the mockup (workspace-addons/dashboard/mockup/
   // relay/web-app): the body without scripts, pictures shrunk to small JPEGs in the page (their blob links end with it).
   const SNAPS = { 'signin-1280': 'signin', 'home-chat-1280': 'index', 'ticket-1280': 'ticket', 'needs-1280': 'needs', 'new-1280': 'new', 'settings-1280': 'settings' };
@@ -155,7 +167,15 @@ function png(name) {
 
   // ---- the phone ----
   await p2.reload();
-  const s2 = async (name, full) => { await p2.waitForTimeout(250); await p2.screenshot({ path: `${OUT}/${name}.png`, fullPage: !!full }); };
+  const s2 = async (name, full) => {
+    await p2.waitForTimeout(250); await p2.screenshot({ path: `${OUT}/${name}.png`, fullPage: !!full });
+    if (full) return;
+    await uxCheck(p2, name);
+    // the same screen at 320 (reflow, H9): nothing runs out sideways
+    await p2.setViewportSize({ width: 320, height: 700 }); await p2.waitForTimeout(150);
+    must(!(await uxOf(p2)).sideways, `UX ${name} at 320: no sideways scroll`);
+    await p2.setViewportSize({ width: 390, height: 844 });
+  };
   await p2.locator('.x-chat', { hasText: 'orch development' }).waitFor({ timeout: 20000 });
   must(await p2.locator('#tabbar').isVisible(), 'phone: the bottom bar Chats, Tickets, Needs you, Settings');
   must(await p2.locator('.x-install', { hasText: 'Tap Share, then Add to Home Screen' }).isVisible(), 'install row on iPhone Safari: the Share line, no Install button');
