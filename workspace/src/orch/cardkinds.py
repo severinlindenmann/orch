@@ -192,8 +192,17 @@ ASK_HINT = (
 
 # ORCH-3548 (seen on ORCH-3520, 3521): options explained in a file and asked as a plain question. The person
 # sees only the question's text, not the file: a card shows the options beside the answers.
-_IN_A_FILE = re.compile(r"\b(attached|in the|see the) (file|document)\b|\bartifacts/", re.I)
-_OPTIONS_WORD = re.compile(r"\boptions?\b", re.I)
+# ORCH-3599: German too ("in der angehängten Datei", "im Anhang"), and an answer that names a file of its own
+# ("A: entwurf/plakat-optionen.md"), not only a path under artifacts/.
+_IN_A_FILE = re.compile(
+    r"\b(attached|in the|see the) (file|document)\b|\bartifacts/"
+    r"|\b(angehängten|beigefügten|beiliegenden|in der|im|siehe( die| das)?) (Datei|Dokument)\b|\bim Anhang\b",
+    re.I,
+)
+_FILE_NAMED = re.compile(
+    r"(?<![\w@/.:])(?P<dir>[\w.-]+/)*[\w.-]+\.(md|txt|pdf|html?|png|jpe?g|webp|gif|docx|pptx|xlsx)\b", re.I
+)
+_OPTIONS_WORD = re.compile(r"\b(options?|optionen|varianten?|vorschläge?|entwürfe?)\b", re.I)
 FILE_OPTIONS_HINT = (
     "Hint: the options sit in a file, and a plain question shows only its text. Put them on a card the "
     'person sees: orch ask <id> "<question>" --choose "<title>" --option "A=<name>:artifacts/<file>" '
@@ -206,5 +215,10 @@ def options_in_file(text: str, options: list[str]) -> bool:
     """A plain question whose answers point at a file, or whose text speaks of options in a file
     (FILE_OPTIONS_HINT). A question about a file itself ("fix the typo in the file?") is not one."""
     if any(_IN_A_FILE.search(o or "") for o in options):
+        return True
+    # an answer naming a file in a folder points at it; a bare name ("update README.md") only when the
+    # question speaks of options
+    named = [m for o in options for m in _FILE_NAMED.finditer(o or "")]
+    if any(m.group("dir") for m in named) or (named and _OPTIONS_WORD.search(text or "")):
         return True
     return bool(_IN_A_FILE.search(text or "") and _OPTIONS_WORD.search(text or ""))

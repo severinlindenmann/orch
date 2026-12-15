@@ -114,6 +114,13 @@ def test_draft_without_card_reads_the_questions():
         ("Which layout?", ["A: see artifacts/layouts.md", "B"], True),
         ("Which layout do you want?", ["Cards", "List"], False),
         ("Shall I fix the typo in the file?", ["Yes", "No"], False),
+        # ORCH-3599: German, and answers naming a file of their own
+        ("Welches Banner? Optionen A und B stehen in der angehängten Datei.", ["A", "B"], True),
+        ("Welche Variante? Siehe Anhang.", ["A: entwurf/plakat-optionen.md", "B"], True),
+        ("Which poster? Two options.", ["A: plakat-optionen.md", "B"], True),
+        ("Soll ich den Tippfehler in der Datei beheben?", ["Ja", "Nein"], False),
+        ("Shall I update the readme?", ["Update README.md", "Leave it"], False),
+        ("Which source?", ["https://example.com/a.md", "None"], False),
     ],
 )
 def test_options_in_a_file_are_spotted(text, options, want):
