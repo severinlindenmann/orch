@@ -60,3 +60,9 @@ def test_the_installer_never_needs_admin():
 def test_the_blocked_message_says_it_is_safe_in_plain_words():
     assert "orch does not need it: plain orch now starts the same orch through its own Python" in INSTALL
     assert "This way is safe: it needs no admin rights" in INSTALL
+
+
+def test_a_good_install_shows_no_uv_error_line():
+    # ORCH-4183 (r12 #31): uv's output is held back and shown only when the Python is not in place or uv was happy
+    assert "$pyOut = & uv python install $pyRequest 2>&1" in PS
+    assert "if (-not $pyHome -or $pyExit -eq 0) { $pyOut" in PS

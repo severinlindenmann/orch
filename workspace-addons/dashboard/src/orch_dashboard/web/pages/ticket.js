@@ -2931,7 +2931,7 @@ function ticketBar(t, run, main, menu, filled) {
     // W-028 (owner chose A, 28 Nov): while it is your turn (a result waits for Looks good) the filled button is
     // Looks good under the result, so Open in Live is outlined
     const yourTurn = t.status === 'review' || ticketDoneAsked(t);
-    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
+    first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn || ticketNoHelperTool() ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
   }
   const chat = typeof ticketChatButton === 'function' ? ticketChatButton(t) : null;
   const cells = [first, ...main, chat, menu].filter(Boolean);
