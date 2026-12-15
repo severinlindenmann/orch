@@ -84,3 +84,17 @@ test('an unchanged answer (304) is a quiet poll in the debug log, not an error (
   assert.equal(t.queue.filter(e => e.kind === 'ui.fetch' || e.event === 'ui.fetch').length, 0);
   assert.equal(t.queue.length, before);
 });
+
+test('during an update the poll asks as a poll and reloads on the updated mark, never a logged 503 (E2E r12 #27)', () => {
+  // `orch update` with add-ons: Home's live sessions read met the old server's 503 (the browser logs every 503 as a
+  // console error); a read that says X-Orch-Poll gets 200 with X-Orch-Updated and the page reloads, as the state read
+  const src = fs.readFileSync(path.join(WEB, 'pages/livesessions.js'), 'utf8');
+  const read = src.slice(src.indexOf('async function read()'), src.indexOf('function tick()'));
+  assert.match(read, /'X-Orch-Poll':'1'/);
+  assert.ok(read.indexOf("get?.('X-Orch-Updated') === '1') { location.reload(); return; }") < read.indexOf('r.status === 304'));
+  const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+  assert.match(app, /fetch\('\/api\/state' \+ have, \{cache:'no-store', headers:\{'X-Orch-Poll':'1'\}\}\)/);
+  assert.match(app, /if \(res\.headers\?\.get\?\.\('X-Orch-Updated'\) === '1'\) \{ location\.reload\(\); return; \}/);
+  const py = fs.readFileSync(path.join(WEB, '../selfupdate.py'), 'utf8');
+  assert.match(py, /POLL_HEADER = "X-Orch-Poll"/);
+});

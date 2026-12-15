@@ -386,3 +386,17 @@ def test_orch_3967_no_restart_possible_here_answers_normally(monkeypatch):
     monkeypatch.setattr(sys, "orig_argv", ["python", "server.py"], raising=False)  # not -m <package>
     h = _DataH()
     assert selfupdate.answer_data(h) is False and h.sent == []
+
+
+def test_e2e_r12_27_a_page_poll_gets_the_updated_answer_without_a_503(monkeypatch):
+    # Home's live sessions read hit the restart during `orch update` and the browser logged the 503 as an error
+    _reset(monkeypatch, [("v2",)])
+    monkeypatch.setattr(selfupdate, "_runs_new_code", lambda: False)
+    h = _DataH()
+    h.headers = {selfupdate.POLL_HEADER: "1"}
+    assert selfupdate.answer_data(h) is True
+    code, body, extra = h.sent[0]
+    assert code == 200 and extra[selfupdate.UPDATED_HEADER] == "1" and b'"updated": true' in body
+    h.headers = {}
+    assert selfupdate.answer_data(h) is True and h.sent[1][0] == 503  # any other data request: as before
+    selfupdate._state["thread"].join(5)
