@@ -25,6 +25,7 @@ enum IncomingCheck {
     /// this phone's "Accepted workspaces only" is on (`signedOnly`).
     static func shown(_ m: TextMessage, me: String, accepted: [String: [[UInt8]]], hints: [String: [UInt8]],
                       nowMs: Int64 = MessageSigner.nowMs(), seen: Set<[String]> = [], signedOnly: Bool = false) -> (Verdict, TextMessage?) {
+        if m.envelope != nil { PerfCount.add(.envelopeCheck) }
         let (v, s) = SignedCheck.run(envelope: m.envelope?.wire, from: m.from, id: m.id, type: m.type, me: me,
                                      accepted: accepted, hints: hints, nowMs: nowMs, seen: seen, signedOnly: signedOnly)
         switch v {
@@ -38,6 +39,7 @@ enum IncomingCheck {
 
     static func shown(_ q: QuestionMessage, me: String, accepted: [String: [[UInt8]]], hints: [String: [UInt8]],
                       nowMs: Int64 = MessageSigner.nowMs(), signedOnly: Bool = false) -> (Verdict, QuestionMessage?) {
+        if q.envelope != nil { PerfCount.add(.envelopeCheck) }
         let (v, s) = SignedCheck.run(envelope: q.envelope?.wire, from: q.from, id: q.id, type: q.type, me: me,
                                      accepted: accepted, hints: hints, nowMs: nowMs, signedOnly: signedOnly)
         switch v {
