@@ -90,6 +90,7 @@
       return {tools: t, tool, model: was.model || cur.name, cur};
     };
     const unavailable = (how, row) => {
+      if (o.holdReason) return o.holdReason; /* a question waits for the person: nothing starts (e2e r12 #5) */
       const pick = pickOf(), tool = how === 'fresh' ? pick.tool : (row || S.last(view().rows))?.agent || pick.tools.usual;
       return o.unavailable?.[tool] || '';
     };
@@ -406,7 +407,7 @@
         if (changes && changes.send) sendNow = changes.send;
         if (o.running) starter.seen(o.ticket, true);
         /* polling calls this often: draw again only when what the button shows changed, so an open picker stays open */
-        const sig = JSON.stringify([o.unavailable, o.sessions, !!o.running, S.places(o.runs, o.settings, o.line), o.agents, o.model, o.hasSessions, o.label, o.continueLabel, o.style, !!o.caretHidden, !!o.fresh, o.why ? [o.why.question, o.why.review, o.why.href] : null, starter.starting(o.ticket)]);
+        const sig = JSON.stringify([o.holdReason, o.unavailable, o.sessions, !!o.running, S.places(o.runs, o.settings, o.line), o.agents, o.model, o.hasSessions, o.label, o.continueLabel, o.style, !!o.caretHidden, !!o.fresh, o.why ? [o.why.question, o.why.review, o.why.href] : null, starter.starting(o.ticket)]);
         if (sig === lastSig) return;
         lastSig = sig;
         /* a click opens the menu now, its toggle event (isOpen) comes a moment later: a refresh in between kept it shut */

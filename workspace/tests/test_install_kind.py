@@ -1180,7 +1180,8 @@ def test_install_ps1_failed_restore_says_installed_and_gives_one_step(tmp_path):
     assert lines[-2] == "Go to your project folder and run this to put your add-ons back:"
     assert lines[-1].startswith("  & '") and lines[-1].endswith("' update")
     log = tmp_path / "orch-calls.log"
-    assert log.read_text().splitlines() == ["update --after-install"]  # nothing is retried for the person
+    # nothing is retried for the person; the one --version is the check whether orch.exe starts (ORCH-4107)
+    assert log.read_text().splitlines() == ["--version", "update --after-install"]
     # the printed line is real PowerShell: pasted, it runs that installed copy with `update`
     r = subprocess.run(
         [shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-Command", lines[-1].strip()],

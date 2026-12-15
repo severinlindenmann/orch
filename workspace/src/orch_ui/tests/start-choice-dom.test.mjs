@@ -379,3 +379,12 @@ test('ORCH-3732: o.fix puts the page\'s Sign in under a greyed start, and nothin
   assert.equal(ok.main().disabled, false);
   assert.equal(ok.q(n => n.className === 'start-fix').hidden, true);
 });
+
+// e2e r12 #5: a ticket that waits for an answer starts nothing; the button is greyed and says why, so no toast lies.
+test('holdReason greys Start with the reason and a click starts nothing', async () => {
+  const m = mount({holdReason: 'Answer the question first.'});
+  assert.equal(m.main().disabled, true);
+  assert.ok(m.q(n => n.className === 'start-why' && n.textContent === 'Answer the question first.'));
+  const ok = mount({});
+  assert.equal(ok.main().disabled, false);
+});
