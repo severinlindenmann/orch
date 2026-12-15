@@ -153,14 +153,18 @@ def test_a_holder_that_is_gone_is_taken_over(slot, tmp_path):
     dead = _sleeper()
     dead.kill()
     dead.wait()
-    assert slot.take("crashed run", "develop", hold_pid=dead.pid)
+    (tmp_path / "slot" / "holder").mkdir(parents=True)  # a run that crashed while it held the slot
+    (tmp_path / "slot" / "holder" / "holder.json").write_text(
+        json.dumps({"who": "crashed run", "kind": "develop", "pid": dead.pid, "since": time.time()}))
     said = []
     assert slot.take("next", "manual", hold_pid=os.getpid(), pause=0, say=said.append)
     assert "taking it over" in said[0] and slot.holder()["who"] == "next"
     assert slot.release(hold_pid=os.getpid()) and slot.holder() is None
 
-    # a clone made with winvm create holds it until the clone is gone from winvm ls
+    # a clone made with winvm create holds it until the clone is gone from winvm ls; a fresh one may not show yet
     assert slot.take("helper ORCH-4107 clone t4107", "manual", clone="t4107")
+    assert not slot.take("other", "manual", wait=False, list_clones=lambda: {"golden"})
+    slot.CLONE_GRACE = 0
     assert not slot.take("other", "manual", wait=False, list_clones=lambda: {"golden", "t4107"})
     assert not slot.take("other", "manual", wait=False, list_clones=lambda: None)  # winvm did not answer
     assert slot.take("other", "manual", wait=False, list_clones=lambda: {"golden"}, say=said.append)
@@ -270,3 +274,43 @@ def test_an_unreadable_clone_list_never_frees_a_clone_holder(slot, monkeypatch):
     assert ls("") is None  # an empty answer is no answer: the clone may still be there
     assert ls("ssh: connect to host winvm-host: timed out\n") is None
     assert ls("NAME STATUS\nt4107 running\n", rc=255) is None
+
+
+@posix_only
+def test_a_clone_left_behind_keeps_the_slot_and_only_its_own_rm_frees_it(slot, tmp_path):
+    run = _sleeper()
+    try:
+        assert slot.take("dispatcher: develop push abc", "develop", hold_pid=run.pid, clone="o1127")
+        assert not slot.release(clone="o1127")  # a winvm rm by someone else never frees a running run's slot
+        assert slot.hand_to_clone(run.pid, "o1127")
+    finally:
+        run.kill()
+        run.wait()
+    h = slot.holder()
+    assert h["pid"] is None and h["made"] and "clone o1127 left behind" in h["who"]
+    # its run is gone, but the clone is still there: nobody takes the slot
+    assert not slot.take("next", "manual", wait=False, list_clones=lambda: {"golden", "o1127"})
+    assert slot.release(clone="o1127") and slot.holder() is None
+
+
+@posix_only
+def test_a_stopped_run_leaves_the_line_and_a_half_written_entry_stays(slot, tmp_path):
+    d = tmp_path / "slot"
+    holder = _sleeper()
+    waiter = _sleeper()
+    try:
+        assert slot.take("someone", "manual", hold_pid=holder.pid)
+        (d / "waiting" / "1-fresh.json").write_text("")  # a waiter still writing its entry
+        assert slot.waiting() == [] and (d / "waiting" / "1-fresh.json").exists()
+        os.utime(d / "waiting" / "1-fresh.json", (time.time() - 120, time.time() - 120))
+        slot.waiting()
+        assert not (d / "waiting" / "1-fresh.json").exists()
+        p = _taker(tmp_path, "a run", "manual", "--hold-pid", str(waiter.pid))
+        assert _until(lambda: len(slot.waiting()) == 1)
+        waiter.kill()
+        waiter.wait()
+        assert p.wait(20) == 75 and slot.waiting() == []
+        assert slot.holder()["who"] == "someone"
+    finally:
+        holder.kill()
+        waiter.kill()

@@ -17,6 +17,7 @@ waiting entry whose process ended is dropped.
 
     slot.py take --who TEXT [--kind manual] [--hold-pid PID | --clone NAME] [--no-wait] [--max SECS]
     slot.py release [--hold-pid PID | --clone NAME]
+    slot.py hand-to-clone --hold-pid PID --clone NAME   (a run whose clone could not be removed)
     slot.py show [--json]
 
 take exits 0 once it holds the slot, 75 when --no-wait finds it busy (or --max passed). Python 3.9 and stdlib only:
@@ -26,6 +27,8 @@ the dispatcher's service runs on the Mac's own Python.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import subprocess
@@ -36,6 +39,7 @@ from typing import Callable, Optional
 
 KINDS = ("release", "manual", "develop")  # first to last
 BUSY = 75
+CLONE_GRACE = 600  # a clone holder is not taken for gone while its clone may still be on the way (create, ls)
 
 
 def slot_dir() -> Path:
@@ -65,11 +69,31 @@ def _read(path: Path) -> Optional[dict]:
         return None
 
 
+def _write(path: Path, data: dict) -> None:
+    """Whole or not at all: a reader never sees a half-written file."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def _locked(d: Path):
+    """Every change of the holder happens under this one lock, so no two takers act on the same read."""
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def clones() -> Optional[set]:
     """Names of the clones the host lists, None when winvm did not answer (then no clone counts as gone)."""
+    path = f"{Path.home() / '.local' / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"
     try:
         r = subprocess.run(["winvm", "ls"], capture_output=True, text=True, timeout=60,
-                           env={**os.environ, "WINVM_SLOT_SKIP": "1"})
+                           env={**os.environ, "WINVM_SLOT_SKIP": "1", "PATH": path})
     except (OSError, subprocess.TimeoutExpired):
         return None
     lines = [line.split() for line in r.stdout.splitlines() if line.strip()]
@@ -95,6 +119,8 @@ def _holder_gone(h: dict, d: Path, list_clones: Callable[[], Optional[set]]) -> 
     if h.get("pid"):
         return not _alive(h["pid"])
     if h.get("clone"):
+        if not h.get("made") and time.time() - float(h.get("since") or 0) < CLONE_GRACE:
+            return False  # taken for a create that may not show in winvm ls yet
         names = list_clones()
         return names is not None and h["clone"] not in names
     return False
@@ -117,7 +143,14 @@ def waiting(d: Optional[Path] = None) -> list:
     line = []
     for p in sorted((d / "waiting").glob("*.json")) if (d / "waiting").is_dir() else []:
         e = _read(p)
-        if not e or not _alive(e.get("pid")):
+        if e is None:  # unreadable: dropped only when old, never while its waiter may still be writing it
+            try:
+                if time.time() - p.stat().st_mtime > 60:
+                    p.unlink()
+            except OSError:
+                pass
+            continue
+        if not _alive(e.get("pid")):
             try:
                 p.unlink()
             except OSError:
@@ -140,35 +173,39 @@ def take(who: str, kind: str = "manual", hold_pid: Optional[int] = None, clone: 
          wait: bool = True, max_wait: Optional[float] = None, pause: float = 30,
          list_clones: Callable[[], Optional[set]] = clones, say: Callable[[str], None] = print,
          d: Optional[Path] = None) -> bool:
-    """Wait in line and take the slot; True once held. hold_pid: the process that holds it (gone = slot free);
-    clone: the clone that holds it when no process stays (gone from winvm ls = slot free)."""
+    """Wait in line and take the slot; True once held. hold_pid: the process that holds it (gone = slot free; gone
+    while waiting = the run was stopped, so it leaves the line); clone: the clone that holds it when no process stays
+    (gone from winvm ls = slot free)."""
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     d = d or slot_dir()
     (d / "waiting").mkdir(parents=True, exist_ok=True)
     now = time.time()
     me = d / "waiting" / f"{KINDS.index(kind)}-{now:017.6f}-{os.getpid()}.json"
-    me.write_text(json.dumps({"who": who, "kind": kind, "pid": os.getpid(), "since": now}))
+    entry = {"who": who, "kind": kind, "pid": os.getpid(), "since": now}
     t0, said = time.monotonic(), None
     try:
         while True:
+            if not me.exists():
+                _write(me, entry)
+            if hold_pid is not None and not _alive(hold_pid):
+                return False  # the run that waits was stopped
             line = waiting(d)
             first = bool(line) and line[0]["file"] == me.name
             h = holder(d)
-            # only the first in line clears a holder that is gone: two waiters clearing it at once could free the
-            # slot the other one just took
-            if first and h is not None and _holder_gone(h, d, list_clones):
-                say(f"the Windows VM slot holder is gone ({h.get('who', 'unknown')}): taking it over")
-                _free(d)
-                h = None
-            if h is None and first:
-                try:
-                    (d / "holder").mkdir()
-                except FileExistsError:
-                    pass
-                else:
+            # only the first in line clears a holder that is gone (its check may ask winvm ls, so outside the lock)
+            gone = first and h is not None and _holder_gone(h, d, list_clones)
+            with _locked(d):
+                now_h = holder(d)
+                if gone and now_h == h:  # still the same holder it found gone, never one that came since
+                    say(f"the Windows VM slot holder is gone ({h.get('who', 'unknown')}): taking it over")
+                    _free(d)
+                    now_h = None
+                h = now_h
+                if h is None and first:
+                    (d / "holder").mkdir(parents=True, exist_ok=True)
                     info = {"who": who, "kind": kind, "pid": hold_pid, "clone": clone, "since": time.time()}
-                    (d / "holder" / "holder.json").write_text(json.dumps(info))
+                    _write(d / "holder" / "holder.json", info)
                     return True
             if not wait or (max_wait is not None and time.monotonic() - t0 >= max_wait):
                 return False
@@ -187,15 +224,30 @@ def take(who: str, kind: str = "manual", hold_pid: Optional[int] = None, clone: 
 
 
 def release(hold_pid: Optional[int] = None, clone: Optional[str] = None, d: Optional[Path] = None) -> bool:
-    """Give the slot back when this pid or clone holds it; True when it was freed."""
+    """Give the slot back when this pid holds it, or this clone with no process (a run's clone is freed by its run
+    only); True when it was freed."""
     d = d or slot_dir()
-    h = holder(d)
-    if h is None:
+    with _locked(d):
+        h = holder(d)
+        if h is None:
+            return False
+        if (hold_pid is not None and str(h.get("pid")) == str(hold_pid)) or \
+                (clone and not h.get("pid") and h.get("clone") == clone):
+            _free(d)
+            return True
         return False
-    if (hold_pid is not None and str(h.get("pid")) == str(hold_pid)) or (clone and h.get("clone") == clone):
-        _free(d)
+
+
+def hand_to_clone(hold_pid: int, clone: str, d: Optional[Path] = None) -> bool:
+    """A run that could not remove its clone: the clone keeps the slot until it is gone from winvm ls."""
+    d = d or slot_dir()
+    with _locked(d):
+        h = holder(d)
+        if not h or str(h.get("pid")) != str(hold_pid):
+            return False
+        _write(d / "holder" / "holder.json", {**h, "pid": None, "clone": clone, "made": True,
+                                               "who": f"{h.get('who', 'a run')}: clone {clone} left behind"})
         return True
-    return False
 
 
 def _ago(t) -> str:
@@ -231,6 +283,9 @@ def main(argv=None) -> int:
     r = sub.add_parser("release")
     r.add_argument("--hold-pid", type=int)
     r.add_argument("--clone")
+    h = sub.add_parser("hand-to-clone")
+    h.add_argument("--hold-pid", type=int, required=True)
+    h.add_argument("--clone", required=True)
     s = sub.add_parser("show")
     s.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
@@ -241,6 +296,8 @@ def main(argv=None) -> int:
     if a.cmd == "release":
         release(a.hold_pid, a.clone)
         return 0
+    if a.cmd == "hand-to-clone":
+        return 0 if hand_to_clone(a.hold_pid, a.clone) else 1
     if a.json:
         print(json.dumps({"holder": holder(), "waiting": waiting()}))
     else:

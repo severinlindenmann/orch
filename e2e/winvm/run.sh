@@ -29,8 +29,9 @@ cleanup() {
   rc=$?
   winvm stop "$NAME" >/dev/null 2>&1 || winvm stop "$NAME" --force >/dev/null 2>&1 || true
   if winvm rm "$NAME" >/dev/null 2>&1 || ! winvm ls 2>/dev/null | grep -q "^$NAME "; then echo "clone $NAME removed"
-  else echo "WARNING: clone $NAME could not be removed"; rc=1; fi
-  "${slot[@]}" release --hold-pid $$ || true
+    "${slot[@]}" release --hold-pid $$ || true
+  else echo "WARNING: clone $NAME could not be removed: it keeps the Windows VM slot until it is gone"; rc=1
+    "${slot[@]}" hand-to-clone --hold-pid $$ --clone "$NAME" || true; fi
   exit $rc
 }
 trap cleanup EXIT
