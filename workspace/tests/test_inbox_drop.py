@@ -117,9 +117,14 @@ def test_an_outside_drop_needs_a_sender_and_its_named_ticket_is_only_a_proposal(
     tid = _ticket(proj, "Kitchen")
     with pytest.raises(Refused, match="--from"):
         inbox_drop.drop(proj, text="x", source="tool", by=ME)
+    # ORCH-4006: a ticket the tool is not linked to is no proposal
+    r = inbox_drop.drop(proj, text="first offer", source="tool", frm="crm", ticket=tid, by=ME)
+    assert r["not_linked"] and "guess" not in _row(proj, r["items"][0]["id"])
+    inbox_drop.put(proj, [r["batch"]], tid, how="person", by=ME)  # a person links the tool to it
+    n = len(_chat(proj, tid))
     r = inbox_drop.drop(proj, text="offer", source="tool", frm="crm", ticket=tid, by=ME)
     e = _row(proj, r["items"][0]["id"])
-    assert e["reason"] == "drop" and e["ticket"] is None and not _chat(proj, tid)
+    assert e["reason"] == "drop" and e["ticket"] is None and len(_chat(proj, tid)) == n
     assert e["guess"]["ticket"]["id"] == tid and e["guess"]["score"] == 100
     assert starts == []
 
@@ -232,6 +237,8 @@ def test_delete_goes_to_the_bin_and_restore_brings_it_back(proj):
 
 def test_a_delete_is_no_verdict_on_a_guess(proj):
     tid = _ticket(proj, "Kitchen")
+    first = inbox_drop.drop(proj, text="first", source="tool", frm="crm", by=ME)
+    inbox_drop.put(proj, [first["batch"]], tid, how="person", by=ME)  # linked (ORCH-4006)
     r = inbox_drop.drop(proj, text="x", source="tool", frm="crm", ticket=tid, by=ME)
     inbox_drop.delete(proj, [r["batch"]], by=ME)
     assert _row(proj, r["items"][0]["id"])["guess"]["right"] is None

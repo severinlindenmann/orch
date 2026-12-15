@@ -1948,15 +1948,16 @@ def test_workspace_file_reply_tagged_with_its_own_ticket_wakes_the_asking_ticket
     assert run("relay", "inbox")[1].startswith("No new messages."), "handled: not shown again"
 
 
-def test_workspace_file_without_text_and_without_a_link_goes_to_general(proj, run, rel):
-    """A file from a workspace nobody here wrote to is a new request (ORCH-2575), never on another ticket."""
-    from orch import relay, tickets
+def test_workspace_file_without_text_and_without_a_link_waits_in_the_inbox(proj, run, rel):
+    """A file from a workspace nobody here wrote to waits in the Inbox from outside (ORCH-4006): no new
+    request ticket (ORCH-2575 is for texts), no helper, never on another ticket."""
+    from orch import inbox_drop, relay
 
     connect(run, rel)
     rel.inbox.append(_peer_file("m_file000000000041", ticket="PWS-16"))
-    assert "waiting for your OK" in run("relay", "inbox")[1]
-    (row,) = relay.pickups(proj)
-    assert row["ticket"] != tickets.general_id(proj) and row["new"] is True
+    assert "in the Inbox from outside" in run("relay", "inbox")[1]
+    assert relay.pickups(proj) == []
+    assert inbox_drop.listing(proj)["groups"][0]["source"] == "workspace"
 
 
 def test_fresh_message_without_link_or_tag_stays_in_general_while_a_ticket_waits(proj, run, rel, new_ticket):
@@ -1983,7 +1984,8 @@ def test_fresh_message_without_link_or_tag_stays_in_general_while_a_ticket_waits
     )
     out = run("relay", "inbox")[1]
     made = [r["ticket"] for r in relay.pickups(proj)]
-    assert len(set(made)) == 2 and tid not in made and tickets.general_id(proj) not in made
+    # the text is a new request; the file waits in the Inbox (ORCH-4006)
+    assert len(set(made)) == 1 and tid not in made and tickets.general_id(proj) not in made
     assert all("orch made this ticket" in runs.undelivered(proj, m)[0]["text"] for m in made)
     assert runs.undelivered(proj, tid) == []
     assert not any(ln.startswith("Answer from Boss") for ln in out.splitlines())
