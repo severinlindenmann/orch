@@ -412,8 +412,17 @@ async fn inbox_deliver(
             return Err(too_large(too_big));
         }
     }
-    // (e) and (f): the same upload slots as a workspace upload
-    let _share = crate::api::take_share(&app, &ws)?;
+    // the day's calls and bytes are checked before the body is read, counted only after it
+    let announced = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    if let Err(limit) = app.webhook_peek_inbox(&id, announced, now()) {
+        return Ok(Err(limit));
+    }
+    // (e) and (f): an own bucket (never the workspace's own upload share), then the global upload slots
+    let _share = take_inbox_slot(&app, &id, &ws)?;
     let (mut buf, sha) = crate::api::read_capped(&app, body, MAX_INBOX_FILE, too_big).await?;
     if buf.is_empty() {
         return Err(invalid("Send the file as the body."));
@@ -482,4 +491,49 @@ async fn inbox_deliver(
     }
     app.notify.notify_waiters();
     Ok(Ok(json!({"ok": true, "size": size, "sha256": sha})))
+}
+
+/// An Inbox upload in flight; given back when the request ends, however it ends.
+struct InboxSlot {
+    app: AppState,
+    keys: [String; 2],
+}
+
+impl Drop for InboxSlot {
+    fn drop(&mut self) {
+        let mut live = self
+            .app
+            .inbox_uploads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for k in &self.keys {
+            if let Some(n) = live.get_mut(k) {
+                *n -= 1;
+                if *n == 0 {
+                    live.remove(k);
+                }
+            }
+        }
+    }
+}
+
+/// At most 1 Inbox upload at a time per address and 2 per workspace for all its Inbox addresses together.
+fn take_inbox_slot(app: &AppState, id: &str, ws: &str) -> Res<InboxSlot> {
+    let keys = [format!("wh:{id}"), format!("ws:{ws}")];
+    let mut live = app.inbox_uploads.lock().unwrap_or_else(|e| e.into_inner());
+    let busy = |k: &str, max: usize| live.get(k).copied().unwrap_or(0) >= max;
+    if busy(&keys[0], 1) || busy(&keys[1], 2) {
+        return Err(ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "rate_limited",
+            message: "Too many files at once. Try again when one has finished.".into(),
+        });
+    }
+    for k in &keys {
+        *live.entry(k.clone()).or_insert(0) += 1;
+    }
+    Ok(InboxSlot {
+        app: app.clone(),
+        keys,
+    })
 }

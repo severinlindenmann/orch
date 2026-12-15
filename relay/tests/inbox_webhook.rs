@@ -411,3 +411,117 @@ async fn purge_keeps_the_blob_while_the_message_is_there_and_removes_both_after(
     assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 0);
     assert!(!t.app.blob_path(&blob).exists());
 }
+
+/// A request whose body stays open: one chunk is sent, the rest never arrives until `tx` is dropped.
+fn open_body() -> (
+    tokio::sync::mpsc::Sender<Result<Vec<u8>, std::io::Error>>,
+    reqwest::Body,
+) {
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    let s =
+        futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|c| (c, rx)) });
+    (tx, reqwest::Body::wrap_stream(s))
+}
+
+fn spawn_open(
+    t: &T,
+    url: &str,
+) -> (
+    tokio::sync::mpsc::Sender<Result<Vec<u8>, std::io::Error>>,
+    tokio::task::JoinHandle<u16>,
+) {
+    let (tx, body) = open_body();
+    let (c, u) = (t.http.clone(), url.to_string());
+    let h =
+        tokio::spawn(async move { c.post(u).body(body).send().await.unwrap().status().as_u16() });
+    (tx, h)
+}
+
+async fn settle() {
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+}
+
+#[tokio::test]
+async fn inbox_uploads_have_their_own_bucket() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, u1) = make_inbox(&t, &a, "permanent").await;
+    let (_, u2) = make_inbox(&t, &a, "permanent").await;
+    let (_, u3) = make_inbox(&t, &a, "permanent").await;
+    let (tx1, h1) = spawn_open(&t, &u1);
+    tx1.send(Ok(b"part".to_vec())).await.unwrap();
+    settle().await;
+    // a second parallel call to the same address
+    let r = put(&t, &u1, b"x".to_vec()).await;
+    assert_eq!(r.status(), 429);
+    // the workspace's own uploads still work (also two at once)
+    let own = t
+        .http
+        .post(format!("{}/v1/blobs", t.base))
+        .header("X-Orch-Workspace", &a.id)
+        .header("Authorization", format!("Bearer {}", a.token))
+        .body(b"mine".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(own.status(), 201);
+    // another address of the same workspace takes the second place, a third is refused
+    let (tx2, h2) = spawn_open(&t, &u2);
+    tx2.send(Ok(b"part".to_vec())).await.unwrap();
+    settle().await;
+    assert_eq!(put(&t, &u3, b"x".to_vec()).await.status(), 429);
+    let own = t
+        .http
+        .post(format!("{}/v1/blobs", t.base))
+        .header("X-Orch-Workspace", &a.id)
+        .header("Authorization", format!("Bearer {}", a.token))
+        .body(b"mine too".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(own.status(), 201);
+    drop(tx1);
+    drop(tx2);
+    assert_eq!(h1.await.unwrap(), 202);
+    assert_eq!(h2.await.unwrap(), 202);
+    // places are given back
+    assert_eq!(put(&t, &u1, b"x".to_vec()).await.status(), 202);
+    assert!(t.app.inbox_uploads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_used_up_day_is_refused_before_the_body_is_read() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app.webhook_inbox_calls_per_day.store(1, Relaxed);
+    let (_, url) = make_inbox(&t, &a, "permanent").await;
+    assert_eq!(put(&t, &url, b"1".to_vec()).await.status(), 202);
+    // the body never arrives; the answer comes anyway
+    let (_tx, body) = open_body();
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        t.http.post(&url).body(body).send(),
+    )
+    .await
+    .expect("answered without the body")
+    .unwrap();
+    assert_eq!(r.status(), 429);
+    assert!(r.headers().contains_key("retry-after"));
+    // the same for the bytes, by the announced size
+    t.app.webhook_inbox_calls_per_day.store(100, Relaxed);
+    t.app.webhook_inbox_bytes_per_day.store(100, Relaxed);
+    let (_tx2, body2) = open_body();
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        t.http
+            .post(&url)
+            .header("content-length", "101")
+            .body(body2)
+            .send(),
+    )
+    .await
+    .expect("answered without the body")
+    .unwrap();
+    assert_eq!(r.status(), 429);
+    assert_eq!(count(&t, "SELECT COUNT(*) FROM blobs"), 1);
+}

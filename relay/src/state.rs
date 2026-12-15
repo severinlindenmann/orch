@@ -166,6 +166,9 @@ pub struct App {
     pub webhook_bytes_per_day: std::sync::atomic::AtomicU64,
     /// webhook id -> (UTC day number, accepted calls that day); only Inbox webhooks (see `webhook_admit_inbox`)
     pub webhook_inbox_day_calls: Mutex<HashMap<String, (i64, u32)>>,
+    /// Inbox uploads in flight, by `wh:<webhook id>` (1 at a time) and `ws:<workspace id>` (2 at a time, all its
+    /// Inbox addresses together). Kept apart from `ws_uploads`: outside callers never use up the workspace's own share.
+    pub inbox_uploads: Mutex<HashMap<String, usize>>,
     /// Limits of an Inbox webhook per day (fields so tests can lower them).
     pub webhook_inbox_calls_per_day: std::sync::atomic::AtomicU32,
     pub webhook_inbox_bytes_per_day: std::sync::atomic::AtomicU64,
@@ -268,6 +271,7 @@ impl App {
             webhook_bytes: Mutex::new(HashMap::new()),
             webhook_calls_per_minute: WEBHOOK_CALLS_PER_MINUTE.into(),
             webhook_bytes_per_day: WEBHOOK_BYTES_PER_DAY.into(),
+            inbox_uploads: Mutex::new(HashMap::new()),
             webhook_inbox_day_calls: Mutex::new(HashMap::new()),
             webhook_inbox_calls_per_day: WEBHOOK_INBOX_CALLS_PER_DAY.into(),
             webhook_inbox_bytes_per_day: WEBHOOK_INBOX_BYTES_PER_DAY.into(),
@@ -302,17 +306,29 @@ impl App {
     /// Counts one call of `bytes` payload against webhook `id` at time `now`, or refuses it without counting.
     /// Call only after the token was verified, so a caller without the token cannot use up the limit.
     pub fn webhook_admit(&self, id: &str, bytes: u64, now: i64) -> Result<(), WebhookLimit> {
-        self.admit(id, bytes, now, false)
+        self.admit(id, bytes, now, false, true)
     }
 
     /// Like `webhook_admit` for an Inbox webhook: also at most `webhook_inbox_calls_per_day` calls a UTC day, and
     /// the larger inbox byte cap. The check and the count happen in one lock section, so two calls at once cannot
     /// both pass the cap.
     pub fn webhook_admit_inbox(&self, id: &str, bytes: u64, now: i64) -> Result<(), WebhookLimit> {
-        self.admit(id, bytes, now, true)
+        self.admit(id, bytes, now, true, true)
     }
 
-    fn admit(&self, id: &str, bytes: u64, now: i64, inbox: bool) -> Result<(), WebhookLimit> {
+    /// The same checks as `webhook_admit_inbox`, counting nothing: refuses early, before a body is read.
+    pub fn webhook_peek_inbox(&self, id: &str, bytes: u64, now: i64) -> Result<(), WebhookLimit> {
+        self.admit(id, bytes, now, true, false)
+    }
+
+    fn admit(
+        &self,
+        id: &str,
+        bytes: u64,
+        now: i64,
+        inbox: bool,
+        count: bool,
+    ) -> Result<(), WebhookLimit> {
         use std::sync::atomic::Ordering::Relaxed;
         let per_min = self.webhook_calls_per_minute.load(Relaxed);
         let per_day = if inbox {
@@ -356,10 +372,12 @@ impl App {
         if u.1.saturating_add(bytes) > per_day {
             return Err(WebhookLimit::Bytes(to_midnight));
         }
-        r.1 += 1;
-        u.1 += bytes;
-        if inbox {
-            d.1 += 1;
+        if count {
+            r.1 += 1;
+            u.1 += bytes;
+            if inbox {
+                d.1 += 1;
+            }
         }
         Ok(())
     }
