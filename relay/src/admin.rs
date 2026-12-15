@@ -303,7 +303,7 @@ async fn stop_old_links(State(app): State<AppState>, h: HeaderMap) -> Res<Json<V
     Ok(Json(json!({"stopped": n})))
 }
 
-/// GET /admin/api/history: the relay's history lines (web app switch, sign-ins, keys, sign-outs), newest first.
+/// GET /admin/api/history: the relay's history lines (web app switch, each sign in and sign out, keys), newest first.
 async fn history(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let c = app.db.lock().unwrap();

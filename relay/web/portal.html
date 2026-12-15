@@ -1038,7 +1038,7 @@ async function workspacesPage(v){
 // ORCH-3440 (people A): the relay sends one page of people at a time and searches and filters itself; a row opens the
 // person's panel with the workspaces they can open. Add person is the top button.
 const PEOPLE_FILTERS=[['','All'],['set_up','Set up'],['waiting','Waiting for setup']];
-// ORCH-4140: the browsers a person is signed in with in the web app; the admin signs one out at once
+// ORCH-4140: the browsers a person is signed in with in the web app; the admin ends one at once
 async function signOutBrowser(b,after){if(!await confirmDialog('Sign out '+b.name+'?','The browser is signed out at once. The person can sign in again with their account.','Sign out browser'))return;await api('/browsers/'+enc(b.id)+'/signout','POST');toast(b.name+' signed out');if(after)await after()}
 function browserLines(p,after){const list=p.browsers||[];if(!list.length)return '–';return el('div',{class:'stack'},list.map(b=>el('div',{class:'row'},el('span',{class:'grow'},b.name,el('span',{class:'meta muted'},' · '+(b.online?'Now':b.last_seen?ago(b.last_seen):'Not seen yet'))),el('button',{type:'button',class:'btn outline sm',onclick:e=>{e.stopPropagation();signOutBrowser(b,after).catch(err=>showError(null,err))}},'Sign out this browser'))))}
 function personSheet(p,after){const pick=accessPicker(p.workspaces||{},true);let d;
