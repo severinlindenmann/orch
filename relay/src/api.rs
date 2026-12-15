@@ -327,12 +327,24 @@ pub fn app_routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/app/app.js",
             get(|| async {
+                // The web app's parts (ORCH-4141), in one closure: no build tool, the relay joins them at start.
                 let js = JS.get_or_init(|| {
-                    [
+                    let parts = [
+                        include_str!("../web/app/core.js"),
+                        include_str!("../web/app/data.js"),
+                        include_str!("../web/app/feed.js"),
+                        include_str!("../web/app/cards-v2.js"),
+                        include_str!("../web/app/cards.js"),
+                        include_str!("../web/app/signin.js"),
+                        include_str!("../web/app/screens.js"),
+                        include_str!("../web/app/main.js"),
+                    ];
+                    format!(
+                        "{}\n;\n{}\n;\n(function () {{\n'use strict';\n{}\n}})();\n",
                         include_str!("../../workspace/src/orch_ui/static/icons.js"),
-                        include_str!("../web/app.js"),
-                    ]
-                    .join("\n;\n")
+                        include_str!("../web/app/rules.js"),
+                        parts.join("\n")
+                    )
                 });
                 app_file("text/javascript; charset=utf-8", js.as_str())
             }),
