@@ -4,13 +4,17 @@
 #   run-as-standard-user.ps1 -Ref <branch|sha> [-Installer <path to install.ps1>] [-Repo <local source folder>]
 #                            [-Flows standard-user,scheduler,dashboard]   (the *-flow.ps1 scripts to run, in this order)
 #                            [-EnvFile <KEY=VALUE lines>]   (set for the flows, e.g. relay settings from relay-pair.py)
+#                            [-NoBlockedRun]   (skip the second pass below)
+# After the standard-user flow it runs a second pass as another new user with every orch.exe on the machine blocked,
+# like a company rule does (ORCH-4107): blocked-exe-flow.ps1. -BlockExe (with -User and -Flows blocked-exe) is that pass.
 param([Parameter(Mandatory)] [string]$Ref, [string]$Installer = "", [string]$Repo = "",
-    [string[]]$Flows = @("standard-user", "scheduler"), [int]$MaxSec = 1800, [string]$EnvFile = "")
+    [string[]]$Flows = @("standard-user", "scheduler"), [int]$MaxSec = 1800, [string]$EnvFile = "",
+    [string]$User = "orchsmoke", [switch]$BlockExe, [switch]$NoBlockedRun)
 $ErrorActionPreference = "Stop"
 # Windows PowerShell 5.1 leaves $PSScriptRoot empty in param defaults (C:\..\..\install.ps1); the body has it.
 if (-not $Installer) { $Installer = "$PSScriptRoot\..\..\install.ps1" }
 $Flows = @($Flows | ForEach-Object { $_ -split "," } | Where-Object { $_ })  # "-Flows a,b" also from powershell -File
-$user = "orchsmoke"; $pass = "Smoke-$([guid]::NewGuid().ToString('N').Substring(0, 12))!"
+$user = $User; $pass = "Smoke-$([guid]::NewGuid().ToString('N').Substring(0, 12))!"
 $pw = ConvertTo-SecureString $pass -AsPlainText -Force
 if (Get-LocalUser $user -ErrorAction SilentlyContinue) { Set-LocalUser $user -Password $pw } else {
     New-LocalUser $user -Password $pw -PasswordNeverExpires | Out-Null
@@ -27,6 +31,31 @@ if (-not ($inf -match "SeBatchLogonRight.*$sid")) {
     else { $inf = $inf -replace '^\[Privilege Rights\]$', "[Privilege Rights]`r`nSeBatchLogonRight = *$sid" }
     $inf | Set-Content "$tmp\sec2.inf" -Encoding Unicode
     secedit /configure /db "$tmp\sec.sdb" /cfg "$tmp\sec2.inf" /areas USER_RIGHTS | Out-Null
+}
+if ($BlockExe) {
+    # A Software Restriction Policy rule "orch.exe" (any folder, every user): Windows then refuses to start it with
+    # "This program is blocked by group policy", as on Marie-Josee's company laptop. Where Windows ignores that
+    # policy, an Image File Execution Options entry with a missing debugger makes orch.exe fail to start instead.
+    $safer = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers"
+    New-Item -Force "$safer\0\Paths\{4107b10c-0000-4000-8000-000000004107}" | Out-Null
+    Set-ItemProperty $safer DefaultLevel 0x40000 -Type DWord
+    Set-ItemProperty $safer TransparentEnabled 1 -Type DWord
+    Set-ItemProperty $safer PolicyScope 0 -Type DWord
+    Set-ItemProperty $safer ExecutableTypes @("BAT", "CMD", "COM", "EXE", "MSI") -Type MultiString
+    Set-ItemProperty "$safer\0\Paths\{4107b10c-0000-4000-8000-000000004107}" ItemData "orch.exe" -Type ExpandString
+    Set-ItemProperty "$safer\0\Paths\{4107b10c-0000-4000-8000-000000004107}" SaferFlags 0 -Type DWord
+    $probeDir = New-Item -ItemType Directory -Force "$env:TEMP\orch-block-probe"
+    Copy-Item "$env:WINDIR\System32\whoami.exe" "$probeDir\orch.exe" -Force
+    function Starts { try { $null = & "$probeDir\orch.exe" 2>&1; return $true } catch { return $false } }
+    $how = "software restriction policy"
+    if (Starts) {
+        $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\orch.exe"
+        New-Item -Force $ifeo | Out-Null
+        Set-ItemProperty $ifeo Debugger "C:\orch-blocked-by-test\none.exe"
+        $how = "image file execution options"
+    }
+    if (Starts) { throw "could not block orch.exe on this machine" }
+    "orch.exe is blocked on this machine ($how)"
 }
 # Windows' default. The admin shell's own -ExecutionPolicy Bypass makes this warn ("overridden"): not an error here.
 try { Set-ExecutionPolicy Restricted -Scope LocalMachine -Force } catch { }
@@ -77,3 +106,15 @@ if (Test-Path $shots) {
 # every flow ends with its own RESULT line
 $results = @(Get-Content $logFile | Where-Object { $_ -match '^RESULT ' })
 if ($results.Count -ne $Flows.Count -or ($results | Where-Object { $_ -ne "RESULT ok" })) { exit 1 }
+if (-not $BlockExe -and -not $NoBlockedRun -and $Flows -contains "standard-user") {
+    "--- then with orch.exe blocked (ORCH-4107)"
+    try {
+        & $PSCommandPath -Ref $Ref -Installer $Installer -Repo $Repo -EnvFile $EnvFile -Flows blocked-exe -User orchblock -BlockExe -MaxSec 900
+        $rc = $LASTEXITCODE
+    } finally {  # orch.exe starts again on this machine afterwards
+        Remove-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers\0\Paths\{4107b10c-0000-4000-8000-000000004107}" -ErrorAction SilentlyContinue
+        Remove-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\orch.exe" -ErrorAction SilentlyContinue
+    }
+    exit $rc
+}
+exit 0  # a caller's $LASTEXITCODE must not keep a native tool's code from above
