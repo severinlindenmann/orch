@@ -571,7 +571,8 @@ pub fn finish(
             "This sign-in has ended. Go back to your workspace and choose Sign in again.".into(),
         ));
     }
-    if right_of(c, person, &flow.workspace)?.is_none() {
+    if flow.workspace != crate::webapp::APP_FLOW && right_of(c, person, &flow.workspace)?.is_none()
+    {
         let ws = store::ws_name(c, &flow.workspace).unwrap_or_else(|| "this workspace".into());
         return Ok(Err(format!(
             "You have no access to {ws}. Ask your relay admin to give you access."
@@ -723,7 +724,7 @@ async fn create_flow(
     ))
 }
 
-fn pkce_ok(verifier: &str, challenge: &str) -> bool {
+pub fn pkce_ok(verifier: &str, challenge: &str) -> bool {
     let shape = (43..=128).contains(&verifier.len())
         && verifier
             .bytes()
@@ -829,6 +830,18 @@ async fn check(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<Js
 
 // ---------- admin API ----------
 
+/// Sign out every web-app browser of a person (Reset, removal).
+fn end_web_devices(c: &Connection, key: &Key, person: &str) -> Res<()> {
+    let devs: Vec<String> = c
+        .prepare("SELECT id FROM phones WHERE kind='web' AND person_id=?1")?
+        .query_map([person], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for d in devs {
+        crate::webapp::end_device(c, &d, Some(key))?;
+    }
+    Ok(())
+}
+
 pub fn admin_router() -> Router<AppState> {
     Router::new()
         .route("/admin/api/people", get(list_people).post(add_person))
@@ -873,12 +886,16 @@ pub fn person_json(c: &Connection, id: &str) -> Res<Value> {
         })?
         .collect::<Result<_, _>>()?;
     let phones: Vec<String> = c
-        .prepare("SELECT id FROM phones WHERE person_id=?1 ORDER BY created_at, id")?
+        .prepare(
+            "SELECT id FROM phones WHERE person_id=?1 AND kind!='web' ORDER BY created_at, id",
+        )?
         .query_map([id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    // the browsers the person is signed in with in the web app (ORCH-4140)
+    let browsers = crate::webapp::browsers_of(c, id)?;
     Ok(
         json!({"id": id, "name": name, "email": email, "created": fmt_time(created), "set_up": set_up,
-        "workspaces": ws, "links": links, "phones": phones}),
+        "workspaces": ws, "links": links, "phones": phones, "browsers": browsers}),
     )
 }
 
@@ -1118,6 +1135,8 @@ async fn edit_person(
         set_rights(&tx, &id, &r)?;
     }
     tx.commit()?;
+    // the web app reach follows the rights at once (ORCH-4140)
+    crate::webapp::sync(&c, &app.key)?;
     Ok(Json(person_json(&c, &id)?))
 }
 
@@ -1147,6 +1166,8 @@ async fn reset_person(
     )?;
     let url = new_setup(&app, &tx, &id)?;
     tx.commit()?;
+    // a Reset signs every browser of the person out (ORCH-4140)
+    end_web_devices(&c, &app.key, &id)?;
     let mut p = person_json(&c, &id)?;
     p["setup_url"] = url.into();
     Ok(Json(p))
@@ -1160,6 +1181,8 @@ async fn del_person(
     auth::admin(&app, &h)?;
     let mut c = app.db.lock().unwrap();
     person_json(&c, &id)?;
+    // their browsers in the web app end with them (ORCH-4140)
+    end_web_devices(&c, &app.key, &id)?;
     let phones: Vec<String> = c
         .prepare("SELECT id FROM phones WHERE person_id=?1")?
         .query_map([&id], |r| r.get(0))?
@@ -1192,6 +1215,7 @@ async fn del_person(
         store::bump_and_hint(&tx, &app.key, &touched)?;
     }
     tx.commit()?;
+    crate::webapp::sync(&c, &app.key)?;
     drop(c);
     app.notify.notify_waiters();
     Ok(StatusCode::NO_CONTENT)
@@ -1272,6 +1296,8 @@ async fn phone_person(
         "UPDATE phones SET person_id=?2 WHERE id=?1",
         params![id, person],
     )?;
+    // an old browser link tied to a person reaches only what the person may (ORCH-4140)
+    crate::webapp::sync(&c, &app.key)?;
     Ok(Json(phone_item(&c, &id)?))
 }
 
