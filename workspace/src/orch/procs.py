@@ -102,7 +102,11 @@ def plain_orch_shim() -> str | None:
     import shutil
 
     found = shutil.which("orch")
-    return found if found and found.lower().endswith(".cmd") else None
+    local = os.environ.get("LOCALAPPDATA")
+    if not found or not local:
+        return None
+    ours = os.path.normcase(os.path.join(local, "orch", "bin", "orch.cmd"))  # only the installer's own
+    return found if os.path.normcase(os.path.abspath(found)) == ours else None
 
 
 def launcher_problem() -> str | None:

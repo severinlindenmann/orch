@@ -106,7 +106,13 @@ $results = @(Get-Content $logFile | Where-Object { $_ -match '^RESULT ' })
 if ($results.Count -ne $Flows.Count -or ($results | Where-Object { $_ -ne "RESULT ok" })) { exit 1 }
 if (-not $BlockExe -and -not $NoBlockedRun -and $Flows -contains "standard-user") {
     "--- then with orch.exe blocked (ORCH-4107)"
-    & $PSCommandPath -Ref $Ref -Installer $Installer -Repo $Repo -EnvFile $EnvFile -Flows blocked-exe -User orchblock -BlockExe -MaxSec 900
-    exit $LASTEXITCODE
+    try {
+        & $PSCommandPath -Ref $Ref -Installer $Installer -Repo $Repo -EnvFile $EnvFile -Flows blocked-exe -User orchblock -BlockExe -MaxSec 900
+        $rc = $LASTEXITCODE
+    } finally {  # orch.exe starts again on this machine afterwards
+        Remove-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers\0\Paths\{4107b10c-0000-4000-8000-000000004107}" -ErrorAction SilentlyContinue
+        Remove-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\orch.exe" -ErrorAction SilentlyContinue
+    }
+    exit $rc
 }
 exit 0  # a caller's $LASTEXITCODE must not keep a native tool's code from above

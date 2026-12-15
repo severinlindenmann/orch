@@ -82,42 +82,73 @@ $orchExe = [IO.Path]::GetFullPath((Join-Path $toolBin "orch.exe"))
 if (-not (Test-Path -LiteralPath $orchExe -PathType Leaf)) {
     throw "orch install stopped: uv finished, but $orchExe is missing. Next: run the install line again."
 }
-# uv's bin folder on the person's own Path (Jessica, 14 Dec: "orch is not recognized"): uv normally adds it; when it
-# did not, add it for this user (HKCU, no admin) and for this window, which an `irm | iex` install shares.
-$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-$onPath = { param($p, $dir) @("$p" -split ";" | Where-Object { $_ -and $_.TrimEnd("\") -ieq $dir.TrimEnd("\") }).Count -gt 0 }
-if (-not (& $onPath $userPath $toolBin)) {
-    $userPath = if ($userPath) { "$($userPath.TrimEnd(';'));$toolBin" } else { $toolBin }
-    [Environment]::SetEnvironmentVariable("Path", $userPath, "User")
+# The person's own Path (HKCU\Environment, no admin), read and written as Windows keeps it: entries such as
+# %USERPROFILE%\... stay as they are (REG_EXPAND_SZ). -Front moves $dir to the front, -Remove takes it away; else $dir
+# is added at the end when it is missing. Open windows learn of the change from the notice a user variable sends.
+function Set-UserPath([string]$dir, [switch]$Front, [switch]$Remove) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+    try {
+        $old = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $same = { param($e) [Environment]::ExpandEnvironmentVariables($e).TrimEnd("\") -ieq $dir.TrimEnd("\") }
+        $parts = @($old -split ";" | Where-Object { $_ })
+        if (-not $Front -and -not $Remove -and @($parts | Where-Object { & $same $_ }).Count) { return }
+        $parts = @($parts | Where-Object { -not (& $same $_) })
+        if ($Front) { $parts = @($dir) + $parts } elseif (-not $Remove) { $parts += $dir }
+        $new = $parts -join ";"
+        if ($new -eq $old) { return }
+        $key.SetValue("Path", $new, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    } finally { $key.Close() }
+    [Environment]::SetEnvironmentVariable("ORCH_PATH_CHANGED", "1", "User")  # sends Windows' settings-changed notice
+    [Environment]::SetEnvironmentVariable("ORCH_PATH_CHANGED", $null, "User")
 }
-if (-not (& $onPath $env:Path $toolBin)) { $env:Path = "$toolBin;$env:Path" }
+# The same for this window, which an `irm | iex` install shares with the person.
+function Set-WindowPath([string]$dir, [switch]$Front, [switch]$Remove) {
+    $parts = @($env:Path -split ";" | Where-Object { $_ })
+    $has = @($parts | Where-Object { $_.TrimEnd("\") -ieq $dir.TrimEnd("\") }).Count -gt 0
+    if (-not $Front -and -not $Remove) { if (-not $has) { $env:Path = "$dir;$env:Path" }; return }
+    $parts = @($parts | Where-Object { $_.TrimEnd("\") -ine $dir.TrimEnd("\") })
+    if ($Front) { $parts = @($dir) + $parts }
+    $env:Path = $parts -join ";"
+}
+# uv's bin folder on the person's own Path (Jessica, 14 Dec: "orch is not recognized"): uv normally adds it; when it
+# did not, add it for this user and for this window.
+Set-UserPath $toolBin
+Set-WindowPath $toolBin
 # A company rule may block orch.exe (Marie-Josee, 14 Dec). orch itself is plain Python (ORCH-2138), so a blocked exe is
 # found here and plain orch is pointed at orch's own Python instead: an orch.cmd in a folder of this user, put ahead
 # of uv's folder on the user's own Path. A .cmd file runs under every execution policy; no admin, nothing else changes.
+# When orch.exe starts again (the rule was lifted), that orch.cmd and its Path entry are taken away.
 $toolPy = Join-Path $toolDir "Scripts\python.exe"
 $exeBlocked = $false
 try { $null = & $orchExe --version 2>&1; if ($LASTEXITCODE -ne 0) { $exeBlocked = $true } } catch { $exeBlocked = $true }
 $shimDir = Join-Path $env:LOCALAPPDATA "orch\bin"
 $shim = Join-Path $shimDir "orch.cmd"
-if ($exeBlocked -or (Test-Path -LiteralPath $shim)) {
-    # -I -P: no PYTHON* variables, no code from the current folder (a planted orch.py there never runs).
-    $py = $toolPy
-    if ($py.StartsWith("$env:USERPROFILE\", [StringComparison]::OrdinalIgnoreCase)) { $py = "%USERPROFILE%" + $py.Substring($env:USERPROFILE.Length) }
-    else { $py = $py.Replace("%", "%%") }
+if ($exeBlocked) {
+    # -I -P: no PYTHON* variables, no code from the current folder (a planted orch.py there never runs). The path is
+    # kept short and plain for cmd: %% for a literal %, then the user's own folders as cmd variables.
+    $py = $toolPy.Replace("%", "%%")
+    foreach ($v in @("LOCALAPPDATA", "APPDATA", "USERPROFILE")) {
+        $base = [Environment]::GetEnvironmentVariable($v)
+        if ($base -and $toolPy.StartsWith("$($base.TrimEnd('\'))\", [StringComparison]::OrdinalIgnoreCase)) {
+            $py = "%$v%" + $toolPy.Substring($base.TrimEnd('\').Length).Replace("%", "%%"); break
+        }
+    }
     New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
     $oem = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
     [IO.File]::WriteAllText($shim, "@echo off`r`n`"$py`" -I -P -m orch %*`r`nexit /b %ERRORLEVEL%`r`n", $oem)
-}
-if ($exeBlocked) {
-    $null = & $toolPy -I -P -m orch --version 2>&1
+    $null = & $shim --version 2>&1
     if ($LASTEXITCODE -ne 0) {
-        throw "orch install stopped: this computer blocks orch.exe, and orch's own Python ($toolPy) does not start either. Next: ask your IT team to allow that Python, then run the install line again."
+        Remove-Item -LiteralPath $shim -Force -ErrorAction SilentlyContinue
+        throw "orch install stopped: orch.exe does not start on this computer, and orch's own Python ($toolPy) does not start either. Next: ask your IT team to allow that Python, then run the install line again."
     }
-    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if (-not (& $onPath $userPath $shimDir)) { [Environment]::SetEnvironmentVariable("Path", "$shimDir;$userPath".TrimEnd(";"), "User") }
-    if (-not (& $onPath $env:Path $shimDir)) { $env:Path = "$shimDir;$env:Path" }
+    Set-UserPath $shimDir -Front
+    Set-WindowPath $shimDir -Front
     Write-Host "This computer does not let orch.exe start (a company rule for .exe files). orch does not need it: plain orch now starts the same orch through its own Python, which this computer allows."
     Write-Host "This way is safe: it needs no admin rights and changes no settings of the computer. Only your own Path got one orch folder in front: $shimDir"
+} elseif (Test-Path -LiteralPath $shim) {
+    Remove-Item -LiteralPath $shim -Force
+    Set-UserPath $shimDir -Remove
+    Set-WindowPath $shimDir -Remove
 }
 $orchRun = if ($exeBlocked) { $shim } else { $orchExe }
 # Put back the add-ons this machine had (the reinstall above drops them); nothing happens on a first install.

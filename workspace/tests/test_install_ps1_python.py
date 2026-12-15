@@ -37,15 +37,23 @@ def test_a_blocked_exe_is_found_and_plain_orch_goes_through_python():
     assert "-I -P -m orch %*" in INSTALL  # no code from the current folder, every argument passed on
     assert "$orchRun = if ($exeBlocked) { $shim } else { $orchExe }" in INSTALL
     assert "& $orchRun update --after-install" in INSTALL and "& $orchExe update" not in INSTALL
-    # the shim folder goes ahead of uv's on the person's own Path and in this window
-    assert '[Environment]::SetEnvironmentVariable("Path", "$shimDir;$userPath"' in INSTALL
-    assert '$env:Path = "$shimDir;$env:Path"' in INSTALL
+    # the shim folder goes first on the person's own Path and in this window, and away once the exe starts
+    assert "Set-UserPath $shimDir -Front" in INSTALL and "Set-WindowPath $shimDir -Front" in INSTALL
+    assert "Set-UserPath $shimDir -Remove" in INSTALL and "Remove-Item -LiteralPath $shim -Force" in INSTALL
+    assert (
+        "$null = & $shim --version" in INSTALL
+    )  # the orch.cmd itself must start before anything says it works
+
+
+def test_the_users_path_keeps_its_variables():
+    assert "DoNotExpandEnvironmentNames" in INSTALL and "RegistryValueKind]::ExpandString" in INSTALL
+    assert '.Replace("%", "%%")' in INSTALL
 
 
 def test_the_installer_never_needs_admin():
-    for word in ("RunAs", "Set-ExecutionPolicy", "HKLM:", '"Machine")', "Start-Process"):
+    for word in ("RunAs", "Set-ExecutionPolicy", "HKLM:", '"Machine")', "Start-Process", "LocalMachine"):
         assert word not in INSTALL, word
-    assert INSTALL.count('SetEnvironmentVariable("Path"') == 2
+    assert INSTALL.count('.SetValue("Path"') == 1 and "[Microsoft.Win32.Registry]::CurrentUser" in INSTALL
     assert all('"User")' in line for line in INSTALL.splitlines() if "SetEnvironmentVariable(" in line)
 
 

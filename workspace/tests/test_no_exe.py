@@ -173,8 +173,14 @@ def test_launcher_problem_tests_the_exe_not_the_shim(windows, monkeypatch):
 
 
 def test_plain_orch_shim(windows, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", r"C:\Users\Anna Müller\AppData\Local")
+    monkeypatch.setattr(procs.os.path, "normcase", lambda p: p.replace("/", "\\").lower())
+    monkeypatch.setattr(procs.os.path, "abspath", lambda p: p)
+    monkeypatch.setattr(procs.os.path, "join", lambda *parts: "\\".join(parts))
     monkeypatch.setattr("shutil.which", lambda name, *a, **k: SHIM)
     assert procs.plain_orch_shim() == SHIM
+    monkeypatch.setattr("shutil.which", lambda name, *a, **k: r"C:\work\project\orch.cmd")
+    assert procs.plain_orch_shim() is None  # an orch.cmd in some folder is not the installer's
     monkeypatch.setattr("shutil.which", lambda name, *a, **k: WIN_EXE)
     assert procs.plain_orch_shim() is None
     monkeypatch.setattr("shutil.which", lambda name, *a, **k: None)

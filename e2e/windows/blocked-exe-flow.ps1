@@ -14,6 +14,10 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 L "user: $(whoami)  admin: $admin  policy: $(Get-ExecutionPolicy)  ref: $env:ORCH_REF"
 Check (-not $admin) "runs without admin rights"
 
+# Path entries the person keeps as variables (a new account has %USERPROFILE%\AppData\Local\Microsoft\WindowsApps)
+$envKey = "HKCU:\Environment"
+$rawPath = { (Get-Item $envKey).GetValue("Path", "", "DoNotExpandEnvironmentNames") }
+$varsBefore = @("$(& $rawPath)" -split ";" | Where-Object { $_ -match "%" })
 L "--- install (orch.exe blocked)"
 $env:ORCH_INSTALL_KIND = "test"
 $inst = ""
@@ -41,13 +45,17 @@ $c = @(cmd /c "set `"PATH=$fresh`" && orch --version < NUL 2>&1")
 L "new cmd window: $c"
 Check ("$c" -match "^orch ") "plain orch works in a new Command Prompt window"
 
+$after = "$(& $rawPath)"
+L "user Path after: $after"
+Check (@($varsBefore | Where-Object { ($after -split ";") -notcontains $_ }).Count -eq 0) "the user's Path keeps its %...% entries ($($varsBefore -join ', '))"
+Check ((& $rawPath) -and (Get-Item $envKey).GetValueKind("Path") -eq "ExpandString") "the user's Path stays an expandable value"
 L "--- first steps with plain orch"
 function O { cmd /c "orch $($args -join ' ') < NUL 2>&1" }
 $env:ORCH_AGENT = "claude"
 $p = "$env:USERPROFILE\.orch-test\orch-blocked"; New-Item -ItemType Directory -Force $p | Out-Null; Set-Location $p
-L (O init | Out-String)
+$out = O init | Out-String; $rc = $LASTEXITCODE; L $out
 Remove-Item Env:ORCH_AGENT -ErrorAction SilentlyContinue
-Check ($LASTEXITCODE -eq 0 -and (Test-Path "$p\.agents\skills\orch\SKILL.md")) "orch init through plain orch"
+Check ($rc -eq 0 -and (Test-Path "$p\.agents\skills\orch\SKILL.md")) "orch init through plain orch"
 $t = O ticket new '"Blocked exe smoke"' --json | Out-String; L $t
 Check ($LASTEXITCODE -eq 0) "orch ticket new through plain orch"
 $d = O doctor | Out-String; L $d
