@@ -88,3 +88,13 @@ def test_a_refusal_of_the_relay_is_one_plain_line(tmp_path, monkeypatch):
     monkeypatch.setattr(relay, "web_app_off", refuse)
     code, msg, out = actions.run_op(tmp_path, "orch", "relay.web_app", {"off": True}, session=True)
     assert (code, msg, out) == (422, "The relay refused this.", None)
+
+
+def test_only_the_owner_turns_the_web_app_off_or_on(tmp_path):
+    # a token-login browser is never the owner: the switch says who can reach this workspace from outside
+    tok = actions.REQUEST_PERSON.set("human:pw.p_guest")
+    try:
+        with pytest.raises(actions.NeedsPerson):
+            actions.run_op(tmp_path, None, "relay.web_app", {"off": False}, session=True)
+    finally:
+        actions.REQUEST_PERSON.reset(tok)

@@ -233,6 +233,7 @@ def _web_app(root, orch_bin, args, session):
             return 422, "The relay can’t be reached. Try again in a moment.", None
     except ImportError:
         raise acts.Unavailable("The orch command is not available here.") from None
+    acts._audit(root, "relay.web_app", {"on": not args["off"]})  # who turned it off or on, in the actions log
     acts.forget_static()  # the settings read the saved answer again
     return 200, "", web_app_detail(root, "relay") or {"on": False, "off_here": False, "at": "", "address": ""}
 

@@ -2017,6 +2017,12 @@ LOCAL_RUN_OPS = frozenset(
 LOCAL_RUN_OWNER_ONLY = (
     'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.'
 )
+# The Web app switch of this workspace (ORCH-4190): who can reach it in a browser from outside, so the owner's alone,
+# from the sign-in link's session (security review of ORCH-4190).
+OWNER_ONLY_OPS = frozenset({"relay.web_app"})
+WEB_APP_OWNER_ONLY = (
+    "Only the owner can turn the Web app off or on for this workspace. Ask the owner to do it in Settings."
+)
 BROWSER_ENV = "ORCH_BROWSER_PERSON"  # orch.people.BROWSER_ENV: the core refuses list changes when it is set
 REQUEST_PERSON: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "orch_request_person", default=None
@@ -2408,6 +2414,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         raise NeedsPerson(TERMINAL_OWNER_ONLY)
     if op in LOCAL_RUN_OPS and REQUEST_PERSON.get():
         raise NeedsPerson(LOCAL_RUN_OWNER_ONLY)  # a token-login browser is never the owner (ORCH-3279)
+    if op in OWNER_ONLY_OPS and REQUEST_PERSON.get():
+        raise NeedsPerson(WEB_APP_OWNER_ONLY)
     if op == "link.share":
         return share_file(root, orch_bin, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
