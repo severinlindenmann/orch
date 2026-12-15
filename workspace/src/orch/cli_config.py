@@ -136,6 +136,13 @@ def _choose(root: Path, name: str, args) -> str:
     by = _actor(args)
     adapters.load(name, root)  # refuses a name nobody knows
     config.select_agent(root, name, by)
+    # ORCH-4156: the saved login rows follow the pick at once, not after the next check (up to 15 minutes)
+    try:
+        from orch import health
+
+        health.rechoose(root)
+    except Exception:  # noqa: BLE001  the pick is saved; the next background check marks the rows
+        pass
     return name
 
 
