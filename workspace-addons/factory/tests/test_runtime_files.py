@@ -33,6 +33,7 @@ def test_watcher_in_a_folder_with_spaces_and_umlauts_is_found_again(odd_ws):
     assert service.running_pid(odd_ws, clean=False) is None
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ps and the command line check are POSIX only")
 def test_command_line_keeps_umlauts_without_a_locale(odd_ws):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--dir", str(odd_ws)])
     try:
@@ -121,6 +122,7 @@ def test_pids_from_a_file_are_checked_before_use():
     assert runfiles.alive(os.getpid()) and runfiles.proc_start(os.getpid())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ps and the command line check are POSIX only")
 def test_ps_that_fails_gives_no_identity(monkeypatch):
     def boom(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 5)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
-from conftest import CONTRACTS, executable, needs_links, posix_only
+from conftest import CONTRACTS, executable, needs_links, orch_argv, posix_only
 
 from orch_factory import authority, commands
 from orch_factory.store import Refused, Store, digest
@@ -16,7 +16,7 @@ from orch_factory.store import Refused, Store, digest
 
 def core(ws, *args):
     result = subprocess.run(
-        [os.environ["ORCH_BIN"], *args, "--json"], cwd=ws, capture_output=True, text=True, check=True
+        [*orch_argv(), *args, "--json"], cwd=ws, capture_output=True, text=True, check=True
     )
     return json.loads(result.stdout)
 
@@ -276,7 +276,7 @@ def test_question_text_must_match_frozen_proposal(ws, run, proposal):
 @pytest.mark.parametrize("what", ["proposal", "autopilot", "change", "stop"])
 def test_schema_command_prints_the_contract(run, what):
     out = run("schema", what)
-    contract = json.loads((CONTRACTS / "addons/factory/proposal.schema.json").read_text())
+    contract = json.loads((CONTRACTS / "addons/factory/proposal.schema.json").read_text(encoding="utf-8"))
     assert out["$ref"] == f"#/$defs/{what}" and out["$defs"] == contract["$defs"]
     assert "oneOf" not in out
     jsonschema.Draft202012Validator.check_schema(out)

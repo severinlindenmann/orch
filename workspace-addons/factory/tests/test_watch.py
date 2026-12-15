@@ -278,6 +278,8 @@ def test_stop_of_an_order_still_works(ws, run):
     assert refused["code"] == "invalid"
 
 
+# Windows knows the watcher by its pid and start time only (no command line to read, service._verified)
+@pytest.mark.skipif(os.name == "nt", reason="the command line check is POSIX only")
 def test_stop_never_signals_a_foreign_process(ws, run):
     d = runfiles.run_dir(ws, "factory")
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])

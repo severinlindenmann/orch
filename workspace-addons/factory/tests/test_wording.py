@@ -7,10 +7,9 @@ words must keep the old set in render.EARLIER_START_LABELS."""
 
 import hashlib
 import json
-import os
 import subprocess
 
-from conftest import CONTRACTS
+from conftest import CONTRACTS, orch_argv
 
 from orch_factory import render
 from orch_factory.store import Store
@@ -28,7 +27,7 @@ RELEASE_32 = {
 
 def core(ws, *args):
     result = subprocess.run(
-        [os.environ["ORCH_BIN"], *args, "--json"], cwd=ws, capture_output=True, text=True, check=True
+        [*orch_argv(), *args, "--json"], cwd=ws, capture_output=True, text=True, check=True
     )
     return json.loads(result.stdout)
 

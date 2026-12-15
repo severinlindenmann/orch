@@ -48,6 +48,15 @@ def executable(path: Path, body: str) -> Path:
     return cmd
 
 
+def orch_argv() -> list[str]:
+    """How a test itself starts the fake orch: on Windows its .py with this Python, never through the .cmd (cmd.exe
+    cuts an argument at its first line break)."""
+    b = os.environ["ORCH_BIN"]
+    if os.name == "nt" and b.lower().endswith(".cmd"):
+        return [sys.executable, b[: -len(".cmd")] + ".py"]
+    return [b]
+
+
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     home = tmp_path / "home"
